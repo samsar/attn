@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  M5 weekly digest ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                          agent 1 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                         
+                                                                                                                                                                
+ ◆ needs you · question                                                                                                              in this state 14m · age 2d 
+ M5 weekly digest  OpenCode's                                                                                                                                   
+ proj-1 · iTerm2 ttys001 · opencode/fake-model · ctx ━━━━ 63% · 1.2M tokens · $0.42                                                                             
+                                                                                                                                                                
+ NEEDS YOU                                                                                                                                                      
+ ▌ it asks you a question (input needed)                                                                                                                        
+ ▌ answer it in its session: ⏎ goes to its iTerm2 tab ↗                                                                                                         
+                                                                                                                                                                
+ CARD                                                                            SINCE YOU LOOKED  you haven't looked yet                                       
+ nothing written yet · e writes it                                               your prompt     fix the parser, then the lexer  · transcript · 20m ago         
+                                                                                 its words       The parser passes; on to the lexer.  · transcript · 5m ago     
+                                                                                 tool calls      20  · transcript                                               
+                                                                                 files edited    3 · internal/ast.go, internal/lexer.go, intern…  · transcript  
+                                                                                 commits         1 · feat: fake parser fix  · transcript                        
+                                                                                                                                                                
+ WHERE                                                                           PROCESS                                                                        
+ folder       /Users/test/projects/proj-1                                        its TUI      pid 901 · up 2h · shows 2 sessions                                
+ terminal     iTerm2, on /dev/ttys001 · OpenCode tab 2 of 2                      processes    2: its TUI, and under it gopls                                    
+ host         mbp                                                                CPU          3% of one core, all 2, over the last 2s                           
+                                                                                 memory       230 MB, all 2                                                     
+                                                                                 server       pid 900 · up 5h · shared by every OpenCode session                
+                                                                                 processes    4: the server, and under it zsh ×2, go                            
+                                                                                 CPU          41% of one core, all 4, over the last 2s                          
+                                                                                 memory       604 MB, all 4                                                     
+                                                                                                                                                                
+ SESSION                                                                                                                                                        
+ session      ses_fake0001                                                                                                                                      
+ conversation 1 of 1                                                                                                                                            
+ harness      OpenCode 2.1.0, the one installed                                                                                                                 
+                                                                                                                                                                
+                                                                                                                                                                
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its iTerm2 tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop               ctrl+z  show less 

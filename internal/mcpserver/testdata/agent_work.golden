@@ -1,0 +1,29 @@
+a-0000000000a1's background work, 1 subagent running:
+- subagent a1b2c3 “Survey the token code” · running · ran 3m
+- shell bx1 “Run the soak test” · finished · ran 5m
+---
+{
+  "agent": "a-0000000000a1",
+  "items": [
+    {
+      "id": "a1b2c3",
+      "kind": "subagent",
+      "label": "Survey the token code",
+      "ran": "3m",
+      "started_at": "2026-10-16T11:57:00Z",
+      "status": "running",
+      "type": "Explore"
+    },
+    {
+      "ended_at": "2026-10-16T11:56:00Z",
+      "id": "bx1",
+      "kind": "shell",
+      "label": "Run the soak test",
+      "ran": "5m",
+      "started_at": "2026-10-16T11:51:00Z",
+      "status": "finished"
+    }
+  ],
+  "running": "1 subagent",
+  "session_id": "00000000-0000-4000-8000-0000000000a1"
+}

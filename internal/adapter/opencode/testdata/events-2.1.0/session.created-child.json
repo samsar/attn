@@ -1,0 +1,21 @@
+{
+  "id": "evt_fake0000000002",
+  "type": "session.created",
+  "created": 1792500061000,
+  "data": {
+    "sessionID": "ses_fakechild0005",
+    "projectID": "prj_fake0001",
+    "location": {
+      "directory": "/Users/test/projects/proj-1"
+    },
+    "parentID": "ses_fakeroot0001",
+    "slug": "fake-slug-c5",
+    "agent": "general",
+    "version": "2.1.0"
+  },
+  "durable": {
+    "aggregateID": "ses_fakechild0005",
+    "seq": 2,
+    "version": 1
+  }
+}

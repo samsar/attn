@@ -1,0 +1,385 @@
+// Package harness defines what a node needs of an agent CLI (a harness) to
+// show its sessions, start, resume and end them, and count their usage: a
+// core every harness implements, plus optional parts found by type
+// assertion and listed as capabilities. Adapters such as
+// internal/adapter/claude implement it.
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"syscall"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+)
+
+// Harness is the core every harness implements.
+type Harness interface {
+	// ID names the harness in the node contract (RunSpec.Harness, Run.Harness).
+	ID() string
+	// Name is the display name, such as "Claude Code".
+	Name() string
+	// Observe looks at the harness's sessions once. An error means nothing in
+	// the observation is usable.
+	Observe(ctx context.Context) (Observation, error)
+	// Launch returns the command that starts a run as spec says. An error wraps
+	// node.ErrCantStart when the harness isn't installed, or node.ErrCantBegin
+	// when it can't begin a conversation under spec's id.
+	Launch(spec node.RunSpec) (Command, error)
+	// Matches reports whether argv, a process's command line, runs the harness.
+	Matches(argv []string) bool
+}
+
+// NotYet is returned by an observation the harness can't make yet, such as
+// OpenCode before its plugins have reported. It is neither success nor
+// failure: the node keeps no view of the harness's runs, and judges none of
+// them, until an observation succeeds.
+type NotYet struct{ Why string }
+
+func (e *NotYet) Error() string { return e.Why }
+
+// Observation is one look at a harness's sessions. Skipped counts entries
+// it couldn't key or decode, Ignored sessions it doesn't show, and Path is
+// the executable used, which the node also starts runs with. Exits says how
+// runs that an earlier look showed ended, by run key, when the harness
+// knows.
+type Observation struct {
+	Runs    []node.Run
+	Skipped int
+	Ignored int
+	Path    string
+	Exits   map[string]model.Exit
+}
+
+// Command is a run's command line, executable first, and its environment.
+type Command struct {
+	Argv []string
+	Env  []string
+}
+
+// Hooked is a harness whose hooks report events to the node.
+type Hooked interface {
+	// Interpret says what e, one of the harness's hook events, means for its
+	// run. It must be a pure function of e.
+	Interpret(e model.HookEvent) Signal
+	// HooksInstalled reports whether the harness's settings run attn's hooks.
+	HooksInstalled() bool
+	// Recheck makes the next observation look at run key afresh. It is safe to
+	// call during an observation.
+	Recheck(key string)
+	// Rules says how the node merges hook events with observations.
+	Rules() Rules
+}
+
+// Rules says how a node merges what a harness's hooks say with what its
+// observations show. Each flag is false for a harness that doesn't behave
+// as it says.
+type Rules struct {
+	// ByProcess means hooks run in a descendant of the run's process (Claude),
+	// so an event is matched to its run by process ancestry before session,
+	// and its environment says where the run is. Otherwise (OpenCode, whose
+	// hooks run in its server) events match by session alone.
+	ByProcess bool
+	// RecordsWaits means the harness's record shows every wait on the user
+	// (Claude's registry), so a request the record stops showing was settled
+	// without the user. Otherwise a request stands until its reply, the turn's
+	// end, or a newer record.
+	RecordsWaits bool
+	// ExitsAfter means the harness drops a session from its listing before
+	// its hooks report the exit (Claude runs SessionEnd afterwards), so the
+	// node holds the run for a few seconds to learn its exit. Otherwise the
+	// harness reports exits itself (Observation.Exits).
+	ExitsAfter bool
+}
+
+// Reported is a harness whose hooks also report which of its processes
+// show and run which sessions (OpenCode's TUI and server plugins).
+type Reported interface {
+	// Take receives e before the node links it to a run. It keeps the
+	// harness's own reports and returns false for them; any other event it
+	// returns as the node should link it (a subagent's as its root's, with
+	// Subagent set). Taking a returned event again changes nothing.
+	Take(e model.HookEvent) (model.HookEvent, bool)
+	// Shows reports whether one of its processes shows session, or did at the
+	// last observation. An event of a session none shows (opencode run) has no
+	// run by design.
+	Shows(session string) bool
+	// Reporting counts its reporting processes alive at the last look.
+	Reporting() model.Reporting
+}
+
+// Served is a harness whose sessions all run in one shared server process
+// (OpenCode) rather than in the process that shows each.
+type Served interface {
+	// Server returns the pid and start of the server that runs session, as
+	// last seen; ok is false when it knows of none.
+	Server(session string) (pid int, start time.Time, ok bool)
+}
+
+// Transcripts reads a harness's transcripts and the background work each
+// conversation started.
+type Transcripts interface {
+	Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error)
+	// Running counts the conversation's background work in the process that
+	// began at q.Since, by kind (jobs excepted), and returns the ids of the
+	// jobs it started.
+	Running(q node.WorkQuery) (model.WorkCounts, []string)
+	// KeepWork keeps the read state of at least n conversations, so the next
+	// poll reads on from where this one stopped.
+	KeepWork(n int)
+	Work(ctx context.Context, q node.WorkQuery) (model.Work, error)
+	// Facts is what a conversation says since q.Since, as node.Node's Facts.
+	Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error)
+}
+
+// Ending is a harness whose processes the node can end when it doesn't
+// host them (node.Node's End).
+type Ending interface {
+	// End returns the signal that asks a harness process to end as if its
+	// terminal closed (so it restores the terminal's modes), and how long its
+	// shutdown may take.
+	End() (syscall.Signal, time.Duration)
+}
+
+// Arguments is a harness whose processes' command lines and environments
+// the node reads to move a run into its own runtime.
+type Arguments interface {
+	// Carried returns the options of argv, the process's command line, that a
+	// resume carries over: the harness's own options, minus those that conflict
+	// with resuming, and no prompts.
+	Carried(argv []string) []string
+	// Inherited returns the names of the variables in env that tie the process
+	// to another run that started it. A run the node starts never gets them.
+	Inherited(env []string) []string
+}
+
+// Metered is a harness that records its account's usage in a file, which
+// the node follows and can ask the harness to refresh.
+type Metered interface {
+	// UsageFile is that file, or "" when there is none.
+	UsageFile() string
+	// ReadUsage reads the file when it changed since the last good read; fresh
+	// says it did, otherwise u is zero. An error wraps fs.ErrNotExist when the
+	// file is gone. Errors name no path.
+	ReadUsage() (u Usage, fresh bool, err error)
+	// RefreshUsage makes the harness fetch its usage anew and waits for it.
+	RefreshUsage(ctx context.Context) error
+	// RefetchesAfter is the age past which a refresh fetches anew; before it,
+	// the harness answers from its record.
+	RefetchesAfter() time.Duration
+}
+
+// Usage is a harness's record of the signed-in account's usage: whether it
+// holds that account's numbers (State), when it fetched them, and its
+// windows, nil when absent.
+type Usage struct {
+	State     model.UsageCacheState
+	FetchedAt time.Time
+	FiveHour  *model.UsageWindow
+	SevenDay  *model.UsageWindow
+}
+
+// Versioned is a harness whose installs report their version.
+type Versioned interface {
+	// InstalledVersion is the version of the harness executable at path, or ""
+	// when it can't tell.
+	InstalledVersion(path string) string
+}
+
+// NoDesk says why a harness, as installed, can't host the chief of staff's
+// desk (a version too old, or unknown). Reason is shown to the user.
+type NoDesk struct{ Reason string }
+
+func (e *NoDesk) Error() string { return e.Reason }
+
+// Desk is a harness that can host the chief of staff's desk under its
+// rules: no running code or reaching the network, file tools in its home
+// only, none of the user's configuration, attn mcp as its only server,
+// attn's system prompt, and attn's hooks reporting its status.
+type Desk interface {
+	// Desk returns the recipe that starts the desk as spec says. An error is a
+	// *NoDesk when the installed harness can't keep the rules, or wraps
+	// node.ErrCantStart when it isn't installed.
+	Desk(spec DeskSpec) (DeskRecipe, error)
+}
+
+// DeskSpec is what a desk starts from: its home, its configuration folder
+// outside it, its system prompt (attn's, then the user's), attn mcp's
+// command, and the base environment (the client's, or the login shell's).
+type DeskSpec struct {
+	Home   string
+	Config string
+	Prompt string
+	MCP    Command
+	Env    []string
+}
+
+// DeskRecipe is how a desk starts: arguments after the executable, the
+// whole environment, and configuration files by name in DeskSpec.Config.
+type DeskRecipe struct {
+	Args  []string
+	Env   []string
+	Files []DeskFile
+}
+
+type DeskFile struct {
+	Name string
+	Data []byte
+}
+
+// Errands is a harness that runs the chief of staff's errands: one headless
+// run that reads a packet on stdin and answers in JSON by a schema, with no
+// tools, MCP servers, hooks or user settings, saving no session, and
+// bounded in turns, spend and time.
+type Errands interface {
+	// CanRunErrands returns nil when the installed harness can run errands,
+	// otherwise a *NoDesk (version too old or unknown) or an error wrapping
+	// node.ErrCantStart when it isn't installed.
+	CanRunErrands() error
+	// Errand runs spec. An error means no result came (failed to start, exited
+	// without a readable result, timed out or exceeded its output cap); errors
+	// name no path and nothing the run wrote. A result with Failed set is the
+	// harness's own failure, such as running out of turns or budget.
+	Errand(ctx context.Context, spec ErrandSpec) (ErrandResult, error)
+}
+
+// ErrandSpec is one errand, run in Dir with the system prompt file Prompt.
+// Packet goes on stdin, never the command line, which ps shows to anyone on
+// the machine.
+type ErrandSpec struct {
+	Dir          string
+	Prompt       string
+	Schema       []byte
+	Packet       []byte
+	Model        string
+	MaxTurns     int
+	MaxBudgetUSD float64
+	Timeout      time.Duration
+}
+
+// ErrandResult is how an errand ended, as its harness reported it. Subtype
+// is the harness's own word (Claude's success, error_max_turns, ...).
+// Output is the JSON the schema asked for. The run's other output is never
+// kept.
+type ErrandResult struct {
+	Subtype      string
+	Failed       bool
+	Turns        int
+	CostUSD      float64
+	TokensIn     int64
+	TokensOut    int64
+	TokensCached int64
+	Output       json.RawMessage
+}
+
+// Tokens is a harness whose transcripts (and their subagents') record the
+// tokens each response used; the daemon reads them as they grow and keeps
+// totals by day.
+type Tokens interface {
+	// TokenFiles lists the files where conversation sessionID, of an agent in
+	// cwd, records its responses: its transcript first, then its subagents' and
+	// workflow agents'. Errors name no path.
+	TokenFiles(sessionID, cwd string) ([]TokenFile, error)
+	// ReadTokens reads f from place, as far as it has grown and at most
+	// maxBytes, returning token counts by local day in loc and model, the
+	// harness's own totals, and where it stopped. A place from another file, or
+	// past f's end, is refused with ErrPlaceNotOfFile. Errors name no path.
+	ReadTokens(sessionID string, f TokenFile, from TokenPlace, loc *time.Location, maxBytes int64) (TokenRead, error)
+}
+
+// ErrPlaceNotOfFile means the file was replaced, so its conversation is
+// read again from the start.
+var ErrPlaceNotOfFile = errors.New("the place to read on from isn't in this file as it is now")
+
+// TokenFile is a file a conversation records responses in, identified as it
+// is now by device, inode and size. Subagents marks a subagent's or
+// workflow agent's file.
+type TokenFile struct {
+	Path      string
+	Subagents bool
+	Device    uint64
+	Inode     uint64
+	Size      int64
+}
+
+// TokenPlace is where a read stopped: the file (device and inode), the start
+// of the first unread line, the last response counted and its output so far
+// (a response's records can straddle two reads), and lines skipped as too
+// long.
+type TokenPlace struct {
+	Device       uint64
+	Inode        uint64
+	Offset       int64
+	LastResponse string
+	LastOutput   int64
+	Skipped      int64
+}
+
+// TokenRead is what a read found. Unfinished means what remains is a last
+// line with no newline yet (still being written, or cut off), and the read
+// stopped at its start.
+type TokenRead struct {
+	Days       []TokenDay
+	Totals     []TokenTotal
+	Place      TokenPlace
+	Unfinished bool
+}
+
+// TokenDay is the responses of one model on one local day: their count and
+// tokens.
+type TokenDay struct {
+	Day        string
+	Model      string
+	Responses  int64
+	Input      int64
+	CacheWrite int64
+	CacheRead  int64
+	Output     int64
+}
+
+// TokenTotal is the harness's own running total for one process of a
+// conversation (Process is its start in Unix milliseconds).
+type TokenTotal struct {
+	Process      int64
+	CostUSD      float64
+	Input        int64
+	CacheWrite   int64
+	CacheRead    int64
+	Output       int64
+	LinesAdded   int64
+	LinesRemoved int64
+	APIMS        int64
+	DurationMS   int64
+}
+
+// Capabilities lists the optional parts h implements, by name.
+func Capabilities(h Harness) []string {
+	var caps []string
+	for _, part := range []struct {
+		name string
+		has  bool
+	}{
+		{"hooks", is[Hooked](h)},
+		{"transcripts", is[Transcripts](h)},
+		{"end", is[Ending](h)},
+		{"arguments", is[Arguments](h)},
+		{"usage", is[Metered](h)},
+		{"versions", is[Versioned](h)},
+		{"desk", is[Desk](h)},
+		{"errands", is[Errands](h)},
+		{"tokens", is[Tokens](h)},
+	} {
+		if part.has {
+			caps = append(caps, part.name)
+		}
+	}
+	return caps
+}
+
+func is[P any](h Harness) bool {
+	_, ok := h.(P)
+	return ok
+}

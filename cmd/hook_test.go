@@ -1,0 +1,404 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/hook"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+)
+
+// stopInput is a Stop hook's input as Claude Code 2.1.289 writes it, with
+// made-up values attn must not pass on.
+const stopInput = `{"session_id":"s-1","transcript_path":"/Users/someone/.claude/projects/x/s-1.jsonl","cwd":"/Users/someone/x",` +
+	`"permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"the secret"}`
+
+// inSession runs the test as a hook of an interactive Claude session,
+// whose environment Claude marks as such.
+func inSession(t *testing.T) { t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli") }
+
+func markHome(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".attn-home"), []byte(`{"format":1}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHookHandsTheEventToTheDaemon(t *testing.T) {
+	inSession(t)
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	c := &testCLI{t: t, stdin: stopInput, ancestry: []string{"pid:2:2", "pid:1:1"}}
+	if code := c.run("hook", "Stop"); code != 0 || c.stdout.Len() != 0 || c.stderr.Len() != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
+	}
+	got := s.Node.Ingested()
+	if len(got) != 1 {
+		t.Fatalf("ingested %+v", got)
+	}
+	e := got[0]
+	if e.V != 1 || e.Event != "Stop" || e.SessionID != "s-1" || len(e.Ancestry) != 2 || e.ID == "" || !e.At.Equal(cliNow) {
+		t.Errorf("event %+v", e)
+	}
+	if _, err := os.Stat(home.Home{Path: s.Home}.HookSpool()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the event was spooled too: %v", err)
+	}
+}
+
+// Every event carries its Claude's tab: the id part of an inherited
+// ITERM_SESSION_ID, or the Rex pane REX_SESSION and REX_BLOCK name, which
+// wins over ITERM_SESSION_ID; nothing for an invalid value. The ids are
+// made up.
+func TestHookSaysItsTab(t *testing.T) {
+	inSession(t)
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	const id = "0D5F2A6E-1111-4222-8333-944455556666"
+	const session, block = "session:01a19caf-0000-7000-8000-00000000000a", "block:01a19caf-0000-7000-8000-00000000000b"
+	for _, tt := range []struct {
+		iTerm, rexSession, rexBlock, want string
+	}{
+		{"w0t3p1:" + id, "", "", id},
+		{"", "", "", ""},
+		{"w0t3p1", "", "", ""},
+		{"w0t3p1:" + id + `" & (do shell s`, "", "", ""},
+		{id, "", "", ""},
+		{"", session, block, session + "/" + block},
+		{"w0t3p1:" + id, session, block, session + "/" + block},
+		{"w0t3p1:" + id, session, "", id},
+		{"", session, block + "; rm -rf ~", ""},
+	} {
+		t.Setenv("ITERM_SESSION_ID", tt.iTerm)
+		t.Setenv("REX_SESSION", tt.rexSession)
+		t.Setenv("REX_BLOCK", tt.rexBlock)
+		for _, event := range []string{"SessionStart", "Stop"} {
+			c := &testCLI{t: t, stdin: stopInput}
+			if code := c.run("hook", event); code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+		}
+		got := s.Node.Ingested()
+		if len(got) < 2 {
+			t.Fatalf("ingested %d events", len(got))
+		}
+		for _, e := range got[len(got)-2:] {
+			if e.TerminalID != tt.want {
+				t.Errorf("%s with ITERM_SESSION_ID %q, REX_SESSION %q, REX_BLOCK %q: terminal_id %q, want %q", e.Event, tt.iTerm, tt.rexSession, tt.rexBlock, e.TerminalID, tt.want)
+			}
+		}
+	}
+}
+
+// A hook that finds no Claude above it (its shell's parent exited first)
+// still hands on its event, which the daemon links by session.
+func TestHookWithoutItsClaudeHandsTheEventOn(t *testing.T) {
+	inSession(t)
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	input := `{"session_id":"s-1","transcript_path":"/Users/someone/.claude/projects/x/s-1.jsonl","cwd":"/Users/someone/x",` +
+		`"hook_event_name":"SessionEnd","reason":"prompt_input_exit"}`
+	c := &testCLI{t: t, stdin: input}
+	if code := c.run("hook", "SessionEnd"); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
+	}
+	got := s.Node.Ingested()
+	if len(got) != 1 || got[0].SessionID != "s-1" || got[0].Kind != "prompt_input_exit" || len(got[0].Ancestry) != 0 {
+		t.Errorf("ingested %+v", got)
+	}
+}
+
+func TestHookSpoolsWhenTheDaemonIsDown(t *testing.T) {
+	inSession(t)
+	h := home.Home{Path: t.TempDir()}
+	markHome(t, h.Path)
+	t.Setenv("ATTN_HOME", h.Path)
+	c := &testCLI{t: t, stdin: stopInput}
+	if code := c.run("hook", "Stop"); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+		t.Fatalf("exit %d, %q %q", code, c.stdout.String(), c.stderr.String())
+	}
+	events, bad, err := hook.Spool{Path: h.HookSpool()}.Drain()
+	if err != nil || bad != 0 || len(events) != 1 || events[0].Event != "Stop" || events[0].SessionID != "s-1" {
+		t.Errorf("spooled %+v, %d, %v", events, bad, err)
+	}
+}
+
+// A daemon that accepts the connection and never answers costs the hook
+// hookSendTimeout, after which the event is spooled.
+func TestHookSpoolsWhenTheDaemonDoesntAnswer(t *testing.T) {
+	inSession(t)
+	dir, err := os.MkdirTemp("", "attn") // short: a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	h := home.Home{Path: dir}
+	markHome(t, h.Path)
+	t.Setenv("ATTN_HOME", h.Path)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", h.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close() // held open, never answered
+		}
+	}()
+	c := &testCLI{t: t, stdin: stopInput}
+	began := time.Now()
+	if err := handHook(t.Context(), c.deps(), []string{"Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > hookBudget {
+		t.Errorf("the hook took %s, past its budget", took)
+	}
+	if events, _, err := (hook.Spool{Path: h.HookSpool()}).Drain(); err != nil || len(events) != 1 {
+		t.Errorf("spooled %+v, %v", events, err)
+	}
+}
+
+func TestHookFailsOpen(t *testing.T) {
+	marked := t.TempDir()
+	markHome(t, marked)
+	tests := []struct {
+		name       string
+		home       string
+		env        string
+		entrypoint string
+		input      string
+		args       []string
+		want       error
+	}{
+		{"no event", marked, "", "cli", stopInput, nil, errNotForAttn},
+		{"two events", marked, "", "cli", stopInput, []string{"Stop", "Stop"}, errNotForAttn},
+		{"a flag for an event", marked, "", "cli", stopInput, []string{"--help"}, errNotForAttn},
+		{"attn's own session", marked, "1", "cli", stopInput, []string{"Stop"}, errNotForAttn},
+		// Print and SDK sessions, which attn doesn't show.
+		{"a print session", marked, "", "sdk-cli", stopInput, []string{"Stop"}, errNotForAttn},
+		{"an SDK session", marked, "", "sdk-ts", stopInput, []string{"Stop"}, errNotForAttn},
+		{"no attn home", filepath.Join(t.TempDir(), "none"), "", "cli", stopInput, []string{"Stop"}, home.ErrForeignHome},
+		{"garbled input", marked, "", "cli", "{not json", []string{"Stop"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ATTN_HOME", tt.home)
+			t.Setenv("ATTN_INTERNAL", tt.env)
+			t.Setenv("CLAUDE_CODE_ENTRYPOINT", tt.entrypoint)
+			c := &testCLI{t: t, stdin: tt.input}
+			if code := c.run(append([]string{"hook"}, tt.args...)...); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+				t.Errorf("exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
+			}
+			if err := handHook(t.Context(), c.deps(), tt.args); !errors.Is(err, tt.want) {
+				t.Errorf("handHook = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// Input that never ends is given up on at the deadline; input past the
+// cap is drained, so Claude's write doesn't fail.
+func TestReadInput(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if b := readInput(ctx, r, maxHookInput); b != nil {
+		t.Errorf("read %q from a pipe that never ended", b)
+	}
+
+	big := strings.Repeat("x", maxHookInput+10)
+	if b := readInput(t.Context(), strings.NewReader(big), maxHookInput); len(b) != maxHookInput {
+		t.Errorf("read %d bytes, want %d", len(b), maxHookInput)
+	}
+}
+
+// The hook names its parent and grandparent as the node keys runs.
+func TestHookAncestry(t *testing.T) {
+	keys := hookAncestry()
+	if len(keys) == 0 {
+		t.Skip("the platform can't read the process table")
+	}
+	if !strings.HasPrefix(keys[0], "pid:") || len(keys) > hookAncestors {
+		t.Errorf("ancestry %v", keys)
+	}
+}
+
+func TestHooksShowInTheAgents(t *testing.T) {
+	r := boardRuns()[0]
+	r.Pending = model.Pending{ID: "r-1", Kind: model.PendingApproval, Tool: "Bash", Wants: "git push", Since: cliNow}
+	r.HeardAt = cliNow
+	startAPI(t, []node.Run{r}, healthy)
+	c := &testCLI{t: t}
+	if code := c.run("agents", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	var board model.Board
+	if err := json.Unmarshal(c.stdout.Bytes(), &board); err != nil {
+		t.Fatal(err)
+	}
+	a := board.Columns[0].Rows[0]
+	if a.Pending == nil || *a.Pending != r.Pending || !a.HeardAt.Equal(cliNow) {
+		t.Errorf("agent %+v", a)
+	}
+}
+
+// openCodeFixture is one of the adapter's OpenCode event fixtures, as
+// attn's plugin passes it on.
+func openCodeFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "internal", "adapter", "opencode", "testdata", "events-2.1.0", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// attn hook opencode trims what attn's plugin passes on as attn hook trims
+// Claude's: an event keeps its id, time, and its ask's action and
+// resources; a TUI's tabs keep each model and its window, plus the TUI's
+// iTerm2 session; a server's word passes as is. Server events carry no
+// iTerm2 session. The values are made up.
+func TestHookOpenCode(t *testing.T) {
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	t.Setenv("ITERM_SESSION_ID", "w0t1p0:0D5F2A6E-1111-4222-8333-944455556666")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli") // Claude's check stays Claude's
+	ancestry := []string{"pid:950:950", "pid:1:1"}
+	for _, run := range []struct{ kind, input string }{
+		{"event", openCodeFixture(t, "permission.asked")},
+		{"tabs", `{"tabs":[{"sessionID":"ses_fakeroot0001","title":"a secret title","active":true,"model":"opencode/fake-model-1","window":200000}],` +
+			`"screen":"ses_fakeroot0001","version":"2.1.0"}`},
+		{"server", ""},
+	} {
+		c := &testCLI{t: t, stdin: run.input, ancestry: ancestry}
+		if code := c.run("hook", "opencode", run.kind); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", run.kind, code, c.stdout.String(), c.stderr.String())
+		}
+	}
+	got := s.Node.Ingested()
+	if len(got) != 3 {
+		t.Fatalf("ingested %+v", got)
+	}
+	ask, tabs, server := got[0], got[1], got[2]
+	if ask.Harness != "opencode" || ask.ID != "evt_fake0000000011" || ask.Event != "permission.asked" || ask.SessionID != "ses_fakeroot0001" ||
+		ask.Tool != "bash" || ask.Wants != "git push origin fake-branch" || ask.TerminalID != "" || len(ask.Ancestry) != 2 ||
+		!ask.At.Equal(time.UnixMilli(1792500065000)) {
+		t.Errorf("the ask: %+v", ask)
+	}
+	b, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(b), "PLANTED") || strings.Contains(string(b), "secret title") {
+		t.Errorf("a planted string went to the daemon: %s, %v", b, err)
+	}
+	if tabs.Event != "tabs" || len(tabs.Tabs) != 1 || tabs.Tabs[0].Model != "opencode/fake-model-1" || tabs.Tabs[0].Window != 200000 ||
+		tabs.Screen != "ses_fakeroot0001" || tabs.Version != "2.1.0" ||
+		tabs.TerminalID != "0D5F2A6E-1111-4222-8333-944455556666" || tabs.ID == "" || !tabs.At.Equal(cliNow) {
+		t.Errorf("the tabs: %+v", tabs)
+	}
+	if server.Event != "server" || server.Harness != "opencode" || server.ID == "" || server.ID == tabs.ID {
+		t.Errorf("the server's word: %+v", server)
+	}
+}
+
+// Plugin input attn doesn't take is nothing to hand on, and the hook fails
+// open on any error; a spooled event names its harness and keeps none of
+// its ask's words.
+func TestHookOpenCodeFailsOpen(t *testing.T) {
+	marked := t.TempDir()
+	markHome(t, marked)
+	t.Setenv("ATTN_HOME", marked)
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		input string
+		want  error
+	}{
+		{"a kind there is none of", []string{"opencode", "session"}, "{}", errNotForAttn},
+		{"no kind", []string{"opencode"}, "{}", errNotForAttn},
+		{"an event attn doesn't take", []string{"opencode", "event"}, `{"id":"evt_x","type":"session.text.delta","data":{"sessionID":"ses_x"}}`, errNotForAttn},
+		{"a form no session owns", []string{"opencode", "event"}, openCodeFixture(t, "form.created-global"), errNotForAttn},
+		{"garbled tabs", []string{"opencode", "tabs"}, "{not json", errNotForAttn},
+		{"garbled event", []string{"opencode", "event"}, "{not json", errNotForAttn},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &testCLI{t: t, stdin: tt.input}
+			if code := c.run(append([]string{"hook"}, tt.args...)...); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+				t.Errorf("exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
+			}
+			if err := handHook(t.Context(), c.deps(), tt.args); !errors.Is(err, tt.want) {
+				t.Errorf("handHook = %v, want %v", err, tt.want)
+			}
+		})
+	}
+	c := &testCLI{t: t, stdin: openCodeFixture(t, "permission.asked")}
+	if code := c.run("hook", "opencode", "event"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
+	if err != nil || bad != 0 || len(events) != 1 || events[0].Harness != "opencode" || events[0].Tool != "bash" || events[0].Wants != "" {
+		t.Errorf("spooled %+v, %d, %v", events, bad, err)
+	}
+}
+
+// With the daemon down, an OpenCode process report is dropped, not
+// spooled: the next beat repeats it, and stale reports would fill the
+// spool Claude's events share. OpenCode's events are spooled like Claude's.
+func TestHookSpoolsNoOpenCodeReport(t *testing.T) {
+	marked := t.TempDir()
+	markHome(t, marked)
+	t.Setenv("ATTN_HOME", marked)
+	ancestry := []string{"pid:950:950", "pid:1:1"}
+	for _, run := range []struct{ kind, input string }{
+		{"server", ""},
+		{"tabs", `{"tabs":[{"sessionID":"ses_fakeroot0001","active":true}],"screen":"ses_fakeroot0001","version":"2.1.0","pid":950}`},
+		{"event", openCodeFixture(t, "permission.asked")},
+	} {
+		c := &testCLI{t: t, stdin: run.input, ancestry: ancestry}
+		err := handHook(t.Context(), c.deps(), []string{"opencode", run.kind})
+		if lost := run.kind != "event"; lost != (err != nil) {
+			t.Errorf("%s with the daemon down: %v", run.kind, err)
+		}
+	}
+	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
+	if err != nil || bad != 0 || len(events) != 1 || events[0].Event != "permission.asked" {
+		t.Errorf("spooled %+v, %d, %v; want the event alone", events, bad, err)
+	}
+}
+
+// The hook reads its ancestry before its input: a TUI may exit as soon as
+// it has written its closing report.
+func TestHookReadsItsAncestryFirst(t *testing.T) {
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	r, w := io.Pipe()
+	c := &testCLI{t: t}
+	d := c.deps()
+	d.stdin = r
+	d.ancestry = func() []string {
+		go func() {
+			io.WriteString(w, `{"tabs":[],"closing":true,"pid":901}`)
+			w.Close()
+		}()
+		return []string{"pid:901:901"}
+	}
+	if err := handHook(t.Context(), d, []string{"opencode", "tabs"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Node.Ingested(); len(got) != 1 || got[0].Kind != "closing" || got[0].PID != 901 || len(got[0].Ancestry) != 1 {
+		t.Errorf("ingested %+v", got)
+	}
+}

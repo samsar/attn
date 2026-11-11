@@ -1,0 +1,152 @@
+package tmux
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/samsar/attn/internal/procutil"
+)
+
+var (
+	// ErrNotInstalled means no tmux on PATH or in Homebrew's locations.
+	ErrNotInstalled = errors.New("tmux isn't installed")
+	// ErrTooOld means every tmux found is older than minVersion or has an
+	// unreadable version.
+	ErrTooOld = errors.New("tmux is too old")
+)
+
+// minVersion is 3.5, the first tmux with extended keys as CSI u, which
+// carry keys such as shift+enter to the agent.
+var minVersion = Version{Major: 3, Minor: 5, Name: "3.5"}
+
+// Version is a tmux release, as tmux -V names it: 3.8, 3.5a, next-3.9.
+type Version struct {
+	Major, Minor int
+	Name         string
+}
+
+func (v Version) String() string { return v.Name }
+
+func (v Version) atLeast(oldest Version) bool {
+	return v.Major > oldest.Major || (v.Major == oldest.Major && v.Minor >= oldest.Minor)
+}
+
+// versionLine matches tmux -V: "tmux 3.8", "tmux 3.5a", or "tmux next-3.9"
+// for a build from its main branch.
+var versionLine = regexp.MustCompile(`^tmux ((?:next-)?(\d+)\.(\d+)[a-z]?)$`)
+
+func parseVersion(out string) (Version, bool) {
+	m := versionLine.FindStringSubmatch(strings.TrimSpace(out))
+	if m == nil {
+		return Version{}, false
+	}
+	major, errMajor := strconv.Atoi(m[2])
+	minor, errMinor := strconv.Atoi(m[3])
+	if errMajor != nil || errMinor != nil {
+		return Version{}, false
+	}
+	return Version{Major: major, Minor: minor, Name: m[1]}, true
+}
+
+// Binary is a usable tmux. Path is resolved through symlinks, so for
+// Homebrew it is the versioned one (/opt/homebrew/Cellar/tmux/3.8/bin/tmux).
+type Binary struct {
+	Path    string
+	Version Version
+}
+
+// Find returns the tmux a new server would run: the first of PATH's and
+// Homebrew's that is minVersion or later. Its ErrNotInstalled and ErrTooOld
+// errors say how to fix the problem on this system.
+func (s *Server) Find(ctx context.Context) (Binary, error) {
+	paths := s.locate()
+	if len(paths) == 0 {
+		return Binary{}, fmt.Errorf("%w: attn runs agents in tmux %s or later; %s", ErrNotInstalled, minVersion, s.fix(nil))
+	}
+	// refused gives a reason per candidate, in order; failed holds the
+	// candidates that couldn't be run at all.
+	var refused []string
+	var failed []error
+	tried := map[string]bool{}
+	for _, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			err = fmt.Errorf("resolve %s: %w", path, err)
+			refused, failed = append(refused, err.Error()), append(failed, err)
+			continue
+		}
+		if tried[resolved] {
+			continue
+		}
+		tried[resolved] = true
+		b, reason, err := s.inspect(ctx, resolved)
+		switch {
+		case err != nil:
+			refused, failed = append(refused, err.Error()), append(failed, err)
+		case reason != "":
+			refused = append(refused, reason)
+		default:
+			return b, nil
+		}
+	}
+	if len(failed) == len(refused) {
+		return Binary{}, errors.Join(failed...)
+	}
+	return Binary{}, fmt.Errorf("%w: %s; attn needs %s or later: %s", ErrTooOld, strings.Join(refused, "; "), minVersion, s.fix(paths))
+}
+
+// fix says how to get a usable tmux, given the paths found too old:
+// Homebrew where attn looks for it (macOS), else the system's packages.
+func (s *Server) fix(tooOld []string) string {
+	switch {
+	case len(s.opts.Homebrew) == 0 && len(tooOld) == 0:
+		return "install it from your system's packages"
+	case len(s.opts.Homebrew) == 0:
+		return "install a newer one from your system's packages"
+	case slices.ContainsFunc(tooOld, func(p string) bool { return slices.Contains(s.opts.Homebrew, p) }):
+		return "upgrade it with brew upgrade tmux"
+	case len(tooOld) == 0:
+		return "install it with brew install tmux"
+	}
+	return "install Homebrew's with brew install tmux"
+}
+
+// inspect runs tmux -V at path. tooOld is set when the version is below
+// minVersion or unreadable.
+func (s *Server) inspect(ctx context.Context, path string) (b Binary, tooOld string, err error) {
+	out, err := s.opts.Run(ctx, procutil.Cmd{Path: path, Args: []string{"-V"}, Env: s.env, Timeout: commandTimeout, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
+	if err != nil {
+		return Binary{}, "", fmt.Errorf("ask %s its version: %w", path, err)
+	}
+	v, ok := parseVersion(string(out))
+	switch {
+	case !ok:
+		return Binary{}, fmt.Sprintf("%s says it is %q, which isn't a version attn knows", path, strings.TrimSpace(string(out))), nil
+	case !v.atLeast(minVersion):
+		return Binary{}, fmt.Sprintf("%s is tmux %s", path, v), nil
+	}
+	return Binary{Path: path, Version: v}, "", nil
+}
+
+// locate lists candidate tmux paths: PATH's first, then Homebrew's.
+func (s *Server) locate() []string {
+	var paths []string
+	if path, err := s.opts.LookPath("tmux"); err == nil {
+		if abs, err := filepath.Abs(path); err == nil {
+			paths = append(paths, abs)
+		}
+	}
+	for _, path := range s.opts.Homebrew {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}

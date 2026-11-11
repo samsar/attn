@@ -1,0 +1,3 @@
+=== RUN   TestParse
+--- PASS: TestParse (0.01s)
+[32mok[0m  	example/parser	0.2s

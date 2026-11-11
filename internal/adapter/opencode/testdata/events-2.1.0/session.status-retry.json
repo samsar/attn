@@ -1,0 +1,14 @@
+{
+  "id": "evt_fake0000000008",
+  "type": "session.status",
+  "created": 1792500064000,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "status": {
+      "type": "retry",
+      "attempt": 1,
+      "message": "PLANTED-retry-message",
+      "next": 2000
+    }
+  }
+}

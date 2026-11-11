@@ -1,0 +1,21 @@
+{
+  "id": "evt_fake0000000005",
+  "type": "session.execution.failed",
+  "created": 1792500140000,
+  "data": {
+    "sessionID": "ses_fakefail0004",
+    "error": {
+      "type": "provider.rate-limit",
+      "message": "PLANTED-error-message",
+      "status": 429,
+      "response": {
+        "body": "PLANTED-response-body"
+      }
+    }
+  },
+  "durable": {
+    "aggregateID": "ses_fakefail0004",
+    "seq": 5,
+    "version": 1
+  }
+}

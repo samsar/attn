@@ -1,0 +1,66 @@
+[
+  {
+    "pid": 3001,
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003001",
+    "name": "delta-d1"
+  },
+  {
+    "pid": 3002,
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003002",
+    "name": "delta-d2",
+    "status": "thinking"
+  },
+  {
+    "pid": 3003,
+    "cwd": "/Users/test/projects/delta",
+    "kind": "daemon",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003003",
+    "status": "busy"
+  },
+  {
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003004",
+    "status": "busy"
+  },
+  42,
+  null,
+  {
+    "pid": "3005",
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "status": "busy"
+  },
+  {
+    "pid": 3006,
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003006",
+    "status": "busy"
+  },
+  {
+    "pid": 3006,
+    "cwd": "/Users/test/projects/duplicate",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000003007",
+    "status": "idle"
+  },
+  {
+    "pid": 9001,
+    "cwd": "/Users/test/projects/delta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000009001",
+    "status": "busy"
+  }
+]

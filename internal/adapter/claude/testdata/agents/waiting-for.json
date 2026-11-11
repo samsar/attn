@@ -1,0 +1,71 @@
+[
+  {
+    "pid": 1001,
+    "cwd": "/Users/test/projects/alpha",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001001",
+    "name": "alpha-a1",
+    "status": "waiting",
+    "waitingFor": "permission prompt"
+  },
+  {
+    "pid": 1002,
+    "cwd": "/Users/test/projects/alpha",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001002",
+    "name": "alpha-a2",
+    "status": "waiting",
+    "waitingFor": "sandbox request"
+  },
+  {
+    "pid": 1003,
+    "cwd": "/Users/test/projects/alpha",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001003",
+    "name": "alpha-a3",
+    "status": "waiting",
+    "waitingFor": "worker request"
+  },
+  {
+    "pid": 1004,
+    "cwd": "/Users/test/projects/beta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001004",
+    "name": "beta-b4",
+    "status": "waiting",
+    "waitingFor": "input needed"
+  },
+  {
+    "pid": 1005,
+    "cwd": "/Users/test/projects/beta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001005",
+    "name": "beta-b5",
+    "status": "waiting",
+    "waitingFor": "dialog open"
+  },
+  {
+    "pid": 1006,
+    "cwd": "/Users/test/projects/gamma",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001006",
+    "name": "gamma-c6",
+    "status": "waiting",
+    "waitingFor": "goal proposal"
+  },
+  {
+    "pid": 1007,
+    "cwd": "/Users/test/projects/gamma",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001007",
+    "name": "gamma-c7",
+    "status": "waiting"
+  }
+]

@@ -1,0 +1,736 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// The keys (?): what each key does in each view, the registry's actions,
+// and rebinding. Select a row, press the rebind key, then the new key: a
+// key free wherever the binding acts is saved to config.yaml at once, one
+// held by another binding there is offered as a swap, and a reserved key
+// (ctrl+c included) is refused with why; esc gives up. The reset key
+// restores a binding's defaults, asking to undo a swap if one is involved.
+// The key pressed as the new key is never acted on.
+
+const (
+	// maxHelpWidth is the keys panel's widest in two columns, wideHelpWidth in
+	// three, when the screen has room.
+	maxHelpWidth  = 78
+	wideHelpWidth = 116
+	// minHelpColumn is the narrowest key column.
+	minHelpColumn = 30
+	// minKeyWidth and maxKeyWidth bound the key column: the widest keys of a
+	// row plus key-cap padding and a gap.
+	minKeyWidth = 8
+	maxKeyWidth = 16
+)
+
+// stage is where a rebinding stands.
+type stage int
+
+const (
+	browsing  stage = iota
+	recording       // the next key pressed is the new key
+	asking          // swap the key with another binding, or reset both?
+	saving          // the change is on its way to the daemon
+)
+
+// keysHelp is the open keys view: the selected and first shown rows, and
+// the rebinding's stage.
+type keysHelp struct {
+	open       bool
+	row, start int
+	stage      stage
+	// change is what the rebinding saves (asked about while asking, sent while
+	// saving); rebound is the binding being changed, other the binding a swap
+	// takes its key from, or a reset restores with it.
+	change  model.KeyChange
+	rebound string
+	other   string
+	// note is the keys view's last message: a refusal or a question.
+	note string
+}
+
+// keyRow is one row of the keys: a binding by name and what it does in its
+// section's view, or a reserved key, shown but never selected.
+type keyRow struct {
+	name, does string
+	reserved   string
+}
+
+type keySection struct {
+	title string
+	rows  []keyRow
+}
+
+// keySections are the keys' sections in selection order: board, agent (all
+// three views), transcript, Archived, Conversations tab, agent view,
+// reserved keys and the keys' own. A binding shows in each section whose
+// view it acts in. helpColumns lays them out.
+func (m Model) keySections() []keySection {
+	board := keySection{"ON THE BOARD", []keyRow{
+		{name: keys.MoveLeft, does: "column left"}, {name: keys.MoveRight, does: "column right"},
+		{name: keys.MoveDown, does: "move down"}, {name: keys.MoveUp, does: "move up"},
+		{name: keys.First, does: "first"}, {name: keys.Last, does: "last"},
+		{name: keys.NextNeedsYou, does: "next that needs you"}, {name: keys.Details, does: "details →"},
+		{name: keys.Transcript, does: "its transcript →"},
+		{name: keys.Archived, does: "archived →"}, {name: keys.Search, does: "search as you type"},
+		{name: keys.New, does: "new agent"}, {name: keys.Chief, does: "chief of staff"}, {name: keys.Quit, does: "quit"},
+	}}
+	shared := keySection{"ON THE AGENT, IN ALL THREE VIEWS", []keyRow{
+		{name: keys.GoToTab, does: "open here, zoom, go to ↗"},
+		{name: keys.OpenTab, does: "open in a tab ↗"},
+		{name: keys.Split, does: "open beside the board ↗"}, {name: keys.Shell, does: "shell beside the board ↗"},
+	}}
+	for _, act := range m.actions {
+		if _, bound := m.keys.binding(act.Name); !bound || !usable(act) {
+			continue
+		}
+		does := strings.ToLower(act.Label) + navArrow(act.Nav)
+		if act.Confirm {
+			does += " (asks first)"
+		}
+		shared.rows = append(shared.rows, keyRow{name: act.Name, does: does})
+	}
+	archived := keySection{"IN THE ARCHIVED VIEW", []keyRow{
+		{name: keys.Search, does: "search as you type"}, {name: keys.PageDown, does: "page down"}, {name: keys.PageUp, does: "page up"},
+	}}
+	if _, bound := m.keys.binding(model.ActionResume); bound {
+		archived.rows = append(archived.rows, keyRow{name: model.ActionResume, does: "bring it back"})
+	}
+	archived.rows = append(archived.rows, keyRow{name: keys.Details, does: "details →"}, keyRow{name: keys.Transcript, does: "its transcript →"},
+		keyRow{name: keys.Back, does: "back ←"})
+	agent := keySection{"IN THE AGENT VIEW", []keyRow{
+		{name: keys.Back, does: "back ←"}, {name: keys.Previous, does: "previous agent"}, {name: keys.Next, does: "next agent"},
+		{name: keys.MoveDown, does: "scroll down"}, {name: keys.MoveUp, does: "scroll up"},
+		{name: keys.PageDown, does: "page down"}, {name: keys.PageUp, does: "page up"},
+		{name: keys.NextTab, does: "next tab"}, {name: keys.PreviousTab, does: "previous tab"},
+		{name: keys.OverviewTab, does: "Overview"}, {name: keys.TranscriptTab, does: "Transcript"},
+		{name: keys.ConversationsTab, does: "Conversations"}, {name: keys.EventsTab, does: "Events"},
+		{name: keys.BackgroundTab, does: "Background"},
+	}}
+	transcript := keySection{"IN A TRANSCRIPT", []keyRow{
+		{name: keys.Expand, does: "whole output"}, {name: keys.Follow, does: "follow it again"},
+		{name: keys.Timestamps, does: "timestamps"}, {name: keys.First, does: "first"}, {name: keys.Last, does: "last, following"},
+	}}
+	conversations := keySection{"ON THE CONVERSATIONS TAB", []keyRow{{name: keys.OpenConversation, does: "its transcript →"}}}
+	background := keySection{"ON THE BACKGROUND TAB", []keyRow{{name: keys.OpenWork, does: "transcript or output →"}}}
+	anywhere := keySection{"ANYWHERE", []keyRow{
+		{name: keys.Help, does: "these keys"}, {name: keys.Palette, does: "the command palette"},
+		{name: keys.Zen, does: strings.ToLower(m.zenLabel())},
+		{reserved: keys.Esc, does: "back ←, always"}, {reserved: keys.CtrlC, does: "quit, always"},
+	}}
+	here := keySection{"IN THE KEYS VIEW", []keyRow{{name: keys.Rebind, does: "rebind the one selected"}, {name: keys.Reset, does: "back to default"}}}
+	return []keySection{board, shared, transcript, archived, conversations, background, agent, anywhere, here}
+}
+
+// helpColumns splits the sections, in order, into n columns of about equal
+// height.
+func helpColumns(sections []keySection, n int) [][]keySection {
+	switch n {
+	case 3:
+		return [][]keySection{sections[:2], sections[2:6], sections[6:]}
+	case 2:
+		return [][]keySection{sections[:3], sections[3:]}
+	}
+	return [][]keySection{sections}
+}
+
+// selectable is every binding row in selection order: down the left
+// column, then the right.
+func (m Model) selectable() []keyRow {
+	var out []keyRow
+	for _, s := range m.keySections() {
+		for _, r := range s.rows {
+			if r.reserved == "" {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// selectedBinding is the selected row's binding.
+func (m Model) selectedBinding() (model.Binding, bool) {
+	rows := m.selectable()
+	if m.help.row >= len(rows) {
+		return model.Binding{}, false
+	}
+	return m.keys.binding(rows[m.help.row].name)
+}
+
+// openHelp opens the keys with the first row selected.
+func (m *Model) openHelp() { m.help = keysHelp{open: true} }
+
+// recording reports whether the keys wait for a new key, which then
+// receives every key press, ctrl+c included.
+func (m Model) recording() bool { return m.help.open && m.help.stage == recording }
+
+// onHelpKey handles a key in the keys view: the new key while recording, y
+// or n while asking about a swap or two-binding reset; otherwise moving,
+// rebinding, resetting, closing, the palette, or switching the view beneath.
+// Nothing else acts.
+func (m Model) onHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	switch m.help.stage {
+	case recording:
+		return m.record(k)
+	case asking:
+		switch k {
+		case "y":
+			return m.saveChange()
+		case "n", keys.Esc:
+			m.help.stage, m.help.note = browsing, ""
+		}
+		return m, nil
+	case browsing, saving:
+	}
+	if k == keys.Esc {
+		m.help = keysHelp{}
+		return m, nil
+	}
+	switch m.keys.in(model.KeyViewKeys, k) {
+	case keys.Back, keys.Help:
+		m.help = keysHelp{}
+	case keys.Palette:
+		m.openPalette()
+		return m, nil
+	case keys.Zen:
+		return m.switchView()
+	case keys.MoveDown:
+		m.help.row, m.help.note = min(m.help.row+1, len(m.selectable())-1), ""
+	case keys.MoveUp:
+		m.help.row, m.help.note = max(m.help.row-1, 0), ""
+	case keys.PageDown:
+		m.pageHelp(1)
+		return m, nil
+	case keys.PageUp:
+		m.pageHelp(-1)
+		return m, nil
+	case keys.Rebind:
+		if _, ok := m.selectedBinding(); ok && m.help.stage == browsing && m.canSaveKeys() {
+			m.help.stage, m.help.note = recording, ""
+		}
+	case keys.Reset:
+		if m.help.stage == browsing && m.canSaveKeys() {
+			return m.resetSelected()
+		}
+	}
+	m.trackHelp()
+	return m, nil
+}
+
+// canSaveKeys reports whether the daemon serves keys, and so accepts
+// changes; if not, the note says so.
+func (m *Model) canSaveKeys() bool {
+	if !m.keys.served {
+		m.help.note = "this daemon can't save keys: it runs an attn from before your keys (attn daemon restart runs this one)"
+	}
+	return m.keys.served
+}
+
+// record takes k as the selected binding's new key: saved at once if free
+// wherever it acts, asked about if another binding has it there, refused
+// with why if no binding can take it (ctrl+c and reserved keys) or a swap
+// would leave a key bound twice; then another key can be pressed. Esc gives
+// up.
+func (m Model) record(k string) (tea.Model, tea.Cmd) {
+	if k == keys.Esc {
+		m.help.stage, m.help.note = browsing, ""
+		return m, nil
+	}
+	b, ok := m.selectedBinding()
+	if !ok {
+		m.help.stage = browsing
+		return m, nil
+	}
+	key, err := keys.Parse(k)
+	if err != nil {
+		m.help.note = err.Error()
+		return m, nil
+	}
+	set, other, err := keys.Rebinding(m.keys.bindings, b.Name, key)
+	if err != nil {
+		m.help.note = strings.TrimPrefix(err.Error(), keys.ErrRebind.Error()+": ")
+		return m, nil
+	}
+	m.help.change, m.help.rebound, m.help.other = model.KeyChange{Set: set}, b.Name, ""
+	if other == nil {
+		return m.saveChange()
+	}
+	m.help.stage, m.help.other = asking, other.Binding.Name
+	m.help.note = fmt.Sprintf("%s is already %s: swap them?", keys.Cap(key), other)
+	if len(b.Keys) == 0 {
+		m.help.note = fmt.Sprintf("%s is already %s: take it from %s, which keeps no key?", keys.Cap(key), other, other.Binding.Label)
+	}
+	return m, nil
+}
+
+// resetSelected restores the selected binding's defaults: at once if no
+// other binding now has one of them; after asking if that binding can also
+// return to its defaults (undoing a swap); refused with why if the defaults
+// are already set or restoring would bind a key twice.
+func (m Model) resetSelected() (tea.Model, tea.Cmd) {
+	b, ok := m.selectedBinding()
+	switch {
+	case !ok:
+		return m, nil
+	case !b.Yours:
+		m.help.note = b.Label + " has default keys already"
+		return m, nil
+	}
+	reset, key, err := keys.Resetting(m.keys.bindings, b.Name)
+	if err != nil {
+		m.help.note = strings.TrimPrefix(err.Error(), keys.ErrReset.Error()+": ")
+		return m, nil
+	}
+	m.help.change, m.help.rebound, m.help.other = model.KeyChange{Reset: reset}, b.Name, ""
+	if len(reset) == 1 {
+		return m.saveChange()
+	}
+	other, _ := m.keys.binding(reset[1])
+	m.help.stage, m.help.other = asking, other.Name
+	m.help.note = fmt.Sprintf("%s is %s now: put both back to default?", keys.Cap(key), other.Label)
+	return m, nil
+}
+
+// keysSavedMsg is the result of a key change: the daemon's resulting keys.
+type keysSavedMsg struct {
+	change         model.KeyChange
+	rebound, other string
+	keys           model.KeyMap
+	err            error
+}
+
+func (m Model) saveChange() (tea.Model, tea.Cmd) {
+	m.help.stage, m.help.note = saving, ""
+	ctx, api, change, rebound, other := m.ctx, m.api, m.help.change, m.help.rebound, m.help.other
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		km, err := api.ChangeKeys(ctx, change)
+		return keysSavedMsg{change: change, rebound: rebound, other: other, keys: km, err: err}
+	}
+}
+
+// onKeysSaved takes in the keys a change returned and toasts it; a failed
+// change is reported in the keys view while open, else in a toast.
+func (m Model) onKeysSaved(msg keysSavedMsg) (tea.Model, tea.Cmd) {
+	if m.help.stage == saving {
+		m.help.stage = browsing
+	}
+	if msg.err != nil {
+		label := msg.rebound
+		if b, ok := m.keys.binding(msg.rebound); ok {
+			label = b.Label
+		}
+		text := "rebind " + label + ": " + cleanErr(msg.err)
+		if m.help.open {
+			m.help.note = text
+		} else {
+			m.addToast(toastErr, text)
+		}
+		return m, nil
+	}
+	m.keys = servedKeymap(msg.keys, m.actions)
+	m.addToast(toastOK, m.savedText(msg))
+	return m, nil
+}
+
+// savedText says what a saved change did to the keys.
+func (m Model) savedText(msg keysSavedMsg) string {
+	label := func(name string) string {
+		b, _ := m.keys.binding(name)
+		return b.Label
+	}
+	when, end := "now", "saved in config.yaml"
+	if len(msg.change.Reset) > 0 {
+		when, end = "again", "back to default; config.yaml no longer sets it"
+		if msg.other != "" {
+			end = "back to default; config.yaml no longer sets them"
+		}
+	}
+	text := fmt.Sprintf("%s is %s %s", label(msg.rebound), m.keys.caps(msg.rebound), when)
+	if msg.other != "" {
+		text += fmt.Sprintf(", and %s %s", label(msg.other), m.keys.caps(msg.other))
+	}
+	return text + ", " + end
+}
+
+// trackHelp scrolls the selected row into view, with its section title
+// when it is the section's first (titledHelp).
+func (m *Model) trackHelp() {
+	lines, at := m.keyLines(m.helpWidth() - 3)
+	m.help.start, _ = m.titledHelp(len(lines), at, m.help.start)
+}
+
+// titledHelp is the lines [start, end) of the keys' n lines that show the
+// selected row from start, given each row's position at (keyLines),
+// including its section title when it is the first row, as the palette does
+// with headings.
+func (m Model) titledHelp(n int, at []keyAt, start int) (int, int) {
+	room := m.helpRoom()
+	if m.help.row < len(at) {
+		start, _ = rowStack.window(n, room, at[m.help.row].head, start)
+	}
+	return rowStack.window(n, room, m.helpLine(at), start)
+}
+
+// pageHelp turns the keys a page in direction d (1 down, -1 up) by lines,
+// as a list turns its rows (stack.turn). The row it selects (pagedRow) is
+// visible whatever note shows under the keys, assuming the longest; going
+// up, the window then turns within the room the row's own note leaves, so
+// the kept line shows last. Selecting a section's first row brings its title
+// into view (titledHelp), but going down only if the window still shows a
+// new line: in a one- or two-line window, the title sits just above the
+// kept row and showing it would undo the page on every press. If the window
+// already shows that end, it stays and the selection goes to the furthest
+// row shown (furthestRow).
+func (m *Model) pageHelp(d int) {
+	lines, at := m.keyLines(m.helpWidth() - 3)
+	if len(at) == 0 {
+		return
+	}
+	n := len(lines)
+	shown, end := rowStack.window(n, m.helpRoom(), m.helpLine(at), m.help.start)
+	m.help.note = ""
+	least := m.helpRoomOver(maxNoteLines)
+	start, line, ok := rowStack.turn(n, least, shown, end, d)
+	if !ok {
+		m.help.row = furthestRow(at, d, shown, end)
+		return
+	}
+	start, last := rowStack.window(n, least, line, start)
+	m.help.row = pagedRow(at, m.help.row, d, line, start, last)
+	if d < 0 {
+		start, _, _ = rowStack.turn(n, m.helpRoom(), shown, end, d)
+	}
+	m.help.start = start
+	if titled, last := m.titledHelp(n, at, start); d < 0 || last > end {
+		m.help.start = titled
+	}
+}
+
+// pagedRow is the row a page in direction d selects from row, given each
+// row's position at, the window then showing [start, end) and line being
+// the one the page brought to its edge: the row nearest row in j/k order
+// between that line and the window's other end; if a small window shows no
+// row there (a section's blank line and title, the reserved keys), the
+// first row past them, which the window follows, so no row goes by unseen.
+func pagedRow(at []keyAt, row, d, line, start, end int) int {
+	lo, hi := line, end-1
+	if d < 0 {
+		lo, hi = start, line
+	}
+	if r, found := nearestRow(at, row, d, func(l int) bool { return l >= lo && l <= hi }); found {
+		return r
+	}
+	next, found := 0, false
+	for _, a := range at {
+		if d*(a.line-line) > 0 && (!found || d*(a.line-next) < 0) {
+			next, found = a.line, true
+		}
+	}
+	if !found {
+		return row
+	}
+	r, _ := nearestRow(at, row, d, func(l int) bool { return l == next })
+	return r
+}
+
+// furthestRow is the row furthest in direction d, in j/k order, among those
+// the lines [start, end) show: where a page goes when the window already
+// shows that end, as vim's cursor goes to the last or first line.
+func furthestRow(at []keyAt, d, start, end int) int {
+	far := 0
+	if d > 0 {
+		far = len(at) - 1
+	}
+	r, _ := nearestRow(at, far, d, func(l int) bool { return l >= start && l < end })
+	return r
+}
+
+// nearestRow is the row of at nearest row whose line satisfies in, looking
+// in direction d first, then the other way; found is false (and the result
+// row) when none does.
+func nearestRow(at []keyAt, row, d int, in func(line int) bool) (int, bool) {
+	for _, way := range []int{d, -d} {
+		for i := row; i >= 0 && i < len(at); i += way {
+			if in(at[i].line) {
+				return i, true
+			}
+		}
+	}
+	return row, false
+}
+
+// helpLine is the selected row's line, given every row's position at
+// (keyLines).
+func (m Model) helpLine(at []keyAt) int {
+	if m.help.row < len(at) {
+		return at[m.help.row].line
+	}
+	return 0
+}
+
+// helpBox is the keys, in two columns when they fit, under a fixed title,
+// with a line about the selected binding or the rebinding in progress. Keys
+// taller than the screen scroll with the selection, the first and last rows
+// counting those above and below.
+func (m Model) helpBox() string {
+	w := m.helpWidth()
+	inner := w - 3
+	lines, at := m.keyLines(inner)
+	room := m.helpRoom()
+	start, end := rowStack.window(len(lines), room, m.helpLine(at), m.help.start)
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	shown := slices.Clone(lines[start:end])
+	if start > 0 {
+		shown = append([]string{faint.Render(fmt.Sprintf("▲ %d more lines", start))}, shown...)
+	}
+	if end < len(lines) {
+		shown = append(shown, faint.Render(fmt.Sprintf("▼ %d more lines", len(lines)-end)))
+	}
+	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Keys")
+	out := append([]string{spread(title, m.helpHints(inner-lipgloss.Width(title)-2), inner), ""}, shown...)
+	out = append(out, "")
+	out = append(out, m.helpNote(inner)...)
+	return m.panel(out, w, m.pal.accent)
+}
+
+// helpHints are the keys view's own hints, as many as fit in w: select and
+// reset drop first, then rebind; close stays.
+func (m Model) helpHints(w int) string {
+	selecting := m.keys.pairOf(keys.MoveDown, keys.MoveUp, " ", "select")
+	rebinding, resetting := m.keys.pair(keys.Rebind, "rebind"), m.keys.pair(keys.Reset, "default")
+	closing := []string{keys.Esc, "close"}
+	var hints string
+	for _, form := range [][]string{
+		slices.Concat(selecting, rebinding, resetting, closing),
+		slices.Concat(selecting, rebinding, closing),
+		slices.Concat(rebinding, closing),
+		closing,
+	} {
+		if hints = m.pal.keyHints(form...); lipgloss.Width(hints) <= w {
+			break
+		}
+	}
+	return hints
+}
+
+// helpWidth is the keys panel's width, bar and margins included.
+func (m Model) helpWidth() int {
+	if m.w-4 >= wideHelpWidth {
+		return wideHelpWidth
+	}
+	return min(maxHelpWidth, m.w-4)
+}
+
+// maxNoteLines is the most lines the note under the keys wraps to.
+const maxNoteLines = 3
+
+// helpRoom is the rows of keys that fit below the panel's padding and title
+// and above the note.
+func (m Model) helpRoom() int { return m.helpRoomOver(len(m.helpNote(m.helpWidth() - 3))) }
+
+// helpRoomOver is helpRoom above a note of lines lines.
+func (m Model) helpRoomOver(lines int) int { return max(m.h-5-lines, 1) }
+
+// helpNote is the text under the keys, wrapped to w: the pending question or
+// refusal; otherwise the selected binding, where it acts, and whether its
+// keys are yours.
+func (m Model) helpNote(w int) []string {
+	b, _ := m.selectedBinding()
+	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
+	warn := lipgloss.NewStyle().Foreground(m.pal.stuck)
+	errored := lipgloss.NewStyle().Foreground(m.pal.errored)
+	var line string
+	switch {
+	case m.help.stage == asking:
+		yes := "swap"
+		if len(m.help.change.Reset) > 0 {
+			yes = "put both back"
+		}
+		return append(wrapNote(warn.Render(m.help.note), w), m.pal.keyHints("y", yes, "n", "keep them"))
+	case m.help.stage == recording && m.help.note != "":
+		line = errored.Render(m.help.note + "; press another key, or esc")
+	case m.help.stage == recording:
+		line = accent.Render("press the new key for " + b.Label + " · esc gives up · esc and ctrl+c are reserved")
+	case m.help.stage == saving:
+		line = lipgloss.NewStyle().Foreground(m.pal.faint).Render("saving in config.yaml…")
+	case m.help.note != "":
+		line = errored.Render(m.help.note)
+	default:
+		line = m.aboutBinding(b)
+	}
+	return wrapNote(line, w)
+}
+
+// wrapNote wraps line to w and cuts it to maxNoteLines.
+func wrapNote(line string, w int) []string {
+	lines := strings.Split(ansi.Wrap(line, w, ""), "\n")
+	if len(lines) > maxNoteLines {
+		lines = lines[:maxNoteLines]
+		lines[maxNoteLines-1] = ansi.Truncate(lines[maxNoteLines-1]+" …", w, "…")
+	}
+	return lines
+}
+
+// aboutBinding says where b acts and whether its keys are yours or its
+// defaults.
+func (m Model) aboutBinding(b model.Binding) string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	label := b.Label
+	if b.Name == keys.Zen {
+		label = m.zenLabel()
+	}
+	text := label + " · " + keys.ViewsWords(b.Views) + " · "
+	defaults := make([]string, len(b.Defaults))
+	for i, k := range b.Defaults {
+		defaults[i] = keys.Cap(k)
+	}
+	switch {
+	case b.Yours && len(defaults) == 0:
+		text += "yours, with no default"
+	case b.Yours:
+		text += "yours; " + strings.Join(defaults, " ") + " by default"
+	default:
+		text += "default"
+	}
+	return subtle.Render(text)
+}
+
+// keyAt is a binding row's position in the keys' lines: on line, with its
+// section title on head if it is the section's first, else head is line.
+type keyAt struct{ line, head int }
+
+// keyLines is every key section, inner cells wide, in three or two columns
+// when they fit, else stacked, plus each binding row's position, in
+// selection order (selectable).
+func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
+	sections := m.keySections()
+	row := 0
+	// Each column's keys are as wide as its own widest.
+	render := func(sections []keySection, w int) ([]string, []keyAt) {
+		kw := m.keyWidth(sections)
+		var out []string
+		var rows []keyAt
+		for i, s := range sections {
+			if i > 0 {
+				out = append(out, "")
+			}
+			title := len(out)
+			out = append(out, m.sectionTitle(s.title))
+			first := true
+			for _, r := range s.rows {
+				selected := r.reserved == "" && row == m.help.row
+				if r.reserved == "" {
+					at := keyAt{line: len(out), head: len(out)}
+					if first {
+						at.head, first = title, false
+					}
+					rows = append(rows, at)
+					row++
+				}
+				out = append(out, m.keyRowLine(r, kw, w, selected))
+			}
+		}
+		return out, rows
+	}
+	for _, n := range []int{3, 2} {
+		w := (inner - sectionGap*(n-1)) / n
+		if w < minHelpColumn {
+			continue
+		}
+		width := 0
+		for i, col := range helpColumns(sections, n) {
+			l, rows := render(col, w)
+			at = append(at, rows...)
+			if i == 0 {
+				lines, width = l, w
+				continue
+			}
+			lines, width = beside(lines, l, width), width+sectionGap+w
+		}
+		return lines, at
+	}
+	for i, col := range helpColumns(sections, 1) {
+		l, rows := render(col, inner)
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		for _, r := range rows {
+			at = append(at, keyAt{line: len(lines) + r.line, head: len(lines) + r.head})
+		}
+		lines = append(lines, l...)
+	}
+	return lines, at
+}
+
+// keyWidth is the key column's width: the widest keys of a row plus key-cap
+// padding and a gap, within its bounds.
+func (m Model) keyWidth(sections []keySection) int {
+	w := 0
+	for _, s := range sections {
+		for _, r := range s.rows {
+			w = max(w, lipgloss.Width(m.rowCaps(r)))
+		}
+	}
+	return min(max(w+3, minKeyWidth), maxKeyWidth)
+}
+
+// rowCaps is r's keys as key caps show them.
+func (m Model) rowCaps(r keyRow) string {
+	if r.reserved != "" {
+		return r.reserved
+	}
+	return m.keys.caps(r.name)
+}
+
+// keyRowLine is r, w cells wide with keys kw: key caps, then what it does;
+// your own keys in the accent color and marked; the selected row marked on
+// the selection surface.
+func (m Model) keyRowLine(r keyRow, kw, w int, selected bool) string {
+	b, _ := m.keys.binding(r.name)
+	capColor := m.pal.strong
+	if b.Yours {
+		capColor = m.pal.accent
+	}
+	capped := lipgloss.NewStyle().Foreground(capColor).Background(m.pal.keyBg).Bold(true).Padding(0, 1).Render(m.rowCaps(r))
+	does := lipgloss.NewStyle().Foreground(m.pal.text).Render(r.does)
+	if r.reserved != "" {
+		does = lipgloss.NewStyle().Foreground(m.pal.subtle).Render(r.does)
+	}
+	if b.Yours {
+		does += lipgloss.NewStyle().Foreground(m.pal.accent).Render("  yours")
+	}
+	if !selected {
+		return " " + fit(capped, kw) + does
+	}
+	mark := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("›")
+	return withBg(mark+fit(capped, kw)+does, w, m.pal.selected)
+}
+
+// navArrow is the arrow a key hint gets for where its action takes you.
+func navArrow(n model.Nav) string {
+	switch n {
+	case model.NavDeeper:
+		return " →"
+	case model.NavBack:
+		return " ←"
+	case model.NavLeave:
+		return " ↗"
+	case model.NavInPlace:
+	}
+	return ""
+}

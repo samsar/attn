@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › chief ───────────────────────────────────────────────────────────────────────────────────────────────────── 
+  the chief of staff's desk, beside the board                                                                   ?  keys 
+
+ THE DESK                                                                                                               
+ state        ◆ needs you · turn done                                                                                   
+ since        1h ago                                                                                                    
+ harness      claude                                                                                                    
+ claude       2.1.304 · 2.1.306 installed · claude-opus-5-5                                                             
+ home         /Users/test/.attn/chief                                                                                   
+ config       /Users/test/.attn/chief-config/claude                                                                     
+ attach       attn attach chief                                                                                         
+ running      since 3h ago                                                                                              
+ build        v0.8.0 · attn is v0.9.0 now                                                                               
+ context      ━━━━ 42%                                                                                                  
+ reload       onto build v0.9.0 and Claude 2.1.306 · waits for its turn to end                                          
+ last reload  1d ago · its prompt changed · done                                                                        
+ shift change not yet                                                                                                   
+                                                                                                                        
+ ERRANDS                                                                                                                
+ reading them…                                                                                                          
+                                                                                                                        
+ HOW TO START IT                                                                                                        
+ ~ shows the desk in the board's place, starting it first if none runs; ctrl+\ brings the board back                    
+ attn chief opens it in any terminal, resuming its last conversation; n, attn chief --new or the palette's New chief    
+ desk begins another, the one running ending once its turn does                                                         
+ attn restarts the desk by itself when attn's build, its prompt or the Claude installed changes, at its next safe       
+ point, its conversation going on                                                                                       
+ its words are prompt.md in its home, written again at each start; yours, prompt.local.md beside it, come after them    
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ~  open the desk   n  new desk   esc  board ←                                                       ctrl+z  show less 

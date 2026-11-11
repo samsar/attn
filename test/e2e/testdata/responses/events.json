@@ -1,0 +1,29 @@
+{
+  "agent": "<agent delta>",
+  "events": [
+    {
+      "seq": "<varies>",
+      "at": "<time>",
+      "source": "hook",
+      "type": "activity",
+      "session_id": "00000000-0000-4000-8000-0000000000d4",
+      "summary": "running",
+      "payload": {
+        "activity": "running"
+      }
+    },
+    {
+      "seq": "<varies>",
+      "at": "<time>",
+      "source": "poll",
+      "type": "agent.adopted",
+      "session_id": "00000000-0000-4000-8000-0000000000d4",
+      "summary": "attn found it: needs you · turn done",
+      "payload": {
+        "run": "<run delta>",
+        "activity": "needs_you",
+        "because": "turn_done"
+      }
+    }
+  ]
+}

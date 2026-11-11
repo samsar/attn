@@ -1,0 +1,14 @@
+{
+  "id": "evt_fake0000000006",
+  "type": "session.execution.interrupted",
+  "created": 1792500130000,
+  "data": {
+    "sessionID": "ses_fakeintr0003",
+    "reason": "user"
+  },
+  "durable": {
+    "aggregateID": "ses_fakeintr0003",
+    "seq": 6,
+    "version": 1
+  }
+}

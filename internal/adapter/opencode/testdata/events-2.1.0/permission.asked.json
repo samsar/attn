@@ -1,0 +1,24 @@
+{
+  "id": "evt_fake0000000011",
+  "type": "permission.asked",
+  "created": 1792500065000,
+  "data": {
+    "id": "per_fake0001",
+    "sessionID": "ses_fakeroot0001",
+    "action": "bash",
+    "resources": [
+      "git push origin fake-branch"
+    ],
+    "save": [
+      "git push *"
+    ],
+    "metadata": {
+      "command": "PLANTED-metadata"
+    },
+    "source": {
+      "type": "tool",
+      "messageID": "msg_fake0008",
+      "id": "call_fake5"
+    }
+  }
+}

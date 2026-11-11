@@ -1,0 +1,130 @@
+a-0000000000a1 “fix token refresh race” · approve Bash: git push · for 14m · unread
+card, version 4:
+the session's own title: “Refresh tokens”
+goal: “no 401s after a deploy” (you, 1d ago, version 1)
+done when: “the soak test passes” (you, 5h ago, version 2)
+where it stands: “the fix is pushed, waiting on the soak test” (chief, 10m ago, version 4, changed since the user looked)
+how it's going: watch: “the soak test keeps timing out” (chief, 10m ago, version 4, changed since the user looked)
+decisions (chief, 2h ago, version 3, changed since the user looked):
+- “refresh under a lock, not a queue”
+links (you, 5h ago, version 2):
+- https://github.com/test/api/pull/12 the PR
+asks: approval, Bash git push
+folder: /Users/test/projects/api, on test-mac
+harness: claude
+run: pid 4101, adopted, iTerm2 /dev/ttys003, claude-opus-5-5, 2.1.302, context 62% of 200000 tokens
+conversations: 2
+- 2, session 00000000-0000-4000-8000-0000000000a1: current · its process runs
+- 1, session 00000000-0000-4000-8000-0000000000a0: /clear or /resume began the next
+---
+{
+  "asks": {
+    "kind": "approval",
+    "since": "2026-10-16T11:46:00Z",
+    "tool": "Bash",
+    "wants": "git push"
+  },
+  "because": "approval",
+  "card": {
+    "decisions": {
+      "at": "2026-10-16T10:00:00Z",
+      "by": "chief",
+      "changed": true,
+      "value": [
+        "refresh under a lock, not a queue"
+      ],
+      "version": 3
+    },
+    "done_when": {
+      "at": "2026-10-16T07:00:00Z",
+      "by": "you",
+      "value": "the soak test passes",
+      "version": 2
+    },
+    "goal": {
+      "at": "2026-10-15T10:00:00Z",
+      "by": "you",
+      "value": "no 401s after a deploy",
+      "version": 1
+    },
+    "health": {
+      "at": "2026-10-16T11:50:00Z",
+      "by": "chief",
+      "changed": true,
+      "value": {
+        "verdict": "watch",
+        "why": "the soak test keeps timing out"
+      },
+      "version": 4
+    },
+    "links": {
+      "at": "2026-10-16T07:00:00Z",
+      "by": "you",
+      "value": [
+        {
+          "label": "the PR",
+          "url": "https://github.com/test/api/pull/12"
+        }
+      ],
+      "version": 2
+    },
+    "needs": {
+      "value": ""
+    },
+    "next_step": {
+      "value": ""
+    },
+    "session_title": "Refresh tokens",
+    "stands": {
+      "at": "2026-10-16T11:50:00Z",
+      "by": "chief",
+      "changed": true,
+      "value": "the fix is pushed, waiting on the soak test",
+      "version": 4
+    },
+    "title": {
+      "at": "2026-10-15T10:00:00Z",
+      "by": "you",
+      "value": "fix token refresh race",
+      "version": 1
+    },
+    "version": 4
+  },
+  "conversations": [
+    {
+      "end": "current · its process runs",
+      "number": 2,
+      "session_id": "00000000-0000-4000-8000-0000000000a1",
+      "started_at": "2026-10-16T09:00:00Z"
+    },
+    {
+      "end": "/clear or /resume began the next",
+      "ended_at": "2026-10-16T09:00:00Z",
+      "number": 1,
+      "session_id": "00000000-0000-4000-8000-0000000000a0",
+      "started_at": "2026-10-16T07:00:00Z"
+    }
+  ],
+  "detail": "approve Bash: git push",
+  "folder": "/Users/test/projects/api",
+  "for": "14m",
+  "harness": "claude",
+  "host": "test-mac",
+  "id": "a-0000000000a1",
+  "run": {
+    "context": {
+      "used_percent": 62,
+      "used_tokens": 124000,
+      "window_tokens": 200000
+    },
+    "model": "claude-opus-5-5",
+    "pid": 4101,
+    "runtime": "adopted",
+    "version": "2.1.302",
+    "where": "iTerm2 /dev/ttys003"
+  },
+  "session_id": "00000000-0000-4000-8000-0000000000a1",
+  "since": "2026-10-16T11:46:00Z",
+  "status": "needs_you",
+  "unread": true
+}

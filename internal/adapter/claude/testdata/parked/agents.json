@@ -1,0 +1,33 @@
+[
+  {
+    "pid": 1201,
+    "cwd": "/Users/test/projects/beta",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000001201",
+    "name": "beta-b1",
+    "status": "idle"
+  },
+  {
+    "pid": 2101,
+    "id": "5f3e9a1c",
+    "cwd": "/Users/test/projects/alpha",
+    "kind": "background",
+    "startedAt": 1790805437600,
+    "sessionId": "5f3e9a1c-0000-4000-8000-000000002101",
+    "name": "alpha-fork-a1",
+    "status": "idle",
+    "state": "blocked"
+  },
+  {
+    "pid": 2102,
+    "id": "6a7b8c9d",
+    "cwd": "/Users/test/projects/gamma",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "6a7b8c9d-0000-4000-8000-000000002102",
+    "name": "gamma-g1",
+    "status": "busy",
+    "state": "working"
+  }
+]

@@ -1,0 +1,243 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/runtime/tmux"
+)
+
+// yours is a Claude you started in your own terminal tab, as the poll
+// lists it.
+func yours(pid int, began time.Time) node.Run {
+	return node.Run{
+		Key: node.ProcessKey(pid, began), PID: pid, StartedAt: began, Kind: model.KindInteractive,
+		Terminal: model.TerminalITerm2, Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone,
+	}
+}
+
+func runArgsOf(t *testing.T, n *Node, key string) ([]string, bool) {
+	t.Helper()
+	for _, r := range n.Snapshot().Runs {
+		if r.Key == key {
+			return r.Args, r.ArgsRead
+		}
+	}
+	t.Fatalf("no run %s", key)
+	return nil, false
+}
+
+// Arguments are read once per unhosted interactive process, prompt left
+// out. Nothing is read for a hosted run, a background job, or a reused
+// pid, and nothing counts as read for an unreadable or retitled process.
+func TestReadArgs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.UnixMicro(1_700_000_000_000_000)
+		mine, hosted, job, reused, unreadable := yours(4242, began), yours(4300, began), yours(4400, began), yours(4500, began), yours(4600, began)
+		retitled := yours(4700, began)
+		hosted.Terminal = model.TerminalTmux
+		job.Kind = model.KindBackground
+		procs := &fakeProcesses{
+			procs: []platform.Proc{
+				{PID: 4242, Start: began}, {PID: 4300, Start: began}, {PID: 4400, Start: began},
+				{PID: 4500, Start: began.Add(time.Hour)}, {PID: 4600, Start: began}, {PID: 4700, Start: began},
+			},
+			args: map[int][]string{
+				4242: {"claude", "--model", "opus", "fix the flaky test"},
+				4300: {"claude"}, 4400: {"claude"}, 4500: {"claude"},
+			},
+			errs:     map[int]error{4600: errors.New("sysctl: operation not permitted")},
+			readErrs: map[int]error{4700: fmt.Errorf("pid 4700: %w", platform.ErrArgsOverwritten)},
+		}
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 4300})
+		obs := &fakeObserver{runs: []node.Run{mine, hosted, job, reused, unreadable, retitled}}
+		n := startWith(t, obs, Options{Processes: procs, Runtime: rt})
+
+		args, read := runArgsOf(t, n, mine.Key)
+		if !read || !slices.Equal(args, []string{"--model", "opus"}) {
+			t.Errorf("your session: %q, read %t; want its options, its prompt left out", args, read)
+		}
+		for _, r := range []node.Run{hosted, job, reused, retitled} {
+			if args, read := runArgsOf(t, n, r.Key); read || args != nil {
+				t.Errorf("run %s: %q, read %t; want nothing read", r.Key, args, read)
+			}
+		}
+		if got := procs.readPIDs(); !slices.Equal(got, []int{4242}) {
+			t.Errorf("read the arguments of %v, want 4242's alone", got)
+		}
+
+		// A process's arguments don't change, so they are read once.
+		procs.mu.Lock()
+		procs.args[4242] = []string{"claude", "--model", "sonnet"}
+		procs.errs[4600] = nil
+		procs.mu.Unlock()
+		time.Sleep(idleInterval)
+		synctest.Wait()
+		if args, _ := runArgsOf(t, n, mine.Key); !slices.Equal(args, []string{"--model", "opus"}) {
+			t.Errorf("after another poll: %q, want what it read first", args)
+		}
+		if args, read := runArgsOf(t, n, unreadable.Key); read || args != nil {
+			t.Errorf("one that couldn't be read: %q, read %t; still nothing", args, read)
+		}
+		if got := procs.readPIDs(); !slices.Equal(got, []int{4242}) {
+			t.Errorf("read the arguments of %v after another poll, want nothing more", got)
+		}
+	})
+}
+
+// End signals only a verified process: one gone or whose pid was reused
+// counts as ended with nothing sent. It waits up to Claude's shutdown time,
+// then returns ErrNotExited. Asked again, it signals again.
+func TestEnd(t *testing.T) {
+	began := time.UnixMicro(1_700_000_000_000_000)
+	key := node.ProcessKey(4242, began)
+	for _, tt := range []struct {
+		name    string
+		procs   []platform.Proc
+		linger  time.Duration // -1: never exits
+		key     string
+		want    error
+		signals int
+		took    time.Duration
+	}{
+		{"at once", []platform.Proc{{PID: 4242, Start: began}}, 0, key, nil, 1, 0},
+		{"after its shutdown", []platform.Proc{{PID: 4242, Start: began}}, 30 * time.Second, key, nil, 1, 30 * time.Second},
+		{"never", []platform.Proc{{PID: 4242, Start: began}}, -1, key, node.ErrNotExited, 1, claude.ShutdownWait(nil)},
+		{"gone already", nil, 0, key, nil, 0, 0},
+		{"its pid another's", []platform.Proc{{PID: 4242, Start: began.Add(time.Minute)}}, 0, key, nil, 0, 0},
+		{"no process's key", []platform.Proc{{PID: 4242, Start: began}}, 0, "bg:4242", node.ErrNoRun, 0, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			procs := &fakeProcesses{procs: tt.procs, lingers: map[int]bool{4242: tt.linger != 0}}
+			var logs syncBuffer
+			n := newNode(&fakeObserver{}, Options{Processes: procs, Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+			if tt.linger > 0 {
+				go func() {
+					time.Sleep(tt.linger)
+					procs.exit(4242)
+				}()
+			}
+			start := time.Now()
+			err := n.End(t.Context(), tt.key)
+			if !errors.Is(err, tt.want) || (tt.want == nil && err != nil) {
+				t.Errorf("%s: End = %v, want %v", tt.name, err, tt.want)
+			}
+			if took := time.Since(start); took < tt.took || took > tt.took+endPace {
+				t.Errorf("%s: took %v, want %v", tt.name, took, tt.took)
+			}
+			sent := procs.signals()
+			if len(sent) != tt.signals || slices.ContainsFunc(sent, func(s signalled) bool { return s.pid != 4242 || s.sig != syscall.SIGTERM }) {
+				t.Errorf("%s: sent %v, want SIGTERM to 4242 %d times", tt.name, sent, tt.signals)
+			}
+			if asked := strings.Contains(logs.String(), `"harness":"claude","pid":4242`); asked != (tt.signals > 0) {
+				t.Errorf("%s: the log names the harness it asked to end: %t, want %t\n%s", tt.name, asked, tt.signals > 0, logs.String())
+			}
+		})
+	}
+
+	// After the signal, failed checks don't mean it exited: End keeps
+	// checking, and returns ErrNotExited if the wait runs out.
+	for _, exits := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			procs := &fakeProcesses{
+				procs: []platform.Proc{{PID: 4242, Start: began}}, lingers: map[int]bool{4242: true},
+				blinds: map[int]bool{4242: true}, errs: map[int]error{},
+			}
+			n := newNode(&fakeObserver{}, Options{Processes: procs, Log: slog.New(slog.DiscardHandler)})
+			if exits {
+				go func() {
+					time.Sleep(10 * time.Second)
+					procs.exit(4242)
+				}()
+			}
+			switch err := n.End(t.Context(), key); {
+			case exits && err != nil:
+				t.Errorf("its looks failing, then gone: End = %v", err)
+			case !exits && !errors.Is(err, node.ErrNotExited):
+				t.Errorf("its looks failing to the end: End = %v, want ErrNotExited", err)
+			}
+		})
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		procs := &fakeProcesses{procs: []platform.Proc{{PID: 4242, Start: began}}, lingers: map[int]bool{4242: true}}
+		n := newNode(&fakeObserver{}, Options{Processes: procs, Log: slog.New(slog.DiscardHandler)})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if err := n.End(ctx, key); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("cut short: %v", err)
+		}
+		// Retried, as the next daemon would: signalled again, and ended
+		// once it exits.
+		go func() {
+			time.Sleep(5 * time.Second)
+			procs.exit(4242)
+		}()
+		if err := n.End(t.Context(), key); err != nil {
+			t.Errorf("asked again: %v", err)
+		}
+		if sent := procs.signals(); len(sent) != 2 {
+			t.Errorf("sent %v, want SIGTERM twice", sent)
+		}
+	})
+}
+
+// LeftBehind skips variables naming the terminal, set by tmux in a pane,
+// or set per process by a shell or macOS, and reads only the process its
+// key names.
+func TestLeftBehind(t *testing.T) {
+	began := time.UnixMicro(1_700_000_000_000_000)
+	key := node.ProcessKey(4242, began)
+	procs := &fakeProcesses{
+		procs: []platform.Proc{{PID: 4242, Start: began}, {PID: 4243, Start: began}},
+		env: map[int][]string{4242: {
+			"PATH=/work/.venv/bin:/usr/bin", "VIRTUAL_ENV=/work/.venv", "AWS_PROFILE=dev", "HOME=/Users/someone", "EMPTY=",
+			"TERM=xterm-256color", "TERM_PROGRAM=iTerm.app", "ITERM_SESSION_ID=w0t1p0:x", "LC_TERMINAL=iTerm2", "COLORTERM=truecolor",
+			"PWD=/work", "OLDPWD=/", "SHLVL=2", "_=/usr/bin/claude", "__CFBundleIdentifier=com.googlecode.iterm2", "TERMINFO=/x",
+			"XPC_SERVICE_NAME=0", "LaunchInstanceID=x", "GHOSTTY_RESOURCES_DIR=/x", "AWS_PROFILE=dev",
+			"CLAUDE_CODE_USE_BEDROCK=1",
+		}, 4243: {"CLAUDECODE=1", "CLAUDE_PID=9", "CLAUDE_CODE_SESSION_ID=s-1", "CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_CUSTOM_OAUTH_URL=x", "VIRTUAL_ENV=/v"}},
+	}
+	login := []string{"PATH=/usr/bin", "AWS_PROFILE=dev", "HOME=/Users/someone", "SHELL=/bin/zsh"}
+	n := newNode(&fakeObserver{}, Options{Processes: procs, Log: slog.New(slog.DiscardHandler)})
+	got, err := n.LeftBehind(t.Context(), key, login)
+	if want := []string{"CLAUDE_CODE_USE_BEDROCK", "EMPTY", "PATH", "VIRTUAL_ENV"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("LeftBehind = %q, %v; want %q", got, err, want)
+	}
+	// A Claude started by another Claude's command: the variables tying
+	// it to that session aren't reported.
+	nested, err := n.LeftBehind(t.Context(), node.ProcessKey(4243, began), login)
+	if want := []string{"CLAUDE_CODE_CUSTOM_OAUTH_URL", "VIRTUAL_ENV"}; err != nil || !slices.Equal(nested, want) {
+		t.Errorf("LeftBehind of a nested Claude = %q, %v; want %q", nested, err, want)
+	}
+	if got := procs.readPIDs(); !slices.Equal(got, []int{4242, 4243}) {
+		t.Errorf("read the environment of %v, want 4242's and 4243's alone", got)
+	}
+	for _, gone := range []string{node.ProcessKey(4242, began.Add(time.Second)), node.ProcessKey(4999, began), "bg:4242"} {
+		if _, err := n.LeftBehind(t.Context(), gone, login); !errors.Is(err, node.ErrNoProcess) {
+			t.Errorf("LeftBehind(%s) = %v, want ErrNoProcess", gone, err)
+		}
+	}
+	if got := procs.readPIDs(); len(got) != 2 {
+		t.Errorf("read the environment of %v, want nothing more", got)
+	}
+	// An unreadable environment is ErrNoEnv, not an empty one.
+	procs.procs = append(procs.procs, platform.Proc{PID: 4244, Start: began})
+	procs.readErrs = map[int]error{4244: fmt.Errorf("pid 4244: %w", platform.ErrNoEnv)}
+	if got, err := n.LeftBehind(t.Context(), node.ProcessKey(4244, began), login); !errors.Is(err, node.ErrNoEnv) || got != nil {
+		t.Errorf("LeftBehind of a process with no environment to read = %q, %v; want ErrNoEnv", got, err)
+	}
+}

@@ -1,0 +1,279 @@
+package state
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
+)
+
+// boxRun returns a run of the box as the fleet shows it, its key named for
+// the host.
+func boxRun(key string, a model.Activity, b model.Because) node.Run {
+	r := run(node.OnHost("box", key), a, b)
+	r.Host = "box"
+	return r
+}
+
+// onBox returns a snapshot of runs with the box answering as box says; its
+// node's handshake lists only Claude unless box lists others.
+func onBox(box node.Host, runs ...node.Run) node.Snapshot {
+	box.Name = "box"
+	if box.Answering && box.Harnesses == nil {
+		box.Harnesses = []string{"claude"}
+	}
+	s := snapshot(runs...)
+	s.Hosts = []node.Host{box}
+	return s
+}
+
+var answering = node.Host{Answering: true}
+
+// notAnsweringSince returns the box not answering since at.
+func notAnsweringSince(at time.Time) node.Host {
+	return node.Host{Since: at, Why: "docker exited (exit status 1): no such container"}
+}
+
+// boxed returns the id of the agent whose first run was the box's key.
+func boxed(key string) string { return AgentID("box", node.OnHost("box", key)) }
+
+// agentByID returns agent id as /v1/agents shows it.
+func (f *fixture) agentByID(id string) (model.Agent, bool) {
+	i := slices.IndexFunc(f.Agents().Agents, func(a model.Agent) bool { return a.ID == id })
+	if i < 0 {
+		return model.Agent{}, false
+	}
+	return f.Agents().Agents[i], true
+}
+
+// A host's run is that host's agent: its id is made from the host and key,
+// and its host is the run's.
+func TestAHostsAgent(t *testing.T) {
+	f := newFixture(t)
+	f.Apply(onBox(answering, run("pid:1:1", model.ActivityRunning, ""), boxRun("pid:7:7", model.ActivityRunning, "")), t0)
+	a, ok := f.agentByID(boxed("pid:7:7"))
+	if !ok || a.Host != "box" || a.Activity != model.ActivityRunning || !a.Remote() {
+		t.Errorf("the box's agent: %+v (found %v)", a, ok)
+	}
+	if mine := f.agent("pid:1:1"); mine.Host != "local" || mine.Remote() {
+		t.Errorf("the local agent: %+v", mine)
+	}
+	if host, err := f.HostOf(boxed("pid:7:7")); err != nil || host != "box" {
+		t.Errorf("HostOf = %q, %v", host, err)
+	}
+}
+
+// A host that doesn't answer ends nothing and writes nothing: its agent stays
+// unknown, saying so, with its run open and since kept. Once the host answers,
+// the agent is back as it was, and a run gone meanwhile ends then.
+func TestAHostNotAnswering(t *testing.T) {
+	f := newFixture(t)
+	turnDone := withHint(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(-time.Minute))
+	f.Apply(onBox(answering, turnDone), t0)
+	id := boxed("pid:7:7")
+	before, _ := f.agentByID(id)
+	events := len(f.rec.eventsOf(id))
+
+	dropped := t0.Add(time.Minute)
+	f.Apply(onBox(notAnsweringSince(dropped)), t0.Add(2*time.Minute))
+	a, ok := f.agentByID(id)
+	wantDetail := "unknown: box offline since " + dropped.Local().Format(time.TimeOnly) + " (docker exited (exit status 1): no such container)"
+	if !ok || a.State != model.StateUnknown || a.Detail != wantDetail || !a.Since.Equal(before.Since) || a.PID != before.PID {
+		t.Errorf("while the box doesn't answer: %+v (found %v), want unknown, %q, since %v", a, ok, wantDetail, before.Since)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written while the box didn't answer: %+v", got-events, f.rec.eventsOf(id)[events:])
+	}
+	if st := f.Status(t0.Add(2 * time.Minute)); st.Trust.Level != model.TrustDegraded || !strings.Contains(st.Trust.Summary, "1 of 1 agents unknown: box offline since") {
+		t.Errorf("trust %+v", st.Trust)
+	}
+
+	f.Apply(onBox(answering, turnDone), t0.Add(3*time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateNeedsYou || a.Because != model.BecauseTurnDone || !a.Since.Equal(before.Since) {
+		t.Errorf("once it answers again: %+v, want as it was, since %v", a, before.Since)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written as it came back as it was", got-events)
+	}
+
+	f.Apply(onBox(answering), t0.Add(4*time.Minute))
+	if ended := f.rec.eventsOf(id, store.EventRunEnded); len(ended) != 1 {
+		t.Errorf("a run gone while the box answers: %d run ended events", len(ended))
+	}
+}
+
+// A host whose node answers before it has looked (just started, no runs yet)
+// ends nothing either: its agents stay unknown, saying so, and are back as
+// they were once it has looked.
+func TestAHostThatHasntLooked(t *testing.T) {
+	f := newFixture(t)
+	turnDone := withHint(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(-time.Minute))
+	f.Apply(onBox(answering, turnDone), t0)
+	id := boxed("pid:7:7")
+	before, _ := f.agentByID(id)
+	events := len(f.rec.eventsOf(id))
+	f.Apply(onBox(node.Host{Answering: true, Stale: true}), t0.Add(time.Minute))
+	if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown || a.Detail != "unknown: box's node hasn't looked at its sessions lately" {
+		t.Errorf("before the box's node has looked: %+v (found %v)", a, ok)
+	}
+	f.Apply(onBox(answering, turnDone), t0.Add(2*time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateNeedsYou || !a.Since.Equal(before.Since) {
+		t.Errorf("once it has looked: %+v, want as it was, since %v", a, before.Since)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written", got-events)
+	}
+}
+
+// As the daemon starts, a host's agents are held that way until it first
+// answers; those of a host config.yaml no longer names end as unseen runs.
+func TestAHostAsTheDaemonStarts(t *testing.T) {
+	f := newFixture(t)
+	f.Apply(onBox(answering, boxRun("pid:7:7", model.ActivityRunning, "")), t0)
+	id := boxed("pid:7:7")
+	events := len(f.rec.eventsOf(id))
+	f.restart()
+	f.Apply(onBox(notAnsweringSince(t0.Add(time.Minute))), t0.Add(time.Minute))
+	if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown || !strings.HasPrefix(a.Detail, "unknown: box offline since") {
+		t.Errorf("before the box first answers: %+v (found %v)", a, ok)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written before the box first answered", got-events)
+	}
+	f.restart()
+	f.Apply(snapshot(), t0.Add(2*time.Minute))
+	if ended := f.rec.eventsOf(id, store.EventRunEnded); len(ended) != 1 {
+		t.Errorf("a host no longer in config.yaml: %d run ended events", len(ended))
+	}
+}
+
+// A host whose view is stale shows its runs as its node says, unknown since
+// the gap began, with no event written, as a stale local poll does; once its
+// view is fresh, its agents are judged against the last view that saw them.
+func TestAStaleHost(t *testing.T) {
+	f := newFixture(t)
+	running := boxRun("pid:7:7", model.ActivityRunning, "")
+	f.Apply(onBox(answering, running), t0)
+	id := boxed("pid:7:7")
+	before, _ := f.agentByID(id)
+	events := len(f.rec.eventsOf(id))
+	unknown := withDetail(boxRun("pid:7:7", model.ActivityUnknown, ""), "unknown: no poll result since 12:00:00")
+	f.Apply(onBox(node.Host{Answering: true, Stale: true}, unknown), t0.Add(time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateUnknown || !a.Since.Equal(t0.Add(time.Minute)) {
+		t.Errorf("a stale host's agent: %+v, want unknown since the interlude began", a)
+	}
+	f.Apply(onBox(answering, running), t0.Add(2*time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateRunning || !a.Since.Equal(before.Since) {
+		t.Errorf("once its view is fresh: %+v, want running since %v", a, before.Since)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written while the host's view was stale", got-events)
+	}
+}
+
+// A conversation resumed on another host is that host's agent, never this
+// Mac's.
+func TestAConversationOnAnotherHost(t *testing.T) {
+	f := newFixture(t)
+	f.Apply(snapshot(run("pid:1:1", model.ActivityRunning, "")), t0)
+	f.Apply(snapshot(), t0.Add(time.Minute))
+	resumed := withSession(boxRun("pid:7:7", model.ActivityRunning, ""), "session-pid:1:1")
+	f.Apply(onBox(answering, resumed), t0.Add(2*time.Minute))
+	if a, ok := f.agentByID(boxed("pid:7:7")); !ok || a.Host != "box" {
+		t.Errorf("the box's run of a conversation of this Mac's: %+v (found %v)", a, ok)
+	}
+}
+
+// A move into attn's tmux and a resume are refused for an agent on another
+// host, saying where it runs; resume isn't among its actions.
+func TestMoveAndResumeOnAHost(t *testing.T) {
+	f := newFixture(t)
+	f.hosts = true
+	f.restart()
+	r := boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)
+	r.Args, r.ArgsRead = []string{}, true
+	f.Apply(onBox(answering, r), t0)
+	id := boxed("pid:7:7")
+	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) ||
+		err.Error() != "it runs on box: moving an agent into attn's tmux on another host comes later" {
+		t.Errorf("a move of the box's agent: %v", err)
+	}
+	if _, err := f.Act(id, model.ActionPark, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	f.Apply(onBox(answering), t0.Add(time.Minute))
+	a, _ := f.agentByID(id)
+	if a.Activity != model.ActivityEnded || slices.Contains(a.Actions, model.ActionResume) {
+		t.Errorf("the box's agent, its run ended: %+v", a)
+	}
+	_, _, err := f.BeginResume(id, nextKey(), t0.Add(2*time.Minute))
+	if !errors.Is(err, ErrEnded) || !strings.HasPrefix(err.Error(), "it ran on box, and attn resumes agents on this Mac alone for now; to pick it up, run this in a terminal on box: cd ") {
+		t.Errorf("a resume of the box's agent: %v", err)
+	}
+}
+
+// A job a host's session started belongs to that host's agent, with its own
+// transcript.
+func TestAHostsJob(t *testing.T) {
+	f := newFixture(t)
+	parent := boxRun("pid:7:7", model.ActivityRunning, "")
+	job := boxRun("bg:j1", model.ActivityRunning, "")
+	job.Kind, job.StartedBy = model.KindBackground, parent.Key
+	f.Apply(onBox(answering, parent, job), t0)
+	if q, ok := f.Job(boxed("pid:7:7"), "j1"); !ok || q.SessionID != "session-box/bg:j1" || q.Harness != "claude" {
+		t.Errorf("Job = %+v, %v", q, ok)
+	}
+	w := f.SettleWork(boxed("pid:7:7"), model.Work{Items: []model.WorkItem{{ID: "j1", Kind: model.WorkJob, Status: model.WorkRunning}}}, true)
+	if it := w.Items[0]; it.Agent != boxed("bg:j1") || it.Status != model.WorkRunning {
+		t.Errorf("the job's item: %+v", it)
+	}
+}
+
+// A host's runs are placed by the harnesses its own node lists: a harness only
+// the host runs makes agents judged by the host's view, and an unlisted
+// harness's run is skipped. This Mac's agents are still judged by this Mac's
+// harness health.
+func TestAHostsRunsByItsHarnesses(t *testing.T) {
+	f := newFixture(t)
+	box := node.Host{Answering: true, Harnesses: []string{"claude", pi}}
+	theirs, mine := ofPi(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)), run("pid:1:1", model.ActivityRunning, "")
+	f.Apply(onBox(box, mine, theirs), t0)
+	id := boxed("pid:7:7")
+	if a, ok := f.agentByID(id); !ok || a.Host != "box" || a.Harness != pi || a.State != model.StateNeedsYou {
+		t.Errorf("the box's agent of pi: %+v (found %v)", a, ok)
+	}
+	if rec, err := f.rec.Agent(t.Context(), id); err != nil || rec.Harness != pi || rec.Host != "box" ||
+		len(f.rec.eventsOf(id, store.EventAdopted)) != 1 {
+		t.Errorf("attn.db: %+v, %v, events %+v; want pi on box, adopted", rec, err, f.rec.eventsOf(id))
+	}
+	if q, err := f.Transcript(id, ""); err != nil || q.Harness != pi {
+		t.Errorf("its transcript: %+v, %v", q, err)
+	}
+
+	// Claude stale on this Mac: its agent is held, the box's goes on.
+	stale := onBox(box, withDetail(run("pid:1:1", model.ActivityUnknown, ""), "unknown: no poll result since 12:00:00"))
+	stale.Health = staleSnapshot().Health
+	f.Apply(stale, t0.Add(time.Minute))
+	if ended := f.rec.eventsOf(id, store.EventRunEnded); len(ended) != 1 {
+		t.Errorf("the box's run gone while Claude is stale here: %d run ended events, want 1", len(ended))
+	}
+	if a := f.agent("pid:1:1"); a.State != model.StateUnknown || len(f.rec.eventsOf(AgentID("local", "pid:1:1"), store.EventRunEnded)) != 0 {
+		t.Errorf("this Mac's agent while Claude is stale here: %+v", a)
+	}
+
+	// A run of a harness the box doesn't list is skipped.
+	unlisted := boxRun("pid:8:8", model.ActivityRunning, "")
+	unlisted.Harness = "opencode"
+	f.Apply(onBox(box, mine, unlisted), t0.Add(2*time.Minute))
+	if _, ok := f.agentByID(boxed("pid:8:8")); ok {
+		t.Error("a run of a harness the box doesn't list: shown; want it skipped")
+	}
+	if !strings.Contains(f.logs.String(), `"msg":"skipped a run of no harness the node runs","run":"box/pid:8:8","harness":"opencode"`) {
+		t.Errorf("the skipped run isn't logged:\n%s", f.logs.String())
+	}
+}

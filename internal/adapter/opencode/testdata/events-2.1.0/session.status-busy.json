@@ -1,0 +1,11 @@
+{
+  "id": "evt_fake0000000009",
+  "type": "session.status",
+  "created": 1792500060001,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "status": {
+      "type": "busy"
+    }
+  }
+}

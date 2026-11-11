@@ -1,0 +1,69 @@
+a-0000000000d4 “bump go” · done · for 1d
+card, version 1:
+goal: “go 1.27” (you, 1d ago, version 1)
+done when: “CI green” (you, 1d ago, version 1)
+off the board: you marked it done
+folder: /Users/test/projects/infra, on test-mac
+harness: opencode
+run: its process has ended
+conversations: 1
+- 1, session 00000000-0000-4000-8000-0000000000d4: you ended its session
+---
+{
+  "card": {
+    "decisions": {
+      "value": []
+    },
+    "done_when": {
+      "at": "2026-10-15T06:00:00Z",
+      "by": "you",
+      "value": "CI green",
+      "version": 1
+    },
+    "goal": {
+      "at": "2026-10-15T06:00:00Z",
+      "by": "you",
+      "value": "go 1.27",
+      "version": 1
+    },
+    "health": {
+      "value": {}
+    },
+    "links": {
+      "value": []
+    },
+    "needs": {
+      "value": ""
+    },
+    "next_step": {
+      "value": ""
+    },
+    "stands": {
+      "value": ""
+    },
+    "title": {
+      "by": "claude",
+      "value": "bump go"
+    },
+    "version": 1
+  },
+  "conversations": [
+    {
+      "end": "you ended its session",
+      "ended_at": "2026-10-15T10:00:00Z",
+      "number": 1,
+      "session_id": "00000000-0000-4000-8000-0000000000d4",
+      "started_at": "2026-10-15T06:00:00Z"
+    }
+  ],
+  "detail": "done",
+  "folder": "/Users/test/projects/infra",
+  "for": "1d",
+  "harness": "opencode",
+  "host": "test-mac",
+  "id": "a-0000000000d4",
+  "left": "you marked it done",
+  "since": "2026-10-15T10:00:00Z",
+  "status": "done",
+  "unread": false
+}

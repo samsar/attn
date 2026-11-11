@@ -1,0 +1,50 @@
+ ┌┐┼┼┌┐                                                                                                                                                                                                 
+ └┴└└┘└                                                                                                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                                                                   ~  chief    a  archived →    ?  keys 
+
+  ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● ing▌                                                                                      2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
+ ▕   curio                                      ▏  ▕   cur▌ : re                                              ↑ ↓  move   ⏎  run   esc  close       ▏  ▕   attn                                       ▏ 
+ ▕   input needed                  ctx ━━━━ 63% ▏  ▕   bus▌                                                                                   ━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   agent     ◆ token refresh, safely  atlas                              needs you ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌ › agent     ◆ git-repos-q6  git-repos                                   needs you ▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bum▌   agent     ● bump protos in 4 repos  atlas                               running   20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
+ ▕   atlas                                      ▏  ▕   atl▌   agent     ◌ curio M5 review  curio                                      waiting       ▏  ▕   atlas                                      ▏ 
+ ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   bus▌   agent     ‖ SRE review notes  attn                                       paused ━━ 5% ▏  ▕   paused · ended                             ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   archived  ✓ fix token refresh race  atlas                                  done ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌   archived  · bump protos in every downstream repo  protos                dropped                                                           
+ ▕ ✖ nightly import                          3h ▏  ▕ ● ~  ▌   archived  · why does the token refresh flake on CI  atlas-platform-servi… ended                                                           
+ ▕   curio                                      ▏  ▕   ~  ▌   action    Resume                                         not while it needs you                                                           
+ ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    Waiting on…                                                        w                                                            
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Drop  asks first                                                   X                                                            
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Edit card                                                          e                                                            
+ ▕ ◆ design attn                             5m ▏         ▌   view      Conversations  M5 weekly digest                                                                                                 
+ ▕   attn                                       ▏         ▌   view      Keys                                                               ?                                                            
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   view      Archived                                                           a                                                            
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Overview  M5 weekly digest                                         d                                                            
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   theme     Dark  attn's own dark background                                                                                                
+ ▕   git-repos                                  ▏         ▌                                                                                                                                             
+ ▕   turn done                            ctx – ▏         ▌                                                                                                                                             
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
+                                                          ▌ actions act on “M5 weekly digest”                                                                                                           
+                                                          ▌                                                                                                                                             
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its iTerm2 tab ↗   d  details →   p  park   w  waiting on…   D  done   X  drop   e  edit card   /  search   N  new agent   h/l  ←/→   j/k  ↓/↑   !  next ◆   q  quit       ctrl+z  show less 

@@ -1,0 +1,107 @@
+[
+  {
+    "pid": 2001,
+    "id": "0a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002001",
+    "name": "jobs-w1",
+    "status": "busy",
+    "state": "working"
+  },
+  {
+    "id": "1a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002002",
+    "state": "working"
+  },
+  {
+    "pid": 2003,
+    "id": "2a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002003",
+    "name": "jobs-b3",
+    "status": "waiting",
+    "waitingFor": "permission prompt",
+    "state": "blocked"
+  },
+  {
+    "id": "3a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002004",
+    "state": "blocked"
+  },
+  {
+    "id": "4a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002005",
+    "name": "jobs-d5",
+    "state": "done"
+  },
+  {
+    "pid": 2006,
+    "id": "5a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002006",
+    "name": "jobs-f6",
+    "status": "idle",
+    "state": "failed"
+  },
+  {
+    "id": "6a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002007",
+    "state": "stopped"
+  },
+  {
+    "pid": 2008,
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002008",
+    "name": "jobs-n8",
+    "status": "idle"
+  },
+  {
+    "id": "8a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002009",
+    "state": "paused"
+  },
+  {
+    "pid": 2010,
+    "id": "9a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000002010",
+    "status": "waiting",
+    "waitingFor": "goal proposal",
+    "state": "blocked"
+  },
+  {
+    "pid": 9002,
+    "id": "7a1b2c3d",
+    "cwd": "/Users/test/projects/jobs",
+    "kind": "background",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000009002",
+    "status": "busy",
+    "state": "working"
+  }
+]

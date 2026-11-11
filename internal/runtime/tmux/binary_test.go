@@ -1,0 +1,169 @@
+package tmux
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParseVersion(t *testing.T) {
+	for _, tt := range []struct {
+		out  string
+		want Version
+		ok   bool
+	}{
+		{"tmux 3.8\n", Version{3, 8, "3.8"}, true},
+		{"tmux 3.5a", Version{3, 5, "3.5a"}, true},
+		{"tmux 3.10", Version{3, 10, "3.10"}, true},
+		{"tmux next-3.9", Version{3, 9, "next-3.9"}, true},
+		{"tmux 3.4", Version{3, 4, "3.4"}, true},
+		{"tmux master", Version{}, false},
+		{"tmux openbsd-7.6", Version{}, false},
+		{"", Version{}, false},
+	} {
+		got, ok := parseVersion(tt.out)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("parseVersion(%q) = %+v, %v; want %+v, %v", tt.out, got, ok, tt.want, tt.ok)
+		}
+	}
+	for _, tt := range []struct {
+		v    Version
+		want bool
+	}{
+		{Version{3, 5, "3.5"}, true}, {Version{3, 8, "3.8"}, true}, {Version{4, 0, "4.0"}, true},
+		{Version{3, 4, "3.4"}, false}, {Version{2, 9, "2.9"}, false},
+	} {
+		if got := tt.v.atLeast(minVersion); got != tt.want {
+			t.Errorf("%s at least %s: %v, want %v", tt.v, minVersion, got, tt.want)
+		}
+	}
+}
+
+// fakeTmux lays out a tmux reporting version the way Homebrew does (a
+// versioned file linked from bin/tmux) and returns the link and its target.
+func fakeTmux(t *testing.T, version string) (link, file string) {
+	t.Helper()
+	prefix := t.TempDir()
+	file = filepath.Join(prefix, "Cellar", "tmux", "x", "bin", "tmux")
+	link = filepath.Join(prefix, "bin", "tmux")
+	for _, dir := range []string{filepath.Dir(file), filepath.Dir(link)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(file, []byte("#!/bin/sh\necho 'tmux "+version+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	// On macOS the temp directory itself is under a symlink.
+	resolved, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link, resolved
+}
+
+// notOnPath is a PATH without tmux.
+func notOnPath(string) (string, error) { return "", exec.ErrNotFound }
+
+// Find picks the first tmux 3.5+ on PATH, then Homebrew's, resolved to its
+// versioned file; otherwise it names each one found and how to fix it
+// (Homebrew where attn looks for it, else the system's packages).
+func TestFind(t *testing.T) {
+	onPath, onPathReal := fakeTmux(t, "3.9")
+	brew, brewReal := fakeTmux(t, "3.8")
+	old, oldReal := fakeTmux(t, "3.4")
+	older, olderReal := fakeTmux(t, "3.3")
+	odd, oddReal := fakeTmux(t, "master")
+	missing := filepath.Join(t.TempDir(), "tmux")
+	broken := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brokenReal, err := filepath.EvalSymlinks(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := func(path string) func(string) (string, error) {
+		return func(string) (string, error) { return path, nil }
+	}
+	for _, tt := range []struct {
+		name     string
+		path     func(string) (string, error)
+		homebrew []string
+		want     Binary
+		err      error
+		says     string
+	}{
+		{"on PATH", found(onPath), []string{brew}, Binary{onPathReal, Version{3, 9, "3.9"}}, nil, ""},
+		{"Homebrew's", notOnPath, []string{missing, brew}, Binary{brewReal, Version{3, 8, "3.8"}}, nil, ""},
+		{"Homebrew's, PATH's too old", found(older), []string{brew}, Binary{brewReal, Version{3, 8, "3.8"}}, nil, ""},
+		{"none", notOnPath, []string{missing}, Binary{}, ErrNotInstalled, "install it with brew install tmux"},
+		{"too old", notOnPath, []string{old}, Binary{}, ErrTooOld,
+			"tmux is too old: " + oldReal + " is tmux 3.4; attn needs 3.5 or later: upgrade it with brew upgrade tmux"},
+		{"each too old", found(older), []string{old}, Binary{}, ErrTooOld,
+			olderReal + " is tmux 3.3; " + oldReal + " is tmux 3.4; attn needs 3.5 or later: upgrade it with brew upgrade tmux"},
+		{"PATH's too old, none of Homebrew's", found(older), []string{missing}, Binary{}, ErrTooOld,
+			olderReal + " is tmux 3.3; attn needs 3.5 or later: install Homebrew's with brew install tmux"},
+		{"none, without Homebrew (Linux)", notOnPath, []string{}, Binary{}, ErrNotInstalled, "attn runs agents in tmux 3.5 or later; install it from your system's packages"},
+		{"too old, without Homebrew (Linux)", found(old), []string{}, Binary{}, ErrTooOld,
+			oldReal + " is tmux 3.4; attn needs 3.5 or later: install a newer one from your system's packages"},
+		{"a version attn can't read", notOnPath, []string{odd}, Binary{}, ErrTooOld, oddReal + ` says it is "tmux master", which isn't a version attn knows`},
+		{"one that won't say", found(broken), []string{missing}, Binary{}, nil, "ask " + brokenReal + " its version: exit status 3"},
+		{"one that won't say, and one too old", found(broken), []string{old}, Binary{}, ErrTooOld,
+			"ask " + brokenReal + " its version: exit status 3; " + oldReal + " is tmux 3.4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := New(t.TempDir(), Options{LookPath: tt.path, Homebrew: tt.homebrew})
+			got, err := s.Find(t.Context())
+			if got != tt.want || (tt.err != nil && !errors.Is(err, tt.err)) || (tt.says != "" && (err == nil || !strings.Contains(err.Error(), tt.says))) ||
+				(tt.err == nil && tt.says == "" && err != nil) {
+				t.Errorf("Find = %+v, %v; want %+v, %v saying %q", got, err, tt.want, tt.err, tt.says)
+			}
+		})
+	}
+}
+
+// literal escapes a trailing ";", which tmux reads as the end of a command.
+func TestLiteral(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain": "plain", ";": `\;`, "a;": `a\;`, "a;b": "a;b", `a\;`: `a\\;`, "": "",
+	} {
+		if got := literal(in); got != want {
+			t.Errorf("literal(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A run's env drops what tmux sets for panes, what names the launching
+// terminal (Rex's pane vars, but not its server), and PWD; tmux itself
+// gets only the user's identity and a system PATH.
+func TestEnvironments(t *testing.T) {
+	env := []string{"TERM=xterm-ghostty", "TERM_PROGRAM=ghostty", "TERM_PROGRAM_VERSION=1.3.1", "COLORTERM=truecolor", "TMUX=/x,1,0", "TMUX_PANE=%1",
+		"LC_TERMINAL=iTerm2", "LC_TERMINAL_VERSION=3.6.6", "ITERM_SESSION_ID=w0t0p0:x", "ITERM_PROFILE=Default", "TERM_SESSION_ID=x", "COLORFGBG=7;0",
+		"GHOSTTY_RESOURCES_DIR=/x", "GHOSTTY_BIN_DIR=/x", "KITTY_WINDOW_ID=1", "WEZTERM_PANE=1", "PWD=/Users/test/elsewhere",
+		"REX_SESSION=session:x", "REX_BLOCK=block:x", "REX_CLIENT=client:x", "REX_BIN_DIR=/x", "REX_SERVER=unix:///x",
+		"HOME=/Users/test", "USER=test", "LOGNAME=test", "PATH=/opt/homebrew/bin:/usr/bin", "SSH_AUTH_SOCK=/tmp/agent", "TERMINFO_DIRS=/x",
+		"LC_ALL=en_US.UTF-8", "OLDPWD=/x", "EMPTY="}
+	if got, want := paneEnv(env), []string{"REX_SERVER=unix:///x", "HOME=/Users/test", "USER=test", "LOGNAME=test", "PATH=/opt/homebrew/bin:/usr/bin", "SSH_AUTH_SOCK=/tmp/agent", "TERMINFO_DIRS=/x",
+		"LC_ALL=en_US.UTF-8", "OLDPWD=/x", "EMPTY="}; !slices.Equal(got, want) {
+		t.Errorf("paneEnv = %q, want %q", got, want)
+	}
+	if got, want := tmuxEnv(env), []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/Users/test", "USER=test", "LOGNAME=test"}; !slices.Equal(got, want) {
+		t.Errorf("tmuxEnv = %q, want %q", got, want)
+	}
+}
+
+// The tmux socket path is as long as the daemon's attn.sock, so if one fits
+// the Unix socket path limit, so does the other.
+func TestSocketFitsWhereTheDaemonsDoes(t *testing.T) {
+	if s := New("/h/tmux", Options{}); len(s.Socket()) != len("/h/attn.sock") {
+		t.Errorf("%s is %d bytes; /h/attn.sock is %d", s.Socket(), len(s.Socket()), len("/h/attn.sock"))
+	}
+}

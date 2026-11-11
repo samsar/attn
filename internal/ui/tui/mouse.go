@@ -1,0 +1,280 @@
+package tui
+
+import (
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// With mouse: on (docs/ui.md; wheel.go for the other settings), a click on a
+// tab shows it, and a click on a card, row or record selects it; clicking the
+// selected one acts as Enter or d does there, so a double click opens it. The
+// wheel moves as j and k do, three lines at a time in a transcript or the
+// Overview. Under an overlay the mouse does nothing, except that the wheel
+// scrolls the palette's and the keys' rows; the pick-up panel leaves selection
+// to the terminal so its commands can be copied. With the mouse not on, any
+// mouse events the terminal still sends are ignored.
+
+// wheelLines is how far one wheel notch scrolls a transcript or the Overview.
+const wheelLines = 3
+
+// bodyTop is the screen row the body starts on: below the app bar, the
+// location bar, and on a roomy screen the rule and the blank rows around it.
+func (m Model) bodyTop() int {
+	top := appBarRows + 1
+	if m.roomy() {
+		top += 2
+	}
+	return top
+}
+
+// onClick acts on a left click at the screen's cell (x, y).
+func (m Model) onClick(at tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.mouse != model.MouseOn || at.Button != tea.MouseLeft || m.overlaid() || m.w < minWidth || m.h < minHeight {
+		return m, nil
+	}
+	x, y := at.X-1, at.Y-m.bodyTop()
+	w, h := m.bodySize()
+	if x < 0 || x >= w || y < 0 || y >= h {
+		return m, nil
+	}
+	switch {
+	case m.open.id != "":
+		return m.clickAgent(x, y)
+	case m.chiefOpen:
+		return m, nil
+	case m.archived.open:
+		return m.clickArchived(y)
+	case !m.search.typing:
+		return m.clickBoard(x, y)
+	}
+	return m, nil
+}
+
+// onWheel acts on a wheel turn at the screen's cell (x, y).
+func (m Model) onWheel(at tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.mouse != model.MouseOn {
+		return m, nil
+	}
+	name := keys.MoveDown
+	if at.Button == tea.MouseWheelUp {
+		name = keys.MoveUp
+	} else if at.Button != tea.MouseWheelDown {
+		return m, nil
+	}
+	switch {
+	case m.command.open:
+		m.movePalette(step(name))
+		return m, nil
+	case m.help.open && m.help.stage == browsing:
+		m.help.row = max(min(m.help.row+step(name), len(m.selectable())-1), 0)
+		m.trackHelp()
+		return m, nil
+	case m.overlaid():
+		return m, nil
+	case m.open.id != "":
+		return m.wheelAgent(name)
+	case m.chiefOpen:
+		return m, nil
+	case m.archived.open:
+		m.archived.row += step(name)
+		m.archived.row = max(min(m.archived.row, len(m.archived.list.Agents)-1), 0)
+		m.trackArchived()
+		return m, nil
+	}
+	if col, ok := m.columnAt(at.X - 1); ok {
+		m.col = col
+	}
+	m.moveRow(step(name))
+	m.track()
+	return m, nil
+}
+
+// wheelAgent moves in the agent view as the wheel turns.
+func (m Model) wheelAgent(name string) (tea.Model, tea.Cmd) {
+	if tv := m.shownTranscript(); tv != nil {
+		for range wheelLines {
+			m.scrollTranscript(tv, step(name))
+		}
+		return m, m.pageBackCmd()
+	}
+	if m.open.tab == tabOverview {
+		m.open.scroll = max(min(m.open.scroll+step(name)*wheelLines, m.maxScroll()), 0)
+		return m, nil
+	}
+	return m.moveInTab(name)
+}
+
+// step is the direction binding name moves: 1 down, -1 up.
+func step(name string) int {
+	if name == keys.MoveUp {
+		return -1
+	}
+	return 1
+}
+
+// columnAt is the board's column at body cell x, if one is there.
+func (m Model) columnAt(x int) (int, bool) {
+	n := len(m.board.Columns)
+	if n == 0 || x < 0 {
+		return 0, false
+	}
+	w, _ := m.bodySize()
+	cw := (w - columnGap*(n-1)) / n
+	col := min(x/(cw+columnGap), n-1)
+	return col, x < w && (col == n-1 || x%(cw+columnGap) < cw)
+}
+
+// clickBoard selects the card at body cell (x, y), or opens it if already
+// selected; a click on a column's header goes to the column.
+func (m Model) clickBoard(x, y int) (tea.Model, tea.Cmd) {
+	col, ok := m.columnAt(x)
+	if !ok {
+		return m, nil
+	}
+	if y < headerRows {
+		m.col = col
+		m.track()
+		return m, nil
+	}
+	d, columnH := m.density()
+	s := d.stack()
+	rows := len(m.board.Columns[col].Rows)
+	start, end := s.window(rows, columnH, m.rows[col], m.starts[col])
+	i, ok := stackItemAt(s, y-headerRows, start, end)
+	if !ok {
+		return m, nil
+	}
+	if col == m.col && i == m.rows[col] {
+		return m.openAgent(m.board.Columns[col].Rows[i], tabOverview)
+	}
+	m.col, m.rows[col] = col, i
+	m.track()
+	return m, nil
+}
+
+// stackItemAt is the item of a stack's window [start, end) at row y, skipping
+// the ▲ row when the window has one.
+func stackItemAt(s stack, y, start, end int) (int, bool) {
+	if start > 0 {
+		y--
+	}
+	if y < 0 || y%(s.size+s.gap) >= s.size {
+		return 0, false
+	}
+	i := start + y/(s.size+s.gap)
+	return i, i < end
+}
+
+// clickArchived selects the row at body row y, or opens its agent if already
+// selected.
+func (m Model) clickArchived(y int) (tea.Model, tea.Cmd) {
+	rows := m.archived.list.Agents
+	_, h := m.bodySize()
+	start, end := rowStack.window(len(rows), h-archivedHeaderRows, m.archived.row, m.archived.start)
+	i, ok := stackItemAt(rowStack, y-archivedHeaderRows, start, end)
+	switch {
+	case !ok || !m.archived.have:
+		return m, nil
+	case i == m.archived.row:
+		return m.openAgent(rows[i], tabOverview)
+	}
+	m.archived.row = i
+	m.trackArchived()
+	return m, nil
+}
+
+// clickAgent acts on a click in the agent view at body cell (x, y): a tab
+// shows it; elsewhere it selects the record or row there, and on the selected
+// one acts as Enter does.
+func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
+	if _, ok := m.openAgentNow(); !ok {
+		return m, nil // its view, tabs and all, isn't drawn yet
+	}
+	if y < tabRows {
+		// The tabs' line (or a conversation's line) and the blank row under it:
+		// only a tab acts.
+		if y > 0 || m.open.drilled() {
+			return m, nil
+		}
+		if t, ok := m.tabAt(x); ok {
+			return m.showTab(t)
+		}
+		return m, nil
+	}
+	y -= tabRows
+	if tv := m.shownTranscript(); tv != nil {
+		m.clickTranscript(tv, y)
+		return m, m.pageBackCmd()
+	}
+	_, h := m.tabContentSize()
+	switch m.open.tab {
+	case tabConversations:
+		c := &m.open.conversations
+		start, end := rowStack.window(len(c.list), h-listHeaderRows, c.row, c.start)
+		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+			if i == c.row {
+				return m.openConversation()
+			}
+			c.row = i
+			m.trackConversations()
+		}
+	case tabEvents:
+		e := &m.open.events
+		start, end := rowStack.window(len(e.list), h-listHeaderRows, e.row, e.start)
+		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+			e.row = i
+			m.trackEvents()
+			return m, m.fetchEvents(true)
+		}
+	case tabBackground:
+		wv := &m.open.work
+		start, end := rowStack.window(len(wv.work.Items), h-listHeaderRows, wv.row, wv.start)
+		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+			if i == wv.row {
+				return m.openWork()
+			}
+			wv.row = i
+			m.trackWork()
+		}
+	case tabOverview, tabTranscript:
+	}
+	return m, nil
+}
+
+// clickTranscript selects the record at row y, or, on the selected one, shows
+// its whole output or folds it.
+func (m *Model) clickTranscript(tv *transcriptView, y int) {
+	w, _ := m.transcriptArea()
+	i, top, ok := m.recordAt(tv, y, w)
+	switch {
+	case !ok:
+		return
+	case i == tv.sel:
+		tv.toggle()
+	default:
+		tv.sel, tv.off = i, top
+		tv.following = i == len(tv.records)-1 && tv.following
+	}
+	m.placeTranscript(tv)
+}
+
+// recordAt is the record of tv drawn at row y, w cells wide, and the row its
+// first line is on.
+func (m Model) recordAt(tv *transcriptView, y, w int) (i, top int, ok bool) {
+	if len(tv.records) == 0 || y < 0 {
+		return 0, 0, false
+	}
+	top = tv.off
+	i = tv.sel
+	for i > 0 && y < top {
+		i--
+		top -= m.height(tv, i, w)
+	}
+	for i < len(tv.records) && y >= top+m.height(tv, i, w) {
+		top += m.height(tv, i, w)
+		i++
+	}
+	return i, top, i < len(tv.records) && y >= top
+}

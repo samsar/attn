@@ -1,0 +1,41 @@
+{
+  "tabs": [
+    {
+      "sessionID": "ses_fakeroot0001",
+      "title": "PLANTED-tab-title",
+      "active": true,
+      "busy": true,
+      "unread": "activity",
+      "attention": false,
+      "promptPulse": 0,
+      "renaming": false
+    },
+    {
+      "sessionID": "ses_fakedone0002",
+      "title": "PLANTED-tab-title",
+      "active": false,
+      "busy": false,
+      "attention": false,
+      "promptPulse": 0,
+      "renaming": false
+    },
+    {
+      "sessionID": "ses_fakefail0004",
+      "title": "PLANTED-tab-title",
+      "active": false,
+      "busy": false,
+      "unread": "error",
+      "attention": true,
+      "promptPulse": 0,
+      "renaming": false
+    }
+  ],
+  "route": {
+    "type": "session",
+    "sessionID": "ses_fakechild0005"
+  },
+  "app": {
+    "version": "2.1.0",
+    "channel": "latest"
+  }
+}

@@ -1,0 +1,246 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/runtime/tmux"
+)
+
+// Moving a session you started into attn's tmux. The node reads each
+// unhosted interactive run's arguments when it first sees it, since an
+// ended process can't be read; ends a run by signalling its verified
+// process; and reports which environment variables a resume here would
+// lack. The resume itself is an ordinary Start.
+
+// endPace is how often End checks whether the process has exited.
+const endPace = 100 * time.Millisecond
+
+// perShell are variables a shell, or macOS launching the terminal app,
+// sets per process, so any process started elsewhere differs in them.
+// Leaving them behind doesn't matter, so LeftBehind skips them, as it does
+// those a tmux pane sets itself (tmux.PaneKeeps).
+var perShell = map[string]bool{
+	"TERMINFO": true, "OLDPWD": true, "SHLVL": true, "_": true,
+	"__CFBundleIdentifier": true, "__CF_USER_TEXT_ENCODING": true, "XPC_SERVICE_NAME": true, "XPC_FLAGS": true,
+	"LaunchInstanceID": true, "SECURITYSESSIONID": true, "COMMAND_MODE": true,
+}
+
+// runArgs is the part of a run's process arguments that a resume carries,
+// and whether the node could read them.
+type runArgs struct {
+	args []string
+	read bool
+}
+
+// readArgs sets each unhosted interactive run's carried arguments, read
+// once per process when first seen and kept while it lives; a prompt among
+// them is left out. Only the observation loop calls it.
+func (n *Node) readArgs(runs []node.Run) {
+	live := make(map[string]bool, len(runs))
+	for _, r := range runs {
+		live[r.Key] = true
+	}
+	for key := range n.args {
+		if !live[key] {
+			delete(n.args, key)
+		}
+	}
+	for i := range runs {
+		r := &runs[i]
+		if r.RunID != "" || r.Kind != model.KindInteractive {
+			continue
+		}
+		a, read := n.args[r.Key]
+		if !read {
+			a = n.argsOf(*r)
+			n.args[r.Key] = a
+		}
+		r.Args, r.ArgsRead = a.args, a.read
+	}
+}
+
+// argsOf reads the arguments of r's process that a resume carries
+// (harness.Arguments.Carried). The pid and start are checked before the
+// read, so no other process is read, and after, so a pid reused mid-read
+// isn't taken for r's. A process that wrote a title over its arguments
+// (npm's install of Claude, run by node) has none read, and a move refuses
+// rather than lose them.
+func (n *Node) argsOf(r node.Run) runArgs {
+	pid, start, ok := node.ParseProcessKey(r.Key)
+	arguments, has := part[harness.Arguments](n, r.Harness)
+	if !ok || !has {
+		return runArgs{}
+	}
+	err := n.same(pid, start)
+	var argv []string
+	if err == nil {
+		argv, err = n.procs.Args(pid)
+	}
+	if err == nil {
+		err = n.same(pid, start)
+	}
+	switch {
+	case errors.Is(err, platform.ErrArgsOverwritten):
+		n.log.Info("can't read the arguments a session you started was started with: its process wrote over them", "pid", pid)
+		return runArgs{}
+	case err != nil:
+		n.log.Debug("can't read the arguments a session was started with", "pid", pid, "err", err)
+		return runArgs{}
+	}
+	return runArgs{args: arguments.Carried(argv), read: true}
+}
+
+// same returns nil if pid is still the process that began at start, and
+// ErrNoProcess once it has ended (its pid perhaps reused).
+func (n *Node) same(pid int, start time.Time) error {
+	began, err := n.procs.Start(pid)
+	switch {
+	case errors.Is(err, platform.ErrNoProcess):
+		return fmt.Errorf("pid %d: %w", pid, node.ErrNoProcess)
+	case err != nil:
+		return fmt.Errorf("look at process %d: %w", pid, err)
+	case !began.Equal(start):
+		return fmt.Errorf("pid %d is another process's now: %w", pid, node.ErrNoProcess)
+	}
+	return nil
+}
+
+// End ends run, a process you started, after verifying its pid and start:
+// it sends the signal the harness takes as its terminal closing (Claude's
+// SIGTERM restores the terminal's modes and saves the conversation), then
+// waits as long as the harness's shutdown may take. A process already gone
+// counts as ended, so End can be retried. A failed check after the signal
+// says nothing of whether it exited, so End keeps checking until the wait
+// ends, then returns ErrNotExited.
+func (n *Node) End(ctx context.Context, run string) error {
+	pid, start, ok := node.ParseProcessKey(run)
+	if !ok {
+		return fmt.Errorf("%w: %q names no process", node.ErrNoRun, run)
+	}
+	h := n.harnessOfRun(run)
+	ender, ok := h.(harness.Ending)
+	if !ok {
+		return fmt.Errorf("%s can't end its processes: %w", h.Name(), errors.ErrUnsupported)
+	}
+	switch err := n.same(pid, start); {
+	case errors.Is(err, node.ErrNoProcess):
+		return nil
+	case err != nil:
+		return err
+	}
+	sig, wait := ender.End()
+	switch err := n.procs.Signal(pid, sig); {
+	case errors.Is(err, platform.ErrNoProcess):
+		return nil
+	case err != nil:
+		return err
+	}
+	n.log.Info("asked a Claude you started to end, to move it into attn's tmux", "harness", h.ID(), "pid", pid)
+	deadline := time.Now().Add(wait)
+	pace := time.NewTicker(endPace)
+	defer pace.Stop()
+	for {
+		switch err := n.same(pid, start); {
+		case errors.Is(err, node.ErrNoProcess):
+			return nil
+		case !time.Now().Before(deadline) && err != nil:
+			return fmt.Errorf("%w: pid %d, %s after attn asked it to end, the last look failing: %w", node.ErrNotExited, pid, wait, err)
+		case !time.Now().Before(deadline):
+			return fmt.Errorf("%w: pid %d, %s after attn asked it to end", node.ErrNotExited, pid, wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-pace.C:
+		}
+	}
+}
+
+// LeftBehind is the sorted names of the variables run's process began with
+// that env lacks or sets differently, skipping leftBehind's exceptions. The
+// pid and start are checked before and after the read. The values are
+// compared here and never returned. A process whose environment can't be
+// found is ErrNoEnv, never taken for one with none.
+func (n *Node) LeftBehind(_ context.Context, run string, env []string) ([]string, error) {
+	pid, start, ok := node.ParseProcessKey(run)
+	if !ok {
+		return nil, fmt.Errorf("%q names no process: %w", run, node.ErrNoProcess)
+	}
+	if err := n.same(pid, start); err != nil {
+		return nil, err
+	}
+	own, err := n.procs.Env(pid)
+	switch {
+	case errors.Is(err, platform.ErrNoProcess):
+		return nil, fmt.Errorf("pid %d: %w", pid, node.ErrNoProcess)
+	case errors.Is(err, platform.ErrNoEnv):
+		return nil, fmt.Errorf("pid %d: %w", pid, node.ErrNoEnv)
+	case err != nil:
+		return nil, fmt.Errorf("read the environment of process %d: %w", pid, err)
+	}
+	if err := n.same(pid, start); err != nil {
+		return nil, err
+	}
+	var inherited []string
+	if arguments, ok := n.harnessOfRun(run).(harness.Arguments); ok {
+		inherited = arguments.Inherited(own)
+	}
+	return leftBehind(own, env, inherited), nil
+}
+
+// leftBehind is the sorted, unique names of own's variables that env lacks
+// or sets differently, skipping perShell, those a pane sets itself, and
+// inherited, which tie the process to the harness run that started it.
+func leftBehind(own, env, inherited []string) []string {
+	given := make(map[string]string, len(env))
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		given[name] = value
+	}
+	var names []string
+	for _, kv := range own {
+		name, value, _ := strings.Cut(kv, "=")
+		if name == "" || perShell[name] || !tmux.PaneKeeps(name) || slices.Contains(inherited, name) {
+			continue
+		}
+		if v, ok := given[name]; !ok || v != value {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// harnessOfRun is the harness of the run keyed run, shown or held; the
+// first harness for a run the node doesn't know.
+func (n *Node) harnessOfRun(run string) harness.Harness {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, w := range n.watches {
+		_, held := w.ending[run]
+		if held || slices.ContainsFunc(w.runs, func(r node.Run) bool { return r.Key == run }) {
+			return w.h
+		}
+	}
+	return n.watches[0].h
+}
+
+// part is harness id as the optional interface P, if it implements it.
+func part[P any](n *Node, id string) (P, bool) {
+	var none P
+	w := n.watchOf(id)
+	if w == nil {
+		return none, false
+	}
+	p, ok := w.h.(P)
+	return p, ok
+}

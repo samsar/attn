@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────────────────────────── 
+                                          agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
+                                                                                
+ ◆ needs you · approval                              in this state 32m · age 2d 
+ token refresh, safely  yours · 2h ago, in place of Claude's “fix token refres… 
+ atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41%                       
+                                                                                
+ NEEDS YOU                                                                      
+ ▌ approve Bash: git push origin feat/auth                                      
+ ▌ answer it in its session: ⏎ goes to its Ghostty tab ↗                        
+                                                                                
+ CARD  version 1                                                                
+ goal            Refresh tokens without the race between two tabs that both see 
+                 an expired one.  you · 2h ago                                  
+ done when       CI green on feat/auth, and the race test passes 100 times in a 
+                 row.  you · 2h ago                                             
+ where it stands –                                                              
+ ▼ 27 more lines · j or ↓ scrolls down                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card    ctrl+z  show less 

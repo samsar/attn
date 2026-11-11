@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────────────────────────── 
+                                          agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
+                                                                                
+ ◆ needs you · approval                              in this state 32m · age 2d 
+ token refresh, safely  yours · 2h ago, in place of Claude's “fix token refres… 
+ atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41%                       
+                                                                                
+ NEEDS YOU                                                                      
+ ▌ approve Bash: git push origin feat/auth                                      
+ ▌ answer it in its session: ⏎ goes to its Ghostty tab ↗                        
+                                                                                
+ CARD  version 4 · 2 changed since you looked                                   
+ goal            Refresh tokens without the race between two tabs that both see 
+                 an expired one.  you · 2h ago                                  
+ done when       CI green on feat/auth, and the race test passes 100 times in a 
+                 row.  you · 2h ago                                             
+ where it stands pushed; the soak test runs  chief · 10m ago · changed          
+ next step       approve the push, then watch CI  you · 5h ago                  
+ needs from you  –                                                              
+ decisions       · refresh under a lock, not a queue                            
+                 · keep the old token valid for 30s  chief · 2h ago · changed   
+ links           the PR  https://github.com/atlas/api/pull/412  you · 5h ago    
+                                                                                
+ SINCE YOU LOOKED  Oct 2 09:00, 3h ago                                          
+ your prompt     the race test still flakes: run it 10…  · transcript · 40m ago 
+ its words       It passes 100 times now; pushing need…  · transcript · 15m ago 
+ tool calls      23  · transcript                                               
+ files edited    2 · internal/auth/refresh.go, internal/auth/ref…  · transcript 
+ commits         1 · fix(auth): refresh under a lock  · transcript              
+ PRs linked      1 · atlas/api#412  · pr-link                                   
+                                                                                
+ WHERE                                                                          
+ folder       /Users/test/projects/atlas                                        
+ ▼ 12 more lines · j or ↓ scrolls down                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card    ctrl+z  show less 

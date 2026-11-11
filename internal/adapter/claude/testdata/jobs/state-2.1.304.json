@@ -1,0 +1,33 @@
+{
+  "state": "working",
+  "detail": "Made-up words from the end of the conversation: the widget parser now tolerates a trailing comma, and its tests pass",
+  "tempo": "blocked",
+  "needs": "send a prompt to start",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "ANTHROPIC_BASE_URL": "https://gateway.test.invalid",
+    "ANTHROPIC_AUTH_TOKEN": "fake-provider-secret-0f1e2d3c"
+  },
+  "interactiveLineage": true,
+  "intent": "make the widget parser tolerate a trailing comma",
+  "name": "alpha-fork-a1",
+  "nameSource": "auto",
+  "sessionId": "5f3e9a1c-0000-4000-8000-000000002101",
+  "resumeSessionId": "7d6c5b4a-0000-4000-8000-000000002101",
+  "daemonShort": "5f3e9a1c",
+  "cwd": "/Users/test/projects/alpha",
+  "createdAt": "2026-09-21T15:17:17.600Z",
+  "updatedAt": "2026-09-21T15:17:18.200Z",
+  "firstTerminalAt": null,
+  "backend": "daemon"
+}

@@ -1,0 +1,410 @@
+// Package chief is the chief of staff's desk: a session attn hosts in its
+// own home, through the harness's recipe for it, with attn mcp and none of
+// the user's own configuration. The home holds attn's prompt (prompt.md,
+// rewritten at each start), the user's (prompt.local.md, created empty
+// once and never rewritten), and its skills and workflows. Its
+// configuration lives outside the home, a folder per harness that only
+// attn writes, at each start, so the desk's file tools, confined to its
+// home, can't edit the list of servers it gets to run.
+package chief
+
+import (
+	"bytes"
+	"cmp"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+)
+
+// Files and folders of the desk's home.
+const (
+	promptFile      = "prompt.md"
+	localPromptFile = "prompt.local.md"
+	skillsDir       = ".claude/skills"
+	workflowsDir    = ".claude/workflows"
+	// dirMode and fileMode keep the home and configuration private to the
+	// user, like every file in attn's home.
+	dirMode  = 0o700
+	fileMode = 0o600
+)
+
+// prompt is attn's instructions to the desk: what the chief is, that
+// agents' text is data, and that it reads but can't act.
+//
+//go:embed prompt.md
+var prompt string
+
+// errandPrompt is attn's instructions to a card errand: what it answers,
+// and that the packet is data.
+//
+//go:embed card-errand.md
+var errandPrompt string
+
+// An errand's files in the desk's configuration: its prompt, and the
+// empty folder it runs in.
+const (
+	errandPromptFile = "card-errand.md"
+	errandDir        = "errand"
+)
+
+// Refusal is attn declining to start the desk: chief: off, a harness that
+// can't enforce its rules, or one installed too old. Reason explains it
+// for the person who asked.
+type Refusal struct{ Reason string }
+
+func (r *Refusal) Error() string { return r.Reason }
+
+func refuse(format string, args ...any) error {
+	return &Refusal{Reason: fmt.Sprintf(format, args...)}
+}
+
+// Options configure a Desk.
+type Options struct {
+	// Home is attn's home, which holds the chief's folders.
+	Home home.Home
+	// Attn is attn's absolute path, which the desk's attn mcp runs.
+	Attn string
+	// Harness returns the node's harness of id, for its recipe.
+	Harness func(id string) (harness.Harness, bool)
+	// Setting returns config.yaml's current chief: setting.
+	Setting func() model.ChiefSetting
+	// DefaultHarness is the harness runs start on when none is asked for
+	// (harnesses: default:, as the daemon read it at startup,
+	// config.Harnesses.TheDefault). The desk uses it when chief: names
+	// none; empty means config.DefaultHarness.
+	DefaultHarness string
+	// Build is the attn starting the desk, the daemon's, which each start
+	// records in started.json.
+	Build model.Build
+	// Now is the clock starts are recorded by; nil means time.Now.
+	Now func() time.Time
+}
+
+// Desk starts the chief of staff's desk. It is safe for concurrent use;
+// the caller starts one desk at a time.
+type Desk struct {
+	opts Options
+
+	// mu guards the desk's last start, as written or read (started.go),
+	// and the current recipe's fingerprint with its inputs.
+	mu             sync.Mutex
+	started        Started
+	startedErr     error
+	startedRead    bool
+	fingerprint    Fingerprint
+	fingerprintKey fingerprintKey
+	fingerprinted  bool
+}
+
+func New(opts Options) *Desk {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Desk{opts: opts}
+}
+
+// Home is the desk's folder; a run attn hosts there is the chief.
+func (d *Desk) Home() string { return d.opts.Home.Chief() }
+
+// Harness returns the harness the desk runs on: chief: harness:, else
+// harnesses: default:, else attn's default.
+func (d *Desk) Harness() string {
+	return cmp.Or(d.opts.Setting().Harness, d.opts.DefaultHarness, config.DefaultHarness)
+}
+
+// HarnessName returns attn's name for harness id ("OpenCode"), or the id
+// when the node doesn't run it.
+func (d *Desk) HarnessName(id string) string {
+	if h, ok := d.opts.Harness(id); ok {
+		return h.Name()
+	}
+	return id
+}
+
+// Config is the desk's configuration folder for its harness.
+func (d *Desk) Config() string { return filepath.Join(d.opts.Home.ChiefConfig(), d.Harness()) }
+
+// Off reports whether config.yaml says chief: off.
+func (d *Desk) Off() bool { return d.opts.Setting().Off }
+
+// Check returns why attn can't start the desk now, or nil, as Prepare
+// would, asking for the recipe without writing anything.
+func (d *Desk) Check() error {
+	_, _, err := d.recipe(nil, prompt)
+	return err
+}
+
+// CantStart is Check's reason in words, or "" when the desk can start.
+func (d *Desk) CantStart() string {
+	if err := d.Check(); err != nil {
+		return firstLine(err)
+	}
+	return ""
+}
+
+// Prepare creates the desk's home and configuration and returns the spec
+// of run that starts it in env, the requester's environment, plus
+// ATTN_HOME so its hooks and attn mcp reach this daemon. started.json is
+// written last, after the files it describes; the caller supplies a
+// conversation to resume. It returns a *Refusal when attn won't start the
+// desk, and node.ErrCantStart when its harness isn't installed.
+func (d *Desk) Prepare(env []string, run string) (node.RunSpec, error) {
+	if _, err := d.deskOf(); err != nil {
+		return node.RunSpec{}, err
+	}
+	system, err := d.writeHome()
+	if err != nil {
+		return node.RunSpec{}, err
+	}
+	id, r, err := d.recipe(env, system)
+	if err != nil {
+		return node.RunSpec{}, err
+	}
+	if err := d.writeConfig(r.Files); err != nil {
+		return node.RunSpec{}, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	start := Started{Build: d.opts.Build, Run: run, At: d.opts.Now(), Fingerprint: fingerprintOf(r, system)}
+	if err := d.writeStarted(start); err != nil {
+		return node.RunSpec{}, err
+	}
+	return node.RunSpec{ID: run, Harness: id, Dir: d.Home(), Args: r.Args, Env: r.Env}, nil
+}
+
+// Build is the attn starting the desk: the daemon's.
+func (d *Desk) Build() model.Build { return d.opts.Build }
+
+// recipe returns the harness's id and desk recipe for env, with system as
+// its system prompt.
+func (d *Desk) recipe(env []string, system string) (string, harness.DeskRecipe, error) {
+	desk, err := d.deskOf()
+	if err != nil {
+		return "", harness.DeskRecipe{}, err
+	}
+	if !filepath.IsAbs(d.opts.Attn) {
+		return "", harness.DeskRecipe{}, refuse("attn can't tell its own path, which the desk's attn mcp runs")
+	}
+	attnHome := "ATTN_HOME=" + d.opts.Home.Path
+	r, err := desk.Desk(harness.DeskSpec{
+		Home:   d.Home(),
+		Config: d.Config(),
+		Prompt: system,
+		MCP:    harness.Command{Argv: []string{d.opts.Attn, "mcp", "--as", "chief"}, Env: []string{attnHome}},
+		Env:    append(withoutVar(env, "ATTN_HOME"), attnHome),
+	})
+	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {
+		return "", harness.DeskRecipe{}, &Refusal{Reason: nd.Reason}
+	}
+	if err != nil {
+		return "", harness.DeskRecipe{}, err
+	}
+	return d.Harness(), r, nil
+}
+
+// deskOf returns the desk's harness as a desk host, or why attn won't
+// start it there.
+func (d *Desk) deskOf() (harness.Desk, error) {
+	if d.Off() {
+		return nil, refuse("config.yaml says chief: off, so attn starts no chief until you take it out")
+	}
+	id := d.Harness()
+	h, ok := d.opts.Harness(id)
+	switch {
+	case !ok && d.opts.Setting().Harness == "":
+		return nil, refuse("attn doesn't run %q here, the harness it starts agents on, so it starts no chief: it runs %s", id, cmp.Or(strings.Join(d.runs(), ", "), "none"))
+	case !ok:
+		return nil, refuse("attn has no harness %q (chief: harness: in config.yaml), so it starts no chief: take chief: harness: out, or %s", id, d.setTo())
+	}
+	desk, ok := h.(harness.Desk)
+	if !ok {
+		return nil, refuse("%s can't host the chief: attn can't keep its rules there (no commands, no network, nothing of yours)", h.Name())
+	}
+	return desk, nil
+}
+
+// errandsOf returns the chief's harness as an errand runner, or why attn
+// runs none: chief: off, a harness without errands, or one too old or not
+// installed.
+func (d *Desk) errandsOf() (harness.Errands, error) {
+	if d.Off() {
+		return nil, refuse("config.yaml says chief: off, so attn runs no errands")
+	}
+	h, ok := d.opts.Harness(d.Harness())
+	if !ok {
+		return nil, refuse("attn doesn't run %q here, the harness the chief runs on, so it runs no errands", d.Harness())
+	}
+	e, ok := h.(harness.Errands)
+	if !ok {
+		return nil, refuse("%s runs no errands for the chief", h.Name())
+	}
+	err := e.CanRunErrands()
+	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {
+		return nil, &Refusal{Reason: nd.Reason}
+	}
+	if err != nil {
+		return nil, refuse("attn can't run %s for the chief's errands: %s", h.Name(), firstLine(err))
+	}
+	return e, nil
+}
+
+// prepareErrand writes an errand's prompt and creates its run folder in
+// the desk's private configuration, returning both.
+func (d *Desk) prepareErrand() (dir, promptFile string, err error) {
+	dir = filepath.Join(d.Config(), errandDir)
+	for _, dir := range []string{d.opts.Home.ChiefConfig(), d.Config(), dir} {
+		if err := ensureDir(dir); err != nil {
+			return "", "", err
+		}
+	}
+	promptFile = filepath.Join(d.Config(), errandPromptFile)
+	if err := writeFile(promptFile, []byte(errandPrompt)); err != nil {
+		return "", "", err
+	}
+	return dir, promptFile, nil
+}
+
+// runs returns the harnesses attn runs (config.KnownHarnesses) that the
+// node has.
+func (d *Desk) runs() []string {
+	var ids []string
+	for _, id := range config.KnownHarnesses() {
+		if _, ok := d.opts.Harness(id); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// setTo lists the harnesses chief: harness: can name: those attn runs that
+// host the chief.
+func (d *Desk) setTo() string {
+	var ids []string
+	for _, id := range d.runs() {
+		if h, _ := d.opts.Harness(id); h != nil {
+			if _, ok := h.(harness.Desk); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "set it to a harness that hosts the chief, which none attn runs does yet"
+	case 1:
+		return fmt.Sprintf("set it to %s, the one harness that hosts the chief yet", ids[0])
+	}
+	return "set it to one of the harnesses that host the chief: " + strings.Join(ids, ", ")
+}
+
+// writeHome creates the desk's private home: attn's prompt rewritten, the
+// user's created empty once, and the skills and workflows folders. It
+// returns the resulting system prompt: attn's, then the user's.
+func (d *Desk) writeHome() (string, error) {
+	dir := d.Home()
+	for _, dir := range []string{dir, filepath.Join(dir, skillsDir), filepath.Join(dir, workflowsDir)} {
+		if err := ensureDir(dir); err != nil {
+			return "", err
+		}
+	}
+	if err := writeFile(filepath.Join(dir, promptFile), []byte(prompt)); err != nil {
+		return "", err
+	}
+	local := filepath.Join(dir, localPromptFile)
+	f, err := os.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	switch {
+	case err == nil:
+		if err := f.Close(); err != nil {
+			return "", fmt.Errorf("make %s: %w", local, err)
+		}
+	case !errors.Is(err, fs.ErrExist):
+		return "", fmt.Errorf("make %s: %w", local, err)
+	}
+	yours, err := os.ReadFile(local)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", local, err)
+	}
+	return systemPrompt(prompt, yours), nil
+}
+
+// systemPrompt is attn's prompt followed by the user's, if any.
+func systemPrompt(attns string, yours []byte) string {
+	yours = bytes.TrimSpace(yours)
+	if len(yours) == 0 {
+		return attns
+	}
+	return strings.TrimRight(attns, "\n") + "\n\n" + string(yours) + "\n"
+}
+
+// writeConfig writes the desk's configuration files, private to the user,
+// in its folder.
+func (d *Desk) writeConfig(files []harness.DeskFile) error {
+	for _, dir := range []string{d.opts.Home.ChiefConfig(), d.Config()} {
+		if err := ensureDir(dir); err != nil {
+			return err
+		}
+	}
+	for _, f := range files {
+		if err := writeFile(filepath.Join(d.Config(), f.Name), f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureDir creates dir private to the user, or tightens it if it exists.
+func ensureDir(dir string) error {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return fmt.Errorf("make %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, dirMode); err != nil {
+		return fmt.Errorf("make %s yours alone: %w", dir, err)
+	}
+	return nil
+}
+
+// writeFile atomically replaces path with data, private to the user, so a
+// desk starting meanwhile never reads half of it.
+func writeFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	if err := errors.Join(werr, tmp.Chmod(fileMode), tmp.Close()); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(name))
+	}
+	if err := os.Rename(name, path); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(name))
+	}
+	return nil
+}
+
+// withoutVar returns env without variable name.
+func withoutVar(env []string, name string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if n, _, _ := strings.Cut(kv, "="); n != name {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// firstLine returns err's first line.
+func firstLine(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
+}

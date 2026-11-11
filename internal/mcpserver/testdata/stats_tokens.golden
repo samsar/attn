@@ -1,0 +1,61 @@
+2026-10-10 to 2026-10-16 (Europe/London), by agent and model:
+claude-opus-5-5 · a-0000000000a1 “fix token refresh race”: responses 120, input 400, cache_write 90000, cache_read 2400000, output 61000, sub_responses 40, sub_cache_read 800000, sub_output 20000
+Claude's own totals, whole conversations:
+- /Users/test/projects/api · a-0000000000a1 “fix token refresh race”: conversations 2, input 41000, cache_write 95000, cache_read 2700000, output 63000, lines_added 220, lines_removed 40, cost_usd 12.50
+conversations read 2, with no transcript found 1, on another host 0
+attn holds nothing for 2026-10-10
+note: attn counts only while its daemon runs.
+---
+{
+  "by": [
+    "agent",
+    "model"
+  ],
+  "claude": [
+    {
+      "agent": "a-0000000000a1",
+      "cache_read": 2700000,
+      "cache_write": 95000,
+      "conversations": 2,
+      "cost_usd": 12.5,
+      "input": 41000,
+      "lines_added": 220,
+      "lines_removed": 40,
+      "output": 63000,
+      "project": "/Users/test/projects/api",
+      "title": "fix token refresh race"
+    }
+  ],
+  "covers": {
+    "no_transcript": 1,
+    "other_host": 0,
+    "read": 2
+  },
+  "from": "2026-10-10",
+  "missing_days": [
+    "2026-10-10"
+  ],
+  "more": 0,
+  "notes": [
+    "attn counts only while its daemon runs."
+  ],
+  "rows": [
+    {
+      "agent": "a-0000000000a1",
+      "cache_read": 2400000,
+      "cache_write": 90000,
+      "input": 400,
+      "model": "claude-opus-5-5",
+      "output": 61000,
+      "responses": 120,
+      "sub_cache_read": 800000,
+      "sub_cache_write": 0,
+      "sub_input": 0,
+      "sub_output": 20000,
+      "sub_responses": 40,
+      "title": "fix token refresh race"
+    }
+  ],
+  "to": "2026-10-16",
+  "zone": "Europe/London"
+}

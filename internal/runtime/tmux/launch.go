@@ -1,0 +1,215 @@
+package tmux
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/platform"
+)
+
+// A run's folder, command and environment reach its pane through a private
+// file, never tmux's command line: on macOS a tmux server keeps its
+// starting client's command line as its own, visible to any user in ps, and
+// a tmux client refuses commands over 16 KiB, which an environment can
+// exceed. The pane runs Options.Exec (attn exec-run) on the file, which
+// execs the run in its place (ExecRun).
+
+const (
+	// launchesName is the run files' directory, inside the server's.
+	launchesName = "runs"
+	// staleAfter is the age at which an unread run file is abandoned; a
+	// pane reads its file within milliseconds of starting.
+	staleAfter = time.Minute
+	// replacedPace is how often a respawned run checks whether the process
+	// it replaces has exited.
+	replacedPace = 50 * time.Millisecond
+)
+
+// launch is a run file's content. Env excludes what tmux sets for the pane.
+// For a Respawn, Replaces is the process to wait out first and Note a line
+// to print on the pane before the run starts (e.g. why the chief's desk
+// reloaded).
+type launch struct {
+	Dir      string    `json:"dir"`
+	Argv     []string  `json:"argv"`
+	Env      []string  `json:"env"`
+	Replaces *replaced `json:"replaces,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// replaced is the process a respawned run replaces. Start (Unix
+// microseconds) keeps a later process that reused the pid from being
+// waited for.
+type replaced struct {
+	PID   int   `json:"pid"`
+	Start int64 `json:"start"`
+}
+
+func (s *Server) launchesDir() string { return filepath.Join(s.dir, launchesName) }
+
+// sweepLaunches removes run files older than staleAfter from a pane that
+// never read them, so the environment in one doesn't stay on disk. Create
+// calls it whenever a run starts, including one already hosted.
+func (s *Server) sweepLaunches() error {
+	dir := s.launchesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create the runs directory: %w", err)
+	}
+	if err := sweep(dir, time.Now()); err != nil {
+		return fmt.Errorf("sweep abandoned run files: %w", err)
+	}
+	return nil
+}
+
+// writeLaunch writes spec's file (0600, in a 0700 directory) and returns
+// its path, first sweeping abandoned files.
+func (s *Server) writeLaunch(spec Spec) (string, error) {
+	dir := s.launchesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := sweep(dir, time.Now()); err != nil {
+		return "", err
+	}
+	l := launch{Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env)}
+	if p := spec.Replaces; p.PID > 0 {
+		l.Replaces = &replaced{PID: p.PID, Start: p.Start.UnixMicro()}
+		l.Note = spec.Note
+	}
+	b, err := json.Marshal(l)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, spec.ID)
+	return path, writeFile(path, b)
+}
+
+// sweep removes files in dir older than staleAfter, left by panes that
+// never started (attn's binary gone, say), so their environment doesn't
+// stay on disk.
+func sweep(dir string, now time.Time) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		info, err := e.Info()
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue // its pane took it meanwhile
+		case err != nil:
+			errs = append(errs, err)
+			continue
+		}
+		if now.Sub(info.ModTime()) > staleAfter {
+			errs = append(errs, removeFile(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeFile removes path, ignoring that it may be gone already.
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// ExecRun is what each pane runs, through Options.Exec. It takes the run
+// file at path, waits up to wait(env) for any replaced process to exit,
+// prints the note on w (the pane), then execs the run in its folder with
+// its environment plus tmux's pane variables. It returns only on failure.
+func ExecRun(path string, wait func(env []string) time.Duration, w io.Writer, exec func(argv0 string, argv, env []string) error) error {
+	l, err := takeLaunch(path)
+	if err != nil {
+		return err
+	}
+	if p := l.Replaces; p != nil {
+		if err := awaitExit(*p, wait(l.Env), platform.ProcStart, w); err != nil {
+			return err
+		}
+	}
+	if l.Note != "" {
+		// A pane that can't be written to starts the run all the same.
+		_, _ = fmt.Fprintln(w, l.Note)
+	}
+	if err := os.Chdir(l.Dir); err != nil {
+		return fmt.Errorf("start the run: %w", err)
+	}
+	if err := exec(l.Argv[0], l.Argv, l.env(os.Environ())); err != nil {
+		return fmt.Errorf("run %s: %w", l.Argv[0], err)
+	}
+	return nil
+}
+
+// awaitExit waits until p is gone: no process has its pid, or that pid's
+// start time differs by more than platform.StartSlack (a looser match
+// could start a second Claude on the same conversation). It reports on w
+// and fails after wait, so the run never starts.
+func awaitExit(p replaced, wait time.Duration, start func(int) (time.Time, error), w io.Writer) error {
+	// A pane that can't be written to waits all the same.
+	_, _ = fmt.Fprintln(w, "attn: restarting Claude; waiting for the one before to exit")
+	deadline := time.Now().Add(wait)
+	for {
+		began, err := start(p.PID)
+		switch {
+		case errors.Is(err, platform.ErrNoProcess), err == nil && began.Sub(time.UnixMicro(p.Start)).Abs() > platform.StartSlack:
+			return nil
+		case err != nil:
+			return fmt.Errorf("look at the Claude this one replaces: %w", err)
+		case !time.Now().Before(deadline):
+			return fmt.Errorf("the Claude this one replaces (pid %d) hasn't exited in %s, so attn didn't start this one", p.PID, wait)
+		}
+		time.Sleep(replacedPace)
+	}
+}
+
+// takeLaunch reads and removes the run file at path, so its values stay on
+// disk only until the pane starts. Only a file named by a run id in a runs
+// directory is read, and only a valid one is removed.
+func takeLaunch(path string) (launch, error) {
+	if !filepath.IsAbs(path) || filepath.Base(filepath.Dir(path)) != launchesName || !runIDPattern.MatchString(filepath.Base(path)) {
+		return launch{}, fmt.Errorf("%s isn't a run's file", path)
+	}
+	path = filepath.Clean(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G703: checked above to be a run's file, by its name and directory
+	if err != nil {
+		return launch{}, fmt.Errorf("read the run's file: %w", err)
+	}
+	var l launch
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		return launch{}, fmt.Errorf("%s isn't a run's file: %w", path, err)
+	}
+	if !filepath.IsAbs(l.Dir) || len(l.Argv) == 0 || !filepath.IsAbs(l.Argv[0]) {
+		return launch{}, fmt.Errorf("%s isn't a run's file: it names no absolute folder and command", path)
+	}
+	if err := os.Remove(path); err != nil { //nolint:gosec // G703: checked above, and read as a run's file
+		return launch{}, fmt.Errorf("remove the run's file: %w", err)
+	}
+	return l, nil
+}
+
+// env is the run's environment plus PWD and the variables tmux set for the
+// pane, taken from own.
+func (l launch) env(own []string) []string {
+	env := append(slices.Clone(l.Env), "PWD="+l.Dir)
+	for _, kv := range own {
+		if name, _, _ := strings.Cut(kv, "="); tmuxSets[name] {
+			env = append(env, kv)
+		}
+	}
+	return env
+}

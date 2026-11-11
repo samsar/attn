@@ -1,0 +1,179 @@
+package model
+
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+// ChiefSetting is config.yaml's chief: key. Off stops attn starting the
+// chief of staff's desk (one already running runs on until you end it).
+// An empty Harness means the default.
+type ChiefSetting struct {
+	Off     bool
+	Harness string
+}
+
+// Chief is GET /v1/chief and the answer to POST /v1/chief: the chief of
+// staff's desk, a session attn hosts in its own home and keeps off the
+// board's columns.
+type Chief struct {
+	Seq uint64 `json:"seq"`
+	Off bool   `json:"off,omitempty"`
+	// Config is the desk's configuration folder, outside Home, which only
+	// attn writes.
+	Harness string `json:"harness"`
+	Home    string `json:"home"`
+	Config  string `json:"config"`
+	// CantStart says why attn can't start it now (chief: off, a harness
+	// that can't enforce its rules, a Claude too old).
+	CantStart string `json:"cant_start,omitempty"`
+	// Running means a run in its home is running or starting. One whose
+	// Claude the poll saw exit doesn't count, though tmux may still host
+	// it for a moment.
+	Running bool       `json:"running"`
+	Run     *HostedRun `json:"run,omitempty"`
+	// Desk is the desk's agent: the running one, else the last that ran
+	// (whose conversation attn chief resumes). Absent before any ran and
+	// while a starting one isn't listed by its harness yet.
+	Desk *Agent `json:"desk,omitempty"`
+	// Paused says why the chief's errands are on hold: the account past
+	// 80% of its 5h window ("5h at 83%") or 90% of its 7d, or the day's
+	// errand budget spent ("150 errands today").
+	Paused string `json:"paused,omitempty"`
+	// Lifecycle is absent while no desk runs.
+	Lifecycle *ChiefLifecycle `json:"lifecycle,omitempty"`
+}
+
+// ChiefLifecycle is the running desk's life: when it last started (a
+// reload counts), the attn build that started it and whether that is the
+// daemon's, the Claude it runs and the one installed, its context, its
+// reloads, and any new desk you asked for meanwhile.
+type ChiefLifecycle struct {
+	StartedAt    time.Time     `json:"started_at,omitzero"`
+	Build        string        `json:"build,omitempty"`
+	BuildCurrent bool          `json:"build_current"`
+	Claude       string        `json:"claude,omitempty"`
+	Installed    string        `json:"installed,omitempty"`
+	Context      *Context      `json:"context,omitempty"`
+	Reload       ChiefReload   `json:"reload"`
+	NewDesk      *ChiefNewDesk `json:"new_desk,omitempty"`
+}
+
+// ReloadCause is why attn reloads the desk in place. The prompt is attn's
+// words and yours; the recipe is the rest (its arguments, attn mcp's and
+// its settings files).
+type ReloadCause string
+
+const (
+	ReloadBuild  ReloadCause = "build"
+	ReloadPrompt ReloadCause = "prompt"
+	ReloadRecipe ReloadCause = "recipe"
+	ReloadClaude ReloadCause = "claude"
+)
+
+// ReloadCauses is every cause, in the order words list them.
+var ReloadCauses = []ReloadCause{ReloadBuild, ReloadClaude, ReloadPrompt, ReloadRecipe}
+
+// Reason is why c reloads the desk, in words.
+func (c ReloadCause) Reason() string {
+	switch c {
+	case ReloadBuild:
+		return "attn's build changed"
+	case ReloadClaude:
+		return "a newer Claude is installed"
+	case ReloadPrompt:
+		return "its prompt changed"
+	case ReloadRecipe:
+		return "its recipe changed"
+	}
+	return string(c)
+}
+
+// ReloadReasons is causes in words, joined: "attn's build changed, its
+// prompt changed".
+func ReloadReasons(causes []ReloadCause) string {
+	words := make([]string, 0, len(causes))
+	for _, c := range causes {
+		words = append(words, c.Reason())
+	}
+	return strings.Join(words, ", ")
+}
+
+// ReloadOnto is what a reload moves the desk onto, in words that follow
+// "onto"; "" when neither the build nor Claude is among the causes.
+func ReloadOnto(causes []ReloadCause, build, claude string) string {
+	var onto []string
+	if slices.Contains(causes, ReloadBuild) && build != "" {
+		onto = append(onto, "build "+build)
+	}
+	if slices.Contains(causes, ReloadClaude) && claude != "" {
+		onto = append(onto, "Claude "+claude)
+	}
+	return strings.Join(onto, " and ")
+}
+
+// ChiefReload is the desk's pending reload and its last finished one.
+type ChiefReload struct {
+	Waiting *ReloadWaiting `json:"waiting,omitempty"`
+	Last    *ReloadLast    `json:"last,omitempty"`
+}
+
+// ReloadWaiting is a desk reload under way: its restart operation and
+// state, its causes, and what it waits for, in words that follow "waits
+// for" ("its turn to end", "you to leave it").
+type ReloadWaiting struct {
+	Operation string         `json:"operation"`
+	State     OperationState `json:"state"`
+	Causes    []ReloadCause  `json:"causes"`
+	Waits     string         `json:"waits,omitempty"`
+	Build     string         `json:"build,omitempty"`
+	Claude    string         `json:"claude,omitempty"`
+}
+
+// ReloadLast is the desk's last reload. State is started, failed or
+// skipped, with Why unless it started.
+type ReloadLast struct {
+	At     time.Time      `json:"at"`
+	Causes []ReloadCause  `json:"causes"`
+	State  OperationState `json:"state"`
+	Why    string         `json:"why,omitempty"`
+}
+
+// ChiefNewDesk is a new desk you asked for while one runs; it begins once
+// the running desk ends its turn. Failed says why it didn't begin.
+type ChiefNewDesk struct {
+	AskedAt time.Time `json:"asked_at"`
+	Waits   string    `json:"waits,omitempty"`
+	Failed  string    `json:"failed,omitempty"`
+}
+
+// WaitsOnYou reports whether the desk needs you and you haven't looked
+// since; the board's app bar and tab title show it.
+func (c Chief) WaitsOnYou() bool {
+	return c.Running && c.Desk != nil && c.Desk.State == StateNeedsYou && c.Desk.Unread
+}
+
+// NewDeskWaits reports whether a new desk you asked for waits for the
+// desk running to end its turn.
+func (c Chief) NewDeskWaits() bool {
+	return c.Lifecycle != nil && c.Lifecycle.NewDesk != nil && c.Lifecycle.NewDesk.Failed == ""
+}
+
+// ChiefRequest is POST /v1/chief: start the desk, resuming its last
+// conversation or, with New, beginning another. Env is the caller's
+// environment (your login shell's when empty). A running desk is the
+// answer, except with New, which replaces it once its turn ends.
+type ChiefRequest struct {
+	New bool     `json:"new,omitempty"`
+	Env []string `json:"env,omitempty"`
+}
+
+// ProblemChiefHome refuses to start an agent in the chief of staff's home;
+// only attn chief starts one there.
+const ProblemChiefHome = "urn:attn:problem:chief-home"
+
+// ProblemCantStartChief refuses to start the chief's desk; the detail says
+// why (chief: off, an unfit harness, a Claude too old, a new desk already
+// pending).
+const ProblemCantStartChief = "urn:attn:problem:cant-start-chief"

@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
+ ── board ─────────────────────────────────────────────────────────────────────
+                                           ~  chief    a  archived →    ?  keys
+
+  ◆ NEEDS YOU   5     ● RUNNING     3     ◌ WAITING     2     ‖ PARKED      2 
+ ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ 
+ ▕ ◆ M5 week… 14m ▏  ▕ ● ingest p… 4h ▏  ▕ ◌ curio M5… 2h ▏  ▕ ‖ SRE revi… 3d ▏
+ ▕   curio        ▏  ▕   curio        ▏  ▕   curio        ▏  ▕   attn         ▏
+ ▕   input needed ▏  ▕   busy         ▏  ▕   waiting: re… ▏  ▕   paused unti… ▏
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ 
+ ▕ ◆ token r… 32m ▏  ▕ ● bump pr… 12m ▏  ▕ ◌ deploy … 20m ▏  ▕ ‖ flaky te… 2d ▏
+ ▕   atlas        ▏  ▕   atlas        ▏▌                                       
+ ▕   approve Bas… ▏  ▕   busy         ▏▌ ✖ attn attach a-000000000002 opens    
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▌   “token refresh, safely” in a        
+      ▼ 3 more        ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▌   terminal: nothing answered in 5s,   
+                     ▕ ● ~        45s ▏▌   so attn stopped. If macOS asks      
+                     ▕   ~            ▏▌   whether attn may control iTerm2,    
+                     ▕   busy         ▏▌   allow it, then try again            
+                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▌                                       
+ ──────────────────────────────────────────────────────────────────────────────
+  ⏎  open here   o  open in a tab ↗   b  open beside ↗        ctrl+z  show less

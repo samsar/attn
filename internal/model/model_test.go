@@ -1,0 +1,256 @@
+package model
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDisplayFor(t *testing.T) {
+	blocking := Display{Glyph: "◆", Label: "needs you", Token: TokenNeedsBlocking}
+	turn := Display{Glyph: "◆", Label: "needs you", Token: TokenNeedsTurn}
+	errored := Display{Glyph: "✖", Label: "needs you", Token: TokenNeedsError}
+
+	tests := []struct {
+		state   State
+		because Because
+		want    Display
+	}{
+		{StateNeedsYou, BecauseApproval, blocking},
+		{StateNeedsYou, BecauseQuestion, blocking},
+		{StateNeedsYou, BecauseDialog, blocking},
+		{StateNeedsYou, BecauseTurnDone, turn},
+		{StateNeedsYou, BecauseError, errored},
+		{StateNeedsYou, BecauseExited, errored},
+		{StateRunning, "", Display{Glyph: "●", Label: "running", Token: TokenRunning}},
+		{StateWaiting, "", Display{Glyph: "◌", Label: "waiting", Token: TokenWaiting}},
+		{StatePaused, "", Display{Glyph: "‖", Label: "paused", Token: TokenPaused}},
+		{StateUnknown, "", Display{Glyph: "?", Label: "unknown", Token: TokenUnknown}},
+		{StateDone, "", Display{Glyph: "✓", Label: "done", Token: TokenDone}},
+		{StateDropped, "", Display{Glyph: "·", Label: "dropped", Token: TokenDropped}},
+		{StateEnded, "", Display{Glyph: "·", Label: "ended", Token: TokenEnded}},
+		// A paused agent that needs you shows as paused: the intent wins.
+		{StatePaused, BecauseApproval, Display{Glyph: "‖", Label: "paused", Token: TokenPaused}},
+	}
+	for _, tt := range tests {
+		if got := DisplayFor(tt.state, tt.because); got != tt.want {
+			t.Errorf("DisplayFor(%s, %q) = %+v, want %+v", tt.state, tt.because, got, tt.want)
+		}
+	}
+}
+
+func TestStateOf(t *testing.T) {
+	tests := []struct {
+		intent   Intent
+		activity Activity
+		want     State
+		onBoard  bool
+	}{
+		{IntentActive, ActivityNeedsYou, StateNeedsYou, true},
+		{IntentActive, ActivityRunning, StateRunning, true},
+		{IntentActive, ActivityUnknown, StateUnknown, true},
+		{IntentActive, ActivityEnded, StateEnded, false},
+		{IntentWaiting, ActivityRunning, StateWaiting, true},
+		{IntentWaiting, ActivityEnded, StateWaiting, true},
+		{IntentPaused, ActivityNeedsYou, StatePaused, true},
+		{IntentDone, ActivityRunning, StateDone, false},
+		{IntentDropped, ActivityNeedsYou, StateDropped, false},
+	}
+	for _, tt := range tests {
+		got := StateOf(tt.intent, tt.activity)
+		if got != tt.want || got.OnBoard() != tt.onBoard {
+			t.Errorf("StateOf(%s, %s) = %s (on the board %v), want %s (%v)", tt.intent, tt.activity, got, got.OnBoard(), tt.want, tt.onBoard)
+		}
+	}
+}
+
+func TestFormatSince(t *testing.T) {
+	tests := []struct {
+		d    time.Duration
+		want string
+	}{
+		{-5 * time.Second, "0s"},
+		{0, "0s"},
+		{45*time.Second + 900*time.Millisecond, "45s"},
+		{59 * time.Second, "59s"},
+		{time.Minute, "1m"},
+		{12*time.Minute + 59*time.Second, "12m"},
+		{59 * time.Minute, "59m"},
+		{time.Hour, "1h"},
+		{3*time.Hour + 59*time.Minute, "3h"},
+		{23 * time.Hour, "23h"},
+		{24 * time.Hour, "1d"},
+		{49 * time.Hour, "2d"},
+	}
+	for _, tt := range tests {
+		if got := FormatSince(tt.d); got != tt.want {
+			t.Errorf("FormatSince(%s) = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+// Optional fields are omitted, never sent as null, and times carry an
+// offset.
+func TestJSONOmitsUnsetFields(t *testing.T) {
+	b, err := json.Marshal(Agent{ID: "a-1", Since: time.Date(2026, 10, 2, 12, 0, 0, 0, time.FixedZone("", -7*3600))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, absent := range []string{`"pid"`, `"session_id"`, `"because"`, `"waiting_on"`, `"note"`, `"until"`, `"actions"`, "null"} {
+		if strings.Contains(s, absent) {
+			t.Errorf("agent JSON has %s: %s", absent, s)
+		}
+	}
+	if !strings.Contains(s, `"since":"2026-10-02T12:00:00-07:00"`) {
+		t.Errorf("since is not RFC 3339 with an offset: %s", s)
+	}
+
+	b, err = json.Marshal(Board{View: "board", Columns: []Column{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "observed_at") {
+		t.Errorf("an unset observed_at is sent: %s", b)
+	}
+}
+
+// Two executables are one file when both are known and their device and
+// inode agree, whatever their paths; no file has inode 0.
+func TestExecutableSameFile(t *testing.T) {
+	a := Executable{Path: "/Users/test/bin/attn", Device: 16777230, Inode: 1001}
+	tests := []struct {
+		name string
+		b    Executable
+		want bool
+	}{
+		{"itself", a, true},
+		{"by another path", Executable{Path: "/opt/homebrew/bin/attn", Device: 16777230, Inode: 1001}, true},
+		{"a new build at its path", Executable{Path: a.Path, Device: 16777230, Inode: 1002}, false},
+		{"another device", Executable{Path: a.Path, Device: 16777231, Inode: 1001}, false},
+		{"unknown", Executable{Path: a.Path}, false},
+	}
+	for _, tt := range tests {
+		if got := a.SameFile(tt.b); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	if (Executable{Path: a.Path}).SameFile(Executable{Path: a.Path}) {
+		t.Error("two unknown files are the same")
+	}
+}
+
+func TestFormatUntil(t *testing.T) {
+	from := time.Date(2026, 10, 5, 10, 0, 0, 0, time.Local) // a Monday
+	tests := []struct {
+		until time.Time
+		want  string
+	}{
+		{from.Add(3 * time.Hour), "13:00"},
+		{time.Date(2026, 10, 6, 9, 0, 0, 0, time.Local), "Tue 09:00"},
+		{time.Date(2026, 10, 10, 9, 0, 0, 0, time.Local), "Sat 09:00"},
+		{time.Date(2026, 10, 12, 9, 0, 0, 0, time.Local), "Oct 12 09:00"},
+	}
+	for _, tt := range tests {
+		if got := FormatUntil(tt.until, from); got != tt.want {
+			t.Errorf("FormatUntil(%s) = %q, want %q", tt.until, got, tt.want)
+		}
+	}
+}
+
+func TestTerminalName(t *testing.T) {
+	for term, want := range map[Terminal]string{
+		TerminalITerm2: "iTerm2", TerminalGhostty: "Ghostty", TerminalRex: "Rex", TerminalApple: "Terminal", TerminalVSCode: "VS Code", TerminalTmux: "tmux", "warp": "",
+	} {
+		if got := term.Name(); got != want {
+			t.Errorf("%q: %q, want %q", term, got, want)
+		}
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	for n, want := range map[uint64]string{
+		0: "0 KB", 980_400: "980 KB", 1_000_000: "1 MB", 412_900_000: "412 MB", 999_999_999: "999 MB", 1_000_000_000: "1.0 GB", 1_260_000_000: "1.3 GB",
+	} {
+		if got := FormatBytes(n); got != want {
+			t.Errorf("FormatBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestProcessCountString(t *testing.T) {
+	if got := (ProcessCount{Name: "zsh", Count: 2}).String(); got != "zsh ×2" {
+		t.Errorf("two: %q", got)
+	}
+	if got := (ProcessCount{Name: "gopls", Count: 1}).String(); got != "gopls" {
+		t.Errorf("one: %q", got)
+	}
+}
+
+// Breakdown names the top process and those under it; Counted covers all
+// of them, or only the readable ones when some are another user's.
+func TestProcessWords(t *testing.T) {
+	p := Process{Processes: 4, Under: []ProcessCount{{Name: "zsh", Count: 2}, {Name: "sudo", Count: 1}}}
+	if got, want := p.Breakdown("the agent"), "4: the agent, and under it zsh ×2, sudo"; got != want {
+		t.Errorf("Breakdown = %q, want %q", got, want)
+	}
+	if got, want := (Process{Processes: 1}).Breakdown("its TUI"), "1: its TUI"; got != want {
+		t.Errorf("alone: Breakdown = %q, want %q", got, want)
+	}
+	if got := p.Counted(); got != "all 4" {
+		t.Errorf("Counted = %q, want all 4", got)
+	}
+	p.Unreadable = 1
+	if got := p.Counted(); got != "3 of 4" {
+		t.Errorf("one unreadable: Counted = %q, want 3 of 4", got)
+	}
+}
+
+// Each way of leaving the board has its own words, and an archived agent
+// whose process lives says its session is still open.
+func TestLeftHowWords(t *testing.T) {
+	for how, want := range map[LeftHow]string{
+		LeftMarkedDone:   "you marked it done",
+		LeftEndedSession: "you ended its session",
+		LeftDropped:      "you dropped it",
+		LeftProcessEnded: "its process ended",
+	} {
+		if got := how.Words(); got != want {
+			t.Errorf("%s: %q, want %q", how, got, want)
+		}
+	}
+	a := Agent{Activity: ActivityNeedsYou}
+	if got := a.LeftWords(); got != "" {
+		t.Errorf("on the board: %q", got)
+	}
+	a.Left = &Left{How: LeftMarkedDone}
+	if got := a.LeftWords(); got != "you marked it done · session still open" {
+		t.Errorf("live: %q", got)
+	}
+	a.Activity = ActivityEnded
+	if got := a.LeftWords(); got != "you marked it done" {
+		t.Errorf("ended: %q", got)
+	}
+}
+
+// PickUp is cd then resume, shell-quoted; without a session, cd alone.
+func TestPickUp(t *testing.T) {
+	tests := []struct {
+		cwd, session string
+		want         []string
+	}{
+		{"/Users/you/projects/attn", "00000000-0000-4000-8000-00000000000b",
+			[]string{"cd /Users/you/projects/attn", "claude --resume 00000000-0000-4000-8000-00000000000b"}},
+		{"/Users/you/My Projects/it's here", "00000000-0000-4000-8000-00000000000b",
+			[]string{`cd '/Users/you/My Projects/it'\''s here'`, "claude --resume 00000000-0000-4000-8000-00000000000b"}},
+		{"/Users/you/$(rm -rf ~)", "", []string{`cd '/Users/you/$(rm -rf ~)'`}},
+		{"", "s; rm", []string{"cd ''", `claude --resume 's; rm'`}},
+	}
+	for _, tt := range tests {
+		if got := (Agent{Cwd: tt.cwd, SessionID: tt.session}).PickUp(); !slices.Equal(got, tt.want) {
+			t.Errorf("%q, %q: %q, want %q", tt.cwd, tt.session, got, tt.want)
+		}
+	}
+}

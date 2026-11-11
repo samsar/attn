@@ -1,0 +1,59 @@
+{
+ "clients": [
+  {
+   "client_id": "client:01a19291-0000-7000-8000-0000000000c1",
+   "info": {
+    "kind": "app",
+    "platform": "macos",
+    "name": "Rex Beta",
+    "version": "0.1.0 (1696)",
+    "label": "Test Mac"
+   },
+   "principal": {
+    "kind": "peer",
+    "transport": "unix",
+    "display": "uid 501",
+    "uid": 501,
+    "gid": 20,
+    "pid": 33975
+   },
+   "connected_at": "2026-10-31T11:25:59.047203-04:00",
+   "connection_state": "connected",
+   "session_ids": [
+    "session:01a19caf-0000-7000-8000-00000000000a"
+   ]
+  },
+  {
+   "client_id": "client:01a19291-0000-7000-8000-0000000000c2",
+   "principal": {
+    "kind": "peer",
+    "transport": "unix",
+    "display": "uid 501",
+    "uid": 501,
+    "gid": 20,
+    "pid": 33975
+   },
+   "connected_at": "2026-10-31T11:25:59.648397-04:00",
+   "connection_state": "connected"
+  },
+  {
+   "client_id": "client:01a19caf-0000-7000-8000-0000000000c3",
+   "info": {
+    "kind": "cli",
+    "platform": "macos",
+    "name": "rex",
+    "version": "0.0.1793299046-g2307b7"
+   },
+   "principal": {
+    "kind": "peer",
+    "transport": "unix",
+    "display": "uid 501",
+    "uid": 501,
+    "gid": 20,
+    "pid": 54784
+   },
+   "connected_at": "2026-11-02T09:34:43.828377-05:00",
+   "connection_state": "connected"
+  }
+ ]
+}

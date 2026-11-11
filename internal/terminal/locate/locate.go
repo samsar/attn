@@ -1,0 +1,88 @@
+// Package locate finds where a process runs: its controlling terminal, and
+// the terminal app or multiplexer its process ancestry leads to, from the
+// kernel's process table. The node places each run with it, and the API
+// serves the result. The board's command (cmd) gives the board a function
+// built on it, for the board itself and for the terminals attn's tmux
+// shows a hosted run in, so the board (internal/terminal) never reads the
+// process table itself.
+package locate
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
+)
+
+// maxAncestry bounds the walk up a process's parents. A terminal app is a
+// few steps up (the shell, login, iTerm2's session server), and the bound
+// also stops a walk that would loop.
+const maxAncestry = 32
+
+// Place is where a process runs: its controlling terminal, and the
+// terminal its ancestry leads to; each empty when attn can't tell.
+type Place struct {
+	TTY string
+	App model.Terminal
+}
+
+// Process returns where pid runs, from the kernel's process table; proc
+// reads one process (platform.ProcInfo, or a test's fake). The terminal
+// is the nearest known ancestor, so an agent in tmux is in tmux whatever
+// app tmux's client runs in: tmux's server, the agent's ancestor, is a
+// child of launchd, not of that app.
+func Process(pid int, proc func(int) (platform.Proc, error)) (Place, error) {
+	p, err := proc(pid)
+	if err != nil {
+		return Place{}, err
+	}
+	place := Place{TTY: p.TTY}
+	for range maxAncestry {
+		if p.PPID <= 1 {
+			break
+		}
+		p, err = proc(p.PPID)
+		switch {
+		case errors.Is(err, platform.ErrNoProcess):
+			// The parent exited while we looked, so the process now belongs to
+			// launchd, with no app above it.
+			return place, nil
+		case err != nil:
+			return Place{}, err
+		}
+		if place.App = appOf(p.Comm); place.App != "" {
+			break
+		}
+	}
+	return place, nil
+}
+
+// appOf returns the terminal a process is, by the kernel's name for its
+// executable, or "".
+func appOf(comm string) model.Terminal {
+	switch {
+	// iTerm2 hosts its sessions in iTermServer-<version>, which survives
+	// a restart of the app.
+	case comm == "iTerm2", strings.HasPrefix(comm, "iTermServer"):
+		return model.TerminalITerm2
+	case comm == "ghostty":
+		return model.TerminalGhostty
+	// Rex's server runs every pane and outlives the app (Rex Beta, whose
+	// process is Rex), as tmux's server outlives its client. The rex CLI
+	// shares the server's name but starts no shell.
+	case comm == "rex":
+		return model.TerminalRex
+	case comm == "Terminal":
+		return model.TerminalApple
+	// VS Code's integrated terminals are children of its pty host, a
+	// "Code Helper" process.
+	case strings.HasPrefix(comm, "Code Helper"):
+		return model.TerminalVSCode
+	// On Linux tmux names its processes by role, its server
+	// "tmux: server".
+	case comm == "tmux", strings.HasPrefix(comm, "tmux: "):
+		return model.TerminalTmux
+	}
+	return ""
+}

@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  M5 weekly digest ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                          agent 1 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                             ● following 
+                                                                                                                                                                
+                                                                                                                                                                
+    › fix the parser, then the lexer                                                                                                                            
+                                                                                                                                                                
+   ⏺ Running the tests first.                                                                                                                                   
+                                                                                                                                                                
+   ⏺ shell(go test ./...)                                                                                                                                       
+     ⎿  ok  fake/lexer                                                                                                                                          
+                                                                                                                                                                
+   ⏺ shell(go test ./parser)                                                                                                                                    
+     ⎿  --- FAIL: TestFakeParse                                                                                                                                 
+          FAIL                                                                                                                                                  
+                                                                                                                                                                
+   ⏺ edit(internal/parser.go)                                                                                                                                   
+     ⎿  Edited internal/parser.go                                                                                                                               
+                                                                                                                                                                
+   ⏺ execute(const a = await tools.edit({ path: "internal/ast.go" }) … · 2 calls)                                                                               
+     ⎿  fake execute output                                                                                                                                     
+                                                                                                                                                                
+   ⏺ subagent(fake background task)                                                                                                                             
+     ⎿  The subagent is working in the background.                                                                                                              
+                                                                                                                                                                
+   ✻ conversation compacted (auto)                                                                                                                              
+                                                                                                                                                                
+   ⏺ The parser passes; on to the lexer.                                                                                                                        
+                                                                                                                                                                
+ ▌ ⏺ shell(go test ./lexer)                                                                                                                                     
+ ▌   ⎿  running…                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  esc  board ←   t  timestamps   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                           ctrl+z  show less 

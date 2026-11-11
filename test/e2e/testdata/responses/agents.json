@@ -1,0 +1,182 @@
+{
+  "seq": "<varies>",
+  "agents": [
+    {
+      "id": "<agent epsilon>",
+      "title": "epsilon-name",
+      "title_source": "name",
+      "created_at": "<time>",
+      "folder": "epsilon",
+      "cwd": "/tmp/e2e/epsilon",
+      "host": "local",
+      "harness": "claude",
+      "kind": "interactive",
+      "pid": "<epsilon>",
+      "session_id": "00000000-0000-4000-8000-0000000000e5",
+      "state": "needs_you",
+      "intent": "active",
+      "activity": "needs_you",
+      "because": "approval",
+      "detail": "approve Bash: git push",
+      "display": {
+        "glyph": "◆",
+        "label": "needs you",
+        "token": "needs_blocking"
+      },
+      "since": "<time>",
+      "unread": true,
+      "pending": {
+        "id": "<varies>",
+        "kind": "approval",
+        "tool": "Bash",
+        "wants": "git push",
+        "since": "<time>"
+      },
+      "heard_at": "<time>",
+      "version": "2.1.302",
+      "actions": [
+        "park",
+        "wait",
+        "done",
+        "drop",
+        "seen",
+        "edit"
+      ]
+    },
+    {
+      "id": "<agent alpha>",
+      "title": "alpha-name",
+      "title_source": "name",
+      "created_at": "<time>",
+      "folder": "alpha",
+      "cwd": "/tmp/e2e/alpha",
+      "host": "local",
+      "harness": "claude",
+      "kind": "interactive",
+      "pid": "<alpha>",
+      "session_id": "00000000-0000-4000-8000-0000000000a1",
+      "state": "needs_you",
+      "intent": "active",
+      "activity": "needs_you",
+      "because": "approval",
+      "detail": "permission prompt",
+      "display": {
+        "glyph": "◆",
+        "label": "needs you",
+        "token": "needs_blocking"
+      },
+      "since": "<time>",
+      "unread": true,
+      "version": "2.1.301",
+      "actions": [
+        "park",
+        "wait",
+        "done",
+        "drop",
+        "seen",
+        "edit"
+      ]
+    },
+    {
+      "id": "<agent beta>",
+      "title": "e2e beta title",
+      "title_source": "ai_title",
+      "created_at": "<time>",
+      "folder": "beta",
+      "cwd": "/tmp/e2e/beta",
+      "host": "local",
+      "harness": "claude",
+      "kind": "interactive",
+      "pid": "<beta>",
+      "session_id": "00000000-0000-4000-8000-0000000000b2",
+      "state": "needs_you",
+      "intent": "active",
+      "activity": "needs_you",
+      "because": "turn_done",
+      "detail": "turn done",
+      "display": {
+        "glyph": "◆",
+        "label": "needs you",
+        "token": "needs_turn"
+      },
+      "since": "<time>",
+      "unread": true,
+      "actions": [
+        "park",
+        "wait",
+        "done",
+        "drop",
+        "seen",
+        "edit"
+      ]
+    },
+    {
+      "id": "<agent gamma>",
+      "title": "gamma-name",
+      "title_source": "name",
+      "created_at": "<time>",
+      "folder": "gamma",
+      "cwd": "/tmp/e2e/gamma",
+      "host": "local",
+      "harness": "claude",
+      "kind": "interactive",
+      "pid": "<gamma>",
+      "tty": "<tty>",
+      "session_id": "00000000-0000-4000-8000-0000000000c3",
+      "state": "running",
+      "intent": "active",
+      "activity": "running",
+      "detail": "busy",
+      "display": {
+        "glyph": "●",
+        "label": "running",
+        "token": "running"
+      },
+      "since": "<time>",
+      "unread": true,
+      "version": "2.1.302",
+      "actions": [
+        "park",
+        "wait",
+        "done",
+        "drop",
+        "seen",
+        "edit"
+      ]
+    },
+    {
+      "id": "<agent delta>",
+      "title": "delta-name",
+      "title_source": "name",
+      "created_at": "<time>",
+      "folder": "delta",
+      "cwd": "/tmp/e2e/delta",
+      "host": "local",
+      "harness": "claude",
+      "kind": "interactive",
+      "pid": "<delta>",
+      "session_id": "00000000-0000-4000-8000-0000000000d4",
+      "state": "running",
+      "intent": "active",
+      "activity": "running",
+      "detail": "busy",
+      "display": {
+        "glyph": "●",
+        "label": "running",
+        "token": "running"
+      },
+      "since": "<time>",
+      "unread": true,
+      "heard_at": "<time>",
+      "version": "2.1.301",
+      "actions": [
+        "park",
+        "wait",
+        "done",
+        "drop",
+        "seen",
+        "edit"
+      ]
+    }
+  ]
+}

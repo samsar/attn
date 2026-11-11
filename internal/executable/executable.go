@@ -1,0 +1,84 @@
+// Package executable identifies the file an attn binary runs: the path it
+// started as, and that path's device and inode. Clients tell builds apart
+// by it. Each attn inspects only its own file and files on disk, never
+// another process.
+package executable
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// Self is the file this process runs, as its path leads now.
+func Self() (model.Executable, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return model.Executable{}, fmt.Errorf("find the attn binary: %w", err)
+	}
+	return At(path)
+}
+
+// At is the file path leads to now. A path that leads nowhere is returned
+// unknown, with the error.
+func At(path string) (model.Executable, error) {
+	exe := model.Executable{Path: path}
+	info, err := os.Stat(path)
+	if err != nil {
+		return exe, fmt.Errorf("identify the attn binary: %w", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return exe, fmt.Errorf("identify the attn binary %s: no device and inode", path)
+	}
+	exe.Device, exe.Inode = int64(st.Dev), st.Ino
+	return exe, nil
+}
+
+// TemporaryDir is the temporary directory ($TMPDIR, or /tmp, which macOS
+// empties at boot) or Go build cache that path lives under, or "" when it
+// lives in none. go run builds in one, and deletes the build as it exits.
+func TemporaryDir(path string) string {
+	dirs := []string{os.TempDir(), "/tmp"}
+	switch cache := os.Getenv("GOCACHE"); {
+	case cache != "" && cache != "off":
+		dirs = append(dirs, cache)
+	case cache == "":
+		if user, err := os.UserCacheDir(); err == nil {
+			dirs = append(dirs, filepath.Join(user, "go-build"))
+		}
+	}
+	for _, dir := range dirs {
+		if within(path, dir) {
+			return dir
+		}
+	}
+	return ""
+}
+
+// within reports whether path lies under dir, however either is spelled
+// through symlinks (/var is /private/var on macOS).
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(resolve(dir), resolve(filepath.Dir(path)))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolve returns path with the symlinks of its longest existing prefix
+// resolved.
+func resolve(path string) string {
+	path, rest := filepath.Clean(path), ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return filepath.Join(path, rest)
+		}
+		rest, path = filepath.Join(filepath.Base(path), rest), parent
+	}
+}

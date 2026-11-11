@@ -1,0 +1,42 @@
+attn: ok, all 3 agents reporting
+agents: 3, 3 reporting, 0 unknown
+poll: every 2s, last success 1s ago
+hooks: installed, 120 events heard, 0 agents quiet, 2 events lost
+daemon: pid 4000, version v0.4.0, up 6h, home /Users/test/.attn
+harness: claude 2.1.302 at /Users/test/.local/bin/claude, config /Users/test/.claude
+---
+{
+  "agents": {
+    "reporting": 3,
+    "total": 3,
+    "unknown": 0
+  },
+  "daemon": {
+    "home": "/Users/test/.attn",
+    "pid": 4000,
+    "started_at": "2026-10-16T06:00:00Z",
+    "version": "v0.4.0"
+  },
+  "harness": {
+    "config_dir": "/Users/test/.claude",
+    "name": "claude",
+    "path": "/Users/test/.local/bin/claude",
+    "version": "2.1.302"
+  },
+  "hooks": {
+    "events": 120,
+    "installed": true,
+    "last_event_at": "2026-10-16T11:46:00Z",
+    "lost": 2,
+    "quiet": 0
+  },
+  "poll": {
+    "consecutive_failures": 0,
+    "every": "2s",
+    "last_success_at": "2026-10-16T11:59:59Z"
+  },
+  "trust": {
+    "level": "ok",
+    "summary": "all 3 agents reporting"
+  }
+}

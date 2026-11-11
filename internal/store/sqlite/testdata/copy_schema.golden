@@ -1,0 +1,12 @@
+agents: id TEXT, harness TEXT, host TEXT, kind TEXT, folder TEXT, project TEXT, title TEXT, created_at INTEGER, intent TEXT, intent_by TEXT, intent_at INTEGER, waiting_on TEXT, note TEXT, until_at INTEGER, exit TEXT, resume_failed TEXT, seen_at INTEGER, chief INTEGER
+conversations: session_id TEXT, agent_id TEXT, started_at INTEGER
+runs: key TEXT, agent_id TEXT, pid INTEGER, started_at INTEGER, ended_at INTEGER
+hosted: run_id TEXT, agent_id TEXT, harness TEXT, folder TEXT, state TEXT, created_at INTEGER, ended_at INTEGER
+events: seq INTEGER, at INTEGER, source TEXT, type TEXT, agent_id TEXT, session_id TEXT, payload TEXT
+cards: agent_id TEXT, field TEXT, value TEXT, author TEXT, at INTEGER, version INTEGER
+card_writes: agent_id TEXT, version INTEGER, author TEXT, at INTEGER, fields TEXT
+agent_days: day TEXT, agent_id TEXT, metric TEXT, value INTEGER
+tokens: session_id TEXT, agent_id TEXT, day TEXT, model TEXT, subagents INTEGER, responses INTEGER, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER
+claude_totals: session_id TEXT, agent_id TEXT, process INTEGER, cost_usd REAL, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, lines_added INTEGER, lines_removed INTEGER, api_ms INTEGER, duration_ms INTEGER, read_at INTEGER
+usage_samples: harness TEXT, config_dir TEXT, window TEXT, reported_at INTEGER, used_percent REAL, resets_at INTEGER
+errands: id TEXT, agent_id TEXT, why TEXT, tripwire TEXT, card_version INTEGER, through INTEGER, model TEXT, state TEXT, tokens_in INTEGER, tokens_out INTEGER, tokens_cached INTEGER, cost_usd REAL, turns INTEGER, wrote TEXT, yours TEXT, scrubbed INTEGER, verdict TEXT, detail TEXT, started_at INTEGER, ended_at INTEGER

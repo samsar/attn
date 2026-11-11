@@ -1,0 +1,14 @@
+{
+  "id": "evt_fake0000000007",
+  "type": "session.execution.interrupted",
+  "created": 1792500130500,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "reason": "shutdown"
+  },
+  "durable": {
+    "aggregateID": "ses_fakeroot0001",
+    "seq": 7,
+    "version": 1
+  }
+}

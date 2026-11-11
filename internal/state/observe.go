@@ -1,0 +1,845 @@
+package state
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
+)
+
+// detailEnded is the activity detail of an agent whose run is gone.
+const detailEnded = "ended"
+
+// Apply takes in a node snapshot observed at now and reports whether anything a
+// client shows changed, advancing the sequence only then. Events are recorded
+// and runs ended only for agents the snapshot observes (observes). If the store
+// can't take the changes, agents still show their activity and the rest waits
+// for a write that works.
+func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now = stamp(now)
+	s.health, s.hosts = snap.Health, snap.Hosts
+	usageChanged := s.takeUsage(snap.Usage)
+	observed := s.observingAny()
+	snap.Runs = s.placed(snap.Runs, "")
+
+	next, b, err := s.observe(snap, "", now)
+	if err != nil {
+		s.stored(err, now)
+		return s.settle(usageChanged, now)
+	}
+	b.samples = s.samples
+	s.hostPositions(b, snap.Hosts, now)
+	if err := s.commitMerging(b, now); err != nil {
+		shown := s.withActivity(next)
+		s.observed = s.seenAs(s.observed, shown)
+		return s.replace(shown, usageChanged, now)
+	}
+	s.samples = nil
+	for id, rec := range b.agents {
+		if a, ok := next[id]; ok {
+			a.rec = rec
+			next[id] = a
+		}
+	}
+	s.fresh, s.observed = s.seenAs(s.fresh, next), s.seenAs(s.observed, next)
+	if observed {
+		s.forgetHeard(next)
+	}
+	changed := s.replace(next, usageChanged, now)
+	if s.confirm(snap, now) {
+		s.settle(true, now)
+		changed = true
+	}
+	if observed && s.observedHosting(now) {
+		changed = true
+	}
+	if observed && s.advanceRestarts(now) {
+		s.settle(true, now)
+		changed = true
+	}
+	if observed && s.advanceMoves(now) {
+		s.settle(true, now)
+		changed = true
+	}
+	return changed
+}
+
+// placed drops runs naming no harness their node runs, a node bug attn won't
+// guess at: each is logged once, counted as skipped and its agent left alone. A
+// new agent for one would fail attn.db's CHECK. Callers hold mu.
+func (s *State) placed(runs []node.Run, only string) []node.Run {
+	kept := make([]node.Run, 0, len(runs))
+	strays := map[string]bool{}
+	for key := range s.strays {
+		if only != "" && !strings.HasPrefix(key, node.OnHost(only, "")) {
+			strays[key] = true
+		}
+	}
+	for _, r := range runs {
+		if s.runsHarness(s.hostOf(r), r.Harness) {
+			kept = append(kept, r)
+			continue
+		}
+		if !s.strays[r.Key] {
+			s.log.Warn("skipped a run of no harness the node runs", "run", r.Key, "harness", r.Harness)
+		}
+		strays[r.Key] = true
+	}
+	s.strays = strays
+	return kept
+}
+
+// commitMerging commits b, an observation's writes, as commit does. A merge
+// drops an agent for good, so the daemon's first merge waits for a copy of
+// attn.db, as a migration does, and each merge is logged. Callers hold mu.
+func (s *State) commitMerging(b *batch, now time.Time) error {
+	if len(b.merges) > 0 && !s.mergeBackedUp {
+		if err := s.backUpBeforeMerge(now); err != nil {
+			s.stored(err, now)
+			return err
+		}
+	}
+	if err := s.commit(b, now); err != nil {
+		return err
+	}
+	for _, m := range b.merges {
+		s.log.Info("merged agent", "from", m.from, "into", m.into, "run", m.run)
+		s.moveReplies(m.from, m.into)
+		s.moveHosted(m.from, m.into)
+		s.moveRestarts(m.from, m.into)
+		s.mergeMoves(m.from, m.into)
+	}
+	return nil
+}
+
+// backUpBeforeMerge copies attn.db before the daemon's first merge. Callers
+// hold mu.
+func (s *State) backUpBeforeMerge(now time.Time) error {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	name, err := s.store.Backup(ctx, store.BackupBeforeMerge, now)
+	if err != nil {
+		return fmt.Errorf("back up attn.db before merging agents: %w", err)
+	}
+	s.mergeBackedUp = true
+	s.log.Info("backed up attn.db", "backup", filepath.Base(name))
+	return nil
+}
+
+// seenAs advances base to next for agents the snapshot observes, keeping base
+// for the rest, so a quiet harness or host changes nothing. Callers hold mu.
+func (s *State) seenAs(base, next map[string]agent) map[string]agent {
+	out := make(map[string]agent, len(next))
+	for id, a := range base {
+		if !s.observes(a.rec) {
+			out[id] = a
+		}
+	}
+	for id, a := range next {
+		if s.observes(a.rec) {
+			out[id] = a
+		}
+	}
+	return out
+}
+
+// forgetHeard drops the last hook report times of runs no longer live. Callers
+// hold mu.
+func (s *State) forgetHeard(next map[string]agent) {
+	live := make(map[string]bool, len(next))
+	for _, a := range next {
+		live[a.run] = true
+	}
+	for key := range s.heard {
+		if !live[key] {
+			delete(s.heard, key)
+		}
+	}
+}
+
+// withActivity returns the agents with each run's activity from next, but
+// identity, runs and intents as last saved and fresh unchanged, so the change
+// events are written once a write works.
+func (s *State) withActivity(next map[string]agent) map[string]agent {
+	out := maps.Clone(s.agents)
+	for id, a := range out {
+		n, ok := next[id]
+		if !ok || a.run == "" || n.run != a.run {
+			continue
+		}
+		a.pid, a.tty, a.terminal, a.terminalID, a.runID = n.pid, n.tty, n.terminal, n.terminalID, n.runID
+		a.attached, a.attachedIn, a.shownBy, a.tab = n.attached, n.attachedIn, n.shownBy, n.tab
+		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
+		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
+		a.since, a.known, a.pending, a.startedBy, a.started = n.since, n.known, n.pending, n.startedBy, n.started
+		out[id] = a
+	}
+	return out
+}
+
+// observe works out the agents snap shows and what that writes; unobserved
+// agents end nothing, and a silent host's are held as unknown. With only, snap
+// is that host's runs alone.
+func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[string]agent, *batch, error) {
+	found, err := s.resolve(snap.Runs)
+	if err != nil {
+		return nil, nil, err
+	}
+	merged := map[string]bool{}
+	for _, f := range found {
+		if f.merge != "" {
+			merged[f.merge] = true
+		}
+	}
+	b := newBatch()
+	next := make(map[string]agent, len(snap.Runs))
+	for i, r := range snap.Runs {
+		a, err := s.observeRun(b, found[i], r, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		next[found[i].id] = a
+	}
+	for id, a := range s.agents {
+		if _, live := next[id]; live || merged[id] {
+			continue
+		}
+		if only != "" && a.rec.Host != only {
+			next[id] = a
+			continue
+		}
+		// A run placed skipped hasn't ended.
+		if a.run != "" && !s.strays[a.run] {
+			switch on := s.reachOf(a.rec.Host); {
+			case !on.answers:
+				next[id] = asUnknown(a, notAnswering(on.host))
+				continue
+			case on.host.Stale:
+				// Its node answers but hasn't looked: it just started and shows
+				// no runs yet.
+				next[id] = asUnknown(a, notLooked(on.host))
+				continue
+			case s.observes(a.rec):
+				ended, err := s.endRun(b, a, snap, now)
+				if err != nil {
+					return nil, nil, err
+				}
+				a = ended
+			}
+		}
+		// An ended run leaves the board and the state unless you hold its agent
+		// (then it stays in its column, marked ended), it is due, or attn is
+		// resuming it; leaving, it drops its health line.
+		if s.follows(a) {
+			next[id] = a
+			continue
+		}
+		if _, err := s.clearHealth(b, a.rec, now); err != nil {
+			return nil, nil, err
+		}
+	}
+	return next, b, nil
+}
+
+// how records how a run's agent was found.
+type how int
+
+const (
+	byRun    how = iota // the run is known: the same agent
+	resumed             // its conversation is known, in a new process
+	created             // neither: a new agent
+	parked              // a background job its pane's session parked: that session's agent
+	unparked            // a session Claude lists again after parking: its agent, whose job goes on as another
+)
+
+// resolution is the agent a run belongs to, how it was found, and any agent
+// made of the run earlier, which merges into it. A job whose session was
+// unparked is forked into an agent of its own.
+type resolution struct {
+	id     string
+	how    how
+	merge  string
+	forked bool
+}
+
+// resolve finds each run's agent in two passes, known runs and parked jobs
+// first, then the rest by conversation or as new agents, so a resumed
+// conversation never claims an agent whose own run is still live.
+func (s *State) resolve(runs []node.Run) ([]resolution, error) {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	byKey := make(map[string]string, len(s.agents))
+	for id, a := range s.agents {
+		if a.run != "" {
+			byKey[a.run] = id
+		}
+		if a.pane != "" {
+			byKey[a.pane] = id
+		}
+	}
+	agentOf := func(key string) (string, error) {
+		if id, ok := byKey[key]; ok {
+			return id, nil
+		}
+		id, err := s.store.AgentForRun(ctx, key)
+		if isNotFound(err) {
+			return "", nil
+		}
+		return id, err
+	}
+	found := make([]resolution, len(runs))
+	for i, r := range runs {
+		id, err := agentOf(r.Key)
+		if err != nil {
+			return nil, err
+		}
+		if id != "" {
+			found[i] = resolution{id: id, how: byRun}
+		}
+		if !r.Parked() {
+			continue
+		}
+		if found[i], err = s.parkedIn(ctx, r.Pane, found[i], agentOf); err != nil {
+			return nil, err
+		}
+	}
+	unpark(runs, found)
+	live := map[string]bool{}
+	for _, f := range found {
+		if f.id != "" {
+			live[f.id] = true
+		}
+	}
+	for i, r := range runs {
+		switch {
+		case found[i].id != "":
+			continue
+		case found[i].forked:
+			// Not the id of the run it was first seen in, since the agent it
+			// leaves may have that one.
+			found[i] = resolution{id: AgentID(s.hostOf(r), "fork\x00"+r.Key), how: created}
+			live[found[i].id] = true
+			continue
+		}
+		id, err := s.resumed(ctx, r.Conversation.SessionID, s.hostOf(r), live)
+		if err != nil {
+			return nil, err
+		}
+		found[i] = resolution{id: id, how: resumed}
+		if id == "" {
+			found[i] = resolution{id: AgentID(s.hostOf(r), r.Key), how: created}
+		}
+		live[found[i].id] = true
+	}
+	return found, nil
+}
+
+// parkedIn returns the agent of a job that pane's session parked: the session's
+// agent, by its run or its conversation. An agent attn made of the job earlier
+// merges into it.
+func (s *State) parkedIn(ctx context.Context, pane node.Pane, f resolution, agentOf func(string) (string, error)) (resolution, error) {
+	owner, err := agentOf(pane.Key)
+	if err != nil {
+		return resolution{}, err
+	}
+	if owner == "" && pane.SessionID != "" {
+		switch owner, err = s.store.AgentForSession(ctx, pane.SessionID); {
+		case isNotFound(err):
+			owner = ""
+		case err != nil:
+			return resolution{}, err
+		}
+	}
+	switch {
+	case owner == "" || owner == f.id:
+		return f, nil
+	case f.id == "":
+		return resolution{id: owner, how: parked}, nil
+	}
+	return resolution{id: owner, how: parked, merge: f.id}, nil
+}
+
+// unpark settles agents claimed by two runs, which only parking causes: the
+// unparked session carries its agent again, and the job becomes a fork with an
+// agent of its own.
+func unpark(runs []node.Run, found []resolution) {
+	first := map[string]int{}
+	for i := range found {
+		id := found[i].id
+		if id == "" {
+			continue
+		}
+		j, claimed := first[id]
+		if !claimed {
+			first[id] = i
+			continue
+		}
+		keep, drop := j, i
+		if runs[i].Kind == model.KindInteractive && runs[j].Kind != model.KindInteractive {
+			keep, drop = i, j
+		}
+		if runs[keep].Kind == model.KindInteractive {
+			found[keep].how = unparked
+		}
+		found[drop], first[id] = resolution{forked: true}, keep
+	}
+}
+
+// resumed returns the agent whose conversation is sessionID on host, unless it
+// already has a run in this snapshot, or "".
+func (s *State) resumed(ctx context.Context, sessionID, host string, live map[string]bool) (string, error) {
+	if sessionID == "" {
+		return "", nil
+	}
+	id, err := s.store.AgentForSession(ctx, sessionID)
+	switch {
+	case isNotFound(err):
+		return "", nil
+	case err != nil:
+		return "", err
+	case live[id]:
+		return "", nil
+	}
+	if same, err := s.sameHost(ctx, id, host); err != nil || !same {
+		return "", err
+	}
+	return id, nil
+}
+
+// observeRun returns agent id as run r shows it, writing what changed and
+// applying the run's intent rules; for an unobserved agent only the run is
+// updated. An agent's harness and host never change.
+func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time) (agent, error) {
+	id, isNew := found.id, found.how == created
+	prev, known := s.agents[id]
+	rec := prev.rec
+	switch {
+	case isNew:
+		rec = store.Agent{ID: id, Host: s.hostOf(r), Harness: r.Harness, CreatedAt: bornAt(r, now), Intent: store.Intent{Kind: model.IntentActive, At: now}}
+	case !known:
+		var err error
+		ctx, cancel := storeCtx()
+		rec, err = s.store.Agent(ctx, id)
+		cancel()
+		if err != nil {
+			return agent{}, err
+		}
+	}
+	observed := s.observes(rec)
+	a := agent{
+		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
+		shownBy: shownByOf(r.Pane), tab: tabOf(r),
+		context: r.Conversation.Context, model: r.Conversation.Model, spent: spentOf(r), spends: r.Conversation.Spent != nil, version: r.Version,
+		activity: r.Activity, because: r.Because, background: r.Background, work: r.Work, shellLeft: r.ShellLeft, detail: r.Detail,
+		pending: r.Pending, known: doingOf(r),
+	}
+	if found.merge != "" {
+		b.merges = append(b.merges, merge{from: found.merge, into: id, run: r.Key})
+		if err := s.keepCard(&a, found.merge); err != nil {
+			return agent{}, err
+		}
+	}
+	if !r.HeardAt.IsZero() {
+		s.heard[r.Key] = r.HeardAt
+	}
+	if r.Activity == model.ActivityUnknown {
+		a.known = doing{}
+		if prev.run == r.Key {
+			a.known = prev.known
+		}
+	}
+	// A stale view shows its runs as unknown without observing a change; once
+	// it recovers, since is judged against the last view that observed
+	// something, so the gap doesn't restamp it.
+	base := s.observed
+	if s.viewStale(rec) {
+		base = s.agents
+	}
+	was, seen := base[id]
+	a.since = since(was, seen, r, now)
+	if hint := stamp(r.ChangedAt); !hint.After(now) {
+		a.changed = hint
+	}
+
+	session := r.Conversation.SessionID
+	newRun := prev.run != r.Key
+	// A run of the agent's own that had ended is live again under its key: a
+	// session keyed by itself rather than by a process (OpenCode's) that a TUI
+	// shows again.
+	again := found.how == byRun && newRun && prev.run == ""
+	newConversation := !isNew && !newRun && session != "" && session != rec.SessionID
+	a.rec.Kind, a.rec.Cwd, a.rec.SessionID = r.Kind, r.Cwd, session
+	a.rec.Begun = session != "" && ((rec.Begun && session == rec.SessionID) || (observed && begun(r)))
+	a.rec.Title, a.rec.TitleSource = s.title(r)
+	// A live run in sight: whatever came due, ended or failed to resume
+	// meanwhile, the agent shows what it is doing again.
+	a.rec.Due = a.rec.Due && !observed
+	if observed {
+		a.rec.Exit, a.rec.ResumeFailed = "", ""
+	}
+	s.hostedSeen(b, id, r, observed, now)
+	if a.rec != rec || isNew || newRun || newConversation {
+		b.save(a.rec)
+	}
+	if newRun {
+		b.runs = append(b.runs, store.Run{Key: r.Key, AgentID: id, PID: r.PID, StartedAt: now})
+	}
+	if r.ArgsRead && !s.argsKept[r.Key] {
+		b.args = append(b.args, runArgs{key: r.Key, args: r.Args})
+	}
+	// The session that parked its conversation in this job is a live run of the
+	// agent's while its pane shows the job; it started before the job, so the
+	// job stays the agent's latest run.
+	if a.pane != "" && a.pane != prev.pane {
+		b.runs = append(b.runs, store.Run{Key: a.pane, AgentID: id, PID: r.Pane.PID, StartedAt: startTime(r.Pane.StartedAt, now)})
+	}
+	if session != "" && (isNew || newRun || newConversation) {
+		b.convs = append(b.convs, conversation{sessionID: session, agentID: id, at: now})
+	}
+	if !observed {
+		return a, nil
+	}
+	// Resumed in a new process while the old run was followed: that run is
+	// gone, or it would have claimed the agent first, unless it is the session
+	// that parked the conversation in this job.
+	if newRun && prev.run != "" && prev.run != a.pane && found.how != unparked {
+		if err := writeRunEnded(b, prev, now, runPayload{Restart: s.restartEnds(prev), Move: s.moveEnds(prev)}); err != nil {
+			return agent{}, err
+		}
+	}
+	// The pane no longer shows the job: its session's process ended.
+	if prev.pane != "" && prev.pane != a.pane && prev.pane != r.Key {
+		if err := endPane(b, a.rec, prev.pane, now); err != nil {
+			return agent{}, err
+		}
+	}
+	if found.merge != "" {
+		if err := b.event(a.rec, now, store.SourcePoll, store.EventMerged, mergedPayload{Agent: found.merge, Run: r.Key}); err != nil {
+			return agent{}, err
+		}
+	}
+	var err error
+	switch {
+	case isNew:
+		err = b.event(a.rec, now, store.SourcePoll, store.EventAdopted, adoptedPayload{Run: r.Key, Activity: a.activity, Because: a.because, Background: a.background})
+	case found.how == parked:
+		err = b.event(a.rec, now, store.SourcePoll, store.EventRunParked, parkPayload{Run: a.pane, Job: r.Key})
+	case found.how == unparked:
+		err = b.event(a.rec, now, store.SourcePoll, store.EventRunUnparked, parkPayload{Run: r.Key, Job: prev.run})
+	case newRun:
+		err = b.event(a.rec, now, store.SourcePoll, store.EventRunStarted, runPayload{
+			Run: r.Key, Afresh: s.startsAfresh(id, r.RunID), Again: again, Activity: a.activity, Because: a.because,
+		})
+	case newConversation:
+		err = b.event(a.rec, now, store.SourcePoll, store.EventConversationStarted, conversationPayload{SessionID: session})
+	}
+	if err != nil {
+		return agent{}, err
+	}
+	// The activity changed since the last observation that saw this run.
+	if f, ok := s.fresh[id]; ok && f.run == r.Key && f.doing() != a.doing() {
+		source := store.SourcePoll
+		if r.By == node.ByHook {
+			source = store.SourceHook
+		}
+		p := activityPayload{Activity: a.activity, Because: a.because, Background: a.background}
+		if err := b.event(a.rec, now, source, store.EventActivity, p); err != nil {
+			return agent{}, err
+		}
+	}
+	if !isNew && s.wentOn(a) {
+		rec, err := s.clearChiefsNeeds(b, a.rec, now)
+		if err != nil {
+			return agent{}, err
+		}
+		a.rec = rec
+	}
+	// A run live again undoes only what its end did: done because you ended its
+	// session. Your own done or drop stays, since a TUI reopening its tabs is
+	// no act of yours.
+	back := again && a.rec.Intent.By == store.SourceHook
+	return s.runRules(b, a, found.how, back, now)
+}
+
+// wentOn reports whether a's run is running now where it may have needed you
+// before: it did as last known, or there is nothing to judge from (a run first
+// seen by this daemon). Callers hold mu.
+func (s *State) wentOn(a agent) bool {
+	from, ok := s.before(a)
+	return a.activity == model.ActivityRunning && (!ok || from.activity == model.ActivityNeedsYou)
+}
+
+// runRules applies the intent rules a run sets off: a put-away agent goes back
+// to active when a new turn starts after you set it, and a done or dropped one
+// also when resumed, live again, or needing you again. Callers hold mu.
+func (s *State) runRules(b *batch, a agent, found how, back bool, now time.Time) (agent, error) {
+	var why string
+	switch _, stopping := s.stops(a); a.rec.Intent.Kind {
+	case model.IntentWaiting, model.IntentPaused:
+		if s.startedRunning(a) {
+			why = "it started running again"
+		}
+	case model.IntentDone, model.IntentDropped:
+		switch {
+		case stopping:
+			// A run attn stops: the resume archiving ended, or the Claude
+			// archiving ends.
+		case found == resumed && s.ranSkipped(a):
+			// That run, as it is stopped.
+		case found == resumed && s.startsAfresh(a.rec.ID, a.runID):
+			why = "attn started it again"
+		case found == resumed:
+			why = "its conversation was resumed"
+		case back:
+			why = "its run is live again"
+		case s.startedRunning(a):
+			why = "it started running again"
+		case s.needsYouAgain(a):
+			why = "it needs you again"
+		}
+	case model.IntentActive:
+	}
+	if why == "" {
+		return a, nil
+	}
+	rec, err := setIntent(b, a.rec, store.Intent{Kind: model.IntentActive, At: now}, now, store.SourcePoll, why)
+	if err != nil {
+		return agent{}, err
+	}
+	a.rec = rec
+	return a, nil
+}
+
+// startedRunning reports whether a's run started a turn of its own since its
+// last observation and after you set its intent. A turn already running, or
+// begun before you set it, doesn't count.
+func (s *State) startedRunning(a agent) bool {
+	from, ok := s.before(a)
+	ownTurn := a.activity == model.ActivityRunning && !a.background
+	return ok && (from.activity != model.ActivityRunning || from.background) && ownTurn && a.since.After(a.rec.Intent.At)
+}
+
+// needsYouAgain reports whether a's run came to need you since its last
+// observation and after you set its intent. Without hooks a short turn can go
+// unseen.
+func (s *State) needsYouAgain(a agent) bool {
+	from, ok := s.before(a)
+	return ok && from != a.known && a.activity == model.ActivityNeedsYou && a.since.After(a.rec.Intent.At)
+}
+
+// before returns what a's run was last known doing, which rules judge moves
+// from; unknown polls are skipped, so done, unknown, done never moved.
+func (s *State) before(a agent) (doing, bool) {
+	f, ok := s.fresh[a.rec.ID]
+	if !ok || f.run != a.run || f.known == (doing{}) {
+		return doing{}, false
+	}
+	return f.known, true
+}
+
+// endRun returns a once its run is gone. An end you made marks an active agent
+// done, one you didn't leaves it needing you, and without hooks it just leaves;
+// held agents, and ends a restart or move caused, stay put.
+func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (agent, error) {
+	restarted, moved := s.restartEnds(a), s.moveEnds(a)
+	exit := snap.Exits[a.run]
+	if exit == "" && s.healthOf(a.rec.Harness).Hooks.Installed && !s.heard[a.run].IsZero() {
+		exit = model.ExitVanished
+	}
+	if err := writeRunEnded(b, a, now, runPayload{Exit: exit, Restart: restarted, Move: moved}); err != nil {
+		return agent{}, err
+	}
+	if err := s.endPanes(b, a, now); err != nil {
+		return agent{}, err
+	}
+	if a.runID != "" {
+		// The hosted runs say whether it ended or was lost with attn's tmux.
+		signal(s.judge)
+	}
+	delete(s.notes, a.rec.ID)
+	a.run, a.pane, a.startedBy, a.started, a.pid = "", "", "", time.Time{}, 0
+	a.tty, a.terminal, a.terminalID, a.runID, a.attached, a.attachedIn, a.shownBy, a.tab = "", "", "", "", false, "", model.ShownBy{}, model.Tab{}
+	a.pending, a.context, a.model, a.spent, a.spends, a.version = model.Pending{}, node.Context{}, "", model.Spent{}, false, ""
+	a.activity, a.because, a.background, a.work, a.shellLeft, a.detail, a.since = model.ActivityEnded, "", false, model.WorkCounts{}, false, detailEnded, now
+	a.changed = time.Time{}
+	a.known = doing{activity: model.ActivityEnded}
+	if restarted || moved || a.rec.Intent.Kind != model.IntentActive {
+		return a, nil
+	}
+	switch exit {
+	case model.ExitOnPurpose:
+		rec, err := setIntent(b, a.rec, store.Intent{Kind: model.IntentDone, At: now}, now, store.SourceHook, "you ended its session")
+		if err != nil {
+			return agent{}, err
+		}
+		a.rec = rec
+	case model.ExitClosed, model.ExitVanished:
+		a.rec.Exit = exit
+		b.save(a.rec)
+	}
+	return a, nil
+}
+
+// writeRunEnded writes that a's run ended, and how, as p says: as its hooks
+// told, or as an attn restart ended it.
+func writeRunEnded(b *batch, a agent, now time.Time, p runPayload) error {
+	b.ended = append(b.ended, endedRun{key: a.run, at: now})
+	p.Run = a.run
+	if err := b.event(a.rec, now, store.SourcePoll, store.EventRunEnded, p); err != nil {
+		return fmt.Errorf("end run %s: %w", a.run, err)
+	}
+	return nil
+}
+
+// endPanes writes that a's other open runs ended with its own: the session
+// whose pane showed its job, or one that closed while the daemon was down. Only
+// a pane is ever left open beside an agent's run. Callers hold mu.
+func (s *State) endPanes(b *batch, a agent, now time.Time) error {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	keys, err := s.store.OpenRuns(ctx, a.rec.ID)
+	if err != nil {
+		return fmt.Errorf("end the runs of %s: %w", a.rec.ID, err)
+	}
+	for _, key := range keys {
+		if key == a.run {
+			continue
+		}
+		if err := endPane(b, a.rec, key, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endPane writes that pane, a session that parked rec's conversation in a job,
+// no longer shows it: the session's process ended, or the job did. The agent
+// goes on in its job, or ended with it.
+func endPane(b *batch, rec store.Agent, pane string, now time.Time) error {
+	b.ended = append(b.ended, endedRun{key: pane, at: now})
+	if err := b.event(rec, now, store.SourcePoll, store.EventRunEnded, runPayload{Run: pane, Pane: true}); err != nil {
+		return fmt.Errorf("end pane %s: %w", pane, err)
+	}
+	return nil
+}
+
+// keepCard gives a the card of dup, the agent merging into it, as the merge
+// moves it, when nothing was ever written on a's: what you wrote of the agent
+// you saw is what you meant.
+func (s *State) keepCard(a *agent, dup string) error {
+	if a.rec.Card.Version != 0 {
+		return nil
+	}
+	d, ok := s.agents[dup]
+	rec := d.rec
+	if !ok {
+		ctx, cancel := storeCtx()
+		defer cancel()
+		var err error
+		if rec, err = s.store.Agent(ctx, dup); err != nil {
+			return fmt.Errorf("merge agent %s: %w", dup, err)
+		}
+	}
+	a.rec.Card = rec.Card
+	return nil
+}
+
+// title returns what a card calls r's agent: Claude's AI title, then the
+// session name, then the folder.
+func (s *State) title(r node.Run) (string, model.TitleSource) {
+	switch {
+	case r.Conversation.Title != "":
+		return r.Conversation.Title, model.TitleFromAITitle
+	case r.Name != "":
+		return r.Name, model.TitleFromName
+	}
+	return folderOf(r.Cwd, s.opts.HomeDir), model.TitleFromFolder
+}
+
+// since returns when the agent entered its current activity: the node's
+// ChangedAt for a sighting or change when plausible, else now.
+func since(prev agent, seen bool, r node.Run, now time.Time) time.Time {
+	hint := stamp(r.ChangedAt)
+	usable := !hint.IsZero() && !hint.After(now)
+	switch {
+	case !seen:
+		if usable {
+			return hint
+		}
+		return now
+	case prev.doing() != doingOf(r):
+		if usable && hint.After(prev.since) {
+			return hint
+		}
+		return now
+	}
+	return prev.since
+}
+
+// bornAt returns when a new agent began: when the process attn first sees it in
+// started, perhaps days before attn saw it, or now when the node can't say.
+func bornAt(r node.Run, now time.Time) time.Time {
+	return startTime(r.StartedAt, now)
+}
+
+// startTime returns started, when a process began, as the state keeps times, or
+// now when it is unknown or not before now.
+func startTime(started, now time.Time) time.Time {
+	if started := stamp(started); !started.IsZero() && started.Before(now) {
+		return started
+	}
+	return now
+}
+
+// begun reports whether r shows its conversation has begun: a turn, a tool's
+// permission request, or transcript-only data. Waiting on you isn't enough,
+// since Claude shows some dialogs before any message.
+func begun(r node.Run) bool {
+	return r.Activity == model.ActivityRunning || r.Pending.Tool != "" ||
+		r.Conversation.Title != "" || r.Conversation.Model != ""
+}
+
+func held(i model.Intent) bool {
+	return i == model.IntentWaiting || i == model.IntentPaused
+}
+
+// kept reports whether an agent stays followed once its run has ended: you hold
+// it, it is due, it ended without you ending it, or resuming it failed.
+func kept(rec store.Agent) bool {
+	return held(rec.Intent.Kind) || rec.Due || rec.Exit != "" || rec.ResumeFailed != ""
+}
+
+func archived(rec store.Agent) bool {
+	return rec.Intent.Kind == model.IntentDone || rec.Intent.Kind == model.IntentDropped
+}
+
+// follows reports whether the state follows a: its run lives, it is kept
+// (kept), or attn is resuming, restarting or moving it and you haven't archived
+// it, so it is on the board as it comes back. Callers hold mu.
+func (s *State) follows(a agent) bool {
+	return a.run != "" || kept(a.rec) || (s.comesBack(a.rec.ID) && !archived(a.rec))
+}
+
+// comesBack reports whether attn brings agent id back as its process ends, or
+// has ended: it is resuming, restarting or moving it. Callers hold mu.
+func (s *State) comesBack(id string) bool {
+	return s.resumingNow(id) || s.restartingNow(id) || s.movingNow(id)
+}
+
+// parkedOn returns the key of the session whose pane shows r, a job it parked
+// (node.Run's Parked), or "" for any other run, such as one a TUI shows among
+// its tabs without parking it.
+func parkedOn(r node.Run) string {
+	if !r.Parked() {
+		return ""
+	}
+	return r.Pane.Key
+}

@@ -1,0 +1,37 @@
+2026-10-10 to 2026-10-16 (Europe/London), by project:
+/Users/test/projects/api: running_s 7200, needs_you_s 1800, needs_approval_s 600, needs_turn_done_s 1200, paused_s 300, turns 14
+attn holds nothing for 2026-10-10
+note: attn counts only while its daemon runs.
+---
+{
+  "by": [
+    "project"
+  ],
+  "from": "2026-10-10",
+  "missing_days": [
+    "2026-10-10"
+  ],
+  "more": 0,
+  "notes": [
+    "attn counts only while its daemon runs."
+  ],
+  "rows": [
+    {
+      "needs_approval_s": 600,
+      "needs_dialog_s": 0,
+      "needs_error_s": 0,
+      "needs_exited_s": 0,
+      "needs_question_s": 0,
+      "needs_turn_done_s": 1200,
+      "needs_you_s": 1800,
+      "paused_s": 300,
+      "project": "/Users/test/projects/api",
+      "running_s": 7200,
+      "turns": 14,
+      "unknown_s": 0,
+      "waiting_s": 0
+    }
+  ],
+  "to": "2026-10-16",
+  "zone": "Europe/London"
+}

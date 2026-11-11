@@ -1,0 +1,162 @@
+package state
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+)
+
+// Status reports whether attn can trust what it shows at now, per harness. The
+// top-level Claude fields are kept for one release. Unreadable parts of attn.db
+// are left out and logged at debug: the status is the diagnosis, so it must
+// answer whatever else fails.
+func (s *State) Status(now time.Time) model.Status {
+	info, err := s.store.Info()
+	if err != nil {
+		s.log.Debug("read attn.db on disk", "err", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.healthOf(HarnessClaude)
+	total, unknown, _ := s.reporting()
+	poll := s.pollOf(h, now)
+	poll.SkippedEntries += len(s.strays)
+	return model.Status{
+		Trust:  s.trust,
+		Agents: model.AgentCounts{Total: total, Reporting: total - unknown, Unknown: unknown},
+		Poll:   poll,
+		Store: model.StoreInfo{
+			SizeBytes: info.SizeBytes, LastBackupAt: info.LastBackup, BackupError: firstLine(info.BackupError),
+			WriteError: s.storeErr, FailingSince: s.storeFailingSince,
+		},
+		Hooks:     h.Hooks,
+		Usage:     h.Usage,
+		Daemon:    s.opts.Daemon,
+		Claude:    model.ClaudeInfo{Path: h.Path, Version: h.Version, ConfigDir: s.opts.ClaudeConfigDir},
+		Harnesses: s.harnesses(now),
+	}
+}
+
+// pollOf reports how the node's observations of a harness are going, as h
+// says, at now. Callers hold mu.
+func (s *State) pollOf(h node.HarnessHealth, now time.Time) model.Poll {
+	poll := model.Poll{
+		IntervalMS:          s.health.Interval.Milliseconds(),
+		LastAttemptAt:       h.LastAttempt,
+		LastSuccessAt:       h.LastSuccess,
+		DurationMS:          h.LastDuration.Milliseconds(),
+		ConsecutiveFailures: h.ConsecutiveFailures,
+		LastError:           h.LastError,
+		SkippedEntries:      h.Skipped,
+		IgnoredEntries:      h.Ignored,
+	}
+	if !h.LastSuccess.IsZero() {
+		age := now.Sub(h.LastSuccess).Milliseconds()
+		poll.AgeMS = &age
+	}
+	return poll
+}
+
+// harnesses describes each harness the node runs, in order: identity,
+// capabilities, default, executable, version, and how its observations and
+// hooks are going. Callers hold mu.
+func (s *State) harnesses(now time.Time) []model.HarnessStatus {
+	out := make([]model.HarnessStatus, 0, len(s.opts.Harnesses))
+	for _, info := range s.opts.Harnesses {
+		h := s.healthOf(info.ID)
+		out = append(out, model.HarnessStatus{
+			ID: info.ID, Name: info.Name, Default: info.ID == s.opts.DefaultHarness, Path: h.Path, Version: h.Version,
+			Capabilities: append([]string{}, info.Capabilities...),
+			Poll:         s.pollOf(h, now),
+			Hooks:        h.Hooks,
+		})
+	}
+	return out
+}
+
+func (s *State) DefaultHarness() string { return s.opts.DefaultHarness }
+
+// judgeTrust judges the state's view, without Since: the node judges each
+// harness, and the state adds whether writes work and what the agents say.
+// Summaries name clock times so the text doesn't change every second. Callers
+// hold mu.
+func (s *State) judgeTrust() model.Trust {
+	if why := s.quiet(); why != "" {
+		return degraded(why)
+	}
+	if s.storeErr != "" {
+		return degraded(fmt.Sprintf("can't save to attn.db since %s: %s", clock(s.storeFailingSince), s.storeErr))
+	}
+
+	total, unknown, reason := s.reporting()
+	switch {
+	case unknown > 0:
+		return degraded(fmt.Sprintf("%d of %d agents unknown: %s", unknown, total, reason))
+	case total == 0:
+		return ok("no agents running")
+	case total == 1:
+		return ok("1 agent reporting")
+	}
+	return ok(fmt.Sprintf("all %d agents reporting", total))
+}
+
+// reporting counts the board's agents whose runs are live and, of those, the
+// ones whose activity is unknown, with the reason of the longest unknown. Jobs
+// under the agent that started them aren't on the board. Callers hold mu.
+func (s *State) reporting() (total, unknown int, reason string) {
+	var longest time.Time
+	for _, v := range s.sorted() {
+		a := s.agents[v.ID]
+		if !v.State.OnBoard() || a.activity == model.ActivityEnded || s.underParent(v) {
+			continue
+		}
+		total++
+		if a.activity == model.ActivityUnknown {
+			if unknown == 0 || v.Since.Before(longest) {
+				reason, longest = strings.TrimPrefix(a.detail, "unknown: "), v.Since
+			}
+			unknown++
+		}
+	}
+	return total, unknown, reason
+}
+
+// quiet says why the node's view of the first such harness doesn't stand
+// (observations failing, too old, or none yet, with the harness's reason), or
+// "" while every one stands. Callers hold mu.
+func (s *State) quiet() string {
+	listed := false
+	for h := range s.harnessHealths() {
+		listed = true
+		switch {
+		case !h.LastSuccess.IsZero() && !h.Stale:
+		case h.ConsecutiveFailures > 0:
+			return fmt.Sprintf("%s agents failing since %s: %s", h.Harness, clock(h.FailingSince), h.LastError)
+		case h.LastSuccess.IsZero() && h.LastError != "":
+			return h.Harness + " agents not seen yet: " + h.LastError
+		case h.LastSuccess.IsZero():
+			return "no poll result since " + clock(s.opts.Start)
+		default:
+			return "no poll result since " + clock(h.LastSuccess)
+		}
+	}
+	if !listed {
+		return "no poll result since " + clock(s.opts.Start)
+	}
+	return ""
+}
+
+func ok(summary string) model.Trust {
+	return model.Trust{Level: model.TrustOK, Summary: summary}
+}
+
+func degraded(summary string) model.Trust {
+	return model.Trust{Level: model.TrustDegraded, Summary: summary}
+}
+
+func clock(t time.Time) string {
+	return t.Local().Format(time.TimeOnly)
+}

@@ -1,0 +1,23 @@
+{
+  "session_id": "session:01a19caf-0000-7000-8000-00000000000a",
+  "block": {
+    "block_id": "block:01a19caf-0000-7000-8000-00000000000b",
+    "label": "shell",
+    "creator_name": "com.superlogical.terminal",
+    "flavor": "com.superlogical.terminal.shell",
+    "host_id": "41207b0c-0000-4000-8000-000000000000",
+    "placement": "placed",
+    "window_id": "window:01a19caf-0000-7000-8000-00000000000c",
+    "owner": "client:01a19caf-0000-7000-8000-0000000000c3"
+  },
+  "api": {
+    "events": {
+      "bell": {
+        "type": "object",
+        "description": "Sent when a program in the terminal rings the bell. Bells that ring in quick succession can arrive as one event.",
+        "additionalProperties": false
+      }
+    },
+    "methods": {}
+  }
+}

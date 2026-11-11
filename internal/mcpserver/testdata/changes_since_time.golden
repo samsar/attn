@@ -1,0 +1,62 @@
+2 agents changed, through event 914
+a-0000000000a1 “fix token refresh race” · approve Bash: git push · 3 events
+  card version 4 by chief, 10m ago: stands
+  - 914, 10m ago, chief: the chief of staff wrote on its card: where it stands · version 4
+  - 912, 14m ago, hook: needs you · approval
+a-0000000000c3 “curio” · busy · 1 event
+  - 910, 45s ago, poll: running
+---
+{
+  "agents": [
+    {
+      "card": [
+        {
+          "at": "2026-10-16T11:50:00Z",
+          "by": "chief",
+          "fields": [
+            "stands"
+          ],
+          "version": 4
+        }
+      ],
+      "detail": "approve Bash: git push",
+      "events": 3,
+      "id": "a-0000000000a1",
+      "latest": [
+        {
+          "at": "2026-10-16T11:50:00Z",
+          "seq": 914,
+          "source": "chief",
+          "summary": "the chief of staff wrote on its card: where it stands · version 4",
+          "type": "card"
+        },
+        {
+          "at": "2026-10-16T11:46:00Z",
+          "seq": 912,
+          "source": "hook",
+          "summary": "needs you · approval",
+          "type": "activity"
+        }
+      ],
+      "status": "needs_you",
+      "title": "fix token refresh race"
+    },
+    {
+      "detail": "busy",
+      "events": 1,
+      "id": "a-0000000000c3",
+      "latest": [
+        {
+          "at": "2026-10-16T11:59:15Z",
+          "seq": 910,
+          "source": "poll",
+          "summary": "running",
+          "type": "activity"
+        }
+      ],
+      "status": "running",
+      "title": "curio"
+    }
+  ],
+  "through": 914
+}

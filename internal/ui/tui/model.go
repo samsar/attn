@@ -1,0 +1,495 @@
+// Package tui is the attn board: a Bubble Tea program that shows what the
+// daemon's API serves, in the order it serves it, and says plainly when it
+// can't trust that or has lost the daemon. Its action keys come from the
+// daemon's action registry. It never starts the daemon itself: a stopped
+// daemon stays visibly stopped.
+package tui
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+// fetchTimeout bounds one refetch of the board and status, one fetch of the
+// Archived view, and one action.
+const fetchTimeout = 10 * time.Second
+
+// API is the daemon API the board uses.
+type API interface {
+	Board(ctx context.Context, search string) (model.Board, error)
+	Status(ctx context.Context) (model.Status, error)
+	Usage(ctx context.Context) (model.Usage, error)
+	Actions(ctx context.Context) ([]model.Action, error)
+	Act(ctx context.Context, id, action string, req model.ActionRequest, key string) (model.ActionResult, error)
+	Agent(ctx context.Context, id string) (model.AgentDetail, error)
+	Card(ctx context.Context, id string, since *int64) (model.Card, error)
+	WriteCard(ctx context.Context, id string, p model.CardPatch) (model.Card, error)
+	Facts(ctx context.Context, id string, since time.Time) (model.Facts, error)
+	Process(ctx context.Context, id string) (model.Process, error)
+	Archived(ctx context.Context, search string) (model.Archived, error)
+	Keys(ctx context.Context) (model.KeyMap, error)
+	ChangeKeys(ctx context.Context, change model.KeyChange) (model.KeyMap, error)
+	Transcript(ctx context.Context, id string, q model.TranscriptQuery) (model.Transcript, error)
+	Conversations(ctx context.Context, id string) (model.Conversations, error)
+	Events(ctx context.Context, id string, before int64, limit int) (model.AgentEvents, error)
+	Work(ctx context.Context, id string) (model.Work, error)
+	StartRun(ctx context.Context, req model.RunRequest, key string) (model.RunResult, error)
+	Chief(ctx context.Context) (model.Chief, error)
+	ChiefErrands(ctx context.Context, before string, limit int) (model.Errands, error)
+	StartChief(ctx context.Context, req model.ChiefRequest, key string) (model.Chief, error)
+	Restart(ctx context.Context, id string, req model.RestartRequest, key string) (model.Operation, error)
+	RestartAll(ctx context.Context, req model.RestartRequest, key string) (model.Restarts, error)
+	CancelRestart(ctx context.Context, id string) (model.Operation, error)
+	MovePreview(ctx context.Context, id string) (model.MovePreview, error)
+	Move(ctx context.Context, id, key string) (model.Operation, error)
+	CancelMove(ctx context.Context, id string) (model.Operation, error)
+	Operation(ctx context.Context, id string, wait time.Duration) (model.Operation, error)
+}
+
+// Model is the board's state. Every string in it that came from the API has
+// passed through textutil.Clean.
+type Model struct {
+	// ctx bounds the requests the model starts, since Bubble Tea commands get no
+	// context of their own.
+	ctx   context.Context
+	api   API
+	focus Focuser
+	// here is the board's terminal, which opens attn-hosted agents in its tabs
+	// and splits.
+	here  Opener
+	clock func() time.Time
+	// after returns a command delivering msg after d; nil means tea.Tick.
+	after func(d time.Duration, msg tea.Msg) tea.Cmd
+	pal   palette
+
+	// actions is the daemon's action registry, fetched with the first board;
+	// keys is the daemon's keymap, fetched with each board.
+	actions []model.Action
+	keys    keymap
+	// mouse is the daemon-served mouse setting; scroll tracks what the board
+	// sent of alternate scroll mode, through which the wheel arrives when mouse
+	// events aren't reported (wheel.go).
+	mouse  model.Mouse
+	scroll altScroll
+	// termShowsStatus: the terminal answered the program status probe, so its tab
+	// shows what needs you (tabstatus.go).
+	termShowsStatus bool
+	// syncs: the terminal supports synchronized updates, which Bubble Tea draws
+	// in and the board holds across handovers (screen.go); drawing is how Bubble
+	// Tea draws, reused for lastFrame; out is the terminal writer, nil in tests
+	// without one; titled is the last title set (title.go), "" before any.
+	syncs   bool
+	drawing drawing
+	out     *screen
+	titled  string
+	// theme is the daemon-served color scheme and termBg what the board knows of
+	// the terminal's background (scheme.go); pal is the resulting palette.
+	// savingTheme is a theme being saved, drawn until the daemon answers so Enter
+	// keeps the preview rather than flashing the old one. settingsServed: the
+	// daemon accepts mouse and theme changes (older ones don't).
+	theme          model.Theme
+	termBg         background
+	savingTheme    model.Theme
+	settingsServed bool
+	// statusLine is where tmux's status line goes in the terminals the board
+	// opens agents in, daemon-served and switched with b; statusLineServed: the
+	// daemon accepts changes to it.
+	statusLine       model.StatusLine
+	statusLineServed bool
+	// view is zen or full (zen.go), daemon-served and switched by the zen key;
+	// savingView is a switch the daemon hasn't confirmed, shown meanwhile;
+	// viewServed: the daemon accepts view changes.
+	view       model.View
+	savingView model.View
+	viewServed bool
+	form       *form   // the action being asked for, if any
+	editor     *editor // the card being edited, if any
+	// moving is a move into attn's tmux being confirmed (move.go).
+	moving *moveConfirm
+	// picker is the open new-agent folder picker. homeDir is shown as ~; environ
+	// is the board's environment, passed to new agents as attn new does; stat
+	// checks the picked folder (os.Stat outside tests). looks numbers the
+	// checks, so an answer for a closed picker is dropped.
+	picker  *folderPicker
+	homeDir string
+	environ func() []string
+	stat    func(string) (fs.FileInfo, error)
+	looks   int
+	toasts  []toast // newest last
+	// help is the keys overlay (?), while shown.
+	help keysHelp
+	// command is the command palette, while open; recent is the ids of rows run
+	// from it lately, newest first, which it ranks first.
+	command commandPalette
+	recent  []string
+
+	// archived is the Archived view, one level in from the board, while open;
+	// open is the agent shown full screen, one level in from either (empty id
+	// otherwise).
+	archived archivedView
+	open     agentView
+	// chief is the last fetched chief of staff desk (the zero desk from a daemon
+	// without one); chiefOpen: its view is open (chief.go).
+	chief     model.Chief
+	chiefOpen bool
+	// errands is the chief's errands as last fetched while its view is open, nil
+	// before a fetch succeeds; errandsErr is the last fetch's error until one
+	// works; errand is the list selection (chief.go).
+	errands    *model.Errands
+	errandsErr string
+	errand     listView
+	// timestamps: transcripts show each record's time. transcriptGen numbers
+	// opened transcripts, so a read for one since closed is dropped.
+	timestamps    bool
+	transcriptGen int
+	// pickUp is the agent whose pick-up panel is shown.
+	pickUp *model.Agent
+	// search is the board's search, typed or kept: every column shows only its
+	// matches. firstMatch: the next board for fresh words selects its first
+	// match. searchUnsupported: the daemon ignored the words (older than board
+	// search), so the board is fetched without them until it reconnects.
+	search            search
+	firstMatch        bool
+	searchUnsupported bool
+
+	w, h int
+	now  time.Time
+
+	board    model.Board
+	status   model.Status
+	usage    model.Usage
+	haveData bool
+	dataAt   time.Time // when the board shown was fetched
+	fetchErr string    // the last refetch's error, until one succeeds
+
+	// outdated reports whether the daemon runs a newer build of this attn, which
+	// only reopening the board picks up; nil never does. It reads the disk, so it
+	// runs with the fetch, outside Update.
+	outdated func(model.DaemonInfo) bool
+	oldBuild bool // the last fetch found the daemon a newer build
+
+	fetching bool // a refetch is in flight
+	refetch  bool // a change arrived during it: fetch once more
+	// opening is the Enter, b or s in flight, one at a time; openings numbers
+	// them.
+	opening  *opening
+	openings int
+	// archivedFetching: an Archived-only fetch is in flight; archivedAgain: the
+	// search changed during it, so fetch once more.
+	archivedFetching bool
+	archivedAgain    bool
+
+	disconnectedAt time.Time // zero while connected
+	// stale: the daemon went away after the shown board was fetched, so its
+	// counts may be outdated until a board fetched after reconnecting arrives;
+	// the tab status says nothing meanwhile (tabstatus.go).
+	stale bool
+
+	col    int
+	rows   []int // the selected row in each column
+	starts []int // each column's first visible row
+	selID  string
+}
+
+// newModel is the board before any data, using api, focusing agents' tabs
+// through focus, and opening attn-hosted agents in here. It starts with the
+// default mouse setting (wheel, which Init sets alternate scroll mode for)
+// and the default theme (auto).
+func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
+	return Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
+		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat}
+}
+
+type (
+	// dataMsg is a refetch's result: the board for search, the registry when
+	// fetched, the Archived view while open, and the open agent's view when one
+	// is.
+	dataMsg struct {
+		board  model.Board
+		search string
+		status model.Status
+		// usage and keys are nil when they couldn't be fetched; the board keeps what
+		// it had.
+		usage    *model.Usage
+		keys     *model.KeyMap
+		actions  []model.Action
+		archived *archivedMsg
+		agent    *agentMsg
+		card     *cardMsg
+		// chief is the chief's desk, nil when it couldn't be fetched (an older
+		// daemon), keeping what the board had; errands are fetched while its view is
+		// open.
+		chief    *model.Chief
+		errands  *errandsMsg
+		oldBuild bool
+		err      error
+		at       time.Time
+	}
+	// actedMsg is an action's result.
+	actedMsg struct {
+		action model.Action
+		agent  model.Agent // as it was when asked
+		req    model.ActionRequest
+		res    model.ActionResult
+		err    error
+	}
+	tickMsg time.Time
+	// connectedMsg: the watch stream (re)connected.
+	connectedMsg struct{}
+	// noticeMsg: the watch stream sent a reset or a change.
+	noticeMsg struct{ event client.Event }
+	// disconnectedMsg: the watch stream ended, failed or went quiet.
+	disconnectedMsg struct {
+		err string
+		at  time.Time
+	}
+)
+
+// Init fetches the board, starts the clock, queries the terminal's background
+// and enables scheme notices (scheme.go), probes for program status support
+// (tabstatus.go), and queries then sets alternate scroll mode (wheel.go).
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(m.fetchCmd(), tick(), tea.RequestBackgroundColor, tea.Raw(ansi.SetModeLightDark), tea.RequestProgramStatusSupport, tea.Raw(startScroll()))
+}
+
+// tick is the clock: once a second, so relative times age.
+func tick() tea.Cmd {
+	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// later delivers msg after d.
+func (m Model) later(d time.Duration, msg tea.Msg) tea.Cmd {
+	if m.after != nil {
+		return m.after(d, msg)
+	}
+	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
+}
+
+// fetchCmd refetches the board (for its search), status, usage, keys and the
+// chief's desk (with errands while its view is open), plus the registry until
+// the board has it; the Archived view while open; and the open agent's view
+// and card, with facts while its Overview shows (cardAsk). A registry, usage
+// or keys that can't be fetched (say, an older daemon still running) leave
+// the board as it was and are retried next time; they never keep the board
+// from showing.
+func (m Model) fetchCmd() tea.Cmd {
+	ctx, api, clock, registry, outdated, open, chiefOpen := m.ctx, m.api, m.clock, m.actions == nil, m.outdated, m.open.id, m.chiefOpen
+	cardAsk := m.open.cardAsk(true, m.overview())
+	archived, archivedWords, boardWords := m.archived.open, m.archived.search.words(), m.boardWords()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		msg := dataMsg{search: boardWords}
+		if registry {
+			if actions, err := api.Actions(ctx); err == nil {
+				msg.actions = actions
+			}
+		}
+		if msg.board, msg.err = api.Board(ctx, boardWords); msg.err != nil {
+			return msg
+		}
+		if msg.status, msg.err = api.Status(ctx); msg.err != nil {
+			return msg
+		}
+		if usage, err := api.Usage(ctx); err == nil {
+			msg.usage = &usage
+		}
+		if km, err := api.Keys(ctx); err == nil {
+			msg.keys = &km
+		}
+		if ch, err := api.Chief(ctx); err == nil {
+			msg.chief = &ch
+		}
+		if chiefOpen {
+			e, err := api.ChiefErrands(ctx, "", errandsShown)
+			msg.errands = &errandsMsg{errands: e, err: err}
+		}
+		if archived {
+			list, err := api.Archived(ctx, archivedWords)
+			msg.archived = &archivedMsg{search: archivedWords, list: list, err: err}
+		}
+		if open != "" {
+			a := fetchAgent(ctx, api, open)
+			c := cardAsk.fetch(ctx, api)
+			msg.agent, msg.card = &a, &c
+		}
+		msg.oldBuild = outdated != nil && outdated(msg.status.Daemon)
+		msg.at = clock()
+		return msg
+	}
+}
+
+// requestFetch refetches, or, with one in flight, schedules exactly one more
+// after it.
+func (m *Model) requestFetch() tea.Cmd {
+	if m.fetching {
+		m.refetch = true
+		return nil
+	}
+	m.fetching = true
+	return m.fetchCmd()
+}
+
+// setData takes in the cleaned API data and moves the selection to wherever
+// the selected agent went, or to the first match of a fresh search. A nil
+// board or usage leaves the shown one unchanged.
+func (m *Model) setData(board *model.Board, status model.Status, usage *model.Usage, at time.Time) {
+	if board != nil {
+		m.board = cleanBoard(*board)
+		// A board fetched while the stream is down may predate the outage; only one
+		// fetched after reconnecting is fresh.
+		if m.disconnectedAt.IsZero() {
+			m.stale = false
+		}
+	}
+	m.status = cleanStatus(status)
+	if usage != nil {
+		m.usage = cleanUsage(*usage)
+	}
+	m.haveData, m.dataAt, m.fetchErr = true, at, ""
+	m.follow()
+	if board != nil && m.firstMatch {
+		m.selectFirstMatch()
+	}
+}
+
+// follow keeps the selection on the selected agent: focus moves to its
+// column and row; if it is gone, the column stays and the row is clamped.
+func (m *Model) follow() {
+	n := len(m.board.Columns)
+	m.rows = resize(m.rows, n)
+	m.starts = resize(m.starts, n)
+	m.col = max(min(m.col, n-1), 0)
+	if ci, ri, ok := m.find(m.selID); ok {
+		m.col, m.rows[ci] = ci, ri
+	}
+	for i, c := range m.board.Columns {
+		m.rows[i] = max(min(m.rows[i], len(c.Rows)-1), 0)
+	}
+	m.track()
+}
+
+func (m Model) find(id string) (col, row int, ok bool) {
+	if id == "" {
+		return 0, 0, false
+	}
+	for ci, c := range m.board.Columns {
+		for ri, a := range c.Rows {
+			if a.ID == id {
+				return ci, ri, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// track records the agent under the cursor and scrolls it into view.
+func (m *Model) track() {
+	m.selID = ""
+	if a, ok := m.selected(); ok {
+		m.selID = a.ID
+	}
+	d, columnH := m.density()
+	for i, c := range m.board.Columns {
+		m.starts[i], _ = d.stack().window(len(c.Rows), columnH, m.rows[i], m.starts[i])
+	}
+}
+
+func (m Model) selected() (model.Agent, bool) {
+	if m.col >= len(m.board.Columns) {
+		return model.Agent{}, false
+	}
+	rows := m.board.Columns[m.col].Rows
+	if r := m.rows[m.col]; r < len(rows) {
+		return rows[r], true
+	}
+	return model.Agent{}, false
+}
+
+func resize(s []int, n int) []int {
+	for len(s) < n {
+		s = append(s, 0)
+	}
+	return s[:n]
+}
+
+// cleanBoard passes every string from the API through textutil.Clean before
+// anything draws it, whatever the daemon already did.
+func cleanBoard(b model.Board) model.Board {
+	cols := make([]model.Column, len(b.Columns))
+	for i, c := range b.Columns {
+		c.Label, c.Glyph = clean(c.Label), clean(c.Glyph)
+		rows := make([]model.Agent, len(c.Rows))
+		for j, a := range c.Rows {
+			rows[j] = cleanAgent(a)
+		}
+		c.Rows = rows
+		cols[i] = c
+	}
+	b.Columns = cols
+	b.Search, b.Installed = clean(b.Search), clean(b.Installed)
+	return b
+}
+
+func cleanAgent(a model.Agent) model.Agent {
+	a.ID, a.Title, a.Folder, a.Detail, a.TTY, a.Host = clean(a.ID), clean(a.Title), clean(a.Folder), clean(a.Detail), clean(a.TTY), clean(a.Host)
+	a.SessionTitle, a.Goal, a.DoneWhen, a.Cwd = clean(a.SessionTitle), clean(a.Goal), clean(a.DoneWhen), clean(a.Cwd)
+	a.SessionID, a.Model, a.Version = clean(a.SessionID), clean(a.Model), clean(a.Version)
+	a.Display.Glyph, a.Display.Label = clean(a.Display.Glyph), clean(a.Display.Label)
+	if r := a.Restart; r != nil {
+		cleaned := *r
+		cleaned.Operation, cleaned.Version, cleaned.Waits = clean(r.Operation), clean(r.Version), clean(r.Waits)
+		a.Restart = &cleaned
+	}
+	return a
+}
+
+func cleanActions(actions []model.Action) []model.Action {
+	out := make([]model.Action, len(actions))
+	for i, a := range actions {
+		a.Key, a.Label = clean(a.Key), clean(a.Label)
+		params := make([]model.Param, len(a.Params))
+		for j, p := range a.Params {
+			p.Label = clean(p.Label)
+			choices := make([]model.Choice, len(p.Choices))
+			for k, c := range p.Choices {
+				c.Label = clean(c.Label)
+				choices[k] = c
+			}
+			p.Choices = choices
+			params[j] = p
+		}
+		a.Params = params
+		out[i] = a
+	}
+	return out
+}
+
+func cleanStatus(s model.Status) model.Status {
+	s.Trust.Summary = clean(s.Trust.Summary)
+	return s
+}
+
+func cleanUsage(u model.Usage) model.Usage {
+	accounts := make([]model.AccountUsage, len(u.Accounts))
+	for i, a := range u.Accounts {
+		a.Harness, a.ConfigDir = clean(a.Harness), clean(a.ConfigDir)
+		accounts[i] = a
+	}
+	u.Accounts = accounts
+	return u
+}
+
+func clean(s string) string { return textutil.Clean(s, 0) }
+
+// cleanErr is an error as the status bar shows it.
+func cleanErr(err error) string { return textutil.Clean(err.Error(), 200) }

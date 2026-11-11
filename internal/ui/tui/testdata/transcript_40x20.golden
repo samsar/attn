@@ -1,0 +1,20 @@
+ ┌┐┼┼┌┐              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└           claude 5h 61%  7d 34% 
+  board  ›  agent   token refresh, sa…  
+  1   2 Transcript   3   4   5          
+                                        
+     Background build finished          
+                                        
+   ⏺ API Error: 529 the service is      
+     overloaded                         
+                                        
+   ✻ Conversation compacted             
+                                        
+   ※ Context low · run /compact         
+                                        
+   ⏺ Done: a trailing comma is fine     
+     now, and two still fail as before. 
+                                        
+ ▌ ⏺ Bash(go test ./internal/widget/..… 
+ ▌   ⎿  running…                        
+  esc  board ←        ctrl+z  show less 

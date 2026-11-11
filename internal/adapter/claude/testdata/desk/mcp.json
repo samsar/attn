@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "attn": {
+      "command": "/opt/attn/bin/attn",
+      "args": [
+        "mcp",
+        "--as",
+        "chief"
+      ],
+      "env": {
+        "ATTN_HOME": "/Users/test/.attn"
+      }
+    }
+  }
+}

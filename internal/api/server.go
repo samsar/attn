@@ -1,0 +1,274 @@
+// Package api is the daemon's HTTP+JSON surface on its unix socket: the
+// only way clients get data. Each route matches one operation in
+// api/openapi.yaml; errors are RFC 7807 problems carrying the request id.
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/chief"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/stats"
+)
+
+// Server timeouts. The peers are local processes, so anything slow is a
+// stuck client. There is no whole-response write timeout: watch streams
+// live as long as their client, and bound each write instead.
+const (
+	readHeaderTimeout = 5 * time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+// Defaults for Options.
+const (
+	defaultMaxWatchers    = 64
+	defaultPingInterval   = 15 * time.Second
+	defaultWriteTimeout   = 5 * time.Second
+	defaultRefreshTimeout = 2 * time.Second
+)
+
+// Keys is the key map the daemon serves and the changes to it it accepts:
+// config.Keys.
+type Keys interface {
+	Map() model.KeyMap
+	// StatusLine and View are parts of Map, which RunHints reads at every change.
+	StatusLine() model.StatusLine
+	View() model.View
+	Change(model.KeyChange) (model.KeyMap, error)
+}
+
+// Options configure a Server.
+type Options struct {
+	Node node.Node
+	// Hosts is the nodes Node holds, its own among them, which a host's agents
+	// are read from; nil for a Node that holds none.
+	Hosts Hosts
+	State *state.State
+	Keys  Keys
+	// Health is the daemon's identity, served by /v1/healthz.
+	Health model.Health
+	Log    *slog.Logger
+	// Now is the clock /v1/status ages the poll by; time.Now when nil.
+	Now func() time.Time
+	// LoginEnv reads your login shell's environment, which a resume starts
+	// Claude in (shellenv.Login); nil fails every resume.
+	LoginEnv func(context.Context) ([]string, error)
+	// Chief is the chief of staff's desk, which /v1/chief starts and recovery
+	// resumes with its recipe; nil hosts none. Terminals reports the terminals
+	// showing a run, which a desk reload waits on; nil for none to ask.
+	Chief     *chief.Desk
+	Terminals node.Terminals
+	// Build is the daemon's own build, which clients' X-Attn-Build is compared
+	// with.
+	Build model.Build
+	// Stats answers /v1/stats/{name}, SQL answers /v1/sql, and Tokens reports
+	// the token reader's state in /v1/status; each nil for none.
+	Stats  *stats.Service
+	SQL    SQL
+	Tokens Tokens
+
+	// Limits; zero takes the default.
+	MaxWatchers    int           // concurrent watch streams (64)
+	PingInterval   time.Duration // between watch keepalives (15s)
+	WriteTimeout   time.Duration // for each watch write (5s)
+	RefreshTimeout time.Duration // a read waits this long for a fresh poll (2s)
+}
+
+// Server serves the API. Construct it with New, keep it in step with the
+// node with Follow, serve with Serve, and stop with Shutdown.
+type Server struct {
+	opts    Options
+	log     *slog.Logger
+	hub     *hub
+	handler http.Handler
+	srv     *http.Server
+	// stopping is canceled as Shutdown begins, so a waiting transcript read
+	// answers then rather than holding up the shutdown.
+	stopping context.Context
+
+	syncMu sync.Mutex // one Sync at a time, so notices go out in order
+
+	// starts is held shared while a run starts in the node's runtime and
+	// exclusively while the hosted runs are judged, so a judged listing has every
+	// started run. judgeSoon asks RunRecovery to judge them once a run starts.
+	// unstopped is the runs of skipped resumes that wouldn't stop, until they
+	// do; only RunRecovery uses it (recover.go).
+	starts    sync.RWMutex
+	judgeSoon chan struct{}
+	unstopped map[string]bool
+	// chiefMu serializes the desk's starts (chief.go) and a new desk asked for
+	// while one runs (desk.go).
+	chiefMu sync.Mutex
+	// deskSoon asks RunDesk to look at the desk after a poll; keeper is what it
+	// keeps between looks (desk.go).
+	deskSoon chan struct{}
+	keeper   deskKeeper
+	// builds is the clients heard on a build other than the daemon's (builds.go).
+	builds *clientBuilds
+	// errands runs the chief's card errands; nil without a chief (errands.go).
+	errands *chief.Errands
+}
+
+func New(opts Options) *Server {
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	opts.MaxWatchers = cmp.Or(opts.MaxWatchers, defaultMaxWatchers)
+	opts.PingInterval = cmp.Or(opts.PingInterval, defaultPingInterval)
+	opts.WriteTimeout = cmp.Or(opts.WriteTimeout, defaultWriteTimeout)
+	opts.RefreshTimeout = cmp.Or(opts.RefreshTimeout, defaultRefreshTimeout)
+
+	s := &Server{
+		opts: opts, log: opts.Log, judgeSoon: make(chan struct{}, 1), unstopped: map[string]bool{}, deskSoon: make(chan struct{}, 1),
+		builds: newClientBuilds(opts.Build, opts.Log),
+	}
+	s.hub = newHub(opts.State.Seq(), opts.MaxWatchers, opts.Node.SetWatched)
+	s.handler = withRequestID(s.recoverPanics(s.newMux()))
+	s.srv = &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		ErrorLog:          slog.NewLogLogger(opts.Log.Handler(), slog.LevelWarn),
+	}
+	var stop context.CancelFunc
+	s.stopping, stop = context.WithCancel(context.Background())
+	s.srv.RegisterOnShutdown(stop)
+	s.errands = s.newErrands()
+	return s
+}
+
+// Handler is the API's HTTP handler, for tests that serve it themselves.
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// Sync applies the node's current snapshot to the state and tells the watch
+// streams when that changed anything. For a node holding hosts whose logs it
+// reads (node.HostLogs), each host's records are applied first, in order, so
+// a host's snapshot shows its runs only once every earlier record is taken;
+// then each host's node is told what was committed, which it acknowledges.
+func (s *Server) Sync() {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	logs, holds := s.opts.Node.(node.HostLogs)
+	changed := holds && s.takeRecords(logs)
+	if s.opts.State.Apply(s.opts.Node.Snapshot(), s.opts.Now()) || changed {
+		s.hub.publish(s.opts.State.Seq())
+	}
+	if holds {
+		logs.Committed(s.opts.State.Positions())
+	}
+	if s.errands != nil {
+		s.errands.Kick()
+	}
+}
+
+// takeRecords applies each host's records the state hasn't taken, in order
+// per host, and reports whether that changed anything a client shows. A
+// record the state couldn't commit holds back that host's later ones until
+// the next sync; logs skips it once it is given up on.
+func (s *Server) takeRecords(logs node.HostLogs) bool {
+	changed := false
+	held := map[string]bool{}
+	for _, rec := range logs.Pending() {
+		if held[rec.Host] {
+			continue
+		}
+		took, err := s.opts.State.ApplyHost(rec, s.opts.Now())
+		if err != nil {
+			held[rec.Host] = true
+			logs.Refused(rec.Host, rec.Position.Seq, err)
+			continue
+		}
+		changed = changed || took
+		logs.Took(rec.Host, rec.Position.Seq)
+	}
+	return changed
+}
+
+// Notify tells the watch streams of a change outside the agents: your keys
+// or config.yaml reloaded (which the chief's errands also watch), or an
+// errand begun or ended.
+func (s *Server) Notify() {
+	s.hub.publish(s.opts.State.Touch())
+	if s.errands != nil {
+		s.errands.Kick()
+	}
+}
+
+// Follow syncs after every node observation, then has RunDesk look at the
+// chief's desk, until ctx ends.
+func (s *Server) Follow(ctx context.Context) {
+	changed := s.opts.Node.Changed()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+			s.Sync()
+			signal(s.deskSoon)
+		}
+	}
+}
+
+// maxTimerWait caps a wait for the next intent to end. Timers run on the
+// monotonic clock, which stops while the Mac sleeps, so a long wait would
+// end late by however long it slept; waking each minute rereads the wall
+// clock.
+const maxTimerWait = time.Minute
+
+// RunTimers ends intents when their time comes (a pause until a time, a
+// wait on a time) until ctx ends, and tells the watch streams. One whose
+// time passed while the daemon was down ends at once.
+func (s *Server) RunTimers(ctx context.Context) {
+	for {
+		if s.opts.State.Expire(s.opts.Now()) {
+			s.hub.publish(s.opts.State.Seq())
+		}
+		wait := maxTimerWait
+		if next := s.opts.State.NextTimer(); !next.IsZero() {
+			// One still due after Expire couldn't be saved: retry at a walk, not in a
+			// spin.
+			wait = min(next.Sub(s.opts.Now()), maxTimerWait)
+			if wait <= 0 {
+				wait = time.Second
+			}
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-s.opts.State.Timers():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// Serve serves the API on ln until Shutdown.
+func (s *Server) Serve(ln net.Listener) error {
+	if err := s.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown ends every watch stream with a shutdown event and every waiting
+// transcript read with what it found, neither of which a graceful HTTP
+// shutdown would wait out; then it waits for the other requests in flight
+// until ctx ends.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.hub.close()
+	return s.srv.Shutdown(ctx)
+}

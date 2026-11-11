@@ -1,0 +1,9 @@
+{
+  "id": "evt_fake0000000017",
+  "type": "form.cancelled",
+  "created": 1792500069500,
+  "data": {
+    "id": "frm_fake0001",
+    "sessionID": "ses_fakeroot0001"
+  }
+}

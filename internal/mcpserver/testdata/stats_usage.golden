@@ -1,0 +1,46 @@
+2026-10-10 to 2026-10-16 (Europe/London):
+2026-10-15 · five_hour: peak 83%, last 12%, 30 samples
+2026-10-15 · seven_day: peak 41%, last 41%, 30 samples
+resets:
+- five_hour reset 2026-10-15 16:00 at peak 83%
+attn holds nothing for 2026-10-10
+note: attn counts only while its daemon runs.
+---
+{
+  "by": null,
+  "from": "2026-10-10",
+  "missing_days": [
+    "2026-10-10"
+  ],
+  "more": 0,
+  "notes": [
+    "attn counts only while its daemon runs."
+  ],
+  "resets": [
+    {
+      "peak": 83,
+      "resets_at": "2026-10-15T16:00:00Z",
+      "samples": 18,
+      "window": "five_hour"
+    }
+  ],
+  "rows": [
+    {
+      "day": "2026-10-15",
+      "last": 12,
+      "peak": 83,
+      "samples": 30,
+      "window": "five_hour"
+    },
+    {
+      "day": "2026-10-15",
+      "last": 41,
+      "peak": 41,
+      "samples": 30,
+      "window": "seven_day"
+    }
+  ],
+  "samples": [],
+  "to": "2026-10-16",
+  "zone": "Europe/London"
+}

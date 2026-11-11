@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  bump protos in 4 repos ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                          agent 7 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                         
+                                                                                                                                                                
+ ● running · busy                                                                                                                    in this state 12m · age 2d 
+ bump protos in 4 repos  OpenCode's                                                                                                                             
+ proj-1 · opencode/fake-model · ctx ━━━━ 88% · 1.2M tokens                                                                                                      
+                                                                                                                                                                
+ CARD                                                                            SINCE YOU LOOKED  you haven't looked yet                                       
+ nothing written yet                                                             your prompt     fix the parser, then the lexer  · transcript · 20m ago         
+                                                                                 its words       The parser passes; on to the lexer.  · transcript · 5m ago     
+                                                                                 tool calls      20  · transcript                                               
+                                                                                 files edited    3 · internal/ast.go, internal/lexer.go, intern…  · transcript  
+                                                                                 commits         1 · feat: fake parser fix  · transcript                        
+                                                                                                                                                                
+ WHERE                                                                           PROCESS                                                                        
+ folder       /Users/test/projects/proj-1                                        its TUI      – (none shows it: its turn runs on in the server)                 
+ terminal     – (attn can't tell)                                                server       pid 900 · up 5h · shared by every OpenCode session                
+ host         mbp                                                                processes    4: the server, and under it zsh ×2, go                            
+                                                                                 CPU          41% of one core, all 4, over the last 2s                          
+                                                                                 memory       604 MB, all 4                                                     
+                                                                                                                                                                
+ SESSION                                                                                                                                                        
+ session      ses_fake0002                                                                                                                                      
+ conversation 1 of 1                                                                                                                                            
+ harness      OpenCode 2.1.0, the one installed                                                                                                                 
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  how to open it   esc  board ←   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                                      ctrl+z  show less 

@@ -1,0 +1,493 @@
+{
+  "board": {
+    "view": "board",
+    "seq": 1790000000001,
+    "observed_at": "2026-10-02T11:59:58Z",
+    "counts": {
+      "needs_you": 5,
+      "running": 3,
+      "unknown": 1,
+      "total": 13,
+      "waiting": 2,
+      "paused": 2
+    },
+    "columns": [
+      {
+        "id": "needs_you",
+        "label": "Needs you",
+        "note": "your move",
+        "glyph": "◆",
+        "token": "needs_blocking",
+        "count": 6,
+        "rows": [
+          {
+            "id": "a-000000000001",
+            "title": "M5 weekly digest",
+            "title_source": "ai_title",
+            "folder": "curio",
+            "cwd": "/Users/test/projects/curio",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4001,
+            "session_id": "00000000-0000-4000-8000-000000000001",
+            "activity": "needs_you",
+            "detail": "input needed",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_blocking"
+            },
+            "since": "2026-10-02T11:46:00Z",
+            "because": "question",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": true,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "seen"
+            ]
+          },
+          {
+            "id": "a-000000000002",
+            "title": "fix token refresh race",
+            "title_source": "ai_title",
+            "folder": "atlas",
+            "cwd": "/Users/test/projects/atlas",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4002,
+            "session_id": "00000000-0000-4000-8000-000000000002",
+            "activity": "needs_you",
+            "detail": "permission prompt",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_blocking"
+            },
+            "since": "2026-10-02T11:28:00Z",
+            "because": "approval",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000003",
+            "title": "dependency audit",
+            "title_source": "ai_title",
+            "folder": "atlas",
+            "cwd": "/Users/test/projects/atlas",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4003,
+            "session_id": "00000000-0000-4000-8000-000000000003",
+            "activity": "unknown",
+            "detail": "unknown: no status",
+            "display": {
+              "glyph": "?",
+              "label": "unknown",
+              "token": "unknown"
+            },
+            "since": "2026-10-02T11:58:15Z",
+            "state": "unknown",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000004",
+            "title": "nightly import",
+            "title_source": "ai_title",
+            "folder": "curio",
+            "cwd": "/Users/test/projects/curio",
+            "host": "local",
+            "harness": "claude",
+            "kind": "background",
+            "pid": 4004,
+            "session_id": "00000000-0000-4000-8000-000000000004",
+            "activity": "needs_you",
+            "detail": "failed",
+            "display": {
+              "glyph": "✖",
+              "label": "needs you",
+              "token": "needs_error"
+            },
+            "since": "2026-10-02T09:00:00Z",
+            "because": "error",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000005",
+            "title": "design attn",
+            "title_source": "ai_title",
+            "folder": "attn",
+            "cwd": "/Users/test/projects/attn",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4005,
+            "session_id": "00000000-0000-4000-8000-000000000005",
+            "activity": "needs_you",
+            "detail": "turn done",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_turn"
+            },
+            "since": "2026-10-02T11:55:00Z",
+            "because": "turn_done",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000006",
+            "title": "git-repos-q6",
+            "title_source": "name",
+            "folder": "git-repos",
+            "cwd": "/Users/test/projects/git-repos",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4006,
+            "session_id": "00000000-0000-4000-8000-000000000006",
+            "activity": "needs_you",
+            "detail": "turn done",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_turn"
+            },
+            "since": "2026-10-02T10:00:00Z",
+            "because": "turn_done",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "running",
+        "label": "Running",
+        "note": "agents at work",
+        "glyph": "●",
+        "token": "running",
+        "count": 3,
+        "rows": [
+          {
+            "id": "a-000000000007",
+            "title": "ingest pipeline perf",
+            "title_source": "ai_title",
+            "folder": "curio",
+            "cwd": "/Users/test/projects/curio",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4007,
+            "session_id": "00000000-0000-4000-8000-000000000007",
+            "activity": "running",
+            "detail": "busy",
+            "display": {
+              "glyph": "●",
+              "label": "running",
+              "token": "running"
+            },
+            "since": "2026-10-02T08:00:00Z",
+            "state": "running",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000008",
+            "title": "bump protos in 4 repos",
+            "title_source": "ai_title",
+            "folder": "atlas",
+            "cwd": "/Users/test/projects/atlas",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4008,
+            "session_id": "00000000-0000-4000-8000-000000000008",
+            "activity": "running",
+            "detail": "busy",
+            "display": {
+              "glyph": "●",
+              "label": "running",
+              "token": "running"
+            },
+            "since": "2026-10-02T11:48:00Z",
+            "state": "running",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000009",
+            "title": "~",
+            "title_source": "folder",
+            "folder": "~",
+            "cwd": "/Users/test/projects/~",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4009,
+            "session_id": "00000000-0000-4000-8000-000000000009",
+            "activity": "running",
+            "detail": "busy",
+            "display": {
+              "glyph": "●",
+              "label": "running",
+              "token": "running"
+            },
+            "since": "2026-10-02T11:59:15Z",
+            "state": "running",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "waiting",
+        "label": "Waiting",
+        "note": "on CI, review, quota…",
+        "glyph": "◌",
+        "token": "waiting",
+        "count": 2,
+        "rows": [
+          {
+            "id": "a-000000000021",
+            "title": "curio M5 review",
+            "title_source": "ai_title",
+            "folder": "curio",
+            "cwd": "/Users/test/projects/curio",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4133,
+            "session_id": "00000000-0000-4000-8000-000000000121",
+            "state": "waiting",
+            "intent": "waiting",
+            "activity": "needs_you",
+            "because": "turn_done",
+            "detail": "waiting: review",
+            "display": {
+              "glyph": "◌",
+              "label": "waiting",
+              "token": "waiting"
+            },
+            "since": "2026-10-02T10:00:00Z",
+            "unread": true,
+            "waiting_on": "review",
+            "actions": [
+              "park",
+              "wait",
+              "resume",
+              "done",
+              "drop",
+              "seen"
+            ]
+          },
+          {
+            "id": "a-000000000022",
+            "title": "deploy atlas",
+            "title_source": "ai_title",
+            "folder": "atlas",
+            "cwd": "/Users/test/projects/atlas",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4134,
+            "session_id": "00000000-0000-4000-8000-000000000122",
+            "state": "waiting",
+            "intent": "waiting",
+            "activity": "running",
+            "detail": "waiting until 15:00",
+            "display": {
+              "glyph": "◌",
+              "label": "waiting",
+              "token": "waiting"
+            },
+            "since": "2026-10-02T11:40:00Z",
+            "unread": false,
+            "waiting_on": "time",
+            "until": "2026-10-02T15:00:00Z",
+            "actions": [
+              "park",
+              "wait",
+              "resume",
+              "done",
+              "drop",
+              "unread"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "paused",
+        "label": "Parked",
+        "note": "parked by you",
+        "glyph": "‖",
+        "token": "paused",
+        "count": 2,
+        "rows": [
+          {
+            "id": "a-000000000031",
+            "title": "SRE review notes",
+            "title_source": "ai_title",
+            "folder": "attn",
+            "cwd": "/Users/test/projects/attn",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4149,
+            "session_id": "00000000-0000-4000-8000-000000000131",
+            "state": "paused",
+            "intent": "paused",
+            "activity": "needs_you",
+            "because": "turn_done",
+            "detail": "paused until Mon 09:00",
+            "display": {
+              "glyph": "‖",
+              "label": "paused",
+              "token": "paused"
+            },
+            "since": "2026-09-29T12:00:00Z",
+            "unread": false,
+            "until": "2026-10-05T09:00:00Z",
+            "actions": [
+              "wait",
+              "resume",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-000000000032",
+            "title": "flaky test hunt",
+            "title_source": "ai_title",
+            "folder": "atlas",
+            "cwd": "/Users/test/projects/atlas",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "session_id": "00000000-0000-4000-8000-000000000132",
+            "state": "paused",
+            "intent": "paused",
+            "activity": "ended",
+            "detail": "paused · ended",
+            "display": {
+              "glyph": "‖",
+              "label": "paused",
+              "token": "paused"
+            },
+            "since": "2026-09-30T12:00:00Z",
+            "unread": false,
+            "actions": [
+              "wait",
+              "resume",
+              "done",
+              "drop",
+              "unread"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "status": {
+    "trust": {
+      "level": "degraded",
+      "summary": "1 of 12 agents unknown: no status",
+      "since": "2026-10-02T11:00:00Z"
+    },
+    "agents": {
+      "total": 9,
+      "reporting": 8,
+      "unknown": 1
+    },
+    "poll": {
+      "interval_ms": 2000,
+      "last_attempt_at": "2026-10-02T11:59:59Z",
+      "last_success_at": "2026-10-02T11:59:59Z",
+      "age_ms": 1000,
+      "duration_ms": 104,
+      "consecutive_failures": 0,
+      "skipped_entries": 0,
+      "ignored_entries": 0
+    },
+    "watchers": 1,
+    "daemon": {
+      "pid": 42,
+      "version": "test",
+      "started_at": "2026-10-02T11:00:00Z",
+      "home": "/tmp/attn",
+      "socket": "/tmp/attn/attn.sock"
+    },
+    "claude": {
+      "path": "/opt/test/claude",
+      "config_dir": "/Users/test/.claude"
+    }
+  }
+}

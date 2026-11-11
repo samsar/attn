@@ -1,0 +1,10 @@
+{
+  "id": "evt_fake0000000013",
+  "type": "permission.replied",
+  "created": 1792500066000,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "requestID": "per_fake0001",
+    "reply": "once"
+  }
+}

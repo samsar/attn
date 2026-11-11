@@ -1,0 +1,33 @@
+a-0000000000a1, conversation 00000000-0000-4000-8000-0000000000a1: 5 records from its start, the newest last
+[user] the refresh races the deploy: fix it
+[agent] I'll look at the token cache first.
+[tool] Read: internal/auth/cache.go
+[tool] Bash: git push
+[agent] Pushing the fix; it needs your approval.
+---
+{
+  "agent": "a-0000000000a1",
+  "records": [
+    {
+      "kind": "prompt",
+      "text": "the refresh races the deploy: fix it"
+    },
+    {
+      "kind": "reply",
+      "text": "I'll look at the token cache first."
+    },
+    {
+      "kind": "tool",
+      "text": "Read: internal/auth/cache.go"
+    },
+    {
+      "kind": "tool",
+      "text": "Bash: git push"
+    },
+    {
+      "kind": "reply",
+      "text": "Pushing the fix; it needs your approval."
+    }
+  ],
+  "session_id": "00000000-0000-4000-8000-0000000000a1"
+}

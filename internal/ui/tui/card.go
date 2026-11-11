@@ -1,0 +1,386 @@
+package tui
+
+import (
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// The board's cards (docs/ui.md): each agent is a box of raised gray inside
+// an outline of thin edge blocks drawn on the board's background, corners
+// left open, so no gray shows outside and the corners read as rounded. The
+// outline is dim; the selected card's takes its state's color. In zen a
+// card is two lines. A window too short for one card shows each agent on
+// one line instead.
+
+// density is how the board draws its agents.
+type density int
+
+const (
+	// framedCards: three lines inside an outline, cards touching (their edges
+	// are the gap); a column scrolls by whole cards.
+	framedCards density = iota
+	// zenCards: framedCards of two lines, for the zen view.
+	zenCards
+	// lineCards: one line per agent behind a bar in its state's color, when
+	// the window is too short for a card and its ▲ and ▼ rows.
+	lineCards
+)
+
+const (
+	// cardLines is a card's text: title and time in state, folder and place,
+	// then activity and context. A zen card has title, then activity.
+	cardLines    = 3
+	zenCardLines = 2
+	// cardHeight is a card's rows: its lines plus the outline above and below.
+	cardHeight = cardLines + 2
+)
+
+func (d density) lines() int {
+	switch d {
+	case zenCards:
+		return zenCardLines
+	case lineCards:
+		return 1
+	case framedCards:
+	}
+	return cardLines
+}
+
+func (d density) stack() stack {
+	if d == lineCards {
+		return rowStack
+	}
+	return stack{size: d.lines() + 2}
+}
+
+// The outline's edges: eighth blocks hugging a card's gray from outside.
+const (
+	edgeTop    = "▁"
+	edgeBottom = "▔"
+	edgeLeft   = "▕"
+	edgeRight  = "▏"
+)
+
+// outline is a card's border, its corners left blank.
+var outline = lipgloss.Border{
+	Top: edgeTop, Bottom: edgeBottom, Left: edgeLeft, Right: edgeRight,
+	TopLeft: " ", TopRight: " ", BottomLeft: " ", BottomRight: " ",
+}
+
+// card renders a as a d card w cells wide: its lines on the raised gray (or
+// selection gray) inside the outline, on the board's background. The outline
+// is dim, or in a's state color when selected.
+func (m Model) card(a model.Agent, w int, d density, selected bool) string {
+	edge, bg := m.pal.outline, m.pal.raised
+	if selected {
+		edge, bg = m.pal.token(a.Display.Token), m.pal.selected
+	}
+	lines := m.cardBody(a, w-2, d.lines(), selected)
+	for i, l := range lines {
+		lines[i] = withBg(l, w-2, bg)
+	}
+	return lipgloss.NewStyle().Border(outline).BorderForeground(edge).Render(strings.Join(lines, "\n"))
+}
+
+// lineCard renders a on one line, w cells, behind a bar in its state's
+// color; bright on the selection gray when selected.
+func (m Model) lineCard(a model.Agent, w int, selected bool) string {
+	col := m.pal.token(a.Display.Token)
+	bar, bg := lipgloss.NewStyle().Foreground(lipgloss.Darken(col, 0.5)).Render("▏"), m.pal.raised
+	if selected {
+		bar, bg = lipgloss.NewStyle().Foreground(col).Render("▌"), m.pal.selected
+	}
+	return bar + withBg(m.cardBody(a, w-1, 1, selected)[0], w-1, bg)
+}
+
+// Floors for a card line's text past its indent (" ◆ " or three spaces),
+// which context and place never cut below: the title must stay readable; a
+// folder needs less: minFolder when the width sets the place form for a
+// whole column, placeFolder (four letters and …, atla…) when each card
+// decides; and the common state "turn done" stays whole beside the widest
+// context form.
+const (
+	cardIndent  = 3
+	minTitle    = 12
+	minFolder   = 8
+	placeFolder = 5
+	minState    = 9
+	// sinceSlot fits the widest time-in-state.
+	sinceSlot = 3
+	// cardMargin ends a card's lines, before the outline.
+	cardMargin = " "
+	// placeGap is the minimum gap between a card's folder and its place, and
+	// what separates a one-line card's title from its place.
+	placeGap = "  "
+)
+
+// cardBody is a's card text, in lines of w cells. A card has glyph, title
+// and time in state; folder, and place when attn hosts it; then activity.
+// Its right edge is its status: time, place and context stacked. A zen card
+// has glyph and title, then activity. A one-line card has the first line,
+// with place after the title and context before the time, in forms that
+// keep the title readable. Only the selected card's title is bold; unread
+// draws nothing.
+func (m Model) cardBody(a model.Agent, w, lines int, selected bool) []string {
+	title := lipgloss.NewStyle().Foreground(m.pal.text)
+	if selected {
+		title = lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
+	}
+	glyph := " " + m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " "
+	since := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(model.FormatSince(m.now.Sub(a.Since)))
+	switch lines {
+	case 1:
+		return []string{m.lineBody(a, glyph, title, since, w)}
+	case zenCardLines:
+		detail := lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(a.Detail)
+		return []string{
+			fit(glyph+title.Render(a.Title), w-len(cardMargin)) + cardMargin,
+			fit(strings.Repeat(" ", cardIndent)+detail, w-len(cardMargin)) + cardMargin,
+		}
+	}
+	tail := since + cardMargin
+	if w-lipgloss.Width(tail)-1 <= cardIndent {
+		tail = cardMargin // time in state goes before the glyph: a card always says its state
+	}
+	return []string{
+		spread(glyph+title.Render(a.Title), tail, w),
+		m.folderLine(a, w),
+		m.stateLine(a, w),
+	}
+}
+
+// folderLine is a card's middle line, w cells: the folder, and for an
+// attn-hosted agent its place at the right, between time in state and
+// context, so the right edge reads as status. The place is full or short
+// when the width leaves every folder minFolder cells beside that form's
+// widest, so a column's cards match; else short when it leaves this card's
+// folder placeFolder cells, or whole. The folder is cut, never the place.
+func (m Model) folderLine(a model.Agent, w int) string {
+	room := w - cardIndent - len(cardMargin)
+	folder, place := m.folderOf(a, room), m.place(a, placeFormAt(room-minFolder-len(placeGap)))
+	if place == "" {
+		place = m.place(a, shortPlace)
+		if left := room - len(placeGap) - lipgloss.Width(place); left < min(placeFolder, lipgloss.Width(folder)) {
+			place = ""
+		}
+	}
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	indent := strings.Repeat(" ", cardIndent)
+	if place == "" {
+		return fit(indent+subtle.Render(folder), w-len(cardMargin)) + cardMargin
+	}
+	left := room - len(placeGap) - lipgloss.Width(place)
+	folder = cut(m.folderOf(a, left), left)
+	return spread(indent+subtle.Render(folder), place+cardMargin, w)
+}
+
+// folderOf is a's folder as its card shows it, in w cells: after the
+// harness name when the board mixes harnesses (opencode · proj), and after
+// its tab in the TUI showing it when that TUI has several (opencode · tab 2
+// of 3 · proj), so two sessions of one TUI tell apart. When narrow, the
+// folder is cut down to placeFolder cells, then dropped; then the harness
+// (only OpenCode shows tabs), bringing the folder back if it fits; then the
+// tab, whole. Only when the tab shows is the text cut to w here; otherwise
+// the caller cuts it.
+func (m Model) folderOf(a model.Agent, w int) string {
+	lead := ""
+	if m.manyHarnesses() {
+		lead = a.Harness + folderSep
+	}
+	if a.Tab != nil && a.Tab.Of > 1 {
+		for _, marked := range []string{lead + a.Tab.Words(), a.Tab.Words()} {
+			if left := w - lipgloss.Width(marked+folderSep); left >= min(placeFolder, lipgloss.Width(a.Folder)) {
+				return marked + folderSep + cut(a.Folder, left)
+			}
+			if lipgloss.Width(marked) <= w {
+				return marked
+			}
+		}
+	}
+	return lead + a.Folder
+}
+
+// folderSep separates harness, tab and folder on a card's folder line.
+const folderSep = " · "
+
+// manyHarnesses reports whether the board mixes harnesses.
+func (m Model) manyHarnesses() bool {
+	first := ""
+	for _, c := range m.board.Columns {
+		for _, a := range c.Rows {
+			switch {
+			case first == "":
+				first = a.Harness
+			case a.Harness != first:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stateLine is a card's last line, w cells: activity in its state's color,
+// then context fill at the right.
+func (m Model) stateLine(a model.Agent, w int) string {
+	detail := lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(a.Detail)
+	return m.withContext(a.Context, strings.Repeat(" ", cardIndent)+detail, cardMargin, contextForms(a, cardMetersAt(w)), w)
+}
+
+// lineBody is a's one-line card, w cells: glyph and title, its place in the
+// widest form that leaves the title minTitle cells beside its context, then
+// context and time in state. The place goes after the title, not at the
+// right as on a card: a one-line card's context has a gauge only when the
+// title stays whole, so right-side places wouldn't line up.
+func (m Model) lineBody(a model.Agent, glyph string, title lipgloss.Style, since string, w int) string {
+	forms, tail := contextForms(a, lineMetersAt(w)), sinceTail(since)
+	room := w - lipgloss.Width(glyph) - lipgloss.Width(tail) - len(placeGap)
+	if len(forms) > 0 {
+		room -= 1 + forms[len(forms)-1].slot()
+	}
+	text := a.Title
+	place := m.place(a, placeFormAt(room-minTitle))
+	if place != "" {
+		text = cut(text, room-lipgloss.Width(place))
+		place = placeGap + place
+	}
+	return m.withContext(a.Context, glyph+title.Render(text)+place, tail, forms, w)
+}
+
+// sinceTail is time in state at a card line's right, two cells after the
+// context, right-aligned in its slot so a column's contexts line up, then
+// the margin.
+func sinceTail(since string) string {
+	return "  " + strings.Repeat(" ", max(sinceSlot-lipgloss.Width(since), 0)) + since + cardMargin
+}
+
+// cardMetersAt are the context forms a card w cells wide may use, widest
+// first: from the widest leaving the state minState cells down to the bare
+// number; each card takes the first that keeps its state whole. None when
+// even the number would cut the state below minState.
+func cardMetersAt(w int) []meterForm {
+	room := w - cardIndent - 1 - len(cardMargin) - minState
+	for i, f := range cardMeters {
+		if f.slot() <= room {
+			return cardMeters[i:]
+		}
+	}
+	return nil
+}
+
+// lineMetersAt are the context forms for a one-line card w cells wide:
+// labeled with a gauge, when that leaves the title minTitle cells; else
+// none, since a bare number would have no label. They depend only on the
+// width, so a column's contexts line up.
+func lineMetersAt(w int) []meterForm {
+	if room := w - lipgloss.Width(sinceTail("")) - 1 - cardIndent - minTitle; room >= labeledMeters[len(labeledMeters)-1].slot() {
+		return labeledMeters
+	}
+	return nil
+}
+
+// showsContext reports whether a's card shows context: only while its run
+// is live.
+func showsContext(a model.Agent) bool { return a.Activity != model.ActivityEnded }
+
+// contextForms is forms while a's run is live, none once it has ended.
+func contextForms(a model.Agent, forms []meterForm) []meterForm {
+	if !showsContext(a) {
+		return nil
+	}
+	return forms
+}
+
+// withContext is a w-cell card line: left, then c in the first form that
+// keeps left whole, then tail at the right (at least a cell after left).
+// The last form cuts left when none fits; with no forms the tail goes to
+// the right edge.
+func (m Model) withContext(c *model.Context, left, tail string, forms []meterForm, w int) string {
+	meter := m.contextMeter(c, forms, w-lipgloss.Width(tail)-1-lipgloss.Width(left))
+	if meter == "" {
+		return spread(left, strings.TrimLeft(tail, " "), w)
+	}
+	return spread(left, meter+tail, w)
+}
+
+// ── Where an agent attn hosts is ────────────────────────────────────────
+
+// placeForm is how a card says where an attn-hosted agent is.
+type placeForm int
+
+const (
+	noPlace placeForm = iota
+	// shortPlace: "in a tab", "in a split", "detached".
+	shortPlace
+	// longPlace: "attached in a tab", "attached in a split", "detached".
+	longPlace
+)
+
+// The widest each place form gets: the split wording.
+var (
+	shortPlaceWidth = lipgloss.Width("in a split")
+	longPlaceWidth  = lipgloss.Width("attached in a split")
+)
+
+// placeFormAt is the widest place form that fits room cells for any place,
+// so a column's cards match.
+func placeFormAt(room int) placeForm {
+	switch {
+	case room >= longPlaceWidth:
+		return longPlace
+	case room >= shortPlaceWidth:
+		return shortPlace
+	}
+	return noPlace
+}
+
+// place is where an attn-hosted a is, in form: cyan while a terminal shows
+// it, faint when none does. "" for an adopted agent (its own tab is its
+// place) and for noPlace.
+func (m Model) place(a model.Agent, form placeForm) string {
+	if form == noPlace || !a.Hosted() {
+		return ""
+	}
+	c := m.pal.faint
+	if a.Attached {
+		c = m.pal.cyan
+	}
+	return lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form))
+}
+
+// placeWords is where attn-hosted a is shown, in form: the tab, split or
+// board tab a terminal shows it in, or detached; plain "attached" when the
+// daemon doesn't say which. A board that shows an agent in its own place is
+// out of sight, so "in a board" is another board's card, or this one's for
+// the poll after it returns.
+func placeWords(a model.Agent, form placeForm) string {
+	if !a.Attached {
+		return "detached"
+	}
+	var where string
+	switch a.AttachedIn {
+	case model.PlaceTab:
+		where = "in a tab"
+	case model.PlaceSplit:
+		where = "in a split"
+	case model.PlaceBoard:
+		where = "in a board"
+	default:
+		return "attached"
+	}
+	if form == longPlace {
+		return "attached " + where
+	}
+	return where
+}
+
+// cut is s in at most w cells, ending in … when cut.
+func cut(s string, w int) string {
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	return ansi.Truncate(s, max(w, 0), "…")
+}

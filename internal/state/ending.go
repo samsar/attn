@@ -1,0 +1,222 @@
+package state
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/store"
+)
+
+// Done or drop ends the Claude of an agent attn hosts: an idle one unasked, a
+// working one only if you say so. The run is marked with your intent and hung
+// up at each judging until gone. attn never ends a process it didn't start.
+
+// What became of a hosted agent's Claude when you archived it, as its intent
+// event says.
+const (
+	claudeEnded = "ended"
+	claudeKept  = "kept"
+)
+
+// Kinds of refusal of done and drop, each wrapped in a *Refusal.
+var (
+	// ErrWorking refuses archiving, with no process choice, a hosted agent
+	// whose Claude is working; the reason says how it works.
+	ErrWorking = errors.New("it is working")
+	// ErrCantEnd refuses ending the Claude of an agent attn didn't start.
+	ErrCantEnd = errors.New("attn didn't start it")
+	// ErrEnding refuses keeping a Claude attn is already ending.
+	ErrEnding = errors.New("attn ends it already")
+)
+
+// Why attn refuses an agent whose Claude it is still ending: resume would put
+// two processes on its conversation, and done or drop can no longer leave it
+// running.
+const (
+	whyEnding    = "attn is ending its Claude, as you archived it: try again in a moment"
+	whyNotExited = "attn ended its Claude as you archived it, but it hasn't exited; to end it, run this in a terminal: kill %d"
+	whyCantKeep  = "attn is ending its Claude already, as you archived it: it can't be left running"
+)
+
+// exitWait is how long a Claude attn ended may take to exit before attn says it
+// hasn't: Claude force-exits 5 s after its SessionEnd hooks' time, which their
+// timeouts cap at 60 s.
+const exitWait = 70 * time.Second
+
+// exitWatch is when judging first found a stopped run whose Claude attn ends
+// still exiting, and whether the log has said it took longer than exitWait.
+type exitWatch struct {
+	since time.Time
+	late  bool
+}
+
+// hostsLive reports whether attn hosts a's live run, so its Claude is one attn
+// started and may end.
+func hostsLive(a agent) bool { return a.run != "" && a.runID != "" }
+
+// busy says, in words that follow its title, what ending a's Claude would cut
+// short, or "" while it idles. claude --bg jobs go on as their own agents and
+// aren't counted.
+func busy(a agent) string {
+	work := a.work
+	work.Jobs = 0
+	switch {
+	case a.activity == model.ActivityRunning && !a.background:
+		return "is working"
+	case a.activity == model.ActivityRunning && work.Any():
+		return "has " + work.Words() + " running"
+	case a.activity == model.ActivityRunning:
+		return "is working in the background"
+	case a.activity == model.ActivityUnknown:
+		return "may be working"
+	case a.because == model.BecauseApproval:
+		return "is waiting for your approval"
+	case a.because == model.BecauseQuestion:
+		return "is asking you a question"
+	case a.because == model.BecauseDialog:
+		return "has a dialog open"
+	}
+	return ""
+}
+
+// busyOf returns what a's view says of it, as busy, only for a hosted agent
+// whose Claude runs and that attn isn't already ending.
+func (s *State) busyOf(a agent) string {
+	if _, ending := s.stops(a); !hostsLive(a) || ending {
+		return ""
+	}
+	return busy(a)
+}
+
+// stops returns the run attn is stopping that a's live process is, if any: a
+// skipped resume's or one whose Claude attn ends, by run id, or one whose
+// Claude attn ends that the node can no longer place (endsAs). Callers hold mu.
+func (s *State) stops(a agent) (string, bool) {
+	if _, ok := s.stopping[a.runID]; ok {
+		return a.runID, true
+	}
+	for run, id := range s.stopping {
+		if r := s.hosted[run]; id == a.rec.ID && r.Ending && endsAs(a, r) {
+			return run, true
+		}
+	}
+	return "", false
+}
+
+// endsAs reports whether a's live process is r's, whose Claude attn ends: by
+// run id or, without one (a later daemon after its session went), a process of
+// a's that began after attn recorded r and before you archived a.
+func endsAs(a agent, r store.Hosted) bool {
+	switch {
+	case a.run == "":
+		return false
+	case a.runID != "":
+		return a.runID == r.RunID
+	}
+	return !a.started.Before(r.CreatedAt) && a.started.Before(a.rec.Intent.At)
+}
+
+// claudeFate is what done or drop does to a hosted agent's Claude: what its
+// intent event says became of it, whether attn ends it, and the run whose
+// Claude attn ends.
+type claudeFate struct {
+	claude string
+	ends   bool
+	ending string
+}
+
+// claudeFor decides what done or drop with process p does to a's Claude:
+// without p attn ends an idle one and refuses a working one (ErrWorking); it
+// won't end one it didn't start (ErrCantEnd) or keep one it is ending
+// (ErrEnding). Callers hold mu.
+func (s *State) claudeFor(a agent, p model.ProcessChoice) (claudeFate, error) {
+	run, stopping := s.stops(a)
+	r, restarting := s.restarts[a.rec.ID]
+	switch {
+	case a.run == "" && restarting && r.op.State == model.OperationStarting:
+		// Its Claude ended as attn restarts it: the one it starts in its run is
+		// the one to end.
+		return claudeFate{claude: claudeEnded, ends: true, ending: r.op.RunID}, nil
+	case a.run == "":
+		return claudeFate{}, nil
+	case stopping && p == model.ProcessKeep:
+		return claudeFate{}, refuse(ErrEnding, "%s", whyCantKeep)
+	case stopping:
+		return claudeFate{ending: run}, nil
+	case !hostsLive(a) && p == model.ProcessEnd:
+		where := cmp.Or(a.terminal.Name(), "a terminal of yours")
+		return claudeFate{}, refuse(ErrCantEnd, "attn never ends a Claude it didn't start: “%s” runs in %s", s.view(a).Title, where)
+	case !hostsLive(a):
+		return claudeFate{}, nil
+	case p == model.ProcessKeep:
+		return claudeFate{claude: claudeKept}, nil
+	case p == "":
+		if b := busy(a); b != "" {
+			return claudeFate{}, refuse(ErrWorking, "“%s” %s", s.view(a).Title, b)
+		}
+	}
+	return claudeFate{claude: claudeEnded, ends: true, ending: a.runID}, nil
+}
+
+// endHosted writes to b that attn ends run, rec's agent's, as you archived it:
+// its record is marked so, and a run attn had no record of gets one as the poll
+// would have made it, of the agent's harness, in its folder. Callers hold mu.
+func (s *State) endHosted(b *batch, rec store.Agent, run string, now time.Time) {
+	r, known := s.hosted[run]
+	if !known {
+		r = store.Hosted{RunID: run, Harness: rec.Harness, Dir: rec.Cwd, State: store.HostedLive, CreatedAt: now}
+	}
+	r.AgentID, r.Ending = rec.ID, true
+	b.hosted = append(b.hosted, r)
+}
+
+// ended takes in that attn ends run, agent id's, now written: it becomes one to
+// stop, and the runs are judged, which stops it. Callers hold mu.
+func (s *State) ended(id, run string) {
+	s.stopping[run] = id
+	s.log.Info("ending the Claude of an agent you archived", "agent", id, "run", run)
+	signal(s.judge)
+}
+
+// stopWords says why resume refuses an agent while attn stops its run, and, for
+// a Claude slow to exit, how to end it. Callers hold mu.
+func (s *State) stopWords(run string) string {
+	pid := s.agents[s.stopping[run]].pid
+	switch {
+	case !s.hosted[run].Ending:
+		return whyStopping
+	case s.exits[run].late && pid > 0:
+		return fmt.Sprintf(whyNotExited, pid)
+	}
+	return whyEnding
+}
+
+// stillExits notes that r's Claude, which attn ends, is still exiting; past
+// exitWait it logs that once with its pid, and resume says so. Callers hold mu.
+func (s *State) stillExits(r store.Hosted, now time.Time) {
+	w, seen := s.exits[r.RunID]
+	switch {
+	case !seen:
+		s.exits[r.RunID] = exitWatch{since: now}
+	case !w.late && now.Sub(w.since) >= exitWait:
+		s.exits[r.RunID] = exitWatch{since: w.since, late: true}
+		s.log.Warn("the Claude attn ended as you archived its agent hasn't exited; resume waits until it has",
+			"agent", r.AgentID, "run", r.RunID, "pid", s.agents[r.AgentID].pid, "waited", now.Sub(w.since).String())
+	}
+}
+
+// exited forgets run, whose record ended, as one whose Claude attn waits to
+// exit, logging that if it had said that Claude hadn't. Callers hold mu.
+func (s *State) exited(run string) {
+	w, seen := s.exits[run]
+	if !seen {
+		return
+	}
+	delete(s.exits, run)
+	if w.late {
+		s.log.Info("the Claude attn ended that hadn't exited has", "run", run)
+	}
+}

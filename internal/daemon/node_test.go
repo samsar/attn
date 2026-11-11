@@ -1,0 +1,291 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/wire"
+)
+
+// The dial tests spawn this test binary as attn node serve: with
+// fakeNodeEnv set, TestMain runs runFakeNode, which is ServeNode over a
+// test node, logging each start to nodeSpawnLog.
+const (
+	fakeNodeEnv  = "ATTN_FAKE_NODE"
+	nodeSpawnLog = "nodes-spawned.log" // in the home: one line per node started
+)
+
+func runFakeNode() int {
+	if len(os.Args) != 3 || os.Args[1] != "node" || os.Args[2] != "serve" {
+		fmt.Fprintf(os.Stderr, "fake node: argv %q, want [node serve]\n", os.Args[1:])
+		return 1
+	}
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := appendLine(filepath.Join(h.Path, nodeSpawnLog), strconv.Itoa(os.Getpid())); err != nil {
+		fmt.Fprintln(os.Stderr, "fake node:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second) // never outlive the test run
+	defer cancel()
+	n := newGatedNode()
+	close(n.gate)
+	err := ServeNode(ctx, NodeOptions{
+		Home: h, Log: slog.New(slog.NewJSONHandler(os.Stderr, nil)), Executable: os.Args[0],
+		NewNode: func(*slog.Logger) node.Node { return n },
+	})
+	switch {
+	case errors.Is(err, ErrNodeRunning):
+		return 0
+	case err != nil:
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("node failed", "err", err)
+		return 1
+	}
+	return 0
+}
+
+// nodeRun is ServeNode running in the background.
+type nodeRun struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+}
+
+// serveNode runs ServeNode for h until the test ends or stop is called.
+func serveNode(t *testing.T, h home.Home) *nodeRun {
+	t.Helper()
+	t.Chdir(t.TempDir()) // ServeNode moves into the home; put the test back after
+	ctx, cancel := context.WithCancel(t.Context())
+	r := &nodeRun{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		r.err = ServeNode(ctx, NodeOptions{
+			Home: h, Log: testLogger(t, &lockedBuffer{}), Executable: os.Args[0], LockWait: 100 * time.Millisecond,
+			NewNode: func(*slog.Logger) node.Node { return newGatedNode() },
+		})
+	}()
+	t.Cleanup(r.stop)
+	return r
+}
+
+func (r *nodeRun) stop() {
+	r.cancel()
+	<-r.done
+}
+
+// helloOn returns the handshake of the node on socket, over HTTP/1.1,
+// once it answers.
+func helloOn(t *testing.T, socket string) wire.Hello {
+	t.Helper()
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", socket)
+	}}}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h, err := askHello(t, c)
+		if err == nil {
+			return h
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the node never answered: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// askHello asks c for the node's handshake once.
+func askHello(t *testing.T, c *http.Client) (wire.Hello, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://node/node/v0/hello", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return wire.Hello{}, err
+	}
+	defer resp.Body.Close()
+	var h wire.Hello
+	return h, json.NewDecoder(resp.Body).Decode(&h)
+}
+
+var nodeIDShape = regexp.MustCompile(`^n-[0-9a-f]{12}$`)
+
+// A node serves its home on node.sock (0600) under its own id, minted on
+// first serve and kept in node/id (0600), logging to node/log (0700, files
+// 0600), as its handshake reports. Only one serves a home; once stopped
+// its socket is gone; serving again keeps its id and its log's epoch.
+func TestServeNode(t *testing.T) {
+	h := shortHome(t)
+	r := serveNode(t, h)
+	hello := helloOn(t, h.NodeSocket())
+	if !nodeIDShape.MatchString(hello.Info.ID) || hello.Proto != wire.Proto || hello.Hash == "" || hello.Log == nil || hello.Log.Epoch == "" {
+		t.Errorf("handshake %+v", hello)
+	}
+	if b, err := os.ReadFile(h.NodeIDFile()); err != nil || strings.TrimSpace(string(b)) != hello.Info.ID {
+		t.Errorf("node/id = %q, %v; want %s", b, err, hello.Info.ID)
+	}
+	for _, path := range []string{h.NodeSocket(), h.NodeIDFile(), filepath.Join(h.NodeLogDir(), "log.json")} {
+		if mode := fileMode(t, path); mode != 0o600 {
+			t.Errorf("%s mode %o, want 0600", path, mode)
+		}
+	}
+	if mode := fileMode(t, h.NodeLogDir()); mode != 0o700 {
+		t.Errorf("node/log mode %o, want 0700", mode)
+	}
+	err := ServeNode(t.Context(), NodeOptions{Home: h, Log: testLogger(t, &lockedBuffer{}), LockWait: 100 * time.Millisecond,
+		NewNode: func(*slog.Logger) node.Node { return newGatedNode() }})
+	if !errors.Is(err, ErrNodeRunning) || err.Error() != fmt.Sprintf("attn node already serves this home (pid %d)", os.Getpid()) {
+		t.Errorf("a second node: %v", err)
+	}
+	r.stop()
+	if r.err != nil {
+		t.Errorf("ServeNode = %v", r.err)
+	}
+	if _, err := os.Lstat(h.NodeSocket()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket after the node stopped: %v", err)
+	}
+	serveNode(t, h)
+	if again := helloOn(t, h.NodeSocket()); again.Info.ID != hello.Info.ID || again.Log == nil || again.Log.Epoch != hello.Log.Epoch {
+		t.Errorf("served again as %s, log %+v; was %s, %+v", again.Info.ID, again.Log, hello.Info.ID, hello.Log)
+	}
+}
+
+// A daemon and a node never serve one home: each refuses a home the other
+// serves, saying so.
+func TestADaemonAndANodeNeverShareAHome(t *testing.T) {
+	h := shortHome(t)
+	serveNode(t, h)
+	helloOn(t, h.NodeSocket())
+	err := Run(t.Context(), Options{Home: h, Log: testLogger(t, &lockedBuffer{}), NewNode: func(*slog.Logger) node.Node { return newGatedNode() }})
+	if _, refused := errors.AsType[*Refusal](err); !refused || !errors.Is(err, ErrNodeServes) {
+		t.Errorf("a daemon in a node's home: %v, want a refusal", err)
+	}
+
+	other := shortHome(t)
+	d := startDaemon(t, other)
+	d.waitForFirstPoll(t)
+	err = ServeNode(t.Context(), NodeOptions{Home: other, Log: testLogger(t, &lockedBuffer{}), NewNode: func(*slog.Logger) node.Node { return newGatedNode() }})
+	if _, refused := errors.AsType[*Refusal](err); !refused || !errors.Is(err, ErrDaemonServes) || !strings.Contains(err.Error(), "each would take half the hooks its spool holds") {
+		t.Errorf("a node in a daemon's home: %v, want a refusal", err)
+	}
+	if _, err := os.Lstat(other.NodeSocket()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a node refused bound its socket: %v", err)
+	}
+}
+
+// pipeStream is the far end of attn node dial-stdio's stdin and stdout,
+// as the Mac's connection holds them.
+type pipeStream struct {
+	io.Reader
+	io.WriteCloser
+}
+
+// dial runs DialStdio for h, starting this test binary as its node if none
+// answers, until the returned stream is closed.
+func dial(t *testing.T, h home.Home) (io.ReadWriteCloser, <-chan error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW, Log: slog.New(slog.DiscardHandler)})
+		outW.Close()
+	}()
+	return pipeStream{Reader: outR, WriteCloser: inW}, done
+}
+
+// stopNodeAtEnd stops the node holding h's node lock, if the test left
+// one.
+func stopNodeAtEnd(t *testing.T, h home.Home) {
+	t.Cleanup(func() {
+		held, pid, err := ProbeLock(h.NodePIDFile())
+		if err != nil || !held || pid <= 0 {
+			return
+		}
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+		for range 100 {
+			if held, _, _ := ProbeLock(h.NodePIDFile()); !held {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	})
+}
+
+// A dial with no node answering starts one, detached, and two concurrent
+// dials start just one; each carries the node's contract over stdin and
+// stdout, which carry nothing else, until its stream closes; the node
+// outlives them.
+func TestDialStdio(t *testing.T) {
+	t.Setenv(fakeNodeEnv, "1")
+	h := shortHome(t)
+	stopNodeAtEnd(t, h)
+	var dials sync.WaitGroup
+	ids := make([]string, 2)
+	for i := range ids {
+		dials.Go(func() {
+			stream, done := dial(t, h)
+			conn, err := wire.Connect(t.Context(), stream)
+			if err != nil {
+				t.Errorf("connect: %v", err)
+				return
+			}
+			hello, err := conn.Hello(t.Context())
+			if err != nil {
+				t.Errorf("hello over the stream: %v", err)
+			}
+			ids[i] = hello.Info.ID
+			conn.Close()
+			if err := <-done; err != nil {
+				t.Errorf("DialStdio = %v", err)
+			}
+		})
+	}
+	dials.Wait()
+	if ids[0] == "" || ids[0] != ids[1] {
+		t.Errorf("the dials reached %q", ids)
+	}
+	b, err := os.ReadFile(filepath.Join(h.Path, nodeSpawnLog))
+	if err != nil || len(strings.Fields(string(b))) != 1 {
+		t.Errorf("nodes started: %q, %v; want one", b, err)
+	}
+	if held, _, _ := ProbeLock(h.NodePIDFile()); !held {
+		t.Error("the node didn't outlive the dials")
+	}
+}
+
+// A node that doesn't come up fails the dial, quoting the last lines of
+// its log.
+func TestDialStdioSaysWhyTheNodeDidntStart(t *testing.T) {
+	t.Setenv(fakeNodeEnv, "1")
+	h := shortHome(t)
+	stopNodeAtEnd(t, h)
+	d := startDaemon(t, h)
+	d.waitForFirstPoll(t)
+	_, done := dial(t, h)
+	err := <-done
+	if !errors.Is(err, ErrNodeStartFailed) || !strings.Contains(err.Error(), "last lines of "+h.NodeLog()) || !strings.Contains(err.Error(), "an attn daemon serves this home") {
+		t.Errorf("DialStdio = %v", err)
+	}
+}

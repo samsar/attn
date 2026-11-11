@@ -1,0 +1,107 @@
+{
+  "numStartups": 412,
+  "installMethod": "native",
+  "autoUpdates": true,
+  "userID": "fake0000000000000000000000000000000000000000000000000000000000ff",
+  "projects": {
+    "/Users/test/projects/example": {
+      "allowedTools": [],
+      "lastSessionId": "11111111-1111-4111-8111-111111111111",
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "oauthAccount": {
+    "accountUuid": "00000000-0000-4000-8000-000000000001",
+    "emailAddress": "someone@example.invalid",
+    "organizationUuid": "00000000-0000-4000-8000-0000000000aa",
+    "organizationName": "Example Organization",
+    "displayName": "Someone",
+    "fullName": "Someone Example",
+    "billingType": "stripe_subscription",
+    "organizationRole": "admin",
+    "workspaceRole": null,
+    "organizationType": "claude_max",
+    "userRateLimitTier": "default_claude_max_20x",
+    "seatTier": null,
+    "accountCreatedAt": "2025-01-01T00:00:00.000000Z",
+    "subscriptionCreatedAt": "2025-01-01T00:00:00.000000Z",
+    "hasExtraUsageEnabled": true,
+    "profileFetchedAt": 1790000000000
+  },
+  "autoCompactWindowsCache": null,
+  "cachedUsageUtilization": {
+    "fetchedAtMs": 1790000000000,
+    "accountUuid": "00000000-0000-4000-8000-000000000001",
+    "utilization": {
+      "five_hour": {
+        "utilization": 8,
+        "resets_at": "2026-09-21T16:39:59.540220+00:00",
+        "limit_dollars": null,
+        "used_dollars": null,
+        "remaining_dollars": null,
+        "locked_reason": null
+      },
+      "seven_day": {
+        "utilization": 80.5,
+        "resets_at": "2026-09-24T10:59:59.540245+00:00",
+        "limit_dollars": null,
+        "used_dollars": null,
+        "remaining_dollars": null,
+        "locked_reason": null
+      },
+      "seven_day_oauth_apps": null,
+      "seven_day_opus": null,
+      "seven_day_sonnet": null,
+      "seven_day_cowork": null,
+      "cinder_cove": null,
+      "extra_usage": {
+        "is_enabled": true,
+        "monthly_limit": 5000,
+        "used_credits": 0,
+        "utilization": 0,
+        "currency": "USD",
+        "decimal_places": 2,
+        "disabled_reason": "none",
+        "user_disabled": false,
+        "spend_limit_reached": false,
+        "credits_ever_enabled": true,
+        "daily": null,
+        "weekly": null
+      },
+      "limits": [
+        {
+          "kind": "weekly",
+          "group": "weekly",
+          "percent": 80.5,
+          "severity": "warning",
+          "resets_at": "2026-09-24T10:59:59.540245+00:00",
+          "scope": null,
+          "is_active": true
+        }
+      ],
+      "spend": {
+        "used": {"amount": 0, "currency": "USD"},
+        "limit": {"amount": 5000, "currency": "USD"},
+        "percent": 0,
+        "severity": "normal",
+        "enabled": true,
+        "disabled_reason": "none",
+        "cap": {"amount": 5000, "currency": "USD"},
+        "balance": null,
+        "auto_reload": null,
+        "disclaimer": "Example disclaimer",
+        "can_purchase_credits": true,
+        "can_toggle": true
+      },
+      "member_dashboard_available": false,
+      "seven_day_breakdown": {
+        "as_of": "2026-09-21T12:00:00+00:00",
+        "window_started_at": "2026-09-17T11:00:00+00:00",
+        "rows": []
+      }
+    }
+  },
+  "tipsHistory": {
+    "example-tip": 3
+  }
+}

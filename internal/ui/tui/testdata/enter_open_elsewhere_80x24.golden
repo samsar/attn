@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
+ ── board ─────────────────────────────────────────────────────────────────────
+                                           ~  chief    a  archived →    ?  keys
+
+  ◆ NEEDS YOU   5     ● RUNNING     3     ◌ WAITING     2     ‖ PARKED      2 
+ ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ 
+ ▕ ◆ M5 week… 14m ▏  ▕ ● ingest p… 4h ▏  ▕ ◌ curio M5… 2h ▏  ▕ ‖ SRE revi… 3d ▏
+ ▕   curio        ▏  ▕   curio        ▏  ▕   curio        ▏  ▕   attn         ▏
+ ▕   input needed ▏  ▕   busy         ▏  ▕   waiting: re… ▏  ▕   paused unti… ▏
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ 
+ ▕ ◆ token r… 32m ▏  ▕ ● bump pr… 12m ▏  ▕ ◌ deploy … 20m ▏  ▕ ‖ flaky te… 2d ▏
+ ▕   atlas        ▏  ▕   atlas        ▏  ▕   atlas        ▏  ▕   atlas        ▏
+ ▕   turn done    ▏  ▕   busy         ▏  ▕   waiting unt… ▏  ▕   paused · en… ▏
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ 
+      ▼ 3 more        ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▌                                       
+                     ▕ ● ~        45s ▏▌ ℹ “token refresh, safely” is open in  
+                     ▕   ~            ▏▌   another terminal: go there, or ⏎    
+                     ▕   busy         ▏▌   brings it here                      
+                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▌                                       
+ ──────────────────────────────────────────────────────────────────────────────
+  ⏎  bring it here   b  open beside ↗   d  details →          ctrl+z  show less

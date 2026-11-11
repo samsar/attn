@@ -1,0 +1,44 @@
+project | waits | share | raw
+/Users/test/projects/api | 9 | 0.75 | <blob of 12 bytes>
+/Users/test/projects/attn | 3 | NULL | NULL
+2 rows, from a copy of attn's database taken 30s ago, in 4 ms; cut short past 1000 rows
+---
+{
+  "as_of": "2026-10-16T11:59:30Z",
+  "columns": [
+    {
+      "name": "project",
+      "type": "TEXT"
+    },
+    {
+      "name": "waits",
+      "type": "INTEGER"
+    },
+    {
+      "name": "share",
+      "type": "REAL"
+    },
+    {
+      "name": "raw",
+      "type": "BLOB"
+    }
+  ],
+  "cut": "rows",
+  "rows": [
+    [
+      "/Users/test/projects/api",
+      9,
+      0.75,
+      {
+        "bytes": 12
+      }
+    ],
+    [
+      "/Users/test/projects/attn",
+      3,
+      null,
+      null
+    ]
+  ],
+  "took_ms": 4
+}

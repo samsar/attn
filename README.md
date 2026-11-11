@@ -1,0 +1,102 @@
+# attn
+
+**Attention is all you have.**
+
+attn is one board for all your coding agents. It shows every agent you have running, which ones need you, and why.
+
+![The board: four columns, needs you, running, waiting and parked, one card per agent](docs/images/board.png)
+
+attn started with running too many agents at once and losing track of which one was waiting on me. That isn't going away, so attn is built to spend your attention only where it's needed. You see one screen at a time. The top level is broad and quiet, and detail is a key away.
+
+## What it does
+
+- **One board.** Every Claude Code session you have, and OpenCode's if you turn them on, in a column per state: needs you, running, waiting, parked. The ones that need you come first, with the reason: a turn done, a question, an approval for `git push`.
+- **Agents that outlive the terminal.** `attn new` starts Claude in attn's own tmux, out of sight. Close the terminal or quit the board, and the agent keeps running. Restart your Mac, and attn resumes its conversation.
+- **Enter goes in.** Enter opens the agent in place of the board, and `ctrl+\` brings the board back as you left it. For a session you started in a tab of your own, Enter takes you to that tab in iTerm2, Ghostty or Rex.
+- **Detail when you ask for it.** `d` opens what attn knows about an agent: its card, its transcript as it works, its subagents and background jobs, and its history.
+- **Search.** `/` narrows the board as you type. `:` or `ctrl+k` finds any action or agent, archived ones too.
+- **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage.
+- **A chief of staff.** `~` opens a Claude session that reads the board and can't change anything. Ask it what happened while you were away. It also keeps each agent's card current: where it stands, and what's next.
+- **Your keys.** Every key can be rebound in `~/.attn/config.yaml`, or from `?` on the board.
+
+## Requirements
+
+- **macOS.** A Linux machine can run agents for a Mac's board, as a host. The board itself is macOS-only for now.
+- **Claude Code,** a current one (`claude update`).
+- **tmux 3.5 or later,** for the agents attn starts: `brew install tmux`.
+- **Go 1.21 or later,** to build it. The Makefile fetches the exact Go version that `go.mod` names.
+
+## Install
+
+attn builds from source.
+
+```sh
+git clone https://github.com/samsar/attn
+cd attn
+make build                                  # writes bin/attn
+ln -s "$PWD/bin/attn" ~/.local/bin/attn     # anywhere on your PATH
+attn install hooks                          # Claude Code tells attn what each session does
+attn daemon install                         # optional: start attn at login
+attn doctor                                 # checks all of the above
+```
+
+`attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, which is why the link comes first; if you move attn later, run `attn install hooks` again. Without hooks, attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
+
+## Use
+
+```sh
+attn new                          # start Claude in this folder, hosted by attn
+attn new ~/code/app -- --model opus
+attn                              # open the board
+```
+
+On the board:
+
+| Key | |
+|---|---|
+| `enter` | go into the agent |
+| `ctrl+\` | back to the board |
+| `d` | details |
+| `!` | next agent that needs you |
+| `/` | search the board |
+| `:` `ctrl+k` | the command palette |
+| `p` `w` `D` `X` | park, waiting, done, drop |
+| `u` | bring an archived agent back |
+| `N` | new agent |
+| `~` | the chief of staff |
+| `ctrl+z` | show more, or less |
+| `?` | every key |
+
+`attn --help` lists the commands. `attn agents`, `attn attach` and `attn reply` do from a shell what the board does.
+
+## What it touches
+
+attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; what can leave your machine is listed below.
+
+- **It reads** Claude Code's own files: its list of sessions, their records and their transcripts.
+- **It writes** one file of Claude's: your `settings.json`, when you run `attn install hooks`. It backs the file up first, and `attn uninstall hooks` puts it back byte for byte. With OpenCode turned on, the same command adds attn's plugin to OpenCode.
+- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff. The chief keeps cards with short Sonnet runs on your Claude plan: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns it off.
+
+### What leaves your machine
+
+- **Your agents' own traffic.** Claude Code, OpenCode and every agent you run talk to their providers as they would without attn. attn doesn't proxy those calls or add its own.
+- **The chief of staff, on by default.** After an agent's turn, an errand runs `claude -p` on Sonnet to keep its card current. The packet sent to your Claude plan holds the card, the agent's title and folder, recent events, your last prompt, the agent's last words, and a slice of the transcript cut to prompts, replies and one line per tool call (never a tool's output). Private keys, tokens, URL credentials, bearer tokens and `.env`-shaped secrets are removed first, best effort. `chief: off` in `~/.attn/config.yaml` stops the chief and every errand.
+- **Remote hosts, if you configure them.** A `hosts:` entry runs your command to reach another machine. attn's stream is not encrypted by attn: use SSH or another encrypted transport.
+
+Nothing else leaves. The [operations guide](docs/operations.md#what-attn-reads-and-writes) lists every file attn reads and writes.
+
+Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and `attn daemon stop`, then delete that folder.
+
+## Docs
+
+- [Interface](docs/ui.md): every screen and key.
+- [Architecture](docs/architecture.md): how the daemon, the board and the hosts fit together.
+- [Operations](docs/operations.md): every setting and file, what attn reads, and what to do when something looks wrong.
+
+## Status
+
+Early. I use it every day, with fifteen or so agents at a time. Expect rough edges, and please open an issue when you hit one.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE).

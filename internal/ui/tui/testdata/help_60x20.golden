@@ -1,0 +1,20 @@
+ ┌▌                                                         
+ └▌ Keys             j k  select   r  rebind   esc  close % 
+  ▌                                                       s 
+  ▌ ON THE BOARD                                            
+ ━▌ › h ←        column left                              ━ 
+  ▌   l →        column right                               
+ ▕▌   j ↓        move down                                ▏ 
+ ▕▌   k ↑        move up                                  ▏ 
+ ▕▌   g home     first                                    ▏ 
+  ▌   G end      last                                       
+  ▌   !          next that needs you                        
+ ▕▌   d          details →                                ▏ 
+ ▕▌   t          its transcript →                         ▏ 
+ ▕▌   a          archived →                               ▏ 
+  ▌   /          search as you type                         
+  ▌   N          new agent                                  
+  ▌ ▼ 63 more lines                                         
+  ▌                                                         
+  ▌ Column left · on the board · default                    
+  ▌                                                       s 

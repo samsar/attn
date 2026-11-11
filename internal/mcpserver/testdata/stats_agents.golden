@@ -1,0 +1,55 @@
+2026-10-10 to 2026-10-16 (Europe/London), by day:
+2026-10-15: begun 3, left_done 2, seen 11, intents 4, card_writes_you 1, replies 2
+2026-10-16: begun 1, left_ended 1, resumes 1
+attn holds nothing for 2026-10-10
+note: attn counts only while its daemon runs.
+---
+{
+  "by": [
+    "day"
+  ],
+  "from": "2026-10-10",
+  "missing_days": [
+    "2026-10-10"
+  ],
+  "more": 0,
+  "notes": [
+    "attn counts only while its daemon runs."
+  ],
+  "rows": [
+    {
+      "begun": 3,
+      "card_writes_chief": 0,
+      "card_writes_you": 1,
+      "day": "2026-10-15",
+      "intents": 4,
+      "left_done": 2,
+      "left_dropped": 0,
+      "left_ended": 0,
+      "moves": 0,
+      "replies": 2,
+      "restarts": 0,
+      "resume_failed": 0,
+      "resumes": 0,
+      "seen": 11
+    },
+    {
+      "begun": 1,
+      "card_writes_chief": 0,
+      "card_writes_you": 0,
+      "day": "2026-10-16",
+      "intents": 0,
+      "left_done": 0,
+      "left_dropped": 0,
+      "left_ended": 1,
+      "moves": 0,
+      "replies": 0,
+      "restarts": 0,
+      "resume_failed": 0,
+      "resumes": 1,
+      "seen": 0
+    }
+  ],
+  "to": "2026-10-16",
+  "zone": "Europe/London"
+}

@@ -1,0 +1,11 @@
+ ┌┐┼┼┌┐                                                                                             
+ └┴└└┘└                                                                                             
+  board                                                                                             
+  ◆ NEEDS YOU        5     ● RUNNING          3     ◌ WAITING          2     ‖ PARKED           2   
+ ━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━ 
+ ▌ ◆ M5 weekly dig… 14m   ▏ ● ingest pipelin… 4h   ▏ ◌ curio M5 review 2h   ▏ ‖ SRE review not… 3d  
+ ▏ ◆ fix token ref… 32m   ▏ ● bump protos i… 12m   ▏ ◌ deploy atlas   20m   ▏ ‖ flaky test hunt 2d  
+ ▏ ✖ nightly import  3h   ▏ ● ~              45s                                                    
+ ▏ ◆ design attn     5m                                                                             
+ ▏ ◆ git-repos-q6    2h                                                                             
+                                                                                  ctrl+z  show more 

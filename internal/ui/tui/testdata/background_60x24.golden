@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────── 
+                      agent 2 of 12 on the board    ?  keys 
+
+  1   2   3   4   5 Background         2 running · 8 in all 
+                                                            
+  STATUS       KIND       RAN  WHAT                         
+ ▌◆ needs you  job         5m  write the release notes · a… 
+  ● running    job         3m  triage the flaky test        
+  ✓ finished   monitor    10m  Watch the build log          
+  ✖ failed     shell       2m  make build-all               
+  ● running    shell      12m  Run the tests                
+  · stopped    workflow    1h  review-loop                  
+  ? unknown      agent      –  review the fix               
+  ✓ finished     agent    18m  implement the fix            
+  ✓ finished   subagent   10m  Survey the parser tests      
+  ? unknown    subagent     –  Read every caller of the wi… 
+                                                            
+                                                            
+                                                            
+                                                            
+ ────────────────────────────────────────────────────────── 
+  ⏎  its transcript →   esc  board ←      ctrl+z  show less 

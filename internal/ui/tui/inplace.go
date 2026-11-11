@@ -1,0 +1,94 @@
+package tui
+
+import (
+	"errors"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+// Enter shows an attn-hosted agent in the board's own terminal: the board
+// hands its terminal to attn attach via Bubble Tea's Exec (which leaves
+// and restores the alternate screen and modes; the tab status stays,
+// tabstatus.go) and takes it back when the agent detaches (ctrl+\) or its
+// Claude exits. The model and timers wait meanwhile, but the watch stream
+// is still read, its news delivered as one message.
+
+// backMsg: the board has its terminal back from attn attach, which showed
+// agent in its place; err is why that failed; zoomed means it came from the
+// board's split, which reopens on it.
+type backMsg struct {
+	agent  model.Agent
+	err    error
+	zoomed bool
+}
+
+// showHere hands the board's terminal to attn attach on id (a's, its run's,
+// or the attn tmux run showing a, asOpened) until attn-hosted a detaches or
+// ends; attn attach takes it from any terminal showing it and marks it read.
+// Meanwhile the board's modes are restored to the terminal's and its scheme
+// notices are off (scheme.go). With synchronized updates, each side's last
+// frame is held until the other's first, so no main-screen frame flashes
+// between (screen.go). zoomed means the board's split showed a and reopens
+// afterwards (onBack); it travels in the handover's message so nothing
+// outlives the handover. One at a time with o, b, s and N.
+func (m Model) showHere(a model.Agent, id string, zoomed bool) (tea.Model, tea.Cmd) {
+	held := m.syncs && m.out != nil
+	h, err := m.here.Handover(m.ctx, id, held)
+	if err != nil {
+		m.addToast(m.openFallback(cleanAgent(asOpened(a)), terminal.Attach, false, err))
+		return m, nil
+	}
+	h.Before, h.After = ansi.ResetModeLightDark+m.scroll.restore(), m.scroll.resend()+ansi.SetModeLightDark+m.titledAgain()
+	m.openings++
+	m.opening = &opening{seq: m.openings, what: "Opening " + quote(cleanAgent(a).Title) + " here"}
+	if held {
+		m.out.holdLeaving(true)
+		// The frame Bubble Tea draws as it lets go, and again first once it has
+		// the terminal back.
+		h.Back = m.lastFrame()
+	}
+	return m, tea.Exec(h, func(err error) tea.Msg { return backMsg{agent: a, err: err, zoomed: zoomed} })
+}
+
+// onBack takes the terminal back: the board as it was, the agent selected,
+// clock and toasts brought to now, changes fetched at once rather than
+// waiting for the watch stream, and the terminal background queried again
+// since the scheme may have changed while notices were off (scheme.go). A
+// failed attach says why. Back from a zoom, the board's split reopens on the
+// agent as b does (beside), so zooming out undoes the zoom; Split checks
+// whether the run still runs and opens nothing for an ended one.
+func (m Model) onBack(msg backMsg) (tea.Model, tea.Cmd) {
+	// Bubble Tea left the alternate screen during handover, which released
+	// the hold, unless it couldn't let the terminal go.
+	if m.out != nil {
+		m.out.holdLeaving(false)
+	}
+	m.endOpening()
+	m.now = m.clock()
+	m.expireToasts()
+	if msg.err != nil {
+		m.addToast(toastErr, notShown(cleanAgent(msg.agent), msg.err))
+	}
+	m.termBg.owed = true
+	fetch := tea.Batch(m.requestFetch(), m.askSoon())
+	if !msg.zoomed {
+		return m, fetch
+	}
+	next, split := m.beside(msg.agent, terminal.Attach, true)
+	return next, tea.Batch(fetch, split)
+}
+
+// notShown says why the board couldn't show a in its place: attn attach's
+// last words (its own or tmux's), else how it ended.
+func notShown(a model.Agent, err error) string {
+	why := cleanErr(err)
+	if h, ok := errors.AsType[*terminal.HandoverError](err); ok && h.Said != "" {
+		why = textutil.Clean(h.Said, 200)
+	}
+	return "Couldn't show " + quote(a.Title) + " here: " + why
+}

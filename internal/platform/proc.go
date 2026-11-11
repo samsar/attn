@@ -1,0 +1,64 @@
+// Package platform holds the operating-system specifics attn needs, behind
+// build tags.
+package platform
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	// ErrNoProcess means no process has the pid.
+	ErrNoProcess = errors.New("no such process")
+	// ErrNotPermitted means the process is another user's, whose arguments
+	// and environment attn never reads.
+	ErrNotPermitted = errors.New("another user's process")
+	// ErrArgsOverwritten means the process wrote a title over its arguments
+	// in kernel memory, as node does when a script sets process.title, so
+	// they are lost.
+	ErrArgsOverwritten = errors.New("it wrote over the arguments it was started with")
+	// ErrNoEnv means no starting environment can be read: macOS keeps none
+	// for Apple's own programs, and none can be found past overwritten
+	// arguments.
+	ErrNoEnv = errors.New("no environment of its start to read")
+)
+
+// StartSlack is how far apart two processes' readings of one process's
+// start may be and still mean that process. Linux gives starts to the
+// hundredth from a boot time each process measures against the wall
+// clock, so two readings can differ by a hundredth at a rounding edge, or
+// more once the clock is set or stepped by a VM's time sync (ClockMoved).
+// A process that reused the pid started well over this later.
+const StartSlack = time.Second
+
+// Proc is the kernel's view of a process.
+type Proc struct {
+	PID  int
+	PPID int
+	UID  int
+	// PGID is its process group (the leader's pid). TPGID is the
+	// foreground process group of its controlling terminal, the one that
+	// gets input (a shell's own while it waits at its prompt); zero
+	// without a terminal.
+	PGID  int
+	TPGID int
+	// Comm is the executable's name as the kernel keeps it: cut to 16
+	// bytes on macOS, 15 on Linux.
+	Comm string
+	// TTY is its controlling terminal (/dev/ttys003 on macOS, /dev/pts/3
+	// on Linux), empty if none or if read by Processes.
+	TTY   string
+	Start time.Time
+}
+
+// Usage is what a process has used since it started.
+type Usage struct {
+	// CPU is user plus system time, including waited-for children (added
+	// when they end), so the CPU of a process tree only grows while it
+	// lives.
+	CPU time.Duration
+	// Memory is the physical memory in use, in bytes: the physical
+	// footprint on macOS (as Activity Monitor counts it), the resident set
+	// on Linux.
+	Memory uint64
+}

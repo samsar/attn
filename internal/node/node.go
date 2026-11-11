@@ -1,0 +1,760 @@
+// Package node is the contract between the control plane and a node: what
+// runs on a host, what each run is doing, and how healthy the node's view
+// is. The local node (internal/node/local) implements it, and so does a
+// remote one that reaches a node on another host (internal/node/wire).
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+var (
+	// ErrNoProcess means the run has no live process on the node.
+	ErrNoProcess = errors.New("no live process")
+	// ErrBadCursor means the node didn't make the transcript cursor.
+	ErrBadCursor = errors.New("not a transcript cursor")
+	// ErrBusy means too many transcript reads are already waiting; a
+	// retry a little later may work.
+	ErrBusy = errors.New("too many transcript reads are waiting")
+	// ErrLocked means the harness's session store (OpenCode's database)
+	// stayed locked past the node's wait; a retry may work.
+	ErrLocked = errors.New("its harness holds its sessions locked")
+	// ErrCantStart means the node's runtime or harness is missing or too
+	// old to start runs. The error says how to fix it.
+	ErrCantStart = errors.New("can't start agents here")
+	// ErrCantBegin means the harness can't begin a conversation under an id
+	// the node chooses (RunSpec.Begin).
+	ErrCantBegin = errors.New("its harness can't begin a conversation under a chosen id")
+	// ErrNoHarness means a spec or query names a harness the node doesn't
+	// run. The error names it.
+	ErrNoHarness = errors.New("the node doesn't run that harness")
+	// ErrExited means a started run ended before the node saw its process.
+	ErrExited = errors.New("it exited as it started")
+	// ErrNotExited means a process the node ended is still running: on a
+	// restart, the old process outlived the new run's wait for it; or a
+	// process End signalled outlived its wait.
+	ErrNotExited = errors.New("it hasn't exited")
+	// ErrNoRun means the runtime holds no such run.
+	ErrNoRun = errors.New("no such run")
+	// ErrNotAnswering means the call names a run on a held host
+	// (Snapshot.Hosts) whose node isn't answering. Either nothing was sent,
+	// or the stream dropped mid-call and the call may have arrived.
+	ErrNotAnswering = errors.New("its host isn't answering")
+	// ErrAttached means a terminal shows the run, and someone may be typing
+	// into it.
+	ErrAttached = errors.New("a terminal shows it")
+	// ErrNotReady means the harness isn't at its prompt taking a paste.
+	ErrNotReady = errors.New("it isn't taking a paste")
+	// ErrMaybeTyped means typing failed partway: the text may be in the
+	// prompt, submitted or not.
+	ErrMaybeTyped = errors.New("it may have been typed")
+	// ErrNoEnv means the node can't read a process's starting environment,
+	// so what moving it would leave behind is unknown.
+	ErrNoEnv = errors.New("its environment can't be read")
+	// ErrFollowed means the node's log follows another attn, which alone may
+	// acknowledge it (Logged.Ack). The error names that attn.
+	ErrFollowed = errors.New("the node follows another attn")
+	// ErrBadPosition means a log read or ack names a place the log doesn't
+	// hold: another epoch, a seq past the last, or no attn at all.
+	ErrBadPosition = errors.New("no such place in the node's log")
+	// ErrBadRecord means the control plane refused a host's record as
+	// invalid, not because a write failed, so retrying it would fail again
+	// (HostLogs.Refused).
+	ErrBadRecord = errors.New("a record attn can't take")
+)
+
+// RunSpec is a run for a node to start: Harness in Dir with Args (the
+// harness's arguments after its executable) and Env. ID names the run in the
+// runtime. Resume resumes that conversation, keeping only the Args that suit
+// a resume (no prompt, nothing naming another conversation). Begin instead
+// starts a new conversation under that id, where the harness can
+// (ErrCantBegin).
+type RunSpec struct {
+	ID      string
+	Harness string
+	Dir     string
+	Args    []string
+	Env     []string
+	Resume  string
+	Begin   string
+}
+
+// RestartSpec starts a run again in its own place, usually resuming its
+// conversation, replacing the process whose run key is Replace; the node ends
+// that process first. Note is a line the run prints once the old process has
+// exited, before it starts (the chief's desk says why it reloaded).
+type RestartSpec struct {
+	RunSpec
+	Replace string
+	Note    string `json:",omitempty"`
+}
+
+// Terminals is an extra interface of the node that hosts the chief's desk
+// (only this Mac's node): when a terminal showing the run last had a key
+// pressed (zero while none shows it), and a note on the run's status line
+// wherever it shows ("" for none).
+type Terminals interface {
+	LastKey(ctx context.Context, run string) (time.Time, error)
+	Note(ctx context.Context, run, note string) error
+}
+
+// Started is a run a node started: its run id, its key once the node has
+// seen its process (empty until then), and the runtime server it started
+// on, named as Hosting names it. An empty Server may only mean the start
+// missed the name.
+type Started struct {
+	ID     string
+	Key    string
+	Server string
+}
+
+// Hosting is what a node's runtime hosts now: its server, by a name that
+// lasts as long as that server runs and that no later server reuses (""
+// while none answers), and the run ids it hosts. A run attn started that is
+// missing ended on its own if its server still runs, or was lost with the
+// server if that is gone (ServerGone).
+type Hosting struct {
+	Server string
+	Runs   []string
+}
+
+// TranscriptQuery asks for a window of one conversation's transcript, or,
+// with Item, of one piece of its background work. Before and After are node
+// cursors (at most one is set), Limit caps the records, and Wait is how long
+// an After read waits for something new.
+type TranscriptQuery struct {
+	Harness   string
+	SessionID string
+	Cwd       string
+	Item      string
+	Before    string
+	After     string
+	Limit     int
+	Wait      time.Duration
+}
+
+// WorkQuery asks for one conversation's background work. Since is when its
+// current process began (zero for none): unfinished work started before then
+// belonged to an earlier process (a resume, or a fork into a background job)
+// and can't be running now.
+type WorkQuery struct {
+	Harness   string
+	SessionID string
+	Cwd       string
+	Since     time.Time
+}
+
+// FactsQuery asks what one conversation says since Since, when you last
+// looked at its agent (zero for its beginning).
+type FactsQuery struct {
+	Harness   string
+	SessionID string
+	Cwd       string
+	Since     time.Time
+}
+
+// Node is one host's view of its runs.
+type Node interface {
+	// Info is the node's capability handshake.
+	Info() Info
+	// Snapshot is the node's current view. It returns copies.
+	Snapshot() Snapshot
+	// Changed is signalled after every observation attempt and when the
+	// cadence changes. It coalesces: a slow reader sees one signal, never a
+	// backlog.
+	Changed() <-chan struct{}
+	// SetWatched says whether a client is watching, which sets how often
+	// the node observes.
+	SetWatched(watched bool)
+	// Ingest takes one hook event from this host. It never blocks on an
+	// observation.
+	Ingest(e model.HookEvent)
+	// Refresh returns once the node has observed recently: at once if it
+	// just did, otherwise after an attempt completes, or with ctx's error.
+	Refresh(ctx context.Context) error
+	// Process is the resource use of the run's process and its children,
+	// read on demand; ErrNoProcess when none is live. Only an agent's detail
+	// view asks, so nothing reads it while no one looks.
+	Process(ctx context.Context, run string) (model.Process, error)
+	// Transcript is a window of a conversation's records: its end, the
+	// records before a cursor, or those after one, waiting up to q.Wait or
+	// until ctx ends. No transcript found is Missing, not an error. Errors:
+	// ErrBadCursor, ErrBusy (too many reads waiting), ErrLocked (as for Work
+	// and Facts).
+	Transcript(ctx context.Context, q TranscriptQuery) (model.Transcript, error)
+	// Work is a conversation's background work, from its transcript and
+	// what its harness keeps beside it. Unfinished work started since
+	// q.Since reads as running whether the session lives or not; the caller
+	// knows which. No transcript found is Missing.
+	Work(ctx context.Context, q WorkQuery) (model.Work, error)
+	// Facts is what a conversation says since q.Since, read without a
+	// model: your last prompt and the harness's last words, whenever they
+	// came, plus since q.Since its tool calls, edited files, commits and
+	// linked pull requests. Never what a tool returned. No transcript found
+	// is Missing, not an error.
+	Facts(ctx context.Context, q FactsQuery) (model.Facts, error)
+	// Start starts a run in the node's runtime and waits for its process to
+	// show in an observation. It returns the run with its key; ErrExited if
+	// the server says the run ended first; or the run without its key if
+	// ctx ends first, including while the server doesn't answer or another
+	// server answers instead. It is idempotent per run id. ErrCantStart when
+	// the node can't start runs.
+	Start(ctx context.Context, spec RunSpec) (Started, error)
+	// Restart ends the harness in run spec.ID, whose process must be the
+	// one spec.Replace names, and starts it again in the same run once that
+	// process has exited. A terminal showing the run keeps showing it, and
+	// the conversation is never in two processes at once. It then waits as
+	// Start does. ErrNoRun when there is no such run or its process differs
+	// (nothing is ended); ErrExited when the new harness exited before it
+	// showed; ErrNotExited when the old process still runs then.
+	// ErrCantStart when the node can't start runs.
+	Restart(ctx context.Context, spec RestartSpec) (Started, error)
+	// End ends a harness process the node doesn't host (one you started in
+	// your own terminal), by its run key. The pid and start time are checked
+	// first so no other process is ever signalled. It sends the harness's
+	// own end signal, as its terminal would (Claude's SIGTERM restores the
+	// terminal's modes and saves the conversation), then waits as long as
+	// the harness's shutdown may take. It returns nil once the process is
+	// gone, including when it already was, so it can be retried;
+	// ErrNotExited when it still runs, or the node can't tell; ErrNoRun for a
+	// key that names no process.
+	End(ctx context.Context, run string) error
+	// LeftBehind names the variables in the run's starting environment that
+	// env (what a run the node starts gets) lacks or sets differently: what
+	// moving the run into the node's runtime leaves behind. It skips
+	// per-terminal and per-shell variables, which no run started elsewhere
+	// keeps, and those that tie it to the harness run that started it.
+	// Values are compared, then dropped: never returned, kept or logged.
+	// ErrNoProcess once the process has ended; ErrNoEnv when there is no
+	// environment to read, which is never taken as an empty one.
+	LeftBehind(ctx context.Context, run string, env []string) ([]string, error)
+	// Send pastes text at the prompt of a run the runtime hosts (by run id)
+	// and presses Enter, only while no terminal shows it and its harness
+	// takes a paste. ErrNoRun, ErrAttached and ErrNotReady type nothing; an
+	// error wrapping ErrMaybeTyped came after typing began; any other error
+	// typed nothing.
+	Send(ctx context.Context, run, text string) error
+	// Stop sends a hangup to a run the runtime hosts (by run id), as a
+	// closing terminal would. A run the runtime doesn't host is nothing to
+	// stop; a server that doesn't answer is an error, and the run may go on.
+	Stop(ctx context.Context, run string) error
+	// Hint sets hints[run] on each hosted run (by run id), shown where a
+	// board would be, since the board's toasts are out of sight there: what
+	// else needs you. An error means not all were taken (a run ended, say);
+	// the caller sends them again.
+	Hint(ctx context.Context, hints map[string]string) error
+	// StatusLines applies the status_line setting and view from config.yaml
+	// to every terminal showing a hosted run, as config.yaml changes; each
+	// attach also sets its own. An error means not all were taken; the
+	// caller sends them again.
+	StatusLines(ctx context.Context, setting model.StatusLine, view model.View) error
+	// Hosting is what the node's runtime hosts now; ErrCantStart when the
+	// node has no runtime.
+	Hosting(ctx context.Context) (Hosting, error)
+	// ServerGone reports whether the runtime server named server (as
+	// Hosting named it) no longer runs. Hosting alone can't say so: a server
+	// too busy to answer in time is listed as none while its runs go on. It
+	// checks the server's process directly; an error means it couldn't tell.
+	ServerGone(server string) (bool, error)
+	// EndIdle ends the runtime's server if it hosts nothing, and reports
+	// whether it did. The server outlives its last run so that a missing
+	// server means it was stopped and its runs lost; the control plane ends
+	// it once it has recorded how its runs ended.
+	EndIdle(ctx context.Context) (bool, error)
+	// Run observes until ctx ends.
+	Run(ctx context.Context) error
+}
+
+// Info is a node's capability handshake: its capabilities, and the
+// harnesses it runs, each with its own.
+type Info struct {
+	ID           string
+	Host         string
+	Harnesses    []HarnessInfo
+	Capabilities []string
+}
+
+// HarnessIDs is the ids of the node's harnesses, in order.
+func (i Info) HarnessIDs() []string {
+	ids := make([]string, 0, len(i.Harnesses))
+	for _, h := range i.Harnesses {
+		ids = append(ids, h.ID)
+	}
+	return ids
+}
+
+// HarnessInfo is a harness a node runs: its id, its display name ("Claude
+// Code"), and the parts of the harness interface its adapter implements
+// ("hooks", "transcripts", "end", "arguments", "usage", "versions", "desk",
+// "tokens"; see internal/harness).
+type HarnessInfo struct {
+	ID           string
+	Name         string
+	Capabilities []string
+}
+
+// Run is one process hosting an agent, as the node last saw it.
+type Run struct {
+	// Key names the run for good: pid plus kernel start time (ProcessKey),
+	// or, for a run with no process of its own and PID zero, a harness id
+	// prefixed bg: (a background job) or opencode: (an OpenCode session).
+	Key string
+	// Harness is the id of the run's harness.
+	Harness   string
+	PID       int
+	StartedAt time.Time
+	Kind      string
+	Cwd       string
+	Name      string
+	// TTY is the run's controlling terminal, and Terminal the terminal app
+	// it runs in, from its process ancestry; empty when unknown. For a run
+	// shown by another process (Pane), they are that process's.
+	TTY      string
+	Terminal model.Terminal
+	// TerminalID is the terminal app's own id for the run's tab, as its
+	// hooks last said (iTerm2's session id). Empty until a hook says.
+	TerminalID string
+	// RunID is the runtime run id when the node hosts the run (attn new):
+	// its process is the pane of that run's session in attn's tmux. Empty
+	// for an adopted run.
+	RunID string
+	// Attached says a tmux client is attached to this hosted run's session
+	// (attn attach), as of this observation. AttachedIn is where (a board's
+	// tab, a board's split, or another terminal); empty when none is, or
+	// when tmux didn't list its clients.
+	Attached   bool
+	AttachedIn model.Place
+	// Pane is the process that shows this run when it isn't the run's own:
+	// the interactive session a background job carries on from (Parked), or
+	// a TUI showing this session among its tabs (OpenCode's, which may be
+	// the pane of several runs). Zero for any other run.
+	Pane Pane
+	// Tab is the run's place among its Pane's tabs, for a TUI with several
+	// (OpenCode's). Nil otherwise, including for a session shown alone.
+	Tab          *model.Tab
+	Conversation Conversation
+	Activity     model.Activity
+	Because      model.Because
+	Detail       string
+	// ChangedAt is when the harness says the run entered its activity;
+	// zero when it can't say.
+	ChangedAt time.Time
+	// By is the source of the run's activity: its hooks, or the harness's
+	// session listing.
+	By By
+	// Background says the run counts as running only because background
+	// work it started goes on after its turn ended: agents or workflows (per
+	// its hooks) or a shell command (per the harness's record).
+	Background bool
+	// Work counts the background work its conversation has running, by
+	// kind. Zero when none runs or the node didn't read it; the node reads
+	// it for running runs, and for every run while an unshown background job
+	// is listed.
+	Work model.WorkCounts
+	// ShellLeft says the turn is done but a background shell command it
+	// started still runs (Detail names it), so the run needs you while the
+	// command goes on. It is set when the hooks end the turn while the
+	// harness's record shows the command, when a compaction begun between
+	// turns ends that way, or from the record alone if the hooks have said
+	// nothing since the node started. A harness that reads its runs' work
+	// itself (OpenCode's background subagents) sets it in its observation,
+	// and that stands while the hooks leave the turn done.
+	ShellLeft bool
+	// Version is the harness version the process runs, as the harness
+	// records it; empty when unknown.
+	Version string
+	// Args is the subset of the process's start arguments a resume of its
+	// conversation carries, read when the node first saw an interactive run
+	// it doesn't host. ArgsRead says they were read (Args may be empty). A
+	// prompt among them is dropped, never kept.
+	Args     []string
+	ArgsRead bool
+	// StartedBy is the run whose conversation started this background job
+	// (claude --bg); empty for any other run.
+	StartedBy string
+	// Pending is what the run asks you for, as its hooks said.
+	Pending model.Pending
+	// HeardAt is when the run's hooks last reported; zero if never.
+	HeardAt time.Time
+	// Host is the run's host by its config.yaml name, set by a node that
+	// holds other hosts; empty for the node's own runs. A node never sets it
+	// on its own runs: a remote node's word on where it is isn't trusted.
+	Host string
+}
+
+// By is a source of a run's activity.
+type By string
+
+const (
+	// ByPoll is the harness's session listing, which the node polls.
+	ByPoll By = "poll"
+	// ByHook is the run's hooks.
+	ByHook By = "hook"
+)
+
+// Prompt is a prompt a run's hooks said it submitted: its model.PromptHash
+// (empty when an older attn's hook didn't say) and when the hook ran.
+type Prompt struct {
+	Hash string
+	At   time.Time
+}
+
+// Pane is the process that shows a run whose own process no terminal shows.
+// For Claude Code, it is an interactive session parked on a background job:
+// pressing ← at the prompt forks the conversation into a background job that
+// carries it on, while the session's process stays in its terminal showing
+// that job. Claude stops listing the session then, though its process lives.
+// For OpenCode, it is the TUI showing a session among its tabs, whose
+// sessions run in OpenCode's server; only its pid and start are set.
+type Pane struct {
+	// Key is the session's run key (pid plus kernel start time), PID its
+	// pid and StartedAt that start time.
+	Key       string
+	PID       int
+	StartedAt time.Time
+	// SessionID is the conversation it parked, which the job forked.
+	SessionID string
+	// RunID, Attached and AttachedIn are as for a hosted Run, for the
+	// session's runtime run, which shows the job. Each is empty when the
+	// node doesn't host the session.
+	RunID      string
+	Attached   bool
+	AttachedIn model.Place
+}
+
+// Conversation is the run's current conversation. Title is empty until the
+// harness titles it, and Model (the model of its last response) until it has
+// one. Spent is what it has spent, its subagents included, as the harness
+// records it; nil for a harness that records none.
+type Conversation struct {
+	SessionID string
+	Title     string
+	Model     string
+	Context   Context
+	Spent     *model.Spent
+}
+
+// Context is how much of its context window the last response read: Tokens
+// of a Window-token window. Each is zero when unknown: Tokens before the
+// first response and after a compaction until the next; Window for a model
+// the node can't size.
+type Context struct {
+	Tokens int64
+	Window int64
+}
+
+// Health is how the node's observations are going: how often it observes,
+// and how each harness's observations are going.
+type Health struct {
+	Interval  time.Duration
+	Harnesses []HarnessHealth
+}
+
+// Harness is the health of harness id, zero when the node doesn't run it.
+func (h Health) Harness(id string) HarnessHealth {
+	for _, hh := range h.Harnesses {
+		if hh.Harness == id {
+			return hh
+		}
+	}
+	return HarnessHealth{}
+}
+
+// HarnessHealth is how the node's observations of one harness are going.
+type HarnessHealth struct {
+	// Harness is the harness's id.
+	Harness             string
+	LastDuration        time.Duration
+	LastAttempt         time.Time
+	LastSuccess         time.Time
+	FailingSince        time.Time
+	ConsecutiveFailures int
+	Skipped             int
+	Ignored             int
+	LastError           string
+	// Path is the harness executable the node observes and starts runs
+	// with, and Version its installed version; each empty when unknown.
+	Path    string
+	Version string
+	// Stale says the last success is too old to stand for the present, or
+	// every attempt so far has failed. The node then reports the harness's
+	// runs as unknown and the control plane stops trusting them. Only the
+	// node judges this, so the two never disagree.
+	Stale bool
+	// Hooks is how the harness's hooks are reaching the node.
+	Hooks model.Hooks
+	// Usage is how the harness account's usage numbers are reaching the
+	// node.
+	Usage model.UsageSource
+}
+
+// Snapshot is a node's runs and health at one moment.
+type Snapshot struct {
+	Runs   []Run
+	Health Health
+	// Exits is how the processes the hooks reported ending ended, by run
+	// key, live or gone.
+	Exits map[string]model.Exit
+	// Usage is the usage windows of each account the node's sessions draw
+	// on, per harness, as last fetched, minus any whose reset has passed.
+	Usage []model.AccountUsage
+	// Prompts are each run's recently submitted prompts, by run key, oldest
+	// first; they confirm a reply typed into it.
+	Prompts map[string][]Prompt
+	// Hosts is what a node holding other hosts says of each; empty for any
+	// other node.
+	Hosts []Host
+	// Log is the log record this view matches (Logged). A node logs before
+	// it answers, so the view is never ahead of its log. Zero for a node
+	// without a log.
+	Log Position
+}
+
+// Host is another host a node holds, by name, and how its node is answering.
+// While answering, Since is when it began and its runs are in the snapshot;
+// otherwise Since is when it stopped (or when attn began trying), Why says
+// why, and none of its runs are shown. Stale says it answers without a view
+// fit to judge its runs: too old (HarnessHealth.Stale, which reports them as
+// unknown) or none yet, before its first observation. Harnesses lists its
+// node's harness ids from the handshake while it answers; its runs may name
+// only these. Log is the host's log position its runs are at while it
+// answers, with every earlier record already handed to the control plane
+// (HostLogs); zero for a node without a log.
+type Host struct {
+	Name      string
+	Answering bool
+	Since     time.Time
+	Why       string
+	Stale     bool
+	Harnesses []string
+	Log       Position
+}
+
+// Stale reports whether h gives no view fit to judge runs by: too old, or
+// none yet before the first observation (a just-started node answers at once
+// with no runs). Hosts are judged by it, and a node logs no view while it
+// holds.
+func Stale(h Health) bool {
+	if len(h.Harnesses) == 0 {
+		return true
+	}
+	for _, hh := range h.Harnesses {
+		if hh.Stale || hh.LastSuccess.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// Logged is a node that keeps an on-disk log of each change it observes,
+// numbered (node, epoch, seq): a served node (internal/node/nodelog), and a
+// remote node, which forwards to it. The control plane reads after the last
+// record it committed and acknowledges what it committed, so what a host's
+// runs did while its stream was down arrives exactly once. Reading
+// acknowledges nothing.
+type Logged interface {
+	// LogInfo is where the log stands.
+	LogInfo() LogInfo
+	// ReadLog is a page of the log: the records after q.After, oldest first,
+	// at most q.Limit, plus, with q.View, the view they apply to. A place the
+	// log no longer holds (another epoch, or a seq behind its base) gets the
+	// view the log can give and the gap. ErrBadPosition for a seq past the
+	// last record.
+	ReadLog(ctx context.Context, q LogQuery) (Page, error)
+	// Ack acknowledges the log through a.Seq for the attn a.By names. The
+	// node drops what was acknowledged and follows the first attn to
+	// acknowledge, refusing any other (ErrFollowed). ErrBadPosition for
+	// another epoch or a seq past the last record.
+	Ack(ctx context.Context, a Ack) error
+}
+
+// LogInfo is where a node's log stands: its epoch, the first and last
+// records it keeps (0 for none), the last acknowledged, and the attn it
+// follows (empty until one acknowledges).
+type LogInfo struct {
+	Epoch   string
+	First   uint64
+	Last    uint64
+	Acked   uint64
+	Follows string
+}
+
+// LogQuery asks for Epoch's records (the log's own epoch when empty) after
+// After, at most Limit (0 for none), and with View the view at After.
+type LogQuery struct {
+	Epoch string
+	After uint64
+	Limit int
+	View  bool
+}
+
+// Page is a page of a node's log. Records are Epoch's, oldest first, each a
+// Record as raw JSON so one unreadable record can be skipped alone; More says
+// others follow. View is set when asked for, or when the log no longer holds
+// the place asked (its base passed it, or another epoch); it is nil at an
+// epoch's start, before anything was logged. Gap says what the reader
+// missed.
+type Page struct {
+	Epoch   string
+	View    *View
+	Records []json.RawMessage
+	More    bool
+	Gap     *Gap
+}
+
+// Record is one change a node observed: its seq, the node's clock when
+// taken, each run that appeared or changed (whole, minus what a permission
+// request asks for, since the log is on disk), each run that went (by key),
+// and the exits its hooks reported for either. A log's first record is the
+// node's whole view. Gap says the node couldn't log for a while before it.
+type Record struct {
+	Seq   uint64
+	At    time.Time
+	Runs  []Run
+	Gone  []string
+	Exits map[string]model.Exit
+	Gap   *Gap
+}
+
+// View is a node's runs as its log has them through record Seq, taken at
+// At: each run as the last record holding it showed it, sorted by key, and
+// their exits.
+type View struct {
+	Seq   uint64
+	At    time.Time
+	Runs  []Run
+	Exits map[string]model.Exit
+}
+
+// Fold returns v with r applied: r's runs replace theirs, gone runs are
+// removed, and exits are kept only for runs still in the view. v is not
+// modified.
+func (v View) Fold(r Record) View {
+	runs := make(map[string]Run, len(v.Runs)+len(r.Runs))
+	for _, run := range v.Runs {
+		runs[run.Key] = run
+	}
+	for _, run := range r.Runs {
+		runs[run.Key] = run
+	}
+	for _, key := range r.Gone {
+		delete(runs, key)
+	}
+	out := View{Seq: r.Seq, At: r.At, Runs: make([]Run, 0, len(runs)), Exits: map[string]model.Exit{}}
+	for _, key := range slices.Sorted(maps.Keys(runs)) {
+		out.Runs = append(out.Runs, runs[key])
+	}
+	for _, exits := range []map[string]model.Exit{v.Exits, r.Exits} {
+		for key, exit := range exits {
+			if _, live := runs[key]; live {
+				out.Exits[key] = exit
+			}
+		}
+	}
+	return out
+}
+
+// Gap is records a log reader can't have and must take the view after
+// instead: their time span, how many (where known), and why (log over its
+// cap, log begun anew, a failed write, a skipped record).
+type Gap struct {
+	From    time.Time
+	To      time.Time
+	Records int
+	Why     string
+}
+
+// Ack acknowledges a node's log through record Seq of Epoch, for the attn By
+// names ("c-" and 12 hex characters).
+type Ack struct {
+	By    string
+	Epoch string
+	Seq   uint64
+}
+
+// Position is a record of a node's log: node id, epoch, seq, and when the
+// control plane dates it.
+type Position struct {
+	Node  string
+	Epoch string
+	Seq   uint64
+	At    time.Time
+}
+
+// HostRecord is a host's log record as a node holding hosts hands it to the
+// control plane: the host's runs after it (keys prefixed as in the
+// snapshot), its exits, and its position, dated by the node's clock less the
+// measured skew. Base marks the view at the committed position, read when
+// the host's stream came back; later records are judged against it, and it
+// writes nothing itself. Rewound says the host's log is behind the committed
+// position in its epoch (it lost records, e.g. a restored disk), so this
+// position replaces the committed one though it lies before it. Harnesses
+// lists the host node's harness ids from its handshake.
+type HostRecord struct {
+	Host      string
+	Harnesses []string
+	Position  Position
+	Base      bool
+	Rewound   bool
+	Runs      []Run
+	Exits     map[string]model.Exit
+}
+
+// HostLogs is a node holding hosts whose logs it reads (internal/node/fleet).
+// The control plane takes each host's records before reading the snapshot,
+// which shows a host's runs only once every earlier record is taken.
+type HostLogs interface {
+	// Pending is the records not yet taken, each host's oldest first.
+	Pending() []HostRecord
+	// Took says the control plane committed host's record seq, or skipped
+	// it as one it already had.
+	Took(host string, seq uint64)
+	// Refused says the control plane couldn't commit host's record seq. A
+	// record refused as invalid (ErrBadRecord) is skipped at once, any other
+	// after its third failure, as a gap, so no record holds a host back for
+	// good.
+	Refused(host string, seq uint64, err error)
+	// Committed is the control plane's position in each host's log, by
+	// host, which the node acknowledges to each host.
+	Committed(positions map[string]Position)
+}
+
+// ProcessKey names one process for good: its pid plus the kernel's start
+// time for it. It is the run key of every run with its own process, and how
+// a hook names its ancestor processes.
+func ProcessKey(pid int, start time.Time) string {
+	return "pid:" + strconv.Itoa(pid) + ":" + strconv.FormatInt(start.UnixMicro(), 10)
+}
+
+// ParseProcessKey parses a ProcessKey key; ok is false for any other key
+// (a background job's).
+func ParseProcessKey(key string) (pid int, start time.Time, ok bool) {
+	rest, found := strings.CutPrefix(key, "pid:")
+	p, us, sep := strings.Cut(rest, ":")
+	pid, perr := strconv.Atoi(p)
+	micro, uerr := strconv.ParseInt(us, 10, 64)
+	if !found || !sep || perr != nil || uerr != nil || pid <= 0 {
+		return 0, time.Time{}, false
+	}
+	return pid, time.UnixMicro(micro), true
+}
+
+// OnHost is a host node's run key or run id as a node holding that host
+// names it: prefixed with the host's name and "/", which no run key
+// contains.
+func OnHost(host, key string) string { return host + "/" + key }
+
+// Parked reports whether r is a background job that another process's
+// session parked and shows as its pane (Claude's parked session). A run shown
+// by another process for other reasons (an OpenCode session in its TUI) is
+// not parked.
+func (r Run) Parked() bool { return r.Kind == model.KindBackground && r.Pane.Key != "" }

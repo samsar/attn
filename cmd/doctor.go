@@ -1,0 +1,528 @@
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/claude/settings"
+	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
+	"github.com/samsar/attn/internal/state"
+)
+
+type verdict int
+
+const (
+	pass verdict = iota
+	warn         // attn works, with less than it could
+	fail         // something attn needs is broken
+)
+
+func (v verdict) glyph() string {
+	return [...]string{"✓", "!", "✗"}[v]
+}
+
+type finding struct {
+	verdict verdict
+	topic   string
+	text    string
+}
+
+func newDoctorCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "Check that attn can see your Claude sessions, and that their hooks reach it",
+		Long: `Check what attn depends on, and say how to fix what isn't right: that attn on
+your PATH is this one (Claude's hooks run it from there), that its hooks
+are installed in Claude's settings, the harnesses attn runs and which is
+the default, that claude is found and where from, and, where config.yaml
+enables OpenCode, its version, its database, and attn's plugin in it with
+the servers and TUIs it hears from; how the daemon and the hook events
+reaching it are doing, and the tmux attn new starts agents in, with
+attn's own tmux server. It changes nothing and never starts the daemon,
+a tmux server or OpenCode. It exits 1 when something is broken.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			findings := diagnose(cmd.Context(), d)
+			if err := printFindings(d.stdout, findings); err != nil {
+				return err
+			}
+			for _, f := range findings {
+				if f.verdict == fail {
+					return exitCode(exitFailure)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func diagnose(ctx context.Context, d deps) []finding {
+	h, err := home.Resolve()
+	if err != nil {
+		return []finding{{fail, "home", err.Error()}}
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return []finding{{fail, "home", fmt.Sprintf("find the home directory: %v", err)}}
+	}
+	exists, s, problems := config.Check(h.Config(), keys.Defaults(state.Actions()))
+	cfg, read := config.HarnessesIn(h.Config())
+	inst := cfg.Claude(d.getenv, userHome)
+	st, running := daemonStatus(ctx, d, h)
+	installed, server := checkTmux(ctx, d.tmux(h))
+	return []finding{
+		checkPath(d),
+		checkHooks(filepath.Join(inst.Home, "settings.json")),
+		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running),
+		checkClaude(d, inst, userHome),
+		checkOpenCode(ctx, d, cfg, userHome),
+		checkPlugin(d, cfg, userHome, st, running),
+		checkDaemon(h, st, running),
+		checkClients(st, running, d.now()),
+		checkHookEvents(st, running, d.now()),
+		checkKeys(h, exists, s, problems),
+		installed,
+		server,
+	}
+}
+
+// checkTmux checks the tmux attn new runs agents in, and attn's own tmux
+// server. Neither check starts anything. Without a recent enough tmux,
+// everything but attn new still works.
+func checkTmux(ctx context.Context, srv tmuxServer) (installed, server finding) {
+	b, findErr := srv.Find(ctx)
+	if findErr != nil {
+		installed = finding{warn, "tmux", findErr.Error()}
+	} else {
+		installed = finding{pass, "tmux", fmt.Sprintf("tmux %s, %s, for the agents attn new starts", b.Version, b.Path)}
+	}
+	l, err := srv.List(ctx)
+	switch {
+	case errors.Is(err, tmux.ErrNoServer):
+		return installed, finding{pass, "hosted", "attn's tmux server isn't running; attn new starts it"}
+	case err != nil:
+		return installed, finding{warn, "hosted", "can't list attn's tmux server: " + err.Error()}
+	}
+	text := fmt.Sprintf("attn's tmux server, pid %d, tmux %s: %s", l.PID, l.Version, count(len(l.Sessions), "agent"))
+	switch {
+	case l.Client.Gone != "":
+		return installed, finding{warn, "hosted", fmt.Sprintf("%s. The tmux that started it, %s, is gone, so attn attaches with %s, which it may refuse; "+
+			"once its agents have ended, the next attn new starts the server with the tmux installed now", text, l.Client.Gone, l.Client.Path)}
+	case findErr == nil && l.Version != b.Version.Name:
+		text += fmt.Sprintf("; it keeps tmux %s until its agents have ended, when the next attn new starts %s", l.Version, b.Version)
+	}
+	return installed, finding{pass, "hosted", text}
+}
+
+func printFindings(w io.Writer, findings []finding) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, f := range findings {
+		if f.text != "" {
+			fmt.Fprintf(tw, "%s %s\t%s\n", f.verdict.glyph(), f.topic, f.text)
+		}
+	}
+	return tw.Flush()
+}
+
+// checkPath checks that `attn` on PATH is this attn. Claude's hooks run it
+// from the PATH of the shell a session started from, usually this one's.
+func checkPath(d deps) finding {
+	if err := checkOnPath(d); err != nil {
+		return finding{fail, "attn", err.Error()}
+	}
+	self, err := d.self()
+	if err != nil {
+		return finding{fail, "attn", err.Error()}
+	}
+	onPath, _ := whichAttn(d)
+	text := onPath.Path + " on your PATH is this attn"
+	if onPath.Path != self.Path {
+		text += " (" + self.Path + ")"
+	}
+	return finding{pass, "attn", text}
+}
+
+// checkHooks checks that Claude's settings at path run all of attn's hooks
+// and don't turn hooks off.
+func checkHooks(path string) finding {
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, err)}
+	}
+	r, err := settings.Inspect(b, claude.IsHookCommand)
+	switch {
+	case err != nil:
+		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, err)}
+	case r.Disabled:
+		return finding{fail, "hooks", path + " turns every hook off (disableAllHooks)"}
+	case len(r.Events) == 0:
+		return finding{warn, "hooks", fmt.Sprintf("not installed in %s; attn install hooks has sessions report their turns as they happen, where the poll sees them every 2 to 15s", path)}
+	}
+	missing := missingHooks(r.Events)
+	if len(missing) > 0 {
+		return finding{warn, "hooks", fmt.Sprintf("installed in %s for %d of %d events, without %v; attn install hooks adds them",
+			path, len(claude.Hooks)-len(missing), len(claude.Hooks), missing)}
+	}
+	return finding{pass, "hooks", fmt.Sprintf("installed in %s (%d events)", path, len(claude.Hooks))}
+}
+
+func missingHooks(installed []string) []string {
+	have := map[string]bool{}
+	for _, e := range installed {
+		have[e] = true
+	}
+	var missing []string
+	for _, h := range claude.Hooks {
+		if !have[h.Event] {
+			missing = append(missing, h.Event)
+		}
+	}
+	return missing
+}
+
+// checkClaude says where the daemon's claude comes from (its variable,
+// config.yaml, or PATH) and its home when that isn't ~/.claude. A set path
+// that isn't an executable file is a warning naming where it was set.
+func checkClaude(d deps, inst config.Install, userHome string) finding {
+	elsewhere := ""
+	if filepath.Clean(inst.Home) != filepath.Join(userHome, ".claude") {
+		elsewhere = fmt.Sprintf("; its home is %s (%s)", inst.Home, inst.HomeFrom)
+	}
+	if inst.Path != "" {
+		if why := cantRun(inst.Path); why != "" {
+			return finding{warn, "claude", fmt.Sprintf("%s, so the daemon can't list your sessions; it is set in %s", why, setIn(inst.PathFrom, "claude"))}
+		}
+		return finding{pass, "claude", fmt.Sprintf("%s (%s)%s", inst.Path, inst.PathFrom, elsewhere)}
+	}
+	path, err := d.lookPath(inst.Command)
+	if err != nil {
+		return finding{fail, "claude", "claude isn't on your PATH, so the daemon can't list your sessions; set ATTN_CLAUDE_BIN to its path, " +
+			"or give it in config.yaml (harnesses: claude: path:)"}
+	}
+	return finding{pass, "claude", fmt.Sprintf("%s (%s)%s", path, inst.PathFrom, elsewhere)}
+}
+
+// checkOpenCode, when config.yaml enables OpenCode, reports which opencode
+// attn reads the version of and from where, whether it is OpenCode 2 (the
+// only version attn supports), and whether its database exists in the
+// shape attn reads. It opens the database read-only, as an observation
+// does.
+func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome string) finding {
+	if !cfg.OpenCodeEnabled {
+		return finding{}
+	}
+	inst := cfg.OpenCode(d.getenv, userHome)
+	path := inst.Path
+	if path == "" {
+		found, err := d.lookPath(inst.Command)
+		if err != nil {
+			return finding{warn, "opencode", "opencode isn't on your PATH, so attn can't tell which version is installed; " +
+				"set ATTN_OPENCODE_BIN to its path, or give it in config.yaml (harnesses: opencode: path:)"}
+		}
+		path = found
+	}
+	if why := cantRun(path); why != "" {
+		return finding{warn, "opencode", fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, "opencode"))}
+	}
+	version := opencode.InstalledVersion(path)
+	text := fmt.Sprintf("%s (%s)", path, inst.PathFrom)
+	switch {
+	case version == "":
+		text += ", its version unknown (attn reads Homebrew's)"
+	case !opencode.V2(version):
+		return finding{warn, "opencode", fmt.Sprintf("%s, OpenCode %s, isn't OpenCode 2, which attn supports alone: upgrade it", text, version)}
+	default:
+		text += ", OpenCode " + version
+	}
+	db := opencode.DatabasePath(d.getenv, userHome)
+	switch err := opencode.CheckDatabase(ctx, db); {
+	case errors.Is(err, opencode.ErrNoDatabase):
+		return finding{warn, "opencode", fmt.Sprintf("%s; no database at %s: OpenCode makes it as it first runs", text, db)}
+	case errors.Is(err, opencode.ErrNotV2):
+		return finding{warn, "opencode", fmt.Sprintf("%s; %v (%s): OpenCode 2 migrates it as it first runs", text, err, db)}
+	case err != nil:
+		return finding{warn, "opencode", fmt.Sprintf("%s; can't read its database: %v", text, err)}
+	}
+	return finding{pass, "opencode", fmt.Sprintf("%s; its database %s, OpenCode 2's", text, db)}
+}
+
+// checkPlugin, when config.yaml enables OpenCode, checks that attn's
+// plugin in OpenCode's config is the one this attn writes and which
+// servers and TUIs report through it. A TUI started before the plugin was
+// written loaded none of it and reports once restarted. Fewer TUIs
+// reporting than running, once the daemon has observed OpenCode, means a
+// TUI didn't load or run the plugin.
+func checkPlugin(d deps, cfg config.Harnesses, userHome string, st model.Status, running bool) finding {
+	if !cfg.OpenCodeEnabled {
+		return finding{}
+	}
+	ocConfig := opencode.ConfigDir(d.getenv, userHome)
+	dir := opencode.PluginDir(ocConfig)
+	onPath, _ := whichAttn(d)
+	attn, err := filepath.Abs(onPath.Path)
+	if err != nil || onPath.Path == "" {
+		return finding{warn, "plugin", "attn isn't on your PATH, so doctor can't tell whether attn's plugin in OpenCode is this attn's"}
+	}
+	files, err := opencode.PluginFiles(attn)
+	if err != nil {
+		return finding{fail, "plugin", err.Error()}
+	}
+	inspected, err := opencode.InspectPlugin(ocConfig, files)
+	switch {
+	case err != nil:
+		return finding{fail, "plugin", err.Error()}
+	case inspected == opencode.PluginAbsent:
+		return finding{warn, "plugin", "not installed in " + dir + ", so attn shows no OpenCode agents: attn install hooks writes it"}
+	case inspected == opencode.PluginForeign:
+		return finding{fail, "plugin", dir + " holds files attn didn't write, which it leaves as they are: move them, then attn install hooks"}
+	case inspected == opencode.PluginOther:
+		return finding{warn, "plugin", "installed in " + dir + " by another attn: attn install hooks writes this one's"}
+	}
+	text := "installed in " + dir
+	r, observed := reportingOf(st, running)
+	if r != nil {
+		text += fmt.Sprintf("; %s and %s report", count(r.Servers, "server"), count(r.TUIs, "TUI"))
+	}
+	tuis, err := d.openCodeTUIs()
+	if err != nil {
+		return finding{pass, "plugin", text}
+	}
+	if late := tuisBeforePlugin(tuis, ocConfig); len(late) > 0 {
+		return finding{warn, "plugin", fmt.Sprintf("%s; the OpenCode TUI on %s started before it was written, so it doesn't report: restart it",
+			text, strings.Join(late, ", "))}
+	}
+	if r != nil && observed && r.TUIs < len(tuis) {
+		return finding{warn, "plugin", fmt.Sprintf("%s; %s, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin",
+			text, plural(len(tuis)-r.TUIs, "OpenCode TUI running doesn't report: restart it", "OpenCode TUIs running don't report: restart them"))}
+	}
+	return finding{pass, "plugin", text}
+}
+
+// reportingOf is how many of OpenCode's processes report, per the running
+// daemon, and whether it has observed OpenCode yet (it waits a beat for
+// reports as it starts); nil when no daemon or no OpenCode runs.
+func reportingOf(st model.Status, running bool) (*model.Reporting, bool) {
+	if !running {
+		return nil, false
+	}
+	i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == opencode.ID })
+	if i < 0 {
+		return nil, false
+	}
+	hs := st.Harnesses[i]
+	return hs.Hooks.Reporting, !hs.Poll.LastSuccessAt.IsZero()
+}
+
+// tuisBeforePlugin is the ttys of the running OpenCode TUIs that started
+// before attn's plugin in ocConfig was written.
+func tuisBeforePlugin(tuis []opencode.TUI, ocConfig string) []string {
+	written, err := opencode.PluginWritten(ocConfig)
+	if err != nil {
+		return nil
+	}
+	var late []string
+	for _, t := range tuis {
+		if t.Start.Before(written) {
+			late = append(late, cmp.Or(strings.TrimPrefix(t.TTY, "/dev/"), fmt.Sprintf("no terminal (pid %d)", t.PID)))
+		}
+	}
+	return late
+}
+
+// setIn is where a harness's path was set: its variable, or config.yaml's
+// harnesses: <id>: path:.
+func setIn(from, id string) string {
+	if from == config.FromConfig {
+		return "config.yaml (harnesses: " + id + ": path:)"
+	}
+	return from
+}
+
+// cantRun says why path isn't a file attn can run, "" when it is.
+func cantRun(path string) string {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return path + " isn't there"
+	case err != nil:
+		return fmt.Sprintf("can't read %s: %v", path, err)
+	case !info.Mode().IsRegular():
+		return path + " isn't a file"
+	case info.Mode().Perm()&0o111 == 0:
+		return path + " isn't executable"
+	}
+	return ""
+}
+
+// checkHarnesses lists the harnesses attn runs with their versions, and
+// which is the default and where that came from. A daemon running other
+// than what a well-read config.yaml says is a warning: harness changes
+// apply at attn daemon restart, or, with the launchd agent loaded, at attn
+// daemon install, since an older plist may set ATTN_CLAUDE_BIN, which
+// overrides config.yaml at every restart.
+func checkHarnesses(ctx context.Context, d deps, h home.Home, userHome string, cfg config.Harnesses, read bool, st model.Status, running bool) finding {
+	from := "attn's"
+	if cfg.Default != "" {
+		from = "config.yaml"
+	}
+	reg := daemonHarnesses(cfg, d.getenv, h, userHome, slog.New(slog.DiscardHandler))
+	installs := cfg.Resolve(d.getenv, userHome)
+	parts := make([]string, 0, len(installs))
+	for _, inst := range installs {
+		hh, ok := reg.Get(inst.ID)
+		if !ok {
+			continue
+		}
+		part := inst.ID + " (" + strings.TrimSpace(hh.Name()+" "+installedVersion(d, hh, inst)) + ")"
+		if inst.ID == cfg.TheDefault() {
+			part += ", the default (" + from + ")"
+		}
+		parts = append(parts, part)
+	}
+	text := strings.Join(parts, "; ")
+	if !running || !read || len(st.Harnesses) == 0 {
+		return finding{pass, "harnesses", text}
+	}
+	if differs := daemonDiffers(cfg, installs, st.Harnesses); len(differs) > 0 {
+		takes := "attn daemon restart"
+		if loaded, err := d.launchdLoaded(ctx, h); err == nil && loaded {
+			takes = "attn daemon install"
+		}
+		return finding{warn, "harnesses", fmt.Sprintf("%s; the daemon runs %s, not as config.yaml says: %s takes it",
+			text, strings.Join(differs, ", "), takes)}
+	}
+	return finding{pass, "harnesses", text}
+}
+
+// installedVersion is the version of harness h's install at inst, "" when
+// it can't tell or finds none.
+func installedVersion(d deps, h harness.Harness, inst config.Install) string {
+	v, ok := h.(harness.Versioned)
+	if !ok {
+		return ""
+	}
+	path := inst.Path
+	if path == "" {
+		found, err := d.lookPath(inst.Command)
+		if err != nil {
+			return ""
+		}
+		path = found
+	}
+	return v.InstalledVersion(path)
+}
+
+// daemonDiffers lists how the running harnesses differ from config.yaml,
+// as words following "the daemon runs": another default, or a configured
+// path it doesn't run.
+func daemonDiffers(cfg config.Harnesses, installs []config.Install, running []model.HarnessStatus) []string {
+	var differs []string
+	for _, hs := range running {
+		if hs.Default && hs.ID != cfg.TheDefault() {
+			differs = append(differs, hs.ID+" as the default")
+		}
+	}
+	for _, inst := range installs {
+		i := slices.IndexFunc(running, func(hs model.HarnessStatus) bool { return hs.ID == inst.ID })
+		if inst.PathFrom == config.FromConfig && i >= 0 && running[i].Path != inst.Path {
+			differs = append(differs, inst.ID+" from "+running[i].Path)
+		}
+	}
+	return differs
+}
+
+// daemonStatus is the running daemon's status, without starting one.
+func daemonStatus(ctx context.Context, d deps, h home.Home) (model.Status, bool) {
+	held, _, err := daemon.ProbeLock(h.PIDFile())
+	if err != nil || !held {
+		return model.Status{}, false
+	}
+	st, err := d.newClient(h.Socket()).Status(ctx)
+	return st, err == nil
+}
+
+func checkDaemon(h home.Home, st model.Status, running bool) finding {
+	if !running {
+		text := "not running; any attn command starts it"
+		if info, err := os.Stat(h.HookSpool()); err == nil && info.Size() > 0 {
+			text += fmt.Sprintf(", and reads the %s of hook events waiting in %s", formatBytes(info.Size()), h.HookSpool())
+		}
+		return finding{warn, "daemon", text}
+	}
+	v := pass
+	if st.Trust.Level != model.TrustOK {
+		v = warn
+	}
+	return finding{v, "daemon", fmt.Sprintf("pid %d, attn %s: %s", st.Daemon.PID, st.Daemon.Version, st.Trust.Summary)}
+}
+
+// checkClients lists clients of another build than the daemon's heard
+// within the hour, such as an attn mcp an upgrade left behind
+// (clientLine); nothing when there are none or no daemon runs.
+func checkClients(st model.Status, running bool, now time.Time) finding {
+	if !running || len(st.Clients) == 0 {
+		return finding{}
+	}
+	lines := make([]string, 0, len(st.Clients))
+	for _, c := range st.Clients {
+		lines = append(lines, clientLine(c, now))
+	}
+	return finding{warn, "clients", strings.Join(lines, "; ")}
+}
+
+// checkKeys reports how config.yaml reads, as attn keys check found it. A
+// file with problems is a warning: the daemon keeps the keys and settings
+// it last read well.
+func checkKeys(h home.Home, exists bool, s config.Settings, problems []model.ConfigProblem) finding {
+	switch {
+	case !exists:
+		return finding{pass, "keys", "attn's defaults; " + h.Config() + " changes them (attn keys lists them)"}
+	case len(problems) > 0:
+		return finding{warn, "keys", fmt.Sprintf("%s: %s; until it's fixed, attn keeps the keys and settings it last read well (attn keys check lists every problem)",
+			h.Config(), problems[0])}
+	}
+	return finding{pass, "keys", h.Config() + ": " + yoursWords(s.Bindings)}
+}
+
+// checkHookEvents says how hook events are reaching the running daemon,
+// when Claude's settings run attn's hooks.
+func checkHookEvents(st model.Status, running bool, now time.Time) finding {
+	hk := st.Hooks
+	switch {
+	case !running || !hk.Installed:
+		return finding{}
+	case hk.Quiet > 0:
+		return finding{fail, "events", fmt.Sprintf("the hooks of %s went quiet: a turn began that no hook reported, so they show as unknown. "+
+			"Check that attn is on the PATH their sessions were started with, and that their projects' settings don't turn hooks off "+
+			"(disableAllHooks), which doctor can't see", count(hk.Quiet, "agent"))}
+	case hk.Events == 0:
+		return finding{warn, "events", "none heard since the daemon started; they come as sessions start and end turns"}
+	}
+	text := fmt.Sprintf("last heard %s ago; %d since the daemon started, %d of them from the spool",
+		model.FormatSince(now.Sub(hk.LastEventAt)), hk.Events, hk.FromSpool)
+	if hk.Unreadable > 0 {
+		return finding{warn, "events", text + ", and " + count(hk.Unreadable, "spooled line") + " unreadable"}
+	}
+	return finding{pass, "events", text}
+}

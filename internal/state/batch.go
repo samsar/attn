@@ -1,0 +1,332 @@
+package state
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
+)
+
+// batch is what one change writes in one transaction: its events first, then
+// the rows, which point at the events' seqs.
+type batch struct {
+	events []store.Event
+	agents map[string]store.Agent
+	// cardFields are the card fields written, and cardVersions the writes that
+	// wrote them.
+	cardFields   []cardField
+	cardVersions []store.CardVersion
+	runs         []store.Run
+	ended        []endedRun
+	convs        []conversation
+	// merges are agents folded into others, written before anything else, since
+	// what follows may name the run of one that is now the other's.
+	merges []merge
+	// ops are the operations to store as they are now, and hosted the hosted
+	// runs.
+	ops    []store.Operation
+	hosted []store.Hosted
+	// args are the arguments runs' processes were started with, as the node
+	// read them.
+	args []runArgs
+	// errands are the chief's errands to store as they are now.
+	errands []model.Errand
+	// samples are the usage windows Claude fetched anew.
+	samples []store.UsageSample
+	// hostLogs are the state's positions in hosts' logs, stored with the events
+	// of the records they cover; hosts no longer held have their positions
+	// removed.
+	hostLogs []store.HostLog
+	forget   []string
+	// respond, when set, builds the response stored with the idempotency key,
+	// once the events have their seqs; request is filled in with it.
+	respond func(b *batch) ([]byte, error)
+	request *store.Request
+}
+
+type cardField struct {
+	agentID string
+	field   store.CardField
+}
+
+type endedRun struct {
+	key string
+	at  time.Time
+}
+
+// runArgs is what a resume of run key's conversation carries over from the
+// arguments its process was started with.
+type runArgs struct {
+	key  string
+	args []string
+}
+
+type conversation struct {
+	sessionID, agentID string
+	at                 time.Time
+}
+
+// merge folds agent from, which attn made of the job with run key run, into
+// agent into.
+type merge struct{ from, into, run string }
+
+func newBatch() *batch {
+	return &batch{agents: map[string]store.Agent{}}
+}
+
+func (b *batch) empty() bool {
+	return len(b.events) == 0 && len(b.agents) == 0 && len(b.cardFields) == 0 && len(b.cardVersions) == 0 && len(b.runs) == 0 &&
+		len(b.ended) == 0 && len(b.convs) == 0 && len(b.merges) == 0 && len(b.ops) == 0 && len(b.hosted) == 0 &&
+		len(b.args) == 0 && len(b.errands) == 0 && len(b.samples) == 0 && len(b.hostLogs) == 0 && len(b.forget) == 0 &&
+		b.request == nil
+}
+
+// save writes rec, except its card.
+func (b *batch) save(rec store.Agent) { b.agents[rec.ID] = rec }
+
+// event appends an event of typ for rec and saves rec, so the seq of an event
+// that is news to you lands in the row: unread and the board's attention
+// order are judged by it (news).
+func (b *batch) event(rec store.Agent, at time.Time, source store.Source, typ string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode %s event: %w", typ, err)
+	}
+	b.save(rec)
+	b.events = append(b.events, store.Event{
+		At: at, Source: source, Type: typ, AgentID: rec.ID, SessionID: rec.SessionID, Payload: raw,
+	})
+	return nil
+}
+
+// write writes b. On success b's events have their seqs, and b.agents holds
+// the rows as written.
+func (b *batch) write(tx store.Tx) error {
+	for _, m := range b.merges {
+		if err := tx.MergeAgent(m.from, m.into); err != nil {
+			return err
+		}
+	}
+	for i := range b.events {
+		e := &b.events[i]
+		seq, err := tx.Append(*e)
+		if err != nil {
+			return err
+		}
+		e.Seq = seq
+		if news(e.Source) {
+			rec := b.agents[e.AgentID]
+			rec.AttentionSeq = seq
+			b.agents[e.AgentID] = rec
+		}
+	}
+	for _, id := range sortedKeys(b.agents) {
+		if err := tx.PutAgent(b.agents[id]); err != nil {
+			return err
+		}
+	}
+	for _, f := range b.cardFields {
+		if err := tx.PutCardField(f.agentID, f.field); err != nil {
+			return err
+		}
+	}
+	for _, v := range b.cardVersions {
+		if err := tx.PutCardVersion(v); err != nil {
+			return err
+		}
+	}
+	for _, r := range b.runs {
+		if err := tx.PutRun(r); err != nil {
+			return err
+		}
+	}
+	for _, r := range b.args {
+		if err := tx.PutRunArgs(r.key, r.args); err != nil {
+			return err
+		}
+	}
+	for _, r := range b.ended {
+		if err := tx.EndRun(r.key, r.at); err != nil {
+			return err
+		}
+	}
+	for _, c := range b.convs {
+		if err := tx.PutConversation(c.sessionID, c.agentID, c.at); err != nil {
+			return err
+		}
+	}
+	for _, o := range b.ops {
+		if err := tx.PutOperation(o); err != nil {
+			return err
+		}
+	}
+	for _, h := range b.hosted {
+		if err := tx.PutHosted(h); err != nil {
+			return err
+		}
+	}
+	for _, e := range b.errands {
+		if err := tx.PutErrand(e); err != nil {
+			return err
+		}
+	}
+	for _, sm := range b.samples {
+		if err := tx.PutUsageSample(sm); err != nil {
+			return err
+		}
+	}
+	for _, l := range b.hostLogs {
+		if err := tx.PutHostLog(l); err != nil {
+			return err
+		}
+	}
+	for _, host := range b.forget {
+		if err := tx.DropHostLog(host); err != nil {
+			return err
+		}
+	}
+	if b.respond == nil {
+		return nil
+	}
+	resp, err := b.respond(b)
+	if err != nil {
+		return err
+	}
+	b.request.Response = resp
+	return tx.PutRequest(*b.request)
+}
+
+// news reports whether an event of source is news to you: what an agent did,
+// never what you or the chief of staff did. The chief's card writes show as
+// changed but leave the agent read and in place.
+func news(source store.Source) bool {
+	return source != store.SourceYou && source != store.SourceChief
+}
+
+// commit writes b unless it is empty and records how the write went; hosted
+// runs follow what it wrote. An empty batch can't show that writes work again.
+// Callers hold mu.
+func (s *State) commit(b *batch, now time.Time) error {
+	if b.empty() {
+		return nil
+	}
+	ctx, cancel := storeCtx()
+	defer cancel()
+	err := s.store.Write(ctx, b.write)
+	s.archivedRead = false
+	s.stored(err, now)
+	if err != nil {
+		return err
+	}
+	for _, h := range b.hosted {
+		if h.State == store.HostedLive {
+			s.hosted[h.RunID] = h
+		} else {
+			delete(s.hosted, h.RunID)
+			s.stopped(h.RunID, now)
+		}
+		s.noteChief(h)
+	}
+	for _, r := range b.args {
+		s.argsKept[r.key] = true
+	}
+	for _, r := range b.ended {
+		delete(s.argsKept, r.key)
+	}
+	for _, l := range b.hostLogs {
+		s.positions[l.Host] = node.Position{Node: l.Node, Epoch: l.Epoch, Seq: l.Seq, At: l.At}
+	}
+	for _, host := range b.forget {
+		delete(s.positions, host)
+	}
+	return nil
+}
+
+type (
+	adoptedPayload struct {
+		Run        string         `json:"run"`
+		Activity   model.Activity `json:"activity"`
+		Because    model.Because  `json:"because,omitempty"`
+		Background bool           `json:"background,omitempty"`
+	}
+	runPayload struct {
+		Run string `json:"run"`
+		// Exit is how its process ended, when its hooks told.
+		Exit model.Exit `json:"exit,omitempty"`
+		// Pane: the run was the session that showed the agent's job and no
+		// longer does; the agent goes on in its job, or ended with it.
+		Pane bool `json:"pane,omitempty"`
+		// Afresh: a resume by attn started the run afresh because its
+		// conversation had never begun, so nothing was resumed.
+		Afresh bool `json:"afresh,omitempty"`
+		// Again: the run, which had ended, is live again under its key with no
+		// new process: a session keyed by itself (OpenCode's) that a TUI shows
+		// again.
+		Again bool `json:"again,omitempty"`
+		// Restart: the run's process ended because attn restarted it, its
+		// conversation resumed in a new process.
+		Restart bool `json:"restart,omitempty"`
+		// Move: the run's process, a Claude you started, ended because attn
+		// moved it, its conversation resumed in attn's runtime.
+		Move bool `json:"move,omitempty"`
+		// Activity and Because are what a run attn found again (its
+		// run.started) was doing when found, which no activity event says until
+		// it changes; the stats replay its status from them.
+		Activity model.Activity `json:"activity,omitempty"`
+		Because  model.Because  `json:"because,omitempty"`
+	}
+	// parkPayload is a session that parked its conversation in a background job
+	// (run.parked), or whose pane carries the agent again while the job goes on
+	// as another agent (run.unparked).
+	parkPayload struct {
+		Run string `json:"run"`
+		Job string `json:"job"`
+	}
+	mergedPayload struct {
+		// Agent is the agent made of Run, now merged into this one.
+		Agent string `json:"agent"`
+		Run   string `json:"run"`
+	}
+	conversationPayload struct {
+		SessionID string `json:"session_id"`
+	}
+	activityPayload struct {
+		Activity   model.Activity `json:"activity"`
+		Because    model.Because  `json:"because,omitempty"`
+		Background bool           `json:"background,omitempty"`
+	}
+	intentPayload struct {
+		From store.Intent `json:"from"`
+		To   store.Intent `json:"to"`
+		// Why says what changed it when you didn't; Claude says what became of
+		// a hosted agent's Claude when you archived it.
+		Why    string `json:"why,omitempty"`
+		Claude string `json:"claude,omitempty"`
+	}
+	seenPayload struct {
+		Through int64 `json:"through"`
+	}
+	// cardPayload is a card write: the version and fields; the event's source
+	// is the author. A chief errand's write names the errand and how many
+	// secrets were scrubbed (never what they were).
+	cardPayload struct {
+		Version  int64    `json:"version"`
+		Fields   []string `json:"fields"`
+		Errand   string   `json:"errand,omitempty"`
+		Scrubbed int      `json:"scrubbed,omitempty"`
+	}
+	// editedPayload is a card edit from before cards had versions, which kept
+	// the title, goal and done-when, from and to.
+	editedPayload struct {
+		From editedCard `json:"from"`
+		To   editedCard `json:"to"`
+	}
+	editedCard struct {
+		Title    string `json:"title"`
+		Goal     string `json:"goal"`
+		DoneWhen string `json:"done_when"`
+	}
+)

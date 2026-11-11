@@ -1,0 +1,275 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+
+	"github.com/spf13/cobra"
+
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/local"
+	"github.com/samsar/attn/internal/runtime/tmux"
+	"github.com/samsar/attn/internal/version"
+)
+
+func newDaemonCmd(d deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "daemon",
+		Short: "Run the attn daemon in the foreground",
+		Long: `Run the attn daemon in the foreground, logging JSON lines to stderr. Any other
+command starts it in the background when none is running, and replaces
+one that runs an older build of attn, so you rarely need this. Stop it
+with ctrl-c, or attn daemon stop.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// The daemon's stderr is often a log file (a client's or launchd's), so
+			// even its refusals are JSON lines.
+			log, err := daemon.NewLogger(d.stderr, os.Getenv("ATTN_LOG_LEVEL"))
+			if err != nil {
+				slog.New(slog.NewJSONHandler(d.stderr, nil)).Error("daemon failed", "err", err)
+				return exitCode(exitFailure)
+			}
+			// launchd restarts a daemon that exits non-zero, so a daemon that a restart
+			// wouldn't help (another serves the home, or it refused) exits 0.
+			err = runDaemon(cmd, log)
+			_, refused := errors.AsType[*daemon.Refusal](err)
+			switch {
+			case errors.Is(err, daemon.ErrAlreadyRunning), refused:
+				return exitCode(0)
+			case err != nil:
+				return exitCode(exitFailure)
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(newStopCmd(d), newRestartCmd(d), newDaemonInstallCmd(d), newDaemonUninstallCmd(d))
+	return cmd
+}
+
+func newStopCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the daemon",
+		Long: `Stop this home's daemon gracefully, and wait for it to exit. The next attn
+command starts one again. Under launchd, the daemon stays down until then,
+or until the next login; attn daemon restart has launchd start it again.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			pid, err := d.stopDaemon(cmd.Context(), h)
+			if err != nil {
+				return err
+			}
+			if pid == 0 {
+				fmt.Fprintln(d.stdout, "attn daemon: not running")
+				return nil
+			}
+			fmt.Fprintf(d.stdout, "attn daemon: stopped (pid %d)\n", pid)
+			return nil
+		},
+	}
+}
+
+func newRestartCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "restart",
+		Short: "Restart the daemon as this attn",
+		Long: `Stop this home's daemon, if one runs, and start this attn's in its place.
+With the launchd agent installed, launchd starts it instead, running the
+attn it was installed with (attn daemon install changes that), even after
+attn daemon stop. It refuses, stopping nothing, when attn.db is from a
+newer attn than this one.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			r, err := d.restartDaemon(cmd.Context(), h)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(d.stdout, "attn daemon: "+restartLine(r))
+			return nil
+		},
+	}
+}
+
+// restartLine says what attn daemon restart did and, when launchd runs a
+// different attn, how to make it run this one.
+func restartLine(r daemon.Restarted) string {
+	did, was := "started", ""
+	if r.Stopped != 0 {
+		did, was = "restarted", fmt.Sprintf("; it was pid %d", r.Stopped)
+	}
+	if !r.Launchd {
+		return fmt.Sprintf("%s (pid %d%s)", did, r.Daemon.PID, was)
+	}
+	line := fmt.Sprintf("launchd %s it (pid %d%s)", did, r.Daemon.PID, was)
+	if !r.This {
+		line += fmt.Sprintf(", as another attn (%s); attn daemon install has launchd run this one", r.Daemon.Version)
+	}
+	return line
+}
+
+func newDaemonInstallCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "install",
+		Short: "Run the daemon under launchd, which starts it at login",
+		Long: `Install a per-user launchd agent for this home's daemon: launchd starts it
+at every login, and again if it crashes. A daemon already running is
+stopped and handed over to launchd. The agent polls the claude config.yaml
+names (harnesses: claude: path:), which it reads as it starts, or else the
+one this shell finds on its PATH (or ATTN_CLAUDE_BIN), and Claude's config
+directory (CLAUDE_CONFIG_DIR, when set). Run it again after moving either.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if runtime.GOOS != "darwin" {
+				return errors.New("attn daemon install sets up a macOS launchd agent; elsewhere, any attn command starts the daemon")
+			}
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			spec, err := agentSpec(h)
+			if err != nil {
+				return err
+			}
+			label, pid, err := d.install(cmd.Context(), h, spec)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(d.stdout, "attn daemon: installed the launchd agent %s\nlaunchd runs the daemon (pid %d), and starts it at every login.\n", label, pid)
+			return nil
+		},
+	}
+}
+
+func newDaemonUninstallCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "uninstall",
+		Short: "Stop running the daemon under launchd",
+		Long: `Remove this home's launchd agent, which stops the daemon it runs. The next
+attn command starts the daemon itself, as before the install.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			removed, err := d.uninstall(cmd.Context(), h)
+			if err != nil {
+				return err
+			}
+			if !removed {
+				fmt.Fprintln(d.stdout, "attn daemon: no launchd agent was installed")
+				return nil
+			}
+			fmt.Fprintln(d.stdout, "attn daemon: removed the launchd agent and stopped its daemon; the next attn command starts one")
+			return nil
+		},
+	}
+}
+
+// agentSpec is what the launchd agent runs. When config.yaml names a
+// claude, the plist leaves out ATTN_CLAUDE_BIN, which would override it;
+// otherwise it pins the claude this shell finds, since launchd's PATH
+// wouldn't find it.
+func agentSpec(h home.Home) (launchd.Spec, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return launchd.Spec{}, fmt.Errorf("find the attn binary: %w", err)
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return launchd.Spec{}, fmt.Errorf("find the home directory: %w", err)
+	}
+	cfg := harnessesOf(h)
+	named := cfg.ClaudePath != ""
+	getenv := os.Getenv
+	if named {
+		getenv = func(name string) string {
+			if name == config.ClaudeBinEnv {
+				return ""
+			}
+			return os.Getenv(name)
+		}
+	}
+	inst := cfg.Claude(getenv, userHome)
+	bin := inst.Path
+	if bin == "" {
+		if bin, err = exec.LookPath(inst.Command); err != nil {
+			return launchd.Spec{}, fmt.Errorf("find claude for the daemon to poll (set ATTN_CLAUDE_BIN to its path): %w", err)
+		}
+	}
+	if bin, err = filepath.Abs(bin); err != nil {
+		return launchd.Spec{}, fmt.Errorf("find claude for the daemon to poll: %w", err)
+	}
+	spec := launchd.Spec{Program: program, Home: h.Path, Log: h.DaemonLog(), ClaudeBin: bin, ClaudeBinInConfig: named}
+	if inst.HomeFrom != "" {
+		spec.ClaudeConfigDir = inst.Home
+	}
+	return spec, nil
+}
+
+// runDaemon runs the daemon until the context ends. Every failure is
+// logged once, here or by daemon.Run.
+func runDaemon(cmd *cobra.Command, log *slog.Logger) error {
+	h, err := home.Resolve()
+	if err != nil {
+		log.Error("daemon failed", "err", err)
+		return err
+	}
+	opts, err := daemonOptions(h, log)
+	if err != nil {
+		log.Error("daemon failed", "err", err)
+		return err
+	}
+	return daemon.Run(cmd.Context(), opts)
+}
+
+func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return daemon.Options{}, fmt.Errorf("find the home directory: %w", err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return daemon.Options{}, fmt.Errorf("read the host name: %w", err)
+	}
+	cfg := harnessesOf(h)
+	// Clients replace a daemon by the file it runs from; a daemon that can't
+	// tell runs on and is never replaced.
+	exe, err := executable.Self()
+	if err != nil {
+		log.Warn("can't identify the daemon's binary; clients won't replace it with a newer build", "err", err)
+	}
+	return daemon.Options{
+		Home:       h,
+		Version:    version.Version,
+		Executable: exe,
+		Log:        log,
+		NewNode: func(log *slog.Logger) node.Node {
+			return local.New(daemonHarnesses(cfg, os.Getenv, h, userHome, log), local.Options{
+				Host: host, Log: log, Spool: h.HookSpool(),
+				Runtime: tmux.New(h.Tmux(), tmux.Options{Env: os.Environ(), Exec: []string{exe.Path, "exec-run"}}),
+			})
+		},
+		ClaudeConfigDir: cfg.Claude(os.Getenv, userHome).Home,
+		DefaultHarness:  cfg.TheDefault(),
+		UserHome:        userHome,
+	}, nil
+}

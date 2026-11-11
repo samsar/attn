@@ -1,0 +1,18 @@
+{
+  "accounts": [
+    {
+      "harness": "claude",
+      "config_dir": "<claude config>",
+      "five_hour": {
+        "used_percent": 12,
+        "resets_at": "<time>",
+        "reported_at": "<time>"
+      },
+      "seven_day": {
+        "used_percent": 81,
+        "resets_at": "<time>",
+        "reported_at": "<time>"
+      }
+    }
+  ]
+}

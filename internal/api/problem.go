@@ -1,0 +1,182 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"runtime/debug"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// Problem types, as RFC 7807 type URIs.
+const (
+	problemNotFound         = "urn:attn:problem:not-found"
+	problemMethodNotAllowed = "urn:attn:problem:method-not-allowed"
+	problemBadRequest       = "urn:attn:problem:bad-request"
+	problemKeyReused        = "urn:attn:problem:idempotency-key-reused"
+	problemProcessEnded     = model.ProblemProcessEnded
+	problemConfigBlocked    = "urn:attn:problem:config-blocked"
+	problemTooManyWatchers  = "urn:attn:problem:too-many-watchers"
+	problemTooManyWaiting   = "urn:attn:problem:too-many-waiting"
+	problemLocked           = "urn:attn:problem:locked"
+	problemShuttingDown     = "urn:attn:problem:shutting-down"
+	problemCantStart        = "urn:attn:problem:cant-start"
+	problemExited           = "urn:attn:problem:exited"
+	problemCantReply        = model.ProblemCantReply
+	problemCantResume       = model.ProblemCantResume
+	problemCantRestart      = model.ProblemCantRestart
+	problemCantMove         = model.ProblemCantMove
+	problemMovedOn          = model.ProblemMovedOn
+	problemWorking          = model.ProblemWorking
+	problemCantEnd          = model.ProblemCantEnd
+	problemEnding           = model.ProblemEnding
+	problemStaleCard        = model.ProblemStaleCard
+	problemYours            = model.ProblemYours
+	problemNoVersion        = "urn:attn:problem:no-version"
+	problemNoHarness        = "urn:attn:problem:no-harness"
+	problemChiefHome        = model.ProblemChiefHome
+	problemCantStartChief   = model.ProblemCantStartChief
+	problemHostNotAnswering = "urn:attn:problem:host-not-answering"
+	problemBadStats         = model.ProblemBadStats
+	problemSQLRefused       = model.ProblemSQLRefused
+	problemSQLError         = model.ProblemSQLError
+	problemInternal         = "urn:attn:problem:internal"
+)
+
+var problemTitles = map[string]string{
+	problemNotFound:         "not found",
+	problemMethodNotAllowed: "method not allowed",
+	problemBadRequest:       "bad request",
+	problemKeyReused:        "idempotency key reused",
+	problemProcessEnded:     "its process has ended",
+	problemConfigBlocked:    "config.yaml can't take the change now",
+	problemTooManyWatchers:  "too many watchers",
+	problemTooManyWaiting:   "too many reads waiting",
+	problemLocked:           "its harness holds its sessions locked",
+	problemShuttingDown:     "shutting down",
+	problemCantStart:        "can't start agents here",
+	problemExited:           "it exited as it started",
+	problemCantReply:        "it can't take a reply now",
+	problemCantResume:       "attn can't resume it",
+	problemCantRestart:      "attn can't restart it now",
+	problemCantMove:         "attn can't move it into its tmux now",
+	problemMovedOn:          "it moved on from the turn the reply answers",
+	problemWorking:          "it is working: say whether to end its Claude",
+	problemCantEnd:          "attn never ends a process it didn't start",
+	problemEnding:           "attn is ending its Claude already",
+	problemStaleCard:        "its card changed since it was read",
+	problemYours:            "you wrote that field",
+	problemNoVersion:        "the write names no version of the card",
+	problemNoHarness:        "attn doesn't run that harness here",
+	problemChiefHome:        "that is the chief of staff's home",
+	problemCantStartChief:   "attn won't start the chief now",
+	problemHostNotAnswering: "its host isn't answering",
+	problemBadStats:         "the stats don't take that range or key",
+	problemSQLRefused:       "attn runs one SELECT or WITH statement, nothing else",
+	problemSQLError:         "SQLite didn't run the statement",
+	problemInternal:         "internal error",
+}
+
+// writeProblem answers r with a problem of type typ. It logs nothing;
+// serverError logs the server errors it reports.
+func writeProblem(w http.ResponseWriter, r *http.Request, status int, typ, detail string) {
+	p := model.Problem{
+		Type:      typ,
+		Title:     problemTitles[typ],
+		Status:    status,
+		Detail:    detail,
+		Instance:  r.URL.Path,
+		RequestID: requestID(r.Context()),
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		// A problem is strings and numbers; should that change, the status and
+		// detail still reach the client.
+		http.Error(w, detail, status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n')) // fails only when the client has gone
+}
+
+// serverError answers a 500 for err and logs it once with the request id
+// the client also gets, since the problem is all the client sees.
+func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.Error("request failed", "request_id", requestID(r.Context()), "method", r.Method, "path", r.URL.Path, "err", err)
+	writeProblem(w, r, http.StatusInternalServerError, problemInternal, err.Error())
+}
+
+// writeJSON answers v as JSON with 200.
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, v any) {
+	s.writeJSONStatus(w, r, http.StatusOK, v)
+}
+
+// writeJSONStatus answers v as JSON with status. It encodes before writing
+// anything, so an unencodable value becomes a logged 500 rather than a
+// success with a truncated body.
+func (s *Server) writeJSONStatus(w http.ResponseWriter, r *http.Request, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		s.serverError(w, r, fmt.Errorf("encode response: %w", err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n')) // fails only when the client has gone
+}
+
+type requestIDKey struct{}
+
+// clientRequestID is the shape of a request id a client may choose.
+var clientRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// withRequestID gives every request an id (the client's own if it sent a
+// valid one) and sets it on the response and in the request's context.
+func withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-Id")
+		if !clientRequestID.MatchString(id) {
+			id = newRequestID()
+		}
+		w.Header().Set("X-Request-Id", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+	})
+}
+
+func newRequestID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails
+	return hex.EncodeToString(b[:])
+}
+
+func requestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
+// recoverPanics turns a handler's panic into a 500 problem and one ERROR
+// log line with the stack, instead of a dropped connection. The panic
+// net/http uses to abort a response is passed on.
+func (s *Server) recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler { //nolint:errorlint // the sentinel is recovered as itself, never wrapped
+				panic(v)
+			}
+			s.log.Error("handler panicked", "request_id", requestID(r.Context()), "method", r.Method, "path", r.URL.Path,
+				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			writeProblem(w, r, http.StatusInternalServerError, problemInternal, "the daemon hit an internal error")
+		}()
+		next.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,587 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/api/apitest"
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux"
+	"github.com/samsar/attn/internal/shellenv"
+	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/terminal/locate"
+	"github.com/samsar/attn/internal/ui/tui"
+)
+
+// cliNow is the clock the CLI tests print relative times against.
+var cliNow = time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+
+func TestMain(m *testing.M) {
+	// Printed clock times are local; pin the zone so output matches anywhere.
+	time.Local = time.UTC
+	// Clear the terminal variables of the shell running the tests: a hook or
+	// attn attach would read your session's ids (and a failing test could
+	// print them), and inside attn's own tmux attn attach would switch rather
+	// than attach. Each test sets what it needs.
+	for _, name := range []string{"ITERM_SESSION_ID", "TERM_PROGRAM", "TMUX", "TMUX_PANE", "REX_SESSION", "REX_BLOCK", "REX_BIN_DIR", "REX_CLIENT", "REX_SERVER"} {
+		if err := os.Unsetenv(name); err != nil {
+			panic(err)
+		}
+	}
+	// Point ATTN_HOME away from yours: attn attach asks the home's daemon
+	// about the status line. A test that sets ATTN_HOME uses its own.
+	dir, err := os.MkdirTemp("", "attn-cmd")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("ATTN_HOME", filepath.Join(dir, "h")); err != nil {
+		panic(err)
+	}
+	// Likewise OpenCode's config and database, which install, uninstall and
+	// doctor touch.
+	for name, path := range map[string]string{
+		"OPENCODE_CONFIG_DIR": filepath.Join(dir, "opencode-config"),
+		"OPENCODE_DB":         filepath.Join(dir, "opencode-data", "opencode.db"),
+		"XDG_CONFIG_HOME":     filepath.Join(dir, "xdg-config"),
+		"XDG_DATA_HOME":       filepath.Join(dir, "xdg-data"),
+	} {
+		if err := os.Setenv(name, path); err != nil {
+			panic(err)
+		}
+	}
+	code := m.Run()
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(code)
+}
+
+// testCLI is the CLI over fakes. The daemon is an apitest server whose
+// socket is in ATTN_HOME, so "starting" it is a no-op that answers with
+// upgrade.
+type testCLI struct {
+	t            *testing.T
+	openCodeTUIs []opencode.TUI
+	stdout       bytes.Buffer
+	stderr       bytes.Buffer
+	ensured      int
+	upgrade      daemon.Upgrade
+	tuiRan       bool
+	// outdated is the check the board was handed, and here the terminal it
+	// opens hosted agents in.
+	outdated func(model.DaemonInfo) bool
+	here     tui.Opener
+	// term means stdin and stdout are terminals; stdinTerm means only stdin
+	// is, as for the board's attn attach --board.
+	term      bool
+	stdinTerm bool
+	// installed is the spec attn daemon install handed launchd; removed is
+	// what uninstall finds to remove.
+	installed *launchd.Spec
+	removed   bool
+	loaded    bool
+	// stopped is the pid attn daemon stop finds; restarted is what attn daemon
+	// restart does.
+	stopped   int
+	restarted daemon.Restarted
+	// stdin is a hook's input, and ancestry the processes above it.
+	stdin    string
+	ancestry []string
+	// self is this attn's file (boardBuild when unset); onPath maps a command
+	// to where PATH finds it.
+	self   model.Executable
+	onPath map[string]string
+	// paused records every pause a command took; pauses return at once.
+	paused []time.Duration
+	// tmux defaults to tmux 3.8 installed with no server running. env is the
+	// environment commands hand on; execs records what attn attach exec'd,
+	// failing with execErr.
+	tmux    *fakeTmux
+	env     []string
+	execs   []execCall
+	execErr error
+	chdirs  []string
+	place   locate.Place
+	// ghostty fakes Ghostty's answer for the focused terminal and rexWindow
+	// Rex's answer for a pane's window; ghosttyAsked and rexAsked record
+	// what was asked.
+	ghostty      func(ctx context.Context) (string, error)
+	ghosttyAsked int
+	rexWindow    func(ctx context.Context, pane string) (string, error)
+	rexAsked     []string
+}
+
+type execCall struct {
+	path      string
+	argv, env []string
+}
+
+type fakeTmux struct {
+	binary    tmux.Binary
+	findErr   error
+	listing   tmux.Listing
+	listErr   error
+	command   tmux.Command
+	attachErr error
+	// owns is the $TMUX of a pane of the server's own.
+	owns string
+	// attached records each AttachCommand's run and the $TMUX it was asked
+	// from; lines its place and status line; heldBy the pid holding each
+	// board terminal; viewers the terminals showing a run; noted each tab
+	// SetViewer noted, failing with noteErr.
+	attached [][2]string
+	lines    []shownLine
+	heldBy   []int
+	viewers  []tmux.Viewer
+	noted    []notedViewer
+	noteErr  error
+}
+
+type shownLine struct {
+	place   model.Place
+	setting model.StatusLine
+	view    model.View
+}
+
+type notedViewer struct {
+	run    string
+	viewer tmux.Viewer
+}
+
+func (f *fakeTmux) SetViewer(_ context.Context, id string, v tmux.Viewer) error {
+	f.noted = append(f.noted, notedViewer{id, v})
+	return f.noteErr
+}
+
+func (f *fakeTmux) Find(context.Context) (tmux.Binary, error)  { return f.binary, f.findErr }
+func (f *fakeTmux) List(context.Context) (tmux.Listing, error) { return f.listing, f.listErr }
+func (f *fakeTmux) Owns(tmuxEnv string) bool                   { return tmuxEnv != "" && tmuxEnv == f.owns }
+
+func (f *fakeTmux) Viewers(context.Context, string) ([]tmux.Viewer, error) {
+	return f.viewers, f.listErr
+}
+
+func (f *fakeTmux) Clients(context.Context) ([]tmux.Viewer, error) { return f.viewers, f.listErr }
+
+func (*fakeTmux) Move(context.Context, tmux.Viewer, string, model.StatusLine, model.View) error {
+	return nil
+}
+
+func (f *fakeTmux) AttachCommand(_ context.Context, id, tmuxEnv string, place model.Place, setting model.StatusLine, view model.View) (tmux.Command, error) {
+	f.attached = append(f.attached, [2]string{id, tmuxEnv})
+	f.lines = append(f.lines, shownLine{place, setting, view})
+	return f.command, f.attachErr
+}
+
+// BoardCommand records "board" as the $TMUX it was asked from.
+func (f *fakeTmux) BoardCommand(_ context.Context, id string, setting model.StatusLine, view model.View, heldBy int) (tmux.Command, error) {
+	f.attached = append(f.attached, [2]string{id, "board"})
+	f.lines = append(f.lines, shownLine{model.PlaceBoard, setting, view})
+	f.heldBy = append(f.heldBy, heldBy)
+	return f.command, f.attachErr
+}
+
+var tmux38 = tmux.Binary{Path: "/opt/homebrew/Cellar/tmux/3.8/bin/tmux", Version: tmux.Version{Major: 3, Minor: 8, Name: "3.8"}}
+
+func (c *testCLI) deps() deps {
+	return deps{
+		ensureDaemon: func(context.Context, home.Home) (daemon.Upgrade, error) {
+			c.ensured++
+			return c.upgrade, nil
+		},
+		stopDaemon: func(context.Context, home.Home) (int, error) { return c.stopped, nil },
+		restartDaemon: func(context.Context, home.Home) (daemon.Restarted, error) {
+			return c.restarted, nil
+		},
+		newClient:  client.New,
+		now:        func() time.Time { return cliNow },
+		stdout:     &c.stdout,
+		stderr:     &c.stderr,
+		isTerminal: func() bool { return c.term },
+		inTerminal: func() bool { return c.term || c.stdinTerm },
+		runTUI: func(_ context.Context, _ *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, _ tui.Focuser) error {
+			c.tuiRan, c.outdated, c.here = true, outdated, here
+			return nil
+		},
+		self: func() (model.Executable, error) {
+			if c.self.Known() {
+				return c.self, nil
+			}
+			return boardBuild, nil
+		},
+		install: func(_ context.Context, _ home.Home, spec launchd.Spec) (string, int, error) {
+			c.installed = &spec
+			return launchd.BaseLabel, 4242, nil
+		},
+		uninstall:     func(context.Context, home.Home) (bool, error) { return c.removed, nil },
+		launchdLoaded: func(context.Context, home.Home) (bool, error) { return c.loaded, nil },
+		stdin:         strings.NewReader(c.stdin),
+		getenv:        os.Getenv,
+		ancestry:      func() []string { return c.ancestry },
+		lookPath: func(name string) (string, error) {
+			if p, ok := c.onPath[name]; ok {
+				return p, nil
+			}
+			return "", fmt.Errorf("%s: %w", name, exec.ErrNotFound)
+		},
+		pause: func(ctx context.Context, d time.Duration) error {
+			c.paused = append(c.paused, d)
+			return ctx.Err()
+		},
+		environ: func() []string { return slices.Clone(c.env) },
+		tmux: func(home.Home) tmuxServer {
+			if c.tmux == nil {
+				c.tmux = &fakeTmux{binary: tmux38, listErr: tmux.ErrNoServer}
+			}
+			return c.tmux
+		},
+		exec: func(path string, argv, env []string) error {
+			c.execs = append(c.execs, execCall{path, argv, env})
+			return c.execErr
+		},
+		chdir: func(dir string) error {
+			c.chdirs = append(c.chdirs, dir)
+			return nil
+		},
+		where: func(int) (locate.Place, error) { return c.place, nil },
+		// Only the SHELL the test sets; never your account's shell.
+		loginShell: func(ctx context.Context) (string, error) {
+			noAccount := func(context.Context, procutil.Cmd) ([]byte, error) { return nil, errors.New("no account in this test") }
+			return shellenv.Shell(ctx, noAccount, os.Environ(), "test")
+		},
+		// Only the OpenCode TUIs the test sets; never yours.
+		openCodeTUIs: func() ([]opencode.TUI, error) { return c.openCodeTUIs, nil },
+		ghosttyTab: func(ctx context.Context) (string, error) {
+			c.ghosttyAsked++
+			if c.ghostty == nil {
+				return "", errors.New("no Ghostty in this test")
+			}
+			return c.ghostty(ctx)
+		},
+		rexWindow: func(ctx context.Context, pane string) (string, error) {
+			c.rexAsked = append(c.rexAsked, pane)
+			if c.rexWindow == nil {
+				return "", errors.New("no Rex in this test")
+			}
+			return c.rexWindow(ctx, pane)
+		},
+	}
+}
+
+func (c *testCLI) run(args ...string) int {
+	c.t.Helper()
+	c.stdout.Reset()
+	c.stderr.Reset()
+	d := c.deps()
+	return run(c.t.Context(), newRootCmd(d), args, &c.stdout, &c.stderr)
+}
+
+// boardRuns is the fixture board: one agent of each kind the board shows,
+// with registry-style hints so every "since" is fixed.
+func boardRuns() []node.Run {
+	r := func(key, title, cwd string, a model.Activity, b model.Because, detail string, ago time.Duration) node.Run {
+		return node.Run{
+			Key: key, Harness: "claude", PID: 100, Kind: model.KindInteractive, Cwd: cwd, Name: key + "-name",
+			Conversation: node.Conversation{SessionID: "00000000-0000-4000-8000-000000000001", Title: title},
+			Activity:     a, Because: b, Detail: detail, ChangedAt: cliNow.Add(-ago),
+		}
+	}
+	approval := r("pid:1:1", "fix token refresh race", "/Users/test/projects/atlas", model.ActivityNeedsYou, model.BecauseApproval, "permission prompt", 14*time.Minute)
+	approval.Conversation.Context = node.Context{Tokens: 124_500, Window: 200_000}
+	return []node.Run{
+		approval,
+		r("pid:2:2", "design attn", "/Users/test/projects/attn", model.ActivityNeedsYou, model.BecauseTurnDone, "turn done", 2*time.Hour),
+		r("pid:3:3", "", "/Users/test/projects/curio", model.ActivityRunning, "", "busy", 45*time.Second),
+		r("pid:4:4", strings.TrimSpace(strings.Repeat("a very long title ", 5)), "/Users/test", model.ActivityRunning, "", "busy", 3*24*time.Hour),
+	}
+}
+
+func startAPI(t *testing.T, runs []node.Run, health node.Health) *apitest.Server {
+	t.Helper()
+	n := apitest.NewNode(node.Snapshot{Runs: runs, Health: health})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }})
+	t.Setenv("ATTN_HOME", s.Home)
+	return s
+}
+
+var healthy = node.Health{Interval: 2 * time.Second, Harnesses: []node.HarnessHealth{{
+	Harness: "claude", LastAttempt: cliNow, LastSuccess: cliNow, LastDuration: 104 * time.Millisecond, Path: "/opt/test/claude",
+}}}
+
+// withClaude returns h with Claude's health changed, on a copy so h stays
+// as it was.
+func withClaude(h node.Health, change func(*node.HarnessHealth)) node.Health {
+	h.Harnesses = slices.Clone(h.Harnesses)
+	for i := range h.Harnesses {
+		if h.Harnesses[i].Harness == "claude" {
+			change(&h.Harnesses[i])
+		}
+	}
+	return h
+}
+
+var boardBuild = model.Executable{Path: "/Users/test/projects/attn/bin/attn", Device: 16777230, Inode: 1001}
+
+// startOldDaemon serves the fixture board as an older attn's daemon would:
+// no action registry and no keys.
+func startOldDaemon(t *testing.T, runs []node.Run) {
+	t.Helper()
+	api := startAPI(t, runs, healthy).API.Handler()
+	dir, err := os.MkdirTemp("", "attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", filepath.Join(dir, "attn.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/healthz":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"status":"ok","pid":4242,"home":%q,"version":"v0.1.0","started_at":"2026-10-02T11:00:00Z"}`, dir)
+		case "/v1/actions", "/v1/keys":
+			http.NotFound(w, r)
+		default:
+			api.ServeHTTP(w, r)
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	t.Setenv("ATTN_HOME", dir)
+}
+
+// errLaunchctlFailed is how launchctl failing to find the agent reaches
+// the Upgrade.
+var errLaunchctlFailed = fmt.Errorf("ask launchd about the daemon's agent: launchctl print gui/501/%s: %w",
+	launchd.BaseLabel, &procutil.ExitError{Code: 1, Stderr: "Unrecognized target specifier."})
+
+// What a client did about the daemon's build, or why it left another build
+// running, is one line on stderr; a daemon of the same build gets none.
+func TestUpgradeLines(t *testing.T) {
+	startAPI(t, boardRuns(), healthy)
+	old := model.Health{PID: 4242, Version: "37628d7-dirty"}
+	elsewhere := old
+	elsewhere.Executable = &model.Executable{Path: "/Users/test/go/bin/attn", Device: 1, Inode: 2}
+	tests := []struct {
+		name string
+		up   daemon.Upgrade
+		want string
+	}{
+		{"its own build", daemon.Upgrade{Daemon: old, PID: 4242}, ""},
+		{"replaced", daemon.Upgrade{Outcome: daemon.Replaced, Daemon: old, PID: 5151},
+			"attn: replaced the daemon (pid 4242, attn 37628d7-dirty) with this attn (pid 5151)\n"},
+		{"replaced through launchd", daemon.Upgrade{Outcome: daemon.Replaced, Daemon: old, PID: 5151, Launchd: true},
+			"attn: replaced the daemon (pid 4242, attn 37628d7-dirty) with this attn, through launchd (pid 5151)\n"},
+		{"another build", daemon.Upgrade{Outcome: daemon.OtherBuild, Daemon: elsewhere, PID: 4242},
+			"attn: the daemon (pid 4242) is another attn (37628d7-dirty, /Users/test/go/bin/attn), which this one leaves running; attn daemon restart starts this one\n"},
+		{"a newer attn.db", daemon.Upgrade{Outcome: daemon.NotReplaced, Daemon: old, PID: 4242, Err: &daemon.DowngradeError{Schema: 4, Knows: 3}},
+			"attn: left the daemon (pid 4242, attn 37628d7-dirty) running: attn.db is at schema 4, newer than this attn knows (3)\n"},
+		{"launchctl failing", daemon.Upgrade{Outcome: daemon.NotReplaced, Daemon: old, PID: 4242, Err: errLaunchctlFailed},
+			"attn: left the daemon (pid 4242, attn 37628d7-dirty) running: ask launchd about the daemon's agent: " +
+				"launchctl print gui/501/com.github.samsar.attn.daemon: exit status 1: Unrecognized target specifier.\n"},
+	}
+	for _, tt := range tests {
+		c := &testCLI{t: t, upgrade: tt.up}
+		if code := c.run("agents", "--plain"); code != 0 || c.stderr.String() != tt.want {
+			t.Errorf("%s: exit %d, stderr %q; want %q", tt.name, code, c.stderr.String(), tt.want)
+		}
+	}
+}
+
+// An older daemon answers what it knows: the snapshot shows the board
+// without action keys, as the board does.
+func TestAnOlderDaemon(t *testing.T) {
+	startOldDaemon(t, boardRuns())
+	c := &testCLI{t: t}
+	if code := c.run("--snapshot", "120x30"); code != 0 || !strings.HasPrefix(c.stderr.String(), "attn: no action keys: ") || !strings.Contains(c.stdout.String(), "fix token refresh") {
+		t.Errorf("snapshot: exit %d, stderr %q", code, c.stderr.String())
+	}
+}
+
+func TestVersion(t *testing.T) {
+	c := &testCLI{t: t}
+	if code := c.run("--version"); code != 0 || !strings.HasPrefix(c.stdout.String(), "attn dev (commit ") {
+		t.Errorf("--version: %d %q", code, c.stdout.String())
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	c := &testCLI{t: t}
+	for _, args := range [][]string{
+		{"nope"},
+		{"--bogus"},
+		{"agents", "--json", "--plain"},
+		{"agents", "extra"},
+		{"daemon", "extra"},
+		{"daemon", "install", "extra"},
+		{"status", "extra"},
+		{"agent", "park"},
+		{"agent", "wait", "a-000000000001", "--on", "time", "--until", "soon"},
+		{"--snapshot", "wide"},
+		{"--snapshot", "0x10"},
+	} {
+		code := c.run(args...)
+		if code != exitUsage || !strings.HasPrefix(c.stderr.String(), "attn: ") || !strings.Contains(c.stderr.String(), "--help") {
+			t.Errorf("%q: exit %d, stderr %q; want 2 with one attn: line and a pointer to --help", args, code, c.stderr.String())
+		}
+	}
+}
+
+func TestBoardNeedsATerminal(t *testing.T) {
+	c := &testCLI{t: t}
+	if code := c.run(); code != exitFailure || c.stderr.String() != "attn: the board needs a terminal; use attn agents\n" || c.tuiRan || c.ensured != 0 {
+		t.Errorf("exit %d, stderr %q, tui %v, ensured %d", code, c.stderr.String(), c.tuiRan, c.ensured)
+	}
+	startAPI(t, nil, healthy)
+	c = &testCLI{t: t, term: true, place: locate.Place{App: model.TerminalITerm2, TTY: "/dev/ttys001"}}
+	if code := c.run(); code != 0 || !c.tuiRan || c.ensured != 1 {
+		t.Errorf("in a terminal: exit %d, tui %v, ensured %d", code, c.tuiRan, c.ensured)
+	}
+	// The board gets its own file to tell when the daemon runs a newer build;
+	// one that can't identify its file gets no check.
+	if c.outdated == nil || c.outdated(model.DaemonInfo{Executable: &boardBuild}) {
+		t.Error("the board's check finds its own build newer")
+	}
+	// It opens hosted agents in its own terminal and shows them in its place.
+	if !c.here.CanOpen() || c.here.App() != model.TerminalITerm2 || !c.here.InPlace() {
+		t.Errorf("the board opens agents: %v, in %q, in its place %v", c.here.CanOpen(), c.here.App(), c.here.InPlace())
+	}
+	// In a pane of attn's own tmux, it shows none in its place.
+	t.Setenv("TMUX", "/h/tmux/sock,1,0")
+	c.tmux = &fakeTmux{binary: tmux38, listErr: tmux.ErrNoServer, owns: "/h/tmux/sock,1,0"}
+	if code := c.run(); code != 0 || c.here.InPlace() || !c.here.CanOpen() {
+		t.Errorf("inside attn's tmux: exit %d, in its place %v, opens tabs %v", code, c.here.InPlace(), c.here.CanOpen())
+	}
+	d := c.deps()
+	d.self = func() (model.Executable, error) { return model.Executable{}, errors.New("no binary") }
+	if code := run(t.Context(), newRootCmd(d), []string{}, &c.stdout, &c.stderr); code != 0 || c.outdated != nil || c.here.CanOpen() || c.here.InPlace() {
+		t.Errorf("without its own file: exit %d, check %v, opens agents %v, in its place %v", code, c.outdated != nil, c.here.CanOpen(), c.here.InPlace())
+	}
+}
+
+// A signal stops the board silently, unless the board couldn't restore the
+// terminal, which is left for you to fix.
+func TestBoardStoppedBySignal(t *testing.T) {
+	startAPI(t, nil, healthy)
+	tests := []struct {
+		name   string
+		err    error // what the board returned
+		code   int
+		stderr string
+	}{
+		{"terminal put back", nil, 0, ""},
+		{"terminal not put back", fmt.Errorf("%w: operation not permitted", tui.ErrRestore), exitFailure,
+			"attn: restore the terminal's settings (run stty sane): operation not permitted\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &testCLI{t: t, term: true}
+			d := c.deps()
+			ctx, signal := context.WithCancel(t.Context())
+			defer signal()
+			d.runTUI = func(context.Context, *client.Client, func(model.DaemonInfo) bool, tui.Opener, tui.Focuser) error {
+				signal() // as main's context ends at SIGTERM or SIGHUP
+				return tt.err
+			}
+			if code := run(ctx, newRootCmd(d), []string{}, &c.stdout, &c.stderr); code != tt.code || c.stderr.String() != tt.stderr {
+				t.Errorf("exit %d, stderr %q; want %d, %q", code, c.stderr.String(), tt.code, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	startAPI(t, boardRuns(), healthy)
+	c := &testCLI{t: t}
+	if code := c.run("--snapshot", "120x30"); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	out := strings.TrimSuffix(c.stdout.String(), "\n")
+	if lines := strings.Split(out, "\n"); len(lines) != 30 {
+		t.Errorf("%d lines, want 30", len(lines))
+	}
+	for _, want := range []string{"NEEDS YOU", "RUNNING", "WAITING", "PARKED", "fix token refresh", "design attn", "ctrl+z  show more"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in the frame:\n%s", want, out)
+		}
+	}
+	if strings.ContainsRune(out, '\x1b') {
+		t.Error("the frame has escape sequences")
+	}
+
+	if code := c.run("--snapshot", "120x30", "--snapshot-agent", state.AgentID("local", "pid:1:1")); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	for _, want := range []string{" ── board › agent  fix token refresh race ─", "NEEDS YOU", "CARD", "SINCE YOU LOOKED", "WHERE", "PROCESS", "SESSION", "conversation 1 of 1"} {
+		if !strings.Contains(c.stdout.String(), want) {
+			t.Errorf("no %q in the agent's frame:\n%s", want, c.stdout.String())
+		}
+	}
+}
+
+func TestErrorsPrintOnce(t *testing.T) {
+	c := &testCLI{t: t}
+	d := c.deps()
+	d.ensureDaemon = func(context.Context, home.Home) (daemon.Upgrade, error) {
+		return daemon.Upgrade{}, errors.New("attn daemon failed to start: boom")
+	}
+	t.Setenv("ATTN_HOME", t.TempDir())
+	code := run(t.Context(), newRootCmd(d), []string{"agents"}, &c.stdout, &c.stderr)
+	if code != exitFailure || c.stderr.String() != "attn: attn daemon failed to start: boom\n" {
+		t.Errorf("exit %d, stderr %q", code, c.stderr.String())
+	}
+}
+
+// A home the daemon won't serve is a refusal: said once, as JSON, with
+// exit 0 so launchd leaves it stopped instead of relaunching it.
+func TestDaemonRefusalExitsZero(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ATTN_HOME", dir)
+	c := &testCLI{t: t}
+	if code := c.run("daemon"); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	line := strings.TrimSpace(c.stderr.String())
+	if !json.Valid([]byte(line)) || strings.Contains(line, "\n") || !strings.Contains(line, `"msg":"daemon refuses to start`) || !strings.Contains(line, "not an attn home") {
+		t.Errorf("stderr = %q, want one JSON line saying it refuses", c.stderr.String())
+	}
+}
+
+// The daemon's stderr is often a log file, so even a refusal to start is
+// a JSON line.
+func TestDaemonSpeaksJSON(t *testing.T) {
+	t.Setenv("ATTN_LOG_LEVEL", "loud")
+	c := &testCLI{t: t}
+	if code := c.run("daemon"); code != exitFailure {
+		t.Errorf("exit %d, want 1", code)
+	}
+	line := strings.TrimSpace(c.stderr.String())
+	if !json.Valid([]byte(line)) || strings.Contains(line, "\n") || !strings.Contains(line, `"msg":"daemon failed"`) || !strings.Contains(line, "ATTN_LOG_LEVEL") {
+		t.Errorf("stderr = %q, want one JSON line saying why", c.stderr.String())
+	}
+}

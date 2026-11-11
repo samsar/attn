@@ -1,0 +1,40 @@
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+todo.txt
+
+# Go
+vendor/
+go.work
+go.work.sum
+
+# attn state, in case an ATTN_HOME ends up inside the tree: never commit
+# a database, a socket or a log
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sock
+*.log
+
+# Claude Code local settings, agents and workflows
+.claude/
+
+# Credentials and local environment: never commit these
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*

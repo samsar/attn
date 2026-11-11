@@ -1,0 +1,183 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
+)
+
+const (
+	// replyFollow bounds how long attn reply follows a reply until Claude
+	// takes it; the daemon itself waits 15 s for Claude.
+	replyFollow = 45 * time.Second
+	// operationWait is the longest the daemon waits in one read.
+	operationWait = 20 * time.Second
+)
+
+type replyOptions struct {
+	json, command bool
+	turn          string
+}
+
+func newReplyCmd(d deps) *cobra.Command {
+	var opts replyOptions
+	cmd := &cobra.Command{
+		Use:   "reply <id> <text|->",
+		Short: "Type a reply at the prompt of an agent attn hosts, and wait for Claude to take it",
+		Long: `Type text at the prompt of agent <id>, one attn started (attn new), as you
+would there, then wait for Claude to say it took it, which attn's hooks
+report. - reads the text from stdin, 8 KiB at most; line breaks and tabs
+are kept. Only while the agent waits at its prompt with no dialog open, no
+terminal shows it (attn attach), and attn's hooks are installed. It is
+bound to the turn the agent is on as you run this, or --turn's (from attn
+agent show --json), and refused once the agent has moved on. Text that
+begins with ! or /, which Claude runs as a shell command or a slash
+command, needs --command; Claude doesn't say when it takes a command.
+attn never types a reply twice. It exits 0 once Claude took the reply,
+and 1 otherwise, saying why, or that it still waits for Claude after 45s,
+which attn agent events <id> follows.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(2)(cmd, args); err != nil {
+				return err
+			}
+			if !agentIDPattern.MatchString(args[0]) {
+				return fmt.Errorf("attn reply takes an agent's id (a-…), as attn agents prints it, not %q", args[0])
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return reply(cmd.Context(), d, args[0], args[1], opts)
+		},
+	}
+	cmd.Flags().BoolVar(&opts.json, "json", false, "print the reply's operation, once it has ended, as the API serves it")
+	cmd.Flags().BoolVar(&opts.command, "command", false, "send text that begins with ! or / as the command Claude takes it for")
+	cmd.Flags().StringVar(&opts.turn, "turn", "", "the turn the reply answers, the agent's turn from attn agent show --json; the one it is on by default")
+	return cmd
+}
+
+// reply types text (stdin's for "-") at agent id's prompt, then follows it
+// until Claude takes it or it ends otherwise.
+func reply(ctx context.Context, d deps, id, text string, opts replyOptions) error {
+	if text == "-" {
+		var err error
+		if text, err = readReply(d.stdin); err != nil {
+			return err
+		}
+	}
+	text = model.NormalizeReply(text)
+	if err := model.CheckReply(text); err != nil {
+		return fmt.Errorf("reply to %s: %w", id, err)
+	}
+	if model.IsCommand(text) && !opts.command {
+		return fmt.Errorf("reply to %s: it begins with ! or /, which Claude takes as a shell command or a slash command; --command sends it as one", id)
+	}
+	_, c, err := d.connect(ctx)
+	if err != nil {
+		return err
+	}
+	if opts.turn == "" {
+		detail, err := c.Agent(ctx, id)
+		if err != nil {
+			return replyError(id, err)
+		}
+		opts.turn = detail.Agent.Turn
+	}
+	op, err := c.Reply(ctx, id, model.ReplyRequest{Text: text, Turn: opts.turn, Command: opts.command}, client.NewIdempotencyKey())
+	if err != nil {
+		return replyError(id, err)
+	}
+	if op.State == model.OperationSent && !opts.json {
+		fmt.Fprintf(d.stderr, "attn: typed it at the prompt of %s; waiting for Claude to take it\n", id)
+	}
+	if op, err = followReply(ctx, c, op, replyFollow); err != nil {
+		return fmt.Errorf("reply to %s, typed (%s): %w", id, op.ID, err)
+	}
+	if opts.json {
+		if err := printJSON(d.stdout, op); err != nil {
+			return err
+		}
+	} else {
+		printReply(d.stdout, op)
+	}
+	if op.State != model.OperationDelivered {
+		return exitCode(exitFailure)
+	}
+	return nil
+}
+
+// readReply reads at most MaxReplyBytes from r.
+func readReply(r io.Reader) (string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, model.MaxReplyBytes+1))
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("read the reply from stdin: %w", err)
+	case len(b) > model.MaxReplyBytes:
+		return "", fmt.Errorf("the reply on stdin is past the %d bytes a reply takes", model.MaxReplyBytes)
+	}
+	return string(b), nil
+}
+
+// followReply polls op until it ends or within runs out, returning the
+// last state read.
+func followReply(ctx context.Context, c *client.Client, op model.Operation, within time.Duration) (model.Operation, error) {
+	follow, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	for !op.State.Final() {
+		next, err := c.Operation(follow, op.ID, operationWait)
+		switch {
+		case err != nil && follow.Err() != nil && ctx.Err() == nil:
+			return op, nil
+		case err != nil:
+			return op, err
+		}
+		op = next
+	}
+	return op, nil
+}
+
+// replyError explains a refused reply. A 404 with no route comes only from
+// a daemon of another build, which attn leaves running.
+func replyError(id string, err error) error {
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Status == http.StatusNotFound {
+		if strings.HasPrefix(apiErr.Problem.Detail, "no route") {
+			return errors.New("this daemon is an attn from before attn reply; attn daemon restart runs this one")
+		}
+		return fmt.Errorf("no agent %s: attn agents lists them", id)
+	}
+	return fmt.Errorf("reply to %s: %w", id, err)
+}
+
+func printReply(w io.Writer, op model.Operation) {
+	switch op.State {
+	case model.OperationDelivered:
+		fmt.Fprintf(w, "%s  ✓ delivered  Claude took the reply (%s)\n", op.Agent, op.ID)
+	case model.OperationFailed:
+		fmt.Fprintf(w, "%s  ✖ not typed  %s (%s)\n", op.Agent, notTyped(op), op.ID)
+	case model.OperationUnconfirmed:
+		fmt.Fprintf(w, "%s  ✖ not confirmed  %s (%s)\n", op.Agent, op.Detail, op.ID)
+	case model.OperationTyping, model.OperationSent:
+		fmt.Fprintf(w, "%s  … still waiting for Claude (%s): attn agent events %s says how it ends\n", op.Agent, op.ID, op.Agent)
+	case model.OperationStarting, model.OperationStarted, model.OperationSkipped, model.OperationWaiting, model.OperationSaving,
+		model.OperationEnding:
+		// Resume, restart and move states: a reply never has them.
+	}
+}
+
+// notTyped says why a reply wasn't typed. For an agent open in a terminal,
+// it says what to do instead, since you may be typing there.
+func notTyped(op model.Operation) string {
+	if op.OpenInTerminal() {
+		return op.Detail + ": reply there, or detach it (" + tmux.DetachKey + ") and try again"
+	}
+	return op.Detail
+}

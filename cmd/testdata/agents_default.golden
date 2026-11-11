@@ -1,0 +1,14 @@
+NEEDS YOU  2
+  ◆  fix token refresh race  atlas  permission prompt  ctx 62%  14m
+  ◆  design attn             attn   turn done          ctx –    2h
+
+RUNNING  1
+  ●  pid:3:3-name  curio  busy  ctx –  45s
+
+WAITING  0
+  (none)
+
+PARKED  0
+  (none)
+
+● all 3 agents reporting

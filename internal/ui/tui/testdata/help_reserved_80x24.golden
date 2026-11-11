@@ -1,0 +1,24 @@
+ ┌▌                                                                             
+ └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
+ ─▌                                                                           ─ 
+  ▌ ON THE BOARD                          IN THE ARCHIVED VIEW                s 
+  ▌   h ←     column left                   /          search as you type     
+  ▌   l →     column right                  ctrl+f ⇟   page down                
+ ━▌   j ↓     move down                     ctrl+b ⇞   page up                ━ 
+  ▌   k ↑     move up                       u          bring it back            
+ ▕▌   g home  first                         d          details →              ▏ 
+ ▕▌   G end   last                          t          its transcript →       ▏ 
+ ▕▌   !       next that needs you           q          back ←                 ▏ 
+  ▌   d       details →                                                         
+  ▌   t       its transcript →            ON THE CONVERSATIONS TAB              
+ ▕▌ › a       archived →                    ⏎          its transcript →       ▏ 
+ ▕▌   /       search as you type                                              ▏ 
+ ▕▌   N       new agent                   ON THE BACKGROUND TAB               ▏ 
+  ▌   ~ `     chief of staff                ⏎          transcript or output →   
+  ▌   q       quit                                                              
+  ▌                                       IN THE AGENT VIEW                     
+  ▌ ON THE AGENT, IN ALL THREE VIEWS        q          back ←                   
+  ▌ ▼ 24 more lines                                                             
+  ▌                                                                             
+ ─▌ ctrl+c always quits, so nothing else takes it; press another key, or esc  ─ 
+  ▌                                                                           s 

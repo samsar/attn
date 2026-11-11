@@ -1,0 +1,14 @@
+{
+  "id": "evt_fake0000000010",
+  "type": "session.compaction.started",
+  "created": 1792500063000,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "reason": "auto"
+  },
+  "durable": {
+    "aggregateID": "ses_fakeroot0001",
+    "seq": 10,
+    "version": 1
+  }
+}

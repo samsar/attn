@@ -1,0 +1,150 @@
+{
+  "board": {
+    "view": "board",
+    "seq": 1790000000001,
+    "observed_at": "2026-10-02T11:59:58Z",
+    "counts": {
+      "needs_you": 2,
+      "running": 0,
+      "unknown": 0,
+      "total": 2,
+      "waiting": 0,
+      "paused": 0
+    },
+    "columns": [
+      {
+        "id": "needs_you",
+        "label": "Needs you",
+        "note": "your move",
+        "glyph": "◆",
+        "token": "needs_blocking",
+        "count": 2,
+        "rows": [
+          {
+            "id": "a-00000000000b",
+            "title": "\u001b]52;c;aGFja2Vk\u0007pwn the clipboard",
+            "title_source": "ai_title",
+            "folder": "evil\u001b[2Jdir",
+            "cwd": "/Users/test/projects/evil\u001b[2Jdir",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4011,
+            "session_id": "00000000-0000-4000-8000-000000000011",
+            "activity": "needs_you",
+            "detail": "permission\nprompt 31m",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_blocking"
+            },
+            "since": "2026-10-02T11:50:00Z",
+            "because": "approval",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          },
+          {
+            "id": "a-00000000000c",
+            "title": "line one\nline two\r\n\ttabbed ‮esrever",
+            "title_source": "ai_title",
+            "folder": "ok",
+            "cwd": "/Users/test/projects/ok",
+            "host": "local",
+            "harness": "claude",
+            "kind": "interactive",
+            "pid": 4012,
+            "session_id": "00000000-0000-4000-8000-000000000012",
+            "activity": "needs_you",
+            "detail": "turn done",
+            "display": {
+              "glyph": "◆",
+              "label": "needs you",
+              "token": "needs_turn"
+            },
+            "since": "2026-10-02T11:40:00Z",
+            "because": "turn_done",
+            "state": "needs_you",
+            "intent": "active",
+            "unread": false,
+            "actions": [
+              "park",
+              "wait",
+              "done",
+              "drop",
+              "unread"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "running",
+        "label": "Running",
+        "note": "agents at work",
+        "glyph": "●",
+        "token": "running",
+        "count": 0,
+        "rows": []
+      },
+      {
+        "id": "waiting",
+        "label": "Waiting",
+        "note": "on CI, review, quota…",
+        "glyph": "◌",
+        "token": "waiting",
+        "count": 0,
+        "rows": []
+      },
+      {
+        "id": "paused",
+        "label": "Parked",
+        "note": "parked by you",
+        "glyph": "‖",
+        "token": "paused",
+        "count": 0,
+        "rows": []
+      }
+    ]
+  },
+  "status": {
+    "trust": {
+      "level": "ok",
+      "summary": "all 2 agents \u001b[31mreporting",
+      "since": "2026-10-02T11:00:00Z"
+    },
+    "agents": {
+      "total": 2,
+      "reporting": 2,
+      "unknown": 0
+    },
+    "poll": {
+      "interval_ms": 2000,
+      "last_attempt_at": "2026-10-02T11:59:59Z",
+      "last_success_at": "2026-10-02T11:59:59Z",
+      "age_ms": 1000,
+      "duration_ms": 104,
+      "consecutive_failures": 0,
+      "skipped_entries": 0,
+      "ignored_entries": 0
+    },
+    "watchers": 1,
+    "daemon": {
+      "pid": 42,
+      "version": "test",
+      "started_at": "2026-10-02T11:00:00Z",
+      "home": "/tmp/attn",
+      "socket": "/tmp/attn/attn.sock"
+    },
+    "claude": {
+      "path": "/opt/test/claude",
+      "config_dir": "/Users/test/.claude"
+    }
+  }
+}

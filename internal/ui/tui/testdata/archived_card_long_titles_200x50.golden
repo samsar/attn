@@ -1,0 +1,50 @@
+ ┌┐┼┼┌┐                                                                                                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › archived ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  5 off the board · the most recent first                                                                                                                                                       ?  keys 
+
+  LEFT        AGENT                                   FOLDER              HOW IT LEFT                              GOAL                                      DONE WHEN                                  
+  14m ago   ✓ fix token refresh race                  atlas               you marked it done · session still open  stop the 401s an hour into a session      a day of CI without a 401                  
+  2h ago    ✓ meters: each card's context             attn                you ended its session                    show each card's context window as a ga…                                             
+ ▌3d ago    · bump protos in every downstream repo    protos              you dropped it                                                                     每个下游仓库都用上新的 protos              
+  6d ago    · nightly import of the bookmark archive  curio               its process ended                                                                                                             
+  12d ago   · why does the token refresh flake on CI  atlas-platform-se…  its process ended                        find the flake and fix it                                                            
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  u  how to pick it up   ⏎  where is it   /  search   esc  board ←   d  details →   p  park   w  waiting on…   D  done   e  edit card   j/k  ↓/↑                                      ctrl+z  show less 

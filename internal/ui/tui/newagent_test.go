@@ -1,0 +1,390 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// pickerHome is the home the picker tests show as ~; the fixtures' folders
+// are under it.
+const pickerHome = "/Users/test"
+
+// leftFolders are archived agents, each in a folder, left a while ago; one
+// shares a folder with a board agent that was there more recently.
+func leftFolders() []model.Agent {
+	left := func(id, dir string, ago time.Duration) model.Agent {
+		return model.Agent{ID: id, Title: id, Cwd: dir, Folder: filepath.Base(dir), State: model.StateDone, Activity: model.ActivityEnded,
+			Left: &model.Left{How: model.LeftMarkedDone, At: testNow.Add(-ago)}}
+	}
+	return []model.Agent{
+		left("a-0000000000f1", "/Users/test/projects/protos", 3*time.Hour),
+		left("a-0000000000f2", "/Users/test/projects/curio", 72*time.Hour),
+		left("a-0000000000f3", "/Users/test/work/a-folder-with-a-name-long-enough-to-be-cut-in-a-narrow-picker", 6*24*time.Hour),
+		left("a-0000000000f4", "relative/never", time.Hour),
+	}
+}
+
+// pickerModel is the mixed board at w×h with N pressed: the picker open and
+// the archived agents' folders read into it.
+func pickerModel(t *testing.T, w, h int) (Model, *fakeAPI) {
+	t.Helper()
+	m, api := apiModel(t, cardFixture(t), w, h)
+	m.homeDir = pickerHome
+	m.environ = func() []string { return []string{"HOME=" + pickerHome, "PATH=/usr/bin:/bin"} }
+	api.archived = leftFolders()
+	m, cmd := pressCmd(t, m, "N")
+	return settle(t, m, cmd), api
+}
+
+// shownFolders is the picker's list, each folder as shown.
+func shownFolders(m Model) []string {
+	out := make([]string, len(m.picker.rows))
+	for i, f := range m.picker.rows {
+		out[i] = tilde(f.path, m.homeDir) + " (" + m.folderNote(f) + ")"
+	}
+	return out
+}
+
+func typePicker(t *testing.T, m Model, text string) Model {
+	t.Helper()
+	for _, r := range text {
+		m = press(t, m, string(r))
+	}
+	return m
+}
+
+// N opens a picker of the folders agents ran in, on and off the board, most
+// recent first, one each, home as ~, noting which have an agent on the board
+// and when one last left the others; relative folders aren't offered. ↑/↓
+// move, wrapping; words narrow to folders whose path contains each; a path
+// (from / or ~) is its own first row, followed by folders under it; Esc
+// closes it.
+func TestNewAgentPicker(t *testing.T) {
+	m, api := pickerModel(t, 120, 32)
+	if m.picker == nil || !slices.Equal(api.searches, []string{""}) {
+		t.Fatalf("N: picker %v, Archived read for %q", m.picker != nil, api.searches)
+	}
+	want := []string{
+		"~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)", "~/projects/curio (on the board)",
+		"~/projects/git-repos (on the board)", "~/projects/protos (left 3h ago)", "~/work/a-folder-with-a-name-long-enough-to-be-cut-in-a-narrow-picker (left 6d ago)",
+	}
+	if got := shownFolders(m); !slices.Equal(got, want) {
+		t.Errorf("folders\n%q\nwant\n%q", got, want)
+	}
+	for _, step := range []struct {
+		keys []string
+		row  int
+	}{{[]string{"down"}, 1}, {[]string{"up", "up"}, 6}, {[]string{"ctrl+n"}, 0}, {[]string{"ctrl+p"}, 6}} {
+		m = press(t, m, step.keys...)
+		if m.picker.row != step.row {
+			t.Errorf("%q: row %d, want %d", step.keys, m.picker.row, step.row)
+		}
+	}
+
+	for _, tt := range []struct {
+		typed string
+		want  []string
+	}{
+		{"atl", []string{"~/projects/atlas (on the board)"}},
+		{"PRO cur", []string{"~/projects/curio (on the board)"}},
+		{"~/projects/c", []string{"~/projects/c (the folder you typed)"}},
+		{"~/projects", []string{"~/projects (the folder you typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
+			"~/projects/curio (on the board)", "~/projects/git-repos (on the board)", "~/projects/protos (left 3h ago)"}},
+		{"~/projects/attn/", []string{"~/projects/attn (on the board)"}},
+		{"/tmp/new place", []string{"/tmp/new place (the folder you typed)"}},
+		{"~", []string{"~ (the folder you typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
+			"~/projects/curio (on the board)", "~/projects/git-repos (on the board)", "~/projects/protos (left 3h ago)",
+			"~/work/a-folder-with-a-name-long-enough-to-be-cut-in-a-narrow-picker (left 6d ago)"}},
+		{"nothing like it", nil},
+	} {
+		typed := typePicker(t, press(t, m, "ctrl+u"), tt.typed)
+		if got := shownFolders(typed); !slices.Equal(got, tt.want) || typed.picker.row != 0 {
+			t.Errorf("typed %q: %q, row %d; want %q, the first", tt.typed, got, typed.picker.row, tt.want)
+		}
+	}
+	if m = press(t, m, "esc"); m.picker != nil || m.overlaid() {
+		t.Error("Esc left the picker open")
+	}
+}
+
+// The archived agents' folders arrive after the picker opens, keeping the
+// selection; without them (no daemon answer), the board's are offered. A
+// paste goes into the text, on one line.
+func TestNewAgentPickerTakesArchivedAsTheyCome(t *testing.T) {
+	m, api := apiModel(t, cardFixture(t), 120, 32)
+	m.homeDir = pickerHome
+	api.archived = leftFolders()
+	m, cmd := pressCmd(t, m, "N")
+	m = press(t, m, "down", "down", "down")
+	if f := m.picker.rows[m.picker.row]; tilde(f.path, pickerHome) != "~/projects/curio" {
+		t.Fatalf("selected %q", f.path)
+	}
+	m = run(t, m, cmd)
+	if f := m.picker.rows[m.picker.row]; tilde(f.path, pickerHome) != "~/projects/curio" || len(m.picker.rows) != 7 {
+		t.Errorf("selected %q of %d once Archived's came; want curio still, of 7", f.path, len(m.picker.rows))
+	}
+	m = send(t, m, pickerFoldersMsg{err: errors.New("connection refused")})
+	if len(m.picker.rows) != 7 {
+		t.Errorf("a failed read changed the folders: %d", len(m.picker.rows))
+	}
+	m = send(t, m, tea.PasteMsg{Content: "~/projects/\nattn"})
+	if got := m.picker.text.value(); got != "~/projects/ attn" {
+		t.Errorf("pasted %q", got)
+	}
+}
+
+// Enter checks the selected folder, then has the daemon start Claude there
+// with the board's environment, as attn new does (one request, one
+// idempotency key), and shows it in the board's own terminal as Enter does,
+// by agent id or run id until Claude lists it; once shown, nothing more is
+// said. During the check Enter does nothing more; during the start N does
+// nothing, saying so: one at a time with Enter, o, b and s.
+func TestNewAgentStarts(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name    string
+		started model.RunResult
+		opens   string
+	}{
+		{"listed", model.RunResult{Run: model.HostedRun{ID: "r-0000000000aa"}, Agent: &model.Agent{ID: "a-0000000000aa", Title: "new"}}, "here a-0000000000aa"},
+		{"not listed yet", model.RunResult{Run: model.HostedRun{ID: "r-0000000000ab"}}, "here r-0000000000ab"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, api := pickerModel(t, 120, 32)
+			api.started = tt.started
+			m, look := pressCmd(t, typePicker(t, m, dir), "enter")
+			if !m.picker.looking || look == nil {
+				t.Fatalf("Enter: looking %v, cmd %v", m.picker.looking, look != nil)
+			}
+			if again, cmd := pressCmd(t, m, "enter"); cmd != nil || !again.picker.looking {
+				t.Error("Enter again while looking went ahead")
+			}
+			next, start := m.Update(look())
+			m = next.(Model)
+			if m.picker != nil || m.opening == nil || start == nil || len(api.starts) != 0 {
+				t.Fatalf("looked: picker %v, opening %v, cmd %v, started %d; want it starting", m.picker != nil, m.opening, start != nil, len(api.starts))
+			}
+			if meanwhile := press(t, m, "N"); meanwhile.picker != nil || len(meanwhile.toasts) != 1 || !strings.Contains(meanwhile.toasts[0].text, "one at a time") {
+				t.Errorf("N while it starts: picker %v, toasts %+v", meanwhile.picker != nil, meanwhile.toasts)
+			}
+			m = settle(t, m, start)
+			if len(api.starts) != 1 || api.starts[0].Dir != dir || api.starts[0].Args != nil || !slices.Equal(api.starts[0].Env, []string{"HOME=" + pickerHome, "PATH=/usr/bin:/bin"}) {
+				t.Errorf("started %+v, want one in %s with the board's environment", api.starts, dir)
+			}
+			if here := openerOf(m); !slices.Equal(here.opened, []string{tt.opens}) || len(here.handovers) != 1 {
+				t.Errorf("opened %q, handed over %d times; want %q, once", here.opened, len(here.handovers), tt.opens)
+			}
+			if m.opening == nil || !strings.HasSuffix(m.opening.what, " here") || len(m.toasts) != 0 {
+				t.Errorf("after: opening %v, toasts %+v; want it shown here, nothing said", m.opening, m.toasts)
+			}
+		})
+	}
+}
+
+// What starts no agent says why: a missing folder, a file, or nothing picked,
+// in the picker, which stays open with the text; a daemon refusal, in its
+// words, in a toast. Started where the board shows nothing in place (a pane
+// of attn's tmux), a toast says how to open it.
+func TestNewAgentRefused(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, typed, note string
+	}{
+		{"a folder gone", filepath.Join(dir, "gone"), filepath.Join(dir, "gone") + ": there is no folder there"},
+		{"a file", file, file + ": it isn't a folder"},
+		{"nothing matching", "nothing like it", "Type a folder's path, from / or ~, or words that narrow the folders above"},
+		{"another's home", "~someone/x", "~ stands for your home alone: type ~/… or the whole path"},
+	} {
+		m, api := pickerModel(t, 120, 32)
+		m = typePicker(t, m, tt.typed)
+		m, cmd := pressCmd(t, m, "enter")
+		if cmd != nil {
+			m = run(t, m, cmd)
+		}
+		if m.picker == nil || m.picker.note != tt.note || m.picker.text.value() != tt.typed || len(api.starts) != 0 {
+			t.Errorf("%s: picker %+v, started %d; want it open saying %q", tt.name, m.picker, len(api.starts), tt.note)
+		}
+	}
+
+	refused := &client.APIError{Status: 503, Problem: model.Problem{Detail: "tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux"}}
+	for _, tt := range []struct {
+		name       string
+		inAttnTmux bool
+		startErr   error
+		says       string
+	}{
+		{"the daemon refusing", false, refused, "No agent started in " + dir + ": tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux"},
+		{"the daemon unreachable", false, errors.New("dial unix attn.sock: connection refused"), "No agent started in " + dir + ": dial unix attn.sock: connection refused"},
+		{"a board in attn's tmux", true, nil, "Started an agent in " + dir + ": attn attach a-0000000000aa opens it in a terminal"},
+	} {
+		m, api := pickerModel(t, 120, 32)
+		here := openerOf(m)
+		here.app, here.inAttnTmux = model.TerminalTmux, tt.inAttnTmux
+		api.started, api.startErr = model.RunResult{Run: model.HostedRun{ID: "r-0000000000aa"}, Agent: &model.Agent{ID: "a-0000000000aa", Title: "new"}}, tt.startErr
+		m = settle(t, press(t, m, "esc"), m.startCmd(dir))
+		if len(m.toasts) != 1 || m.toasts[0].text != tt.says || len(here.opened) != 0 {
+			t.Errorf("%s: toasts %+v, opened %q; want %q, nothing opened", tt.name, m.toasts, here.opened, tt.says)
+		}
+	}
+}
+
+// The folder check, a stat that takes no context, ends at lookTimeout
+// whatever the stat does (one on a hung network mount waits forever): the
+// picker says so, and nothing starts, then or when the stat returns. The
+// picker keeps the text, and Enter checks again. Time is synctest's.
+func TestNewAgentWhenItsFolderHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, api := pickerModel(t, 120, 32)
+		hung := make(chan struct{})
+		m.stat = func(string) (fs.FileInfo, error) {
+			<-hung
+			return nil, fs.ErrNotExist
+		}
+		m, look := pressCmd(t, typePicker(t, m, "/Volumes/gone"), "enter")
+		start := time.Now()
+		m = send(t, m, look())
+		if took := time.Since(start); took != lookTimeout || m.picker == nil || m.picker.looking || m.picker.note != "/Volumes/gone: it didn't answer in 2s" {
+			t.Errorf("after %s: picker %+v; want it open after %s, saying the folder didn't answer", took, m.picker, lookTimeout)
+		}
+		close(hung)
+		synctest.Wait()
+		if len(api.starts) != 0 || m.opening != nil {
+			t.Errorf("started %d, opening %v; want nothing", len(api.starts), m.opening)
+		}
+	})
+}
+
+// An answer to a check from a since-closed picker (Esc during a hung stat,
+// then N and Enter on another folder) is dropped whatever it says: the open
+// picker waits on its own check and starts the agent in its own folder.
+func TestNewAgentDropsALateLook(t *testing.T) {
+	picked := t.TempDir()
+	for name, abandoned := range map[string]string{"a folder": t.TempDir(), "no folder": filepath.Join(picked, "gone")} {
+		t.Run(name, func(t *testing.T) {
+			m, api := pickerModel(t, 120, 32)
+			api.started = model.RunResult{Run: model.HostedRun{ID: "r-0000000000ac"}, Agent: &model.Agent{ID: "a-0000000000ac", Title: "new"}}
+			m, late := pressCmd(t, typePicker(t, m, abandoned), "enter")
+			m, folders := pressCmd(t, press(t, m, "esc"), "N")
+			m, look := pressCmd(t, typePicker(t, settle(t, m, folders), picked), "enter")
+			next, cmd := m.Update(late())
+			if m = next.(Model); cmd != nil || m.picker == nil || !m.picker.looking || m.picker.note != "" || m.opening != nil {
+				t.Fatalf("the late answer: cmd %v, picker %+v, opening %v; want it dropped, the picker still looking", cmd != nil, m.picker, m.opening)
+			}
+			next, start := m.Update(look())
+			m = settle(t, next.(Model), start)
+			if len(api.starts) != 1 || api.starts[0].Dir != picked {
+				t.Errorf("started %+v, want one agent, in %s", api.starts, picked)
+			}
+		})
+	}
+}
+
+// The picker's folders, recent and typed, from the board's: their order,
+// their notes, and what isn't a folder.
+func TestRecentFolders(t *testing.T) {
+	board := model.Board{Columns: []model.Column{{Rows: []model.Agent{
+		{Cwd: "/a/b", Since: testNow.Add(-time.Hour), HeardAt: testNow.Add(-time.Minute)},
+		{Cwd: "/a/b/", Since: testNow.Add(-2 * time.Hour)},
+		{Cwd: ""},
+		{Cwd: "/c", CreatedAt: testNow.Add(-3 * time.Hour)},
+	}}}}
+	archived := []model.Agent{
+		{Cwd: "/c", Left: &model.Left{At: testNow.Add(-time.Minute)}},
+		{Cwd: "/d", Left: &model.Left{At: testNow.Add(-time.Minute)}},
+		{Cwd: "/e"},
+	}
+	got := recentFolders(board, archived)
+	want := []folder{
+		{path: "/a/b", at: testNow.Add(-time.Minute), onBoard: true},
+		{path: "/c", at: testNow.Add(-time.Minute), onBoard: true},
+		{path: "/d", at: testNow.Add(-time.Minute)},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("folders %+v\nwant %+v", got, want)
+	}
+	for _, tt := range []struct {
+		text, home, want string
+		ok               bool
+	}{
+		{"~", "/Users/test", "/Users/test", true},
+		{"~/", "/Users/test", "/Users/test", true},
+		{"~/x/../y", "/Users/test", "/Users/test/y", true},
+		{"/tmp//x/", "/Users/test", "/tmp/x", true},
+		{"~someone", "/Users/test", "", false},
+		{"~/x", "", "", false},
+		{"x/y", "/Users/test", "", false},
+	} {
+		if got, ok := expandPath(tt.text, tt.home); got != tt.want || ok != tt.ok {
+			t.Errorf("expandPath(%q, %q) = %q, %v; want %q, %v", tt.text, tt.home, got, ok, tt.want, tt.ok)
+		}
+	}
+	for path, want := range map[string]string{"/Users/test": "~", "/Users/test/x": "~/x", "/Users/tester": "/Users/tester", "/tmp": "/tmp"} {
+		if got := tilde(path, "/Users/test"); got != want {
+			t.Errorf("tilde(%q) = %q, want %q", path, got, want)
+		}
+	}
+	if got := cutStart("~/work/a-very-long-folder", 12); got != "…long-folder" {
+		t.Errorf("cutStart = %q", got)
+	}
+}
+
+// The palette offers a new agent everywhere, showing its key on the board,
+// and runs it as N does; the keys (?) list N on the board, and the status bar
+// names it after the agent's keys, first on a board without agents.
+func TestNewAgentFromThePaletteAndTheKeys(t *testing.T) {
+	m, _ := apiModel(t, cardFixture(t), 120, 32)
+	if got := listed(press(t, m, ":"), "ACTIONS"); !slices.Contains(got, "action New agent N") {
+		t.Errorf("actions %q", got)
+	}
+	ran := runPalette(t, m, "new agent")
+	if ran.picker == nil {
+		t.Error("the palette's row didn't open the picker")
+	}
+	archived, _ := archivedModel(t, 120, 32)
+	if got := listed(press(t, archived, ":"), "ACTIONS"); !slices.Contains(got, "action New agent") {
+		t.Errorf("in Archived, actions %q", got)
+	}
+	if plain := ansi.Strip(press(t, m, "?").View().Content); !strings.Contains(plain, "   N       new agent  ") {
+		t.Errorf("the keys lack N:\n%s", plain)
+	}
+	if bar := ansi.Strip(boardModel(t, empty(t), 120, 32).statusBar()); !strings.HasPrefix(strings.TrimSpace(bar), "/  search   N  new agent   h/l  ←/→") {
+		t.Errorf("an empty board's status bar: %q", bar)
+	}
+	rebound := withKeys(t, m, yourKeys(map[string][]string{keys.New: {"ctrl+n"}}))
+	if rebound, cmd := pressCmd(t, rebound, "ctrl+n"); rebound.picker == nil || cmd == nil {
+		t.Error("ctrl+n, rebound, didn't open the picker")
+	}
+}
+
+// The picker at each golden size, plus a typed path and a missing folder at
+// 120×32.
+func TestNewAgentGolden(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {120, 32}, {160, 40}, {200, 50}} {
+		m, _ := pickerModel(t, size[0], size[1])
+		golden(t, fmt.Sprintf("new_agent_%dx%d", size[0], size[1]), m)
+	}
+	m, _ := pickerModel(t, 120, 32)
+	golden(t, "new_agent_typed_120x32", typePicker(t, m, "~/projects/"))
+	m = typePicker(t, m, "/nowhere/at/all")
+	m, cmd := pressCmd(t, m, "enter")
+	golden(t, "new_agent_gone_120x32", run(t, m, cmd))
+}

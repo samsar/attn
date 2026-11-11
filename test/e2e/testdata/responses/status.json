@@ -1,0 +1,110 @@
+{
+  "trust": {
+    "level": "ok",
+    "summary": "all 5 agents reporting",
+    "since": "<time>"
+  },
+  "agents": {
+    "total": 5,
+    "reporting": 5,
+    "unknown": 0
+  },
+  "poll": {
+    "interval_ms": 15000,
+    "last_attempt_at": "<time>",
+    "last_success_at": "<time>",
+    "age_ms": "<varies>",
+    "duration_ms": "<varies>",
+    "consecutive_failures": 0,
+    "skipped_entries": 0,
+    "ignored_entries": 0
+  },
+  "store": {
+    "size_bytes": "<varies>"
+  },
+  "hooks": {
+    "installed": true,
+    "last_event_at": "<time>",
+    "events": 2,
+    "from_spool": 0,
+    "unreadable": 0,
+    "quiet": 0,
+    "unmatched": {
+      "after_end": 0,
+      "unknown_session": 0,
+      "no_session": 0
+    }
+  },
+  "usage": {
+    "file": "<claude config>/.claude.json",
+    "cache": "cached",
+    "fetched_at": "<time>"
+  },
+  "watchers": 0,
+  "daemon": {
+    "pid": "<daemon>",
+    "version": "dev",
+    "started_at": "<time>",
+    "home": "<attn home>",
+    "socket": "<attn home>/attn.sock",
+    "executable": {
+      "path": "<attn bin>/attn",
+      "device": "<varies>",
+      "inode": "<varies>"
+    }
+  },
+  "claude": {
+    "path": "<claude install>/claude",
+    "version": "2.1.302",
+    "config_dir": "<claude config>"
+  },
+  "config": {
+    "path": "<attn home>/config.yaml",
+    "exists": false,
+    "read_at": "<time>",
+    "yours": 0
+  },
+  "harnesses": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "default": true,
+      "path": "<claude install>/claude",
+      "version": "2.1.302",
+      "capabilities": [
+        "hooks",
+        "transcripts",
+        "end",
+        "arguments",
+        "usage",
+        "versions",
+        "desk",
+        "errands",
+        "tokens"
+      ],
+      "poll": {
+        "interval_ms": 15000,
+        "last_attempt_at": "<time>",
+        "last_success_at": "<time>",
+        "age_ms": "<varies>",
+        "duration_ms": "<varies>",
+        "consecutive_failures": 0,
+        "skipped_entries": 0,
+        "ignored_entries": 0
+      },
+      "hooks": {
+        "installed": true,
+        "last_event_at": "<time>",
+        "events": 2,
+        "from_spool": 0,
+        "unreadable": 0,
+        "quiet": 0,
+        "unmatched": {
+          "after_end": 0,
+          "unknown_session": 0,
+          "no_session": 0
+        }
+      }
+    }
+  ]
+}

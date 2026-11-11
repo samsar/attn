@@ -1,0 +1,18 @@
+{
+  "id": "evt_fake0000000015",
+  "type": "form.created",
+  "created": 1792500068500,
+  "data": {
+    "form": {
+      "id": "frm_fake0002",
+      "sessionID": "global",
+      "title": "A fake MCP elicitation",
+      "fields": [
+        {
+          "key": "token",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

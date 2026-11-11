@@ -1,0 +1,100 @@
+Search “token”.
+Needs you: 2 of 2 match
+- a-0000000000a1 · “fix token refresh race” · approve Bash: git push · for 14m · unread · /Users/test/projects/api · iTerm2 /dev/ttys003 · claude-opus-5-5 · context 62%
+  goal: “no 401s after a deploy”
+- a-0000000000b2 · “design the chief” · turn done · for 2h · /Users/test/projects/attn · attn's tmux, attached in the split beside a board
+Running: 1 of 1 match
+- a-0000000000c3 · “curio” · busy · for 45s · /Users/test/projects/curio · attn's tmux, detached: no terminal shows it
+Waiting: 0 of 0 match
+Parked: 0 of 0 match
+attn: ok, all 3 agents reporting
+---
+{
+  "columns": [
+    {
+      "agents": [
+        {
+          "because": "approval",
+          "context": {
+            "used_percent": 62,
+            "used_tokens": 124000,
+            "window_tokens": 200000
+          },
+          "detail": "approve Bash: git push",
+          "folder": "/Users/test/projects/api",
+          "for": "14m",
+          "goal": "no 401s after a deploy",
+          "id": "a-0000000000a1",
+          "model": "claude-opus-5-5",
+          "since": "2026-10-16T11:46:00Z",
+          "status": "needs_you",
+          "title": "fix token refresh race",
+          "unread": true,
+          "where": "iTerm2 /dev/ttys003"
+        },
+        {
+          "because": "turn_done",
+          "detail": "turn done",
+          "folder": "/Users/test/projects/attn",
+          "for": "2h",
+          "id": "a-0000000000b2",
+          "since": "2026-10-16T10:00:00Z",
+          "status": "needs_you",
+          "title": "design the chief",
+          "unread": false,
+          "where": "attn's tmux, attached in the split beside a board"
+        }
+      ],
+      "count": 2,
+      "id": "needs_you",
+      "label": "Needs you",
+      "matching": 2
+    },
+    {
+      "agents": [
+        {
+          "detail": "busy",
+          "folder": "/Users/test/projects/curio",
+          "for": "45s",
+          "id": "a-0000000000c3",
+          "since": "2026-10-16T11:59:15Z",
+          "status": "running",
+          "title": "curio",
+          "unread": false,
+          "where": "attn's tmux, detached: no terminal shows it"
+        }
+      ],
+      "count": 1,
+      "id": "running",
+      "label": "Running",
+      "matching": 1
+    },
+    {
+      "agents": [],
+      "count": 0,
+      "id": "waiting",
+      "label": "Waiting",
+      "matching": 0
+    },
+    {
+      "agents": [],
+      "count": 0,
+      "id": "paused",
+      "label": "Parked",
+      "matching": 0
+    }
+  ],
+  "counts": {
+    "needs_you": 2,
+    "paused": 0,
+    "running": 1,
+    "total": 3,
+    "unknown": 0,
+    "waiting": 0
+  },
+  "search": "token",
+  "trust": {
+    "level": "ok",
+    "summary": "all 3 agents reporting"
+  }
+}

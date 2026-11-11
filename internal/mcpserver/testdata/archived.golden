@@ -1,0 +1,23 @@
+1 of 1 agents off the board match “go”:
+- a-0000000000d4 “bump go” · done · you marked it done 1d ago · /Users/test/projects/infra
+  goal: “go 1.27”
+  done when: “CI green”
+---
+{
+  "agents": [
+    {
+      "ago": "1d",
+      "done_when": "CI green",
+      "folder": "/Users/test/projects/infra",
+      "goal": "go 1.27",
+      "id": "a-0000000000d4",
+      "left": "you marked it done",
+      "left_at": "2026-10-15T10:00:00Z",
+      "status": "done",
+      "title": "bump go"
+    }
+  ],
+  "matching": 1,
+  "search": "go",
+  "total": 1
+}

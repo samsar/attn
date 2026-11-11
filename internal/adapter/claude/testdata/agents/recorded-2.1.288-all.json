@@ -1,0 +1,92 @@
+[
+  {
+    "id": "a1b2c3d4",
+    "cwd": "/Users/test/projects/proj-0",
+    "kind": "background",
+    "startedAt": 1788545242271,
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "name": "proj-0-q0",
+    "state": "done"
+  },
+  {
+    "pid": 4276,
+    "cwd": "/Users/test/projects/proj-1",
+    "kind": "interactive",
+    "startedAt": 1790801837515,
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "name": "proj-1-q1",
+    "status": "busy"
+  },
+  {
+    "pid": 4729,
+    "cwd": "/Users/test/projects/proj-2",
+    "kind": "interactive",
+    "startedAt": 1790801897174,
+    "sessionId": "00000000-0000-4000-8000-000000000002",
+    "name": "proj-2-q2",
+    "status": "busy"
+  },
+  {
+    "pid": 5157,
+    "cwd": "/Users/test/projects/proj-3",
+    "kind": "interactive",
+    "startedAt": 1790802137026,
+    "sessionId": "00000000-0000-4000-8000-000000000003",
+    "name": "proj-3-q3",
+    "status": "idle"
+  },
+  {
+    "pid": 6829,
+    "cwd": "/Users/test/projects/proj-4",
+    "kind": "interactive",
+    "startedAt": 1790802443510,
+    "sessionId": "00000000-0000-4000-8000-000000000004",
+    "name": "proj-4-q4",
+    "status": "idle"
+  },
+  {
+    "pid": 6935,
+    "cwd": "/Users/test/projects/proj-5",
+    "kind": "interactive",
+    "startedAt": 1790802455097,
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "name": "proj-5-q5",
+    "status": "idle"
+  },
+  {
+    "pid": 7087,
+    "cwd": "/Users/test/projects/proj-6",
+    "kind": "interactive",
+    "startedAt": 1790802482437,
+    "sessionId": "00000000-0000-4000-8000-000000000006",
+    "name": "proj-6-q6",
+    "status": "idle"
+  },
+  {
+    "pid": 7190,
+    "cwd": "/Users/test/projects/proj-7",
+    "kind": "interactive",
+    "startedAt": 1790802491625,
+    "sessionId": "00000000-0000-4000-8000-000000000007",
+    "name": "proj-7-q7",
+    "status": "idle"
+  },
+  {
+    "pid": 50876,
+    "cwd": "/Users/test/projects/proj-8",
+    "kind": "interactive",
+    "startedAt": 1790888208685,
+    "sessionId": "00000000-0000-4000-8000-000000000008",
+    "name": "proj-8-q8",
+    "status": "idle"
+  },
+  {
+    "pid": 31823,
+    "cwd": "/Users/test/projects/proj-9",
+    "kind": "interactive",
+    "startedAt": 1790993844644,
+    "sessionId": "00000000-0000-4000-8000-000000000009",
+    "name": "proj-9-q9",
+    "status": "idle"
+  }
+]

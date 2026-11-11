@@ -1,0 +1,27 @@
+{
+  "id": "evt_fake0000000014",
+  "type": "form.created",
+  "created": 1792500068000,
+  "data": {
+    "form": {
+      "id": "frm_fake0001",
+      "sessionID": "ses_fakeroot0001",
+      "title": "Which fake option?",
+      "metadata": {
+        "kind": "question"
+      },
+      "fields": [
+        {
+          "key": "choice",
+          "type": "string",
+          "options": [
+            {
+              "value": "a",
+              "label": "PLANTED-option"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

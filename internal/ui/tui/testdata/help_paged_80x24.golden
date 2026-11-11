@@ -1,0 +1,24 @@
+ ┌▌                                                                             
+ └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
+ ─▌                                                                           ─ 
+  ▌ ▲ 24 more lines                                                           s 
+  ▌   D       done                          shift+tab  previous tab           
+  ▌   X       drop (asks first)             1          Overview                 
+ ━▌   e       edit card                     2 l        Transcript             ━ 
+  ▌                                         3          Conversations            
+ ▕▌ IN A TRANSCRIPT                         4          Events                 ▏ 
+ ▕▌   ⏎       whole output                  5          Background             ▏ 
+ ▕▌ › F       follow it again                                                 ▏ 
+  ▌   t       timestamps                  ANYWHERE                              
+  ▌   g home  first                         ?          these keys               
+ ▕▌   G end   last, following               : ctrl+k   the command palette    ▏ 
+ ▕▌                                         ctrl+z     show less              ▏ 
+ ▕▌                                         esc        back ←, always         ▏ 
+  ▌                                         ctrl+c     quit, always             
+  ▌                                                                             
+  ▌                                       IN THE KEYS VIEW                      
+  ▌                                         r          rebind the one selected  
+  ▌                                         ⌫          back to default          
+  ▌                                                                             
+ ─▌ Follow · on a transcript · default                                        ─ 
+  ▌                                                                           s 

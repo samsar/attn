@@ -1,0 +1,301 @@
+# golangci-lint v2 config — see https://golangci-lint.run/usage/configuration/
+#
+# Policy: every enabled linter finds real defects or outdated idioms in this
+# tree, and the tree stays at zero issues. A hit is fixed, or silenced at the
+# line with a //nolint that names one linter and says why (nolintlint
+# enforces both). The only config-level exclusions are the ones below, each
+# with its reason.
+#
+# What each linter is for:
+#   errcheck, errchkjson, errorlint, nilerr, nilnil  errors: unchecked,
+#       unchecked JSON, wrapped without %w, returned as nil, nil-and-nil
+#   bodyclose, noctx  resources and contexts: HTTP bodies closed, requests
+#       and dials that carry ctx
+#   gosec          subprocesses, file modes and other security footguns
+#   exhaustive     switches over enums name every member
+#   govet, staticcheck, unused, ineffassign, unconvert, copyloopvar
+#                  the standard correctness and dead-code set
+#   gocritic, revive  readability and suspicious constructs (revive's rules
+#       are listed explicitly below)
+#   modernize, intrange, usestdlibvars, perfsprint  current idioms: min/max,
+#       slices/maps, range-over-int, net/http constants, errors.New for
+#       constant messages
+#   prealloc, misspell  small wins
+#   depguard       clients stay on the API, test-only dependencies, the UI
+#       libraries stay in the UI, SQL stays behind the store
+#   nolintlint     keeps suppressions specific and explained
+
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  # The end-to-end test is linted too.
+  build-tags: [e2e]
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - depguard
+    - errcheck
+    - errchkjson
+    - errorlint
+    - exhaustive
+    - gocritic
+    - gosec
+    - govet
+    - ineffassign
+    - intrange
+    - misspell
+    - modernize
+    - nilerr
+    - nilnil
+    - noctx
+    - nolintlint
+    - perfsprint
+    - prealloc
+    - revive
+    - staticcheck
+    - unconvert
+    - unused
+    - usestdlibvars
+
+  settings:
+    depguard:
+      rules:
+        # Test-support packages import testing and the test-only
+        # dependencies by design, so they are the only non-test files
+        # allowed to. Deny matches by import-path prefix, which also covers
+        # testing/fstest and friends.
+        no-test-deps-in-prod:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/api/apitest/**"
+            - "!**/internal/store/sqlite/sqlitetest/**"
+            - "!**/internal/termtest/**"
+            - "!**/internal/node/nodetest/**"
+          deny:
+            - pkg: testing
+              desc: production code must not link the testing package
+            - pkg: github.com/getkin/kin-openapi
+              desc: kin-openapi checks the API against its spec in tests; it must never link into a binary
+            - pkg: github.com/charmbracelet/x/vt
+              desc: the terminal emulator draws the board in tests; it must never link into a binary
+            - pkg: github.com/creack/pty
+              desc: tests run the board in a pseudo-terminal; it must never link into a binary
+            - pkg: github.com/samsar/attn/internal/api/apitest
+              desc: apitest is test support; production code serves the API through internal/api
+            - pkg: github.com/samsar/attn/internal/store/sqlite/sqlitetest
+              desc: sqlitetest is test support; the daemon opens the store through internal/store/sqlite
+            - pkg: github.com/samsar/attn/internal/termtest
+              desc: termtest is test support; it replays what a terminal was sent
+            - pkg: github.com/samsar/attn/internal/node/nodetest
+              desc: nodetest is the node contract's test; production code reaches nodes through internal/node
+        # The state keeps its records through the store interface
+        # (internal/store); only the daemon, which opens attn.db, and test
+        # support know it is SQLite, and only the store speaks SQL.
+        store-boundary:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/daemon/**"
+            - "!**/internal/store/sqlite/**"
+            - "!**/internal/api/apitest/**"
+            - "!**/internal/adapter/opencode/**"
+          deny:
+            - pkg: github.com/samsar/attn/internal/store/sqlite
+              desc: open the store in internal/daemon; everything else keeps records through internal/store
+            - pkg: database/sql
+              desc: SQL stays in internal/store/sqlite
+            - pkg: modernc.org/sqlite
+              desc: the SQLite driver is internal/store/sqlite's
+            - pkg: github.com/pressly/goose
+              desc: migrations run in internal/store/sqlite
+            - pkg: github.com/samsar/attn/migrations
+              desc: internal/store/sqlite applies the migrations
+        # OpenCode's adapter reads OpenCode's own database, read-only, with
+        # the SQLite driver; attn's records stay behind internal/store.
+        opencode-reads-its-own-db:
+          list-mode: lax
+          files:
+            - "**/internal/adapter/opencode/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/samsar/attn/internal/store/sqlite
+              desc: open the store in internal/daemon; everything else keeps records through internal/store
+            - pkg: github.com/pressly/goose
+              desc: migrations run in internal/store/sqlite
+            - pkg: github.com/samsar/attn/migrations
+              desc: internal/store/sqlite applies the migrations
+        # The TUI and the API client see the daemon only through the HTTP
+        # API, so every client (and anyone else's) gets the same data and
+        # no client grows a private path to the daemon's internals. Tests
+        # may build fixtures from them.
+        clients-use-the-api:
+          list-mode: lax
+          files:
+            - "**/internal/ui/**"
+            - "**/internal/client/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/samsar/attn/internal/state
+              desc: clients read control-plane state through the API
+            - pkg: github.com/samsar/attn/internal/node
+              desc: clients read nodes through the API
+            - pkg: github.com/samsar/attn/internal/adapter
+              desc: clients never talk to a harness adapter
+            - pkg: github.com/samsar/attn/internal/api
+              desc: clients speak HTTP to the API; they never link the server
+            - pkg: github.com/samsar/attn/internal/daemon
+              desc: clients never run or start the daemon; cmd does
+            - pkg: github.com/samsar/attn/internal/store
+              desc: clients read what attn keeps through the API
+            - pkg: github.com/samsar/attn/internal/home
+              desc: clients are handed a socket path; cmd resolves the home
+            - pkg: github.com/samsar/attn/internal/procutil
+              desc: clients run subprocesses only through internal/terminal, whose adapters the board runs
+            - pkg: github.com/samsar/attn/internal/platform
+              desc: clients need no platform code; where an agent runs comes from the API
+        # The board links internal/terminal and its adapters, so they need
+        # no platform code either; placing a run is the node's, in
+        # internal/terminal/locate.
+        focusing-needs-no-platform:
+          list-mode: lax
+          files:
+            - "**/internal/terminal/**"
+            - "!**/internal/terminal/locate/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/samsar/attn/internal/platform
+              desc: focusing works from what the API says about a run; internal/terminal/locate reads the process table
+        # Focusing a tab is the board's alone: macOS grants the permission
+        # to control a terminal app to the terminal the board runs in, so
+        # the daemon never links the adapters or their osascript runner.
+        focusing-in-the-board:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/ui/**"
+            - "!**/internal/terminal/iterm2/**"
+            - "!**/internal/terminal/ghostty/**"
+            - "!**/internal/terminal/rex/**"
+          deny:
+            - pkg: github.com/samsar/attn/internal/terminal$
+              desc: only the board focuses tabs; the node places runs with internal/terminal/locate
+            - pkg: github.com/samsar/attn/internal/terminal/iterm2
+              desc: only the board focuses tabs
+            - pkg: github.com/samsar/attn/internal/terminal/ghostty
+              desc: only the board focuses tabs
+            - pkg: github.com/samsar/attn/internal/terminal/rex
+              desc: only the board focuses tabs
+        # The terminal UI libraries are the TUI's alone: the daemon and the
+        # CLI's plain output must not link them.
+        ui-libs-in-ui:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/ui/**"
+          deny:
+            - pkg: charm.land
+              desc: the terminal UI belongs to internal/ui; cmd calls tui.Run and tui.Snapshot
+    errcheck:
+      # Errors that carry nothing to act on: a deferred Close on something
+      # only read.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (io.ReadCloser).Close
+        # Rows.Err, checked after every loop, reports what Close would.
+        - (*database/sql.Rows).Close
+    exhaustive:
+      # A default does not make a switch exhaustive: new enum members must be
+      # handled on purpose.
+      default-signifies-exhaustive: false
+    gosec:
+      excludes:
+        - G104 # unchecked errors: errcheck owns them, with its exclusions
+        - G304 # file inclusion via variable: paths come from $ATTN_HOME and the Claude config dir, both the operator's own
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+    perfsprint:
+      # fmt.Sprintf("%s: %s", a, b) reads better than a + ": " + b.
+      strconcat: false
+    revive:
+      # revive's defaults minus exported and package-comments (doc comments
+      # are written where they help, not to satisfy a rule), plus the rules
+      # after the blank line.
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
+
+        - name: atomic
+        - name: bool-literal-in-expr
+        - name: constant-logical-expr
+        - name: datarace
+        - name: deep-exit
+        - name: defer
+        - name: early-return
+        - name: identical-branches
+        - name: import-shadowing
+        - name: modifies-value-receiver
+        - name: string-of-int
+        - name: struct-tag
+        - name: unconditional-recursion
+        - name: unnecessary-stmt
+        - name: unused-receiver
+        - name: use-any
+        - name: useless-break
+        - name: waitgroup-by-value
+
+  exclusions:
+    rules:
+      # Tests close what they open through t.Cleanup or not at all, talk to
+      # httptest servers without contexts, and use fixed temp paths and
+      # re-executed fake tools on purpose.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - bodyclose
+          - noctx
+          - gosec
+      # The CLI writes to the process's own stdout/stderr, where a failed
+      # write has no one left to report to.
+      - path: ^cmd/
+        linters:
+          - errcheck
+        text: fmt\.Fprint
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

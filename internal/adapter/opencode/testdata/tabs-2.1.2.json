@@ -1,0 +1,61 @@
+{
+  "tabs": [
+    {
+      "sessionID": "ses_fakeroot0001",
+      "title": "PLANTED-tab-title",
+      "active": true,
+      "busy": true,
+      "unread": "activity",
+      "attention": false,
+      "promptPulse": 0,
+      "renaming": false
+    },
+    {
+      "sessionID": "ses_fakedone0002",
+      "title": "PLANTED-tab-title",
+      "active": false,
+      "busy": false,
+      "attention": false,
+      "promptPulse": 0,
+      "renaming": false
+    },
+    {
+      "sessionID": "ses_fakefail0004",
+      "title": "PLANTED-tab-title",
+      "active": false,
+      "busy": false,
+      "unread": "error",
+      "attention": true,
+      "promptPulse": 0,
+      "renaming": false
+    }
+  ],
+  "route": {
+    "type": "session",
+    "sessionID": "ses_fakeroot0001"
+  },
+  "app": {
+    "version": "2.1.2",
+    "channel": "latest"
+  },
+  "sessions": {
+    "ses_fakeroot0001": {
+      "id": "ses_fakeroot0001",
+      "title": "PLANTED-session-title",
+      "model": {"id": "fake-model-1", "providerID": "opencode", "variant": "default"},
+      "location": {"directory": "/Users/test/projects/proj-1"}
+    },
+    "ses_fakedone0002": {
+      "id": "ses_fakedone0002",
+      "title": "PLANTED-session-title",
+      "model": {"id": "fake-model-2", "providerID": "opencode"},
+      "location": {"directory": "/Users/test/projects/proj-2"}
+    }
+  },
+  "models": {
+    "/Users/test/projects/proj-1": [
+      {"id": "fake-model-0", "modelID": "fake-model-0", "providerID": "opencode", "name": "PLANTED-model-name", "limit": {"context": 64000, "output": 8000}},
+      {"id": "fake-model-1", "modelID": "fake-model-1", "providerID": "opencode", "name": "PLANTED-model-name", "limit": {"context": 200000, "output": 32000}}
+    ]
+  }
+}

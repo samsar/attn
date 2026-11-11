@@ -1,0 +1,751 @@
+// Package opencode is attn's OpenCode 2 adapter. It observes sessions and
+// starts none. OpenCode's sessions live in a shared server, not in the TUIs
+// that show them, so a run is a session (opencode:<id>) and its pane is the
+// TUI showing it. attn's two plugins (plugin.go) report TUIs, servers and
+// events (events.go); session state and transcripts come from OpenCode's
+// database, read-only (db.go, messages.go, transcripts.go). The adapter
+// writes nothing of OpenCode's but attn's plugin folder, runs no opencode,
+// calls no server and never opens a credential.
+package opencode
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/terminal/locate"
+)
+
+// ID is OpenCode's harness id.
+const ID = model.HarnessOpenCode
+
+// Name is OpenCode's display name.
+const Name = "OpenCode"
+
+// keyPrefix begins an OpenCode run's key, which names a session, not a
+// process.
+const keyPrefix = "opencode:"
+
+// RunKey is the run key of OpenCode session id.
+func RunKey(session string) string { return keyPrefix + session }
+
+var (
+	_ harness.Harness     = (*Adapter)(nil)
+	_ harness.Hooked      = (*Adapter)(nil)
+	_ harness.Reported    = (*Adapter)(nil)
+	_ harness.Served      = (*Adapter)(nil)
+	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Versioned   = (*Adapter)(nil)
+)
+
+// Config configures an Adapter. The function fields are test seams; New
+// fills in the real ones when nil.
+type Config struct {
+	// Bin is OpenCode's executable (ATTN_OPENCODE_BIN, else config.yaml's
+	// path:); empty looks it up on PATH. It is only read for its version,
+	// never run.
+	Bin string
+	// Database is from DatabasePath; ConfigDir from ConfigDir.
+	Database  string
+	ConfigDir string
+	// Warmup is how long after start the adapter waits for the plugins to
+	// report before saying what sessions are doing. Zero waits for none.
+	Warmup time.Duration
+
+	LookPath func(string) (string, error)
+	// ProcInfo tells whether a reporting TUI or server is still alive, by
+	// its start time.
+	ProcInfo func(int) (platform.Proc, error)
+	// ProcArgs reads a command line; a server's executable path gives its
+	// version.
+	ProcArgs func(int) ([]string, error)
+	// Locate finds a TUI's tty and terminal app.
+	Locate func(int) (locate.Place, error)
+	Now    func() time.Time
+	Log    *slog.Logger
+	// Statements, for tests, sees each database statement run.
+	Statements func(query string)
+}
+
+// Adapter is OpenCode behind the harness interface. Take is called as hook
+// events arrive, Observe at each poll, the rest from anywhere.
+type Adapter struct {
+	cfg     Config
+	db      reader
+	started time.Time
+
+	// mu guards what the plugins reported and the last observation's view
+	// of it.
+	mu sync.Mutex
+	// tuis and servers are the reporting processes still alive at the last
+	// look, by process key.
+	tuis    map[string]*tui
+	servers map[string]*server
+	// gone is how each TUI that exited since the last observation went: on
+	// purpose if it said it was closing, else vanished.
+	gone map[string]model.Exit
+	// parents maps each subagent session to its parent; learned holds what
+	// events said since the last read began, which that read may miss.
+	parents map[string]string
+	learned map[string]string
+	// runs is the last observation's runs by session; work counts the
+	// claimed sessions under each.
+	runs map[string]run
+	work map[string]model.WorkCounts
+	// windows is each model's context window as a TUI last reported it;
+	// servedBy is the server that passed each root session's latest event.
+	windows  map[string]int64
+	servedBy map[string]string
+
+	// waiting counts transcript reads waiting for something new. warned
+	// and lockWarned (Unix nanoseconds) rate-limit the log's warnings about
+	// refused reads and a locked database.
+	waiting    atomic.Int32
+	warned     atomic.Int64
+	lockWarned atomic.Int64
+	// facts caches the last read of each session's facts (transcripts.go).
+	factsMu sync.Mutex
+	facts   map[string]factsRead
+
+	// pluginSeen and installed cache HooksInstalled's last look.
+	pluginMu   sync.Mutex
+	pluginSeen []fs.FileInfo
+	installed  bool
+}
+
+// tui is an OpenCode TUI that reports its tabs. terminalID is its iTerm2
+// session or Rex pane. A TUI also says closing when attn's plugin reloads,
+// so its tabs stand until its process goes. missed means an observation
+// found it gone without a closing report.
+type tui struct {
+	key        string
+	pid        int
+	start      time.Time
+	at         time.Time
+	tabs       []model.HookTab
+	screen     string
+	version    string
+	terminalID string
+	closing    bool
+	missed     bool
+	place      *locate.Place
+}
+
+// server is an OpenCode server that reported; version is read once.
+type server struct {
+	key     string
+	pid     int
+	start   time.Time
+	version *string
+}
+
+// run is a run of the last observation: its TUI's key ("" for a background
+// run) and, for a background run, how its last TUI let it go.
+type run struct {
+	pane string
+	left model.Exit
+}
+
+// New returns an adapter for cfg.
+func New(cfg Config) *Adapter {
+	if cfg.LookPath == nil {
+		cfg.LookPath = exec.LookPath
+	}
+	if cfg.ProcInfo == nil {
+		cfg.ProcInfo = platform.ProcInfo
+	}
+	if cfg.ProcArgs == nil {
+		cfg.ProcArgs = platform.ProcArgs
+	}
+	if cfg.Locate == nil {
+		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	return &Adapter{
+		cfg:      cfg,
+		db:       reader{path: cfg.Database, log: cfg.Statements},
+		started:  cfg.Now(),
+		tuis:     map[string]*tui{},
+		servers:  map[string]*server{},
+		gone:     map[string]model.Exit{},
+		parents:  map[string]string{},
+		learned:  map[string]string{},
+		runs:     map[string]run{},
+		work:     map[string]model.WorkCounts{},
+		windows:  map[string]int64{},
+		servedBy: map[string]string{},
+		facts:    map[string]factsRead{},
+	}
+}
+
+func (*Adapter) ID() string { return ID }
+
+func (*Adapter) Name() string { return Name }
+
+// Launch refuses: attn doesn't start OpenCode.
+func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
+	return harness.Command{}, fmt.Errorf("%w: attn doesn't start OpenCode agents yet", node.ErrCantStart)
+}
+
+// Matches reports whether argv is an OpenCode TUI.
+func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
+
+func (*Adapter) Interpret(e model.HookEvent) harness.Signal { return Interpret(e) }
+
+// Rules are all false for OpenCode: events match by session, its database
+// keeps no wait on you, and the adapter reports how each run ended.
+func (*Adapter) Rules() harness.Rules { return harness.Rules{} }
+
+// Recheck does nothing: every observation reads the database afresh.
+func (*Adapter) Recheck(string) {}
+
+func (*Adapter) InstalledVersion(path string) string { return InstalledVersion(path) }
+
+// Path is the configured OpenCode executable, else opencode on PATH; ""
+// if none.
+func (a *Adapter) Path() string {
+	if a.cfg.Bin != "" {
+		return a.cfg.Bin
+	}
+	path, err := a.cfg.LookPath("opencode")
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// HooksInstalled reports whether OpenCode's config holds attn's plugin
+// (from any attn), rereading the files only when they change.
+func (a *Adapter) HooksInstalled() bool {
+	a.pluginMu.Lock()
+	defer a.pluginMu.Unlock()
+	seen := make([]fs.FileInfo, len(pluginNames))
+	for i, name := range pluginNames {
+		info, err := os.Stat(filepath.Join(PluginDir(a.cfg.ConfigDir), name))
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				a.cfg.Log.Debug("can't read attn's plugin in OpenCode", "err", err)
+			}
+			a.pluginSeen, a.installed = nil, false
+			return false
+		}
+		seen[i] = info
+	}
+	if slices.EqualFunc(seen, a.pluginSeen, sameFile) {
+		return a.installed
+	}
+	a.installed = true
+	for _, name := range pluginNames {
+		a.installed = a.installed && beginsAsAttns(filepath.Join(PluginDir(a.cfg.ConfigDir), name))
+	}
+	a.pluginSeen = seen
+	return a.installed
+}
+
+// sameFile reports whether info matches seen by size and modification time.
+func sameFile(seen, info fs.FileInfo) bool {
+	return seen != nil && info != nil && seen.ModTime().Equal(info.ModTime()) && seen.Size() == info.Size()
+}
+
+// Take takes e as it arrives (harness.Reported). Plugin reports are kept
+// and return false. Any other event also marks its server as running, and
+// comes back for the node to link: a subagent's event under its root's
+// session, with Subagent set.
+func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch e.Event {
+	case ReportTabs:
+		a.reportTabs(e)
+		return e, false
+	case ReportServer:
+		a.noteServer(e)
+		return e, false
+	}
+	a.noteServer(e)
+	if e.Event == EventCreated && e.Parent != "" && e.Parent != e.SessionID {
+		a.parents[e.SessionID], a.learned[e.SessionID] = e.Parent, e.Parent
+	}
+	if e.SessionID == globalSession {
+		return e, false
+	}
+	if root := a.rootOf(e.SessionID); root != e.SessionID {
+		e.SessionID, e.Subagent = root, true
+	}
+	if key, _, _, ok := reporter(e); ok {
+		a.servedBy[e.SessionID] = key
+	}
+	return e, true
+}
+
+// reportTabs keeps a TUI's report unless it is older than the last one
+// (their hooks race). A closing TUI keeps its tabs until its process goes,
+// since its plugin also says closing when it reloads. Callers hold mu.
+func (a *Adapter) reportTabs(e model.HookEvent) {
+	t := a.tuiOf(e)
+	if t == nil || e.At.Before(t.at) {
+		return
+	}
+	t.at = e.At
+	t.closing = e.Kind == kindClosing
+	if !t.closing {
+		t.tabs, t.screen = e.Tabs, e.Screen
+	}
+	for _, tab := range e.Tabs {
+		if tab.Model != "" && tab.Window > 0 {
+			a.windows[tab.Model] = tab.Window
+		}
+	}
+	if e.Version != "" {
+		t.version = e.Version
+	}
+	if model.ValidTerminalID(e.TerminalID) {
+		t.terminalID = e.TerminalID
+	}
+}
+
+// tuiOf is the TUI that made e: the process in the hook's ancestry that the
+// report names (the hook's parent if it names none); else a known TUI with
+// that pid, which may have exited as its hook began, as after a closing
+// report, leaving the hook to launchd. A pid no ancestry has named is never
+// trusted on the report's word. Callers hold mu.
+func (a *Adapter) tuiOf(e model.HookEvent) *tui {
+	for _, key := range e.Ancestry {
+		pid, start, ok := node.ParseProcessKey(key)
+		if !ok || (e.PID != 0 && pid != e.PID) {
+			continue
+		}
+		t := a.tuis[key]
+		if t == nil {
+			t = &tui{key: key, pid: pid, start: start}
+			a.tuis[key] = t
+		}
+		return t
+	}
+	for _, t := range a.tuis {
+		if e.PID != 0 && t.pid == e.PID {
+			return t
+		}
+	}
+	return nil
+}
+
+// noteServer records the server that ran e's hook. Callers hold mu.
+func (a *Adapter) noteServer(e model.HookEvent) {
+	key, pid, start, ok := reporter(e)
+	if !ok {
+		return
+	}
+	if _, known := a.servers[key]; !known {
+		a.servers[key] = &server{key: key, pid: pid, start: start}
+	}
+}
+
+// reporter is the hook's parent process: the OpenCode TUI or server that
+// spawned attn hook opencode.
+func reporter(e model.HookEvent) (string, int, time.Time, bool) {
+	if len(e.Ancestry) == 0 {
+		return "", 0, time.Time{}, false
+	}
+	pid, start, ok := node.ParseProcessKey(e.Ancestry[0])
+	return e.Ancestry[0], pid, start, ok
+}
+
+// rootOf is session's root as far as parents knows. Callers hold mu.
+func (a *Adapter) rootOf(session string) string {
+	for range maxDepth {
+		parent, ok := a.parents[session]
+		if !ok {
+			break
+		}
+		session = parent
+	}
+	return session
+}
+
+// Shows reports whether a TUI shows session or its root, or it was a run
+// at the last observation (harness.Reported). A session no TUI shows (from
+// opencode run) is no run.
+func (a *Adapter) Shows(session string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root := a.rootOf(session)
+	if _, ok := a.runs[root]; ok {
+		return true
+	}
+	for _, t := range a.tuis {
+		if slices.ContainsFunc(t.sessions(), func(id string) bool { return a.rootOf(id) == root }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Server is the server running session (harness.Served): the live one that
+// passed its root's latest event, else the only one; false if none is known
+// or several run and none passed its events.
+func (a *Adapter) Server(session string) (int, time.Time, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.servers[a.servedBy[a.rootOf(session)]]
+	if !ok && len(a.servers) == 1 {
+		for _, only := range a.servers {
+			s, ok = only, true
+		}
+	}
+	if !ok {
+		return 0, time.Time{}, false
+	}
+	return s.pid, s.start, true
+}
+
+// Reporting counts the live reporting servers and TUIs at the last look.
+func (a *Adapter) Reporting() model.Reporting {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return model.Reporting{Servers: len(a.servers), TUIs: len(a.tuis)}
+}
+
+// Observe reports OpenCode's sessions as runs. A root session a live TUI
+// shows is an interactive run there; one whose turn continues after its
+// last TUI let it go is a background run until the turn ends. A session no
+// TUI showed (from opencode run) is never a run; a subagent's belongs to
+// its root. Without attn's plugin it sees nothing, and during warmup it
+// returns harness.NotYet. A missing database is empty unless sessions were
+// expected; then, or if it isn't OpenCode 2's or stays locked, Observe fails.
+func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
+	obs := harness.Observation{Path: a.Path()}
+	if !a.HooksInstalled() {
+		a.mu.Lock()
+		a.runs = map[string]run{}
+		a.mu.Unlock()
+		return obs, nil
+	}
+	if a.cfg.Now().Sub(a.started) < a.cfg.Warmup {
+		return obs, &harness.NotYet{Why: "waiting for attn's plugins in OpenCode to report, as attn has just started"}
+	}
+	a.mu.Lock()
+	a.prune()
+	want := a.wanted()
+	a.learned = map[string]string{}
+	a.mu.Unlock()
+
+	got, err := a.db.read(ctx, want)
+	switch {
+	case errors.Is(err, ErrNoDatabase) && len(want) > 0:
+		// The database moved or went while TUIs show sessions; that
+		// says nothing of how they ended.
+		return obs, fmt.Errorf("%w at %s, though attn's plugins in OpenCode report sessions", err, a.cfg.Database)
+	case errors.Is(err, ErrNoDatabase):
+		got = sessions{rows: map[string]session{}, root: map[string]string{}, usage: map[string]usage{}}
+	case err != nil:
+		return obs, err
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.learn(got)
+	obs.Runs, obs.Exits = a.place(got)
+	return obs, nil
+}
+
+// prune drops TUIs and servers whose processes have gone. A TUI that didn't
+// say it was closing gets one more observation, for a closing report its
+// hook may still be delivering, before it counts as vanished. Callers hold
+// mu.
+func (a *Adapter) prune() {
+	for key, t := range a.tuis {
+		switch {
+		case a.alive(t.pid, t.start):
+			t.missed = false
+		case !t.closing && !t.missed:
+			t.missed = true
+		default:
+			delete(a.tuis, key)
+			a.gone[key] = model.ExitVanished
+			if t.closing {
+				a.gone[key] = model.ExitOnPurpose
+			}
+		}
+	}
+	for key, s := range a.servers {
+		if !a.alive(s.pid, s.start) {
+			delete(a.servers, key)
+		}
+	}
+}
+
+// alive reports whether pid is still the process that began at start, not
+// a later one reusing the pid.
+func (a *Adapter) alive(pid int, start time.Time) bool {
+	p, err := a.cfg.ProcInfo(pid)
+	return err == nil && p.Start.Sub(start).Abs() <= platform.StartSlack
+}
+
+// wanted is the sessions to read: those the TUIs show and the last
+// observation's runs, sorted. Callers hold mu.
+func (a *Adapter) wanted() []string {
+	var ids []string
+	for _, t := range a.tuis {
+		ids = append(ids, t.sessions()...)
+	}
+	for session := range a.runs {
+		ids = append(ids, session)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// sessions is the sessions t shows in its tabs and on its screen.
+func (t *tui) sessions() []string {
+	out := make([]string, 0, len(t.tabs)+1)
+	for _, tab := range t.tabs {
+		out = append(out, tab.SessionID)
+	}
+	if t.screen != "" {
+		out = append(out, t.screen)
+	}
+	return out
+}
+
+// learn replaces parents with got's, plus what events said since the read
+// began. Callers hold mu.
+func (a *Adapter) learn(got sessions) {
+	parents := maps.Clone(got.root)
+	for _, s := range got.rows {
+		if s.Parent != "" {
+			parents[s.ID] = s.Parent
+		}
+	}
+	maps.Copy(parents, a.learned)
+	a.parents = parents
+}
+
+// place is the runs got shows, and how each of the last observation's runs
+// that is gone ended, by run key. Callers hold mu.
+func (a *Adapter) place(got sessions) ([]node.Run, map[string]model.Exit) {
+	served := len(a.servers) > 0
+	a.work = workOf(got, served)
+	shows := a.shows(got)
+	next := map[string]run{}
+	runs := make([]node.Run, 0, len(shows))
+	for root, ts := range shows {
+		pane := a.paneOf(root, ts)
+		runs = append(runs, a.runOf(got, root, served, pane))
+		next[root] = run{pane: pane.key}
+	}
+	exits := map[string]model.Exit{}
+	for root, prev := range a.runs {
+		if _, shown := next[root]; shown {
+			continue
+		}
+		left := prev.left
+		if prev.pane != "" {
+			left = a.letGo(prev.pane)
+		}
+		if row, ok := got.rows[root]; ok && isRoot(row) && !row.Suspended.IsZero() {
+			runs = append(runs, a.runOf(got, root, served, nil))
+			next[root] = run{left: left}
+			continue
+		}
+		exits[RunKey(root)] = left
+	}
+	slices.SortFunc(runs, func(x, y node.Run) int { return cmp.Compare(x.Key, y.Key) })
+	a.runs, a.gone = next, map[string]model.Exit{}
+	// servedBy matters only while a session is a run.
+	maps.DeleteFunc(a.servedBy, func(session, _ string) bool {
+		_, ok := next[session]
+		return !ok
+	})
+	return runs, exits
+}
+
+// shows maps each root session in got to the TUIs showing it, in key order;
+// showing a subagent's session shows its root. Callers hold mu.
+func (a *Adapter) shows(got sessions) map[string][]*tui {
+	keys := make([]string, 0, len(a.tuis))
+	for key := range a.tuis {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	shows := map[string][]*tui{}
+	for _, key := range keys {
+		t := a.tuis[key]
+		for _, id := range t.sessions() {
+			root := a.rootOf(id)
+			row, ok := got.rows[root]
+			if ok && isRoot(row) && !slices.Contains(shows[root], t) {
+				shows[root] = append(shows[root], t)
+			}
+		}
+	}
+	return shows
+}
+
+// isRoot reports whether s can be a run: not a subagent's, not archived.
+func isRoot(s session) bool { return s.Parent == "" && s.Archived.IsZero() }
+
+// paneOf picks root's pane from ts: the TUI with root in front or on
+// screen, else the first. Callers hold mu.
+func (a *Adapter) paneOf(root string, ts []*tui) *tui {
+	for _, t := range ts {
+		if a.rootOf(t.screen) == root {
+			return t
+		}
+		for _, tab := range t.tabs {
+			if tab.Active && tab.SessionID == root {
+				return t
+			}
+		}
+	}
+	return ts[0]
+}
+
+// tabOf is root's 1-based place among t's tabs: the first tab showing root,
+// else one showing a subagent under it. Nil if t has fewer than two tabs or
+// shows root only on screen. Callers hold mu.
+func (a *Adapter) tabOf(root string, t *tui) *model.Tab {
+	if len(t.tabs) < 2 {
+		return nil
+	}
+	i := slices.IndexFunc(t.tabs, func(tab model.HookTab) bool { return tab.SessionID == root })
+	if i < 0 {
+		i = slices.IndexFunc(t.tabs, func(tab model.HookTab) bool { return a.rootOf(tab.SessionID) == root })
+	}
+	if i < 0 {
+		return nil
+	}
+	return &model.Tab{N: i + 1, Of: len(t.tabs)}
+}
+
+// letGo is how TUI key let go of a session: on purpose if it lives (its
+// tab closed) or said it was closing, else vanished. Callers hold mu.
+func (a *Adapter) letGo(key string) model.Exit {
+	if exit, ok := a.gone[key]; ok {
+		return exit
+	}
+	return model.ExitOnPurpose
+}
+
+// runOf is root's run in pane (nil for a background run), including its
+// subagents' work and spend. A turn done while a subagent still runs sets
+// ShellLeft. Callers hold mu.
+func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.Run {
+	s := got.rows[root]
+	d := mapSession(s, served)
+	u := got.usage[root]
+	r := node.Run{
+		Key: RunKey(s.ID), Harness: ID, Kind: model.KindBackground, StartedAt: s.Created, Cwd: s.Directory,
+		Conversation: node.Conversation{
+			SessionID: s.ID, Title: titleOf(s), Model: cmp.Or(u.model, s.Model),
+			Context: node.Context{Tokens: u.tokens, Window: a.windows[u.model]},
+			Spent:   spentOf(got, root),
+		},
+		Activity: d.activity, Because: d.because, Detail: d.detail, ChangedAt: d.since, By: node.ByPoll,
+		Work: a.work[root],
+	}
+	r.ShellLeft = r.Because == model.BecauseTurnDone && r.Work.Any()
+	if pane != nil {
+		place := a.placeOf(pane)
+		r.Kind = model.KindInteractive
+		r.Pane = node.Pane{Key: pane.key, PID: pane.pid, StartedAt: pane.start}
+		r.Tab = a.tabOf(root, pane)
+		r.TTY, r.Terminal, r.Version = place.TTY, place.App, pane.version
+		if r.Terminal.NamesTab(pane.terminalID) {
+			r.TerminalID = pane.terminalID
+		}
+	}
+	if r.Version == "" {
+		r.Version = a.serverVersion()
+	}
+	return r
+}
+
+// spentOf sums root's spend with every session under it; OpenCode records
+// each session's own only.
+func spentOf(got sessions, root string) *model.Spent {
+	spent := got.rows[root].Spent
+	for id, r := range got.root {
+		if r != root {
+			continue
+		}
+		s := got.rows[id].Spent
+		spent.Input, spent.Output, spent.Reasoning = spent.Input+s.Input, spent.Output+s.Output, spent.Reasoning+s.Reasoning
+		spent.CacheRead, spent.CacheWrite, spent.CostUSD = spent.CacheRead+s.CacheRead, spent.CacheWrite+s.CacheWrite, spent.CostUSD+s.CostUSD
+	}
+	return &spent
+}
+
+// workOf counts each root's claimed subagent sessions; none count while no
+// server runs to hold the claims.
+func workOf(got sessions, served bool) map[string]model.WorkCounts {
+	out := map[string]model.WorkCounts{}
+	if !served {
+		return out
+	}
+	for id, root := range got.root {
+		if !got.rows[id].Suspended.IsZero() {
+			c := out[root]
+			c.Add(model.WorkSubagent)
+			out[root] = c
+		}
+	}
+	return out
+}
+
+// placeOf is where t runs, read once since a TUI never moves. Callers hold
+// mu.
+func (a *Adapter) placeOf(t *tui) locate.Place {
+	if t.place == nil {
+		place, err := a.cfg.Locate(t.pid)
+		if err != nil {
+			a.cfg.Log.Debug("can't tell where an OpenCode TUI runs", "pid", t.pid, "err", err)
+		}
+		t.place = &place
+	}
+	return *t.place
+}
+
+// serverVersion is the first version a running server's executable path
+// names, read once per server. Callers hold mu.
+func (a *Adapter) serverVersion() string {
+	keys := make([]string, 0, len(a.servers))
+	for key := range a.servers {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		s := a.servers[key]
+		if s.version == nil {
+			var v string
+			if argv, err := a.cfg.ProcArgs(s.pid); err == nil && len(argv) > 0 {
+				v = VersionOfPath(argv[0])
+			}
+			s.version = &v
+		}
+		if *s.version != "" {
+			return *s.version
+		}
+	}
+	return ""
+}

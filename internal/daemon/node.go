@@ -1,0 +1,207 @@
+package daemon
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"regexp"
+	"time"
+
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/nodelog"
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/platform"
+)
+
+var (
+	// ErrNodeRunning means another attn node already serves the home.
+	ErrNodeRunning = errors.New("attn node already serves this home")
+	// ErrNodeServes means a daemon won't serve a home a node serves.
+	ErrNodeServes = errors.New("an attn node serves this home")
+	// ErrDaemonServes means a node won't serve a home a daemon serves.
+	ErrDaemonServes = errors.New("an attn daemon serves this home")
+)
+
+// apart explains why a daemon and a node never serve one home.
+const apart = "a daemon and a node never serve one home: each would take half the hooks its spool holds"
+
+// Shapes of the ids a home keeps: a served node's (n- and 12 hex
+// characters) and this attn's (c- and 12).
+var (
+	servedID = regexp.MustCompile(`^n-[0-9a-f]{12}$`)
+	attnIDs  = regexp.MustCompile(`^c-[0-9a-f]{12}$`)
+)
+
+// NodeOptions configure ServeNode.
+type NodeOptions struct {
+	Home home.Home
+	// Log is the node's logger (NewLogger), writing to the home's node.log.
+	Log *slog.Logger
+	// NewNode builds the node to serve, as the daemon builds its own,
+	// logging to log.
+	NewNode func(log *slog.Logger) node.Node
+	// Executable is the file this attn runs, whose SHA-256 the handshake
+	// carries.
+	Executable string
+
+	// LockWait is how long to retry a held lock; zero means 2s.
+	LockWait time.Duration
+}
+
+// ServeNode serves the home's node on its socket until ctx ends; its tmux
+// and agents keep running after. There is one node per home (its lock,
+// node.pid), never in a home a daemon serves, nor a daemon in a node's.
+// Each takes its own lock before checking the other's, so the two never
+// both start. The node keeps its log in the home (node/log,
+// internal/node/nodelog), which the Mac reads after a dropped stream. It
+// fails with ErrNodeRunning when another node serves the home, and a
+// *Refusal when it won't serve until the cause is fixed.
+func ServeNode(ctx context.Context, opts NodeOptions) error {
+	log, h := opts.Log, opts.Home
+	if err := h.Ensure(log); err != nil {
+		return refusal(err, home.ErrForeignHome)
+	}
+	socket := h.NodeSocket()
+	if err := home.ValidateSocketPath(socket); err != nil {
+		return &Refusal{Err: err}
+	}
+	lock, err := takeLock(h.NodePIDFile(), cmp.Or(opts.LockWait, lockWait), ErrNodeRunning)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := lock.Release(); err != nil {
+			log.Error("release the node's lock", "err", err)
+		}
+	}()
+	switch held, pid, err := ProbeLock(h.PIDFile()); {
+	case err != nil:
+		return err
+	case held:
+		return &Refusal{Err: fmt.Errorf("%w (pid %d): %s", ErrDaemonServes, pid, apart)}
+	}
+	if err := os.Chdir(h.Path); err != nil {
+		return fmt.Errorf("enter attn home: %w", err)
+	}
+	id, err := nodeID(h)
+	if err != nil {
+		return err
+	}
+	// Before the node reads any start: a restarted node must key its runs as
+	// its predecessor did, since its log compares its first view against them.
+	if err := platform.KeepBootTime(h.NodeBootFile()); err != nil {
+		log.Warn("can't keep the boot time process starts are read from: a node restarted may key its runs anew", "err", err)
+	}
+	hash, err := wire.HashFile(opts.Executable)
+	if err != nil {
+		log.Warn("can't hash the node's binary; its handshake says no hash", "err", err)
+	}
+	n := opts.NewNode(log)
+	info := n.Info()
+	info.ID = id
+	logged, err := nodelog.Open(n, nodelog.Options{Dir: h.NodeLogDir(), Node: id, Log: log})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := logged.Close(); err != nil {
+			log.Error("close the node's log", "err", err)
+		}
+	}()
+	hello := wire.Self(info, hash)
+	srv := wire.NewServer(logged, hello, log)
+	ln, err := listen(ctx, socket)
+	if err != nil {
+		return refusal(err, errNotASocket)
+	}
+	nodeCtx, stopNode := context.WithCancel(context.WithoutCancel(ctx))
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		if err := logged.Run(nodeCtx); !errors.Is(err, context.Canceled) {
+			log.Error("node stopped", "err", err)
+		}
+	}()
+	log.Info("node ready", "pid", os.Getpid(), "node", id, "version", hello.Version, "commit", hello.Commit,
+		"hash", hash, "socket", socket)
+	err = srv.Serve(ctx, ln)
+	stopNode()
+	<-ran
+	if err == nil {
+		log.Info("node stopped serving", "cause", context.Cause(ctx))
+	}
+	return err
+}
+
+// OpenNodeLog opens h's node.log for appending, rotating it first once
+// past 10 MiB. The node logs there, whoever started it.
+func OpenNodeLog(h home.Home) (*os.File, error) {
+	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+		return nil, err
+	}
+	if err := rotateLog(h.NodeLog()); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(h.NodeLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the node's log: %w", err)
+	}
+	return f, nil
+}
+
+// nodeID returns the home's node id, minted when a node first serves it
+// and kept in node/id (0600). Two hosts reaching one node tell it apart by
+// it, and its log is numbered by it. The caller holds the node's lock, so
+// no one else mints it meanwhile.
+func nodeID(h home.Home) (string, error) {
+	if err := os.MkdirAll(h.NodeDir(), 0o700); err != nil {
+		return "", fmt.Errorf("make the node's directory: %w", err)
+	}
+	return keptID(h.NodeIDFile(), "n-", servedID, "node")
+}
+
+// attnID returns this attn's id, minted when the daemon first holds a host
+// and kept in the home's id file (0600). A host's node follows the attn
+// that first acknowledges its log, by this id, and refuses others. The
+// caller holds the daemon's lock, so no one else mints it meanwhile.
+func attnID(h home.Home) (string, error) {
+	return keptID(h.AttnIDFile(), "c-", attnIDs, "attn")
+}
+
+// keptID returns the id at path matching shape, or mints prefix plus 12
+// hex characters there, written atomically so a process stopped mid-write
+// never leaves half an id. what names whose id it is.
+func keptID(path, prefix string, shape *regexp.Regexp, what string) (string, error) {
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		id := string(bytes.TrimSpace(b))
+		if !shape.MatchString(id) {
+			return "", fmt.Errorf("%s holds no %s id attn wrote; remove it, and attn mints another", path, what)
+		}
+		return id, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("read the %s's id: %w", what, err)
+	}
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("mint the %s's id: %w", what, err)
+	}
+	id := prefix + hex.EncodeToString(raw)
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, []byte(id+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("keep the %s's id: %w", what, err)
+	}
+	if err := os.Rename(temp, path); err != nil {
+		return "", fmt.Errorf("keep the %s's id: %w", what, err)
+	}
+	return id, nil
+}

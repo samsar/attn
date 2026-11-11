@@ -1,0 +1,445 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/samsar/attn/internal/chief"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
+)
+
+// Recovery. At start, and whenever the hosted runs need judging (an agent
+// ended, the poll found a run attn.db didn't know, a run started, you
+// archived an agent), the daemon judges them against what attn's tmux hosts.
+// It resumes the agents whose runs were lost with their server, a few at a
+// time; stops the runs attn ends (resumes skipped because you archived the
+// agent meanwhile, and the Claudes that done or drop ends); then ends the
+// server once it hosts nothing. Resume on an agent whose process has ended
+// works the same way.
+//
+// A resume starts in your login shell's environment, since no shell of yours
+// launched it. A conversation that never began, so Claude keeps no
+// transcript of it, is begun afresh. A resume cut short by the daemon
+// stopping is left starting, for the next daemon to start again under its
+// run id.
+
+const (
+	// resumeConcurrency is how many resumes start at once: each waits up to
+	// startWait for Claude to list its session, and a reboot can bring back many
+	// agents.
+	resumeConcurrency = 3
+	// hostingTimeout bounds listing the runtime that runs are judged against;
+	// tmux answers in milliseconds.
+	hostingTimeout = 5 * time.Second
+	// resumeWait bounds a resume you ask for: your login shell (5s at most),
+	// then the start, which waits up to startWait for Claude to list it, within
+	// the client's own request timeout.
+	resumeWait = 13 * time.Second
+)
+
+// Causes of a failed resume, as the log names them (state.Reason).
+const (
+	causeLoginShell       = "login_shell"
+	causeFolderGone       = "folder_gone"
+	causeFolderUnreadable = "folder_unreadable"
+	causeNotAFolder       = "not_a_folder"
+	causeNoTranscript     = "no_transcript"
+	causeCantStart        = "cant_start"
+	causeTmux             = "tmux_error"
+	causeChiefRefused     = "chief_refused"
+	causeChiefHome        = "chief_home"
+)
+
+// RunRecovery recovers the agents attn hosts until ctx ends: at once and
+// whenever the hosted runs need judging. It restarts the resumes a previous
+// daemon left starting, judges the runs, resumes the lost ones, and ends an
+// idle server. The state judges nothing lost and offers no resume to restart
+// until it has observed the agents (the first successful poll), which then
+// has the runs judged.
+func (s *Server) RunRecovery(ctx context.Context) {
+	for {
+		s.resume(ctx, s.opts.State.OpenResumes(s.opts.Now()))
+		s.recover(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.opts.State.Hosting():
+		case <-s.judgeSoon:
+		}
+	}
+}
+
+// recover judges the hosted runs, resumes the lost ones, then judges again,
+// which notes the server of the runs it started. It stops the runs attn ends
+// and judges again, which ends their records (or, while a stopped Claude is
+// still exiting, leaves them for the poll that sees it end). It ends the
+// server when it hosts nothing.
+func (s *Server) recover(ctx context.Context) {
+	judged, ok := s.judgeHosting(ctx)
+	if ok && len(judged.Resumes) > 0 {
+		s.log.Info("resuming the agents attn's tmux lost", "agents", len(judged.Resumes))
+		s.resume(ctx, judged.Resumes)
+		judged, ok = s.judgeHosting(ctx)
+		s.resume(ctx, judged.Resumes)
+	}
+	if ok && len(judged.Stop) > 0 {
+		s.stop(ctx, judged.Stop)
+		judged, ok = s.judgeHosting(ctx)
+	}
+	if ok {
+		s.forgetUnstopped()
+	}
+	if !ok || !judged.Idle {
+		return
+	}
+	if _, err := s.opts.Node.EndIdle(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("can't end attn's tmux server, which hosts nothing", "err", err)
+	}
+}
+
+// stop stops runs that should not run: those of resumes skipped as they
+// started, and those whose Claude you had attn end. A run that won't stop
+// (tmux refused or didn't answer) is retried at every poll until it does, or
+// until it ends some other way (forgetUnstopped), logged once each way. The
+// state's log says why each is stopped.
+func (s *Server) stop(ctx context.Context, runs []string) {
+	for _, run := range runs {
+		err := s.opts.Node.Stop(ctx, run)
+		switch {
+		case err == nil:
+			delete(s.unstopped, run)
+			s.log.Info("stopped a run attn ends", "run", run)
+		case ctx.Err() != nil:
+		case !s.unstopped[run]:
+			s.unstopped[run] = true
+			s.log.Warn("can't stop a run attn ends; trying again at every poll until it stops", "run", run, "err", err)
+		}
+	}
+}
+
+// forgetUnstopped forgets each run logged as won't-stop that attn no longer
+// stops because its record ended some other way (its server seen gone, say),
+// logging that once.
+func (s *Server) forgetUnstopped() {
+	for run := range s.unstopped {
+		if !s.opts.State.Stopping(run) {
+			delete(s.unstopped, run)
+			s.log.Info("no longer stopping a run attn ends: it ended", "run", run)
+		}
+	}
+}
+
+// judgeHosting lists the runtime and judges the hosted runs against it while
+// no run starts, so the listing has every started run. A run whose server
+// the listing doesn't name is judged lost once the node says that server is
+// gone.
+func (s *Server) judgeHosting(ctx context.Context) (state.Judged, bool) {
+	s.starts.Lock()
+	defer s.starts.Unlock()
+	listing, cancel := context.WithTimeout(ctx, hostingTimeout)
+	defer cancel()
+	h, err := s.opts.Node.Hosting(listing)
+	switch {
+	case errors.Is(err, node.ErrCantStart):
+		return state.Judged{}, false
+	case err != nil:
+		if ctx.Err() == nil {
+			s.log.Warn("can't list attn's tmux to judge the runs it hosts; judging them when it next can", "err", err)
+		}
+		return state.Judged{}, false
+	}
+	judged := s.opts.State.JudgeHosting(h, s.opts.Node.ServerGone, s.opts.Now())
+	s.hub.publish(s.opts.State.Seq())
+	return judged, true
+}
+
+// resume starts resumes, at most resumeConcurrency at once, in your login
+// shell's environment (read once for them all), and logs how they went.
+func (s *Server) resume(ctx context.Context, resumes []state.Resume) {
+	if len(resumes) == 0 {
+		return
+	}
+	env, envErr := s.recoveryEnv(ctx)
+	var (
+		mu    sync.Mutex
+		ended = map[model.OperationState]int{}
+		g     errgroup.Group
+	)
+	g.SetLimit(resumeConcurrency)
+	for _, res := range resumes {
+		g.Go(func() error {
+			// The operation and the agent record how each went.
+			op, _ := s.startResume(ctx, res, env, envErr)
+			mu.Lock()
+			ended[op.State]++
+			mu.Unlock()
+			return nil
+		})
+	}
+	_ = g.Wait() // every one returns nil
+	s.log.Info("how the resumes went", "started", ended[model.OperationStarted],
+		"starting", ended[model.OperationStarting], "failed", ended[model.OperationFailed], "skipped", ended[model.OperationSkipped])
+}
+
+// recoveryEnv is your login shell's environment for a recovery's resumes,
+// read a second time if your shell timed out, as it may right after the Mac
+// starts.
+func (s *Server) recoveryEnv(ctx context.Context) ([]string, error) {
+	env, err := s.loginEnv(ctx)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		s.log.Info("your login shell ran out of time; reading it once more")
+		env, err = s.loginEnv(ctx)
+	}
+	return env, err
+}
+
+// loginEnv is your login shell's environment, or an error when the daemon
+// has no way to read it.
+func (s *Server) loginEnv(ctx context.Context) ([]string, error) {
+	if s.opts.LoginEnv == nil {
+		return nil, errors.New("this daemon can't read your login shell's environment")
+	}
+	return s.opts.LoginEnv(ctx)
+}
+
+// startResume starts res in the node's runtime, in env (or not, for envErr),
+// and records the outcome: started; still starting while Claude hasn't
+// listed its run, which the poll settles; failed with a reason (no
+// environment, folder gone, no conversation to resume, Claude exiting as it
+// starts, tmux missing); skipped, starting nothing, because you archived its
+// agent meanwhile; or, cut short by the daemon stopping, still starting for
+// the next daemon. err is the node's error, which the caller may answer
+// with.
+func (s *Server) startResume(ctx context.Context, res state.Resume, env []string, envErr error) (model.Operation, error) {
+	switch {
+	case cutShort(ctx):
+		return res.Op, ctx.Err()
+	case envErr != nil:
+		why := "attn couldn't read your login shell's environment to start it in: " + firstLine(envErr.Error())
+		return s.resumeFailed(res, state.Reason{Cause: causeLoginShell, Text: why}), envErr
+	}
+	afresh, why := s.resumeCheck(ctx, res)
+	if why.Text != "" {
+		return s.resumeFailed(res, why), nil
+	}
+	s.opts.State.ResumeAfresh(res.Op.ID, afresh, s.opts.Now())
+	s.hub.publish(s.opts.State.Seq())
+	starting, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
+	op, spec, started, err := s.startResumeRun(starting, res, env, afresh)
+	if !started {
+		return s.resumeEnded(op), nil
+	}
+	if cutShort(ctx) {
+		// Whatever the node did, the next daemon starts the run again under
+		// its run id, which never starts anything twice.
+		return res.Op, ctx.Err()
+	}
+	signal(s.judgeSoon)
+	if err != nil {
+		return s.resumeFailed(res, s.resumeFailure(err, res, spec, afresh)), err
+	}
+	// The run the node saw is news to the agent the state shows.
+	s.Sync()
+	return s.resumeEnded(s.opts.State.ResumeStarted(res.Op.ID, s.opts.Now())), nil
+}
+
+// startResumeRun starts res's run, resuming its conversation or beginning it
+// afresh, unless the resume was skipped meanwhile because you archived its
+// agent. It reports whether it started; it returns the resume as is when it
+// didn't, and the run it asked the node for when it did. The chief's desk
+// resumes with its current recipe (chiefSpec), never what it last started
+// with.
+//
+// It checks under the lock every start holds shared and judging holds
+// exclusively, so a resume skipped before then starts nothing and the run of
+// one skipped after is in the listing the next judging stops it by. It notes
+// the run's server before any judging, which judges the run by it.
+func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []string, afresh bool) (model.Operation, node.RunSpec, bool, error) {
+	s.starts.RLock()
+	defer s.starts.RUnlock()
+	if op, open := s.opts.State.Starting(res.Op.ID); !open {
+		return op, node.RunSpec{}, false, nil
+	}
+	spec := node.RunSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session}
+	if afresh {
+		spec.Resume, spec.Begin = "", res.Session
+	}
+	if s.isChief(res.Dir) {
+		var err error
+		if spec, err = s.chiefSpec(spec, env); err != nil {
+			return res.Op, node.RunSpec{}, true, err
+		}
+	}
+	started, err := s.opts.Node.Start(ctx, spec)
+	s.opts.State.StartedOn(res.Op.Run, started.Server, s.opts.Now())
+	return res.Op, spec, true, err
+}
+
+// cutShort reports whether ctx was canceled. Only the daemon stopping
+// cancels a resume (a request's own deadline expires instead), and a resume
+// cut short is left starting for the next daemon.
+func cutShort(ctx context.Context) bool { return errors.Is(ctx.Err(), context.Canceled) }
+
+// resumeFailed records that res didn't start, and why.
+func (s *Server) resumeFailed(res state.Resume, why state.Reason) model.Operation {
+	return s.resumeEnded(s.opts.State.ResumeFailed(res.Op.ID, why, s.opts.Now()))
+}
+
+// resumeEnded tells the watch streams that op, a resume, ended.
+func (s *Server) resumeEnded(op model.Operation) model.Operation {
+	s.hub.publish(s.opts.State.Seq())
+	return op
+}
+
+// resumeCheck says how res starts, or why it can't: its folder is gone, or
+// is the chief of staff's home via a link or in other case (the state
+// refuses that path, as it records the desk's), or Claude keeps no transcript
+// of its conversation and would refuse to resume it. Without a transcript, a
+// conversation that never began (no message sent, so Claude wrote none) is
+// begun afresh (afresh is true); one that had begun can't be. A move runs
+// this check before it ends its Claude.
+func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool, why state.Reason) {
+	switch info, err := os.Stat(res.Dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, state.Reason{Cause: causeFolderGone, Text: fmt.Sprintf("its folder, %s, is gone", res.Dir)}
+	case err != nil:
+		return false, state.Reason{Cause: causeFolderUnreadable, Text: fmt.Sprintf("attn can't look at its folder, %s: %s", res.Dir, firstLine(err.Error()))}
+	case !info.IsDir():
+		return false, state.Reason{Cause: causeNotAFolder, Text: fmt.Sprintf("its folder, %s, isn't a folder any more", res.Dir)}
+	case !s.isChief(res.Dir) && s.opts.State.ChiefFolder(res.Dir):
+		return false, state.Reason{Cause: causeChiefHome, Text: state.WhyInChiefHome}
+	}
+	t, err := s.opts.Node.Transcript(ctx, node.TranscriptQuery{Harness: res.Harness, SessionID: res.Session, Cwd: res.Dir, Limit: 1})
+	switch {
+	case err != nil || !t.Missing:
+		return false, state.Reason{}
+	case res.Begun:
+		return false, state.Reason{Cause: causeNoTranscript, Text: whyNoTranscript}
+	}
+	return true, state.Reason{}
+}
+
+// whyNoTranscript is why attn can't resume a begun conversation whose
+// transcript Claude no longer has: Claude prunes a conversation's transcript
+// after 30 days unused, or it was removed.
+const whyNoTranscript = "its conversation's transcript is gone"
+
+// resumeFailure says why the node didn't start res: err is its error, spec
+// the run asked for, afresh whether it began the conversation afresh. When
+// the desk's Claude exits it says so in the chief's words, then gives the
+// command that shows why (deskCommand), which the state can't build.
+func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, afresh bool) state.Reason {
+	if refusal, ok := errors.AsType[*chief.Refusal](err); ok {
+		return state.Reason{Cause: causeChiefRefused, Text: refusal.Reason}
+	}
+	switch {
+	case errors.Is(err, node.ErrExited) && s.isChief(res.Dir):
+		why := s.opts.State.WhyExited(res.Dir, res.Session, afresh) + "; to see why, run this in a terminal: " + deskCommand(spec)
+		return state.Reason{Cause: state.CauseExited, Text: why}
+	case errors.Is(err, node.ErrExited):
+		return state.Reason{Cause: state.CauseExited, Text: s.opts.State.WhyExited(res.Dir, res.Session, afresh)}
+	case errors.Is(err, node.ErrCantStart):
+		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
+	}
+	return state.Reason{Cause: causeTmux, Text: "attn's tmux failed: " + firstLine(err.Error())}
+}
+
+// resumeHosted resumes an agent whose process has ended in the node's runtime
+// (u, attn agent resume) and answers with the agent and the resume once its
+// run starts (or as it starts, if Claude hasn't listed it yet), or why not:
+// 409 cant-resume (it failed, or was skipped because you archived the agent),
+// or, when the node can't start runs, 409 process-ended with how to pick it
+// up yourself. It returns false, answering nothing, for an agent whose
+// process lives, which Act resumes. The start outlives the request, bounded,
+// and a request already taken under its key is answered from its operation.
+func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string) bool {
+	id := r.PathValue("id")
+	res, ok, err := s.opts.State.BeginResume(id, key, s.opts.Now())
+	s.hub.publish(s.opts.State.Seq())
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, err.Error())
+		return true
+	case errors.Is(err, state.ErrEnded):
+		writeProblem(w, r, http.StatusConflict, problemProcessEnded, err.Error())
+		return true
+	case errors.Is(err, state.ErrCantResume):
+		writeProblem(w, r, http.StatusConflict, problemCantResume, err.Error())
+		return true
+	case errors.Is(err, state.ErrKeyReused):
+		writeProblem(w, r, http.StatusUnprocessableEntity, problemKeyReused, err.Error())
+		return true
+	case err != nil:
+		s.serverError(w, r, err)
+		return true
+	case !ok:
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resumeWait)
+	defer cancel()
+	stopWatching := context.AfterFunc(s.stopping, cancel)
+	defer stopWatching()
+	op := res.Op
+	if res.New {
+		env, envErr := s.loginEnv(ctx)
+		op, err = s.startResume(ctx, res, env, envErr)
+		if errors.Is(err, node.ErrCantStart) {
+			writeProblem(w, r, http.StatusConflict, problemProcessEnded, s.cantHostRefusal(id, err))
+			return true
+		}
+	} else if op, err = s.opts.State.WaitOperation(ctx, op.ID); err != nil {
+		s.serverError(w, r, err)
+		return true
+	}
+	if op.State == model.OperationFailed || op.State == model.OperationSkipped {
+		writeProblem(w, r, http.StatusConflict, problemCantResume, op.Detail)
+		return true
+	}
+	d, err := s.opts.State.Agent(id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return true
+	}
+	s.writeJSON(w, r, model.ActionResult{Agent: d.Agent, Operation: &op})
+	return true
+}
+
+// cantHostRefusal says why attn can't resume agent id here (err from the
+// node: tmux missing or too old, or no claude), and how to pick it up
+// yourself.
+func (s *Server) cantHostRefusal(id string, err error) string {
+	why := firstLine(err.Error())
+	d, aerr := s.opts.State.Agent(id)
+	if aerr != nil {
+		return why
+	}
+	return fmt.Sprintf("its process has ended, and attn can't start Claude here (%s); to pick it up, run this in a terminal: %s",
+		why, strings.Join(d.Agent.PickUp(), " && "))
+}
+
+// firstLine is the first line of s, as a problem or a card quotes an error.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// signal wakes whoever waits on ch without blocking: ch has room for one
+// signal, and a pending one already says everything.
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}

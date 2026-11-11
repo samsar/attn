@@ -1,0 +1,581 @@
+// Package state is attn's control-plane state: the agents it follows, your
+// intents, their runs' activity, the board, trust, and the change sequence.
+// What you set persists in attn.db; activity is observed and held in memory.
+package state
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"iter"
+	"log/slog"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+// HarnessClaude is Claude Code's id: attn's default harness, and the one the
+// API's single-harness fields describe (kept for one release). Every agent and
+// hosted run names its own harness.
+const HarnessClaude = model.HarnessClaude
+
+// maxErrorRunes caps the store error the trust verdict quotes.
+const maxErrorRunes = 200
+
+// storeTimeout bounds one store read or write. Writes don't take the caller's
+// context: a change commits whole or not at all, whoever asked and whether they
+// are still waiting.
+const storeTimeout = 5 * time.Second
+
+// Options describe what State serves beyond the node's snapshots.
+type Options struct {
+	// Start is when the daemon started. The change sequence begins at its Unix
+	// milliseconds, so a restarted daemon's sequence never overlaps the last
+	// one's and every client resets.
+	Start time.Time
+	// NodeID is the node the runs come from ("local").
+	NodeID string
+	// HomeDir is the user's home directory, shown as "~".
+	HomeDir         string
+	Daemon          model.DaemonInfo
+	ClaudeConfigDir string
+	// Hosts says the node starts runs in a runtime, so an agent whose process
+	// has ended can be resumed there.
+	Hosts bool
+	// Harnesses lists the harnesses the node runs, in its handshake's order;
+	// DefaultHarness is the one a run starts on when none is asked for
+	// (config.yaml's, else HarnessClaude).
+	Harnesses      []node.HarnessInfo
+	DefaultHarness string
+	// ChiefHome is the chief of staff's home: the agent attn hosts there is the
+	// chief's desk, on no column (chief.go). Empty for none.
+	ChiefHome string
+	Store     store.Store
+	Log       *slog.Logger
+}
+
+// State is safe for concurrent use. Reads return copies.
+type State struct {
+	opts  Options
+	store store.Store
+	log   *slog.Logger
+
+	mu     sync.Mutex
+	seq    uint64
+	agents map[string]agent // by id: the agents attn follows
+	// fresh is the agents as of the last snapshot that observed anything and
+	// was saved. Change events and run rules are judged against it, so a change
+	// seen while attn.db can't be written is recorded once it can.
+	fresh map[string]agent
+	// observed is the agents as of the last snapshot that observed anything,
+	// saved or not. since is judged against it, so a change is dated when it
+	// was seen, even while attn.db can't be written.
+	observed map[string]agent
+	// health is how often the node observes and how each harness's observations
+	// are going, per its last snapshot; read it through healthOf.
+	health node.Health
+	// hosts is how each host the node holds beside its own is answering, per
+	// its last snapshot (node.Snapshot's Hosts); a host's agents are judged by
+	// it (observes, reachOf).
+	hosts      []node.Host
+	trust      model.Trust
+	observedAt time.Time
+	// heard is when each live run's hooks last reported, by run key. It isn't
+	// part of what a change compares, or every hook would be a change.
+	heard map[string]time.Time
+	// strays holds the last snapshot's runs naming no harness the node runs, by
+	// run key: skipped and each logged once (placed).
+	strays map[string]bool
+	// usage is the usage windows of the account the agents draw on; samples are
+	// the windows Claude fetched anew, held until a write keeps them
+	// (usage.go).
+	usage   model.AccountUsage
+	samples []store.UsageSample
+	// storeErr is why the last write failed and storeFailingSince when writes
+	// began failing; empty and zero while they work.
+	storeErr          string
+	storeFailingSince time.Time
+	// timers is signalled when an intent with an Until is set.
+	timers chan struct{}
+	// archived is the store's off-board agents as last read; archivedRead says
+	// no write has come since, and only a write changes them.
+	archived     []store.Archived
+	archivedRead bool
+	// mergeBackedUp says attn.db was copied before the daemon's first merge.
+	mergeBackedUp bool
+	// replies are the replies being typed or waiting for Claude to take them,
+	// by operation id; opsChanged is closed and replaced whenever an operation
+	// changes (WaitOperation).
+	replies    map[string]store.Operation
+	opsChanged chan struct{}
+	// hosted is the live hosted runs by run id; resuming the starting resumes
+	// and notes each resumed agent's card note, by agent id; judge is signalled
+	// when the hosted runs need judging (hosted.go).
+	hosted   map[string]store.Hosted
+	resuming map[string]store.Operation
+	notes    map[string]resumedNote
+	judge    chan struct{}
+	// polled says the state has taken an observation since start; until then
+	// nothing is judged lost. left holds a previous daemon's resumes for
+	// OpenResumes; awaiting, started resumes Claude hasn't listed.
+	polled   bool
+	left     map[string]bool
+	awaiting map[string]bool
+	// stopping maps run id to agent for runs attn must stop (skipped resumes,
+	// and Claudes ended by archiving). skippedRuns says when each agent's last
+	// skipped resume's run began, to recognize it when Claude lists it late.
+	stopping    map[string]string
+	skippedRuns map[string]span
+	// exits records, by run id, when judging first found a stopped run whose
+	// Claude attn ends still exiting with its session gone, and whether the log
+	// has said it outlived exitWait.
+	exits map[string]exitWatch
+	// unconfirmed says the last judging left a run unjudged because its server
+	// didn't answer; unanswered holds those servers, and cantTell says the node
+	// couldn't tell whether a server runs. Each change is logged once.
+	unconfirmed bool
+	unanswered  map[string]bool
+	cantTell    bool
+	// unshown says the last judging found a hosted run with no visible agent
+	// process (its Claude exiting with its pane open, or not listed yet). Every
+	// poll judges the runs again while that holds.
+	unshown bool
+	// restarts are the open restarts by agent id, one each; restartDue is
+	// signalled when one has a step for the caller (restart.go).
+	restarts   map[string]restart
+	restartDue chan struct{}
+	// moves are the waiting or ending moves by agent id, one each (a starting
+	// one is among resuming); moveDue is signalled when one has a step for the
+	// caller (move.go).
+	moves   map[string]move
+	moveDue chan struct{}
+	// argsKept marks the live runs, by key, whose arguments as the node read
+	// them attn.db keeps: each is written once per daemon.
+	argsKept map[string]bool
+	// chiefs maps each agent attn hosted in the chief's home to when its newest
+	// run there began (chief.go); desk is what the state keeps of the desk's
+	// reloads and of a requested new desk (desk.go).
+	chiefs map[string]time.Time
+	desk   deskLife
+	// positions is the state's position in each host's log, by host, as attn.db
+	// keeps it; taking is the host whose record ApplyHost is taking, judged as
+	// one answering with a view that stands (hostlog.go).
+	positions map[string]node.Position
+	taking    *node.Host
+}
+
+// agent is what the state holds about one agent: its row and what its live run
+// is doing. It is comparable, so any change to what a client shows is a change
+// of the map's values.
+type agent struct {
+	rec store.Agent
+	// run is the key of its live run, empty once that has ended.
+	run string
+	// pane is the run key of the session that parked its conversation in this
+	// run (a background job) and shows it; that session is also a live run of
+	// the agent's while it shows the job.
+	pane string
+	// startedBy is the run whose conversation started this run, a background
+	// job (claude --bg); it sits under that run's agent.
+	startedBy string
+	// started is when its live run's process began, as the node says;
+	// background work begun before then went with an earlier process.
+	started time.Time
+	pid     int
+	// tty, terminal and terminalID say where its live run is; runID is its id
+	// in attn's runtime when hosted; attached and attachedIn say whether and
+	// where a terminal shows it.
+	tty        string
+	terminal   model.Terminal
+	terminalID string
+	runID      string
+	attached   bool
+	attachedIn model.Place
+	// shownBy is the run of attn's runtime whose pane shows its live run, a
+	// background job, when attn hosts the session that parked it there; zero
+	// otherwise.
+	shownBy model.ShownBy
+	// tab is its live run's place among the tabs of the TUI showing it, when
+	// that TUI has more than one; zero otherwise. A value, so agents still
+	// compare with ==.
+	tab      model.Tab
+	activity model.Activity
+	because  model.Because
+	// background says only background work keeps it running, its turn over;
+	// work is how much runs; shellLeft says a shell command it left still runs.
+	background bool
+	work       model.WorkCounts
+	shellLeft  bool
+	detail     string
+	// pending is what its live run asks you for, as its hooks said.
+	pending model.Pending
+	// context, model, spent and version describe its live conversation; spent
+	// is a value so the same spend reported again is no change.
+	context node.Context
+	model   string
+	spent   model.Spent
+	spends  bool
+	version string
+	// since is when it entered its activity; changed is when the node last said
+	// it did, which a turn begun and ended between observations moves but since
+	// doesn't.
+	since   time.Time
+	changed time.Time
+	// known is what its run was last seen doing other than unknown, which moves
+	// are judged from, so a poll that couldn't tell is never mistaken for a
+	// move.
+	known doing
+}
+
+// doing is what a run is doing: its activity, why it needs you, and whether it
+// runs only in the background, its own turn over.
+type doing struct {
+	activity   model.Activity
+	because    model.Because
+	background bool
+}
+
+func (a agent) doing() doing { return doing{a.activity, a.because, a.background} }
+
+func doingOf(r node.Run) doing { return doing{r.Activity, r.Because, r.Background} }
+
+// New returns the state over opts.Store, following the agents the daemon held
+// when it last stopped, and takes up its unfinished operations. Activity is
+// unknown until the first poll.
+func New(opts Options) (*State, error) {
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
+	if opts.DefaultHarness == "" {
+		opts.DefaultHarness = HarnessClaude
+	}
+	if !slices.ContainsFunc(opts.Harnesses, func(h node.HarnessInfo) bool { return h.ID == opts.DefaultHarness }) {
+		opts.Log.Error("the default harness isn't one the node runs", "harness", opts.DefaultHarness, "runs", harnessIDs(opts.Harnesses))
+	}
+	s := &State{
+		opts:        opts,
+		store:       opts.Store,
+		log:         opts.Log,
+		seq:         uint64(opts.Start.UnixMilli()),
+		agents:      map[string]agent{},
+		fresh:       map[string]agent{},
+		observed:    map[string]agent{},
+		heard:       map[string]time.Time{},
+		timers:      make(chan struct{}, 1),
+		replies:     map[string]store.Operation{},
+		opsChanged:  make(chan struct{}),
+		hosted:      map[string]store.Hosted{},
+		resuming:    map[string]store.Operation{},
+		notes:       map[string]resumedNote{},
+		judge:       make(chan struct{}, 1),
+		left:        map[string]bool{},
+		awaiting:    map[string]bool{},
+		stopping:    map[string]string{},
+		skippedRuns: map[string]span{},
+		exits:       map[string]exitWatch{},
+		unanswered:  map[string]bool{},
+		restarts:    map[string]restart{},
+		restartDue:  make(chan struct{}, 1),
+		moves:       map[string]move{},
+		moveDue:     make(chan struct{}, 1),
+		argsKept:    map[string]bool{},
+		chiefs:      map[string]time.Time{},
+		positions:   map[string]node.Position{},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	followed, err := s.store.Followed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the agents attn follows: %w", err)
+	}
+	start := stamp(opts.Start)
+	for _, f := range followed {
+		a := agent{rec: f.Agent, run: f.RunKey, activity: model.ActivityUnknown, detail: "unknown: not polled yet", since: start}
+		if f.RunKey == "" {
+			a.activity, a.detail = model.ActivityEnded, detailEnded
+		}
+		s.agents[f.Agent.ID] = a
+	}
+	live, err := s.store.LiveHosted(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the runs attn hosts: %w", err)
+	}
+	for _, h := range live {
+		s.hosted[h.RunID] = h
+		if h.Ending {
+			s.stopping[h.RunID] = h.AgentID
+		}
+	}
+	if err := s.loadChiefs(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadLastReload(ctx); err != nil {
+		return nil, err
+	}
+	logs, err := s.store.HostLogs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load where attn stands in its hosts' logs: %w", err)
+	}
+	for _, l := range logs {
+		s.positions[l.Host] = node.Position{Node: l.Node, Epoch: l.Epoch, Seq: l.Seq, At: l.At}
+	}
+	open, err := s.store.OpenOperations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the operations a daemon left unfinished: %w", err)
+	}
+	if err := s.recoverRestarts(open); err != nil {
+		return nil, err
+	}
+	if err := s.recoverMoves(open); err != nil {
+		return nil, err
+	}
+	if err := s.recoverReplies(open, start); err != nil {
+		return nil, err
+	}
+	skipped, err := s.store.SkippedHosted(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the runs of the resumes attn skipped: %w", err)
+	}
+	for _, run := range skipped {
+		s.skipped(s.hosted[run])
+	}
+	for _, op := range open {
+		// A starting move is a resume of its agent's conversation.
+		if op.Kind == model.OperationResume || op.Kind == model.OperationMove && op.State == model.OperationStarting {
+			s.takeResumed(op)
+			s.followResumed(op.AgentID, start)
+			s.left[op.ID] = true
+		}
+	}
+	s.trust = s.judgeTrust()
+	s.trust.Since = start
+	return s, nil
+}
+
+// harnessIDs returns the harnesses' ids, in order.
+func harnessIDs(harnesses []node.HarnessInfo) []string {
+	ids := make([]string, 0, len(harnesses))
+	for _, h := range harnesses {
+		ids = append(ids, h.ID)
+	}
+	return ids
+}
+
+// AgentID returns the id a new agent gets, derived from the run it was first
+// seen in so ids stay stable. Once given, an id is kept in the store, and a run
+// or conversation known there brings its agent back.
+func AgentID(nodeID, key string) string {
+	sum := sha256.Sum256([]byte("attn/agent/v1\x00" + nodeID + "\x00" + key))
+	return "a-" + hex.EncodeToString(sum[:6])
+}
+
+// Seq returns the current change sequence.
+func (s *State) Seq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq
+}
+
+// Touch advances the change sequence for a change outside the agents (your
+// keys), so watch streams make clients refetch, and returns it.
+func (s *State) Touch() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	return s.seq
+}
+
+// Timers is signalled when an intent that ends by itself is set, so whoever
+// waits for the next one can wait for it instead.
+func (s *State) Timers() <-chan struct{} { return s.timers }
+
+// Board returns the board, narrowed by search when it has words: columns hold
+// only matching agents (by title and folder) with their count, while the
+// board's counts stay whole.
+func (s *State) Board(search string) model.Board {
+	search = cleanSearch(search)
+	words := searchWords(search)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	shown := slices.DeleteFunc(s.sorted(), s.underParent)
+	counts, columns := board(shown)
+	for i, c := range columns {
+		columns[i].Rows = slices.DeleteFunc(c.Rows, func(a model.Agent) bool { return !matches(a, words) })
+		columns[i].Matching = len(columns[i].Rows)
+	}
+	installed := s.healthOf(HarnessClaude).Version
+	return model.Board{
+		View: "board", Seq: s.seq, ObservedAt: s.observedAt, Search: search, Counts: counts, Columns: columns,
+		Installed: installed, Behind: countBehind(shown, HarnessClaude, installed), Harnesses: s.versions(shown),
+	}
+}
+
+// versions counts, per harness whose install names its version and in the
+// node's order, how many shown agents run an older version than the installed
+// one. Callers hold mu.
+func (s *State) versions(shown []model.Agent) []model.HarnessVersions {
+	out := []model.HarnessVersions{}
+	for h := range s.harnessHealths() {
+		if h.Version != "" {
+			out = append(out, model.HarnessVersions{ID: h.Harness, Installed: h.Version, Behind: countBehind(shown, h.Harness, h.Version)})
+		}
+	}
+	return out
+}
+
+// countBehind counts the agents of harness in shown, on the board, that run an
+// older version than installed.
+func countBehind(shown []model.Agent, harness, installed string) int {
+	n := 0
+	for _, a := range shown {
+		if a.State.OnBoard() && a.Harness == harness && model.Behind(a.Version, installed) {
+			n++
+		}
+	}
+	return n
+}
+
+// healthOf returns how the node's observations of harness are going; zero for a
+// harness the node doesn't run. Callers hold mu.
+func (s *State) healthOf(harness string) node.HarnessHealth { return s.health.Harness(harness) }
+
+// harnessHealths yields how the node's observations of each harness it runs are
+// going, in order. Callers hold mu.
+func (s *State) harnessHealths() iter.Seq[node.HarnessHealth] {
+	return slices.Values(s.health.Harnesses)
+}
+
+// observing reports whether the node's view of harness stands: it has observed
+// it and that isn't stale. Only what it observes counts as a change; a quiet
+// harness's runs show as unknown with nothing changed. Callers hold mu.
+func (s *State) observing(harness string) bool {
+	h := s.healthOf(harness)
+	return !h.Stale && !h.LastSuccess.IsZero()
+}
+
+// observingAny reports whether the node's view of any harness stands. Callers
+// hold mu.
+func (s *State) observingAny() bool {
+	for h := range s.harnessHealths() {
+		if s.observing(h.Harness) {
+			return true
+		}
+	}
+	return false
+}
+
+// Agents returns every agent attn follows, in attention order, except the chief
+// of staff's desk.
+func (s *State) Agents() model.AgentList {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return model.AgentList{Seq: s.seq, Agents: s.sorted()}
+}
+
+// sorted returns every agent's view in attention order, except the chief of
+// staff's desk, which is on no column or count. Callers hold mu.
+func (s *State) sorted() []model.Agent {
+	views := make([]model.Agent, 0, len(s.agents))
+	for id, a := range s.agents {
+		if !s.isChief(id) {
+			views = append(views, s.view(a))
+		}
+	}
+	sortByAttention(views)
+	return views
+}
+
+// replace makes next the agents and reports whether that, the resulting trust
+// verdict, or changed (something else) changed anything a client shows; only
+// then does the sequence advance. Callers hold mu.
+func (s *State) replace(next map[string]agent, changed bool, now time.Time) bool {
+	changed = changed || !maps.Equal(s.agents, next)
+	s.agents = next
+	return s.settle(changed, now)
+}
+
+// settle judges trust again and advances the sequence when it or anything else
+// changed. Callers hold mu.
+func (s *State) settle(changed bool, now time.Time) bool {
+	trust := s.judgeTrust()
+	trust.Since = s.trust.Since
+	if trust.Level != s.trust.Level {
+		trust.Since = now
+	}
+	if trust.Level != s.trust.Level || trust.Summary != s.trust.Summary {
+		changed = true
+	}
+	s.trust = trust
+	if changed {
+		s.seq++
+		s.observedAt = now
+	}
+	return changed
+}
+
+// stored records how the last write went: a failure is logged once at the start
+// of a streak and shows in the trust verdict until a write succeeds. Callers
+// hold mu.
+func (s *State) stored(err error, now time.Time) {
+	switch {
+	case err == nil && s.storeErr != "":
+		s.log.Info("attn.db writable again")
+		s.storeErr, s.storeFailingSince = "", time.Time{}
+	case err != nil && s.storeErr == "":
+		s.log.Error("attn.db write failed; what you set isn't kept until it works", "err", err)
+		s.storeFailingSince = now
+		s.storeErr = firstLine(err.Error())
+	case err != nil:
+		s.storeErr = firstLine(err.Error())
+	}
+}
+
+// folderOf returns how a card names where an agent works: the cwd's last
+// element, ~ for the home directory, ? when Claude didn't say.
+func folderOf(cwd, home string) string {
+	switch {
+	case cwd == "":
+		return "?"
+	case home != "" && filepath.Clean(cwd) == filepath.Clean(home):
+		return "~"
+	}
+	return filepath.Base(cwd)
+}
+
+// stamp returns t as the state keeps times: truncated to the millisecond as the
+// store keeps them and without a monotonic reading, so a time compares equal to
+// itself after a trip through the store and agents compare with ==.
+func stamp(t time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return time.UnixMilli(t.UnixMilli())
+}
+
+// firstLine returns the first line of s, cleaned, as the trust verdict quotes
+// an error.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return textutil.Clean(line, maxErrorRunes)
+}
+
+func storeCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), storeTimeout)
+}
+
+func isNotFound(err error) bool { return errors.Is(err, store.ErrNotFound) }
+
+// sortedKeys returns m's keys in order, for deterministic writes.
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
+}

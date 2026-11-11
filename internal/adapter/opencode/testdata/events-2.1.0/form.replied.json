@@ -1,0 +1,12 @@
+{
+  "id": "evt_fake0000000016",
+  "type": "form.replied",
+  "created": 1792500069000,
+  "data": {
+    "id": "frm_fake0001",
+    "sessionID": "ses_fakeroot0001",
+    "answer": {
+      "choice": "PLANTED-answer"
+    }
+  }
+}

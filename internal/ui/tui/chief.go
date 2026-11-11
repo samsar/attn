@@ -1,0 +1,456 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
+)
+
+// The chief of staff: a Claude session attn hosts beside the board. ~ (and
+// ` by default) shows it in the board's place, starting it if needed, as
+// Enter does for an attn-hosted agent; ctrl+\ returns. While it waits on
+// you unseen, its location-bar hint and the tab title say why (title.go).
+// The palette's Chief opens its view: the desk and its life, its errands
+// (errands.go), and how to start it; n there starts a new desk, as attn
+// chief --new does, after the running one's turn ends.
+
+// chiefStartTimeout bounds asking the daemon for the desk: a resume reads
+// your login shell (up to 5 s) and waits for Claude to list it (8 s). It
+// must stay above the client's own bound.
+const chiefStartTimeout = 25 * time.Second
+
+// chiefNewRow is the palette's row that begins a new desk.
+const chiefNewRow = "chief_new"
+
+// chiefStartedMsg is the daemon's answer for the desk: running, or why not.
+type chiefStartedMsg struct {
+	chief model.Chief
+	err   error
+}
+
+// onChief asks the daemon for the desk, which starts it if none runs, then
+// shows it in the board's place as Enter does for an attn-hosted agent. One
+// at a time with Enter, o, b, s and N.
+func (m Model) onChief() (tea.Model, tea.Cmd) { return m.askChief(false) }
+
+// askChief is onChief; fresh asks the daemon for a new desk instead of
+// resuming the last.
+func (m Model) askChief(fresh bool) (tea.Model, tea.Cmd) {
+	if m.opening != nil {
+		return m.stillOpening()
+	}
+	what := "Starting the chief"
+	switch {
+	case fresh:
+		what = "Starting a new chief desk"
+	case m.chief.Running:
+		what = "Going to the chief"
+	}
+	ctx, api, env := m.ctx, m.api, m.environ()
+	return m.begin(what, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, chiefStartTimeout)
+		defer cancel()
+		ch, err := api.StartChief(ctx, model.ChiefRequest{Env: env, New: fresh}, client.NewIdempotencyKey())
+		return chiefStartedMsg{chief: ch, err: err}
+	})
+}
+
+// newChiefItem is the palette row that starts a new desk, as attn chief
+// --new does: the running one ends after its turn, then the new one starts.
+func (m Model) newChiefItem() paletteItem {
+	it := newItem(kindAction, chiefNewRow, "New chief desk", "", actionSynonyms[keys.Chief], "afresh", "again")
+	it.detail = "a new conversation, as attn chief --new"
+	if m.chief.Running {
+		it.detail = "a new conversation once the one running ends its turn, as attn chief --new"
+	}
+	return it
+}
+
+// newDeskWaits is the toast for a new desk requested while one runs.
+const newDeskWaits = "The chief's desk ends once its turn does; a new one begins then"
+
+// onChiefStarted goes to the desk the daemon answered with, as Enter does
+// for an attn-hosted agent, or says why it couldn't.
+func (m Model) onChiefStarted(msg chiefStartedMsg) (tea.Model, tea.Cmd) {
+	m.endOpening()
+	if msg.err != nil {
+		m.addToast(toastErr, chiefRefused(msg.err))
+		return m, nil
+	}
+	m.chief = cleanChief(msg.chief)
+	if m.chief.NewDeskWaits() {
+		m.addToast(toastInfo, newDeskWaits)
+		return m, nil
+	}
+	desk, ok := deskOf(m.chief)
+	if !ok {
+		m.addToast(toastErr, "The chief didn't start: attn chief, in a terminal, says why")
+		return m, nil
+	}
+	return m.enter(desk)
+}
+
+// chiefRefused says why the daemon didn't start the desk: its own words, or
+// that the daemon predates the chief.
+func chiefRefused(err error) string {
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Status == http.StatusNotFound {
+		return "This daemon is an attn from before the chief: attn daemon restart runs this one"
+	}
+	return "Couldn't open the chief: " + cleanErr(err)
+}
+
+// deskOf is the desk to open for c: its agent once the harness has listed
+// its run; while it starts (including a resume, whose agent shows ended
+// until Claude lists it), its run, which attn attach takes by id too.
+func deskOf(c model.Chief) (model.Agent, bool) {
+	switch {
+	case !c.Running || c.Run == nil:
+		return model.Agent{}, false
+	case c.Desk != nil && c.Desk.RunID == c.Run.ID:
+		return *c.Desk, true
+	}
+	return model.Agent{
+		ID: c.Run.ID, Title: "the chief", Runtime: model.RuntimeTmux, RunID: c.Run.ID, Cwd: c.Run.Dir,
+		Activity: model.ActivityUnknown,
+	}, true
+}
+
+// cleanChief cleans every string in c.
+func cleanChief(c model.Chief) model.Chief {
+	c.Harness, c.Home, c.Config, c.CantStart = clean(c.Harness), clean(c.Home), clean(c.Config), clean(c.CantStart)
+	if c.Lifecycle != nil {
+		l := cleanLifecycle(*c.Lifecycle)
+		c.Lifecycle = &l
+	}
+	if c.Run != nil {
+		r := *c.Run
+		r.ID, r.Dir = clean(r.ID), clean(r.Dir)
+		c.Run = &r
+	}
+	if c.Desk != nil {
+		d := cleanAgent(*c.Desk)
+		c.Desk = &d
+	}
+	return c
+}
+
+// chiefWhy says what the desk waits on you for: its reply, a question,
+// your OK, that it stopped, or, for unknown reasons, just that it waits.
+func chiefWhy(b model.Because) string {
+	switch b {
+	case model.BecauseTurnDone:
+		return "chief replied"
+	case model.BecauseQuestion:
+		return "chief has a question"
+	case model.BecauseApproval, model.BecauseDialog:
+		return "chief needs your OK"
+	case model.BecauseError, model.BecauseExited:
+		return "chief stopped"
+	}
+	return "chief is waiting"
+}
+
+// chiefHint is the chief's hint, first among the location bar's keys: its
+// key and "chief", unless config.yaml says chief: off. The hint never
+// lights up; what the desk waits for is the app bar's job (chiefWaits).
+func (m Model) chiefHint() string {
+	b, ok := m.keys.binding(keys.Chief)
+	if !ok || !slices.Contains(b.Views, m.keyView()) || m.chief.Off {
+		return ""
+	}
+	return m.pal.keyHints(m.keys.cap(keys.Chief), "chief")
+}
+
+// chiefWaits is the app bar's top-right text: what the desk waits on you
+// for (chiefWhy), while it waits, you haven't looked since, and the board's
+// data is trustworthy; else "".
+func (m Model) chiefWaits() string {
+	if !m.chief.WaitsOnYou() || !m.haveData || m.stale {
+		return ""
+	}
+	return chiefWhy(m.chief.Desk.Because)
+}
+
+// openChief opens the chief's view, one level in from the board.
+func (m Model) openChief() (Model, tea.Cmd) {
+	var closed tea.Cmd
+	if m.open.id != "" {
+		closed = m.closeAgent()
+	}
+	m.archived, m.chiefOpen, m.errand = archivedView{}, true, listView{}
+	return m, tea.Batch(closed, m.requestFetch())
+}
+
+// onChiefKey handles a key in the chief's view: Esc and back return to the
+// board, the chief's key opens the desk, the rest are shared keys.
+func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	if k == keys.Esc {
+		m.chiefOpen = false
+		return m, nil
+	}
+	n := 0
+	if m.errands != nil {
+		n = len(m.errands.Errands)
+	}
+	switch name := m.keys.in(model.KeyViewChief, k); name {
+	case keys.Back:
+		m.chiefOpen = false
+		return m, nil
+	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
+		m.errand.row, m.errand.start = moved(name, m.errand.row, m.errand.start, n, m.errandsRoom())
+	case keys.OpenErrandAgent:
+		if e, ok := m.errandSelected(); ok {
+			return m.openAgent(model.Agent{ID: e.Agent, Title: e.Title}, tabOverview)
+		}
+	case keys.NewChief:
+		return m.askChief(true)
+	default:
+		return m.onSharedKey(name)
+	}
+	return m, nil
+}
+
+// chiefBody is the chief's view, w×h: the desk (running or not, state and
+// reason, since when, harness, Claude version and model, home and config
+// folder), then its errands (errandsLines) in the remaining room, then how
+// to start it, and why attn can't if it can't, where that fits.
+func (m Model) chiefBody(w, h int) string {
+	if !m.haveData {
+		faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+		return "\n" + lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render("loading the chief's desk…"))
+	}
+	lines := m.deskSection(w)
+	lines = append(lines, m.errandsLines(w, max(h-len(lines), 1))...)
+	if start := append([]string{"", m.sectionTitle("HOW TO START IT")}, m.startLines(m.chief, w)...); len(lines)+len(start) <= h {
+		lines = append(lines, start...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// deskSection is the chief view's first section, w cells wide: title, desk
+// (deskLines), then a blank line.
+func (m Model) deskSection(w int) []string {
+	return append(append([]string{m.sectionTitle("THE DESK")}, m.deskLines(m.chief, w)...), "")
+}
+
+// deskLines is where the desk is, as rows, with its life while it runs
+// (lifeLines).
+func (m Model) deskLines(c model.Chief, w int) []string {
+	state, since := m.deskState(c), "–"
+	if d := c.Desk; d != nil {
+		since = model.FormatSince(m.now.Sub(d.Since)) + " ago"
+	}
+	claude := "–"
+	if d := c.Desk; d != nil && (d.Version != "" || d.Model != "") {
+		version := d.Version
+		if l := c.Lifecycle; l != nil && l.Claude != "" && l.Installed != "" && l.Installed != l.Claude {
+			version = l.Claude + " · " + l.Installed + " installed"
+		}
+		claude = strings.Join(nonEmpty(version, d.Model), " · ")
+	}
+	lines := []string{
+		m.row("state", state, w),
+		m.row("since", since, w),
+		m.row("harness", orDash(c.Harness), w),
+		m.row("claude", claude, w),
+		m.row("home", orDash(c.Home), w),
+		m.row("config", orDash(c.Config), w),
+	}
+	if c.Running {
+		lines = append(lines, m.row("attach", "attn attach chief", w))
+	}
+	if l := c.Lifecycle; l != nil {
+		lines = append(lines, m.lifeLines(*l, w)...)
+	}
+	if c.Off {
+		lines = append(lines, m.row("chief:", "off, in config.yaml: attn starts no desk; one running runs on until you end it", w))
+	}
+	return lines
+}
+
+// lifeLines is the running desk's life, as rows: since when attn last
+// started it, the build, its context, a pending reload and why, the last
+// reload, a requested new desk, and shift change (not available yet).
+func (m Model) lifeLines(l model.ChiefLifecycle, w int) []string {
+	running := "–"
+	if !l.StartedAt.IsZero() {
+		running = "since " + model.FormatSince(m.now.Sub(l.StartedAt)) + " ago"
+	}
+	lines := []string{
+		m.row("running", running, w),
+		m.row("build", m.buildWords(l), w),
+		m.row("context", m.contextText(l.Context, meterForm{bar: fullGauge}), w),
+	}
+	if r := l.Reload.Waiting; r != nil {
+		lines = append(lines, m.row("reload", reloadWaitWords(*r), w))
+	}
+	if r := l.Reload.Last; r != nil {
+		lines = append(lines, m.row("last reload", m.lastReloadWords(*r), w))
+	}
+	if nd := l.NewDesk; nd != nil {
+		lines = append(lines, m.row("new desk", newDeskWords(*nd), w))
+	}
+	return append(lines, m.row("shift change", "not yet", w))
+}
+
+// buildWords is the build that started the desk and whether it is attn's:
+// "v0.9.0 · attn's", "v0.8.0 · attn is v0.9.0 now", or that attn can't tell
+// (it reloads once it can).
+func (m Model) buildWords(l model.ChiefLifecycle) string {
+	switch {
+	case l.Build == "":
+		return "unknown: attn reloads the desk once it can"
+	case l.BuildCurrent:
+		return l.Build + " · attn's"
+	case m.status.Daemon.Version != "":
+		return l.Build + " · attn is " + m.status.Daemon.Version + " now"
+	}
+	return l.Build + " · not attn's"
+}
+
+// reloadWaitWords describes a pending reload: what it reloads onto, its
+// other causes, then what it waits for, or that attn restarts the desk now.
+func reloadWaitWords(r model.ReloadWaiting) string {
+	var parts []string
+	if onto := model.ReloadOnto(r.Causes, r.Build, r.Claude); onto != "" {
+		parts = append(parts, "onto "+onto)
+	}
+	for _, c := range r.Causes {
+		if c == model.ReloadPrompt || c == model.ReloadRecipe {
+			parts = append(parts, c.Reason())
+		}
+	}
+	if r.State == model.OperationStarting {
+		return strings.Join(append(parts, "restarting the desk now"), " · ")
+	}
+	return strings.Join(append(parts, "waits for "+orDash(r.Waits)), " · ")
+}
+
+// lastReloadWords describes the last reload: how long ago, why, and how it
+// went.
+func (m Model) lastReloadWords(r model.ReloadLast) string {
+	went := "done"
+	switch r.State {
+	case model.OperationFailed:
+		went = "failed: " + r.Why
+	case model.OperationSkipped:
+		went = "called off: " + r.Why
+	case model.OperationTyping, model.OperationSent, model.OperationDelivered, model.OperationUnconfirmed, model.OperationStarting,
+		model.OperationStarted, model.OperationWaiting, model.OperationSaving, model.OperationEnding:
+	}
+	return model.FormatSince(m.now.Sub(r.At)) + " ago · " + model.ReloadReasons(r.Causes) + " · " + went
+}
+
+// newDeskWords describes a requested new desk: what it waits for, or why it
+// didn't start.
+func newDeskWords(nd model.ChiefNewDesk) string {
+	if nd.Failed != "" {
+		return "didn't begin: " + nd.Failed
+	}
+	return "begins once this one ends its turn: waits for " + orDash(nd.Waits)
+}
+
+// cleanLifecycle cleans every string in l.
+func cleanLifecycle(l model.ChiefLifecycle) model.ChiefLifecycle {
+	l.Build, l.Claude, l.Installed = clean(l.Build), clean(l.Claude), clean(l.Installed)
+	if w := l.Reload.Waiting; w != nil {
+		c := *w
+		c.Waits, c.Build, c.Claude = clean(c.Waits), clean(c.Build), clean(c.Claude)
+		l.Reload.Waiting = &c
+	}
+	if last := l.Reload.Last; last != nil {
+		c := *last
+		c.Why = clean(c.Why)
+		l.Reload.Last = &c
+	}
+	if nd := l.NewDesk; nd != nil {
+		c := *nd
+		c.Waits, c.Failed = clean(c.Waits), clean(c.Failed)
+		l.NewDesk = &c
+	}
+	return l
+}
+
+// deskState is the desk's state in words: while running, its state and
+// reason as an agent view says it; else why not, if it needs you (last
+// resume failed, Claude crashed), or that it's stopped or never ran.
+func (m Model) deskState(c model.Chief) string {
+	d := c.Desk
+	switch {
+	case c.Running && d != nil:
+		return m.statusStyle(d.Display.Token).Render(d.Display.Glyph+" "+d.Display.Label) +
+			lipgloss.NewStyle().Foreground(m.pal.token(d.Display.Token)).Render(reasonText(*d))
+	case c.Running:
+		return "starting: Claude hasn't listed it yet"
+	case d != nil && d.State == model.StateNeedsYou:
+		return lipgloss.NewStyle().Foreground(m.pal.token(d.Display.Token)).Render(d.Detail)
+	case d != nil:
+		return "not running: its conversation is kept, and the desk resumes it"
+	}
+	return "never started"
+}
+
+// startLines is how to start the desk with your keys, and why attn can't
+// if it can't, each wrapped to w cells.
+func (m Model) startLines(c model.Chief, w int) []string {
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	var lines []string
+	if c.CantStart != "" {
+		lines = append(lines, wrapped(lipgloss.NewStyle().Foreground(m.pal.stuck), "attn can't start it now: "+c.CantStart, w)...)
+	}
+	if k := m.keys.cap(keys.Chief); k != "" {
+		lines = append(lines, wrapped(faint, k+" shows the desk in the board's place, starting it first if none runs; "+tmux.DetachKey+" brings the board back", w)...)
+	}
+	for _, s := range []string{
+		"attn chief opens it in any terminal, resuming its last conversation; n, attn chief --new or the palette's New chief desk begins another, the one running ending once its turn does",
+		"attn restarts the desk by itself when attn's build, its prompt or the Claude installed changes, at its next safe point, its conversation going on",
+		"its words are prompt.md in its home, written again at each start; yours, prompt.local.md beside it, come after them",
+	} {
+		lines = append(lines, wrapped(faint, s, w)...)
+	}
+	return lines
+}
+
+func nonEmpty(ss ...string) []string {
+	out := make([]string, 0, len(ss))
+	for _, s := range ss {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// chiefLocation is the chief view's location bar: below roomyHeight rows
+// the path (barLeft), then the view's name; ? keys on the right, the status
+// bar naming the desk's key.
+func (m Model) chiefLocation() string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	left := m.barLeft(subtle.Render("the chief of staff's desk, beside the board"), "board", "chief")
+	return spread(" "+left, m.navHints()+" ", m.w)
+}
+
+// chiefKeys are the chief view's status-bar keys: the desk's, then back.
+func (m Model) chiefKeys() []string {
+	label := "start the desk"
+	if m.chief.Running {
+		label = "open the desk"
+	}
+	pairs := append(m.keys.pair(keys.Chief, label), m.keys.pair(keys.NewChief, "new desk")...)
+	if _, ok := m.errandSelected(); ok {
+		pairs = append(pairs, m.keys.pair(keys.OpenErrandAgent, "its agent")...)
+	}
+	return append(pairs, keys.Esc, "board ←")
+}

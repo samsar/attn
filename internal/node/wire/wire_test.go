@@ -1,0 +1,739 @@
+package wire_test
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/version"
+)
+
+// fakeNode is a node whose answers each test sets; unset ones answer
+// zero values.
+type fakeNode struct {
+	snapshot   func() node.Snapshot
+	start      func(ctx context.Context, id string) (node.Started, error) // for Start and Restart
+	end        func(ctx context.Context, run string) error
+	send       func(ctx context.Context, run, text string) error
+	transcript func(ctx context.Context) error
+
+	changed chan struct{}
+	mu      sync.Mutex
+	watched []bool // each SetWatched call, in order
+}
+
+func newFakeNode() *fakeNode { return &fakeNode{changed: make(chan struct{}, 1)} }
+
+func (*fakeNode) Info() node.Info {
+	return node.Info{ID: "local", Host: "box-machine", Capabilities: []string{"runs"}, Harnesses: []node.HarnessInfo{
+		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk"}},
+	}}
+}
+
+func (f *fakeNode) Snapshot() node.Snapshot {
+	if f.snapshot == nil {
+		return node.Snapshot{}
+	}
+	return f.snapshot()
+}
+
+func (f *fakeNode) Changed() <-chan struct{} { return f.changed }
+
+func (f *fakeNode) SetWatched(watched bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watched = append(f.watched, watched)
+}
+
+func (f *fakeNode) watches() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]bool(nil), f.watched...)
+}
+
+func (*fakeNode) Ingest(model.HookEvent)        {}
+func (*fakeNode) Refresh(context.Context) error { return nil }
+func (*fakeNode) Process(context.Context, string) (model.Process, error) {
+	return model.Process{}, node.ErrNoProcess
+}
+
+func (f *fakeNode) Transcript(ctx context.Context, _ node.TranscriptQuery) (model.Transcript, error) {
+	if f.transcript == nil {
+		return model.Transcript{}, nil
+	}
+	return model.Transcript{}, f.transcript(ctx)
+}
+func (*fakeNode) Work(context.Context, node.WorkQuery) (model.Work, error) { return model.Work{}, nil }
+func (*fakeNode) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
+	return model.Facts{}, nil
+}
+func (f *fakeNode) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
+	if f.start == nil {
+		return node.Started{}, node.ErrCantStart
+	}
+	return f.start(ctx, spec.ID)
+}
+
+func (f *fakeNode) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {
+	return f.Start(ctx, spec.RunSpec)
+}
+
+func (f *fakeNode) End(ctx context.Context, run string) error {
+	if f.end == nil {
+		return nil
+	}
+	return f.end(ctx, run)
+}
+
+func (*fakeNode) LeftBehind(context.Context, string, []string) ([]string, error) {
+	return nil, node.ErrNoProcess
+}
+
+func (f *fakeNode) Send(ctx context.Context, run, text string) error {
+	if f.send == nil {
+		return nil
+	}
+	return f.send(ctx, run, text)
+}
+func (*fakeNode) Stop(context.Context, string) error                              { return nil }
+func (*fakeNode) Hint(context.Context, map[string]string) error                   { return nil }
+func (*fakeNode) StatusLines(context.Context, model.StatusLine, model.View) error { return nil }
+func (*fakeNode) Hosting(context.Context) (node.Hosting, error)                   { return node.Hosting{}, nil }
+func (*fakeNode) ServerGone(string) (bool, error)                                 { return false, nil }
+func (*fakeNode) EndIdle(context.Context) (bool, error)                           { return false, nil }
+func (*fakeNode) Run(ctx context.Context) error                                   { <-ctx.Done(); return ctx.Err() }
+
+// hello is the handshake of a served node of this build.
+func hello(n node.Node) wire.Hello {
+	info := n.Info()
+	info.ID = servedID
+	return wire.Self(info, "0123abcd")
+}
+
+// link is a Server and a Remote over an in-memory listener whose streams
+// the test can drop.
+type link struct {
+	remote  *wire.Remote
+	ln      *memListener
+	mu      sync.Mutex
+	dials   []time.Time // when the Remote dialed
+	dropped time.Time   // when the test last dropped the stream
+	stream  net.Conn    // the last stream dialed
+	fail    error       // when set, every dial fails with it
+}
+
+// serve runs a Server for n with handshake h, and a Remote reaching it,
+// until the test ends.
+func serve(t *testing.T, n node.Node, h wire.Hello) *link {
+	t.Helper()
+	return serveWith(t, n, h, linkOptions{})
+}
+
+// serveFailing is serve with every dial failing with fail until
+// failDials changes it.
+func serveFailing(t *testing.T, n node.Node, h wire.Hello, fail error) *link {
+	t.Helper()
+	return serveWith(t, n, h, linkOptions{fail: fail})
+}
+
+// linkOptions customize serveWith. wrap puts a handler around the Server,
+// served by a plain http.Server, so node changes reach no watch.
+type linkOptions struct {
+	fail           error
+	wrap           func(http.Handler) http.Handler
+	log, remoteLog *slog.Logger
+	attn           string
+	positions      wire.Positions
+}
+
+func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
+	t.Helper()
+	l := &link{ln: newMemListener(), fail: o.fail}
+	var opts wire.RemoteOptions
+	opts.Name, opts.Kind, opts.Log = "box", model.HostKindExec, cmp.Or(o.remoteLog, discard)
+	opts.Version, opts.Commit = version.Version, version.Commit
+	opts.Attn, opts.Positions = o.attn, o.positions
+	opts.Conn = l
+	l.remote = wire.NewRemote(opts)
+	srv := wire.NewServer(n, h, cmp.Or(o.log, discard))
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	if o.wrap == nil {
+		running.Go(func() {
+			if err := srv.Serve(ctx, l.ln); err != nil {
+				t.Errorf("serve: %v", err)
+			}
+		})
+	} else {
+		var p http.Protocols
+		p.SetUnencryptedHTTP2(true)
+		hs := &http.Server{Handler: o.wrap(srv), Protocols: &p}
+		running.Go(func() { _ = hs.Serve(l.ln) })
+		context.AfterFunc(ctx, func() { _ = hs.Close() })
+	}
+	running.Go(func() { _ = l.remote.Run(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		running.Wait()
+	})
+	return l
+}
+
+// Dial dials the listener unless the test is failing dials.
+func (l *link) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	l.mu.Lock()
+	l.dials = append(l.dials, time.Now())
+	fail := l.fail
+	l.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
+	s, err := l.ln.Dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	l.stream = s.(net.Conn)
+	l.mu.Unlock()
+	return s, nil
+}
+
+func (l *link) drop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dropped = time.Now()
+	l.stream.Close()
+}
+
+// redialedAfter is how long after the drop the Remote redialed.
+func (l *link) redialedAfter() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.dials[len(l.dials)-1].Sub(l.dropped)
+}
+
+func (l *link) failDials(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fail = err
+}
+
+// gaps returns the intervals between consecutive dials.
+func (l *link) gaps() []time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var gaps []time.Duration
+	for i := 1; i < len(l.dials); i++ {
+		gaps = append(gaps, l.dials[i].Sub(l.dials[i-1]))
+	}
+	return gaps
+}
+
+// Each contract error crosses the wire as its own problem and comes back
+// matching errors.Is, with the node's text cleaned and cut; any other
+// error comes back as text alone.
+func TestErrorsCrossTheWire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		var answer error
+		n.end = func(context.Context, string) error { return answer }
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		for _, want := range []error{
+			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
+			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrMaybeTyped, node.ErrNoEnv,
+			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked,
+		} {
+			answer = fmt.Errorf("the node's words: %w", want)
+			err := l.remote.End(t.Context(), "pid:1:1")
+			if !errors.Is(err, want) || err.Error() != answer.Error() {
+				t.Errorf("%v came back as %v", answer, err)
+			}
+		}
+		// A node reporting that its own host isn't answering is not a drop
+		// of this stream, so the call isn't retried.
+		answer = fmt.Errorf("box isn't answering: %w", node.ErrNotAnswering)
+		if err := l.remote.End(t.Context(), "pid:1:1"); errors.Is(err, wire.ErrDropped) {
+			t.Errorf("%v came back as this stream's drop: %v", answer, err)
+		}
+		// ErrNoHarness wrapped in ErrCantStart crosses as no-harness, the
+		// more telling.
+		answer = fmt.Errorf("%w: %w: %q", node.ErrCantStart, node.ErrNoHarness, "opencode")
+		if err := l.remote.End(t.Context(), "pid:1:1"); !errors.Is(err, node.ErrNoHarness) || err.Error() != answer.Error() {
+			t.Errorf("%v came back as %v", answer, err)
+		}
+		answer = errors.New("a disk \x1b[31mfilled\x1b[0m up " + strings.Repeat("and more ", 40))
+		err := l.remote.End(t.Context(), "pid:1:1")
+		if err == nil || strings.ContainsRune(err.Error(), '\x1b') || len([]rune(err.Error())) > 200 || !strings.HasPrefix(err.Error(), "a disk") {
+			t.Errorf("another error came back as %q", err)
+		}
+		for _, sentinel := range []error{node.ErrNoRun, node.ErrMaybeTyped, wire.ErrDropped} {
+			if errors.Is(err, sentinel) {
+				t.Errorf("another error came back as %v", sentinel)
+			}
+		}
+	})
+}
+
+// A reply whose answer is lost to a dropped stream may have been typed
+// and is never retried; one the node refused typed nothing and returns
+// its own error. A host that doesn't answer fails at once, typing nothing.
+func TestALostReplyMayHaveBeenTyped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		var (
+			l     *link
+			typed atomic.Int32
+		)
+		n.send = func(ctx context.Context, run, _ string) error {
+			if run == "r-refused" {
+				return fmt.Errorf("refused: %w", node.ErrAttached)
+			}
+			typed.Add(1)
+			l.drop()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		l = serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		if err := l.remote.Send(t.Context(), "r-refused", "hi"); !errors.Is(err, node.ErrAttached) || errors.Is(err, node.ErrMaybeTyped) {
+			t.Errorf("a refused reply: %v", err)
+		}
+		if err := l.remote.Send(t.Context(), "r-1", "hi"); !errors.Is(err, node.ErrMaybeTyped) {
+			t.Errorf("a reply whose answer was lost: %v, want maybe typed", err)
+		}
+		awaitState(t, l.remote, model.HostOffline)
+		awaitState(t, l.remote, model.HostConnected)
+		synctest.Wait()
+		if got := typed.Load(); got != 1 {
+			t.Errorf("the node was asked to type it %d times, want once", got)
+		}
+		l.failDials(errors.New("no route to box"))
+		l.drop()
+		awaitState(t, l.remote, model.HostOffline)
+		err := l.remote.Send(t.Context(), "r-1", "hi")
+		if !errors.Is(err, node.ErrNotAnswering) || errors.Is(err, node.ErrMaybeTyped) || !strings.HasPrefix(err.Error(), "box offline since") {
+			t.Errorf("a reply to a host that doesn't answer: %v", err)
+		}
+	})
+}
+
+// Start, Restart and End are retried once on the next connection when the
+// stream drops under them.
+func TestAskedOnceMoreOnADroppedStream(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		call func(context.Context, *wire.Remote) (node.Started, error)
+	}{
+		{"start", func(ctx context.Context, r *wire.Remote) (node.Started, error) {
+			return r.Start(ctx, node.RunSpec{ID: "r-1"})
+		}},
+		{"restart", func(ctx context.Context, r *wire.Remote) (node.Started, error) {
+			return r.Restart(ctx, node.RestartSpec{ID: "r-1", Replace: "pid:1:1"})
+		}},
+		{"end", func(ctx context.Context, r *wire.Remote) (node.Started, error) {
+			return node.Started{ID: "r-1", Key: "pid:9:9"}, r.End(ctx, "pid:9:9")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newFakeNode()
+				l, asked := serveDroppingOnce(t, n)
+				awaitState(t, l.remote, model.HostConnected)
+				s, err := c.call(t.Context(), l.remote)
+				if err != nil || s != (node.Started{ID: "r-1", Key: "pid:9:9"}) || asked.Load() != 2 {
+					t.Errorf("= %+v, %v, the node asked %d times; want the second answer", s, err, asked.Load())
+				}
+			})
+		})
+	}
+}
+
+// serveDroppingOnce is serve, with n's Start, Restart and End dropping the
+// stream the first time and answering after that; asked counts calls.
+func serveDroppingOnce(t *testing.T, n *fakeNode) (*link, *atomic.Int32) {
+	t.Helper()
+	var (
+		l     *link
+		asked atomic.Int32
+	)
+	answer := func(ctx context.Context) error {
+		if asked.Add(1) == 1 {
+			l.drop()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}
+	n.start = func(ctx context.Context, id string) (node.Started, error) {
+		if err := answer(ctx); err != nil {
+			return node.Started{}, err
+		}
+		return node.Started{ID: id, Key: "pid:9:9"}, nil
+	}
+	n.end = func(ctx context.Context, _ string) error { return answer(ctx) }
+	l = serve(t, n, hello(n))
+	return l, &asked
+}
+
+// When the stream drops under a call and the host doesn't come back, End
+// fails as a drop once ctx ends, and Start returns the run without its
+// key, per the contract.
+func TestADropTheHostDoesntComeBackFrom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l, asked := serveDroppingOnce(t, n)
+		awaitState(t, l.remote, model.HostConnected)
+		l.failDials(errors.New("no route to box"))
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := l.remote.End(ctx, "pid:9:9")
+		if !errors.Is(err, wire.ErrDropped) || !errors.Is(err, node.ErrNotAnswering) || !errors.Is(err, context.DeadlineExceeded) ||
+			time.Since(began) != 30*time.Second || asked.Load() != 1 {
+			t.Errorf("End = %v after %v, the node asked %d times; want the drop as ctx ends", err, time.Since(began), asked.Load())
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l, asked := serveDroppingOnce(t, n)
+		awaitState(t, l.remote, model.HostConnected)
+		l.failDials(errors.New("no route to box"))
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if s, err := l.remote.Start(ctx, node.RunSpec{ID: "r-1"}); err != nil || s != (node.Started{ID: "r-1"}) || asked.Load() != 1 {
+			t.Errorf("Start = %+v, %v, the node asked %d times; want the run without its key", s, err, asked.Load())
+		}
+	})
+}
+
+// A stream dropped mid-watch makes the host not answering and every call
+// fail at once; the Remote redials a second later and the host answers
+// again.
+func TestADroppedStreamIsDialedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot { return node.Snapshot{Runs: []node.Run{{Key: "pid:1:1"}}} }
+		l := serve(t, n, hello(n))
+		up := awaitState(t, l.remote, model.HostConnected)
+		if up.Node == nil || up.Node.ID != servedID || up.Node.Machine != "box-machine" || len(l.remote.Snapshot().Runs) != 1 {
+			t.Fatalf("connected: %+v, %+v", up, l.remote.Snapshot())
+		}
+		l.drop()
+		down := awaitState(t, l.remote, model.HostOffline)
+		if down.Why == "" || down.Since.Before(up.Since) {
+			t.Errorf("not answering: %+v", down)
+		}
+		if _, err := l.remote.Process(t.Context(), "pid:1:1"); !errors.Is(err, node.ErrNotAnswering) || !strings.HasPrefix(err.Error(), "box offline since") {
+			t.Errorf("a call while it doesn't answer: %v", err)
+		}
+		awaitState(t, l.remote, model.HostConnected)
+		if after := l.redialedAfter(); len(l.gaps()) != 1 || after != time.Second {
+			t.Errorf("dialed again after %v (%d dials), want a second", after, len(l.gaps())+1)
+		}
+	})
+}
+
+// A host that doesn't answer is redialed after 1 s, doubling to 60 s; a
+// successful connection resets it to 1 s.
+func TestTheBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serveFailing(t, n, hello(n), errors.New("no route to box"))
+		time.Sleep(4 * time.Minute)
+		want := []time.Duration{1, 2, 4, 8, 16, 32, 60, 60}
+		gaps := l.gaps()
+		if len(gaps) < len(want) {
+			t.Fatalf("gaps %v", gaps)
+		}
+		for i, w := range want {
+			if gaps[i] != w*time.Second {
+				t.Errorf("gaps %v, want %v seconds first", gaps, want)
+				break
+			}
+		}
+		if h := l.remote.Status(); h.State != model.HostConnecting && (h.State != model.HostOffline || h.Why != "no route to box") {
+			t.Errorf("host %+v", h)
+		}
+		l.failDials(nil)
+		awaitState(t, l.remote, model.HostConnected)
+		l.drop()
+		awaitState(t, l.remote, model.HostOffline)
+		awaitState(t, l.remote, model.HostConnected)
+		if after := l.redialedAfter(); after != time.Second {
+			t.Errorf("after a handshake, dialed again after %v, want a second", after)
+		}
+	})
+}
+
+// A node of another build, an unsupported protocol or without a valid id
+// is refused with a reason, and redialed a minute later.
+func TestARefusedNode(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		hello func(wire.Hello) wire.Hello
+		why   string
+	}{
+		{"another version", func(h wire.Hello) wire.Hello { h.Version = "0.9.0"; return h },
+			fmt.Sprintf("refused: box runs attn 0.9.0 (%s), this Mac %s (%s): /node/v0 needs the same build", version.Commit, version.Version, version.Commit)},
+		{"another commit", func(h wire.Hello) wire.Hello { h.Commit = "abc1234def"; return h },
+			fmt.Sprintf("refused: box runs attn %s (abc1234), this Mac %s (%s): /node/v0 needs the same build", version.Version, version.Version, version.Commit)},
+		{"a newer protocol", func(h wire.Hello) wire.Hello { h.Proto, h.MinProto = 2, 1; return h }, "refused: box speaks /node/v1 to v2, and this Mac v0"},
+		{"no id", func(h wire.Hello) wire.Hello { h.Info.ID = "local"; return h }, `refused: box's node has no id attn reads ("local")`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newFakeNode()
+				answered := c.hello(hello(n))
+				l := serve(t, n, answered)
+				h := awaitState(t, l.remote, model.HostRefused)
+				if h.Why != c.why {
+					t.Errorf("why %q, want %q", h.Why, c.why)
+				}
+				if h.Node == nil || h.Node.ID != answered.Info.ID || h.Node.Version != answered.Version || h.Node.Commit != answered.Commit {
+					t.Errorf("the node shown %+v, want the one that answered", h.Node)
+				}
+				if _, err := l.remote.Process(t.Context(), "pid:1:1"); !errors.Is(err, node.ErrNotAnswering) || !strings.Contains(err.Error(), c.why) {
+					t.Errorf("a call to a refused node: %v", err)
+				}
+				time.Sleep(90 * time.Second)
+				if gaps := l.gaps(); len(gaps) != 1 || gaps[0] != time.Minute {
+					t.Errorf("asked again after %v, want a minute", gaps)
+				}
+			})
+		})
+	}
+}
+
+// A snapshot over its 16 MiB cap leaves the host not answering. A node
+// that shakes hands but never connects is dialed less and less often.
+func TestAnAnswerPastItsCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Runs: []node.Run{{Key: "pid:1:1", Detail: strings.Repeat("x", 17<<20)}}}
+		}
+		l := serve(t, n, hello(n))
+		h := awaitState(t, l.remote, model.HostOffline)
+		if !strings.Contains(h.Why, "too large") || !strings.Contains(h.Why, "over 16 MiB") {
+			t.Errorf("why %q", h.Why)
+		}
+		time.Sleep(10 * time.Second)
+		if gaps := l.gaps(); !slices.Equal(gaps, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}) {
+			t.Errorf("dialed again after %v, want 1, 2 and 4 s", gaps)
+		}
+	})
+}
+
+// A reopened watch (SetWatched) that the node refuses, or that never
+// begins because the stream is frozen, leaves the host not answering (at
+// once, or after 10 s) and it is redialed.
+func TestAWatchOpenedAgainThatFails(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		answer func(http.ResponseWriter, *http.Request)
+		after  time.Duration
+		why    string
+	}{
+		{"refused", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, 0,
+			"the node answered 500, not a problem attn reads"},
+		{"never begun", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, 10 * time.Second,
+			"the stream to the node dropped: its watch didn't begin within 10s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newFakeNode()
+				var watches atomic.Int32
+				l := serveWith(t, n, hello(n), linkOptions{wrap: func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == "/node/v0/watch" && watches.Add(1) == 2 {
+							c.answer(w, r)
+							return
+						}
+						next.ServeHTTP(w, r)
+					})
+				}})
+				awaitState(t, l.remote, model.HostConnected)
+				flipped := time.Now()
+				l.remote.SetWatched(true)
+				down := awaitState(t, l.remote, model.HostOffline)
+				if down.Why != c.why || down.Since.Sub(flipped) != c.after {
+					t.Errorf("not answering %v after the watch was opened again, why %q; want %v, %q", down.Since.Sub(flipped), down.Why, c.after, c.why)
+				}
+				awaitState(t, l.remote, model.HostConnected)
+			})
+		})
+	}
+}
+
+// A call the Mac gives up on (a long poll whose view closed) logs at
+// debug on the node, never as a warning.
+func TestAnAbandonedCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		n.transcript = func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		var logs lockedBuffer
+		l := serveWith(t, n, hello(n), linkOptions{log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+		awaitState(t, l.remote, model.HostConnected)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := l.remote.Transcript(ctx, node.TranscriptQuery{After: "c1", Wait: 5 * time.Second}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("an abandoned transcript read: %v", err)
+		}
+		synctest.Wait()
+		if got := logs.String(); strings.Contains(got, "level=WARN") || !strings.Contains(got, `msg="a call cut short" call=/node/v0/transcript`) {
+			t.Errorf("the node's log:\n%s", got)
+		}
+	})
+}
+
+// lockedBuffer is a log buffer safe for concurrent writers.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+func TestTheSnapshotIsACopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Runs: []node.Run{{Key: "pid:1:1"}}, Exits: map[string]model.Exit{"pid:1:1": model.ExitClosed}}
+		}
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		mine := l.remote.Snapshot()
+		mine.Runs[0].Key, mine.Exits["pid:1:1"] = "pid:2:2", model.ExitVanished
+		if next := l.remote.Snapshot(); next.Runs[0].Key != "pid:1:1" || next.Exits["pid:1:1"] != model.ExitClosed {
+			t.Errorf("the next snapshot %+v took a change to another", next)
+		}
+	})
+}
+
+// SetWatched on the Remote reopens the watch, which tells the node
+// whether a client watches.
+func TestWatchedRidesOnTheWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		l.remote.SetWatched(true)
+		synctest.Wait()
+		l.remote.SetWatched(false)
+		synctest.Wait()
+		if got := n.watches(); len(got) != 2 || !got[0] || got[1] {
+			t.Errorf("the node was told %v, want watched then not", got)
+		}
+	})
+}
+
+// The handshake carries the node's harnesses and capabilities (desk
+// included) unchanged, since the Mac's fleet lists a host's harnesses from
+// them.
+func TestTheHandshakeCarriesTheHarnesses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		got, want := l.remote.Info(), n.Info()
+		if !reflect.DeepEqual(got.Harnesses, want.Harnesses) || !slices.Equal(got.Capabilities, want.Capabilities) || got.ID != servedID {
+			t.Errorf("the handshake's info %+v, want %+v as %s", got, want, servedID)
+		}
+	})
+}
+
+// The skew assumes the node answered halfway through the call.
+func TestSkew(t *testing.T) {
+	sent := time.Unix(1791858000, 0)
+	for _, c := range []struct {
+		clock time.Time
+		want  time.Duration
+	}{
+		{sent.Add(time.Second), 0},
+		{sent.Add(4 * time.Second), 3 * time.Second},
+		{sent.Add(-2 * time.Second), -3 * time.Second},
+		{time.Time{}, 0},
+	} {
+		timing := wire.Timing{Sent: sent, Received: sent.Add(2 * time.Second), Clock: c.clock}
+		if got := timing.Skew(); got != c.want {
+			t.Errorf("clock %v: skew %v, want %v", c.clock, got, c.want)
+		}
+	}
+}
+
+// The node's socket also takes HTTP/1.1, for curl on its host, and each
+// answer carries the clock header.
+func TestHTTP1(t *testing.T) {
+	dir, err := os.MkdirTemp("", "wire")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "node.sock")
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newFakeNode()
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- wire.NewServer(n, hello(n), discard).Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", sock)
+	}}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://node/node/v0/hello", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var h wire.Hello
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+		t.Fatal(err)
+	}
+	if resp.ProtoMajor != 1 || h.Info.ID != servedID || h.Version != version.Version || resp.Header.Get("Attn-Clock") == "" {
+		t.Errorf("over %s: %+v, clock %q", resp.Proto, h, resp.Header.Get("Attn-Clock"))
+	}
+}

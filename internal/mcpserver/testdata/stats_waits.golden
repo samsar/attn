@@ -1,0 +1,57 @@
+2026-10-10 to 2026-10-16 (Europe/London), by project:
+/Users/test/projects/api: waits 9, wait_s 2700, from_1_to_5m 6, from_15_to_60m 3, needs_approval 2, needs_turn_done 7; longest 1500s, a-0000000000a1 “fix token refresh race”, ended 2026-10-16 09:00
+open now:
+- a-0000000000b2 “design the chief” in /Users/test/projects/attn: turn_done for 7200s
+attn holds nothing for 2026-10-10
+note: attn counts only while its daemon runs.
+---
+{
+  "by": [
+    "project"
+  ],
+  "from": "2026-10-10",
+  "missing_days": [
+    "2026-10-10"
+  ],
+  "more": 0,
+  "notes": [
+    "attn counts only while its daemon runs."
+  ],
+  "open": [
+    {
+      "agent": "a-0000000000b2",
+      "because": "turn_done",
+      "project": "/Users/test/projects/attn",
+      "since": "2026-10-16T10:00:00Z",
+      "title": "design the chief",
+      "waited_s": 7200
+    }
+  ],
+  "rows": [
+    {
+      "from_15_to_60m": 3,
+      "from_1_to_4h": 0,
+      "from_1_to_5m": 6,
+      "from_5_to_15m": 0,
+      "longest": {
+        "agent": "a-0000000000a1",
+        "ended_at": "2026-10-16T09:00:00Z",
+        "seconds": 1500,
+        "title": "fix token refresh race"
+      },
+      "needs_approval": 2,
+      "needs_dialog": 0,
+      "needs_error": 0,
+      "needs_exited": 0,
+      "needs_question": 0,
+      "needs_turn_done": 7,
+      "over_4h": 0,
+      "project": "/Users/test/projects/api",
+      "under_1m": 0,
+      "wait_s": 2700,
+      "waits": 9
+    }
+  ],
+  "to": "2026-10-16",
+  "zone": "Europe/London"
+}

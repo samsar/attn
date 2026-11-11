@@ -1,0 +1,144 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
+)
+
+// hostedFixtureRun is a hosted run: the pane of run r-0123456789ab in
+// attn's tmux.
+func hostedFixtureRun() node.Run {
+	r := boardRuns()[1]
+	r.Key, r.TTY, r.Terminal, r.RunID = "pid:5:5", "/dev/ttys010", model.TerminalTmux, "r-0123456789ab"
+	return r
+}
+
+// attn new asks the daemon to start Claude in the named folder (this one by
+// default) with the arguments after --, in this shell's environment, and
+// says how to open it: by the agent once Claude lists it, else the run.
+func TestNew(t *testing.T) {
+	c := &testCLI{t: t, env: []string{"HOME=/Users/test", "PATH=/usr/bin"}}
+	s := startAPI(t, append(boardRuns(), hostedFixtureRun()), healthy)
+	seen := true
+	s.Node.SetStart(func(_ context.Context, spec node.RunSpec) (node.Started, error) {
+		if !seen {
+			return node.Started{ID: spec.ID}, nil
+		}
+		return node.Started{ID: spec.ID, Key: "pid:5:5"}, nil
+	})
+	dir := t.TempDir()
+	if code := c.run("new", dir, "--", "--model", "opus", "-p"); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	starts := s.Node.Starts()
+	if len(starts) != 1 || starts[0].Dir != dir || !slices.Equal(starts[0].Args, []string{"--model", "opus", "-p"}) || !slices.Equal(starts[0].Env, c.env) {
+		t.Fatalf("started %+v", starts)
+	}
+	id := state.AgentID("local", "pid:5:5")
+	want := fmt.Sprintf("%s  ◆ needs_you  turn done  design attn  (in attn's tmux, run %s)\nattn attach %s opens it here; ctrl+\\ gives the terminal back\n", id, starts[0].ID, id)
+	if got := c.stdout.String(); got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+
+	// In this folder, before Claude lists it, as JSON.
+	seen = false
+	t.Chdir(dir)
+	if code := c.run("new", "--json"); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	var res model.RunResult
+	if err := json.Unmarshal(c.stdout.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if starts := s.Node.Starts(); len(starts) != 2 || !samePath(t, starts[1].Dir, dir) || len(starts[1].Args) != 0 || res.Run.ID != starts[1].ID || res.Agent != nil {
+		t.Errorf("started %+v, printed %+v", starts, res)
+	}
+	if code := c.run("new"); code != 0 || !strings.Contains(c.stdout.String(), "started in attn's tmux, in "+dir+"; Claude hasn't listed it yet") ||
+		!strings.Contains(c.stdout.String(), "attn attach r-") {
+		t.Errorf("exit %d, printed %q", code, c.stdout.String())
+	}
+}
+
+func samePath(t *testing.T, a, b string) bool {
+	t.Helper()
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// What attn new refuses, before reaching the daemon and from it.
+func TestNewRefused(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		start error
+		code  int
+		says  string
+	}{
+		{"two folders", []string{"new", dir, dir}, nil, exitUsage, "attn new takes one directory, then -- and Claude's arguments"},
+		{"a folder that isn't", []string{"new", filepath.Join(dir, "gone")}, nil, exitFailure, "start Claude in " + filepath.Join(dir, "gone") + ": stat"},
+		{"a file", []string{"new", file}, nil, exitFailure, "it isn't a directory"},
+		{"no tmux", []string{"new", dir}, fmt.Errorf("%w: tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux", node.ErrCantStart),
+			exitFailure, "attn: can't start agents here: tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux"},
+		{"Claude exited", []string{"new", dir, "--", "--bogus"}, node.ErrExited, exitFailure,
+			"attn: Claude exited as it started; to see why, run it in a terminal: cd " + dir + " && claude --bogus"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &testCLI{t: t}
+			s := startAPI(t, nil, healthy)
+			s.Node.SetStart(func(context.Context, node.RunSpec) (node.Started, error) { return node.Started{}, tt.start })
+			code := c.run(tt.args...)
+			if code != tt.code || !strings.Contains(c.stderr.String(), tt.says) {
+				t.Errorf("exit %d, %q; want %d saying %q", code, c.stderr.String(), tt.code, tt.says)
+			}
+			if tt.start == nil && len(s.Node.Starts()) != 0 {
+				t.Errorf("started %+v", s.Node.Starts())
+			}
+		})
+	}
+}
+
+// An older daemon has no route for attn new: it says how to run this one.
+func TestNewOnAnOlderDaemon(t *testing.T) {
+	c := &testCLI{t: t}
+	dir, err := os.MkdirTemp("", "attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", filepath.Join(dir, "attn.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"type":"urn:attn:problem:not-found","title":"not found","status":404,"detail":"no route for %s","instance":%q,"request_id":"r"}`, r.URL.Path, r.URL.Path)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	t.Setenv("ATTN_HOME", dir)
+	if code := c.run("new", t.TempDir()); code != exitFailure ||
+		!strings.Contains(c.stderr.String(), "this daemon is an attn from before attn new; attn daemon restart runs this one") {
+		t.Errorf("exit %d, %q", code, c.stderr.String())
+	}
+}

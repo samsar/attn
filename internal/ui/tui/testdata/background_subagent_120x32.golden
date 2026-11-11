@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent › subagent Survey the parser tests  token refresh, safely ─────────────────────────────────────────── 
+                                                                                  agent 2 of 12 on the board    ?  keys 
+
+ subagent · Explore · Survey the parser tests · finished · ran 10m                                          ● following 
+                                                                                                                        
+                                                                                                                        
+    › Find every test of the parser.                                                                                    
+                                                                                                                        
+   ⏺ Grep(func TestParse)                                                                                               
+     ⎿  parser_test.go:12                                                                                               
+          parser_test.go:40                                                                                             
+                                                                                                                        
+ ▌ ⏺ Twelve tests cover the parser.                                                                                     
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  esc  agent ←   t  timestamps   e  edit card   [ ]  previous · next   p  park   w  waiting on…       ctrl+z  show less 

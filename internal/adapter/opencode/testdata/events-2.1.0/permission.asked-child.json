@@ -1,0 +1,16 @@
+{
+  "id": "evt_fake0000000012",
+  "type": "permission.asked",
+  "created": 1792500067000,
+  "data": {
+    "id": "per_fake0002",
+    "sessionID": "ses_fakechild0005",
+    "action": "edit",
+    "resources": [
+      "/Users/test/projects/proj-1/fake.go"
+    ],
+    "metadata": {
+      "diff": "PLANTED-metadata"
+    }
+  }
+}

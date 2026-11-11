@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                                         
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ─▌                                                                           ─ 
+  ▌ : re                                      ↑ ↓  move   ⏎  run   esc  close s 
+  ▌                                                                           
+  ▌   agent     ◆ token refresh, safely  atlas                      needs you   
+ ━▌ › agent     ◆ git-repos-q6  git-repos                           needs you ━ 
+  ▌   agent     ● bump protos in 4 repos  atlas                       running   
+ ▕▌   agent     ◌ curio M5 review  curio                              waiting ▏ 
+ ▕▌   agent     ‖ SRE review notes  attn                               paused ▏ 
+ ▕▌   archived  ✓ fix token refresh race  atlas                          done ▏ 
+  ▌   archived  · bump protos in every downstream repo  protos        dropped   
+  ▌   archived  · why does the token refresh flake on CI  atlas-platfo… ended   
+ ▕▌   action    Resume                                 not while it needs you ▏ 
+ ▕▌ ▼ 9 more                                                                  ▏ 
+ ▕▌                                                                           ▏ 
+  ▌ actions act on “M5 weekly digest”                                           
+  ▌                                                                             
+                     ▕ ● ~        45s ▏                                         
+                     ▕   ~            ▏                                         
+                     ▕   busy         ▏                                         
+                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its iTerm2 tab ↗   d  details →   p  park          ctrl+z  show less 

@@ -1,0 +1,519 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// Starting an agent from the board (docs/ui.md): N opens a picker over the
+// folders your agents ran in, most recent first. Words narrow the list; a
+// path (from / or ~) becomes its own first row. Enter starts Claude in the
+// selected folder in attn's tmux, through the same daemon request as attn
+// new, then shows it as Enter does, one at a time with Enter, o, b and s.
+
+const (
+	maxPickerWidth = 76
+	// maxPickerRows is the most folders listed at once (fewer on a short
+	// screen); the list keeps its height as you type so the box doesn't move.
+	maxPickerRows = 8
+	// maxPathRunes caps the field: a path, or a few words.
+	maxPathRunes = 1024
+	// lookTimeout bounds the stat of the picked folder, which takes no context
+	// and can hang forever on a dead network mount.
+	lookTimeout = 2 * time.Second
+)
+
+// folder is a folder the picker offers: one an agent ran in, or the one you
+// typed.
+type folder struct {
+	// path is absolute and clean.
+	path string
+	// at is when an agent last worked there, the newest of its agents';
+	// onBoard says one of them is on the board.
+	at      time.Time
+	onBoard bool
+	typed   bool
+}
+
+type folderPicker struct {
+	text field
+	// recent is the folders agents ran in, most recent first, one each; rows is
+	// what the list offers for the text, row the selected one, start the first
+	// shown.
+	recent     []folder
+	rows       []folder
+	row, start int
+	// note says why the last Enter started nothing; looking: the picked folder
+	// is being checked and only Esc acts meanwhile; look is that check's number
+	// (Model.looks), which its answer carries.
+	note    string
+	looking bool
+	look    int
+}
+
+// newFolderPicker is the picker over recent with nothing typed.
+func newFolderPicker(recent []folder, home string) *folderPicker {
+	p := &folderPicker{text: newField("", maxPathRunes), recent: recent}
+	p.narrow(home)
+	return p
+}
+
+// recentFolders are the folders agents ran in, on the board and archived,
+// most recent first, one each. A board agent was last at work when it entered
+// its state or its hooks last reported; an archived one when it left the
+// board.
+func recentFolders(board model.Board, archived []model.Agent) []folder {
+	newest := map[string]folder{}
+	add := func(dir string, at time.Time, onBoard bool) {
+		if !filepath.IsAbs(dir) {
+			return
+		}
+		dir = filepath.Clean(dir)
+		f := newest[dir]
+		if at.After(f.at) {
+			f.at = at
+		}
+		f.path, f.onBoard = dir, f.onBoard || onBoard
+		newest[dir] = f
+	}
+	for _, c := range board.Columns {
+		for _, a := range c.Rows {
+			add(a.Cwd, latest(a.Since, a.HeardAt, a.CreatedAt), true)
+		}
+	}
+	for _, a := range archived {
+		if a.Left != nil {
+			add(a.Cwd, a.Left.At, false)
+		}
+	}
+	out := make([]folder, 0, len(newest))
+	for _, f := range newest {
+		out = append(out, f)
+	}
+	slices.SortFunc(out, func(a, b folder) int {
+		if c := b.at.Compare(a.at); c != 0 {
+			return c
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	return out
+}
+
+func latest(times ...time.Time) time.Time {
+	var out time.Time
+	for _, t := range times {
+		if t.After(out) {
+			out = t
+		}
+	}
+	return out
+}
+
+// narrow sets the rows for what is typed: a path (from / or ~) first, then
+// the folders under it; otherwise the folders whose shown path contains every
+// word, case-insensitively; with nothing typed, all of them. The first row is
+// selected.
+func (p *folderPicker) narrow(home string) {
+	p.row, p.start, p.note = 0, 0, ""
+	text := strings.TrimSpace(p.text.value())
+	// A new slice: a copy of the picker shares the old one.
+	var rows []folder
+	if dir, ok := expandPath(text, home); ok {
+		typed := folder{path: dir, typed: true}
+		if i := slices.IndexFunc(p.recent, func(f folder) bool { return f.path == dir }); i >= 0 {
+			typed = p.recent[i]
+		}
+		rows = append(rows, typed)
+		for _, f := range p.recent {
+			if f.path != dir && strings.HasPrefix(f.path, strings.TrimSuffix(dir, "/")+"/") {
+				rows = append(rows, f)
+			}
+		}
+		p.rows = rows
+		return
+	}
+	words := strings.Fields(strings.ToLower(text))
+	for _, f := range p.recent {
+		shown := strings.ToLower(tilde(f.path, home))
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(shown, w) }) {
+			rows = append(rows, f)
+		}
+	}
+	p.rows = rows
+}
+
+// expandPath is text as a cleaned absolute folder path, when it starts with
+// / or with ~ (home) alone or before a /.
+func expandPath(text, home string) (string, bool) {
+	switch {
+	case strings.HasPrefix(text, "/"):
+		return filepath.Clean(text), true
+	case home != "" && (text == "~" || strings.HasPrefix(text, "~/")):
+		return filepath.Join(home, text[1:]), true
+	}
+	return "", false
+}
+
+// tilde is path as the picker shows it, with home as ~.
+func tilde(path, home string) string {
+	switch {
+	case home == "" || home == "/":
+		return path
+	case path == home:
+		return "~"
+	case strings.HasPrefix(path, home+"/"):
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
+// move moves the selection d rows, wrapping around, scrolling the list to
+// show it in rows lines.
+func (p *folderPicker) move(d, rows int) {
+	if len(p.rows) == 0 {
+		return
+	}
+	p.row = (p.row + d + len(p.rows)) % len(p.rows)
+	p.track(rows)
+}
+
+// track scrolls the list to show the selected row in rows lines.
+func (p *folderPicker) track(rows int) {
+	switch {
+	case p.row < p.start:
+		p.start = p.row
+	case p.row >= p.start+rows:
+		p.start = p.row - rows + 1
+	}
+}
+
+// pickerFoldersMsg carries the archived agents, read for their folders.
+type pickerFoldersMsg struct {
+	agents []model.Agent
+	err    error
+}
+
+// lookedMsg is the result of check number look at dir, the picked folder:
+// err says why no agent can start there.
+type lookedMsg struct {
+	look int
+	dir  string
+	err  error
+}
+
+// startedMsg is the result of starting an agent in dir: what the daemon
+// started (res), or why not (err).
+type startedMsg struct {
+	dir string
+	res model.RunResult
+	err error
+}
+
+// onNew opens the folder picker over the screen with the board's folders and
+// reads the archived agents' folders. While an Enter, b or s is in flight it
+// opens nothing and says so, since the new agent opens one at a time with
+// them.
+func (m Model) onNew() (tea.Model, tea.Cmd) {
+	if m.opening != nil {
+		return m.stillOpening()
+	}
+	m.picker = newFolderPicker(recentFolders(m.board, nil), m.homeDir)
+	ctx, api := m.ctx, m.api
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		list, err := api.Archived(ctx, "")
+		return pickerFoldersMsg{agents: list.Agents, err: err}
+	}
+}
+
+// onPickerFolders adds the archived agents' folders to the picker, keeping
+// the selection. Without them, only the board's are offered.
+func (m Model) onPickerFolders(msg pickerFoldersMsg) (tea.Model, tea.Cmd) {
+	if m.picker == nil || msg.err != nil {
+		return m, nil
+	}
+	p := *m.picker
+	var selected string
+	if p.row < len(p.rows) {
+		selected = p.rows[p.row].path
+	}
+	agents := make([]model.Agent, len(msg.agents))
+	for i, a := range msg.agents {
+		agents[i] = cleanAgent(a)
+	}
+	p.recent = recentFolders(m.board, agents)
+	p.narrow(m.homeDir)
+	if i := slices.IndexFunc(p.rows, func(f folder) bool { return f.path == selected }); i >= 0 {
+		p.row = i
+		p.track(m.pickerRows())
+	}
+	m.picker = &p
+	return m, nil
+}
+
+// onPickerKey handles a key in the picker: Esc closes it; Enter starts an
+// agent in the selected folder once it is checked; ↑/↓ (and ctrl+p/ctrl+n)
+// move; every other key edits the text. While a folder is being checked,
+// only Esc acts.
+func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	p := *m.picker
+	switch k := msg.String(); {
+	case k == keys.Esc:
+		m.picker = nil
+		return m, nil
+	case p.looking:
+		return m, nil
+	case k == "enter":
+		return m.pickFolder(p)
+	case k == "up", k == "ctrl+p":
+		p.move(-1, m.pickerRows())
+	case k == "down", k == "ctrl+n":
+		p.move(1, m.pickerRows())
+	default:
+		if p.text.key(msg) {
+			p.narrow(m.homeDir)
+		}
+	}
+	m.picker = &p
+	return m, nil
+}
+
+// onPickerPaste pastes into the text, on one line.
+func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
+	p := *m.picker
+	if !p.looking && p.text.paste(text) {
+		p.narrow(m.homeDir)
+	}
+	m.picker = &p
+	return m, nil
+}
+
+// pickFolder checks the selected folder (a stat, off the Update loop) before
+// an agent starts there. With none selected, the picker says what it takes.
+func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
+	if p.row >= len(p.rows) {
+		p.note = "Type a folder's path, from / or ~, or words that narrow the folders above"
+		if strings.HasPrefix(strings.TrimSpace(p.text.value()), "~") {
+			p.note = "~ stands for your home alone: type ~/… or the whole path"
+		}
+		m.picker = &p
+		return m, nil
+	}
+	m.looks++
+	dir, stat, look := p.rows[p.row].path, m.stat, m.looks
+	p.looking, p.look, p.note = true, look, ""
+	m.picker = &p
+	return m, func() tea.Msg { return lookedMsg{look: look, dir: dir, err: lookAt(stat, dir)} }
+}
+
+// lookAt says why dir can't hold a new agent: gone, not a folder, or
+// unreadable, by stat (os.Stat outside tests), within lookTimeout.
+func lookAt(stat func(string) (fs.FileInfo, error), dir string) error {
+	looked := make(chan error, 1) // buffered, so a stat that ends unheard ends
+	go func() {
+		info, err := stat(dir)
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pathErr.Err // the path is the picker's to say
+		}
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			looked <- errors.New("there is no folder there")
+		case err != nil:
+			looked <- fmt.Errorf("attn can't look at it: %w", err)
+		case !info.IsDir():
+			looked <- errors.New("it isn't a folder")
+		default:
+			looked <- nil
+		}
+	}()
+	select {
+	case err := <-looked:
+		return err
+	case <-time.After(lookTimeout):
+		return fmt.Errorf("it didn't answer in %s", lookTimeout)
+	}
+}
+
+// onLooked starts an agent in the picked folder once it checks out: the
+// picker closes and the start is under way, toasting after a moment. A bad
+// folder keeps the picker open, saying why. An answer for a closed picker
+// (Esc during a hung stat) is dropped; the open picker waits on its own check.
+func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
+	if m.picker == nil || !m.picker.looking || msg.look != m.picker.look {
+		return m, nil
+	}
+	p := *m.picker
+	p.looking = false
+	if msg.err != nil {
+		p.note = tilde(msg.dir, m.homeDir) + ": " + cleanErr(msg.err)
+		m.picker = &p
+		return m, nil
+	}
+	m.picker = nil
+	return m.begin("Starting an agent in "+tilde(msg.dir, m.homeDir), m.startCmd(msg.dir))
+}
+
+// startCmd has the daemon start Claude in dir with the board's environment,
+// as attn new does. The client bounds the request, since the daemon waits
+// for Claude to list the run.
+func (m Model) startCmd(dir string) tea.Cmd {
+	ctx, api, env := m.ctx, m.api, m.environ()
+	return func() tea.Msg {
+		res, err := api.StartRun(ctx, model.RunRequest{Dir: dir, Env: env}, client.NewIdempotencyKey())
+		return startedMsg{dir: dir, res: res, err: err}
+	}
+}
+
+// startedID is the id that opens what res started: its agent's, or its run's
+// until Claude lists it.
+func startedID(res model.RunResult) string {
+	if res.Agent != nil {
+		return res.Agent.ID
+	}
+	return res.Run.ID
+}
+
+// onStarted shows the new agent in the board's own terminal, as Enter does
+// (showHere), by agent id or run id until Claude lists it. Where the board
+// shows nothing in place (a pane of attn's tmux), it says how to open it; if
+// the daemon started nothing, it says why in its words.
+func (m Model) onStarted(msg startedMsg) (tea.Model, tea.Cmd) {
+	m.endOpening()
+	where := tilde(msg.dir, m.homeDir)
+	a := model.Agent{ID: startedID(msg.res), Title: filepath.Base(msg.dir)}
+	if msg.res.Agent != nil {
+		a = cleanAgent(*msg.res.Agent)
+	}
+	switch {
+	case msg.err != nil:
+		m.addToast(toastErr, "No agent started in "+where+": "+startRefused(msg.err))
+	case m.here.InPlace():
+		return m.showHere(a, a.ID, false)
+	default:
+		m.addToast(toastInfo, "Started an agent in "+where+": attn attach "+a.ID+" opens it in a terminal")
+	}
+	return m, nil
+}
+
+// startRefused says why the daemon started no agent: its own words for a
+// refusal (no tmux, Claude exiting, a folder it rejects), or the error.
+func startRefused(err error) string {
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Detail != "" {
+		return clean(apiErr.Problem.Detail)
+	}
+	return cleanErr(err)
+}
+
+func (m Model) pickerRows() int {
+	return max(min(maxPickerRows, m.h-16), 1)
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────
+
+// pickerBox draws the picker: its title, the text field, the folders, any
+// note, and its keys.
+func (m Model) pickerBox(p folderPicker) string {
+	w := min(maxPickerWidth, m.w-4)
+	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	does := "Claude in attn's tmux, opened here"
+	if !m.here.InPlace() {
+		does = "Claude in attn's tmux"
+	}
+	lines := []string{accent.Render("New agent") + "  " + subtle.Render(ansi.Truncate(does, w-15, "…")), ""}
+	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
+	if p.text.empty() {
+		field = p.text.line(1, m.pal.fieldStyle(m.pal.text)) + faint.Render(" a path, or words to narrow the folders")
+	}
+	lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.accent).Render("› ")+field, "")
+	lines = append(lines, m.folderLines(p, w-4)...)
+	switch {
+	case p.looking:
+		lines = append(lines, "", subtle.Render("Looking at the folder…"))
+	case p.note != "":
+		lines = append(lines, "")
+		for l := range strings.SplitSeq(ansi.Wrap(p.note, w-4, ""), "\n") {
+			lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.errored).Render(l))
+		}
+	}
+	lines = append(lines, "", m.pal.keyHints("enter", "start it there", "↑/↓", "pick", "esc", "close"))
+	return m.panel(lines, w, m.pal.accent)
+}
+
+// folderLines are the picker's listed folders in w cells: each as you'd type
+// it, home as ~, cut from the start; on the right, faint, whether an agent
+// there is on the board or when one last was; the selected one in the
+// accent. Below, how many are out of sight, or why none are listed.
+func (m Model) folderLines(p folderPicker, w int) []string {
+	rows := m.pickerRows()
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	var out []string
+	for i := p.start; i < min(p.start+rows, len(p.rows)); i++ {
+		f := p.rows[i]
+		note := m.folderNote(f)
+		path := cutStart(tilde(f.path, m.homeDir), max(w-4-lipgloss.Width(note)-2, 8))
+		line := " " + path
+		gap := max(w-lipgloss.Width(line)-lipgloss.Width(note)-1, 1)
+		if i == p.row {
+			out = append(out, lipgloss.NewStyle().Foreground(m.pal.ink).Background(m.pal.accent).Bold(true).Render(fit(line+strings.Repeat(" ", gap)+note+" ", w)))
+			continue
+		}
+		out = append(out, text.Render(line)+strings.Repeat(" ", gap)+faint.Render(note))
+	}
+	if len(p.rows) == 0 {
+		why := "no folders yet: type a folder's path, from / or ~"
+		if !p.text.empty() {
+			why = "no folder an agent ran in matches: a path begins with / or ~"
+		}
+		out = append(out, faint.Render(" "+why))
+	}
+	for len(out) < rows {
+		out = append(out, "")
+	}
+	var more []string
+	if p.start > 0 {
+		more = append(more, fmt.Sprintf("▲ %d more", p.start))
+	}
+	if below := len(p.rows) - p.start - rows; below > 0 {
+		more = append(more, fmt.Sprintf("▼ %d more", below))
+	}
+	return append(out, faint.Render(" "+strings.Join(more, " · ")))
+}
+
+// folderNote is the faint note at the right of f: typed, on the board, or how
+// long ago an agent left it.
+func (m Model) folderNote(f folder) string {
+	switch {
+	case f.typed:
+		return "the folder you typed"
+	case f.onBoard:
+		return "on the board"
+	}
+	return "left " + model.FormatSince(m.now.Sub(f.at)) + " ago"
+}
+
+// cutStart is s in at most w cells, cut from the start with …: a path's end
+// says the most about it.
+func cutStart(s string, w int) string {
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	return "…" + ansi.TruncateLeft(s, lipgloss.Width(s)-w+1, "")
+}

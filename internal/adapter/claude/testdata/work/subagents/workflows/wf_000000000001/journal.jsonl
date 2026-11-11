@@ -1,0 +1,4 @@
+{"type":"launched"}
+{"type":"started","key":"build:0","agentId":"a0b1c2d3e4f500101","label":"implement the fix","phase":"build"}
+{"type":"started","key":"review:0","agentId":"a0b1c2d3e4f500102","label":"review the fix","phase":"review"}
+{"type":"result","key":"build:0","agentId":"a0b1c2d3e4f500101","result":{"summary":"fixed","commits":[]}}
