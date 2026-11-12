@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/textutil"
 )
 
@@ -28,6 +29,10 @@ const (
 	watchedInterval = 2 * time.Second
 	// idleInterval paces them otherwise: about 0.6% of a core.
 	idleInterval = 15 * time.Second
+	// launchSweepEvery is how often the node sweeps run files a pane never
+	// read, besides at startup: an environment in one shouldn't stay on
+	// disk until the next run.
+	launchSweepEvery = 10 * time.Minute
 	// freshFor is how recent an observation must be for Refresh to skip
 	// making another.
 	freshFor = 2 * time.Second
@@ -328,6 +333,8 @@ func (n *Node) Run(ctx context.Context) error {
 	defer n.refreshes.Wait()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	n.sweepLaunches()
+	lastSweep := time.Now()
 	for {
 		n.mu.Lock()
 		due := n.lastEnd.Add(n.interval())
@@ -342,6 +349,22 @@ func (n *Node) Run(ctx context.Context) error {
 		case <-timer.C:
 		}
 		n.attempt(ctx)
+		if time.Since(lastSweep) >= launchSweepEvery {
+			n.sweepLaunches()
+			lastSweep = time.Now()
+		}
+	}
+}
+
+// sweepLaunches removes run files a pane never read, when the runtime
+// keeps them.
+func (n *Node) sweepLaunches() {
+	s, ok := n.runtime.(interface{ SweepLaunches() error })
+	if !ok {
+		return
+	}
+	if err := s.SweepLaunches(); err != nil {
+		n.log.Warn("sweep abandoned run files", "err", err)
 	}
 }
 
@@ -464,7 +487,7 @@ func (w *watch) take(l look) {
 	if notYet, ok := errors.AsType[*harness.NotYet](l.err); ok {
 		// Shown in the status, though no failure is counted.
 		h.LastError = firstLine(notYet.Why)
-		w.log.Debug("not observed yet", "harness", w.h.ID(), "why", l.err)
+		w.log.Debug("not observed yet", "harness", w.h.ID(), "why", notYet.Why)
 		return
 	}
 	wasFailing := h.ConsecutiveFailures > 0
@@ -482,11 +505,11 @@ func (w *watch) take(l look) {
 			h.FailingSince = l.end
 		}
 		h.ConsecutiveFailures++
-		h.LastError = firstLine(l.err.Error())
+		h.LastError = firstLine(procutil.ExitCause(l.err))
 	}
 	switch {
 	case l.err != nil && !wasFailing:
-		w.log.Warn("poll failing", "harness", w.h.ID(), "err", l.err)
+		w.log.Warn("poll failing", "harness", w.h.ID(), "err", procutil.ExitCause(l.err))
 	case l.err == nil && wasFailing:
 		w.log.Info("poll recovered", "harness", w.h.ID())
 	default:

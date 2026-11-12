@@ -71,6 +71,16 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("exit status %d: %s", e.Code, e.Stderr)
 }
 
+// ExitCause returns err in words that name a command's exit status but not
+// its stderr, which can quote the user's settings, account or prompts. An
+// error that isn't an exit keeps its own words.
+func ExitCause(err error) string {
+	if exit, ok := errors.AsType[*ExitError](err); ok {
+		return fmt.Sprintf("exit status %d", exit.Code)
+	}
+	return err.Error()
+}
+
 // Run runs c and returns its stdout.
 //
 // The command gets its own process group, which is SIGKILLed on timeout,

@@ -303,3 +303,17 @@ func waitGone(t *testing.T, pid int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// ExitCause names an exit by its status, never the stderr that can quote
+// the user's settings; an error that isn't an exit keeps its words.
+func TestExitCause(t *testing.T) {
+	if got := ExitCause(&ExitError{Code: 2, Stderr: "secret settings"}); got != "exit status 2" {
+		t.Errorf("ExitCause = %q, want exit status 2", got)
+	}
+	if got := ExitCause(fmt.Errorf("claude agents --json: %w", &ExitError{Code: 2, Stderr: "secret settings"})); got != "exit status 2" {
+		t.Errorf("wrapped ExitCause = %q, want exit status 2", got)
+	}
+	if got := ExitCause(errors.New("boom")); got != "boom" {
+		t.Errorf("ExitCause = %q, want boom", got)
+	}
+}

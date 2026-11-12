@@ -39,13 +39,15 @@ type fakeRuntime struct {
 	respawned    []tmux.Spec
 	hasErr       error
 	lists        int
+	sweeps       int
 	clientLists  int
 	sendErr      error
 	sent         []string
 	killErr      error
 	// hinted records each SetHints call.
-	hinted  []map[string]string
-	hintErr error
+	hinted   []map[string]string
+	hintErr  error
+	sweepErr error
 	// lines records each SetStatusLines setting.
 	lines    []model.StatusLine
 	linesErr error
@@ -58,6 +60,41 @@ type fakeRuntime struct {
 	lastKeyErr error
 	notes      []string
 	noteErr    error
+}
+
+// The node sweeps abandoned run files through the runtime's optional
+// sweeper at startup and every launchSweepEvery, and a failing sweep is a
+// warning, not the end of the loop.
+func TestNodeSweepsLaunches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{}
+		rt := &fakeRuntime{}
+		var logs syncBuffer
+		n := newNode(obs, Options{Runtime: rt, Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			n.Run(ctx)
+		}()
+		synctest.Wait()
+		if got := rt.swept(); got != 1 {
+			t.Fatalf("sweeps at startup = %d, want 1", got)
+		}
+		rt.mu.Lock()
+		rt.sweepErr = errors.New("boom")
+		rt.mu.Unlock()
+		time.Sleep(launchSweepEvery + 30*time.Second)
+		synctest.Wait()
+		if got := rt.swept(); got < 2 {
+			t.Fatalf("sweeps after %s = %d, want at least 2", launchSweepEvery, got)
+		}
+		if !strings.Contains(logs.String(), "sweep abandoned run files") {
+			t.Errorf("no sweep warning in:\n%s", logs.String())
+		}
+		cancel()
+		<-done
+	})
 }
 
 // fakeServer is the server fakeRuntime's runs are on.
@@ -92,6 +129,21 @@ func (r *fakeRuntime) Has(_ context.Context, id string) (tmux.Host, bool, error)
 		return tmux.Host{}, false, r.hasErr
 	}
 	return cmp.Or(r.answering, fakeServer), slices.ContainsFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id }), nil
+}
+
+// SweepLaunches records a sweep of abandoned run files.
+func (r *fakeRuntime) SweepLaunches() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweeps++
+	return r.sweepErr
+}
+
+// swept returns how many sweeps ran.
+func (r *fakeRuntime) swept() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sweeps
 }
 
 func (r *fakeRuntime) List(ctx context.Context) (tmux.Listing, error) {

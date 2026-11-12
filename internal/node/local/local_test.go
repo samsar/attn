@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
@@ -560,6 +562,42 @@ func TestPollLogsNameTheHarness(t *testing.T) {
 			if !strings.Contains(logs.String(), want) {
 				t.Errorf("no %s in:\n%s", want, logs.String())
 			}
+		}
+	})
+}
+
+// A poll's exit error names the status, never the child's stderr, which can
+// quote settings or prompts; the log and the served health say the same.
+func TestPollErrorKeepsStderrOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{}
+		obs.fail(fmt.Errorf("claude agents --json: %w", &procutil.ExitError{Code: 1, Stderr: "SECRET-SETTINGS"}))
+		var logs syncBuffer
+		n := startLogging(t, obs, &logs)
+		h := n.Snapshot().Health.Harness("claude")
+		if h.LastError != "exit status 1" || strings.Contains(logs.String(), "SECRET-SETTINGS") {
+			t.Errorf("health %q, log:\n%s\nwant exit status 1 and no stderr", h.LastError, logs.String())
+		}
+	})
+}
+
+// A stale poll's run detail derives from the sanitized LastError, so a
+// child's stderr never reaches a run's detail (or the node record log).
+func TestStaleDetailKeepsStderrOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{}
+		var logs syncBuffer
+		n := startLogging(t, obs, &logs)
+		err := fmt.Errorf("claude agents --json: %w", &procutil.ExitError{Code: 1, Stderr: "SECRET-SETTINGS"})
+		obs.fail(err, err, err, err, err)
+		time.Sleep(3*idleInterval + 20*time.Second)
+		synctest.Wait()
+		s := n.Snapshot()
+		if len(s.Runs) == 0 {
+			t.Fatal("no runs after a success")
+		}
+		if d := s.Runs[0].Detail; strings.Contains(d, "SECRET-SETTINGS") || !strings.Contains(d, "exit status 1") {
+			t.Errorf("detail %q, want exit status 1 and no stderr", d)
 		}
 	})
 }

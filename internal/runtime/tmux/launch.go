@@ -56,6 +56,17 @@ type replaced struct {
 
 func (s *Server) launchesDir() string { return filepath.Join(s.dir, launchesName) }
 
+// SweepLaunches removes run files a pane never read, older than
+// staleAfter, so their environment doesn't stay on disk. It takes the
+// server's lock, which serializes it with Create and a run file written
+// for the same id; Create's own sweep calls the unexported one under that
+// lock. The node also sweeps at startup and periodically.
+func (s *Server) SweepLaunches() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sweepLaunches()
+}
+
 // sweepLaunches removes run files older than staleAfter from a pane that
 // never read them, so the environment in one doesn't stay on disk. Create
 // calls it whenever a run starts, including one already hosted.
@@ -103,6 +114,9 @@ func sweep(dir string, now time.Time) error {
 	}
 	var errs []error
 	for _, e := range entries {
+		if e.IsDir() {
+			continue // a run is a file
+		}
 		info, err := e.Info()
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -196,7 +210,7 @@ func takeLaunch(path string) (launch, error) {
 	if !filepath.IsAbs(l.Dir) || len(l.Argv) == 0 || !filepath.IsAbs(l.Argv[0]) {
 		return launch{}, fmt.Errorf("%s isn't a run's file: it names no absolute folder and command", path)
 	}
-	if err := os.Remove(path); err != nil { //nolint:gosec // G703: checked above, and read as a run's file
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: checked above, and read as a run's file
 		return launch{}, fmt.Errorf("remove the run's file: %w", err)
 	}
 	return l, nil

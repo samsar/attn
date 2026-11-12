@@ -1361,6 +1361,35 @@ func TestClientIsTheServers(t *testing.T) {
 	}
 }
 
+// SweepLaunches removes run files a pane never read, and leaves fresh ones.
+func TestSweepLaunches(t *testing.T) {
+	s := New(t.TempDir(), Options{})
+	dir := s.launchesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "r-000000000001")
+	fresh := filepath.Join(dir, "r-000000000002")
+	for _, p := range []string{old, fresh} {
+		if err := writeFile(p, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * staleAfter)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SweepLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old run file: %v, want it gone", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("the fresh run file: %v, want it kept", err)
+	}
+}
+
 // A run's args and env never go on tmux's command line: on macOS ps shows
 // the starting client's command line for the server's whole life, and tmux
 // may log it. They go through the run's file, which the pane removes on
