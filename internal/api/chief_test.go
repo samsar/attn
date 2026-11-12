@@ -84,7 +84,9 @@ func (c *chiefFixture) setting(s model.ChiefSetting) {
 
 func newChiefFixture(t *testing.T, runs ...node.Run) *chiefFixture {
 	t.Helper()
-	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{}, db: sqlitetest.Open(t)}
+	// The fixture opts into errands so tests that exercise them don't each
+	// say so; a test of the default (off) sets model.ChiefSetting{}.
+	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{Errands: true}, db: sqlitetest.Open(t)}
 	c.desk = c.deskOf(deskBuild)
 	c.fixture = newFixture(t, func(o *Options) {
 		o.State = newTestState(t, c.db, func(so *state.Options) { so.Hosts, so.ChiefHome = true, c.desk.Home() })

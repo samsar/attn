@@ -254,7 +254,9 @@ type runner struct {
 	*Errands
 	agents  *fakeAgents
 	h       *errandHarness
+	desk    *Desk
 	off     *atomic.Bool
+	errands *atomic.Bool
 	watched *atomic.Bool
 	logs    *lockedBuffer
 }
@@ -280,12 +282,24 @@ func (b *lockedBuffer) String() string {
 
 func startRunner(t *testing.T, agents *fakeAgents, h *errandHarness) runner {
 	t.Helper()
-	var off, watched atomic.Bool
+	var off, errands, watched atomic.Bool
+	errands.Store(true)
+	r := startRunnerWith(t, agents, h, &watched, func() model.ChiefSetting {
+		return model.ChiefSetting{Off: off.Load(), Errands: errands.Load()}
+	})
+	r.off, r.errands = &off, &errands
+	return r
+}
+
+// startRunnerWith starts a runner whose desk reads setting, recording what
+// it last told Watch in watched.
+func startRunnerWith(t *testing.T, agents *fakeAgents, h *errandHarness, watched *atomic.Bool, setting func() model.ChiefSetting) runner {
+	t.Helper()
 	logs := &lockedBuffer{}
 	d := New(Options{
 		Home: homeIn(t), Attn: "/opt/attn/bin/attn",
 		Harness: func(id string) (harness.Harness, bool) { return h, id == "claude" },
-		Setting: func() model.ChiefSetting { return model.ChiefSetting{Off: off.Load()} },
+		Setting: setting,
 	})
 	e := NewErrands(ErrandsOptions{Desk: d, Agents: agents, Watch: watched.Store, Log: slog.New(slog.NewTextHandler(logs, nil))})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -298,7 +312,7 @@ func startRunner(t *testing.T, agents *fakeAgents, h *errandHarness) runner {
 		cancel()
 		<-done
 	})
-	return runner{Errands: e, agents: agents, h: h, off: &off, watched: &watched, logs: logs}
+	return runner{Errands: e, agents: agents, h: h, desk: d, watched: watched, logs: logs}
 }
 
 // after lets d pass, kicks the runner, and lets everything settle.
@@ -582,6 +596,7 @@ func TestErrandsOff(t *testing.T) {
 		off    string
 	}{
 		{name: "chief: off", stop: func(r runner) { r.off.Store(true) }, detail: "chief: off stopped it", off: "config.yaml says chief: off"},
+		{name: "errands off", stop: func(r runner) { r.errands.Store(false) }, detail: "the chief's errands are off", off: errErrandsOff},
 		{name: "its Claude too old", stop: func(r runner) { r.h.becomeTooOld(tooOld) }, detail: "attn stopped it: " + tooOld, off: tooOld},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -607,6 +622,24 @@ func TestErrandsOff(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Errands are opt-in: a daemon started at the default runs none, watches
+// nothing for them, and leaves the desk on.
+func TestErrandsOffByDefault(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agents, h := newFakeAgents(), newErrandHarness()
+		agents.set(agent("a-1", model.ActivityNeedsYou, 1))
+		var watched atomic.Bool
+		r := startRunnerWith(t, agents, h, &watched, func() model.ChiefSetting { return model.ChiefSetting{} })
+		after(r, 20*time.Minute)
+		if h.ran() != 0 || r.Off() != errErrandsOff || watched.Load() {
+			t.Errorf("%d errands, off %q, watched %v; want none, %q, and no watch", h.ran(), r.Off(), watched.Load(), errErrandsOff)
+		}
+		if r.desk.Off() || r.desk.ErrandsOn() {
+			t.Errorf("desk off %v, errands on %v; want the desk on and errands off", r.desk.Off(), r.desk.ErrandsOn())
+		}
+	})
 }
 
 // A harness too old for errands runs none, the chief's view says why, and

@@ -2901,7 +2901,7 @@ components:
           description: Why errands wait, while they do, as Chief's `paused`.
         "off":
           type: string
-          description: "Why no errand runs at all: `chief: off`, or a harness that runs none."
+          description: "Why no errand runs at all: `chief: off`, the default `errands: off`, or a harness that runs none."
         stuck:
           type: array
           description: The agents on the board whose health line says stuck, the most recently judged first; empty, never absent.
@@ -2984,7 +2984,7 @@ components:
           type: string
         state:
           type: string
-          description: "running; done (its answer taken, what it could write written); failed (detail says why); stale (you wrote the card after its packet read it); skipped (chief: off stopped it)."
+          description: "running; done (its answer taken, what it could write written); failed (detail says why); stale (you wrote the card after its packet read it); skipped (errands were turned off before it answered)."
           enum: [running, done, failed, stale, skipped]
         tokens_in:
           type: integer

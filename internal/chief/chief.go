@@ -139,6 +139,15 @@ func (d *Desk) Config() string { return filepath.Join(d.opts.Home.ChiefConfig(),
 // Off reports whether config.yaml says chief: off.
 func (d *Desk) Off() bool { return d.opts.Setting().Off }
 
+// errErrandsOff is why no errand runs when config.yaml leaves the chief's
+// errands off, the default.
+const errErrandsOff = "config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on"
+
+// ErrandsOn reports whether config.yaml turns the chief's errands on. The
+// desk itself is on unless chief: off, but the errands send an agent's
+// text to the provider, so they are opt-in.
+func (d *Desk) ErrandsOn() bool { return !d.Off() && d.opts.Setting().Errands }
+
 // Check returns why attn can't start the desk now, or nil, as Prepare
 // would, asking for the recipe without writing anything.
 func (d *Desk) Check() error {
@@ -239,8 +248,11 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 // runs none: chief: off, a harness without errands, or one too old or not
 // installed.
 func (d *Desk) errandsOf() (harness.Errands, error) {
-	if d.Off() {
+	switch {
+	case d.Off():
 		return nil, refuse("config.yaml says chief: off, so attn runs no errands")
+	case !d.opts.Setting().Errands:
+		return nil, refuse(errErrandsOff)
 	}
 	h, ok := d.opts.Harness(d.Harness())
 	if !ok {

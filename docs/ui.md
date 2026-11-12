@@ -172,9 +172,9 @@ Some actions live only in the palette: **Move into attn** moves a session you st
 
 While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`.
 
-The chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`Chief` in the palette, `board › chief`) shows the desk's state, today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`).
+With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`Chief` in the palette, `board › chief`) shows the desk's state, today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`).
 
-`chief: off` in `config.yaml` turns it off.
+`chief: {errands: on}` in `config.yaml` turns them on; they are off by default. `chief: off` turns the desk and errands off.
 
 ## Keys
 

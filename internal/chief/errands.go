@@ -32,7 +32,7 @@ import (
 // an archived agent, or one with no conversation (state.ErrandAgents).
 // Budgets: errandsADay per local day, and a pause while the chief's
 // account is past pauseFiveHour of its 5h window or pauseSevenDay of its
-// 7d. chief: off stops them at once, killing those running.
+// 7d. chief: off or errands: off stops them at once, killing those running.
 
 const (
 	errandQuiet   = 90 * time.Second
@@ -233,8 +233,8 @@ func (e *Errands) Paused() string {
 	return e.paused
 }
 
-// Off returns why no errand runs at all, or "": chief: off, or a harness
-// without errands.
+// Off returns why no errand runs at all, or "": chief: off, the chief's
+// errands off, or a harness without errands.
 func (e *Errands) Off() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -708,10 +708,14 @@ func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 }
 
 // stoppedBy returns why an errand was stopped when errands turned off
-// (off's reason): chief: off, or the chief's harness has no errands.
+// (off's reason): chief: off, the chief's errands off, or its harness
+// having none.
 func (e *Errands) stoppedBy(off string) string {
-	if e.opts.Desk.Off() {
+	switch {
+	case e.opts.Desk.Off():
 		return "chief: off stopped it"
+	case !e.opts.Desk.ErrandsOn():
+		return "the chief's errands are off"
 	}
 	return "attn stopped it: " + off
 }

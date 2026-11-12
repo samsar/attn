@@ -115,6 +115,16 @@ func TestErrandsPausedAndOff(t *testing.T) {
 	}
 }
 
+// Errands are opt-in: with the default chief: setting the desk is still
+// available, but no errand runs and the chief's view says why.
+func TestErrandsOffTheDefault(t *testing.T) {
+	c := newChiefFixture(t)
+	c.runErrands(t)
+	c.setting(model.ChiefSetting{})
+	c.srv.Notify()
+	waitFor(t, func() bool { return strings.Contains(c.errandsOf(t, "").Off, "leaves the chief's errands off") })
+}
+
 // GET /v1/chief/errands pages newest first and refuses a malformed query; a
 // daemon hosting no chief has none.
 func TestErrandsPages(t *testing.T) {

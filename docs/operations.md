@@ -130,7 +130,8 @@ harnesses:
   opencode:
     enabled: true
     path: /opt/homebrew/bin/opencode
-chief: on
+chief:
+  errands: on            # the desk is on either way; errands are off by default
 hosts:
   box:
     exec: [/usr/local/bin/docker, exec, -i, attn-box, /opt/attn/attn, node, dial-stdio]
@@ -147,7 +148,7 @@ hosts:
 | `harnesses: claude: path:` | an absolute path (`~/` allowed) | `claude` on PATH | The `claude` attn polls and starts. `ATTN_CLAUDE_BIN` wins over it |
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode whose version attn reads. attn never runs it. `ATTN_OPENCODE_BIN` wins |
-| `chief:` | `on`, `off`, or `harness: claude` | `on` | `off` stops attn starting the chief of staff and its errands |
+| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`) | `on`, errands off | `off` stops attn starting the chief of staff and its errands. `errands: on` turns on the automatic card errands; they are off by default because each sends agent text to your provider |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board (see Hosts and Linux nodes) |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
@@ -294,7 +295,7 @@ attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: w
 
 ### Errands
 
-The chief also keeps each agent's card current with short `claude -p` runs on Sonnet: where it stands, the next step, decisions, what it needs from you, the goal where there is none, and a health line (`fine`, `watch`, `stuck`). It never writes a field you wrote.
+When `chief: {errands: on}` turns them on, the chief keeps each agent's card current with short `claude -p` runs on Sonnet: where it stands, the next step, decisions, what it needs from you, the goal where there is none, and a health line (`fine`, `watch`, `stuck`). It never writes a field you wrote. The errands are off by default, since each sends a packet of the agent's text to your provider.
 
 | Limit | Value |
 |---|---|
@@ -309,7 +310,7 @@ The chief also keeps each agent's card current with short `claude -p` runs on So
 - **What an errand reads:** a packet on stdin of about 32,000 characters: the card, the agent's state and recent events, your last prompt, its last words, and its transcript since the last errand cut to prompts, replies and one line per tool call, never a tool's output. Private keys, tokens, URL credentials, bearer tokens and `.env`-shaped secrets are removed first, best effort; a secret written another way can still pass.
 - **How it runs:** `--tools ""`, `--safe-mode`, hooks off, no session saved, `--max-turns 3`, `--max-budget-usd 0.3`, without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or your `apiKeyHelper`, so it counts against your Claude plan, never an API bill.
 - **Where they show:** the chief's view lists them with today's count, tokens and cost; `GET /v1/chief/errands` answers the same.
-- **`chief: off`** stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
+- **Turning them on and off:** `chief: {errands: on}` turns them on; `chief: {errands: off}` (the default) keeps the desk and runs none. `chief: off` stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
 
 ## attn mcp
 
@@ -474,7 +475,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `opencode.db isn't OpenCode 2's` | attn supports OpenCode 2 only. Run OpenCode 2 once to migrate |
 | `Couldn't open the chief: config.yaml says chief: off` | Remove `chief: off`, or set `chief: on` |
 | `the chief needs Claude Code 2.1.304 or later` | `claude update`. A `claude` that names no version (a wrapper) can't host it |
-| No errand ran for an agent | Errands wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day. The chief's view says which |
+| No errand ran for an agent | Errands are off by default: set `chief: {errands: on}`. With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day. The chief's view says which |
 | `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account |
 | `as of 1h ago` at the top | Nothing refreshed the usage while no board was open. Open the board |
 | `ctx –` on a card | No response yet, a compaction since the last one, or a model attn can't size |

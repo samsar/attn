@@ -8,10 +8,13 @@ import (
 
 // ChiefSetting is config.yaml's chief: key. Off stops attn starting the
 // chief of staff's desk (one already running runs on until you end it).
-// An empty Harness means the default.
+// Errands turns on the automatic card errands, which send a packet to the
+// provider after an agent's turn; they are off by default. An empty
+// Harness means the default.
 type ChiefSetting struct {
 	Off     bool
 	Harness string
+	Errands bool
 }
 
 // Chief is GET /v1/chief and the answer to POST /v1/chief: the chief of

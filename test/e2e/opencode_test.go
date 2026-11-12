@@ -472,7 +472,7 @@ func TestOpenCodeAgentView(t *testing.T) {
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 {
 		t.Fatalf("attn agents --plain: exit %d\n%s", code, out)
 	}
-	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView), 0o600); err != nil {
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView+"chief:\n  errands: on\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, code := attn(t, bin, env, "install", "hooks"); code != 0 {

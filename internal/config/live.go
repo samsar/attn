@@ -272,7 +272,8 @@ func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) boo
 		!slices.Equal(was.Config.Problems, k.file.Problems) || was.Config.MoreProblems != k.file.MoreProblems
 	if changed && len(problems) == 0 {
 		k.log.Info("config.yaml read", "yours", k.file.Yours, "mouse", k.inUse.Mouse, "theme", k.inUse.Theme,
-			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness, "file", exists)
+			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness,
+			"chief_errands", k.inUse.Chief.Errands, "file", exists)
 	}
 	return changed
 }

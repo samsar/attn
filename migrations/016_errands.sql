@@ -10,7 +10,7 @@
 -- it, or a tripwire, which tripwire names); the card's version its
 -- packet read, and the newest event of the agent's it read up to; its
 -- model; its state (running, then done, failed, stale where you wrote
--- the card since, or skipped where chief: off stopped it); its tokens in,
+-- the card since, or skipped where errands were turned off); its tokens in,
 -- out and read from the cache, Claude's estimate of its cost, its turns;
 -- the fields it wrote, and those it left as yours (JSON arrays of their
 -- names); how many secrets the scrubber took from its packet, never what

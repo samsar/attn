@@ -161,6 +161,10 @@ func TestErrands(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "attn")
 	build(t, bin, "-X github.com/samsar/attn/internal/chief.errandTimeoutAt="+errandTimeout.String())
 	h := shortHome(t)
+	// Errands are opt-in; this test is about them.
+	if err := os.WriteFile(h.Config(), []byte(fullView+"chief:\n  errands: on\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	claudeDir, configDir, notes := t.TempDir(), t.TempDir(), t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	stopDaemonAtEnd(t, h)

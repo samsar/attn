@@ -28,7 +28,7 @@ const (
 	// ErrandStale: you wrote the card after its packet read it, so the
 	// answer was dropped.
 	ErrandStale ErrandState = "stale"
-	// ErrandSkipped: chief: off stopped it before it answered.
+	// ErrandSkipped: errands were turned off before it answered.
 	ErrandSkipped ErrandState = "skipped"
 )
 
