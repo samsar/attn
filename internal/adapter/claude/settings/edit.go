@@ -3,6 +3,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,30 @@ func backup(dir string, b []byte, now time.Time) (string, error) {
 		return "", fmt.Errorf("back up settings.json: %w", err)
 	}
 	return name, prune(dir)
+}
+
+// RemoveBackups removes the settings copies attn kept in dir, which can
+// hold secrets from the file's env block.
+func RemoveBackups(dir string) error {
+	entries, err := os.ReadDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the settings backups: %w", err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if strings.HasPrefix(e.Name(), backupPrefix) && filepath.Ext(e.Name()) == ".json" {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // prune removes all but the newest keepBackups in dir; their names sort by

@@ -270,6 +270,9 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	}
 	stopNode()
 	background.Wait()
+	if err := sql.Remove(); err != nil {
+		log.Warn("remove the sql copy", "err", err)
+	}
 	if serveErr != nil {
 		return fmt.Errorf("serve: %w", serveErr)
 	}

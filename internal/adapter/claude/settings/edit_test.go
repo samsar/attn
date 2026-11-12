@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,30 @@ import (
 var editTime = time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 
 func appendX(b []byte) ([]byte, error) { return append(b, 'x'), nil }
+
+// RemoveBackups takes every settings copy and nothing else.
+func TestRemoveBackups(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"settings-1.json", "settings-2.json", "attn-1.db", "other.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveBackups(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"attn-1.db", "other.json"}) {
+		t.Errorf("kept %v, want the database and the foreign file", names)
+	}
+}
 
 // leftovers lists the temporary files an edit left beside path.
 func leftovers(t *testing.T, path string) []string {

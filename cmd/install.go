@@ -56,7 +56,8 @@ func newUninstallCmd(d deps) *cobra.Command {
 		Short: "Remove attn's hooks from Claude Code's settings, and attn's plugin from OpenCode",
 		Long: `Remove every attn hook from Claude Code's user settings, and nothing else:
 the file comes back byte for byte as it was before attn install hooks, with
-whatever changed in it since. It is backed up into the attn home first.
+whatever changed in it since. attn's settings backups in the attn home are
+removed when it finishes.
 
 Remove attn's plugin from OpenCode's config folder too, whether or not
 config.yaml enables OpenCode now: the files attn wrote, then the plugins
@@ -184,17 +185,35 @@ func uninstallHooks(d deps) error {
 	if err != nil {
 		return err
 	}
-	edited, err := settings.Edit(path, h.BackupsDir(), d.now(), func(b []byte) ([]byte, error) {
+	isHome := h.Check() == nil
+	backupDir := h.BackupsDir()
+	if !isHome {
+		// Not an attn home: don't write into its backups or prune its
+		// files. The uninstall's own copy goes to a temporary folder and
+		// is removed with it.
+		temp, err := os.MkdirTemp("", "attn-settings-")
+		if err != nil {
+			return fmt.Errorf("make a temporary settings backup folder: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(temp) }()
+		backupDir = temp
+	}
+	edited, err := settings.Edit(path, backupDir, d.now(), func(b []byte) ([]byte, error) {
 		return settings.RemoveHooks(b, claude.IsHookCommand)
 	})
 	if err != nil {
 		return err
 	}
+	if isHome {
+		if err := settings.RemoveBackups(h.BackupsDir()); err != nil {
+			fmt.Fprintf(d.stderr, "attn: couldn't remove attn's settings backups: %v\n", err)
+		}
+	}
 	if !edited.Changed {
 		fmt.Fprintf(d.stdout, "attn: no attn hooks in %s\n", path)
 		return uninstallPlugin(d)
 	}
-	fmt.Fprintf(d.stdout, "attn: removed attn's hooks from %s%s\n", path, backedUp(edited))
+	fmt.Fprintf(d.stdout, "attn: removed attn's hooks from %s\n", path)
 	return uninstallPlugin(d)
 }
 

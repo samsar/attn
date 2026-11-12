@@ -339,6 +339,26 @@ func startDaemonServing(t *testing.T, h home.Home, n *gatedNode, served node.Nod
 	return d
 }
 
+// The sql tool's copy of attn.db is removed when the daemon stops, so a
+// clean exit leaves no readable copy of the board behind.
+func TestRunRemovesTheSQLCopy(t *testing.T) {
+	h := shortHome(t)
+	d := startDaemon(t, h)
+	d.waitForFirstPoll(t)
+	if _, err := client.New(h.Socket()).SQL(t.Context(), "SELECT 1 AS n"); err != nil {
+		t.Fatalf("sql: %v", err)
+	}
+	path := filepath.Join(h.Stats(), "stats.db")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no copy after a query: %v", err)
+	}
+	d.cancel()
+	<-d.done
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy remains after a clean stop: %v", err)
+	}
+}
+
 // waitForFirstPoll waits until the daemon has bound its socket and begun
 // its first poll.
 func (d *daemonRun) waitForFirstPoll(t *testing.T) {

@@ -62,16 +62,20 @@ type StatsSQL struct {
 	log       *slog.Logger
 	now       func() time.Time
 	// turn is held by the running query while it builds and reads the
-	// copy; asOf is when the current copy was built, zero for none.
-	turn chan struct{}
-	asOf time.Time
+	// copy; asOf is when the current copy was built, zero for none;
+	// closed says Remove ran, so a late query can't rebuild a copy the
+	// daemon would leave behind.
+	turn   chan struct{}
+	asOf   time.Time
+	closed bool
 	// buildTimeout and queryTimeout are the package's, shortened in tests.
 	buildTimeout, queryTimeout time.Duration
 }
 
 // NewStatsSQL returns the sql tool over the copy of d in dir, with the
 // desk's agents identified by chiefHome. It removes any copy a previous
-// daemon left, so none outlives the daemon that built it.
+// daemon left, so none outlives the daemon that built it; Remove does the
+// same when this daemon stops.
 func (d *DB) NewStatsSQL(dir, chiefHome string, log *slog.Logger) (*StatsSQL, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make the folder of the stats copy: %w", err)
@@ -86,6 +90,16 @@ func (d *DB) NewStatsSQL(dir, chiefHome string, log *slog.Logger) (*StatsSQL, er
 		db: d, dir: dir, chiefHome: chiefHome, log: log, now: time.Now, turn: make(chan struct{}, 1),
 		buildTimeout: buildTimeout, queryTimeout: queryTimeout,
 	}, nil
+}
+
+// Remove deletes the copy, so a daemon that stops cleanly leaves no
+// readable copy of the board behind. A query in flight finishes first.
+func (s *StatsSQL) Remove() error {
+	s.turn <- struct{}{}
+	defer func() { <-s.turn }()
+	s.closed = true
+	s.asOf = time.Time{}
+	return removeCopies(s.dir)
 }
 
 // Query runs stmt on the copy. It returns statement.ErrRefused unless stmt
@@ -105,6 +119,9 @@ func (s *StatsSQL) Query(ctx context.Context, stmt string) (model.SQLResult, err
 		return model.SQLResult{}, s.stopped(ctx, "waiting for the query before it")
 	}
 	defer func() { <-s.turn }()
+	if s.closed {
+		return model.SQLResult{}, errors.New("the daemon is stopping")
+	}
 	if err := s.fresh(ctx); err != nil {
 		return model.SQLResult{}, err
 	}

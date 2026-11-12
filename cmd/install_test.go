@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -112,14 +114,82 @@ func TestInstallAndUninstallHooks(t *testing.T) {
 		t.Errorf("again: exit %d, %q", code, c.stdout.String())
 	}
 
+	oldBackup := filepath.Join(home.Home{Path: os.Getenv("ATTN_HOME")}.BackupsDir(), "settings-2020-01-01T000000.000000000Z.json")
+	if err := os.WriteFile(oldBackup, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code := c.run("uninstall", "hooks"); code != 0 || !strings.Contains(c.stdout.String(), "removed attn's hooks from "+path) {
 		t.Fatalf("uninstall: exit %d, %q %q", code, c.stdout.String(), c.stderr.String())
+	}
+	if backups, _ := filepath.Glob(filepath.Join(home.Home{Path: os.Getenv("ATTN_HOME")}.BackupsDir(), "settings-*.json")); len(backups) != 0 {
+		t.Errorf("settings backups after uninstall: %v", backups)
 	}
 	if got, _ := os.ReadFile(path); string(got) != userSettings {
 		t.Errorf("after uninstall:\n%s\nwant\n%s", got, userSettings)
 	}
+	noop := filepath.Join(home.Home{Path: os.Getenv("ATTN_HOME")}.BackupsDir(), "settings-noop.json")
+	if err := os.WriteFile(noop, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code := c.run("uninstall", "hooks"); code != 0 || c.stdout.String() != "attn: no attn hooks in "+path+"\n" {
 		t.Errorf("again: exit %d, %q", code, c.stdout.String())
+	}
+	if _, err := os.Stat(noop); err == nil {
+		t.Error("a settings backup survived the no-op uninstall")
+	}
+}
+
+// A failed edit leaves the settings backups alone: attn didn't finish the
+// uninstall, so it hasn't taken the copies away.
+func TestUninstallKeepsBackupsWhenTheEditFails(t *testing.T) {
+	c, _ := hooksCLI(t, "{ not json\n")
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.BackupsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(h.BackupsDir(), "settings-old.json")
+	if err := os.WriteFile(backup, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("uninstall", "hooks"); code == 0 {
+		t.Fatalf("uninstall of an unparseable settings file: exit %d", code)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Errorf("the backup was removed after a failed edit: %v", err)
+	}
+}
+
+// In a folder that isn't an attn home, uninstall removes the hook but
+// leaves that folder's files alone, except the backup it just wrote.
+func TestUninstallInAForeignHomeKeepsItsFiles(t *testing.T) {
+	hooked := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"` +
+		claude.HookCommandAt("Stop", "/opt/attn/bin/attn") + `"}]}]}}`
+	c, path := hooksCLI(t, hooked)
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := os.MkdirAll(h.BackupsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// More than the ten an attn home keeps, so a prune in this folder
+	// would show.
+	for i := range 12 {
+		name := fmt.Sprintf("settings-foreign-%02d.json", i)
+		if err := os.WriteFile(filepath.Join(h.BackupsDir(), name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.run("uninstall", "hooks"); code != 0 {
+		t.Fatalf("uninstall in a foreign home: exit %d, %q", code, c.stderr.String())
+	}
+	backups, err := filepath.Glob(filepath.Join(h.BackupsDir(), "settings-*.json"))
+	if err != nil || len(backups) != 12 {
+		t.Errorf("settings backups %v, %v; want the 12 foreign ones", backups, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(got), "/opt/attn/bin/attn hook Stop") {
+		t.Errorf("the attn hook after uninstall: %q, %v", got, err)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/statement"
 	"github.com/samsar/attn/internal/stats"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/migrations"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -123,6 +124,70 @@ func query(t *testing.T, s *StatsSQL, stmt string) model.SQLResult {
 		t.Fatalf("%s: %v", stmt, err)
 	}
 	return res
+}
+
+// Remove deletes the copy, so a daemon that stops cleanly leaves no board
+// copy behind.
+func TestStatsSQLRemove(t *testing.T) {
+	d := openTest(t, migrations.FS)
+	s := newSQL(t, d.DB, (&clock{at: t0}).now)
+	query(t, s, "SELECT 1 AS n")
+	path := filepath.Join(s.dir, copyName)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no copy to remove: %v", err)
+	}
+	temp := filepath.Join(s.dir, copyTemp)
+	if err := os.WriteFile(temp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(s.dir, "keep.txt")
+	if err := os.WriteFile(foreign, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy remains: %v", err)
+	}
+	if _, err := os.Stat(temp); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unfinished copy remains: %v", err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("a file attn didn't write was removed: %v", err)
+	}
+	if err := s.Remove(); err != nil {
+		t.Errorf("a second remove: %v", err)
+	}
+	if _, err := s.Query(t.Context(), "SELECT 1 AS n"); err == nil {
+		t.Error("a query after remove rebuilt the copy")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a late query left the copy: %v", err)
+	}
+}
+
+// Remove waits for a query already reading the copy before it takes it
+// away.
+func TestStatsSQLRemoveWaits(t *testing.T) {
+	d := openTest(t, migrations.FS)
+	s := newSQL(t, d.DB, (&clock{at: t0}).now)
+	query(t, s, "SELECT 1 AS n")
+	s.turn <- struct{}{} // a query holds the turn
+	done := make(chan error, 1)
+	go func() { done <- s.Remove() }()
+	select {
+	case <-done:
+		t.Fatal("Remove returned while a query held the turn")
+	case <-time.After(20 * time.Millisecond):
+	}
+	<-s.turn
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, copyName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy remains: %v", err)
+	}
 }
 
 // The copy's tables and columns match testdata/copy_schema.golden (which

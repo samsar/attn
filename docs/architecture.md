@@ -172,7 +172,7 @@ The API is meant to be built on: anyone who can reach the socket can write a cli
 
 - **Untrusted strings stay data.** Titles, transcript text and commands reach a subprocess only as argv or environment. Control characters are stripped before anything is drawn (`internal/textutil`).
 - **Every subprocess is bounded.** `claude`, `tmux`, `osascript` and `rex` run through `internal/procutil`: a timeout, a process-group kill and capped output.
-- **Other people's files are edited safely.** `settings.json` and `config.yaml` are edited as text, atomically, keeping mode and symlinks, re-read before replacing, and backed up (`internal/safefile`). `attn uninstall hooks` restores `settings.json` byte for byte.
+- **Other people's files are edited safely.** `settings.json` and `config.yaml` are edited as text, atomically, keeping mode and symlinks, re-read before replacing, and backed up (`internal/safefile`). `attn uninstall hooks` restores `settings.json` byte for byte and removes attn's settings backups.
 - **attn never watches its own work.** Sessions it starts for itself carry `ATTN_INTERNAL=1`, and their hooks report nothing.
 - **No credentials.** attn reads no login tokens; Claude makes its own calls.
 

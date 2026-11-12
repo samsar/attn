@@ -43,6 +43,16 @@ func openTest(t *testing.T, fsys fs.FS) testDB {
 	return testDB{db, dir}
 }
 
+// Deleted rows are overwritten, so a pruned prompt or argument doesn't
+// linger in attn.db's free pages.
+func TestSecureDelete(t *testing.T) {
+	d := openTest(t, migrations.FS)
+	var on int
+	if err := d.db.QueryRowContext(t.Context(), "PRAGMA secure_delete").Scan(&on); err != nil || on != 1 {
+		t.Errorf("secure_delete = %d, %v; want 1", on, err)
+	}
+}
+
 func (d testDB) reopen(t *testing.T, fsys fs.FS, now time.Time) (*DB, error) {
 	t.Helper()
 	if err := d.Close(); err != nil {

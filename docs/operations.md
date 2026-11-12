@@ -103,7 +103,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
 | `chief/` | The chief of staff's home: `prompt.md` (attn's, rewritten at each start) and `prompt.local.md` (yours, never written by attn) |
 | `chief-config/` | The chief's Claude configuration, outside its home: system prompt, `mcp.json`, `settings.json`, the errands' prompt. Rewritten at each start |
-| `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; safe to delete |
+| `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
 | `id` | This attn's id, which a host's node follows |
 | `node.sock`, `node.pid`, `node.start.lock`, `node/` | On a host only: the node's socket, lock, id and event log |
 
@@ -154,6 +154,7 @@ hosts:
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
 - **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after changing them.
+- **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that name a Claude session. It can read any other secret there, so configure a command you trust.
 - **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
 
 ## Hooks
@@ -166,7 +167,7 @@ hosts:
 - **Cost:** about 10–13 ms a hook. The first hook after a fresh build takes about half a second more while macOS checks the binary.
 - **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.
 - **Quiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
-- **Uninstall:** `attn uninstall hooks` removes every attn hook and nothing else: the file is back byte for byte as before, with whatever else changed since. It is backed up first too.
+- **Uninstall:** `attn uninstall hooks` removes every attn hook and nothing else: the file is back byte for byte as before, with whatever else changed since. On success it also removes the `backups/settings-*.json` copies attn kept, since they can hold secrets from the file's `env` block.
 
 ## Hosted agents
 
@@ -374,7 +375,7 @@ It reads a process's environment only when you ask to move a session, compares i
 **It writes:**
 
 - Its own home, and the launchd plist `attn daemon install` writes.
-- Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first.
+- Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
 
@@ -406,7 +407,7 @@ It reads a process's environment only when you ask to move a session, compares i
 | `backups/attn-<time>-daily.db` | Once a day (checked hourly) | The newest 7 |
 | `backups/attn-<time>-before-v<N>.db` | Before migrating to schema N | The newest 3 |
 | `backups/attn-<time>-before-merge.db` | Before merging duplicate agents | The newest 3 |
-| `backups/settings-<time>.json` | Before each hook install or uninstall | The newest 10 |
+| `backups/settings-<time>.json` | Before each hook install or uninstall | The newest 10; `attn uninstall hooks` removes them |
 
 Copies are written with SQLite's `VACUUM INTO` to a temporary name and renamed, so a copy is always whole. `attn status` shows the newest copy's age. In the database, events older than 30 days and idempotency keys older than a day are pruned hourly; daily stats are kept 400 days.
 
