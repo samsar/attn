@@ -412,6 +412,17 @@ func (f *Fleet) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, erro
 	return f.local.Facts(ctx, q)
 }
 
+// Carried returns the arguments of harness id that a resume carries, as
+// the local node's harness knows; false when it doesn't know the harness.
+// Only this Mac's node starts runs.
+func (f *Fleet) Carried(id string, argv []string) ([]string, bool) {
+	c, ok := f.local.(node.Carrier)
+	if !ok {
+		return nil, false
+	}
+	return c.Carried(id, argv)
+}
+
 // Start, Restart, Hint, StatusLines, Hosting, ServerGone and EndIdle go
 // to the local node: attn starts and hosts agents only on this Mac.
 func (f *Fleet) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
@@ -436,4 +447,7 @@ func (f *Fleet) ServerGone(server string) (bool, error) { return f.local.ServerG
 
 func (f *Fleet) EndIdle(ctx context.Context) (bool, error) { return f.local.EndIdle(ctx) }
 
-var _ node.HostLogs = (*Fleet)(nil)
+var (
+	_ node.Carrier  = (*Fleet)(nil)
+	_ node.HostLogs = (*Fleet)(nil)
+)

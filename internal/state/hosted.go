@@ -162,8 +162,16 @@ func (s *State) beginHosted(spec node.RunSpec, now time.Time) error {
 	if _, live := s.hosted[spec.ID]; live {
 		return nil
 	}
+	args := spec.Args
+	if s.opts.Carried != nil {
+		if carried, ok := s.opts.Carried(spec.Harness, spec.Args); ok {
+			args = carried
+		} else {
+			args = nil
+		}
+	}
 	b := newBatch()
-	b.hosted = append(b.hosted, store.Hosted{RunID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Args: spec.Args, State: store.HostedLive, CreatedAt: now})
+	b.hosted = append(b.hosted, store.Hosted{RunID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Args: args, State: store.HostedLive, CreatedAt: now})
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)
 		return fmt.Errorf("record run %s: %w", spec.ID, err)
@@ -403,6 +411,7 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, Reason{Cause: CauseNoConversation, Text: WhyNoConversation}, now)
 		return Resume{}, false
 	}
+	lost = s.carried(lost)
 	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), lost, !a.rec.Begun, now)
 	return Resume{Op: opView(op), New: true, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
 }
@@ -586,7 +595,22 @@ func (s *State) resumeFrom(a agent) (store.Hosted, error) {
 		last = store.Hosted{Args: yours.Args}
 	}
 	last.Dir = cmp.Or(last.Dir, a.rec.Cwd)
-	return last, nil
+	last.Harness = cmp.Or(last.Harness, a.rec.Harness)
+	return s.carried(last), nil
+}
+
+// carried returns from with the arguments a resume carries, as its harness
+// knows; a harness that can't say keeps none.
+func (s *State) carried(from store.Hosted) store.Hosted {
+	if s.opts.Carried == nil {
+		return from
+	}
+	if args, ok := s.opts.Carried(from.Harness, from.Args); ok {
+		from.Args = args
+	} else {
+		from.Args = nil
+	}
+	return from
 }
 
 // resumingRefusal says why resume refuses rec, which attn is already resuming

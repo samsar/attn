@@ -172,7 +172,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	st, err := newState(opts, db, started, n.Info(), desk.Home(), log)
+	st, err := newState(opts, db, started, n, desk.Home(), log)
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,12 @@ func harnessPaths(h node.Health) []any {
 
 // newState builds the daemon's state over db, following the node whose
 // handshake is info, with the chief of staff's desk in chiefHome.
-func newState(opts Options, db *sqlite.DB, started time.Time, info node.Info, chiefHome string, log *slog.Logger) (*state.State, error) {
+func newState(opts Options, db *sqlite.DB, started time.Time, n node.Node, chiefHome string, log *slog.Logger) (*state.State, error) {
+	info := n.Info()
+	var carried func(string, []string) ([]string, bool)
+	if c, ok := n.(node.Carrier); ok {
+		carried = c.Carried
+	}
 	return state.New(state.Options{
 		Start:   started,
 		NodeID:  "local",
@@ -316,6 +321,7 @@ func newState(opts Options, db *sqlite.DB, started time.Time, info node.Info, ch
 		Hosts:           slices.Contains(info.Capabilities, "start"),
 		Harnesses:       info.Harnesses,
 		DefaultHarness:  opts.DefaultHarness,
+		Carried:         carried,
 		ChiefHome:       chiefHome,
 		Store:           db,
 		Log:             log,

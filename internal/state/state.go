@@ -57,6 +57,10 @@ type Options struct {
 	// (config.yaml's, else HarnessClaude).
 	Harnesses      []node.HarnessInfo
 	DefaultHarness string
+	// Carried returns the arguments of harness's arguments that a resume
+	// carries: never a positional prompt. nil keeps them all, for a state
+	// with no harness to ask.
+	Carried func(harness string, argv []string) ([]string, bool)
 	// ChiefHome is the chief of staff's home: the agent attn hosts there is the
 	// chief's desk, on no column (chief.go). Empty for none.
 	ChiefHome string

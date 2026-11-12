@@ -151,6 +151,11 @@ type Arguments interface {
 	// resume carries over: the harness's own options, minus those that conflict
 	// with resuming, and no prompts.
 	Carried(argv []string) []string
+	// CarriedArgs returns the options of argv, the harness's own arguments
+	// (after its executable), that a resume carries over, by the same rule as
+	// Carried. A caller that has only the arguments it started the harness
+	// with, not the process's command line, uses this.
+	CarriedArgs(argv []string) []string
 	// Inherited returns the names of the variables in env that tie the process
 	// to another run that started it. A run the node starts never gets them.
 	Inherited(env []string) []string

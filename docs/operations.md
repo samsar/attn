@@ -189,7 +189,7 @@ attn attach a-1234567890ab        # open it here; ctrl+\ gives the terminal back
 
 When attn's tmux server is gone (your Mac restarted, or the server was killed), attn resumes every agent it hosted: `claude --resume <session>` in its folder, with the arguments it was started with, as the same agent, detached. It does this as the daemon starts, once its poll of Claude works, or within a poll when the server dies under a running daemon.
 
-- **Arguments:** a resume carries the arguments `attn new` gave, but never a prompt, nor `--continue`, `--resume`, `--session-id`, `--fork-session`, `--worktree`, `--prefill` or `--bg`.
+- **Arguments:** a resume carries the arguments `attn new` gave, but never a positional prompt or anything after `--`, nor `--continue`, `--resume`, `--session-id`, `--fork-session`, `--worktree`, `--prefill` or `--bg`. Options such as `--system-prompt`, `--settings` and `--mcp-config` are kept, since a resume needs them to reproduce the session.
 - **Environment:** your login shell's (`$SHELL -l -i -c`, 5 s at most), not the shell's you ran `attn new` from. Put what agents need in your profile.
 - **A conversation that never began** (no message sent) is started again afresh under the same id.
 - **The card** says `resuming it in attn's tmux`, then `resumed after a restart`, or `its turn was cut short` for one that was mid-turn (say `go on` to it).
@@ -367,7 +367,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 | `settings.json` | When it changes | Whether attn's hooks are installed and not turned off |
 | `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) | When it changes. 32 MiB | Only `cachedUsageUtilization` and the signed-in account's id, which is compared and dropped |
 | Hook input | Each hook | What Hooks lists. A prompt only as a hash |
-| The process table | Per process | Start time, parents, controlling terminal, executable names; while an agent's view is open, its processes' CPU and memory; for a session you started, its arguments (no prompt), kept until 30 days after it ends |
+| The process table | Per process | Start time, parents, controlling terminal, executable names; while an agent's view is open, its processes' CPU and memory; for a session you started, its arguments (never a positional prompt; options such as `--system-prompt` and `--settings` are kept so a resume can reproduce them), kept until 30 days after it ends |
 
 It reads a process's environment only when you ask to move a session, compares it with your login shell's, and keeps only the names that differ.
 

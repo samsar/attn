@@ -145,6 +145,10 @@ func (*Adapter) End() (syscall.Signal, time.Duration) { return syscall.SIGTERM, 
 // Carried returns the Claude arguments in argv a resume carries over.
 func (*Adapter) Carried(argv []string) []string { return ResumeArgs(CommandArgs(argv)) }
 
+// CarriedArgs applies the resume rule to the arguments the harness is
+// started with, without a process command line to strip.
+func (*Adapter) CarriedArgs(argv []string) []string { return ResumeArgs(argv) }
+
 // Inherited returns, for a Claude started by another session's command
 // (CLAUDECODE set), the env variables tying it to that session
 // (SessionVar), which a Claude attn starts never gets; for any other, none.

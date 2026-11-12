@@ -220,6 +220,17 @@ func leftBehind(own, env, inherited []string) []string {
 	return slices.Compact(names)
 }
 
+// Carried returns the arguments of harness id that a resume carries, and
+// whether the harness knows. It lets the state record only what a resume
+// needs, never a positional prompt.
+func (n *Node) Carried(id string, argv []string) ([]string, bool) {
+	a, ok := part[harness.Arguments](n, id)
+	if !ok {
+		return nil, false
+	}
+	return a.CarriedArgs(argv), true
+}
+
 // harnessOfRun is the harness of the run keyed run, shown or held; the
 // first harness for a run the node doesn't know.
 func (n *Node) harnessOfRun(run string) harness.Harness {

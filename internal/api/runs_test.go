@@ -107,6 +107,37 @@ func TestStartRun(t *testing.T) {
 	}
 }
 
+// attn.db keeps a run's resume-carrying arguments, not its positional
+// prompt, while the run itself starts with everything asked for.
+func TestStartRunKeepsResumeArgs(t *testing.T) {
+	db := sqlitetest.Open(t)
+	f := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, db, func(so *state.Options) {
+			so.Carried = func(string, []string) ([]string, bool) {
+				return []string{"--model", "opus"}, true
+			}
+		})
+	})
+	f.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
+		return node.Started{ID: spec.ID, Key: "pid:7:7"}, nil
+	}
+	args := []string{"--model", "opus", "a prompt that must not be kept"}
+	rec := f.startRun(t, "k-args", runBody(t, model.RunRequest{Dir: t.TempDir(), Args: args}))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.node.starts) != 1 || !slices.Equal(f.node.starts[0].Args, args) {
+		t.Errorf("started %+v, want the arguments asked for", f.node.starts)
+	}
+	live, err := db.LiveHosted(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 1 || !slices.Equal(live[0].Args, []string{"--model", "opus"}) {
+		t.Errorf("recorded %+v, want only the arguments a resume carries", live)
+	}
+}
+
 func sameSpec(a, b node.RunSpec) bool {
 	return a.ID == b.ID && a.Harness == b.Harness && a.Dir == b.Dir && slices.Equal(a.Args, b.Args) && slices.Equal(a.Env, b.Env) &&
 		a.Resume == b.Resume && a.Begin == b.Begin

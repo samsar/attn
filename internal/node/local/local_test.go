@@ -137,6 +137,10 @@ func (f *fakeObserver) End() (syscall.Signal, time.Duration) { return f.claudeAd
 
 func (f *fakeObserver) Carried(argv []string) []string { return f.claudeAdapter().Carried(argv) }
 
+func (f *fakeObserver) CarriedArgs(argv []string) []string {
+	return f.claudeAdapter().CarriedArgs(argv)
+}
+
 func (f *fakeObserver) Inherited(env []string) []string { return f.claudeAdapter().Inherited(env) }
 
 func (f *fakeObserver) UsageFile() string { return f.claudeAdapter().UsageFile() }
@@ -222,6 +226,25 @@ func (f *fakeObserver) fail(errs ...error) {
 
 func newNode(obs *fakeObserver, opts Options) *Node {
 	return New(harness.NewRegistry(obs), opts)
+}
+
+// The node lends its harness's rule for the arguments a resume carries, so
+// the API records only those in attn.db; a harness it doesn't run says
+// false.
+func TestNodeCarried(t *testing.T) {
+	obs := &fakeObserver{}
+	n := newNode(obs, Options{Log: slog.New(slog.DiscardHandler)})
+	argv := []string{"--model", "opus", "a prompt"}
+	want := obs.claudeAdapter().CarriedArgs(argv)
+	if got, ok := n.Carried(claude.ID, argv); !ok || !slices.Equal(got, want) {
+		t.Errorf("Carried(%q) = %q, %v; want %q", claude.ID, got, ok, want)
+	}
+	if got, ok := n.Carried(claude.ID, []string{"--model", "opus", "--", "a prompt"}); !ok || !slices.Equal(got, []string{"--model", "opus"}) {
+		t.Errorf("Carried after -- = %q, %v; want --model opus", got, ok)
+	}
+	if _, ok := n.Carried("other", argv); ok {
+		t.Error("a harness the node doesn't run said it carries arguments")
+	}
 }
 
 // start runs a node over obs in the current synctest bubble until the

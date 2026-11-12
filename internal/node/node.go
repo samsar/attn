@@ -107,6 +107,13 @@ type Terminals interface {
 	Note(ctx context.Context, run, note string) error
 }
 
+// Carrier is an extra interface of a node that knows which of a harness's
+// arguments a resume carries, so a caller can record only what a resume
+// needs: never a positional prompt.
+type Carrier interface {
+	Carried(harness string, argv []string) ([]string, bool)
+}
+
 // Started is a run a node started: its run id, its key once the node has
 // seen its process (empty until then), and the runtime server it started
 // on, named as Hosting names it. An empty Server may only mean the start

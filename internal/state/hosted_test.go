@@ -13,6 +13,28 @@ import (
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
+// carried drops what a resume doesn't need, and a harness that can't say
+// keeps none; a state with no rule keeps what the row had.
+func TestCarried(t *testing.T) {
+	in := store.Hosted{Harness: "claude", Args: []string{"--model", "opus", "a prompt"}}
+	st := &State{}
+	if got := st.carried(in); !slices.Equal(got.Args, in.Args) {
+		t.Errorf("no rule: %q, want %q", got.Args, in.Args)
+	}
+	st.opts.Carried = func(harness string, _ []string) ([]string, bool) {
+		if harness != "claude" {
+			return nil, false
+		}
+		return []string{"--model", "opus"}, true
+	}
+	if got := st.carried(in); !slices.Equal(got.Args, []string{"--model", "opus"}) {
+		t.Errorf("carried: %q, want --model opus", got.Args)
+	}
+	if got := st.carried(store.Hosted{Harness: "other", Args: in.Args}); got.Args != nil {
+		t.Errorf("a harness that can't say kept %q, want none", got.Args)
+	}
+}
+
 // hosted returns r as a run attn hosts: the pane of run id's session in its
 // tmux.
 func hosted(r node.Run, id string) node.Run {

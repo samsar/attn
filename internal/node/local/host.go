@@ -225,7 +225,10 @@ func parseServerName(name string) (pid int, started int64, ok bool) {
 	return pid, started, found && perr == nil && serr == nil && pid > 0
 }
 
-var _ node.Terminals = (*Node)(nil)
+var (
+	_ node.Carrier   = (*Node)(nil)
+	_ node.Terminals = (*Node)(nil)
+)
 
 // LastKey is when a terminal showing a hosted run last had a key
 // (tmux.Server.LastKey), or zero when none shows it or no server runs.
