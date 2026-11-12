@@ -161,7 +161,7 @@ func TestPrepareKeepsYourPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := filepath.Join(homeDir, "prompt.local.md")
-	if err := os.WriteFile(local, []byte("\nCall me Sam.\n\n"), 0o600); err != nil {
+	if err := os.WriteFile(local, []byte("\nCall me Alex.\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(homeDir, "prompt.md"), []byte("tampered"), 0o644); err != nil {
@@ -170,7 +170,7 @@ func TestPrepareKeepsYourPrompt(t *testing.T) {
 	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, local); got != "\nCall me Sam.\n\n" {
+	if got := readFile(t, local); got != "\nCall me Alex.\n\n" {
 		t.Errorf("prompt.local.md was written: %q", got)
 	}
 	if got := readFile(t, filepath.Join(homeDir, "prompt.md")); got != prompt {
@@ -179,7 +179,7 @@ func TestPrepareKeepsYourPrompt(t *testing.T) {
 	if m := modeOf(t, filepath.Join(homeDir, "prompt.md")); m != 0o600 {
 		t.Errorf("prompt.md mode %v, want 0600", m)
 	}
-	want := strings.TrimRight(prompt, "\n") + "\n\nCall me Sam.\n"
+	want := strings.TrimRight(prompt, "\n") + "\n\nCall me Alex.\n"
 	if got := readFile(t, filepath.Join(hm.Path, "chief-config", "claude", "system-prompt.md")); got != want {
 		t.Errorf("system prompt ends %q, want attn's then yours", got[max(0, len(got)-40):])
 	}

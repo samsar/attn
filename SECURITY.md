@@ -10,12 +10,12 @@ Include the attn version (`attn status`), macOS or Linux, the steps that reprodu
 
 ## What attn trusts
 
-attn is a local tool. Its security boundary is your user account:
+attn is a local tool. Its security boundary is your user account, and it does not try to draw a line inside it:
 
-- **The API is a Unix socket, mode 0600.** Any process running as you can reach it, and can therefore read your board and type into the agents attn hosts. attn is not a sandbox and does not try to protect you from other programs running as you.
-- **Agents are not trusted.** Titles, transcript text, tool calls and process names come from Claude Code, OpenCode and the sessions themselves. attn strips control characters and escape sequences before drawing them, and bounds every read and subprocess.
-- **Your terminal, tmux, and the agent CLIs are trusted.** attn drives iTerm2, Ghostty and Rex, and runs `claude`, `tmux` and `rex` from paths it resolves and records.
-- **A configured host is trusted.** `hosts:` runs the command you wrote, and the node at the other end is assumed to be yours. attn's stream has no encryption or authentication of its own, so use SSH or another encrypted transport.
+- **Anything running as you is trusted.** The API is a Unix socket, mode 0600. Any process running as you can reach it — including an agent's shell command — and can read your board, type into the agents attn hosts, and call `POST /v1/runs` to start a harness with the arguments and environment it chooses. attn is not a sandbox, and neither its socket nor its state files protect you from another program running as you.
+- **Agents are not trusted for their text.** Titles, transcript text, tool calls and process names come from Claude Code, OpenCode and the sessions themselves. attn strips control characters and escape sequences before drawing them, and bounds every read and subprocess. An agent allowed to run commands is as privileged as you are; that is a property of the harness, not of attn.
+- **Your terminal, tmux, and the agent CLIs are trusted.** attn drives iTerm2, Ghostty and Rex, runs `claude` and `rex` from paths it resolves, and runs `tmux` from the path it records.
+- **A configured host is trusted.** `hosts:` runs the command you wrote, with the daemon's environment less `ATTN_HOME` and the variables naming a Claude session, and the node at the other end is assumed to be yours. attn's stream has no encryption or authentication of its own, so use SSH or another encrypted transport.
 - **Claude Code, OpenCode and their providers are outside attn.** Their handling of your prompts, transcripts and account is theirs, not attn's.
 
 ## What leaves your machine
@@ -30,7 +30,7 @@ The README's "What leaves your machine" and the operations guide describe what e
 
 ## Secrets in the repository
 
-The public tree is generated from a private development repository and checked with `gitleaks` before export. If you find a credential in the repository or its history, report it privately rather than opening an issue.
+If you find a credential in the repository or its history, report it privately as above rather than opening an issue.
 
 ## Out of scope
 

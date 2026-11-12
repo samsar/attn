@@ -12,11 +12,11 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/safefile"
 )
 
@@ -540,8 +540,6 @@ func stampOf(path string) stamp {
 		return stamp{err: err.Error()}
 	}
 	st := stamp{exists: true, size: info.Size(), modNanos: info.ModTime().UnixNano(), mode: info.Mode()}
-	if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-		st.dev, st.inode = uint64(sys.Dev), sys.Ino //nolint:gosec // G115: a device number is never negative
-	}
+	st.dev, st.inode, _ = platform.FileID(info)
 	return st
 }

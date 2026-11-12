@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
 )
 
 // Self is the file this process runs, as its path leads now.
@@ -31,11 +31,14 @@ func At(path string) (model.Executable, error) {
 	if err != nil {
 		return exe, fmt.Errorf("identify the attn binary: %w", err)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
+	dev, ino, ok := platform.FileID(info)
 	if !ok {
 		return exe, fmt.Errorf("identify the attn binary %s: no device and inode", path)
 	}
-	exe.Device, exe.Inode = int64(st.Dev), st.Ino
+	if dev > 1<<63-1 {
+		return exe, fmt.Errorf("identify the attn binary %s: device %d is out of range", path, dev)
+	}
+	exe.Device, exe.Inode = int64(dev), ino
 	return exe, nil
 }
 

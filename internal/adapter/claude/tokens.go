@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/platform"
 )
 
 // The tokens each response used, as Claude records them. As of Claude Code
@@ -118,15 +118,8 @@ func tokenFile(path string, subagents bool) (harness.TokenFile, bool, error) {
 	if !info.Mode().IsRegular() {
 		return harness.TokenFile{}, false, nil
 	}
-	dev, ino := deviceInode(info)
+	dev, ino, _ := platform.FileID(info)
 	return harness.TokenFile{Path: path, Subagents: subagents, Device: dev, Inode: ino, Size: info.Size()}, true, nil
-}
-
-func deviceInode(info os.FileInfo) (uint64, uint64) {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Dev), st.Ino //nolint:gosec // G115: a device number is never negative
-	}
-	return 0, 0
 }
 
 // tokenLine is what a line holding a response's usage, or Claude's totals,
@@ -179,7 +172,7 @@ func (*Adapter) ReadTokens(sessionID string, f harness.TokenFile, from harness.T
 	if err != nil {
 		return harness.TokenRead{}, pathless(err)
 	}
-	dev, ino := deviceInode(info)
+	dev, ino, _ := platform.FileID(info)
 	fresh := from == harness.TokenPlace{}
 	if !fresh && (from.Device != dev || from.Inode != ino || info.Size() < from.Offset) {
 		return harness.TokenRead{}, harness.ErrPlaceNotOfFile

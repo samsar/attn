@@ -214,7 +214,7 @@ func TestDeskReloadsForItsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.srv.keepDesk(t.Context())
-	if err := os.WriteFile(local, []byte("Call me Sam.\n"), 0o600); err != nil {
+	if err := os.WriteFile(local, []byte("Call me Alex.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.srv.keepDesk(t.Context())

@@ -330,7 +330,10 @@ func runSized(t *testing.T, c Command, env []string, w, h uint16, bg color.Color
 			default:
 			}
 			if _, err := ptm.Write(buf[:n]); err != nil {
-				return
+				// The pane is gone. Keep reading: the cleanup's status
+				// query must have a reader, or its write blocks forever
+				// and the test times out.
+				continue
 			}
 		}
 	}()

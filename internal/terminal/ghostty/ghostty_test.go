@@ -259,10 +259,10 @@ func TestOpenPassesOnlyAttn(t *testing.T) {
 		t.Fatalf("OpenTab = %+v, %v", ref, err)
 	}
 	s.out = "opened"
-	if ref, err := g.Split(t.Context(), board, terminal.Command{Attn: attn, Home: "/var/folders/yb/T/attn1/h", Verb: terminal.Shell, ID: agent}); err != nil || ref != (terminal.Ref{}) {
+	if ref, err := g.Split(t.Context(), board, terminal.Command{Attn: attn, Home: "/var/folders/xx/T/attn1/h", Verb: terminal.Shell, ID: agent}); err != nil || ref != (terminal.Ref{}) {
 		t.Fatalf("Split = %+v, %v; want nothing to find it by", ref, err)
 	}
-	want := [][]string{{attn + " attach " + agent}, {"/usr/bin/env ATTN_HOME=/var/folders/yb/T/attn1/h " + attn + " shell --hold " + agent}}
+	want := [][]string{{attn + " attach " + agent}, {"/usr/bin/env ATTN_HOME=/var/folders/xx/T/attn1/h " + attn + " shell --hold " + agent}}
 	if !slices.EqualFunc(s.args, want, slices.Equal) {
 		t.Errorf("args %q, want %q", s.args, want)
 	}

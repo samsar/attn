@@ -19,8 +19,8 @@ func TestCommandLine(t *testing.T) {
 		{Command{Attn: "/Users/test/projects/attn/bin/attn", Verb: Shell, ID: "a-0123456789ab"}, "/Users/test/projects/attn/bin/attn shell --hold a-0123456789ab"},
 		{Command{Attn: attn, Verb: Attach, ID: "r-0123456789ab"}, attn + " attach r-0123456789ab"},
 		{Command{Attn: attn, Verb: Attach, ID: "a-0123456789ab", Beside: "/dev/ttys001"}, attn + " attach --beside /dev/ttys001 a-0123456789ab"},
-		{Command{Attn: attn, Home: "/var/folders/yb/x_9/T/attn123/h", Verb: Attach, ID: "a-0123456789ab"},
-			"/usr/bin/env ATTN_HOME=/var/folders/yb/x_9/T/attn123/h " + attn + " attach a-0123456789ab"},
+		{Command{Attn: attn, Home: "/var/folders/xx/x_9/T/attn123/h", Verb: Attach, ID: "a-0123456789ab"},
+			"/usr/bin/env ATTN_HOME=/var/folders/xx/x_9/T/attn123/h " + attn + " attach a-0123456789ab"},
 	}
 	for _, tt := range good {
 		if got, err := tt.cmd.Line(); err != nil || got != tt.want {

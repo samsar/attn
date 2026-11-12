@@ -911,7 +911,7 @@ func TestSplitAndShell(t *testing.T) {
 	ended := a
 	ended.Activity, ended.Runtime, ended.RunID = model.ActivityEnded, "", ""
 	h, _, ghostty := here(model.TerminalGhostty, &fakeTmux{})
-	h.Home = "/var/folders/yb/T/attn1/h"
+	h.Home = "/var/folders/xx/T/attn1/h"
 	if err := h.Split(t.Context(), a, model.StatusLineOn, model.ViewZen); err != nil {
 		t.Fatal(err)
 	}
