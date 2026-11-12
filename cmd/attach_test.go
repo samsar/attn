@@ -709,7 +709,7 @@ func TestAttachSaysTheServersTmuxIsGone(t *testing.T) {
 	if code := c.run("attach", "r-00000000000f"); code != 0 || len(c.execs) != 1 {
 		t.Fatalf("exit %d, ran %d", code, len(c.execs))
 	}
-	if want := "attn: the tmux that started attn's tmux server, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, is gone; attaching with " + tmux38.Path + "\n"; c.stderr.String() != want {
+	if want := "attn: the tmux that started attn's tmux server, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, can't be used; attaching with " + tmux38.Path + "\n"; c.stderr.String() != want {
 		t.Errorf("said %q, want %q", c.stderr.String(), want)
 	}
 }
@@ -759,7 +759,7 @@ func TestDoctorOnTmux(t *testing.T) {
 			"✓ hosted     attn's tmux server, pid 4242, tmux 3.7: 2 agents; it keeps tmux 3.7 until its agents have ended, when the next attn new starts 3.8",
 		}},
 		{"a server whose tmux is gone", &fakeTmux{binary: tmux38, listing: gone}, []string{
-			"! hosted     attn's tmux server, pid 4242, tmux 3.8: 2 agents. The tmux that started it, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, is gone",
+			"! hosted     attn's tmux server, pid 4242, tmux 3.8: 2 agents. The tmux that started it, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, can't be used",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

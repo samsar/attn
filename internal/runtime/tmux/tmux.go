@@ -90,6 +90,9 @@ type Options struct {
 	// runs has no Homebrew directory on its PATH. Empty off macOS.
 	Homebrew []string
 	Run      func(context.Context, procutil.Cmd) ([]byte, error)
+	// Verify reports whether path is a tmux on disk. nil uses the real -V
+	// check; tests that fake Run set their own.
+	Verify func(ctx context.Context, path string) bool
 }
 
 // Server is attn's tmux server, kept in dir with its socket, configuration
@@ -101,6 +104,10 @@ type Server struct {
 	// mu serializes starting runs and ending the server, so whether a
 	// server runs, which tmux starts it, and its record stay in agreement.
 	mu sync.Mutex
+	// verifyMu guards verified, the recorded binary whose -V attn checked,
+	// so the check isn't run on every client command.
+	verifyMu sync.Mutex
+	verified string
 }
 
 // New returns the server kept in dir, which needn't exist yet.
@@ -115,7 +122,11 @@ func New(dir string, opts Options) *Server {
 	if opts.Run == nil {
 		opts.Run = procutil.Run
 	}
-	return &Server{dir: dir, opts: opts, env: tmuxEnv(opts.Env)}
+	s := &Server{dir: dir, opts: opts, env: tmuxEnv(opts.Env)}
+	if s.opts.Verify == nil {
+		s.opts.Verify = s.verifyTmux
+	}
+	return s
 }
 
 // Socket is the server's socket (tmux -S).
@@ -844,30 +855,62 @@ func samePath(a, b string) bool {
 // Client is the tmux binary for a running server's clients.
 type Client struct {
 	Path string
-	// Gone is the recorded binary that started the server when it no
-	// longer exists (e.g. after brew cleanup). Path is then the installed
-	// one, which the server accepts or refuses by protocol version.
+	// Gone is the recorded binary that started the server when attn can't
+	// use it: it no longer exists (e.g. after brew cleanup), isn't a tmux,
+	// or isn't an absolute path. Path is then the installed one, which the
+	// server accepts or refuses by protocol version.
 	Gone string
 }
 
-// client returns the binary recorded when the server started, if still on
-// disk, else the one installed now.
+// client returns the binary recorded when the server started, if it is
+// still on disk and is a tmux, else the one installed now.
 func (s *Server) client(ctx context.Context) (Client, error) {
 	b, err := os.ReadFile(s.recordFile())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Client{}, fmt.Errorf("read which tmux started attn's server: %w", err)
+		// A record attn can't read is a bad one, not a reason to fail:
+		// the installed tmux can still drive the server if it matches.
+		b = nil
 	}
 	recorded := strings.TrimSpace(string(b))
-	if recorded != "" {
-		if _, err := exec.LookPath(recorded); err == nil {
-			return Client{Path: recorded}, nil
-		}
+	if recorded != "" && s.opts.Verify(ctx, recorded) {
+		return Client{Path: recorded}, nil
 	}
 	found, err := s.Find(ctx)
 	if err != nil {
 		return Client{}, err
 	}
 	return Client{Path: found.Path, Gone: recorded}, nil
+}
+
+// verifyTmux reports whether path is a tmux on disk: absolute, and
+// answering -V with a version. It refuses a relative path (which LookPath
+// would find on PATH) and a file that only looks like one. The answer is
+// kept for path, so a good record isn't checked on every command; a path
+// that doesn't answer isn't kept, since it is a bad record to re-check.
+func (s *Server) verifyTmux(ctx context.Context, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	if s.verified == path {
+		if _, err := os.Stat(path); err == nil { //nolint:gosec // G703: path is the tmux attn recorded, checked absolute
+			return true
+		}
+		s.verified = "" // it went away since the check
+		return false
+	}
+	out, err := s.opts.Run(ctx, procutil.Cmd{
+		Path: path, Args: []string{"-V"}, Env: s.env, Timeout: commandTimeout, MaxStdout: maxStdout, MaxStderr: maxStderr,
+	})
+	if err != nil {
+		return false
+	}
+	if _, ok := parseVersion(string(out)); !ok {
+		return false
+	}
+	s.verified = path
+	return true
 }
 
 // alive reports whether a server answers on the socket; a killed server's

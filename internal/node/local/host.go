@@ -392,8 +392,8 @@ func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 		return
 	case l.Client.Gone != "" && l.Client.Gone != n.goneTmux:
 		n.goneTmux = l.Client.Gone
-		n.log.Warn("the tmux that started attn's tmux server is gone; its clients run the one installed now",
-			"gone", l.Client.Gone, "tmux", l.Client.Path)
+		n.log.Warn("the tmux that started attn's tmux server can't be used; its clients run the one installed now",
+			"recorded", l.Client.Gone, "tmux", l.Client.Path)
 	}
 	if l.PID != 0 && l.PID != n.tmuxPID {
 		n.tmuxPID = l.PID

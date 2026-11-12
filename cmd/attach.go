@@ -262,7 +262,7 @@ func attachRefused(run string, err error) error {
 // to nest.
 func execTmux(d deps, c tmux.Command, tmuxEnv string, inOwn bool, seen func()) error {
 	if c.Gone != "" {
-		fmt.Fprintf(d.stderr, "attn: the tmux that started attn's tmux server, %s, is gone; attaching with %s\n", c.Gone, c.Path)
+		fmt.Fprintf(d.stderr, "attn: the tmux that started attn's tmux server, %s, can't be used; attaching with %s\n", c.Gone, c.Path)
 	}
 	env := d.environ()
 	if tmuxEnv != "" && !inOwn {

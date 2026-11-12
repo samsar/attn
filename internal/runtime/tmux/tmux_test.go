@@ -1361,6 +1361,89 @@ func TestClientIsTheServers(t *testing.T) {
 	}
 }
 
+// A record that verifies is checked once, not on every command.
+func TestClientVerifiesTheRecordOnce(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tmux")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s := New(dir, Options{Run: func(_ context.Context, cmd procutil.Cmd) ([]byte, error) {
+		if len(cmd.Args) != 1 || cmd.Args[0] != "-V" {
+			t.Errorf("ran %q, want -V", cmd.Args)
+		}
+		calls++
+		return []byte("tmux 3.8\n"), nil
+	}})
+	if err := writeFile(s.recordFile(), []byte(bin+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if c, err := s.client(t.Context()); err != nil || c.Path != bin {
+			t.Fatalf("client = %+v, %v; want %s", c, err, bin)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("verified %d times, want once", calls)
+	}
+}
+
+// A recorded path that isn't a tmux, or isn't absolute, is not run as one:
+// clients fall back to the installed tmux and report the record gone.
+func TestClientRefusesANonTmux(t *testing.T) {
+	s, b := server(t)
+	create(t, s, "r-000000000001", agentEnv())
+	path := filepath.Join(t.TempDir(), "not-tmux")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\necho not tmux\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(s.recordFile(), []byte(path+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := s.List(t.Context()); err != nil || l.Client != (Client{Path: b.Path, Gone: path}) {
+		t.Errorf("a recorded non-tmux: %+v, %v; want %s, and %s gone", l.Client, err, b.Path, path)
+	}
+	if err := writeFile(s.recordFile(), []byte("tmux\n")); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := s.List(t.Context()); err != nil || l.Client != (Client{Path: b.Path, Gone: "tmux"}) {
+		t.Errorf("a relative record: %+v, %v; want %s", l.Client, err, b.Path)
+	}
+}
+
+// A run's file is read only as a private regular file: a symlink or a file
+// another user could read is refused before its arguments run.
+func TestTakeLaunchRefusesUnsafeFiles(t *testing.T) {
+	s := New(t.TempDir(), Options{})
+	dir := s.launchesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := `{"dir":"/tmp","argv":["/bin/true"],"env":[]}`
+	target := filepath.Join(t.TempDir(), "launch.json")
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "r-000000000001")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeLaunch(link); err == nil {
+		t.Error("a symlink was taken as a run file")
+	}
+	open := filepath.Join(dir, "r-000000000002")
+	if err := os.WriteFile(open, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeLaunch(open); err == nil {
+		t.Error("a 0644 file was taken as a run file")
+	}
+}
+
 // SweepLaunches removes run files a pane never read, and leaves fresh ones.
 func TestSweepLaunches(t *testing.T) {
 	s := New(t.TempDir(), Options{})

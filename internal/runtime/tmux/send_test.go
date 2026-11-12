@@ -207,7 +207,11 @@ func fakeServer(t *testing.T, run func(context.Context, procutil.Cmd) ([]byte, e
 	if err := os.WriteFile(bin, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s := New(shortDir(t), Options{LookPath: func(string) (string, error) { return bin, nil }, Run: run})
+	s := New(shortDir(t), Options{
+		LookPath: func(string) (string, error) { return bin, nil },
+		Run:      run,
+		Verify:   func(context.Context, string) bool { return true },
+	})
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

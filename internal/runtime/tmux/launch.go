@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/platform"
@@ -197,7 +198,19 @@ func takeLaunch(path string) (launch, error) {
 		return launch{}, fmt.Errorf("%s isn't a run's file", path)
 	}
 	path = filepath.Clean(path)
-	b, err := os.ReadFile(path) //nolint:gosec // G703: checked above to be a run's file, by its name and directory
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G703: checked above to be a run's file, by its name and directory
+	if err != nil {
+		return launch{}, fmt.Errorf("read the run's file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return launch{}, fmt.Errorf("read the run's file: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return launch{}, fmt.Errorf("%s isn't a private regular run file", path)
+	}
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return launch{}, fmt.Errorf("read the run's file: %w", err)
 	}

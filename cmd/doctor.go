@@ -127,7 +127,7 @@ func checkTmux(ctx context.Context, srv tmuxServer) (installed, server finding) 
 	text := fmt.Sprintf("attn's tmux server, pid %d, tmux %s: %s", l.PID, l.Version, count(len(l.Sessions), "agent"))
 	switch {
 	case l.Client.Gone != "":
-		return installed, finding{warn, "hosted", fmt.Sprintf("%s. The tmux that started it, %s, is gone, so attn attaches with %s, which it may refuse; "+
+		return installed, finding{warn, "hosted", fmt.Sprintf("%s. The tmux that started it, %s, can't be used, so attn attaches with %s, which it may refuse; "+
 			"once its agents have ended, the next attn new starts the server with the tmux installed now", text, l.Client.Gone, l.Client.Path)}
 	case findErr == nil && l.Version != b.Version.Name:
 		text += fmt.Sprintf("; it keeps tmux %s until its agents have ended, when the next attn new starts %s", l.Version, b.Version)

@@ -457,7 +457,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `Rex isn't open` | Rex's server runs but its app is closed. Open Rex |
 | `attn: can't start agents here: tmux isn't installed` (or `too old`) | `brew install tmux` or `brew upgrade tmux`. attn needs 3.5 or later |
 | `attn: Claude exited as it started; to see why, run it in a terminal: …` | Run the command it gives. If Claude runs fine by hand, the daemon's attn binary is gone (a `go run` build): `attn daemon restart` from an installed attn |
-| `the tmux that started attn's tmux server … is gone` | `brew upgrade tmux` removed it. If attaching then fails with `protocol version mismatch`, run `tmux -S ~/.attn/tmux/sock kill-server`; attn resumes the agents |
+| `the tmux that started attn's tmux server … can't be used` | `brew upgrade tmux` removed it, or the recorded path isn't a tmux. If attaching then fails with `protocol version mismatch`, run `tmux -S ~/.attn/tmux/sock kill-server`; attn resumes the agents |
 | `open terminal failed: missing or unsuitable terminal: xterm-ghostty` | The shell lacks Ghostty's terminfo (ssh, sudo). Attach from a shell Ghostty started, or with `TERM=xterm-256color` |
 | The board doesn't come back after `ctrl+\` | Inside your own tmux, check it doesn't bind `ctrl+\` (`tmux list-keys \| grep 'C-\\'`) |
 | A tab or split stays open after `ctrl+\` | Your terminal keeps ended sessions open: iTerm2's profile (Session › After a session ends), or Ghostty's `wait-after-command` |

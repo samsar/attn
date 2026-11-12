@@ -702,7 +702,7 @@ func TestHostSaysTheServersTmuxIsGone(t *testing.T) {
 		obs.setRuns(inTmux("pid:42:1", 42), inTmux("pid:43:1", 43))
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if got := strings.Count(log.String(), "the tmux that started attn's tmux server is gone"); got != 1 || rt.listCount() != 2 {
+		if got := strings.Count(log.String(), "the tmux that started attn's tmux server can't be used"); got != 1 || rt.listCount() != 2 {
 			t.Errorf("said %d times over %d listings, want once over 2:\n%s", got, rt.listCount(), log.String())
 		}
 	})

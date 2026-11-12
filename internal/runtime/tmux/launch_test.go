@@ -171,7 +171,10 @@ func TestCreateHandsTheRunAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeTmuxRun{}
-	s := New(shortDir(t), Options{LookPath: func(string) (string, error) { return bin, nil }, Run: f.run, Exec: []string{"/opt/attn/attn", "exec-run"}})
+	s := New(shortDir(t), Options{
+		LookPath: func(string) (string, error) { return bin, nil }, Run: f.run,
+		Exec: []string{"/opt/attn/attn", "exec-run"}, Verify: func(context.Context, string) bool { return true },
+	})
 	if err := os.MkdirAll(s.launchesDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +215,10 @@ func TestCreateSweepsAbandonedRunFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := hostedTmux{}
-	s := New(shortDir(t), Options{LookPath: func(string) (string, error) { return bin, nil }, Run: h.run, Exec: []string{"/opt/attn/attn", "exec-run"}})
+	s := New(shortDir(t), Options{
+		LookPath: func(string) (string, error) { return bin, nil }, Run: h.run,
+		Exec: []string{"/opt/attn/attn", "exec-run"}, Verify: func(context.Context, string) bool { return true },
+	})
 	if err := os.MkdirAll(s.launchesDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
