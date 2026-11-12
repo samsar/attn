@@ -194,7 +194,7 @@ func (f *Fleet) named(host string, runs []node.Run) []node.Run {
 		default:
 			r.StartedBy = ""
 		}
-		out = append(out, r)
+		out = append(out, cleanRun(r))
 	}
 	return out
 }

@@ -64,6 +64,7 @@ func TestTitleOf(t *testing.T) {
 		"New session - 2026-10-20T08:00:04.000Z":   "",
 		"Child session - 2026-10-20T08:00:04.000Z": "",
 		"New session":                              "New session",
+		"a\x1b[2Jtask":                             "a[2Jtask",
 		"":                                         "",
 	} {
 		if got := titleOf(session{Title: title}); got != want {

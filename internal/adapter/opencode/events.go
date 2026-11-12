@@ -78,6 +78,9 @@ const (
 	maxKindRunes  = 40
 	maxToolRunes  = 80
 	maxWantsRunes = 200
+	maxCwdRunes   = 4096
+	maxModelRunes = 200
+	maxVerRunes   = 100
 	maxTabs       = 64
 	// maxWindow is the largest context window a tab may report, in tokens;
 	// anything larger is a bad report.

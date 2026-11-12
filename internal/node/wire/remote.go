@@ -277,6 +277,20 @@ func cleaned(h Hello) Hello {
 	for _, word := range words {
 		*word = textutil.Clean(*word, maxWordRunes)
 	}
+	if len(h.Info.Harnesses) > 0 {
+		harnesses := make([]node.HarnessInfo, len(h.Info.Harnesses))
+		for i, hh := range h.Info.Harnesses {
+			hh.ID = textutil.Clean(hh.ID, maxWordRunes)
+			hh.Name = textutil.Clean(hh.Name, maxWordRunes)
+			caps := make([]string, len(hh.Capabilities))
+			for j, c := range hh.Capabilities {
+				caps[j] = textutil.Clean(c, maxWordRunes)
+			}
+			hh.Capabilities = caps
+			harnesses[i] = hh
+		}
+		h.Info.Harnesses = harnesses
+	}
 	return h
 }
 

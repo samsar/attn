@@ -29,6 +29,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/terminal/locate"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // ID is OpenCode's harness id.
@@ -655,13 +656,13 @@ func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.
 	d := mapSession(s, served)
 	u := got.usage[root]
 	r := node.Run{
-		Key: RunKey(s.ID), Harness: ID, Kind: model.KindBackground, StartedAt: s.Created, Cwd: s.Directory,
+		Key: RunKey(s.ID), Harness: ID, Kind: model.KindBackground, StartedAt: s.Created, Cwd: textutil.Clean(s.Directory, maxCwdRunes),
 		Conversation: node.Conversation{
-			SessionID: s.ID, Title: titleOf(s), Model: cmp.Or(u.model, s.Model),
+			SessionID: textutil.Clean(s.ID, maxIDRunes), Title: titleOf(s), Model: textutil.Clean(cmp.Or(u.model, s.Model), maxModelRunes),
 			Context: node.Context{Tokens: u.tokens, Window: a.windows[u.model]},
 			Spent:   spentOf(got, root),
 		},
-		Activity: d.activity, Because: d.because, Detail: d.detail, ChangedAt: d.since, By: node.ByPoll,
+		Activity: d.activity, Because: d.because, Detail: textutil.Clean(d.detail, maxDetailRunes), ChangedAt: d.since, By: node.ByPoll,
 		Work: a.work[root],
 	}
 	r.ShellLeft = r.Because == model.BecauseTurnDone && r.Work.Any()
@@ -670,13 +671,13 @@ func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.
 		r.Kind = model.KindInteractive
 		r.Pane = node.Pane{Key: pane.key, PID: pane.pid, StartedAt: pane.start}
 		r.Tab = a.tabOf(root, pane)
-		r.TTY, r.Terminal, r.Version = place.TTY, place.App, pane.version
+		r.TTY, r.Terminal, r.Version = place.TTY, place.App, textutil.Clean(pane.version, maxVerRunes)
 		if r.Terminal.NamesTab(pane.terminalID) {
 			r.TerminalID = pane.terminalID
 		}
 	}
 	if r.Version == "" {
-		r.Version = a.serverVersion()
+		r.Version = textutil.Clean(a.serverVersion(), maxVerRunes)
 	}
 	return r
 }

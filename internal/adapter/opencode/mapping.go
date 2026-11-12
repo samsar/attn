@@ -5,7 +5,12 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
 )
+
+// maxTitleRunes bounds a session title OpenCode's database holds; it is
+// shown by the board and the CLI, which don't clean at render.
+const maxTitleRunes = 200
 
 // On disk an OpenCode session's state is two facts, not a status: the claim
 // a running turn holds (time_suspended; one left by a server's shutdown is
@@ -69,5 +74,5 @@ func titleOf(s session) string {
 	if fallbackTitle.MatchString(s.Title) {
 		return ""
 	}
-	return s.Title
+	return textutil.Clean(s.Title, maxTitleRunes)
 }
