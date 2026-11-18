@@ -28,9 +28,12 @@ const (
 	syncFeature   = "sync"
 	detachKeyName = `C-\`
 	// beginUpdate writes the begin-synchronized-update sequence to the
-	// pressing client's tty. Output is discarded because tmux shows a
-	// shell command's output in the pane.
-	beginUpdate = `run-shell 'printf "\\033[?2026h" > #{q:client_tty} 2>/dev/null'`
+	// pressing client's tty. Output is discarded, and a failure ends in
+	// success, because tmux shows a shell command's output and a failed
+	// status in the pane. The error goes before the redirect that may fail:
+	// a tty this account can't open by its path (an ssh session's, where
+	// sshd leaves it root's) is then only a detach without the hold.
+	beginUpdate = `run-shell 'printf "\\033[?2026h" 2>/dev/null > #{q:client_tty} || true'`
 )
 
 // held returns the commands that make client pid's detach key begin a
