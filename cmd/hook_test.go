@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/samsar/attn/internal/hook"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/wire"
 )
 
 // stopInput is a Stop hook's input as Claude Code 2.1.289 writes it, with
@@ -170,6 +174,91 @@ func TestHookSpoolsWhenTheDaemonDoesntAnswer(t *testing.T) {
 	if events, _, err := (hook.Spool{Path: h.HookSpool()}).Drain(); err != nil || len(events) != 1 {
 		t.Errorf("spooled %+v, %v", events, err)
 	}
+}
+
+// On a host a node serves the home and no daemon does: the hook hands the
+// event to the node's socket, spooling nothing; a node that doesn't
+// answer costs another hookSendTimeout, and the event is spooled, the
+// whole within hookBudget.
+func TestHookTriesTheNodeSocket(t *testing.T) {
+	inSession(t)
+	dir, err := os.MkdirTemp("", "attn") // short: a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	h := home.Home{Path: dir}
+	markHome(t, h.Path)
+	t.Setenv("ATTN_HOME", h.Path)
+	n := &ingesting{Remote: wire.NewRemote(wire.RemoteOptions{Name: "box"})}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", h.NodeSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- wire.NewServer(n, wire.Hello{}, slog.New(slog.DiscardHandler)).Serve(ctx, ln) }()
+	c := &testCLI{t: t, stdin: stopInput, ancestry: []string{"pid:2:2"}}
+	if err := handHook(t.Context(), c.deps(), []string{"Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.took(); len(got) != 1 || got[0].Event != "Stop" || got[0].SessionID != "s-1" || got[0].ID == "" {
+		t.Errorf("the node took %+v", got)
+	}
+	if _, err := os.Stat(h.HookSpool()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the event was spooled too: %v", err)
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+
+	// A node that holds the connection and never answers.
+	silent, err := lc.Listen(t.Context(), "unix", h.NodeSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		for {
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+		}
+	}()
+	began := time.Now()
+	if err := handHook(t.Context(), c.deps(), []string{"Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > hookBudget {
+		t.Errorf("the hook took %s, past its budget", took)
+	}
+	if events, _, err := (hook.Spool{Path: h.HookSpool()}).Drain(); err != nil || len(events) != 1 {
+		t.Errorf("spooled %+v, %v", events, err)
+	}
+}
+
+// ingesting is a node that only takes hook events in: a Remote never run,
+// which answers nothing else.
+type ingesting struct {
+	*wire.Remote
+	mu     sync.Mutex
+	events []model.HookEvent
+}
+
+func (n *ingesting) Ingest(e model.HookEvent) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.events = append(n.events, e)
+}
+
+func (n *ingesting) took() []model.HookEvent {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.events)
 }
 
 func TestHookFailsOpen(t *testing.T) {

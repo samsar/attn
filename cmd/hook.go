@@ -17,6 +17,7 @@ import (
 	"github.com/samsar/attn/internal/hook"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/platform"
 )
 
@@ -24,8 +25,8 @@ const (
 	// hookBudget bounds all of `attn hook`. It is a ceiling for a daemon that
 	// accepts and never answers; the work takes a few milliseconds.
 	hookBudget = 500 * time.Millisecond
-	// hookSendTimeout bounds the wait for the daemon before the event goes to
-	// the spool. The daemon answers from memory.
+	// hookSendTimeout bounds the wait for the daemon, then for the node on a
+	// host, before the event goes to the spool. Each answers from memory.
 	hookSendTimeout = 100 * time.Millisecond
 	// maxHookInput caps what is read of a hook's input: PostToolUse carries
 	// the tool's whole output, and attn needs only a few fields.
@@ -66,10 +67,10 @@ its JSON on stdin.`,
 // (which attn doesn't show), or OpenCode's plugin sent nothing attn takes.
 var errNotForAttn = errors.New("no event for attn")
 
-// handHook hands the event to the daemon, or to the spool when the daemon
-// doesn't take it within hookSendTimeout, all within hookBudget. OpenCode
-// process reports aren't spooled. A non-nil error is why the event was
-// lost.
+// handHook hands the event to the daemon, else to the node (on a host,
+// where a node serves the home), or to the spool when neither takes it
+// within hookSendTimeout, all within hookBudget. OpenCode process reports
+// aren't spooled. A non-nil error is why the event was lost.
 func handHook(ctx context.Context, d deps, args []string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -114,9 +115,10 @@ func handHook(ctx context.Context, d deps, args []string) (err error) {
 	if err := h.Check(); err != nil {
 		return err // no attn home: attn isn't set up here
 	}
-	sendCtx, cancelSend := context.WithTimeout(ctx, hookSendTimeout)
-	defer cancelSend()
-	err = d.newClient(h.Socket()).Hook(sendCtx, e)
+	err = handTo(ctx, func(ctx context.Context) error { return d.newClient(h.Socket()).Hook(ctx, e) })
+	if err != nil {
+		err = handTo(ctx, func(ctx context.Context) error { return wire.Hook(ctx, h.NodeSocket(), e) })
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -127,6 +129,13 @@ func handHook(ctx context.Context, d deps, args []string) (err error) {
 		return fmt.Errorf("OpenCode's %s report not taken: %w", e.Event, err)
 	}
 	return hook.Spool{Path: h.HookSpool()}.Append(e)
+}
+
+// handTo runs hand within hookSendTimeout.
+func handTo(ctx context.Context, hand func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, hookSendTimeout)
+	defer cancel()
+	return hand(ctx)
 }
 
 // readOpenCodeHook reads the event attn's OpenCode plugin hands on as
