@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -63,9 +64,10 @@ type Binary struct {
 	Version Version
 }
 
-// Find returns the tmux a new server would run: the first of PATH's and
-// Homebrew's that is minVersion or later. Its ErrNotInstalled and ErrTooOld
-// errors say how to fix the problem on this system.
+// Find returns the tmux a new server would run: the first that is
+// minVersion or later of those on PATH, in its order, then Homebrew's.
+// Its ErrNotInstalled and ErrTooOld errors say how to fix the problem on
+// this system.
 func (s *Server) Find(ctx context.Context) (Binary, error) {
 	b, _, err := s.find(ctx)
 	return b, err
@@ -161,16 +163,38 @@ func (s *Server) inspect(ctx context.Context, path string) (b Binary, tooOld str
 	return Binary{Path: path, Version: v}, "", nil
 }
 
-// locate lists candidate tmux paths: PATH's first, then Homebrew's.
+// locate lists candidate tmux paths: each on PATH, in its order, then
+// Homebrew's.
 func (s *Server) locate() []string {
 	var paths []string
-	if path, err := s.opts.LookPath("tmux"); err == nil {
-		if abs, err := filepath.Abs(path); err == nil {
+	for _, path := range s.opts.LookPaths("tmux") {
+		if abs, err := filepath.Abs(path); err == nil && !slices.Contains(paths, abs) {
 			paths = append(paths, abs)
 		}
 	}
 	for _, path := range s.opts.Homebrew {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// lookPaths lists each file named file on this process's PATH that may
+// be run, in PATH's order: every one exec.LookPath would take, not only
+// the first.
+func lookPaths(file string) []string { return onPath(os.Getenv("PATH"), file) }
+
+// onPath lists each file named file in the directories of list, a PATH,
+// that may be run. A relative directory is skipped, as exec.LookPath
+// refuses what one finds.
+func onPath(list, file string) []string {
+	var paths []string
+	for _, dir := range filepath.SplitList(list) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, file)); err == nil {
 			paths = append(paths, path)
 		}
 	}

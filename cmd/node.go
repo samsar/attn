@@ -136,7 +136,8 @@ func newNodeDialStdioCmd(d deps) *cobra.Command {
 where none answers, then copy bytes both ways until either side closes.
 Where the user's systemd manager lingers and answers, the node runs as
 the transient unit attn-node.service, restarted if it fails; elsewhere it
-runs detached. A Mac's attn runs it over ssh, or through a host's exec:
+runs detached. Either way it runs in your login shell's PATH, as a
+terminal's, not the ssh session's. A Mac's attn runs it over ssh, or through a host's exec:
 command (docker exec -i), and speaks /node/v0 over it. Before the stream
 it writes one line, "attn dial-stdio"; nothing else goes to stdout. Why
 it failed goes to stderr, with the last lines of the node's log. The node

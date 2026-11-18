@@ -3,7 +3,6 @@ package tmux
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -72,11 +71,17 @@ func fakeTmux(t *testing.T, version string) (link, file string) {
 }
 
 // notOnPath is a PATH without tmux.
-func notOnPath(string) (string, error) { return "", exec.ErrNotFound }
+func notOnPath(string) []string { return nil }
 
-// Find picks the first tmux 3.5+ on PATH, then Homebrew's, resolved to its
-// versioned file; otherwise it names each one found and how to fix it
-// (Homebrew where attn looks for it, else the system's packages).
+// found is a PATH with a tmux at each of paths, in order.
+func found(paths ...string) func(string) []string {
+	return func(string) []string { return paths }
+}
+
+// Find picks the first tmux 3.5+ on PATH, in its order, then Homebrew's,
+// resolved to its versioned file; otherwise it names each one found and
+// how to fix it (Homebrew where attn looks for it, else the system's
+// packages).
 func TestFind(t *testing.T) {
 	onPath, onPathReal := fakeTmux(t, "3.9")
 	brew, brewReal := fakeTmux(t, "3.8")
@@ -92,18 +97,17 @@ func TestFind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := func(path string) func(string) (string, error) {
-		return func(string) (string, error) { return path, nil }
-	}
 	for _, tt := range []struct {
 		name     string
-		path     func(string) (string, error)
+		path     func(string) []string
 		homebrew []string
 		want     Binary
 		err      error
 		says     string
 	}{
 		{"on PATH", found(onPath), []string{brew}, Binary{onPathReal, Version{3, 9, "3.9"}}, nil, ""},
+		{"PATH's first too old, a later one not", found(old, onPath), []string{}, Binary{onPathReal, Version{3, 9, "3.9"}}, nil, ""},
+		{"one on PATH twice", found(old, old, onPath), []string{}, Binary{onPathReal, Version{3, 9, "3.9"}}, nil, ""},
 		{"Homebrew's", notOnPath, []string{missing, brew}, Binary{brewReal, Version{3, 8, "3.8"}}, nil, ""},
 		{"Homebrew's, PATH's too old", found(older), []string{brew}, Binary{brewReal, Version{3, 8, "3.8"}}, nil, ""},
 		{"none", notOnPath, []string{missing}, Binary{}, ErrNotInstalled, "install it with brew install tmux"},
@@ -116,13 +120,15 @@ func TestFind(t *testing.T) {
 		{"none, without Homebrew (Linux)", notOnPath, []string{}, Binary{}, ErrNotInstalled, "attn runs agents in tmux 3.5 or later; install it from your system's packages"},
 		{"too old, without Homebrew (Linux)", found(old), []string{}, Binary{}, ErrTooOld,
 			oldReal + " is tmux 3.4; attn needs 3.5 or later: install a newer one from your system's packages"},
+		{"each on PATH too old (Linux)", found(old, older), []string{}, Binary{}, ErrTooOld,
+			oldReal + " is tmux 3.4; " + olderReal + " is tmux 3.3; attn needs 3.5 or later: install a newer one from your system's packages"},
 		{"a version attn can't read", notOnPath, []string{odd}, Binary{}, ErrTooOld, oddReal + ` says it is "tmux master", which isn't a version attn knows`},
 		{"one that won't say", found(broken), []string{missing}, Binary{}, nil, "ask " + brokenReal + " its version: exit status 3"},
 		{"one that won't say, and one too old", found(broken), []string{old}, Binary{}, ErrTooOld,
 			"ask " + brokenReal + " its version: exit status 3; " + oldReal + " is tmux 3.4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := New(t.TempDir(), Options{LookPath: tt.path, Homebrew: tt.homebrew})
+			s := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew})
 			got, err := s.Find(t.Context())
 			if got != tt.want || (tt.err != nil && !errors.Is(err, tt.err)) || (tt.says != "" && (err == nil || !strings.Contains(err.Error(), tt.says))) ||
 				(tt.err == nil && tt.says == "" && err != nil) {
@@ -138,25 +144,53 @@ func TestSurvey(t *testing.T) {
 	ok, _ := fakeTmux(t, "3.5a")
 	old, _ := fakeTmux(t, "3.4")
 	older, _ := fakeTmux(t, "3.3")
-	found := func(path string) func(string) (string, error) {
-		return func(string) (string, error) { return path, nil }
-	}
 	for _, tt := range []struct {
 		name     string
-		path     func(string) (string, error)
+		path     func(string) []string
 		homebrew []string
 		want     model.HostTmux
 	}{
 		{"one it starts agents in", found(ok), []string{}, model.HostTmux{Version: "3.5a", Starts: true}},
 		{"too old", found(old), []string{}, model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}},
 		{"each too old: the first", found(older), []string{old}, model.HostTmux{Version: "3.3", Why: "too old for attn to start agents (3.5 or later)"}},
+		{"one on PATH after one too old", found(old, ok), []string{}, model.HostTmux{Version: "3.5a", Starts: true}},
 		{"none", notOnPath, []string{}, model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := New(t.TempDir(), Options{LookPath: tt.path, Homebrew: tt.homebrew}).Survey(t.Context()); got != tt.want {
+			if got := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew}).Survey(t.Context()); got != tt.want {
 				t.Errorf("Survey = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// Every tmux on PATH that may be run is a candidate, in PATH's order, not
+// only the first: Ubuntu's /bin/tmux 3.4 before /usr/local/bin/tmux 3.8,
+// a PATH a profile sets, is no reason to refuse. Relative directories,
+// files that can't be run and folders named tmux are skipped.
+func TestEachTmuxOnPath(t *testing.T) {
+	system, systemReal := fakeTmux(t, "3.4")
+	local, localReal := fakeTmux(t, "3.8")
+	unrunnable := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(unrunnable, []byte("#!/bin/sh\necho 'tmux 3.9'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "tmux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := strings.Join([]string{"bin", "", filepath.Dir(system), filepath.Dir(unrunnable), folder, t.TempDir(), filepath.Dir(local)}, string(filepath.ListSeparator))
+	if got, want := onPath(path, "tmux"), []string{system, local}; !slices.Equal(got, want) {
+		t.Errorf("onPath = %q, want %q", got, want)
+	}
+	t.Setenv("PATH", path)
+	got, err := New(t.TempDir(), Options{Homebrew: []string{}}).Find(t.Context())
+	if want := (Binary{localReal, Version{3, 8, "3.8"}}); err != nil || got != want {
+		t.Errorf("Find = %+v, %v; want %+v", got, err, want)
+	}
+	t.Setenv("PATH", filepath.Dir(system))
+	if _, err := New(t.TempDir(), Options{Homebrew: []string{}}).Find(t.Context()); !errors.Is(err, ErrTooOld) || !strings.Contains(err.Error(), systemReal+" is tmux 3.4") {
+		t.Errorf("Find with only the system's: %v", err)
 	}
 }
 

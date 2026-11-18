@@ -34,12 +34,16 @@ const (
 	// sshImage is make's image of test/linux/sshd.Dockerfile, by target and
 	// architecture: attn-test-sshd:plain-arm64.
 	sshImage = "attn-test-sshd"
+	// profileBin is the folder dev's ~/.bashrc puts first on PATH after
+	// its early return for a shell that isn't interactive, as a command
+	// ssh runs is: only a login shell's PATH holds it.
+	profileBin = "/home/dev/.local/profile-bin"
 )
 
 // An Ubuntu 24.04 sshd container with nothing of attn's, reached through
 // an ssh config of the test's alone: a push cut off leaves nothing; attn
-// host add puts attn there, detached, and says its tmux 3.4 is too old to
-// start agents; a node killed is started again in the same epoch; a
+// host add puts attn there, detached, in the login shell's PATH, and says
+// its tmux 3.4 is too old to start agents; a node killed is started again in the same epoch; a
 // bin/attn taken away is put back at once; a rebuild of another version,
 // then one of only another date, is put there by the daemon by itself, by
 // hash, the build before kept and the one before it pruned; attn host
@@ -74,6 +78,9 @@ func TestAnSSHHost(t *testing.T) {
 	}
 	first := s.connectedOn(t, s.linux)
 	s.layout(t, first.Hash, 1)
+	if path := s.pathOf(t, strings.TrimSpace(s.home(t, "pgrep -u dev -o -f 'attn node [s]erve'"))); !slices.Contains(path, profileBin) {
+		t.Errorf("the node's PATH is %q, without the login shell's %s", path, profileBin)
+	}
 	if got := s.homeListing(t); got != before {
 		t.Errorf("the home outside ~/.attn changed:\n%s\nwas\n%s", got, before)
 	}
@@ -140,8 +147,9 @@ func TestAnSSHHost(t *testing.T) {
 }
 
 // The same container with systemd as its init, lingering on and no user
-// D-Bus: attn host add keeps the node by its transient unit, which starts
-// it again when it is killed and runs the new build after an upgrade; a
+// D-Bus: attn host add keeps the node by its transient unit, in the login
+// shell's PATH, which starts it again when it is killed and runs the new
+// build after an upgrade, in the PATH the login shell then sets; a
 // bin/attn taken away, the unit restarted, is put back at once; no file
 // of attn's goes to ~/.config. attn host remove leaves no unit,
 // lingering as it was, and the home as it was. With lingering off, an add
@@ -164,6 +172,9 @@ func TestAnSSHHostUnderSystemd(t *testing.T) {
 	pid := s.unitPID(t)
 	if got := s.home(t, "readlink /proc/"+pid+"/exe"); !strings.Contains(got, "/.attn/builds/"+h.Hash[:16]+"/attn") {
 		t.Errorf("the unit runs %q", got)
+	}
+	if path := s.pathOf(t, pid); !slices.Contains(path, profileBin) {
+		t.Errorf("the unit's PATH is %q, without the login shell's %s", path, profileBin)
 	}
 	if got := s.home(t, "ls -A ~/.config"); got != "theirs.conf\n" {
 		t.Errorf("~/.config holds %q", got)
@@ -193,11 +204,17 @@ func TestAnSSHHostUnderSystemd(t *testing.T) {
 	s.connectedOn(t, s.linux)
 	s.layout(t, h.Hash, 1)
 
+	// The profile changes, then an upgrade: the unit is started anew, in
+	// the PATH the login shell sets now.
+	s.box.run(t, "sh", "-c", `printf '%s\n' 'export PATH="/opt/upgrade-bin:$PATH"' >> /etc/bash.bashrc`)
 	s.build(t, "e2e-ssh-2", "2026-11-17T11:00:00Z")
 	s.attn(t, "host", "list")
 	upgraded := s.connectedOn(t, s.linux)
 	if got := s.home(t, "readlink /proc/"+s.unitPID(t)+"/exe"); !strings.Contains(got, "/.attn/builds/"+upgraded.Hash[:16]+"/attn") {
 		t.Errorf("after the upgrade the unit runs %q", got)
+	}
+	if path := s.pathOf(t, s.unitPID(t)); !slices.Contains(path, profileBin) || !slices.Contains(path, "/opt/upgrade-bin") {
+		t.Errorf("after the upgrade the unit's PATH is %q", path)
 	}
 	s.logsHoldNoSecrets(t)
 	s.remove(t, before)
@@ -333,6 +350,10 @@ func newSSHBox(t *testing.T, target, arch string) *sshBox {
 	}
 	s.box.write(t, "/home/dev/.ssh/authorized_keys", string(pub))
 	s.box.run(t, "sh", "-c", "chown dev:dev /home/dev/.ssh/authorized_keys && chmod 600 /home/dev/.ssh/authorized_keys")
+	// Ubuntu's ~/.bashrc returns at once for a shell that isn't
+	// interactive; what it sets after that reaches only a login shell.
+	s.box.run(t, "grep", "-q", `\*) return;;`, "/home/dev/.bashrc")
+	s.box.run(t, "sh", "-c", `printf '%s\n' 'export PATH="`+profileBin+`:$PATH"' >> /home/dev/.bashrc`)
 	mapped, err := exec.CommandContext(t.Context(), docker, "port", s.box.name, "22/tcp").Output()
 	if err != nil {
 		t.Fatalf("docker port: %v", err)
@@ -524,6 +545,12 @@ func (s *sshBox) logged(t *testing.T, msg string) int {
 func (s *sshBox) unitPID(t *testing.T) string {
 	t.Helper()
 	return strings.TrimSpace(s.home(t, "systemctl --user show attn-node.service -p MainPID --value"))
+}
+
+// pathOf is the PATH process pid runs in there, folder by folder.
+func (s *sshBox) pathOf(t *testing.T, pid string) []string {
+	t.Helper()
+	return filepath.SplitList(strings.TrimSpace(s.home(t, `tr '\0' '\n' < /proc/`+pid+`/environ | sed -n 's/^PATH=//p'`)))
 }
 
 // awaitHostKey returns the container's ed25519 host key once sshd made it.

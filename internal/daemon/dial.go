@@ -10,6 +10,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +45,9 @@ type DialOptions struct {
 	// systemd reaches the user's systemd manager; nil means this
 	// machine's, on Linux, and none elsewhere.
 	systemd *systemd
+	// loginEnv reads the user's login shell environment; nil means
+	// loginEnv, this machine's.
+	loginEnv func(context.Context) ([]string, error)
 }
 
 // DialStdio writes attn's line (wire.Line), then connects to the home's
@@ -89,22 +94,56 @@ func startNode(ctx context.Context, opts DialOptions) (net.Conn, error) {
 	if conn, err := dialNode(ctx, h); err == nil {
 		return conn, nil
 	}
+	login := opts.loginEnv
+	if login == nil {
+		login = loginEnv
+	}
+	path := nodePath(ctx, h, login)
 	sd := opts.systemd
 	if sd == nil {
 		sd = thisSystemd()
 	}
 	if sd.keeps() {
-		err := sd.startNode(ctx, h, opts.Executable)
+		err := sd.startNode(ctx, h, opts.Executable, path)
 		if err == nil {
 			return awaitNode(ctx, h, nil, cmp.Or(opts.StartTimeout, nodeStartTimeout))
 		}
 		logToNode(h, "can't start the node by systemd; starting it detached", err)
 	}
-	exited, err := spawnNode(h, opts.Executable)
+	exited, err := spawnNode(h, opts.Executable, path)
 	if err != nil {
 		return nil, err
 	}
 	return awaitNode(ctx, h, exited, cmp.Or(opts.StartTimeout, nodeStartTimeout))
+}
+
+// nodePath is the PATH a node starts in: the user's login shell's, as a
+// terminal tab's, which agents on a Mac start in too. An ssh session's
+// PATH misses what ~/.bashrc adds when it returns early for a shell that
+// isn't interactive, as Ubuntu's does, and with it a tmux the user put
+// first. "" means the shell couldn't be read, said in node.log: the node
+// then starts in the dial's PATH.
+func nodePath(ctx context.Context, h home.Home, login func(context.Context) ([]string, error)) string {
+	env, err := login(ctx)
+	if err == nil {
+		if path := lookupEnv(env, "PATH"); path != "" {
+			return path
+		}
+		err = errors.New("it sets no PATH")
+	}
+	logToNode(h, "can't read the login shell's PATH; the node starts in the ssh session's", err)
+	return ""
+}
+
+// lookupEnv is the value of the last of env's variables named key, "" for
+// none.
+func lookupEnv(env []string, key string) string {
+	for _, kv := range slices.Backward(env) {
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // logToNode writes a warning to h's node.log, which the node's own lines
@@ -119,9 +158,10 @@ func logToNode(h home.Home, msg string, err error) {
 }
 
 // spawnNode starts attn node serve for h detached, in its own session
-// with spawnEnv's environment, appending its output (including any crash
-// message) to node.log, and reaps it in the background.
-func spawnNode(h home.Home, exe string) (<-chan error, error) {
+// with spawnEnv's environment, PATH set to path unless it is "", appending
+// its output (including any crash message) to node.log, and reaps it in
+// the background.
+func spawnNode(h home.Home, exe, path string) (<-chan error, error) {
 	if err := rotateLog(h.NodeLog()); err != nil {
 		return nil, err
 	}
@@ -134,6 +174,9 @@ func spawnNode(h home.Home, exe string) (<-chan error, error) {
 	// Not CommandContext: the node outlives this dial.
 	cmd := exec.Command(exe, "node", "serve") //nolint:noctx,gosec // it must outlive ctx; G702: exe is this attn's own file
 	cmd.Env = spawnEnv(os.Environ(), h.Path)
+	if path != "" {
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }), "PATH="+path)
+	}
 	cmd.Dir = h.Path
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

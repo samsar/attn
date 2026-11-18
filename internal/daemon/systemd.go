@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -100,10 +101,12 @@ func (s *systemd) keeps() bool {
 }
 
 // startNode starts h's node as its unit, running exe, or h's current
-// build where it has one, unless the unit is there already, starting or
-// restarting, which the caller then waits for. It says which unit and
-// file it ran when it fails.
-func (s *systemd) startNode(ctx context.Context, h home.Home, exe string) error {
+// build where it has one, in PATH path, or the dial's where path is "",
+// unless the unit is there already, starting or restarting, which the
+// caller then waits for. It says which unit and file it ran when it
+// fails. A unit keeps the PATH it started with through systemd's
+// restarts; an upgrade stops it, so the next dial starts it anew.
+func (s *systemd) startNode(ctx context.Context, h home.Home, exe, path string) error {
 	unit := nodeUnit(h)
 	if s.unitState(ctx, unit) != "" {
 		return nil
@@ -111,11 +114,11 @@ func (s *systemd) startNode(ctx context.Context, h home.Home, exe string) error 
 	if _, err := os.Lstat(h.Bin()); err == nil {
 		exe = h.Bin()
 	}
-	path, err := s.lookPath("systemd-run")
+	run, err := s.lookPath("systemd-run")
 	if err != nil {
 		return err
 	}
-	if _, err := s.run(ctx, procutil.Cmd{Path: path, Args: unitArgs(h, exe, s.getenv("PATH")), Env: s.env, Timeout: systemctlWait,
+	if _, err := s.run(ctx, procutil.Cmd{Path: run, Args: unitArgs(h, exe, cmp.Or(path, s.getenv("PATH"))), Env: s.env, Timeout: systemctlWait,
 		MaxStdout: 4 << 10, MaxStderr: 4 << 10}); err != nil {
 		return fmt.Errorf("systemd-run --unit %s %s node serve: %w", strings.TrimSuffix(unit, ".service"), exe, err)
 	}
@@ -123,7 +126,7 @@ func (s *systemd) startNode(ctx context.Context, h home.Home, exe string) error 
 }
 
 // unitArgs is systemd-run's argv after its name for h's node: its unit,
-// restarted when the node fails, given 15 s to stop, in the dial's PATH.
+// restarted when the node fails, given 15 s to stop, in PATH path.
 func unitArgs(h home.Home, exe, path string) []string {
 	return []string{"--user", "--unit", strings.TrimSuffix(nodeUnit(h), ".service"), "--collect",
 		"-p", "Restart=on-failure", "-p", "RestartSec=5s", "-p", "TimeoutStopSec=15s",

@@ -32,7 +32,22 @@ import (
 const (
 	fakeNodeEnv  = "ATTN_FAKE_NODE"
 	nodeSpawnLog = "nodes-spawned.log" // in the home: one line per node started
+	nodePathFile = "node-path.txt"     // in the home: the last node's PATH
 )
+
+// loginPath is the PATH the tests' login shell sets: the test's own,
+// so the fake node runs as it would, after a folder only a profile adds.
+var loginPath = "/attn-test/profile/bin" + string(filepath.ListSeparator) + os.Getenv("PATH")
+
+// testLogin is the tests' login shell, never the user's.
+func testLogin(context.Context) ([]string, error) {
+	return []string{"HOME=/home/dev", "PATH=" + loginPath, "FROM_PROFILE=yes"}, nil
+}
+
+// noLogin is a login shell attn can't read.
+func noLogin(context.Context) ([]string, error) {
+	return nil, errors.New("your login shell, /bin/bash, didn't say its environment")
+}
 
 func runFakeNode() int {
 	if len(os.Args) != 3 || os.Args[1] != "node" || os.Args[2] != "serve" {
@@ -41,6 +56,10 @@ func runFakeNode() int {
 	}
 	h := home.Home{Path: os.Getenv("ATTN_HOME")}
 	if err := appendLine(filepath.Join(h.Path, nodeSpawnLog), strconv.Itoa(os.Getpid())); err != nil {
+		fmt.Fprintln(os.Stderr, "fake node:", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(h.Path, nodePathFile), []byte(os.Getenv("PATH")), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "fake node:", err)
 		return 1
 	}
@@ -207,11 +226,18 @@ type pipeStream struct {
 // after attn's line, which must come first.
 func dial(t *testing.T, h home.Home) (io.ReadWriteCloser, <-chan error) {
 	t.Helper()
+	return dialLogin(t, h, testLogin)
+}
+
+// dialLogin is dial with login as the user's login shell.
+func dialLogin(t *testing.T, h home.Home, login func(context.Context) ([]string, error)) (io.ReadWriteCloser, <-chan error) {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW, Log: slog.New(slog.DiscardHandler)})
+		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW, Log: slog.New(slog.DiscardHandler),
+			loginEnv: login})
 		outW.Close()
 	}()
 	stream, skipped, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
@@ -279,6 +305,54 @@ func TestDialStdio(t *testing.T) {
 	}
 	if held, _, _ := ProbeLock(h.NodePIDFile()); !held {
 		t.Error("the node didn't outlive the dials")
+	}
+	if b, err := os.ReadFile(filepath.Join(h.Path, nodePathFile)); err != nil || string(b) != loginPath {
+		t.Errorf("the node's PATH: %q, %v; want the login shell's, %q", b, err, loginPath)
+	}
+}
+
+// A node starts in the login shell's PATH alone, not its whole
+// environment; where the shell can't be read, in the dial's, said in
+// node.log without the PATH.
+func TestDialStdioStartsTheNodeInTheLoginShellsPATH(t *testing.T) {
+	t.Setenv(fakeNodeEnv, "1")
+	for _, c := range []struct {
+		name  string
+		login func(context.Context) ([]string, error)
+		path  string
+		says  string
+	}{
+		{"read", testLogin, loginPath, ""},
+		{"unreadable", noLogin, os.Getenv("PATH"), "your login shell, /bin/bash, didn't say its environment"},
+		{"setting no PATH", func(context.Context) ([]string, error) { return []string{"HOME=/home/dev"}, nil }, os.Getenv("PATH"), "it sets no PATH"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := shortHome(t)
+			stopNodeAtEnd(t, h)
+			stream, done := dialLogin(t, h, c.login)
+			conn, err := wire.Connect(t.Context(), stream)
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			if _, err := conn.Hello(t.Context()); err != nil {
+				t.Errorf("hello: %v", err)
+			}
+			conn.Close()
+			if err := <-done; err != nil {
+				t.Errorf("DialStdio = %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(h.Path, nodePathFile)); err != nil || string(b) != c.path {
+				t.Errorf("the node's PATH: %q, %v; want %q", b, err, c.path)
+			}
+			b, err := os.ReadFile(h.NodeLog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := strings.Contains(string(b), "can't read the login shell's PATH; the node starts in the ssh session's")
+			if said != (c.says != "") || !strings.Contains(string(b), c.says) || strings.Contains(string(b), "PATH=") || strings.Contains(string(b), "FROM_PROFILE") {
+				t.Errorf("node.log:\n%s", b)
+			}
+		})
 	}
 }
 

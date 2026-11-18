@@ -21,7 +21,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -84,8 +83,10 @@ type Options struct {
 	// Exec is the command a pane runs, with its run file's path appended,
 	// to become the run (attn exec-run, which calls ExecRun). It must
 	// begin with an absolute path.
-	Exec     []string
-	LookPath func(string) (string, error)
+	Exec []string
+	// LookPaths lists each file named file on PATH that may be run, in
+	// PATH's order; nil walks this process's PATH.
+	LookPaths func(file string) []string
 	// Homebrew lists more places to look for tmux, since a daemon launchd
 	// runs has no Homebrew directory on its PATH. Empty off macOS.
 	Homebrew []string
@@ -112,8 +113,8 @@ type Server struct {
 
 // New returns the server kept in dir, which needn't exist yet.
 func New(dir string, opts Options) *Server {
-	if opts.LookPath == nil {
-		opts.LookPath = exec.LookPath
+	if opts.LookPaths == nil {
+		opts.LookPaths = lookPaths
 	}
 	if opts.Homebrew == nil && runtime.GOOS == "darwin" {
 		// Homebrew's link on Apple silicon, then on Intel Macs.

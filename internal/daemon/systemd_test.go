@@ -112,16 +112,16 @@ func TestTheUserManagersRuntimeDir(t *testing.T) {
 	}
 }
 
-// dialWith runs DialStdio for h with manager sd, returning its
-// handshake's node id, or the dial's error.
-func dialWith(t *testing.T, h home.Home, sd *systemd) (string, error) {
+// dialWith runs DialStdio for h with manager sd and login as the user's
+// login shell, returning its handshake's node id, or the dial's error.
+func dialWith(t *testing.T, h home.Home, sd *systemd, login func(context.Context) ([]string, error)) (string, error) {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
 		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW,
-			Log: slog.New(slog.DiscardHandler), StartTimeout: 5 * time.Second, systemd: sd})
+			Log: slog.New(slog.DiscardHandler), StartTimeout: 5 * time.Second, systemd: sd, loginEnv: login})
 		outW.Close()
 	}()
 	stream, _, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
@@ -160,9 +160,10 @@ func TestTheNodesUnit(t *testing.T) {
 
 // Where lingering is on and the user's manager answers, a dial with no
 // node answering starts it by systemd-run as the transient unit, in the
-// dial's PATH, XDG_RUNTIME_DIR set; a unit there already, starting, is
-// waited for. Elsewhere, and when systemd-run fails (said in node.log),
-// it starts the node detached.
+// login shell's PATH (the dial's where the shell can't be read),
+// XDG_RUNTIME_DIR set; a unit there already, starting, is waited for.
+// Elsewhere, and when systemd-run fails (said in node.log), it starts the
+// node detached.
 func TestDialStdioKeepsTheNode(t *testing.T) {
 	t.Setenv(fakeNodeEnv, "1")
 	for _, c := range []struct {
@@ -170,8 +171,11 @@ func TestDialStdioKeepsTheNode(t *testing.T) {
 		linger, manager bool
 		fail            bool
 		unit            bool
+		login           func(context.Context) ([]string, error)
+		path            string
 	}{
 		{name: "by systemd", linger: true, manager: true, unit: true},
+		{name: "by systemd, no login shell", linger: true, manager: true, unit: true, login: noLogin, path: "/usr/bin:/bin"},
 		{name: "not lingering", manager: true},
 		{name: "no manager", linger: true},
 		{name: "systemd-run failing", linger: true, manager: true, fail: true},
@@ -181,12 +185,16 @@ func TestDialStdioKeepsTheNode(t *testing.T) {
 			stopNodeAtEnd(t, h)
 			f := &fakeSystemd{state: "inactive", fail: c.fail}
 			f.start = func() {
-				if _, err := spawnNode(h, os.Args[0]); err != nil {
+				if _, err := spawnNode(h, os.Args[0], ""); err != nil {
 					t.Error(err)
 				}
 			}
 			sd := f.systemd(t, c.linger, c.manager)
-			if id, err := dialWith(t, h, sd); err != nil || id == "" {
+			login, path := c.login, c.path
+			if login == nil {
+				login, path = testLogin, loginPath
+			}
+			if id, err := dialWith(t, h, sd, login); err != nil || id == "" {
 				t.Fatalf("dial: %q, %v", id, err)
 			}
 			var run []string
@@ -196,7 +204,7 @@ func TestDialStdioKeepsTheNode(t *testing.T) {
 				}
 			}
 			switch {
-			case c.unit && !slices.Equal(run, unitArgs(h, os.Args[0], "/usr/bin:/bin")):
+			case c.unit && !slices.Equal(run, unitArgs(h, os.Args[0], path)):
 				t.Errorf("systemd-run %q", run)
 			case !c.unit && !c.fail && run != nil:
 				t.Errorf("systemd-run ran: %q", run)
@@ -215,12 +223,12 @@ func TestDialStdioKeepsTheNode(t *testing.T) {
 	h := shortHome(t)
 	stopNodeAtEnd(t, h)
 	f := &fakeSystemd{state: "activating", start: func() {
-		if _, err := spawnNode(h, os.Args[0]); err != nil {
+		if _, err := spawnNode(h, os.Args[0], ""); err != nil {
 			t.Error(err)
 		}
 	}}
 	sd := f.systemd(t, true, true)
-	if id, err := dialWith(t, h, sd); err != nil || id == "" {
+	if id, err := dialWith(t, h, sd, testLogin); err != nil || id == "" {
 		t.Fatalf("a unit starting: %q, %v", id, err)
 	}
 	if slices.ContainsFunc(f.ran(), func(call []string) bool { return call[0] == "systemd-run" }) {
