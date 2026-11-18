@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -75,15 +76,19 @@ func (m Model) onBringBack(a model.Agent) (tea.Model, tea.Cmd) {
 
 // besideTarget is what u shows beside the board once res brought its agent
 // back: the agent once it runs in attn's tmux, else the resume's run until
-// Claude lists it (attn attach takes either). False if it isn't in attn's
-// tmux.
+// Claude lists it (attn attach takes either), on the host its id names.
+// False if it isn't in attn's tmux.
 func besideTarget(res model.ActionResult) (model.Agent, bool) {
 	a, op := res.Agent, res.Operation
 	switch {
 	case live(a) && a.Hosted() && a.RunID != "":
 		return a, true
 	case op != nil && op.State == model.OperationStarting && op.Run != "":
-		return model.Agent{ID: op.Run, RunID: op.Run, Runtime: model.RuntimeTmux, Title: a.Title}, true
+		run := model.Agent{ID: op.Run, RunID: op.Run, Runtime: model.RuntimeTmux, Title: a.Title}
+		if host, _, ok := strings.Cut(op.Run, "/"); ok {
+			run.Host = host
+		}
+		return run, true
 	}
 	return model.Agent{}, false
 }

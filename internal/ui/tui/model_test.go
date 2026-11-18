@@ -784,10 +784,11 @@ type fakeOpener struct {
 	handovers  []*terminal.Handover
 	// synced records whether each handover was asked to hold the frame.
 	synced []bool
-	// lines and views are the status line settings and views Split was asked
-	// with.
+	// lines, views and hosts are the status line settings, views and agents'
+	// hosts Split was asked with.
 	lines []model.StatusLine
 	views []model.View
+	hosts []string
 	// tab is what TabOf finds; reattached is the agents Reattach was asked to run
 	// attn attach on, failed by reattachErr.
 	tab         terminal.Tab
@@ -860,7 +861,7 @@ func (f *fakeOpener) GoTo(ctx context.Context, a model.Agent) error {
 
 func (f *fakeOpener) Split(ctx context.Context, a model.Agent, setting model.StatusLine, view model.View) error {
 	f.mu.Lock()
-	f.lines, f.views = append(f.lines, setting), append(f.views, view)
+	f.lines, f.views, f.hosts = append(f.lines, setting), append(f.views, view), append(f.hosts, a.Host)
 	f.mu.Unlock()
 	return f.open(ctx, "split", a.ID)
 }

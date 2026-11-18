@@ -658,6 +658,8 @@ func TestSplitMovesWithTheSetting(t *testing.T) {
 // board's split, the run standing in for the agent by its id, which attn
 // attach accepts like an agent's: with no split, one opens on the run id;
 // with the split showing another agent, it switches to the run in place.
+// A run on another host opens in a split of its own, this Mac's tmux not
+// running it.
 func TestSplitARunNotYetListed(t *testing.T) {
 	const run = "r-0000000000ff"
 	starting := model.Agent{ID: run, RunID: run, Runtime: model.RuntimeTmux}
@@ -681,6 +683,17 @@ func TestSplitARunNotYetListed(t *testing.T) {
 	}
 	if moves := []moved{{v: withRun(split, other.RunID), run: run}}; !slices.Equal(tm.moves, moves) || len(iterm.opened) != 0 {
 		t.Errorf("the split showing another: moved %+v, opened %+v; want %+v", tm.moves, iterm.opened, moves)
+	}
+
+	onBox := model.Agent{ID: "box/" + run, RunID: "box/" + run, Runtime: model.RuntimeTmux, Host: "box"}
+	tm = &fakeTmux{viewers: map[string][]tmux.Viewer{other.RunID: {split}}}
+	h, iterm, _ = here(model.TerminalITerm2, tm)
+	if err := h.Split(t.Context(), onBox, model.StatusLineOn, model.ViewZen); err != nil {
+		t.Fatal(err)
+	}
+	want = []opening{{split: true, board: Ref{TTY: boardTTY}, cmd: Command{Attn: attnPath, Verb: Attach, ID: onBox.ID, Beside: boardTTY}}}
+	if !slices.Equal(iterm.opened, want) || len(tm.moves) != 0 {
+		t.Errorf("a run on box: opened %+v, moved %+v; want %+v", iterm.opened, tm.moves, want)
 	}
 }
 

@@ -61,9 +61,14 @@ func (m Model) pickUpBox(a model.Agent) string {
 	return m.panel(lines, w, m.pal.accent)
 }
 
-// pickUpText says why a needs picking up and what happens once you do.
+// pickUpText says why a needs picking up, and where, and what happens once
+// you do.
 func pickUpText(a model.Agent, now time.Time) string {
 	why, then := "Its process has ended", "the same agent goes on"
+	here, terminal := "here", "in a terminal"
+	if a.Remote() {
+		here, terminal = "on "+a.Host, "in a terminal on "+a.Host
+	}
 	if a.Left != nil {
 		why, then = capitalize(a.Left.How.Words())+" "+leftAgo(a, now)+", and its process has ended since", "it comes back to the board"
 		if a.Left.How == model.LeftProcessEnded || a.Left.How == model.LeftEndedSession {
@@ -74,9 +79,9 @@ func pickUpText(a model.Agent, now time.Time) string {
 	case a.SessionID == "":
 		return why + ". It has no session attn can resume: this goes to its folder."
 	case model.ObservedOnly(a.Harness):
-		return why + ". attn doesn't resume OpenCode agents yet: run this in a terminal, and " + then + " as its session resumes."
+		return why + ". attn doesn't resume OpenCode agents yet: run this " + terminal + ", and " + then + " as its session resumes."
 	}
-	return why + ". attn can't start Claude here: run this in a terminal, and " + then + " as its conversation resumes."
+	return why + ". attn can't start Claude " + here + ": run this " + terminal + ", and " + then + " as its conversation resumes."
 }
 
 func capitalize(s string) string {

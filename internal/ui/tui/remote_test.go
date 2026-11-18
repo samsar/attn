@@ -92,3 +92,35 @@ func TestAnAgentOnAnotherHostThatDoesntOpen(t *testing.T) {
 		t.Errorf("move: %q", why)
 	}
 }
+
+// u on an agent that ended on another host resumes it there and, before
+// Claude lists the run, shows the run beside the board on that host, as b
+// shows an agent there, never in this Mac's tmux, which doesn't run it.
+func TestResumeOnAnotherHostBeside(t *testing.T) {
+	m, api, here, race := remoteModel(t)
+	a := resumable(race)
+	m.board.Columns[0].Rows[1] = a
+	const run = "box/r-00000000beef"
+	api.result = model.ActionResult{Agent: a, Operation: &model.Operation{ID: "o-0123456789ab", Kind: model.OperationResume, Agent: a.ID, Run: run,
+		State: model.OperationStarting, CreatedAt: testNow}}
+	m = settle(t, m, cmdOf(t, m, "u"))
+	if len(api.acts) != 1 || api.acts[0].action != model.ActionResume {
+		t.Fatalf("acts %+v", api.acts)
+	}
+	if !slices.Equal(here.asked(), []string{"split " + run}) || !slices.Equal(here.hosts, []string{"box"}) {
+		t.Errorf("opened %q on %q, want its run's split on box", here.asked(), here.hosts)
+	}
+	if want := "“" + a.Title + "” is resuming beside the board: Claude is starting"; len(m.toasts) != 1 || m.toasts[0].text != want {
+		t.Errorf("toasts %+v, want %q", m.toasts, want)
+	}
+}
+
+// The pick-up panel of an agent that ended on another host says to run its
+// command in a terminal there.
+func TestPickUpOnAnotherHost(t *testing.T) {
+	_, _, _, race := remoteModel(t)
+	race.Activity = model.ActivityEnded
+	if got, want := pickUpText(race, testNow), "Its process has ended. attn can't start Claude on box: run this in a terminal on box, and the same agent goes on"; !strings.HasPrefix(got, want) {
+		t.Errorf("the panel says %q, want %q", got, want)
+	}
+}
