@@ -368,7 +368,11 @@ func (s *Server) resumeEarlier(ctx context.Context, key, agent string, env []str
 	switch {
 	case err != nil:
 		return err
-	case !ok || !res.New:
+	case !ok:
+		// Its Claude runs on still: ending the desk running for it would leave
+		// none.
+		return &chief.Refusal{Reason: "that desk's Claude hasn't ended yet: ask again in a moment"}
+	case !res.New:
 		return nil
 	}
 	op, err := s.startResume(ctx, res, env, nil)

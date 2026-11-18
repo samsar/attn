@@ -56,16 +56,56 @@ func (m Model) askChief(fresh bool) (tea.Model, tea.Cmd) {
 	switch {
 	case fresh:
 		what = "Starting a new chief desk"
+	case m.shiftComing():
+		what = "Changing the chief's shift"
 	case m.chief.Running:
 		what = "Going to the chief"
 	}
 	ctx, api, env := m.ctx, m.api, m.environ()
 	return m.begin(what, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(ctx, chiefStartTimeout)
+		asking, cancel := context.WithTimeout(ctx, chiefStartTimeout)
 		defer cancel()
-		ch, err := api.StartChief(ctx, model.ChiefRequest{Env: env, New: fresh}, client.NewIdempotencyKey())
+		ch, err := api.StartChief(asking, model.ChiefRequest{Env: env, New: fresh}, client.NewIdempotencyKey())
+		if since, ok := ch.ShiftHandingOff(); ok && err == nil {
+			ch, err = awaitShift(ctx, api, since)
+		}
 		return chiefStartedMsg{chief: ch, err: err}
 	})
+}
+
+// shiftComing reports whether the desk is changing shift, or due to as you
+// look, so ~ says so while it waits for the new desk.
+func (m Model) shiftComing() bool {
+	l := m.chief.Lifecycle
+	return m.chief.Running && l != nil && (l.Shift.Due != "" || !l.Shift.HandingOff.IsZero())
+}
+
+// shiftWait is how long ~ waits for a shift change's handoff to begin the
+// new desk, the handoff's own time, and shiftPoll how often it asks.
+const (
+	shiftWait = 120 * time.Second
+	shiftPoll = time.Second
+)
+
+// awaitShift asks for the desk until the shift change under way since since
+// has begun the new one, or shiftWait has passed, and answers the desk then:
+// the new one, or the old one, the shift change going at its next safe
+// point.
+func awaitShift(ctx context.Context, api API, since time.Time) (model.Chief, error) {
+	ctx, cancel := context.WithTimeout(ctx, max(time.Until(since.Add(shiftWait)), shiftPoll))
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+		case <-time.After(shiftPoll):
+		}
+		asking, stop := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+		ch, err := api.Chief(asking)
+		stop()
+		if _, still := ch.ShiftHandingOff(); err != nil || !still || ctx.Err() != nil {
+			return ch, err
+		}
+	}
 }
 
 // newChiefItem is the palette row that starts a new desk, as attn chief

@@ -77,6 +77,10 @@ func fakeErrand(args []string) int {
 		return `{"stands":"tests pass; waiting on review","next_step":"merge once approved","needs":"a review of the sync PR",` +
 			`"decisions":["a mutex, not a queue"],"goal":"make the sync safe","health":{"verdict":"` + verdict + `","why":"` + why + `"}}`
 	}
+	if answer, ok := memoryAnswer(string(in)); ok {
+		fmt.Println(result("success", false, answer))
+		return 0
+	}
 	_, scenario, _ := strings.Cut(string(in), `"errand-`)
 	scenario, _, _ = strings.Cut(scenario, `"`)
 	switch scenario {

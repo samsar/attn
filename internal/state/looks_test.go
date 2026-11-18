@@ -125,3 +125,19 @@ func TestDeskPromptCallsOffTheShift(t *testing.T) {
 		t.Errorf("the absence wasn't taken up: %+v", l)
 	}
 }
+
+// A desk prompt older than the newest look, as a hook spooled before a
+// restart arrives after it, takes up no absence.
+func TestAnOldDeskPromptKeepsTheAbsence(t *testing.T) {
+	f, desk := chiefFixture(t)
+	f.look(t0.Add(-10*time.Hour), newBatch())
+	snap := snapshot(desk, run("pid:43:1", model.ActivityRunning, ""))
+	snap.Prompts = map[string][]node.Prompt{"pid:43:1": {{Hash: model.PromptHash("elsewhere"), At: t0}}}
+	f.Apply(snap, t0)
+	f.restart()
+	snap.Prompts["pid:42:1"] = []node.Prompt{{Hash: model.PromptHash("last night"), At: t0.Add(-10 * time.Hour)}}
+	f.Apply(snap, t0.Add(time.Minute))
+	if l := f.Looks(); !l.Away.Equal(t0.Add(-10 * time.Hour)) {
+		t.Errorf("an old prompt in the desk took up the absence: %+v", l)
+	}
+}

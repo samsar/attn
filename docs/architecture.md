@@ -72,7 +72,7 @@ The daemon holds the control plane (the API server and the state) and the node. 
 
 - **The board** (`internal/ui/tui`, Bubble Tea v2) draws what the API serves, in the order it serves it. It refetches on each notice from `GET /v1/watch`, and says so and dims what it shows when it loses the daemon.
 - **The CLI** (`cmd/`, cobra): `attn agents`, `attn agent <action> <id>`, `attn new`, `attn attach`, `attn reply`, `attn status`, `attn doctor` and the rest, most with `--json`.
-- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`. It reaches the daemon through an interface holding only the API client's read methods, so no tool can reach a write. Text from agents arrives cleaned of control characters, as the board draws it.
+- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`. It reaches the daemon through an interface holding only the API client's read methods, so no tool can reach a write. The chief's own `attn mcp --as chief` adds its memory's tools, through an interface of their own that no other `attn mcp` holds. Text from agents arrives cleaned of control characters, as the board draws it.
 
 All three share `internal/client`, which speaks HTTP over the socket and sends `X-Attn-Build` so the daemon can name clients of an older build.
 
@@ -80,7 +80,7 @@ All three share `internal/client`, which speaks HTTP over the socket and sends `
 
 `attn.db` is SQLite in WAL mode, through the pure-Go `modernc.org/sqlite` driver, so the binary needs no cgo and cross-compiles for Linux nodes. Schema migrations live in `migrations/` and run with goose, after copying the database to `backups/`.
 
-It keeps what attn can't observe again: agents and your intent, conversations, runs, cards and their versions, the event log, idempotency keys, operations (replies, resumes, restarts, moves), the runs attn hosts, the chief's errands, and the stats tables. What a run is doing right now is held in memory and observed afresh after every start.
+It keeps what attn can't observe again: agents and your intent, conversations, runs, cards and their versions, the event log, idempotency keys, operations (replies, resumes, restarts, moves), the runs attn hosts, the chief's errands, its memory and desks, and the stats tables. What a run is doing right now is held in memory and observed afresh after every start.
 
 `internal/store` is the interface the state keeps its records through. `depguard` keeps every package but the daemon off `internal/store/sqlite`, so the state never depends on SQL.
 
@@ -147,6 +147,12 @@ Fixtures recorded from real `claude agents --json` output, hook streams and tran
 
 **Errands**, when `chief: {errands: on}` turns them on, keep cards current. After an agent's turn ends and 90 s pass quietly, when you open an agent whose card is behind, or when a tripwire fires during a turn (the same call failing three times, a long turn with no file changed, context past 90 %), the daemon runs one `claude -p` with no tools, a JSON schema and a packet on stdin: the card, recent events and the transcript cut to a budget, with secrets scrubbed. attn checks the answer against the schema and its own policy, then writes it as `chief`, at the version it read, never over a field of yours. Errands are capped at one per agent per 10 minutes, two at once and 150 a day, and pause near your usage limits. `chief: off` turns the desk and them off; `chief: {errands: off}` (the default) keeps the desk and runs no errands.
 
+**Memory** (`internal/memory`, pure Go; kept in `attn.db`) is a log of one-line notes per scope (you, or a project's folder) with an FTS5 index over their words and a binary counter of summaries over each log: node (k, i) covers notes [i·2^k, (i+1)·2^k), made due as the note that completes it is appended, merged from its two halves' lines alone. A desk begins from a fixed-size view of it, a pure function of the log and its summaries: the canonical cover of the log, oldest broadest, split newest first until about 96 lines, so the newest notes are whole. The chief reads and writes it through its own `attn mcp --as chief` (`memory_wake`, `memory_recall`, `memory_zoom`, `memory_note`, `memory_forget`, Claude asking you before each forget). A forget empties the note, makes every summary over it due again, optimizes the index and empties the write-ahead log, with `secure_delete` on, so its words stay in no row, summary, index segment or free page; the running desk's prompt is written again and the desk reloads.
+
+**Memory's errands**, when `chief: errands:` turns memory's on, keep it: a compaction on Haiku merges up to 32 summaries due in one answer, each line written only where its summary is still the one read; a handoff on Sonnet reads the desk's conversation from where the last stopped and writes what should outlast it as notes, with its new place, in one write. They are 30 of the day's 150, one at a time, booked to the desk.
+
+**The shift change** begins a new desk on memory with nobody rolling it over: `rotate: daily` once you have been away 6 hours (your acts through attn and the prompts you type, by the wall clock), `context` once its context passes 60% while quiet, `never` only when you ask. It waits for the desk's safe point, hands off first, starts the new desk, then ends the old one, listed as an earlier desk you can resume. It is worked out again at each look from your looks (kept in `attn.db`), the desk and its handoff's place, never from a flag a restart loses.
+
 ## The API
 
 HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) is the contract, and a test checks the routes against it. Errors are `application/problem+json` with a request id. Actions, starts and replies take an `Idempotency-Key`.
@@ -158,7 +164,8 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | `GET`, `PATCH /v1/agents/{id}/card` | the card, compare-and-set (`If-Match`) |
 | `POST /v1/agents/{id}/actions/{action}`, `GET /v1/actions` | status and read actions; the registry |
 | `POST /v1/runs`, `/v1/agents/{id}/replies`, `/restart`, `/move`, `/v1/restarts`; `GET /v1/operations/{id}` | starting, typing, restarting and moving, as operations |
-| `GET`, `POST /v1/chief`, `GET /v1/chief/errands` | the chief's desk and its errands |
+| `GET`, `POST /v1/chief`, `GET /v1/chief/errands` | the chief's desk, its earlier desks and its errands |
+| `GET /v1/memory`, `/v1/memory/wake`, `/v1/memory/notes`, `/v1/memory/zoom`; `POST /v1/memory/notes`, `/v1/memory/forget` | the chief's memory |
 | `GET /v1/watch` | server-sent change notices; clients refetch, and an old `since` gets `reset` |
 | `GET /v1/changes` | what changed on every agent since an event or a time |
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
@@ -191,7 +198,7 @@ internal/adapter/opencode        OpenCode observed: its plugin, its events, open
 internal/agenttext               a conversation cut to prompts, replies and a line per tool call, within a budget
 internal/api                     the HTTP handlers, the watch stream, recovery, restarts, moves, the chief's desk and errands
 internal/api/apitest             test support: the real API served on a temporary socket
-internal/chief                   the chief of staff: its home, its start, its errands, their packet, scrubber, policy and tripwires
+internal/chief                   the chief of staff: its home, its start, its errands, their packet, scrubber, policy and tripwires; its memory, memory's errands and the shift change
 internal/client                  the API client the board, CLI and attn mcp share
 internal/config                  config.yaml: strict reading, line-preserving edits, harnesses, hosts, the chief
 internal/daemon                  the daemon's life: lock, socket, auto-start, upgrade, shutdown; attn node serve and dial-stdio
@@ -202,7 +209,8 @@ internal/home                    ATTN_HOME's layout and marker
 internal/hook                    the hook spool, written by attn hook and read by the node
 internal/keys                    the keys attn takes, the default bindings, yours over them, and conflicts
 internal/launchd                 the daemon's per-user launchd agent
-internal/mcpserver               attn mcp: its read-only tools over the API client's reads
+internal/mcpserver               attn mcp: its read-only tools over the API client's reads, and the chief's memory tools
+internal/memory                  the chief's memory in pure Go: the counter of summaries, the view, recall's quoting
 internal/model                   the wire types the API serves and clients read
 internal/node                    the node contract between the control plane and a host
 internal/node/fleet              the local node and every host's remote node, as one node

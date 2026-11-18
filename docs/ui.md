@@ -172,9 +172,11 @@ Some actions live only in the palette: **Move into attn** moves a session you st
 
 While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`.
 
-With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`Chief` in the palette, `board › chief`) shows the desk's state, today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`).
+With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`Chief` in the palette, `board › chief`) shows the desk's state; when it next changes shift (`shift change  daily · once you're away 6 hours`), when the last began and how it handed off (`last shift  9h ago · you were away 6 hours · handoff 5 lines`), and what memory holds (`memory  412 notes · 3 to merge · merged 10:42`); the earlier desks, up to 10; today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter resumes the selected earlier desk (after asking) or opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`). Nothing about memory or shift changes shows on the board.
 
-`chief: {errands: on}` in `config.yaml` turns them on; they are off by default. `chief: off` turns the desk and errands off.
+The chief's **Memory** (`Memory` in the palette, `board › memory`) lists every note, newest first: its date, its scope (you, or a project), who wrote it, and its line. `/` searches them; `x` forgets the one selected, after asking; the foot says what a forget can't reach. Esc goes back.
+
+`chief: {errands: on}` in `config.yaml` turns errands on, every kind; `cards` or `memory` turns on one. They are off by default. `chief: off` turns the desk and errands off.
 
 ## Keys
 
@@ -185,7 +187,7 @@ Every key here is a default. Run `attn keys` to list the keys in use, yours incl
 | `h` `l` `←` `→` | board | Column left, right |
 | `j` `k` `↓` `↑` | everywhere | Move down, up; scroll |
 | `g` `G` `home` `end` | board, lists | First, last |
-| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Archived, agent view, keys, chief's view | A page down, up |
+| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Archived, agent view, keys, chief's view, Memory | A page down, up |
 | `!` | board | Next agent that needs you |
 | `enter` | board, Archived, agent view | Go into the agent |
 | `o` | anywhere an agent is selected | Open it in a tab ↗ (agents attn hosts) |
@@ -194,7 +196,7 @@ Every key here is a default. Run `attn keys` to list the keys in use, yours incl
 | `d` | board, Archived | Details: the agent view → |
 | `t` | board, Archived | The agent's transcript → |
 | `a` | board | Archived → |
-| `/` | board, Archived | Search |
+| `/` | board, Archived, Memory | Search |
 | `N` | board | New agent |
 | `~` `` ` `` | board, chief's view | Chief of staff |
 | `p` | anywhere an agent is selected | Park |
@@ -208,6 +210,8 @@ Every key here is a default. Run `attn keys` to list the keys in use, yours incl
 | `t` `F` | a transcript | Timestamps; follow again |
 | `enter` | a transcript; Conversations; Background | Whole output; open the conversation; open the work |
 | `n` | chief's view | New chief desk |
+| `enter` | chief's view | Resume the earlier desk (asks first), or open the errand's agent |
+| `x` | Memory | Forget the note (asks first) |
 | `:` `ctrl+k` | everywhere | Command palette |
 | `?` | everywhere | Keys |
 | `ctrl+z` | everywhere | Show more or less (zen, full) |

@@ -48,13 +48,13 @@ func TestYourKeys(t *testing.T) {
 	}
 
 	// A save while the daemon runs.
-	const file = "# my keys\nkeys:\n  archived: A   # capital\n  move_down: [x, down]\n" + fullView
+	const file = "# my keys\nkeys:\n  archived: A   # capital\n  move_down: [z, down]\n" + fullView
 	if err := os.WriteFile(h.Config(), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	waitForOutput(t, "the saved keys", func() (string, bool) {
 		out, _ := attn(t, bin, env, "keys", "--plain")
-		return out, strings.Contains(out, "board\tA\tarchived\tyours\n") && strings.Contains(out, "board\tx\tmove_down\tyours\n")
+		return out, strings.Contains(out, "board\tA\tarchived\tyours\n") && strings.Contains(out, "board\tz\tmove_down\tyours\n")
 	})
 	if out, code := attn(t, bin, env, "--snapshot", "120x30"); code != 0 || !strings.Contains(out, "A  archived →") || strings.Contains(out, "a  archived →") {
 		t.Errorf("the snapshot's hints: exit %d\n%s", code, out)
@@ -80,7 +80,7 @@ func TestYourKeys(t *testing.T) {
 	b.send(t, "O")
 	b.waitFor(t, "Archived is O now, saved in config.yaml")
 	got, err := os.ReadFile(h.Config())
-	if err != nil || string(got) != "# my keys\nkeys:\n  archived: O   # capital\n  move_down: [x, down]\n"+fullView {
+	if err != nil || string(got) != "# my keys\nkeys:\n  archived: O   # capital\n  move_down: [z, down]\n"+fullView {
 		t.Errorf("config.yaml after the rebinding: %v\n%s", err, got)
 	}
 	b.send(t, "\x1b")

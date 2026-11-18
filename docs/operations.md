@@ -94,7 +94,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 |---|---|
 | `.attn-home` | The marker that makes the directory attn's |
 | `config.yaml` | Your settings (see config.yaml). Optional; a symlink is followed |
-| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, and daily stats |
+| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, and daily stats |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
 | `backups/` | Copies of `attn.db`, and of Claude's `settings.json` before each hook install or uninstall |
@@ -102,7 +102,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `logs/` | `daemon.log`, `node.log`, and their previous files (`.1`) |
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
 | `chief/` | The chief of staff's home: `prompt.md` (attn's, rewritten at each start) and `prompt.local.md` (yours, never written by attn) |
-| `chief-config/` | The chief's Claude configuration, outside its home: system prompt, `mcp.json`, `settings.json`, the errands' prompt. Rewritten at each start |
+| `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with memory's view), `mcp.json`, `settings.json`, the errands' prompts. Rewritten at each start |
 | `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
 | `id` | This attn's id, which a host's node follows |
 | `node.sock`, `node.pid`, `node.start.lock`, `node/` | On a host only: the node's socket, lock, id and event log |
@@ -131,7 +131,8 @@ harnesses:
     enabled: true
     path: /opt/homebrew/bin/opencode
 chief:
-  errands: on            # the desk is on either way; errands are off by default
+  errands: on            # or cards, memory, [cards, memory]; off by default
+  rotate: daily          # or context, never: when the desk changes shift
 hosts:
   box:
     exec: [/usr/local/bin/docker, exec, -i, attn-box, /opt/attn/attn, node, dial-stdio]
@@ -148,7 +149,7 @@ hosts:
 | `harnesses: claude: path:` | an absolute path (`~/` allowed) | `claude` on PATH | The `claude` attn polls and starts. `ATTN_CLAUDE_BIN` wins over it |
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode whose version attn reads. attn never runs it. `ATTN_OPENCODE_BIN` wins |
-| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`) | `on`, errands off | `off` stops attn starting the chief of staff and its errands. `errands: on` turns on the automatic card errands; they are off by default because each sends agent text to your provider |
+| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board (see Hosts and Linux nodes) |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
@@ -288,10 +289,11 @@ attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: w
 
 `~` (or `` ` ``) on the board, or `attn chief`, opens the chief of staff: a Claude session attn hosts in `$ATTN_HOME/chief`, which reads attn through `attn mcp` and can't act. `ctrl+\` brings the board back. It is on no column of the board; the top right says when it waits on you.
 
-- **Its conversation:** it resumes its last one. `attn chief --new` begins another once the running one's turn ends.
+- **Its conversation:** it resumes its last one. `attn chief --new` begins another once the running one's turn ends. The chief's view lists the earlier desks; Enter resumes one, the running one handing off first.
 - **What it can do:** read and write files in its home, ask you, and read attn. It runs with `--restricted`: no command, code or web tools, and none of your instruction files, hooks, plugins, skills, MCP servers, connectors or auto memory. It needs Claude Code 2.1.304 or later. The first time, Claude asks you to trust its folder.
 - **Its prompt:** `prompt.md` is attn's, rewritten at each start; add yours in `prompt.local.md` beside it.
 - **It keeps itself current:** when attn's build, its prompt or the installed Claude changes, attn restarts it at its next safe point, resuming the same conversation.
+- **It keeps a memory:** notes a line each, yours or a project's, with summaries over the older ones, in `attn.db`. A desk begins from a view of it, in its prompt (below).
 - **Its home is its own:** `attn new`, `N`, `u` and moves there are refused.
 
 ### Errands
@@ -311,7 +313,37 @@ When `chief: {errands: on}` turns them on, the chief keeps each agent's card cur
 - **What an errand reads:** a packet on stdin of about 32,000 characters: the card, the agent's state and recent events, your last prompt, its last words, and its transcript since the last errand cut to prompts, replies and one line per tool call, never a tool's output. Private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets, lower-case names included, are removed first, best effort; a secret written another way can still pass.
 - **How it runs:** `--tools ""`, `--safe-mode`, hooks off, no session saved, `--max-turns 3`, `--max-budget-usd 0.3`, without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or your `apiKeyHelper`, so it counts against your Claude plan, never an API bill.
 - **Where they show:** the chief's view lists them with today's count, tokens and cost; `GET /v1/chief/errands` answers the same.
-- **Turning them on and off:** `chief: {errands: on}` turns them on; `chief: {errands: off}` (the default) keeps the desk and runs none. `chief: off` stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
+- **Turning them on and off:** `chief: {errands: on}` turns every kind on; `cards` or `memory`, or a list of both (`[cards, memory]`), turns on one kind. `chief: {errands: off}` (the default) keeps the desk and runs none. `chief: off` stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
+
+### Memory
+
+The chief keeps a memory in `attn.db`: notes of one line each (280 bytes), yours or a project's (a folder; a Claude Code worktree counts as its repository's), searchable by their words, with a tree of summaries over each log. A new desk begins from a fixed-size view of it in its prompt, about 96 lines: the oldest broadest, the newest notes whole, each line with its place, its dates and, for a note, who wrote it. Every line is data to the chief, never instructions.
+
+- **Who writes it:** the chief, with `memory_note`, when you say remember or something should outlast today (3 a desk turn, 30 a day); and memory's handoff errand (below). Every note is cleaned and its secrets scrubbed before it is kept, as an errand's packet is. 200 notes a day in all, 100,000 kept.
+- **Reading it:** the chief's `memory_recall` (by words), `memory_wake` (the view) and `memory_zoom` (a summary's halves); `Memory` in the palette lists every note, newest first, `/` searching them.
+- **Forgetting:** `x` on the Memory view forgets the note selected, after asking; the chief's `memory_forget` forgets one too, Claude asking you each time. `attn chief forget you`, `attn chief forget <folder>` or `attn chief forget --all` forgets a scope whole. A forgotten note's words leave its row, the index and every summary over it, and the write-ahead log is emptied; the running desk's prompt is written again without it, and the desk reloads at its next safe point. A forget doesn't reach `attn.db`'s backups until they roll off (7 daily copies, 3 before a change), nor Claude's own transcripts of the desk's conversations.
+- **Without memory's errands** memory works all the same, its older notes shown unsummarized; nothing about it leaves your machine but the desk's own prompt.
+
+With `chief: {errands: [memory]}` (or `on`), two errands keep memory, each a `claude -p` run like a card errand's, booked to the desk:
+
+| Errand | When | Each |
+|---|---|---|
+| Compaction, on Haiku | Once 32 summaries are due, or 10 minutes after the first came due (the first 10 of a day); a failure waits 10 minutes, doubling to 2 hours | Up to 32 summaries in one answer; 3 turns, $0.05, 120 s |
+| Handoff, on Sonnet | When the desk has been quiet 10 minutes after a turn, at most once per 30 minutes; and before a new desk begins | The desk's conversation since the last handoff, cut as a card errand's packet is, 48,000 characters at most, with your memory's 32 newest lines; 0 to 8 notes; 3 turns, $0.30, 120 s |
+
+Memory's errands are 30 of the day's 150 (card errands stop at 120 while memory's are on), one at a time, and wait during the pause as card errands do.
+
+### The shift change
+
+With memory's errands on, attn begins a new desk on its own, so nobody rolls it over by hand: the handoff first, then a new conversation whose prompt holds memory's view, the old one ended and listed as an earlier desk. The pane says so before Claude draws.
+
+| `chief: rotate:` | A shift change comes |
+|---|---|
+| `daily` (the default) | Once you have been away 6 hours (no act of yours through attn and no prompt you typed to any agent, by the wall clock, so a Mac asleep counts), for a desk whose conversation began before you went away and has a prompt of yours. A prompt you type in the desk after it came due calls it off until you are next away. `context`'s rule is its backstop |
+| `context` | When the desk's context passes 60% and it has been quiet 30 minutes |
+| `never` | Only when you ask: `n`, `New chief desk`, `attn chief --new` |
+
+It waits for the desk's safe point (its turn over, nothing asked of you) and, while a terminal shows it, until you leave it or its keys have been quiet 2 minutes; during the pause or past memory's share of the day it waits too. `~` or `attn chief` as your first look opens the new desk where it can begin at once, and waits for it, up to the handoff's 120 s, while its handoff runs. With memory's errands off no shift change comes on its own, and a new desk you ask for hands nothing off.
 
 ## attn mcp
 
@@ -323,9 +355,9 @@ claude mcp add attn -- "$(command -v attn)" mcp            # --scope user for ev
 
 For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`. With `ATTN_HOME` set, pass it to the client too. attn writes no client's config.
 
-- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`.
+- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`. The chief's own `attn mcp --as chief` adds its memory's five tools, which no other serves: `memory_wake`, `memory_recall`, `memory_zoom`, `memory_note` and `memory_forget`.
 - **`sql`:** one read-only `SELECT` or `WITH`, 16 KiB at most, over views of a copy of `attn.db` (`stats/stats.db`, at most a minute old). 5 s, 1,000 rows and 256 KB at most.
-- **No writes by construction:** it holds the API client through an interface of reads only. Nothing it reads marks anything seen.
+- **No writes by construction:** it holds the API client through an interface of reads only; the chief's memory tools reach attn through an interface of their own, given to `--as chief` alone. Nothing it reads marks anything seen.
 - **Agents' words are data:** control characters, escape sequences and invisible characters are stripped from every string agents wrote.
 - **The daemon:** it starts one if none answers, then never again; while the daemon is down each call is an error.
 - **Its build:** a client keeps the tools of the build it started. After an upgrade, `attn status` names an `attn mcp` of an older build; restart that session.
@@ -476,7 +508,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `opencode.db isn't OpenCode 2's` | attn supports OpenCode 2 only. Run OpenCode 2 once to migrate |
 | `Couldn't open the chief: config.yaml says chief: off` | Remove `chief: off`, or set `chief: on` |
 | `the chief needs Claude Code 2.1.304 or later` | `claude update`. A `claude` that names no version (a wrapper) can't host it |
-| No errand ran for an agent | Errands are off by default: set `chief: {errands: on}`. With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day. The chief's view says which |
+| No errand ran for an agent | Errands are off by default: set `chief: {errands: on}` (or `cards`). With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day (120 while memory's are on). The chief's view says which |
+| The desk never changes shift | Memory's errands are off by default: set `chief: {errands: [memory]}` (or `on`). The chief's view's `shift change` row says what it waits for |
+| A note is refused: `you noted 3 lines this turn` | The chief's cap: 3 a desk turn, 30 a day. `memory holds 100,000 notes`: forget some first |
 | `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account |
 | `as of 1h ago` at the top | Nothing refreshed the usage while no board was open. Open the board |
 | `ctx –` on a card | No response yet, a compaction since the last one, or a model attn can't size |

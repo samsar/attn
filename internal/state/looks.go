@@ -86,13 +86,20 @@ func (s *State) looked(b *batch, now time.Time) {
 // unless its handoff has begun. Callers hold mu.
 func (s *State) lookAtPrompts(snap node.Snapshot, b *batch) {
 	desk, _ := s.runningDesk()
+	for run := range s.promptSeen {
+		if _, ok := snap.Prompts[run]; !ok {
+			delete(s.promptSeen, run)
+		}
+	}
 	for run, prompts := range snap.Prompts {
 		for _, p := range prompts {
 			if !p.At.After(s.promptSeen[run]) {
 				continue
 			}
 			s.promptSeen[run] = p.At
-			if s.attnsReply(run, p.Hash) {
+			// One older than the newest look, such as a hook spooled before a
+			// restart, says nothing new of where you are.
+			if s.attnsReply(run, p.Hash) || !p.At.After(s.looks.At) {
 				continue
 			}
 			s.look(p.At, b)

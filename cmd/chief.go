@@ -43,7 +43,12 @@ by itself: when attn's build, its prompt or the Claude installed changes,
 it restarts the desk at its next safe point, resuming the same
 conversation in the same tmux session, the chief's view saying so. attn
 writes its prompt, prompt.md, in its home at each start; yours,
-prompt.local.md beside it, comes after it, and attn never writes it. The first time, Claude asks whether to trust the
+prompt.local.md beside it, comes after it, and attn never writes it; then
+the view of its memory, the notes it keeps across conversations (attn
+chief forget forgets them). With memory's errands on (chief: {errands:
+[memory]}), attn changes the desk's shift by itself once you have been
+away 6 hours (chief: rotate:), handing the conversation into memory and
+beginning a new desk on it. The first time, Claude asks whether to trust the
 desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
 later, and config.yaml's chief: off stops it starting (one running runs
 on until you end it, /exit in the desk). attn attach chief opens the one
@@ -178,14 +183,14 @@ func openChief(ctx context.Context, d deps, fresh bool) error {
 	return attach(ctx, d, ref, "")
 }
 
-// ShiftWait is how long a client asking for the desk waits for a shift
+// shiftWait is how long a client asking for the desk waits for a shift
 // change's handoff to begin the new one: the handoff's own time.
-const ShiftWait = 120 * time.Second
+const shiftWait = 120 * time.Second
 
 // shiftPoll is how often a client waiting on a shift change asks again.
 const shiftPoll = time.Second
 
-// awaitShift waits, up to ShiftWait from since, for the shift change under
+// awaitShift waits, up to shiftWait from since, for the shift change under
 // way to begin the new desk, and answers the desk then: the new one, or
 // the old one where the handoff ran past it, the shift change going at its
 // next safe point.
@@ -195,7 +200,7 @@ func awaitShift(ctx context.Context, d deps, c *client.Client, since time.Time) 
 		if err != nil {
 			return model.Chief{}, err
 		}
-		if _, still := ch.ShiftHandingOff(); !still || d.now().Sub(since) >= ShiftWait {
+		if _, still := ch.ShiftHandingOff(); !still || d.now().Sub(since) >= shiftWait {
 			return ch, nil
 		}
 		select {

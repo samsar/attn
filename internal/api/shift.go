@@ -82,6 +82,9 @@ func (s *Server) changeDesk(ctx context.Context, change state.DeskChange) {
 		h, why, err = s.errands.HandOff(ctx)
 		s.opts.State.ShiftHanding(change.Key, time.Time{})
 		switch {
+		case ctx.Err() != nil:
+			// The daemon stops: the next one judges the change again.
+			return
 		case errors.Is(err, chief.ErrHandoffBusy), errors.Is(err, chief.ErrHandoffWaits) && change.Auto:
 			s.log.Debug("the chief's new desk waits for its handoff", "why", why)
 			return

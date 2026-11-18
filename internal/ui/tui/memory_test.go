@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -160,5 +161,33 @@ func TestChiefShiftAndEarlierDesks(t *testing.T) {
 	}
 	if !slices.ContainsFunc(m.paletteItems(), func(it paletteItem) bool { return it.name == memoryRow }) {
 		t.Error("the palette has no Memory")
+	}
+}
+
+// ~ while a shift change is due says so, and, while its handoff runs, waits
+// for the new desk, asking again, before it opens one.
+func TestChiefKeyWaitsForTheShift(t *testing.T) {
+	synctest.Test(t, chiefKeyWaitsForTheShift)
+}
+
+func chiefKeyWaitsForTheShift(t *testing.T) {
+	desk := deskAgent(false)
+	c := chiefOf(&desk, true)
+	c.Lifecycle = &model.ChiefLifecycle{Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily}}
+	m, api, _ := chiefModel(t, c, 120, 32)
+	handing := c
+	handing.Lifecycle = &model.ChiefLifecycle{Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, HandingOff: time.Now()}}
+	api.startedChief = handing
+	newDesk := deskAgent(false)
+	newDesk.ID = "a-0000000000ee"
+	api.chief = chiefOf(&newDesk, true)
+	m, cmd := pressCmd(t, m, "~")
+	if m.opening == nil || m.opening.what != "Changing the chief's shift" {
+		t.Fatalf("~ with a shift due: opening %v", m.opening)
+	}
+	start, _ := opens(t, cmd)
+	got := start().(chiefStartedMsg)
+	if got.err != nil || got.chief.Desk == nil || got.chief.Desk.ID != "a-0000000000ee" {
+		t.Errorf("waited for %+v, %v; want the new desk", got.chief.Desk, got.err)
 	}
 }
