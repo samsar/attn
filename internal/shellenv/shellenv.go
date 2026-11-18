@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -80,12 +81,68 @@ func Login(ctx context.Context, run Run, shell string, base []string) ([]string,
 }
 
 // Shell returns the user's login shell: SHELL from base, or, when that is
-// unset (a daemon launchd started), the account's shell from the macOS
-// directory (dscl) for user name.
+// unset (a daemon launchd started, a node a systemd unit keeps), user
+// name's account's: from the macOS directory (dscl) on a Mac, from its
+// passwd entry elsewhere.
 func Shell(ctx context.Context, run Run, base []string, name string) (string, error) {
+	return shellOn(ctx, runtime.GOOS, run, os.ReadFile, base, name)
+}
+
+// shellOn is Shell on goos, reading files with readFile.
+func shellOn(ctx context.Context, goos string, run Run, readFile func(string) ([]byte, error), base []string, name string) (string, error) {
 	if shell := lookup(base, "SHELL"); filepath.IsAbs(shell) {
 		return shell, nil
 	}
+	if goos != "darwin" {
+		return passwdShell(ctx, run, readFile, name)
+	}
+	return dsclShell(ctx, run, name)
+}
+
+// passwdFile is the account database passwdShell reads where getent
+// can't answer.
+const passwdFile = "/etc/passwd"
+
+// passwdShell is user name's shell from its passwd entry, its seventh
+// field: getent's, which a directory service answers too, else
+// /etc/passwd's. An empty field is /bin/sh, as passwd(5) says.
+func passwdShell(ctx context.Context, run Run, readFile func(string) ([]byte, error), name string) (string, error) {
+	entry, err := run(ctx, procutil.Cmd{
+		Path: "/usr/bin/getent", Args: []string{"passwd", name},
+		Timeout: timeout, MaxStdout: 64 << 10, MaxStderr: 64 << 10,
+	})
+	if err != nil {
+		b, ferr := readFile(passwdFile)
+		if ferr != nil {
+			return "", fmt.Errorf("%w, and attn can't read your account's: %w", ErrNoShell, errors.Join(err, ferr))
+		}
+		entry = passwdEntry(b, name)
+	}
+	fields := strings.Split(strings.TrimSpace(string(entry)), ":")
+	switch shell := fields[len(fields)-1]; {
+	case len(fields) != 7 || fields[0] != name:
+		return "", fmt.Errorf("%w, and your account %q has no passwd entry attn reads", ErrNoShell, name)
+	case shell == "":
+		return "/bin/sh", nil
+	case !filepath.IsAbs(shell):
+		return "", fmt.Errorf("%w, nor does your account", ErrNoShell)
+	default:
+		return shell, nil
+	}
+}
+
+// passwdEntry is user name's line in the passwd file b, nil for none.
+func passwdEntry(b []byte, name string) []byte {
+	for line := range bytes.SplitSeq(b, []byte("\n")) {
+		if bytes.HasPrefix(line, []byte(name+":")) {
+			return line
+		}
+	}
+	return nil
+}
+
+// dsclShell is user name's shell from the macOS directory.
+func dsclShell(ctx context.Context, run Run, name string) (string, error) {
 	out, err := run(ctx, procutil.Cmd{
 		Path: "/usr/bin/dscl", Args: []string{".", "-read", "/Users/" + name, "UserShell"},
 		Timeout: timeout, MaxStdout: 64 << 10, MaxStderr: 64 << 10,

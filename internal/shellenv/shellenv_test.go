@@ -140,13 +140,14 @@ func TestShell(t *testing.T) {
 			return []byte(out), err
 		}
 	}
+	noFile := func(string) ([]byte, error) { return nil, errors.New("not read") }
 	never := account("", errors.New("not asked"))
 	if got, err := Shell(t.Context(), never, []string{"SHELL=/bin/bash", "PATH=/bin", "SHELL=/bin/zsh"}, "test"); err != nil || got != "/bin/zsh" {
 		t.Errorf("Shell = %q, %v", got, err)
 	}
 	for _, base := range [][]string{{"PATH=/bin"}, {"SHELL=zsh"}} {
 		asked = nil
-		got, err := Shell(t.Context(), account("UserShell: /opt/homebrew/bin/fish\n", nil), base, "test")
+		got, err := shellOn(t.Context(), "darwin", account("UserShell: /opt/homebrew/bin/fish\n", nil), noFile, base, "test")
 		if err != nil || got != "/opt/homebrew/bin/fish" || !slices.Equal(asked, []string{"/usr/bin/dscl", ".", "-read", "/Users/test", "UserShell"}) {
 			t.Errorf("%q: Shell = %q, %v, asked %q; want the account's", base, got, err, asked)
 		}
@@ -156,8 +157,66 @@ func TestShell(t *testing.T) {
 		"no shell":      account("No such key: UserShell\n", nil),
 		"not a path":    account("UserShell: zsh\n", nil),
 	} {
-		if _, err := Shell(t.Context(), run, nil, "test"); !errors.Is(err, ErrNoShell) {
+		if _, err := shellOn(t.Context(), "darwin", run, noFile, nil, "test"); !errors.Is(err, ErrNoShell) {
 			t.Errorf("%s: %v, want ErrNoShell", name, err)
+		}
+	}
+}
+
+// Off a Mac, with SHELL unset (a systemd unit names none), the shell is
+// the account's passwd entry's: getent's, else /etc/passwd's, /bin/sh for
+// an empty field.
+func TestShellFromPasswd(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/bash\ndevops:x:1000:1000::/home/devops:/bin/zsh\ndev:x:1001:1001::/home/dev:/bin/bash\nsvc:x:1002:1002::/srv:\n"
+	getent := func(out string, err error) Run {
+		return func(_ context.Context, c procutil.Cmd) ([]byte, error) {
+			if c.Path != "/usr/bin/getent" || len(c.Args) != 2 || c.Args[0] != "passwd" {
+				t.Errorf("ran %s %q", c.Path, c.Args)
+			}
+			return []byte(out), err
+		}
+	}
+	missing := getent("", errors.New("exec: no such file"))
+	file := func(b string, err error) func(string) ([]byte, error) {
+		return func(path string) ([]byte, error) {
+			if path != "/etc/passwd" {
+				t.Errorf("read %s", path)
+			}
+			return []byte(b), err
+		}
+	}
+	unread := file("", errors.New("not read"))
+	for _, c := range []struct {
+		name     string
+		run      Run
+		readFile func(string) ([]byte, error)
+		user     string
+		want     string
+	}{
+		{"getent's", getent("dev:x:1001:1001::/home/dev:/usr/local/bin/fish\n", nil), unread, "dev", "/usr/local/bin/fish"},
+		{"getent missing", missing, file(passwd, nil), "dev", "/bin/bash"},
+		{"a name another begins with", missing, file(passwd, nil), "devops", "/bin/zsh"},
+		{"no shell in the entry", getent("svc:x:1002:1002::/srv:\n", nil), unread, "svc", "/bin/sh"},
+		{"no shell in the file's entry", missing, file(passwd, nil), "svc", "/bin/sh"},
+	} {
+		got, err := shellOn(t.Context(), "linux", c.run, c.readFile, []string{"PATH=/bin"}, c.user)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		name     string
+		run      Run
+		readFile func(string) ([]byte, error)
+	}{
+		{"no entry", missing, file("root:x:0:0:root:/root:/bin/bash\n", nil)},
+		{"neither answers", missing, unread},
+		{"another's entry", getent("devops:x:1000:1000::/home/devops:/bin/zsh\n", nil), unread},
+		{"not a path", getent("dev:x:1001:1001::/home/dev:bash\n", nil), unread},
+		{"too few fields", getent("dev:x:1001:/bin/bash\n", nil), unread},
+	} {
+		if got, err := shellOn(t.Context(), "linux", c.run, c.readFile, nil, "dev"); !errors.Is(err, ErrNoShell) {
+			t.Errorf("%s: %q, %v; want ErrNoShell", c.name, got, err)
 		}
 	}
 }
