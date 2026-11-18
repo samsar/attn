@@ -34,7 +34,11 @@ var ErrNewerSchema = errors.New("attn.db is from a newer attn")
 // last ones.
 // secure_delete overwrites pruned rows: attn.db holds prompts, arguments
 // and card text, and deleting one shouldn't leave it in free pages.
-const options = "_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=1&_pragma=secure_delete(1)"
+const options = "_txlock=immediate&_busy_timeout=" + busyTimeout + "&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=1&_pragma=secure_delete(1)"
+
+// busyTimeout is how many milliseconds a statement waits out another
+// process's lock on attn.db.
+const busyTimeout = "5000"
 
 // DB is attn.db. It holds one connection: the control plane has one
 // writer, and its few reads take microseconds, so a pool would only add a

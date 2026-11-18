@@ -342,8 +342,8 @@ paths:
       summary: A page of an agent's slice of the event log, the most recent first
       description: |
         Every change attn recorded of the agent, kept 30 days: who caused it
-        (`you`, the `poll`, a `hook`, a `timer`), its type, its payload, and
-        what it says in words.
+        (`you`, the `poll`, a `hook`, a `timer`, the `chief`, or `attn` on its
+        own), its type, its payload, and what it says in words.
       parameters:
         - name: id
           in: path
@@ -4202,7 +4202,7 @@ components:
           format: date-time
         source:
           type: string
-          enum: [you, poll, hook, timer, chief]
+          enum: [you, poll, hook, timer, chief, attn]
         type:
           type: string
         summary:
@@ -4233,8 +4233,8 @@ components:
           format: date-time
         source:
           type: string
-          description: Who caused it; `chief` is the chief of staff writing its card.
-          enum: [you, poll, hook, timer, chief]
+          description: Who caused it; `chief` is the chief of staff writing its card, `attn` attn acting on its own (a shift change ending the desk before).
+          enum: [you, poll, hook, timer, chief, attn]
         type:
           type: string
           description: "What changed: agent.adopted, run.started, run.ended, run.parked, run.unparked, agent.merged, conversation.started, activity, intent, seen, unread, card; a newer attn may add others."

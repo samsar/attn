@@ -10,10 +10,10 @@ import (
 )
 
 // Your looks, which the chief's shift change is judged by: your acts
-// through the API (anything attn records as yours, and asking for the
-// desk), and a prompt you type to any agent, read from its hooks, attn's
-// own replies left out by their hash. Never a poll's event, a daemon's
-// restart or a write of the chief's. The times are the wall clock's, so a
+// through the API (anything attn records as yours, asking for the desk, and
+// starting an agent or the desk), and a prompt you type to any agent, read
+// from its hooks, attn's own replies left out by their hash. Never a poll's
+// event, a daemon's restart, attn's own acts or a write of the chief's. The times are the wall clock's, so a
 // Mac asleep counts toward away. They are kept in attn.db, so a restart
 // loses neither the newest look nor an absence a shift change hasn't taken
 // up yet.
@@ -42,6 +42,20 @@ func (s *State) Looks() store.Looks {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.looks
+}
+
+// Look takes in a look of yours at now that records nothing else: asking
+// for the desk (~, attn chief) or starting an agent.
+func (s *State) Look(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now = stamp(now)
+	b := newBatch()
+	s.look(now, b)
+	if err := s.commit(b, now); err != nil {
+		// The next look keeps it; the trust verdict shows the failed write.
+		s.settle(false, now)
+	}
 }
 
 // look takes in a look of yours at at: one 6 hours or more after the last

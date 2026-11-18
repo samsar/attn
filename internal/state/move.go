@@ -454,10 +454,10 @@ func (s *State) endMove(m move, state model.OperationState, why Reason, source s
 	return opView(op)
 }
 
-// archiveMove skips attn's open move of rec's agent as you archive it; a Claude
-// already asked to end still ends. The caller calls done after writing b.
-// Callers hold mu.
-func (s *State) archiveMove(b *batch, rec store.Agent, now time.Time) (done func(written bool), err error) {
+// archiveMove skips attn's open move of rec's agent as source archives it; a
+// Claude already asked to end still ends. The caller calls done after writing
+// b. Callers hold mu.
+func (s *State) archiveMove(b *batch, rec store.Agent, source store.Source, now time.Time) (done func(written bool), err error) {
 	id := rec.ID
 	m, ok := s.moves[id]
 	if !ok {
@@ -465,7 +465,7 @@ func (s *State) archiveMove(b *batch, rec store.Agent, now time.Time) (done func
 	}
 	skipped := m.op
 	skipped.State, skipped.Detail, skipped.EndedAt = model.OperationSkipped, whyMoveArchived, now
-	if err := b.event(rec, now, store.SourceYou, store.EventMoveSkipped, movePayload{Operation: skipped.ID, Why: whyMoveArchived}); err != nil {
+	if err := b.event(rec, now, source, store.EventMoveSkipped, movePayload{Operation: skipped.ID, Why: whyMoveArchived}); err != nil {
 		return nil, err
 	}
 	b.ops = append(b.ops, skipped)

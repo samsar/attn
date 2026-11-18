@@ -383,16 +383,16 @@ func (s *State) AskNewDesk(key, resume string, now time.Time) (waits string, run
 		s.desk.newDesk = &newDesk{key: key, run: a.runID, asked: now, why: model.BeganAsked, resume: resume}
 		s.log.Info("a new chief's desk begins once the one running ends its turn", "resumes", resume != "")
 	}
-	s.callOffReload(a, now)
+	s.callOffReload(a, store.SourceYou, now)
 	s.settle(true, now)
 	return s.deskWaits(a, false, now), true
 }
 
-// callOffReload calls off a's reload while it waits, for a new desk.
-// Callers hold mu.
-func (s *State) callOffReload(a agent, now time.Time) {
+// callOffReload calls off a's reload while it waits, for a new desk source
+// asked for. Callers hold mu.
+func (s *State) callOffReload(a agent, source store.Source, now time.Time) {
 	if r, open := s.restarts[a.rec.ID]; open && r.desk && r.op.State == model.OperationWaiting {
-		s.endRestart(r, model.OperationSkipped, Reason{Text: whyNewDesk}, store.SourceYou, now)
+		s.endRestart(r, model.OperationSkipped, Reason{Text: whyNewDesk}, source, now)
 	}
 }
 
@@ -419,7 +419,7 @@ func (s *State) AskShift(why model.BeganWhy, away, now time.Time) bool {
 	s.desk.newDesk = &newDesk{key: key, run: a.runID, asked: now, auto: true, why: why}
 	s.desk.shiftAway = away
 	s.log.Info("the chief's desk changes shift once it can", "why", why)
-	s.callOffReload(a, now)
+	s.callOffReload(a, store.SourceAttn, now)
 	s.settle(true, now)
 	return true
 }

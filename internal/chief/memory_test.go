@@ -423,3 +423,86 @@ func TestShiftHandoffRetriedOnce(t *testing.T) {
 		}
 	})
 }
+
+// An answer refused whole writes nothing against the summaries it was
+// asked for, though attn's own merge beside it lands: only a line refused
+// in an answer taken counts toward attn merging a summary alone.
+func TestCompactAnswerRefusedWhole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agents, h := newFakeAgents(), newErrandHarness()
+		deskIn(agents, false, time.Now())
+		h.answer = func(int) (harness.ErrandResult, error) { return answered(`{"lines":"not a list"}`), nil }
+		r := startMemoryRunner(t, agents, h)
+		ctx := t.Context()
+		notes := make([]store.NewNote, 0, 4)
+		for _, text := range []string{"alpha", "beta", "gamma", "delta"} {
+			notes = append(notes, store.NewNote{Scope: memory.You, At: time.Now(), Text: text, Source: memory.SourceYou})
+		}
+		if _, _, err := r.db.AddNotes(ctx, notes, nil); err != nil {
+			t.Fatal(err)
+		}
+		due, err := r.db.DueNodes(ctx, 32)
+		if err != nil || len(due) != 3 {
+			t.Fatalf("due %+v, %v", due, err)
+		}
+		for range compactRefused {
+			if _, err := r.db.Merge(ctx, nil, []store.Merge{{Scope: memory.You, Node: due[0].Node, Gen: due[0].Gen}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		after(r.runner, 11*time.Minute)
+		if h.ran() != 1 {
+			t.Fatalf("%d compactions", h.ran())
+		}
+		if e := r.agents.only(t); e.State != model.ErrandFailed || e.Made != 1 {
+			t.Errorf("the errand: %+v", e)
+		}
+		left, err := r.db.DueNodes(ctx, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range left {
+			if n.Node == (memory.Node{Level: 1, Idx: 1}) && n.Refused != 0 {
+				t.Errorf("1:1 counted %d refusals for an answer refused whole", n.Refused)
+			}
+			if n.Node == due[0].Node {
+				t.Errorf("attn's own merge of %v didn't land", n.Node)
+			}
+		}
+	})
+}
+
+// A handoff cut short as its context ends is skipped, never done, saying
+// why; the errand is recorded as the daemon stopping it.
+func TestHandoffCutShort(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agents, h := newFakeAgents(), newErrandHarness()
+		deskIn(agents, true, time.Now(), model.Record{ID: "r1", At: time.Now(), Kind: model.RecordPrompt, Text: "hello"})
+		h.hold = true
+		r := startMemoryRunner(t, agents, h)
+		ctx, cancel := context.WithCancel(t.Context())
+		type handed struct {
+			h   model.Handoff
+			why string
+			err error
+		}
+		got := make(chan handed, 1)
+		go func() {
+			h, why, err := r.HandOff(ctx)
+			got <- handed{h, why, err}
+		}()
+		synctest.Wait()
+		if h.ran() != 1 {
+			t.Fatalf("%d handoffs running", h.ran())
+		}
+		cancel()
+		g := <-got
+		if g.err != nil || g.h != model.HandoffSkipped || g.why != whyDaemonStopped {
+			t.Errorf("HandOff = %q, %q, %v; want skipped as the daemon stopped", g.h, g.why, g.err)
+		}
+		synctest.Wait()
+		if e := r.agents.only(t); e.State != model.ErrandFailed || e.Detail != whyDaemonStopped {
+			t.Errorf("the errand: %+v", e)
+		}
+	})
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
 )
 
 // Your looks are your acts and your prompts; a poll's events and the
@@ -139,5 +140,43 @@ func TestAnOldDeskPromptKeepsTheAbsence(t *testing.T) {
 	f.Apply(snap, t0.Add(time.Minute))
 	if l := f.Looks(); !l.Away.Equal(t0.Add(-10 * time.Hour)) {
 		t.Errorf("an old prompt in the desk took up the absence: %+v", l)
+	}
+}
+
+// Asking for the desk or starting an agent is a look (Look); attn's own
+// acts aren't, nor news: a shift change calling off a waiting reload, and
+// ending the desk before as attn.
+func TestAttnsOwnActsAreNoLooks(t *testing.T) {
+	f, _ := chiefFixture(t)
+	f.Look(t0.Add(time.Minute))
+	if l := f.Looks(); !l.At.Equal(t0.Add(time.Minute)) || !l.Away.IsZero() {
+		t.Fatalf("after ~: %+v", l)
+	}
+	night := t0.Add(8 * time.Hour)
+	f.Apply(deskSnap(f.deskDoing(model.ActivityRunning, ""), "2.1.200"), night)
+	f.ReloadDesk([]model.ReloadCause{model.ReloadPrompt}, "v2", night)
+	if !f.AskShift(model.BeganDaily, t0.Add(time.Minute), night) {
+		t.Fatal("no shift change asked")
+	}
+	skipped := f.rec.eventsOf(deskID, store.EventRestartSkipped)
+	if len(skipped) != 1 || skipped[0].Source != store.SourceAttn {
+		t.Errorf("the reload called off: %+v", skipped)
+	}
+	if _, err := f.ActAs(store.SourceAttn, deskID, model.ActionDone, model.ActionRequest{Process: model.ProcessKeep}, "k-shift-done", night); err != nil {
+		t.Fatal(err)
+	}
+	done := f.rec.eventsOf(deskID, store.EventIntent)
+	if len(done) == 0 || done[len(done)-1].Source != store.SourceAttn {
+		t.Errorf("the desk ended as attn: %+v", done)
+	}
+	if l := f.Looks(); !l.At.Equal(t0.Add(time.Minute)) || !l.Away.IsZero() {
+		t.Errorf("attn's own acts moved your looks: %+v", l)
+	}
+	if rec, err := f.rec.Agent(t.Context(), deskID); err != nil || rec.AttentionSeq == done[len(done)-1].Seq {
+		t.Errorf("attn's own act is news: attention at %d, %v", rec.AttentionSeq, err)
+	}
+	f.Look(t0.Add(9 * time.Hour))
+	if l := f.Looks(); !l.At.Equal(t0.Add(9*time.Hour)) || !l.Away.Equal(t0.Add(time.Minute)) {
+		t.Errorf("~ after a night away: %+v", l)
 	}
 }

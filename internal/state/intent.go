@@ -46,11 +46,18 @@ const (
 	maxUntil = 366 * 24 * time.Hour
 )
 
-// Act takes action on agent id under the idempotency key; a repeated key gets
-// its earlier answer. Each change commits with its event before any client sees
-// it. Archiving ends any resume in progress and, for a hosted agent, its Claude
-// as req.Process says (claudeFor).
+// Act takes action on agent id under the idempotency key as you; a repeated key
+// gets its earlier answer. Each change commits with its event before any client
+// sees it. Archiving ends any resume in progress and, for a hosted agent, its
+// Claude as req.Process says (claudeFor).
 func (s *State) Act(id, action string, req model.ActionRequest, key string, now time.Time) (model.ActionResult, error) {
+	return s.ActAs(store.SourceYou, id, action, req, key, now)
+}
+
+// ActAs is Act on source's behalf: you, or attn on its own (store.SourceAttn),
+// whose acts are no look of yours, no news and no action of yours in the
+// stats.
+func (s *State) ActAs(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time) (model.ActionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
@@ -83,7 +90,7 @@ func (s *State) Act(id, action string, req model.ActionRequest, key string, now 
 		}
 	}
 	b := newBatch()
-	rec, err := s.apply(b, a.rec, action, req, fate.claude, now)
+	rec, err := s.apply(b, a.rec, action, req, fate.claude, source, now)
 	if err != nil {
 		return model.ActionResult{}, err
 	}
@@ -92,14 +99,14 @@ func (s *State) Act(id, action string, req model.ActionRequest, key string, now 
 	changed := len(b.events)
 	resumeEnded, restartEnded, moveEnded := func(bool) {}, func(bool) {}, func(bool) {}
 	if archives(action) {
-		if resumeEnded, err = s.archiveResume(b, a.rec, now); err != nil {
+		if resumeEnded, err = s.archiveResume(b, a.rec, source, now); err != nil {
 			return model.ActionResult{}, err
 		}
-		if restartEnded, err = s.archiveRestart(b, a.rec, now); err != nil {
+		if restartEnded, err = s.archiveRestart(b, a.rec, source, now); err != nil {
 			resumeEnded(false)
 			return model.ActionResult{}, err
 		}
-		if moveEnded, err = s.archiveMove(b, a.rec, now); err != nil {
+		if moveEnded, err = s.archiveMove(b, a.rec, source, now); err != nil {
 			resumeEnded(false)
 			restartEnded(false)
 			return model.ActionResult{}, err
@@ -244,10 +251,10 @@ func checkProcess(action string, p model.ProcessChoice) error {
 	return nil
 }
 
-// apply works out what action does to rec and writes it to b; claude is what
-// an intent's event says became of its Claude when you archive an agent attn
-// hosts. Callers hold mu.
-func (s *State) apply(b *batch, rec store.Agent, action string, req model.ActionRequest, claude string, now time.Time) (store.Agent, error) {
+// apply works out what action, source's, does to rec and writes it to b;
+// claude is what an intent's event says became of its Claude when an agent attn
+// hosts is archived. Callers hold mu.
+func (s *State) apply(b *batch, rec store.Agent, action string, req model.ActionRequest, claude string, source store.Source, now time.Time) (store.Agent, error) {
 	switch action {
 	case model.ActionEdit:
 		return s.editCard(b, rec, req, now)
@@ -255,7 +262,7 @@ func (s *State) apply(b *batch, rec store.Agent, action string, req model.Action
 		if err := noParams(action, req); err != nil {
 			return store.Agent{}, err
 		}
-		return markRead(b, rec, action == model.ActionSeen, now)
+		return markRead(b, rec, action == model.ActionSeen, source, now)
 	}
 	to, err := intentFor(action, req, now)
 	switch {
@@ -264,7 +271,7 @@ func (s *State) apply(b *batch, rec store.Agent, action string, req model.Action
 	case req.Edits():
 		return store.Agent{}, refuse(ErrInvalid, "%s takes no title, goal or done_when", action)
 	}
-	return changeIntent(b, rec, to, now, store.SourceYou, intentPayload{Claude: claude})
+	return changeIntent(b, rec, to, now, source, intentPayload{Claude: claude})
 }
 
 // intentFor returns the intent action sets, with its params checked.
@@ -339,6 +346,11 @@ func changeIntent(b *batch, rec store.Agent, to store.Intent, now time.Time, sou
 		return rec, nil
 	}
 	to.By = source
+	if source == store.SourceAttn {
+		// intent_by names you, a hook, the poll or a timer (its CHECK);
+		// attn's own change leaves it unsaid, its event saying whose it was.
+		to.By = ""
+	}
 	p.From, p.To = rec.Intent, to
 	rec.Intent, rec.Due, rec.Exit, rec.ResumeFailed = to, false, "", ""
 	return rec, b.event(rec, now, source, store.EventIntent, p)
@@ -348,7 +360,7 @@ func changeIntent(b *batch, rec store.Agent, to store.Intent, now time.Time, sou
 // Seen also notes the card's version and when you looked, so later writes and
 // turns count as changes; marking a read agent seen moves where you were
 // without writing an event.
-func markRead(b *batch, rec store.Agent, seen bool, now time.Time) (store.Agent, error) {
+func markRead(b *batch, rec store.Agent, seen bool, source store.Source, now time.Time) (store.Agent, error) {
 	unread := rec.AttentionSeq > rec.SeenThrough
 	switch {
 	case seen && !unread:
@@ -364,7 +376,7 @@ func markRead(b *batch, rec store.Agent, seen bool, now time.Time) (store.Agent,
 		typ, rec.SeenThrough = store.EventSeen, rec.AttentionSeq
 		rec.CardSeen, rec.SeenAt = rec.Card.Version, now
 	}
-	return rec, b.event(rec, now, store.SourceYou, typ, seenPayload{Through: rec.SeenThrough})
+	return rec, b.event(rec, now, source, typ, seenPayload{Through: rec.SeenThrough})
 }
 
 // editCard writes req's card fields as you at the current version, for older

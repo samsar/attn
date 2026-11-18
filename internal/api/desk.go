@@ -10,6 +10,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
 )
 
 // The desk keeps itself current. RunDesk looks at the chief's desk at start
@@ -258,12 +259,14 @@ func (s *Server) askNewDesk(ctx context.Context, w http.ResponseWriter, r *http.
 // asks for, where it can go at once (the desk at its safe point, nothing
 // left to hand off), and answers 201 with it; else, where a handoff must
 // run first, it marks the shift under way, so the client waits for the new
-// desk within the handoff's time, and reports false. Callers hold chiefMu.
+// desk within the handoff's time, and reports false. During the pause or
+// past memory's share of the day the shift change waits, as its handoff
+// would, and the old desk opens. Callers hold chiefMu.
 func (s *Server) shiftAtOnce(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
 	s.judgeShift(ctx)
 	change, due := s.opts.State.NewDeskDue(s.opts.Now())
 	switch {
-	case !due || !change.Auto:
+	case !due || !change.Auto || s.errands.ShiftWaits() != "":
 		return false
 	case !s.nothingLeft(ctx):
 		s.opts.State.ShiftHanding(change.Key, s.opts.Now())
@@ -333,10 +336,15 @@ func (s *Server) replaceDesk(ctx context.Context, change state.DeskChange, h mod
 }
 
 // endDesk ends change.Desk, the desk a new one began in place of, as done
-// ends a hosted agent, and records its handoff and its end.
+// ends a hosted agent, and records its handoff and its end. A shift change
+// ends it as attn's own act, never yours.
 func (s *Server) endDesk(ctx context.Context, change state.DeskChange, h model.Handoff, why string) {
 	end := model.ActionRequest{Process: model.ProcessEnd}
-	if _, err := s.opts.State.Act(change.Desk, model.ActionDone, end, "new-desk:"+change.Key, s.opts.Now()); err != nil {
+	by := store.SourceYou
+	if change.Auto {
+		by = store.SourceAttn
+	}
+	if _, err := s.opts.State.ActAs(by, change.Desk, model.ActionDone, end, "new-desk:"+change.Key, s.opts.Now()); err != nil {
 		s.log.Warn("couldn't end the chief's desk a new one began in place of", "err", firstLine(err.Error()))
 	}
 	signal(s.judgeSoon)

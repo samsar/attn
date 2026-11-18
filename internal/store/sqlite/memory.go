@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -157,7 +158,7 @@ func (d *DB) NoteCounts(ctx context.Context, since time.Time) (store.NoteCounts,
 	if err := rows.Err(); err != nil {
 		return store.NoteCounts{}, fmt.Errorf("%s: %w", what, err)
 	}
-	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes`).Scan(&c.Kept); err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes WHERE forgotten_at IS NULL`).Scan(&c.Kept); err != nil {
 		return store.NoteCounts{}, fmt.Errorf("%s: %w", what, err)
 	}
 	return c, nil
@@ -428,9 +429,27 @@ func (d *DB) forgetWhere(ctx context.Context, what, cond string, args ...any) (i
 	return took, err
 }
 
-func (d *DB) Checkpoint(ctx context.Context) error {
+// Checkpoint answers ErrCheckpointBusy at once while a reader holds the
+// log: TRUNCATE waits out the busy timeout on the daemon's only
+// connection, holding every write behind it.
+func (d *DB) Checkpoint(ctx context.Context) (err error) {
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("checkpoint attn.db: %w", err)
+	}
+	defer func() { err = errors.Join(err, conn.Close()) }()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 0`); err != nil {
+		return fmt.Errorf("checkpoint attn.db: %w", err)
+	}
+	defer func() {
+		if _, again := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA busy_timeout = `+busyTimeout); again != nil {
+			// The pool drops a connection that would no longer wait, and opens
+			// another with options.
+			err = errors.Join(err, fmt.Errorf("checkpoint attn.db: %w", again), conn.Raw(func(any) error { return driver.ErrBadConn }))
+		}
+	}()
 	var busy, log, done int
-	if err := d.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &done); err != nil {
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &done); err != nil {
 		return fmt.Errorf("checkpoint attn.db: %w", err)
 	}
 	if busy != 0 {

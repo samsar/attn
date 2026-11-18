@@ -195,6 +195,7 @@ const (
 	SourceHook  Source = "hook"  // what one of the agent's hooks reported
 	SourceTimer Source = "timer" // an intent's Until arrived
 	SourceChief Source = "chief" // the chief of staff wrote its card
+	SourceAttn  Source = "attn"  // attn acted on its own: a shift change ending the desk before
 )
 
 // Event types.

@@ -144,14 +144,14 @@ func (s *Server) memoryNotes(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	notes, err := s.memory.Recall(r.Context(), q.Get("q"), scope, before, limit+1)
+	notes, older, err := s.memory.Recall(r.Context(), q.Get("q"), scope, before, limit)
 	if err != nil {
 		s.serverError(w, r, fmt.Errorf("read memory's notes: %w", err))
 		return
 	}
 	out := model.MemoryNotes{Notes: make([]model.MemoryNote, 0, len(notes))}
-	if len(notes) > limit {
-		notes, out.Before = notes[:limit], strconv.FormatInt(notes[limit-1].ID, 10)
+	if older > 0 {
+		out.Before = strconv.FormatInt(older, 10)
 	}
 	for _, n := range notes {
 		out.Notes = append(out.Notes, noteOf(n))
@@ -366,28 +366,35 @@ func (s *Server) projects() []string {
 }
 
 // forgot hears that scope's note at pos was forgotten (pos -1 for a scope,
-// or every one, whole): where the running desk's prompt holds your note,
-// its file is written again at once without it, and the desk reloads at
-// its next safe point.
+// or every one, whole). The desk's prompt file outlives the desk that last
+// began, so it is written again at once wherever it held the note or named
+// the scope: your note within the view that desk began from, yours or every
+// one whole, or a project's whole. A running desk whose view held your note
+// reloads at its next safe point.
 func (s *Server) forgot(scope memory.Scope, pos int) {
-	if scope != memory.You && scope != "" {
-		return
-	}
-	desk, ok := s.opts.State.RunningDesk()
-	if !ok {
+	yours := scope == memory.You || scope == ""
+	if !yours && pos >= 0 {
+		// A project's notes are in no view, only their count.
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskWait)
 	defer cancel()
-	row, ok := s.deskRow(ctx, desk.Agent.ID)
-	if !ok || (pos >= row.WakeThrough && pos >= 0) {
+	desks, err := s.desks(ctx)
+	if err != nil || len(desks) == 0 {
+		return
+	}
+	row := desks[0]
+	held := yours && pos < row.WakeThrough
+	if !held && yours {
 		return
 	}
 	if err := s.opts.Chief.WriteMemory(s.deskMemory(ctx, row)); err != nil {
-		s.log.Warn("attn couldn't write the desk's prompt again after a forget; it reloads the desk all the same", "err", err)
+		s.log.Warn("attn couldn't write the desk's prompt again after a forget; a running desk that held the note reloads all the same", "err", err)
 	}
-	s.forgets.mark(desk.Run)
-	signal(s.deskSoon)
+	if desk, running := s.opts.State.RunningDesk(); running && held {
+		s.forgets.mark(desk.Run)
+		signal(s.deskSoon)
+	}
 }
 
 // deskForgets is the run whose desk's prompt held a line since forgotten,

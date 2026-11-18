@@ -189,7 +189,7 @@ func (c *counter) apply(e store.Event, r *replay) {
 			c.count(e, MetricCardWritesYou)
 		case store.SourceChief:
 			c.count(e, MetricCardWritesChief)
-		case store.SourcePoll, store.SourceHook, store.SourceTimer:
+		case store.SourcePoll, store.SourceHook, store.SourceTimer, store.SourceAttn:
 		}
 	case store.EventReplySent:
 		c.count(e, MetricReplies)

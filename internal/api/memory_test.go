@@ -203,6 +203,79 @@ func TestForgetReachesTheDesk(t *testing.T) {
 	}
 }
 
+// With no desk running, a forget writes the last desk's prompt file again
+// without the note, and a project forgotten whole leaves it unnamed there;
+// no desk is asked to reload.
+func TestForgetWithNoDeskRunning(t *testing.T) {
+	agent := testRun("pid:71:71", model.ActivityRunning, "")
+	c := newChiefFixture(t, agent)
+	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
+	project := "project:" + agent.Cwd
+	for _, n := range []model.NoteRequest{{Text: "zebracorn is the codename"}, {Scope: project, Text: "its tests need docker"}} {
+		if code, _, why := c.note(t, "", jsonOf(n)); code != http.StatusCreated {
+			t.Fatalf("%d %s", code, why)
+		}
+	}
+	if code, _, why := c.ask(t, "k-ended-desk", `{"new":true}`); code != http.StatusCreated {
+		t.Fatalf("POST /v1/chief: %d %s", code, why)
+	}
+	prompt := filepath.Join(c.desk.Config(), "system-prompt.md")
+	if b, err := os.ReadFile(prompt); err != nil || !strings.Contains(string(b), "zebracorn") || !strings.Contains(string(b), agent.Cwd+" (1)") {
+		t.Fatalf("the desk's prompt before: %v\n%s", err, b)
+	}
+	c.endDesk(t)
+	if _, running := c.srv.opts.State.RunningDesk(); running {
+		t.Fatal("the desk still runs")
+	}
+	if code, body := c.forgetIt(t, "", `{"scope":"you","pos":0}`); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
+		t.Fatalf("forget: %d %s", code, body)
+	}
+	if b, err := os.ReadFile(prompt); err != nil || strings.Contains(string(b), "zebracorn") || !strings.Contains(string(b), "# Your memory") {
+		t.Errorf("the prompt after a forget with no desk running: %v\n%s", err, b)
+	}
+	if code, body := c.forgetIt(t, "", jsonOf(map[string]string{"scope": project})); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
+		t.Fatalf("forget the project: %d %s", code, body)
+	}
+	if b, err := os.ReadFile(prompt); err != nil || strings.Contains(string(b), agent.Cwd) {
+		t.Errorf("the prompt after the project's forget: %v\n%s", err, b)
+	}
+	if causes := c.srv.deskCauses(); slices.Contains(causes, model.ReloadMemory) {
+		t.Errorf("causes %v with no desk running", causes)
+	}
+}
+
+// Notes past a page read on through before at the default limit, a
+// recall's too, the last page saying none are left.
+func TestMemoryNotesPageOn(t *testing.T) {
+	c := memoryFixture(t)
+	many := make([]store.NewNote, 120)
+	for i := range many {
+		many[i] = store.NewNote{Scope: memory.You, At: testNow, Text: fmt.Sprintf("filler note %d", i), Source: memory.SourceYou}
+	}
+	if _, _, err := c.db.AddNotes(t.Context(), many, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "&q=filler"} {
+		var pos []int
+		before := ""
+		for range 4 {
+			got := decode[model.MemoryNotes](t, c.do(t, http.MethodGet, "/v1/memory/notes?before="+before+q, nil), "application/json")
+			for _, n := range got.Notes {
+				pos = append(pos, n.Pos)
+			}
+			if before = got.Before; before == "" {
+				break
+			}
+			if len(got.Notes) != 50 {
+				t.Errorf("q %q: a page of %d before more", q, len(got.Notes))
+			}
+		}
+		if len(pos) != 120 || pos[0] != 119 || pos[119] != 0 || before != "" {
+			t.Errorf("q %q: read %d notes, %v…, before %q at the end", q, len(pos), pos[:min(len(pos), 3)], before)
+		}
+	}
+}
+
 // memoryExchanges drives memory's routes, and a chief whose lifecycle
 // shows a shift change due and under way, its last handoff failed and
 // memory merged, for the spec's check.

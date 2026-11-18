@@ -280,17 +280,13 @@ func (e *Errands) HandOff(ctx context.Context) (model.Handoff, string, error) {
 		return model.HandoffNone, "", nil
 	}
 	e.mu.Lock()
-	switch {
+	switch waits := e.shiftWaits(); {
 	case e.mem != nil, e.atOnce() >= errandsAtOnce:
 		e.mu.Unlock()
 		return "", "", ErrHandoffBusy
-	case e.paused != "":
-		why := "the chief's errands are paused: " + e.paused
+	case waits != "":
 		e.mu.Unlock()
-		return "", why, ErrHandoffWaits
-	case !e.memRoom():
-		e.mu.Unlock()
-		return "", fmt.Sprintf("%d of memory's errands today, its share", memoryShare), ErrHandoffWaits
+		return "", waits, ErrHandoffWaits
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	e.mem = &memRun{kind: model.ErrandHandoff, cancel: cancel}
@@ -300,14 +296,36 @@ func (e *Errands) HandOff(ctx context.Context) (model.Handoff, string, error) {
 	return h, why, nil
 }
 
+// ShiftWaits is why a shift change attn asked for waits now, the old desk
+// going on: the pause, or memory's share of the day spent; "" for neither.
+func (e *Errands) ShiftWaits() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.shiftWaits()
+}
+
+// shiftWaits is ShiftWaits. Callers hold mu.
+func (e *Errands) shiftWaits() string {
+	switch {
+	case e.paused != "":
+		return "the chief's errands are paused: " + e.paused
+	case !e.memRoom():
+		return fmt.Sprintf("%d of memory's errands today, its share", memoryShare)
+	}
+	return ""
+}
+
 // handOffAll runs handoffs on d until nothing is left, handoffInARow at
 // most; for a shift change, a failure is tried once more. It returns how
-// the last went.
+// the last went: one cut short by ctx skipped the rest.
 func (e *Errands) handOffAll(ctx context.Context, run harness.Errands, d DeskNow, why model.ErrandWhy) (model.Handoff, string) {
 	retried := false
 	for range handoffInARow {
 		rec, more, handed := e.handoffOnce(ctx, run, d, why)
 		switch {
+		case ctx.Err() != nil && rec.State != model.ErrandDone:
+			_, words := e.cutShort()
+			return model.HandoffSkipped, words
 		case rec.State == model.ErrandFailed && why == model.ErrandShift && !retried:
 			retried = true
 			continue
@@ -340,7 +358,9 @@ func (e *Errands) handoffOnce(ctx context.Context, run harness.Errands, d DeskNo
 	case err != nil && ctx.Err() != nil:
 		return model.Errand{State: model.ErrandSkipped, Detail: whyDaemonStopped}, false, store.Handed{}
 	case err != nil:
-		return model.Errand{State: model.ErrandFailed, Detail: "attn couldn't read the desk's conversation: " + firstLine(err)}, false, store.Handed{}
+		// attn's words alone: a transcript's error can name its file, and so
+		// its session.
+		return model.Errand{State: model.ErrandFailed, Detail: "attn couldn't read the desk's conversation"}, false, store.Handed{}
 	case len(unread.records) == 0:
 		return model.Errand{State: model.ErrandDone}, false, store.Handed{}
 	}
@@ -433,14 +453,11 @@ func (e *Errands) beginMemory(agent string, kind model.ErrandKind, why model.Err
 	return rec
 }
 
-// endMemory records how memory's errand ended: still running means the
-// daemon stopped it, or memory's errands were turned off.
+// endMemory records how memory's errand ended: still running means it was
+// cut short (cutShort).
 func (e *Errands) endMemory(rec *model.Errand) {
 	if rec.State == model.ErrandRunning {
-		rec.State, rec.Detail = model.ErrandFailed, whyDaemonStopped
-		if !e.opts.Desk.Errands().Memory {
-			rec.State, rec.Detail = model.ErrandSkipped, "memory's errands were turned off"
-		}
+		rec.State, rec.Detail = e.cutShort()
 	}
 	rec.EndedAt = e.opts.Now()
 	if err := e.opts.Agents.RecordErrand(*rec); err != nil {
@@ -455,6 +472,16 @@ func (e *Errands) endMemory(rec *model.Errand) {
 		e.opts.Log.Info("one of memory's errands ended", attrs...)
 	}
 	e.notify()
+}
+
+// cutShort is how memory's errand still running as its context ended
+// ended: skipped where memory's errands were turned off, else failed as the
+// daemon stopped.
+func (e *Errands) cutShort() (model.ErrandState, string) {
+	if !e.opts.Desk.Errands().Memory {
+		return model.ErrandSkipped, "memory's errands were turned off"
+	}
+	return model.ErrandFailed, whyDaemonStopped
 }
 
 // unread is what a handoff reads: the desk's records since the last
@@ -640,8 +667,10 @@ func (e *Errands) compactRun(ctx context.Context, run harness.Errands, batch []s
 	}
 	lines, err := compactPolicy(res.Output, batch)
 	if err != nil {
+		// An answer refused whole writes nothing, nor counts against its
+		// summaries: only a line refused in an answer taken does.
 		rec.State, rec.Detail = model.ErrandFailed, firstLine(err)
-		return false, merges, refusedAll(batch)
+		return false, merges, nil
 	}
 	var refused []store.Merge
 	now := e.opts.Now()
@@ -654,15 +683,6 @@ func (e *Errands) compactRun(ctx context.Context, run harness.Errands, batch []s
 		merges = append(merges, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen, Text: text, Model: rec.Model, At: now})
 	}
 	return true, merges, refused
-}
-
-// refusedAll is every summary of batch, refused.
-func refusedAll(batch []store.DueNode) []store.Merge {
-	out := make([]store.Merge, 0, len(batch))
-	for _, n := range batch {
-		out = append(out, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen})
-	}
-	return out
 }
 
 // backOff spaces the next compaction after a failure, doubling to

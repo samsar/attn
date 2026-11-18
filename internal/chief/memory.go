@@ -377,13 +377,24 @@ func (m *Memory) DeskPrompt(ctx context.Context, through int, handoff string) st
 
 // Recall is the notes matching q's words (each a prefix, every one
 // required) of scope ("" for all), or, with no q, every note, newest first
-// below id before (0 for the newest), up to limit (50 at most).
-func (m *Memory) Recall(ctx context.Context, q string, scope memory.Scope, before int64, limit int) ([]store.MemoryNote, error) {
+// below id before (0 for the newest), up to limit (50 at most); and the
+// before that reads on to older ones, 0 where none are left.
+func (m *Memory) Recall(ctx context.Context, q string, scope memory.Scope, before int64, limit int) ([]store.MemoryNote, int64, error) {
 	limit = min(cmp.Or(limit, recallMost), recallMost)
+	var (
+		notes []store.MemoryNote
+		err   error
+	)
+	// One past the page says whether older notes are left.
 	if strings.TrimSpace(q) == "" {
-		return m.opts.Store.Notes(ctx, scope, before, limit)
+		notes, err = m.opts.Store.Notes(ctx, scope, before, limit+1)
+	} else {
+		notes, err = m.opts.Store.Recall(ctx, memory.Match(q), scope, before, limit+1)
 	}
-	return m.opts.Store.Recall(ctx, memory.Match(q), scope, before, limit)
+	if err != nil || len(notes) <= limit {
+		return notes, 0, err
+	}
+	return notes[:limit], notes[limit-1].ID, nil
 }
 
 // Zoom is node's two halves in scope, each a line of the view.

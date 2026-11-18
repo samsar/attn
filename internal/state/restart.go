@@ -755,10 +755,10 @@ var restartEvents = map[model.OperationState]string{
 	model.OperationSkipped: store.EventRestartSkipped,
 }
 
-// archiveRestart skips attn's open restart of rec's agent as you archive it.
-// The caller calls done after writing b; if the write failed, the restart is
-// remembered again. Callers hold mu.
-func (s *State) archiveRestart(b *batch, rec store.Agent, now time.Time) (done func(written bool), err error) {
+// archiveRestart skips attn's open restart of rec's agent as source archives
+// it. The caller calls done after writing b; if the write failed, the restart
+// is remembered again. Callers hold mu.
+func (s *State) archiveRestart(b *batch, rec store.Agent, source store.Source, now time.Time) (done func(written bool), err error) {
 	id := rec.ID
 	r, ok := s.restarts[id]
 	if !ok {
@@ -766,7 +766,7 @@ func (s *State) archiveRestart(b *batch, rec store.Agent, now time.Time) (done f
 	}
 	skipped := r.op
 	skipped.State, skipped.Detail, skipped.EndedAt = model.OperationSkipped, whyArchived, now
-	if err := b.event(rec, now, store.SourceYou, store.EventRestartSkipped, restartPayloadOf(skipped, whyArchived)); err != nil {
+	if err := b.event(rec, now, source, store.EventRestartSkipped, restartPayloadOf(skipped, whyArchived)); err != nil {
 		return nil, err
 	}
 	b.ops = append(b.ops, skipped)

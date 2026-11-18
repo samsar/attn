@@ -229,13 +229,18 @@ func (d *Desk) Build() model.Build { return d.opts.Build }
 
 // WriteMemory writes the desk's configuration again with mem as its
 // prompt's memory, for the running desk to take at its next reload: after a
-// forget of a line its prompt held, which must leave the file at once.
+// forget of a line its prompt held, which must leave the file at once. It
+// writes under chief: off too, since the last desk's prompt outlives it.
 func (d *Desk) WriteMemory(mem string) error {
 	local, err := os.ReadFile(filepath.Join(d.Home(), localPromptFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", localPromptFile, err)
 	}
-	_, r, err := d.recipe(nil, withMemory(systemPrompt(prompt, local), mem))
+	desk, err := d.hostOf()
+	if err != nil {
+		return err
+	}
+	r, err := d.recipeOn(desk, nil, withMemory(systemPrompt(prompt, local), mem))
 	if err != nil {
 		return err
 	}
@@ -257,8 +262,17 @@ func (d *Desk) recipe(env []string, system string) (string, harness.DeskRecipe, 
 	if err != nil {
 		return "", harness.DeskRecipe{}, err
 	}
+	r, err := d.recipeOn(desk, env, system)
+	if err != nil {
+		return "", harness.DeskRecipe{}, err
+	}
+	return d.Harness(), r, nil
+}
+
+// recipeOn is desk's recipe for env, with system as its system prompt.
+func (d *Desk) recipeOn(desk harness.Desk, env []string, system string) (harness.DeskRecipe, error) {
 	if !filepath.IsAbs(d.opts.Attn) {
-		return "", harness.DeskRecipe{}, refuse("attn can't tell its own path, which the desk's attn mcp runs")
+		return harness.DeskRecipe{}, refuse("attn can't tell its own path, which the desk's attn mcp runs")
 	}
 	attnHome := "ATTN_HOME=" + d.opts.Home.Path
 	r, err := desk.Desk(harness.DeskSpec{
@@ -269,12 +283,9 @@ func (d *Desk) recipe(env []string, system string) (string, harness.DeskRecipe, 
 		Env:    append(withoutVar(env, "ATTN_HOME"), attnHome),
 	})
 	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {
-		return "", harness.DeskRecipe{}, &Refusal{Reason: nd.Reason}
+		return harness.DeskRecipe{}, &Refusal{Reason: nd.Reason}
 	}
-	if err != nil {
-		return "", harness.DeskRecipe{}, err
-	}
-	return d.Harness(), r, nil
+	return r, err
 }
 
 // deskOf returns the desk's harness as a desk host, or why attn won't
@@ -283,6 +294,11 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 	if d.Off() {
 		return nil, refuse("config.yaml says chief: off, so attn starts no chief until you take it out")
 	}
+	return d.hostOf()
+}
+
+// hostOf is deskOf, chief: off or not.
+func (d *Desk) hostOf() (harness.Desk, error) {
 	id := d.Harness()
 	h, ok := d.opts.Harness(id)
 	switch {

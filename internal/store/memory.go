@@ -33,7 +33,7 @@ type MemoryNote struct {
 }
 
 // NoteCounts is the notes written at or after a time, by source and in
-// all, and every note kept (forgotten ones too).
+// all, forgotten ones too; and the notes kept, forgotten ones left out.
 type NoteCounts struct {
 	BySource map[memory.Source]int
 	Since    int
@@ -133,8 +133,8 @@ type Memory interface {
 	// handoff on, in one write. A note the same as one of its scope's last 10
 	// isn't added again: it is answered with the one kept, repeat set.
 	AddNotes(ctx context.Context, notes []NewNote, handed *Handed) (kept []MemoryNote, repeat []bool, err error)
-	// NoteCounts counts the notes written at or after since, and every note
-	// kept.
+	// NoteCounts counts the notes written at or after since, and the notes
+	// kept, forgotten ones left out.
 	NoteCounts(ctx context.Context, since time.Time) (NoteCounts, error)
 	// Notes returns up to limit notes of scope ("" for every scope) with ids
 	// below before (0 for the newest), newest first, forgotten ones too.

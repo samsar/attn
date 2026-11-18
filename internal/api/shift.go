@@ -72,7 +72,9 @@ func (s *Server) judgeShift(ctx context.Context) {
 // changeDesk begins the new desk change asks for, its handoff first while
 // memory's errands run. A shift change attn asked for waits through the
 // pause, memory's share of the day, or another of memory's errands
-// running; one you asked for goes then without its tail.
+// running; one you asked for goes then without its tail. Memory's errands
+// turned off as it hands off call off attn's, and yours goes as with them
+// off.
 func (s *Server) changeDesk(ctx context.Context, change state.DeskChange) {
 	h, why := model.HandoffOff, ""
 	if s.memoryOn() {
@@ -95,8 +97,14 @@ func (s *Server) changeDesk(ctx context.Context, change state.DeskChange) {
 	s.chiefMu.Lock()
 	defer s.chiefMu.Unlock()
 	now, ok := s.opts.State.NewDeskDue(s.opts.Now())
-	if !ok || now.Key != change.Key {
+	switch {
+	case !ok || now.Key != change.Key:
 		return
+	case !s.memoryOn() && now.Auto:
+		s.opts.State.CallOffShift(s.opts.Now())
+		return
+	case !s.memoryOn():
+		h, why = model.HandoffOff, ""
 	}
 	if _, err := s.replaceDesk(ctx, now, h, why); err != nil {
 		s.log.Warn("the new chief's desk didn't start; the one running runs on", "err", firstLine(err.Error()))
@@ -117,12 +125,17 @@ func (s *Server) deskRow(ctx context.Context, agent string) (store.ChiefDesk, bo
 }
 
 // desks is every desk conversation, the newest first, none where attn keeps
-// no memory.
+// no memory. A failed read is logged (misread): shift changes and earlier
+// desks wait on it.
 func (s *Server) desks(ctx context.Context) ([]store.ChiefDesk, error) {
 	if s.opts.Memory == nil {
 		return nil, nil
 	}
-	return s.opts.Memory.ChiefDesks(ctx)
+	desks, err := s.opts.Memory.ChiefDesks(ctx)
+	if err != nil {
+		s.misread("the chief's desks", err)
+	}
+	return desks, err
 }
 
 // handoffLines counts the notes each desk conversation's handoffs wrote, by
@@ -133,9 +146,32 @@ func (s *Server) handoffLines(ctx context.Context) map[string]int {
 	}
 	lines, err := s.opts.Memory.HandoffLines(ctx)
 	if err != nil {
+		s.misread("the handoffs' notes", err)
 		return map[string]int{}
 	}
 	return lines
+}
+
+// misreadEvery is how often a read of the chief's records that keeps
+// failing is logged again: it is tried at every look.
+const misreadEvery = time.Hour
+
+// misread logs that attn couldn't read what from attn.db, once per
+// misreadEvery.
+func (s *Server) misread(what string, err error) {
+	now := s.opts.Now()
+	s.misreads.Lock()
+	last, ok := s.misreads.at[what]
+	if ok && now.Sub(last) < misreadEvery {
+		s.misreads.Unlock()
+		return
+	}
+	if s.misreads.at == nil {
+		s.misreads.at = map[string]time.Time{}
+	}
+	s.misreads.at[what] = now
+	s.misreads.Unlock()
+	s.log.Warn("attn couldn't read "+what+" from attn.db; it tries again at each look", "err", err)
 }
 
 // deskMemory is the memory part of row's desk's prompt: its view from the
@@ -192,6 +228,10 @@ func (s *Server) chiefSpecFor(ctx context.Context, spec node.RunSpec, agent stri
 	return run, err
 }
 
+// whyDesksMisread is the chief's view's shift change row while attn can't
+// read its desks.
+const whyDesksMisread = "attn couldn't read the chief's desks in attn.db: none comes until it can (see attn's log)"
+
 // shiftNow is the shift change as the chief's view shows it: its rule, why
 // none comes on its own, the one due and what it waits for, a handoff
 // running for it, and the last.
@@ -212,6 +252,9 @@ func (s *Server) shiftNow(ctx context.Context, desk state.ChiefDesk) model.Chief
 	}
 	desks, err := s.desks(ctx)
 	if err != nil {
+		if sh.Off == "" && sh.Rule != model.RotateNever {
+			sh.Off = whyDesksMisread
+		}
 		return sh
 	}
 	lines := s.handoffLines(ctx)
@@ -237,6 +280,7 @@ func (s *Server) memoryNow(ctx context.Context) *model.ChiefMemory {
 	}
 	st, err := s.memory.Stats(ctx)
 	if err != nil {
+		s.misread("memory", err)
 		return nil
 	}
 	m := &model.ChiefMemory{Due: st.Due, MergedAt: st.MergedAt}

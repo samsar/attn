@@ -133,6 +133,12 @@ type Server struct {
 		sync.Mutex
 		m map[string]resumableRead
 	}
+	// misreads is when each failing read of the chief's records in attn.db
+	// was last logged (shift.go).
+	misreads struct {
+		sync.Mutex
+		at map[string]time.Time
+	}
 }
 
 func New(opts Options) *Server {

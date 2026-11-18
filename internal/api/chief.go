@@ -76,13 +76,23 @@ func (s *Server) deskLifecycle(desk state.ChiefDesk) *model.ChiefLifecycle {
 	return l
 }
 
+// looked takes r in as a look of yours, unless the chief sent it: asking
+// for the desk and starting an agent are looks, as your acts are.
+func (s *Server) looked(r *http.Request) {
+	if actorOf(r) != chiefActor {
+		s.opts.State.Look(s.opts.Now())
+	}
+}
+
 // startChief is POST /v1/chief, under a required Idempotency-Key as POST
 // /v1/runs: 200 with the desk running, or 201 started, once its harness
 // lists it or after startWait. A new desk asked again under its key gets the
 // desk it began. A new desk asked for while one runs is 202 with the running
 // desk (the new one waits for its turn to end), or 201 with the new one if
 // the old was at its safe point (askNewDesk). Asking for the running desk
-// counts as you asking, so its next reload waits out no pause.
+// counts as you asking, so its next reload waits out no pause; every ask is
+// a look of yours, so a first look after you were away finds a shift change
+// due (shiftAtOnce).
 //
 // Refusals: 409 cant-start-chief saying why (chief: off, a harness that
 // can't keep its rules, or one installed too old); 409 cant-resume when its
@@ -111,6 +121,7 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
+	s.looked(r)
 	// One desk at a time: a start waits for the one before, then finds its desk
 	// running.
 	s.chiefMu.Lock()

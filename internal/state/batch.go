@@ -213,10 +213,10 @@ func (b *batch) write(tx store.Tx) error {
 }
 
 // news reports whether an event of source is news to you: what an agent did,
-// never what you or the chief of staff did. The chief's card writes show as
-// changed but leave the agent read and in place.
+// never what you, the chief of staff or attn on its own did. The chief's card
+// writes show as changed but leave the agent read and in place.
 func news(source store.Source) bool {
-	return source != store.SourceYou && source != store.SourceChief
+	return source != store.SourceYou && source != store.SourceChief && source != store.SourceAttn
 }
 
 // commit writes b unless it is empty and records how the write went; hosted

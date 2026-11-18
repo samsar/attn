@@ -892,10 +892,10 @@ func (s *State) endResume(op store.Operation, state model.OperationState, why Re
 	return opView(op)
 }
 
-// archiveResume skips attn's starting resume of rec's agent as you archive it.
-// The caller calls done after writing b, which stops the resume's run, or
+// archiveResume skips attn's starting resume of rec's agent as source archives
+// it. The caller calls done after writing b, which stops the resume's run, or
 // restores the resume if the write failed. Callers hold mu.
-func (s *State) archiveResume(b *batch, rec store.Agent, now time.Time) (done func(written bool), err error) {
+func (s *State) archiveResume(b *batch, rec store.Agent, source store.Source, now time.Time) (done func(written bool), err error) {
 	id := rec.ID
 	op, ok := s.resuming[id]
 	if !ok {
@@ -904,7 +904,7 @@ func (s *State) archiveResume(b *batch, rec store.Agent, now time.Time) (done fu
 	skipped := op
 	skipped.State, skipped.Detail, skipped.EndedAt = model.OperationSkipped, skipYouArchived, now
 	if op.Kind == model.OperationMove {
-		if err := b.event(rec, now, store.SourceYou, store.EventMoveSkipped, movePayload{Operation: op.ID, Why: whyMoveArchived}); err != nil {
+		if err := b.event(rec, now, source, store.EventMoveSkipped, movePayload{Operation: op.ID, Why: whyMoveArchived}); err != nil {
 			return nil, err
 		}
 	}

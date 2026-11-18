@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -127,7 +128,9 @@ func TestAddNotes(t *testing.T) {
 	}
 }
 
-// A merge lands only at the generation it read, and a refusal is counted.
+// A merge lands only at the generation it read, and a refusal is counted;
+// a forgotten note no longer counts as kept, though the day's writes keep
+// it.
 func TestMergeAtItsGeneration(t *testing.T) {
 	db := openTest(t, migrations.FS).DB
 	ctx := t.Context()
@@ -138,6 +141,9 @@ func TestMergeAtItsGeneration(t *testing.T) {
 	}
 	if _, err := db.Forget(ctx, memory.You, 0, t0); err != nil {
 		t.Fatal(err)
+	}
+	if counts, err := db.NoteCounts(ctx, t0); err != nil || counts.Kept != 1 || counts.Since != 2 {
+		t.Errorf("counts after a forget %+v, %v", counts, err)
 	}
 	m := store.Merge{Scope: memory.You, Node: due[0].Node, Gen: due[0].Gen, Text: "alpha and beta", Model: "haiku", At: t0}
 	if landed, err := db.Merge(ctx, []store.Merge{m}, nil); err != nil || landed != 0 {
@@ -264,6 +270,42 @@ func TestForgetScope(t *testing.T) {
 	}
 	if n, err := db.ForgetAll(ctx); err != nil || n != 2 {
 		t.Errorf("forget all: %d, %v", n, err)
+	}
+}
+
+// A reader in the write-ahead log makes a checkpoint answer busy at once,
+// never after the busy timeout, and the connection waits as before after.
+func TestCheckpointWhileAReaderHoldsTheLog(t *testing.T) {
+	d := openTest(t, migrations.FS)
+	db, ctx := d.DB, t.Context()
+	addNotes(t, db, memory.You, "before the reader")
+	reader, err := sql.Open("sqlite", filepath.Join(d.dir, "attn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	addNotes(t, db, memory.You, "while it reads")
+	start := time.Now()
+	if err := db.Checkpoint(ctx); !errors.Is(err, store.ErrCheckpointBusy) || time.Since(start) > 2*time.Second {
+		t.Errorf("a checkpoint under a reader: %v after %v", err, time.Since(start))
+	}
+	var wait string
+	if err := db.db.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&wait); err != nil || wait != busyTimeout {
+		t.Errorf("the busy timeout after: %q, %v", wait, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Checkpoint(ctx); err != nil {
+		t.Errorf("a checkpoint once the reader left: %v", err)
 	}
 }
 
