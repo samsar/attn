@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -356,17 +357,23 @@ func TestHintsLeaveHostsOut(t *testing.T) {
 }
 
 // u on an agent that ran on a host resumes it there, under a run id naming
-// the host, with no environment of the Mac's, its transcript read on the
-// host; while the host isn't answering, or its Claude says it isn't signed
-// in, it is refused at once, starting nothing.
+// the host, with no environment of the Mac's (whose login shell isn't
+// read), its transcript read on the host; while the host isn't answering,
+// or its Claude says it isn't signed in, it is refused at once, starting
+// nothing. Where its node can't start Claude, the refusal says how to pick
+// it up on that host.
 func TestResumeOnAHost(t *testing.T) {
 	status := signedIn(new(true))
 	box := newFakeNode()
 	box.transcripts = present{}
+	var logins atomic.Int32
 	f := newFixture(t, func(o *Options) {
 		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts = true })
 		o.Hosts = boxHosts{local: o.Node, box: box, status: status}
-		o.LoginEnv = func(context.Context) ([]string, error) { return loginEnv, nil }
+		o.LoginEnv = func(context.Context) ([]string, error) {
+			logins.Add(1)
+			return loginEnv, nil
+		}
 	})
 	r := onHost("box", "pid:7:7")
 	r.Cwd = "/home/dev/projects/keep"
@@ -398,13 +405,26 @@ func TestResumeOnAHost(t *testing.T) {
 		t.Fatalf("refusals started %+v", starts)
 	}
 	*status = *signedIn(new(true))
-	resume("k-3")
+	f.node.start = func(context.Context, node.RunSpec) (node.Started, error) {
+		return node.Started{}, fmt.Errorf("%w: tmux is too old: /usr/bin/tmux is tmux 3.4", node.ErrCantStart)
+	}
+	rec := resume("k-3")
+	p := decode[model.Problem](t, rec, "application/problem+json")
+	if want := "attn can't start Claude on box (tmux is too old: /usr/bin/tmux is tmux 3.4); to pick it up, run this in a terminal on box: cd " + r.Cwd; rec.Code != http.StatusConflict ||
+		p.Type != problemProcessEnded || !strings.Contains(p.Detail, want) {
+		t.Errorf("tmux too old there: %d %s %q\nwant %q", rec.Code, p.Type, p.Detail, want)
+	}
+	f.node.start = nil
+	resume("k-4")
 	starts := f.node.Starts()
-	if len(starts) != 1 || !strings.HasPrefix(starts[0].ID, "box/r-") || starts[0].Env != nil || starts[0].Dir != r.Cwd ||
-		starts[0].Resume != r.Conversation.SessionID {
+	if len(starts) != 2 || !strings.HasPrefix(starts[1].ID, "box/r-") || starts[1].Env != nil || starts[1].Dir != r.Cwd ||
+		starts[1].Resume != r.Conversation.SessionID {
 		t.Errorf("started %+v", starts)
 	}
-	if len(box.queries) != 1 || box.queries[0].SessionID != r.Conversation.SessionID || len(f.node.queries) != 0 {
+	if len(box.queries) != 2 || box.queries[1].SessionID != r.Conversation.SessionID || len(f.node.queries) != 0 {
 		t.Errorf("transcripts read on the box %+v, here %+v", box.queries, f.node.queries)
+	}
+	if n := logins.Load(); n != 0 {
+		t.Errorf("this Mac's login shell read %d times for a host's resumes", n)
 	}
 }

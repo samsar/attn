@@ -240,6 +240,66 @@ func TestResumeOnItsHost(t *testing.T) {
 	}
 }
 
+// A resume a daemon left starting on a host waits for that host: none is
+// handed out while it doesn't answer, and the observation that shows it
+// answering has the runs judged, which hands it out, once, on that host.
+func TestALeftResumeWaitsForItsHost(t *testing.T) {
+	f := newFixture(t)
+	f.hosts = true
+	f.restart()
+	r := withSession(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), "session-box")
+	f.Apply(onBox(answering, r), t0)
+	id := boxed("pid:7:7")
+	if _, err := f.Act(id, model.ActionPark, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	f.Apply(onBox(answering), t0.Add(time.Minute))
+	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(2*time.Minute))
+	if err != nil || !ok {
+		t.Fatalf("u: %v, %v", ok, err)
+	}
+
+	f.restart()
+	f.Apply(onBox(notAnsweringSince(t0.Add(2*time.Minute))), t0.Add(3*time.Minute))
+	if open := f.OpenResumes(t0.Add(3 * time.Minute)); len(open) != 0 {
+		t.Errorf("open %+v while box isn't answering, want none", open)
+	}
+	if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationStarting {
+		t.Errorf("while box isn't answering: %+v, %v; want it starting still", op, err)
+	}
+	drain(f.Hosting())
+	f.Apply(onBox(notAnsweringSince(t0.Add(2*time.Minute))), t0.Add(4*time.Minute))
+	if judged(f.Hosting()) {
+		t.Error("judged while box still isn't answering")
+	}
+	f.Apply(onBox(answering), t0.Add(5*time.Minute))
+	if !judged(f.Hosting()) {
+		t.Error("not judged as box answers")
+	}
+	open := f.OpenResumes(t0.Add(5 * time.Minute))
+	if len(open) != 1 || open[0].Op.ID != res.Op.ID || open[0].Op.Run != res.Op.Run || open[0].Host != "box" || open[0].Session != "session-box" {
+		t.Errorf("open %+v\nwant %+v", open, res)
+	}
+	if again := f.OpenResumes(t0.Add(5 * time.Minute)); len(again) != 0 {
+		t.Errorf("open again %+v, want none: each is given once", again)
+	}
+	drain(f.Hosting())
+	f.Apply(onBox(answering), t0.Add(6*time.Minute))
+	if judged(f.Hosting()) {
+		t.Error("judged again with nothing left waiting")
+	}
+}
+
+// judged reports whether ch has a signal pending, taking it.
+func judged(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
 // A job a host's session started belongs to that host's agent, with its own
 // transcript.
 func TestAHostsJob(t *testing.T) {

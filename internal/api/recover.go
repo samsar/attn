@@ -504,10 +504,14 @@ func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string
 	defer stopWatching()
 	op := res.Op
 	if res.New {
-		env, envErr := s.loginEnv(ctx)
+		var env []string
+		var envErr error
+		if res.Host == model.HostLocal {
+			env, envErr = s.loginEnv(ctx)
+		}
 		op, err = s.startResume(ctx, res, env, envErr)
 		if errors.Is(err, node.ErrCantStart) {
-			writeProblem(w, r, http.StatusConflict, problemProcessEnded, s.cantHostRefusal(id, err))
+			writeProblem(w, r, http.StatusConflict, problemProcessEnded, s.cantHostRefusal(id, res.Host, err))
 			return true
 		}
 	} else if op, err = s.opts.State.WaitOperation(ctx, op.ID); err != nil {
@@ -548,17 +552,21 @@ func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host stri
 	return false
 }
 
-// cantHostRefusal says why attn can't resume agent id here (err from the
-// node: tmux missing or too old, or no claude), and how to pick it up
-// yourself.
-func (s *Server) cantHostRefusal(id string, err error) string {
-	why := firstLine(err.Error())
+// cantHostRefusal says why attn can't resume agent id on host (err from
+// its node: tmux missing or too old, or no claude), and how to pick it up
+// yourself there.
+func (s *Server) cantHostRefusal(id, host string, err error) string {
+	why := strings.TrimPrefix(firstLine(err.Error()), node.ErrCantStart.Error()+": ")
 	d, aerr := s.opts.State.Agent(id)
 	if aerr != nil {
 		return why
 	}
-	return fmt.Sprintf("its process has ended, and attn can't start Claude here (%s); to pick it up, run this in a terminal: %s",
-		why, strings.Join(d.Agent.PickUp(), " && "))
+	where := "here"
+	if host != model.HostLocal {
+		where = "on " + host
+	}
+	return fmt.Sprintf("its process has ended, and attn can't start Claude %s (%s); to pick it up, run this in a terminal%s: %s",
+		where, why, onHostWords(host), strings.Join(d.Agent.PickUp(), " && "))
 }
 
 // firstLine is the first line of s, as a problem or a card quotes an error.

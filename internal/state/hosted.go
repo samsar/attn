@@ -718,7 +718,9 @@ func (s *State) replayResume(key, id string) (model.Operation, bool, error) {
 
 // OpenResumes returns, once, the resumes a daemon left starting, for the caller
 // to restart under their run ids. One whose start noted a server waits for
-// Claude instead, since a silent server might get a second copy.
+// Claude instead, since a silent server might get a second copy. One on a
+// host that isn't answering waits for it: the observation that shows it
+// answering has the runs judged, which hands it out (leftWaiting).
 func (s *State) OpenResumes(now time.Time) []Resume {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -728,9 +730,10 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 	now = stamp(now)
 	var out []Resume
 	for _, op := range s.openResumes() {
-		if !s.left[op.ID] {
+		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID)).answers {
 			continue
 		}
+		delete(s.left, op.ID)
 		a := s.agents[op.AgentID]
 		switch {
 		case s.runShows(op.RunID):
@@ -750,8 +753,18 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 			out = append(out, Resume{Op: opView(op), New: true, Host: s.hostOfRun(op.RunID), Harness: r.Harness, Dir: r.Dir, Session: rec.SessionID, Args: r.Args, Begun: rec.Begun})
 		}
 	}
-	clear(s.left)
 	return out
+}
+
+// leftWaiting reports whether a resume a daemon left waits on a host that
+// answers now, for OpenResumes to hand out. Callers hold mu.
+func (s *State) leftWaiting() bool {
+	for _, op := range s.resuming {
+		if s.left[op.ID] && s.reachOf(s.hostOfRun(op.RunID)).answers {
+			return true
+		}
+	}
+	return false
 }
 
 // runShows reports whether the poll shows run, a run id in the runtime, as
@@ -780,7 +793,7 @@ func (s *State) observedHosting(now time.Time) bool {
 			started = true
 		}
 	}
-	if len(s.awaiting) > 0 || len(s.stopping) > 0 || len(s.unconfirmed) > 0 || len(s.unshown) > 0 || s.restartsStarting() {
+	if len(s.awaiting) > 0 || len(s.stopping) > 0 || len(s.unconfirmed) > 0 || len(s.unshown) > 0 || s.restartsStarting() || s.leftWaiting() {
 		signal(s.judge)
 	}
 	return started
@@ -910,6 +923,7 @@ func (s *State) endResume(op store.Operation, state model.OperationState, why Re
 	op.State, op.Detail, op.EndedAt = state, why.Text, now
 	delete(s.resuming, op.AgentID)
 	delete(s.awaiting, op.ID)
+	delete(s.left, op.ID)
 	s.opChanged()
 	rec, err := s.agentRecord(op.AgentID)
 	if err != nil {
@@ -979,6 +993,7 @@ func (s *State) archiveResume(b *batch, rec store.Agent, source store.Source, no
 	note, noted := s.notes[id]
 	delete(s.resuming, id)
 	delete(s.awaiting, op.ID)
+	delete(s.left, op.ID)
 	delete(s.notes, id)
 	return func(written bool) {
 		if !written {
@@ -1095,6 +1110,7 @@ func (s *State) loseResume(b *batch, op store.Operation, now time.Time) {
 	op.State, op.Detail, op.EndedAt = model.OperationFailed, why.Text, now
 	delete(s.resuming, op.AgentID)
 	delete(s.awaiting, op.ID)
+	delete(s.left, op.ID)
 	delete(s.notes, op.AgentID)
 	s.opChanged()
 	b.ops = append(b.ops, op)

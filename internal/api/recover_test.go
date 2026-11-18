@@ -846,7 +846,8 @@ func TestResumeHosted(t *testing.T) {
 	}
 	rec = h.post(t, "pid:1:1", model.ActionResume, "k-tmux", "")
 	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusConflict || p.Type != model.ProblemProcessEnded ||
-		!strings.Contains(p.Detail, "tmux isn't installed") || !strings.Contains(p.Detail, "claude --resume 00000000-0000-4000-8000-000000000001") {
+		!strings.Contains(p.Detail, "attn can't start Claude here (tmux isn't installed; brew install tmux); to pick it up, run this in a terminal: cd ") ||
+		!strings.Contains(p.Detail, "claude --resume 00000000-0000-4000-8000-000000000001") {
 		t.Errorf("no tmux: %d %+v", rec.Code, p)
 	}
 }
