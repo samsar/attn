@@ -172,7 +172,7 @@ func (s *Server) fix(tooOld []string) string {
 	case len(s.opts.Homebrew) == 0 && len(tooOld) == 0:
 		return "install it from your system's packages"
 	case len(s.opts.Homebrew) == 0:
-		return "install a newer one from your system's packages"
+		return "install a newer one from your system's packages, or put one on the login PATH, which attn tries in order"
 	case slices.ContainsFunc(tooOld, func(p string) bool { return slices.Contains(s.opts.Homebrew, p) }):
 		return "upgrade it with brew upgrade tmux"
 	case len(tooOld) == 0:

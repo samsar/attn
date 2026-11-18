@@ -250,6 +250,9 @@ func attachOnHost(ctx context.Context, d deps, host, run string, board bool, see
 		return err
 	}
 	dest, err := sshHost(h, host)
+	if errors.Is(err, errExecHost) {
+		return fmt.Errorf("%s runs on %s, an exec host, which has no terminal attn can open: attn attach %s in its home opens it", run, host, run)
+	}
 	if err != nil {
 		return fmt.Errorf("%s runs on %s: %w", run, host, err)
 	}

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -84,8 +85,12 @@ func signIn(d deps, name string) error {
 	return nil
 }
 
+// errExecHost means a host config.yaml names is an exec host, reached by
+// its command alone.
+var errExecHost = errors.New("an exec host, which attn reaches by its command alone")
+
 // sshHost is host name's ssh destination in h's config.yaml; an error for
-// a host it doesn't name, or an exec host.
+// a host it doesn't name, or an exec host (errExecHost).
 func sshHost(h home.Home, name string) (string, error) {
 	f, err := safefile.Read(h.Config(), 0o600)
 	if err != nil {
@@ -100,7 +105,7 @@ func sshHost(h home.Home, name string) (string, error) {
 	case i < 0:
 		return "", fmt.Errorf("config.yaml names no host %s: attn host list lists them", name)
 	case file.Hosts[i].SSH == "":
-		return "", fmt.Errorf("%s is an exec host, which attn reaches by its command alone: run what you need in its home", name)
+		return "", fmt.Errorf("%s is %w: run what you need in its home", name, errExecHost)
 	}
 	return file.Hosts[i].SSH, nil
 }
