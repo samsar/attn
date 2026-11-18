@@ -314,7 +314,7 @@ func TestRemoval(t *testing.T) {
 		if _, err := os.Lstat(b.attn()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: ~/.attn left: %v", linger, err)
 		}
-		if got := mustRead(t, systemctl); got != "--user stop attn-node.service\n--user reset-failed attn-node.service\n--user stop attn-tmux.scope\n" {
+		if got := mustRead(t, systemctl); got != "--user stop attn-node.service\n--user reset-failed attn-node.service\n--user stop "+HomeTmuxScopes+"\n" {
 			t.Errorf("%s: systemctl %q", linger, got)
 		}
 		calls, err := os.ReadFile(loginctl)
@@ -624,22 +624,26 @@ func (b *box) tmuxAt(t *testing.T, recorded string) {
 // The probe counts the sessions of attn's tmux with the tmux that started
 // its server, as tmux/binary records it, not the first on PATH (on an
 // Ubuntu 24.04 VM, /bin/tmux 3.4 beside a 3.8 that started it); without a
-// record, or one gone, with the first on PATH.
+// record, or one gone, with the first on PATH. No server is no session; a
+// server that won't list its sessions to that tmux is unlisted, not idle.
 func TestTheProbeCountsWithTheRecordedTmux(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)
 	for _, c := range []struct {
-		name, recorded string
-		want           int
+		name, recorded, path string
+		want                 int
+		unlisted             bool
 	}{
-		{"recorded", "newer", 2},
-		{"no record", "", 0},
-		{"the record's tmux gone", "/nowhere/tmux", 0},
+		{"recorded", "newer", "exit 0", 2, false},
+		{"no record", "", "exit 0", 0, false},
+		{"the record's tmux gone", "/nowhere/tmux", "exit 0", 0, false},
+		{"no server", "", "echo no server running on /home/dev/.attn/tmux/sock >&2; exit 1", 0, false},
+		{"a server that won't list them", "", "echo server exited unexpectedly >&2; exit 1", 0, true},
 	} {
 		b := newBox(t)
 		if err := (home.Home{Path: b.attn()}).Ensure(slog.New(slog.DiscardHandler)); err != nil {
 			t.Fatal(err)
 		}
-		b.fake(t, "tmux", "exit 0")
+		b.fake(t, "tmux", c.path)
 		newer := b.fake(t, "newer", "echo r-000000000001: 1 windows; echo r-000000000002: 1 windows")
 		recorded := c.recorded
 		if recorded == "newer" {
@@ -647,45 +651,49 @@ func TestTheProbeCountsWithTheRecordedTmux(t *testing.T) {
 		}
 		b.tmuxAt(t, recorded)
 		p, err := b.host(t, builds).Probe(t.Context())
-		if err != nil || p.Sessions != c.want {
-			t.Errorf("%s: %d sessions, %v; want %d", c.name, p.Sessions, err, c.want)
+		if err != nil || p.Sessions != c.want || p.Unlisted != c.unlisted {
+			t.Errorf("%s: %d sessions, unlisted %v, %v; want %d, %v", c.name, p.Sessions, p.Unlisted, err, c.want, c.unlisted)
 		}
 	}
 }
 
 // The removal refuses while attn's tmux holds a session, as the probe
-// counts them, removing nothing; an idle server is ended with the tmux
-// that started it, its scope stopped, and the home removed.
+// counts them, or runs but won't list them, removing nothing; an idle
+// server, or none, is ended with the tmux that started it, every scope of
+// the home's servers stopped, and the home removed.
 func TestRemovalRefusesASession(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)
-	for _, busy := range []bool{true, false} {
+	for _, c := range []struct {
+		name, listing, refused string
+	}{
+		{"busy", `case "$*" in *list-sessions*) echo r-000000000001: 1 windows ;; esac`, "holds a session"},
+		{"unlisted", `case "$*" in *list-sessions*) echo server exited unexpectedly >&2; exit 1 ;; esac`, "won't list its sessions"},
+		{"idle", "exit 0", ""},
+		{"no server", `case "$*" in *list-sessions*) echo no server running on /home/dev/.attn/tmux/sock >&2; exit 1 ;; esac`, ""},
+	} {
 		b := newBox(t)
 		h := b.host(t, builds)
 		if _, err := h.Push(t.Context(), Probe{}, builds.By["amd64"], nil); err != nil {
 			t.Fatal(err)
 		}
-		listing := "exit 0"
-		if busy {
-			listing = `case "$*" in *list-sessions*) echo r-000000000001: 1 windows ;; esac`
-		}
-		recorded := b.fake(t, "recorded-tmux", listing)
+		recorded := b.fake(t, "recorded-tmux", c.listing)
 		b.tmuxAt(t, strings.TrimSuffix(recorded, ".calls"))
 		systemctl := b.fake(t, "systemctl", "exit 0")
 		_, err := h.Remove(t.Context())
 		switch {
-		case busy && (!errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "holds a session")):
-			t.Errorf("busy: %v", err)
-		case busy:
+		case c.refused != "" && (!errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.refused)):
+			t.Errorf("%s: %v", c.name, err)
+		case c.refused != "":
 			if _, err := os.Stat(b.attn()); err != nil {
-				t.Errorf("busy: ~/.attn removed: %v", err)
+				t.Errorf("%s: ~/.attn removed: %v", c.name, err)
 			}
 			if _, err := os.Stat(systemctl); !errors.Is(err, os.ErrNotExist) {
-				t.Error("busy: the node was stopped")
+				t.Errorf("%s: systemctl ran", c.name)
 			}
 		case err != nil:
-			t.Errorf("idle: %v", err)
-		case !strings.Contains(mustRead(t, recorded), "kill-server") || !strings.Contains(mustRead(t, systemctl), "--user stop attn-tmux.scope"):
-			t.Errorf("idle: tmux ran %q, systemctl %q", mustRead(t, recorded), mustRead(t, systemctl))
+			t.Errorf("%s: %v", c.name, err)
+		case !strings.Contains(mustRead(t, recorded), "kill-server") || !strings.Contains(mustRead(t, systemctl), "--user stop "+HomeTmuxScopes):
+			t.Errorf("%s: tmux ran %q, systemctl %q", c.name, mustRead(t, recorded), mustRead(t, systemctl))
 		}
 	}
 }

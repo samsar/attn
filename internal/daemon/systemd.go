@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -46,15 +47,20 @@ func homeUnit(h home.Home, base string) string {
 	return base + "-" + hex.EncodeToString(sum[:4])
 }
 
-// TmuxUnit is the transient scope attn's tmux server runs in on a host
-// whose node a systemd unit keeps: its own cgroup, so stopping the node's
-// unit, which ends every process in the unit's, never ends an agent.
-const TmuxUnit = "attn-tmux.scope"
+// TmuxScopes matches the transient scopes attn's tmux servers run in on a
+// host whose node a systemd unit keeps, one for each server: its own
+// cgroup, so stopping the node's unit, which ends every process in the
+// unit's, never ends an agent.
+const TmuxScopes = tmuxUnit + "-*.scope"
 
-// TmuxScope is the scope h's tmux server starts in where kept says a
-// systemd unit keeps its node: TmuxUnit for ~/.attn, another home's named
-// by its path, as nodeUnit names units. nil elsewhere: the server then
-// runs detached, as the node does.
+// tmuxUnit begins the name of each scope of TmuxScopes.
+const tmuxUnit = "attn-tmux"
+
+// TmuxScope is the scope each of h's tmux servers starts in where kept
+// says a systemd unit keeps its node: attn-tmux-<8 random characters>, for
+// another home than ~/.attn with 8 hex characters of its path before them,
+// as nodeUnit names units. nil elsewhere: the server then runs detached,
+// as the node does.
 func TmuxScope(h home.Home, kept model.HostKept) *tmux.Scope {
 	sd := thisSystemd()
 	if kept.By != model.KeptBySystemd || sd.lookPath == nil {
@@ -63,16 +69,21 @@ func TmuxScope(h home.Home, kept model.HostKept) *tmux.Scope {
 	return sd.tmuxScope(h)
 }
 
-// tmuxScope is the scope h's tmux server starts in, by s.
+// tmuxScope is the scope each of h's tmux servers starts in, by s. Each
+// has a name of its own: a process an agent left running keeps its
+// server's scope after the server ends, and systemd starts no second unit
+// of that name meanwhile.
 func (s *systemd) tmuxScope(h home.Home) *tmux.Scope {
 	run, err := s.lookPath("systemd-run")
 	if err != nil {
 		run = "/usr/bin/systemd-run" // the start then fails, naming it
 	}
-	unit := homeUnit(h, strings.TrimSuffix(TmuxUnit, ".scope"))
+	unit := homeUnit(h, tmuxUnit)
 	return &tmux.Scope{
-		Argv: []string{run, "--user", "--scope", "--collect", "--quiet", "--unit", unit, "--"},
-		Env:  []string{"XDG_RUNTIME_DIR=" + s.runtimeDir},
+		Argv: func() []string {
+			return []string{run, "--user", "--scope", "--collect", "--quiet", "--unit", unit + "-" + strings.ToLower(rand.Text()[:8]), "--"}
+		},
+		Env: []string{"XDG_RUNTIME_DIR=" + s.runtimeDir},
 	}
 }
 

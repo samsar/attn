@@ -401,6 +401,13 @@ func TestHostRemove(t *testing.T) {
 			t.Errorf("sessions there: exit %d, %s", code, c.stderr.String())
 		}
 	}
+	side = newFakeSide()
+	side.probe.Unlisted = true
+	c, config = hostsCLI(t, both, side)
+	if code := c.run("host", "remove", "vm", "--yes"); code == 0 || !strings.Contains(c.stderr.String(), "attn's tmux on vm runs, but the tmux there won't list its sessions") ||
+		readConfigFile(t, config) != both || slices.Contains(side.steps, "remove") {
+		t.Errorf("a server that won't list its sessions: exit %d, %s; steps %q", code, c.stderr.String(), side.steps)
+	}
 }
 
 // attn host take asks first, then installs taking the node, and waits for

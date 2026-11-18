@@ -224,10 +224,11 @@ type Probe struct {
 	Follows string
 	Current string
 	// SizeKiB is how much ~/.attn holds; Sessions how many sessions attn's
-	// tmux there holds; Has the builds there, of those asked about, that
-	// hash right.
+	// tmux there holds, unless Unlisted says it runs but wouldn't list
+	// them; Has the builds there, of those asked about, that hash right.
 	SizeKiB  int64
 	Sessions int
+	Unlisted bool
 	Has      []string
 	// FreeKiB is free space in the home; Sum the hash tool (sha256sum,
 	// shasum, or ""); Gzip whether gzip is there.
@@ -258,7 +259,7 @@ func (p Probe) Owner() string {
 var probeKeys = map[string]*regexp.Regexp{
 	"os": word, "arch": word, "uid": digits, "user": userName, "home": absPath, "shell": anyPath,
 	"attn": regexp.MustCompile(`^(absent|attn|foreign|symlink)$`), "daemon": flag, "install": jsonish, "node": nodeID,
-	"log": jsonish, "current": anyPath, "size": digits, "sessions": spaced, "has": name16, "df": dfLine,
+	"log": jsonish, "current": anyPath, "size": digits, "sessions": spaced, "unlisted": flag, "has": name16, "df": dfLine,
 	"sum": regexp.MustCompile(`^(sha256sum|shasum)$`), "gzip": flag, "linger": flag, "manager": flag, "systemd_run": flag,
 	"tmux": absPath, "tmux_version": tmuxV,
 }
@@ -274,7 +275,7 @@ func readProbe(out []byte) (Probe, error) {
 	}
 	p := Probe{
 		OS: a.get("os"), Arch: a.get("arch"), UID: a.get("uid"), User: a.get("user"), Home: a.get("home"), Shell: a.get("shell"),
-		Attn: a.get("attn"), Daemon: a.is("daemon"), Node: a.get("node"), Current: a.get("current"), Has: a["has"],
+		Attn: a.get("attn"), Daemon: a.is("daemon"), Node: a.get("node"), Current: a.get("current"), Unlisted: a.is("unlisted"), Has: a["has"],
 		Sum: a.get("sum"), Gzip: a.is("gzip"), Linger: a.is("linger"), Manager: a.is("manager"), SystemdRun: a.is("systemd_run"),
 		Tmux: a.get("tmux"), TmuxVersion: strings.TrimPrefix(a.get("tmux_version"), "tmux "),
 	}

@@ -107,10 +107,14 @@ type Options struct {
 }
 
 // Scope is a command that starts tmux's server in a scope of its own, as
-// systemd-run --user --scope does: Argv, beginning with an absolute path,
-// goes before tmux's own, and runs in tmux's environment plus Env.
+// systemd-run --user --scope does: what Argv returns, beginning with an
+// absolute path, goes before tmux's own, and runs in tmux's environment
+// plus Env. Argv is asked anew for each server, since a scope outlives its
+// server while any process the server started does, and its name can't be
+// taken again until then. The command says its own failures as
+// systemd-run does, its stderr beginning "Failed to"; any other is tmux's.
 type Scope struct {
-	Argv []string
+	Argv func() []string
 	Env  []string
 }
 
@@ -252,26 +256,39 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 	return hostOf(out)
 }
 
-// scoped runs a tmux command that starts the server under Options.Scope,
-// the server's scope failing as a whole: ErrNoScope, naming why.
+// scoped runs a tmux command that starts the server under Options.Scope:
+// the scope's own failure is ErrNoScope, naming why; tmux's is as tmux
+// said it.
 func (s *Server) scoped(ctx context.Context, bin string, command ...string) ([]byte, error) {
 	sc := s.opts.Scope
-	if len(sc.Argv) == 0 || !filepath.IsAbs(sc.Argv[0]) {
+	argv := sc.Argv()
+	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
 		return nil, fmt.Errorf("%w: its command must begin with an absolute path", ErrNoScope)
 	}
 	out, err := s.opts.Run(ctx, procutil.Cmd{
-		Path:      sc.Argv[0],
-		Args:      append(append(slices.Clone(sc.Argv[1:]), bin), s.args(command...)...),
+		Path:      argv[0],
+		Args:      append(append(slices.Clone(argv[1:]), bin), s.args(command...)...),
 		Env:       append(slices.Clone(s.env), sc.Env...),
 		Dir:       s.dir,
 		Timeout:   scopeTimeout,
 		MaxStdout: maxStdout,
 		MaxStderr: maxStderr,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("%w (%s): %w", ErrNoScope, filepath.Base(sc.Argv[0]), err)
+	switch {
+	case err == nil:
+		return out, nil
+	case scopeFailed(err):
+		return nil, fmt.Errorf("%w (%s): %w", ErrNoScope, filepath.Base(argv[0]), err)
 	}
-	return out, nil
+	return nil, err
+}
+
+// scopeFailed reports whether err, a scoped start's, is the scope
+// command's own: it didn't run or finish, or said so as systemd-run does
+// (Scope).
+func scopeFailed(err error) bool {
+	exit, ok := errors.AsType[*procutil.ExitError](err)
+	return !ok || strings.HasPrefix(exit.Stderr, "Failed to ")
 }
 
 // hosting returns the server bin reaches and whether it hosts a session

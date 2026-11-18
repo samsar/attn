@@ -1528,7 +1528,11 @@ func TestRunValuesStayOutOfTmux(t *testing.T) {
 
 // With a scope, only the new-session that starts the server runs under
 // it, with the scope's environment beside tmux's; a later run joins the
-// server as is. A scope that fails starts nothing: no server, no run file.
+// server as is. Each server's scope is asked for anew, so a scope a
+// leftover process keeps after its server ended, whose name systemd won't
+// start again meanwhile, never blocks the next server. A scope that fails
+// starts nothing: no server, no run file; tmux failing inside one is
+// tmux's failure, not the scope's.
 func TestTmuxInItsScope(t *testing.T) {
 	s, b := server(t)
 	self, err := os.Executable()
@@ -1536,25 +1540,43 @@ func TestTmuxInItsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "scoped")
+	// As systemd-run does, the scope refuses a name it has started before.
+	const scope = `if grep -q "^$1 " "$0" 2>/dev/null; then echo "Failed to start transient scope unit: Unit $1.scope was already loaded" >&2; exit 1; fi
+echo "$1 $SCOPED $2" >> "$0"; shift; exec "$@"`
+	servers := 0
 	s.opts.Scope = &Scope{
-		Argv: []string{"/bin/sh", "-c", `echo "$SCOPED $1" >> "$0"; exec "$@"`, log},
-		Env:  []string{"SCOPED=yes"},
+		Argv: func() []string {
+			servers++
+			return []string{"/bin/sh", "-c", scope, log, "attn-tmux-" + strconv.Itoa(servers)}
+		},
+		Env: []string{"SCOPED=yes"},
 	}
-	for _, id := range []string{"r-000000000001", "r-000000000002"} {
+	start := func(id string) {
+		t.Helper()
 		if _, err := s.Create(t.Context(), Spec{ID: id, Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, err := os.ReadFile(log); err != nil || string(got) != "yes "+b.Path+"\n" {
+	start("r-000000000001")
+	start("r-000000000002")
+	if got, err := os.ReadFile(log); err != nil || string(got) != "attn-tmux-1 yes "+b.Path+"\n" {
 		t.Errorf("the scope ran %q, %v; want once, for the server's start", got, err)
 	}
 	if l, err := s.List(t.Context()); err != nil || len(l.Sessions) != 2 {
 		t.Errorf("the server hosts %+v, %v", l.Sessions, err)
 	}
+	kill(t, s, b.Path)
+	start("r-000000000003")
+	if got, err := os.ReadFile(log); err != nil || string(got) != "attn-tmux-1 yes "+b.Path+"\nattn-tmux-2 yes "+b.Path+"\n" {
+		t.Errorf("the scopes ran %q, %v; want one for each server", got, err)
+	}
 
-	failing := New(shortDir(t), Options{Env: os.Environ(), Exec: []string{self, execRun},
-		Scope: &Scope{Argv: []string{"/bin/sh", "-c", "echo Failed to connect to user scope bus >&2; exit 1"}}})
-	_, err = failing.Create(t.Context(), Spec{ID: "r-000000000003", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
+	scoped := func(script string) *Server {
+		return New(shortDir(t), Options{Env: os.Environ(), Exec: []string{self, execRun},
+			Scope: &Scope{Argv: func() []string { return []string{"/bin/sh", "-c", script} }}})
+	}
+	failing := scoped("echo Failed to connect to user scope bus >&2; exit 1")
+	_, err = failing.Create(t.Context(), Spec{ID: "r-000000000004", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
 	if !errors.Is(err, ErrNoScope) || !strings.Contains(err.Error(), "Failed to connect") {
 		t.Errorf("a scope that fails: %v; want ErrNoScope, saying why", err)
 	}
@@ -1563,5 +1585,10 @@ func TestTmuxInItsScope(t *testing.T) {
 	}
 	if left, err := os.ReadDir(failing.launchesDir()); err != nil || len(left) > 0 {
 		t.Errorf("run files left: %v, %v", left, err)
+	}
+
+	_, err = scoped("echo duplicate session: r-000000000005 >&2; exit 1").Create(t.Context(), Spec{ID: "r-000000000005", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
+	if err == nil || errors.Is(err, ErrNoScope) || !strings.Contains(err.Error(), "duplicate session") {
+		t.Errorf("tmux failing in its scope: %v; want tmux's own error", err)
 	}
 }

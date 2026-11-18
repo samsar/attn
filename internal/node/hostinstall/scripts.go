@@ -11,7 +11,9 @@ package hostinstall
 // are pairs of a build's directory name and SHA-256: has=<name> says that
 // build is there and hashes right. It counts the sessions of attn's tmux
 // with the tmux recorded as starting its server, else the first on PATH:
-// a host's PATH here may find an older tmux than the one attn runs.
+// a host's PATH here may find an older tmux than the one attn runs. A
+// server that runs but won't list its sessions to that tmux (a client of
+// another version) is unlisted=1, not a count.
 const probeScript = `h=$HOME/.attn
 echo "os=$(uname -s)"
 echo "arch=$(uname -m)"
@@ -42,7 +44,15 @@ if [ -f "$h/.attn-home" ] && [ ! -L "$h" ]; then
 		*) t= ;;
 		esac
 		if [ -z "$t" ]; then t=$(command -v tmux 2>/dev/null); fi
-		if [ -n "$t" ]; then echo "sessions=$("$t" -S "$h/tmux/sock" list-sessions 2>/dev/null | wc -l)"; fi
+		if [ -n "$t" ]; then
+			if l=$("$t" -S "$h/tmux/sock" list-sessions 2>&1); then echo "sessions=$(echo "$l" | grep -c .)"
+			else
+				case $l in
+				"no server running on "*) ;;
+				*) echo unlisted=1 ;;
+				esac
+			fi
+		fi
 	fi
 	while [ $# -ge 2 ]; do
 		if [ -f "$h/builds/$1/attn" ] && [ "$(sum "$h/builds/$1/attn")" = "$2" ]; then echo "has=$1"; fi
@@ -129,16 +139,23 @@ const hooksScript = `ATTN_HOME=$HOME/.attn
 export ATTN_HOME
 exec "$ATTN_HOME/bin/attn" node hooks "$1"`
 
+// HomeTmuxScopes matches the scopes ~/.attn's tmux servers run in where
+// systemd keeps its node: attn-tmux- and 8 characters of each server's
+// own. Another home's names hold 8 more of its path, so it matches none
+// of theirs.
+const HomeTmuxScopes = "attn-tmux-????????.scope"
+
 // removeScript takes attn off the host, refusing while attn's tmux holds
-// a session (counted as the probe counts them): bin/attn first, so no new
-// dial starts a node; then the node, by its unit and by node.pid, the
-// latter only when it runs one of the home's builds; attn's tmux server,
-// idle, and its scope; lingering off where attn turned it on; then the
-// home, only a directory with attn's marker and no attn.db. Last, any
-// process still running one of its builds (one a dial started meanwhile)
-// is killed, and it says what is left. A process runs a build when its
-// executable is one, or its argv[0] where an emulator takes the
-// executable's place.
+// a session, or runs but won't list them (as the probe counts them):
+// bin/attn first, so no new dial starts a node; then the node, by its
+// unit and by node.pid, the latter only when it runs one of the home's
+// builds; attn's tmux server, idle, and every scope its servers ran in,
+// with whatever their agents left running there; lingering off where attn
+// turned it on; then the home, only a directory with attn's marker and no
+// attn.db. Last, any process still running one of its builds (one a dial
+// started meanwhile) is killed, and it says what is left. A process runs a
+// build when its executable is one, or its argv[0] where an emulator takes
+// the executable's place.
 const removeScript = `h=$HOME/.attn
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export XDG_RUNTIME_DIR
@@ -154,8 +171,16 @@ case $t in
 esac
 if [ -z "$t" ]; then t=$(command -v tmux 2>/dev/null); fi
 n=0
-if [ -S "$h/tmux/sock" ] && [ -n "$t" ]; then n=$("$t" -S "$h/tmux/sock" list-sessions 2>/dev/null | wc -l); fi
-if [ $((n + 0)) -gt 0 ]; then echo refused=sessions; exit 3; fi
+if [ -S "$h/tmux/sock" ] && [ -n "$t" ]; then
+	if l=$("$t" -S "$h/tmux/sock" list-sessions 2>&1); then n=$(echo "$l" | grep -c .)
+	else
+		case $l in
+		"no server running on "*) ;;
+		*) echo refused=unlisted; exit 3 ;;
+		esac
+	fi
+fi
+if [ "$n" -gt 0 ]; then echo refused=sessions; exit 3; fi
 ours() {
 	case $(readlink "/proc/$1/exe" 2>/dev/null) in
 	"$r"/builds/*) return 0 ;;
@@ -187,7 +212,7 @@ elif [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
 	echo "node_left=$p"
 fi
 if [ -S "$h/tmux/sock" ] && [ -n "$t" ]; then "$t" -S "$h/tmux/sock" kill-server >/dev/null 2>&1; fi
-if command -v systemctl >/dev/null 2>&1; then systemctl --user stop attn-tmux.scope >/dev/null 2>&1; fi
+if command -v systemctl >/dev/null 2>&1; then systemctl --user stop "` + HomeTmuxScopes + `" >/dev/null 2>&1; fi
 if [ -f "$h/node/install.json" ] && grep -q "linger.:.attn" "$h/node/install.json"; then
 	if loginctl disable-linger >/dev/null 2>&1; then echo linger=off; else echo linger=left; fi
 fi

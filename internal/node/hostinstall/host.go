@@ -296,13 +296,13 @@ type Removed struct {
 
 var removeKeys = map[string]*regexp.Regexp{
 	"gone": flag, "stopped": flag, "linger": regexp.MustCompile(`^(off|left)$`), "node_left": digits, "straggler": flag,
-	"home_left": flag, "refused": regexp.MustCompile(`^(symlink|foreign|daemon|sessions)$`),
+	"home_left": flag, "refused": regexp.MustCompile(`^(symlink|foreign|daemon|sessions|unlisted)$`),
 }
 
-// Remove takes attn off the host: its node, its idle tmux server and that
-// server's scope, lingering where attn turned it on, and ~/.attn. It
-// refuses while attn's tmux there holds a session. Run again, it finishes
-// a removal cut off.
+// Remove takes attn off the host: its node, its idle tmux server and its
+// servers' scopes, lingering where attn turned it on, and ~/.attn. It
+// refuses while attn's tmux there holds a session, or runs but won't list
+// them. Run again, it finishes a removal cut off.
 func (h *Host) Remove(ctx context.Context) (Removed, error) {
 	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: removeScript, Timeout: removeWait})
 	a, aerr := readAnswer(out, removeKeys, "straggler")
@@ -310,6 +310,8 @@ func (h *Host) Remove(ctx context.Context) (Removed, error) {
 	case "":
 	case "sessions":
 		return Removed{}, fmt.Errorf("%w: attn's tmux on %s holds a session again: end its agents there, then remove %s", ErrRefused, h.Name, h.Name)
+	case "unlisted":
+		return Removed{}, fmt.Errorf("%w: %s", ErrRefused, UnlistedWords(h.Name))
 	default:
 		return Removed{}, fmt.Errorf("%w: %s's ~/.attn is %s, which attn doesn't remove", ErrRefused, h.Name, map[string]string{
 			"symlink": "a symlink", "foreign": "not attn's (no .attn-home)", "daemon": "an attn daemon's home (attn.db)",
@@ -326,6 +328,14 @@ func (h *Host) Remove(ctx context.Context) (Removed, error) {
 		return r, errors.New("~/.attn is still there after the removal")
 	}
 	return r, nil
+}
+
+// UnlistedWords says why attn won't remove host while its tmux there runs
+// but won't list its sessions (Probe.Unlisted): it can't tell whether
+// agents run there.
+func UnlistedWords(host string) string {
+	return fmt.Sprintf("attn's tmux on %s runs, but the tmux there won't list its sessions, so attn can't tell whether agents run there: end them there, then remove %s",
+		host, host)
 }
 
 // noAttn is wire.ErrNoAttn in words of its own: errors.Is matches it,

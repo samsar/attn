@@ -373,10 +373,12 @@ func oneSpace(s string) string {
 }
 
 // The same under systemd: the unit names no SHELL, so the agent's login
-// environment comes from dev's passwd entry; attn's tmux runs in
-// attn-tmux.scope, the node's cgroup holding the node alone; stopping the
+// environment comes from dev's passwd entry; attn's tmux runs in a scope
+// of its own, the node's cgroup holding the node alone; stopping the
 // node's unit, its restart and an upgrade each leave the agent as it was;
-// and remove leaves no unit or scope of attn's.
+// a process the agent left keeps that scope after its server ends, and
+// the next server starts in another; and remove leaves no unit or scope of
+// attn's, nor what the agent left.
 func TestAgentsOnAnSSHHostUnderSystemd(t *testing.T) {
 	arch := os.Getenv(sshSystemdEnv)
 	if arch == "" {
@@ -403,8 +405,9 @@ func TestAgentsOnAnSSHHostUnderSystemd(t *testing.T) {
 	if env := s.lastEnv(t); !strings.Contains(lookup(env, "PATH"), "/home/dev/.local/bin") || lookup(env, loginMark) != "1" || lookup(env, macOnly) != "" {
 		t.Errorf("the agent's environment there, its shell from passwd: %q", env)
 	}
-	if got := s.home(t, "systemctl --user is-active attn-tmux.scope"); got != "active\n" {
-		t.Errorf("attn-tmux.scope: %q", got)
+	first := s.tmuxScopes(t)
+	if len(first) != 1 {
+		t.Fatalf("attn's tmux in scopes %q, want one", first)
 	}
 	if procs := s.unitProcs(t); len(procs) != 1 || procs[0] != s.unitPID(t) {
 		t.Errorf("the node's unit holds %q, want the node alone (%s)", procs, s.unitPID(t))
@@ -429,13 +432,50 @@ func TestAgentsOnAnSSHHostUnderSystemd(t *testing.T) {
 		t.Errorf("the agent after an upgrade: %+v", a)
 	}
 
-	s.attn(t, "reply", agent.ID, "/exit", "--command")
-	s.awaitAgent(t, agent.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
-	waitUntil(t, "attn's tmux there to end, hosting nothing", func() bool { return s.home(t, "pgrep -u dev -x tmux || echo none") == "none\n" })
-	s.removeAgents(t, before, settings)
-	if got := s.home(t, "systemctl --user list-units --all --no-legend 'attn-*'"); got != "" {
-		t.Errorf("units of attn's left: %q", got)
+	// A process an agent left running keeps its server's scope once the
+	// server ends; the next server starts in a scope of its own.
+	s.home(t, `"$(head -n 1 ~/.attn/tmux/binary)" -S ~/.attn/tmux/sock run-shell -b "setsid nohup sleep 600 >/dev/null 2>&1 &"`)
+	waitUntil(t, "the agent's leftover to start", func() bool { return s.home(t, "pgrep -u dev -x sleep || true") != "" })
+	s.endAgent(t, agent.ID)
+	if got := s.tmuxScopes(t); !slices.Equal(got, first) {
+		t.Errorf("with the server ended, scopes %q; want %q, its leftover in it", got, first)
 	}
+	out, code = s.attn(t, "new", "--host", "box", "--dir", workDir, "--json")
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil {
+		t.Fatalf("attn new --host box with the last server's scope kept: exit %d\n%s", code, out)
+	}
+	next := awaitRows(t, s.bin, s.env, "the next agent on box", func(rows []model.Agent) bool {
+		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID && a.PID > 0 })
+	})[0]
+	if got := s.tmuxScopes(t); len(got) != 2 || !slices.Contains(got, first[0]) {
+		t.Errorf("the next server's scopes %q; want %s and one of its own", got, first[0])
+	}
+	s.endAgent(t, next.ID)
+	s.removeAgents(t, before, settings)
+	if got := s.home(t, "systemctl --user list-units --all --no-legend 'attn-*'; pgrep -u dev -x sleep; true"); got != "" {
+		t.Errorf("units of attn's, or what its agents left, left: %q", got)
+	}
+}
+
+// endAgent has agent id's Claude exit, and waits for attn's tmux there to
+// end, hosting nothing.
+func (s *sshBox) endAgent(t *testing.T, id string) {
+	t.Helper()
+	s.attn(t, "reply", id, "/exit", "--command")
+	s.awaitAgent(t, id, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
+	waitUntil(t, "attn's tmux there to end, hosting nothing", func() bool { return s.home(t, "pgrep -u dev -x tmux || echo none") == "none\n" })
+}
+
+// tmuxScopes is the name of each active scope of attn's tmux servers.
+func (s *sshBox) tmuxScopes(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for line := range strings.Lines(s.home(t, `systemctl --user list-units --no-legend --plain --state=active "attn-tmux-*.scope"`)) {
+		if f := strings.Fields(line); len(f) > 0 {
+			names = append(names, f[0])
+		}
+	}
+	return names
 }
 
 // unitProcs is each process in the node's unit's cgroup.

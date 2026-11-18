@@ -58,7 +58,7 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		"! hooks     not installed in /home/dev/.claude/settings.json; attn host add box --hooks has sessions report",
 		"✓ git       git 2.43.0\n",
 		"✓ disk      20.0 GB free in /home/dev\n",
-		"✓ node      kept by systemd (attn-node.service), lingering on; agents run in attn-tmux.scope\n",
+		"✓ node      kept by systemd (attn-node.service), lingering on; attn's tmux runs in a scope of its own (attn-tmux-*.scope)\n",
 	} {
 		if !strings.Contains(got, oneSpace(want)) {
 			t.Errorf("no %q in\n%s", want, got)

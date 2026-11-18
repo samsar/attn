@@ -295,7 +295,7 @@ func (l hostLook) nodeFinding() finding {
 	case !k.Keeps:
 		return finding{warn, "node", "lingering is on, but systemd's user manager doesn't answer: the node runs detached"}
 	case k.Running:
-		return finding{pass, "node", "kept by systemd (" + daemon.NodeUnit + "), lingering on; agents run in " + daemon.TmuxUnit}
+		return finding{pass, "node", "kept by systemd (" + daemon.NodeUnit + "), lingering on; attn's tmux runs in a scope of its own (" + daemon.TmuxScopes + ")"}
 	}
 	return finding{pass, "node", "systemd keeps the node (lingering on); the Mac's next dial starts it as " + daemon.NodeUnit}
 }

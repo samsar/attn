@@ -98,9 +98,12 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if err != nil {
 		return fmt.Errorf("%s: looking at the host: %w (attn host remove %s --forget takes it off this Mac alone)", name, err, name)
 	}
-	if probe.Sessions > 0 {
+	switch {
+	case probe.Sessions > 0:
 		return fmt.Errorf("%w: attn's tmux on %s holds %s: end them there (tmux -S ~/.attn/tmux/sock kill-server), then remove %s",
 			hostinstall.ErrRefused, name, plural(probe.Sessions, "session", "sessions"), name)
+	case probe.Unlisted:
+		return fmt.Errorf("%w: %s", hostinstall.ErrRefused, hostinstall.UnlistedWords(name))
 	}
 	if err := d.confirm(removeQuestion(ctx, c, name, probe), yes, "attn host remove"); err != nil {
 		return err

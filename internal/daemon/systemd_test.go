@@ -293,10 +293,11 @@ func TestTheHandshakeSaysWhoInstalledIt(t *testing.T) {
 // testTmux is what serveNode's node makes of its tmux.
 var testTmux = model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}
 
-// A node a unit keeps starts its tmux server in a scope of its own, named
-// as its unit is (attn-tmux for ~/.attn, another home's by its path), the
-// user's manager reached through XDG_RUNTIME_DIR; a detached node starts
-// it as it is.
+// A node a unit keeps starts each tmux server in a scope of its own,
+// named as its unit is (attn-tmux for ~/.attn, another home's by its path)
+// and then by 8 characters of its own, the user's manager reached through
+// XDG_RUNTIME_DIR. TmuxScopes matches every home's; the scopes attn host
+// remove stops, ~/.attn's alone. A detached node starts it as it is.
 func TestTheTmuxScope(t *testing.T) {
 	var f fakeSystemd
 	s := f.systemd(t, true, true)
@@ -306,11 +307,26 @@ func TestTheTmuxScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := home.Home{Path: "/srv/attn-home"}
-	for h, unit := range map[home.Home]string{def: "attn-tmux", other: "attn-tmux-" + strings.TrimPrefix(strings.TrimSuffix(nodeUnit(other), ".service"), "attn-node-")} {
+	for h, unit := range map[home.Home]string{def: "attn-tmux-", other: "attn-tmux-" + strings.TrimPrefix(strings.TrimSuffix(nodeUnit(other), ".service"), "attn-node-") + "-"} {
 		sc := s.tmuxScope(h)
-		want := []string{"/fake/systemd-run", "--user", "--scope", "--collect", "--quiet", "--unit", unit, "--"}
-		if !slices.Equal(sc.Argv, want) || !slices.Equal(sc.Env, []string{"XDG_RUNTIME_DIR=" + s.runtimeDir}) {
-			t.Errorf("%s: %q in %q; want %q", h.Path, sc.Argv, sc.Env, want)
+		first, second := sc.Argv(), sc.Argv()
+		want := []string{"/fake/systemd-run", "--user", "--scope", "--collect", "--quiet", "--unit", first[6], "--"}
+		if !slices.Equal(first, want) || !slices.Equal(sc.Env, []string{"XDG_RUNTIME_DIR=" + s.runtimeDir}) {
+			t.Errorf("%s: %q in %q; want %q", h.Path, first, sc.Env, want)
+		}
+		for _, name := range []string{first[6], second[6]} {
+			if own, ok := strings.CutPrefix(name, unit); !ok || !regexp.MustCompile(`^[a-z2-7]{8}$`).MatchString(own) {
+				t.Errorf("%s: a scope named %q, want %s and 8 characters", h.Path, name, unit)
+			}
+		}
+		if first[6] == second[6] {
+			t.Errorf("%s: two servers' scopes are both %s", h.Path, first[6])
+		}
+		if matched, err := filepath.Match(TmuxScopes, first[6]+".scope"); err != nil || !matched {
+			t.Errorf("%s doesn't match %s", first[6], TmuxScopes)
+		}
+		if removed, err := filepath.Match(hostinstall.HomeTmuxScopes, first[6]+".scope"); err != nil || removed != (h == def) {
+			t.Errorf("%s: attn host remove stops %s: %v, %v", h.Path, first[6], removed, err)
 		}
 	}
 	if sc := TmuxScope(def, model.HostKept{By: model.KeptDetached}); sc != nil {
