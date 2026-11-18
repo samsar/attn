@@ -283,7 +283,7 @@ vm: added to config.yaml; restarted the daemon; vm connected
 - **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
 - **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
 - **One change at a time:** `add`, `take`, `remove` and the daemon's upgrades of a host wait for each other; a command that waits says so, and ctrl+c stops it.
-- **Not yet:** starting agents on a host, entering one, and a host's hooks.
+- **Not yet:** a Hosts view on the board; a host's agents resumed by attn by itself after its tmux was lost (`u` resumes each); a pasted sign-in token.
 
 - **The name:** lower-case letters, digits and `-`, at most 32, never `local`. It is part of the host's agents' ids, so renaming a host makes new agents.
 - **An exec host's command** runs as given, its first word an absolute path or a command on the daemon's PATH. It runs without the daemon's `ATTN_HOME`: give the node's in the command.
@@ -293,10 +293,42 @@ vm: added to config.yaml; restarted the daemon; vm connected
 - **Offline,** a host ends nothing: its agents show as unknown until it is back. The daemon redials after 1 s, backing off to a minute.
 - **Nothing is lost:** the node logs each change on its own disk (`node/log`, up to 16 MiB not yet read by the Mac) and the Mac replays it once the stream is back. What the Mac couldn't read shows as a gap.
 - **One attn per node:** a node follows the first attn that reads its log; until one does, it is the attn's that put it there. `attn host take` releases an ssh host's; on another, on the host: `kill $(cat ~/.attn/node.pid)`, then `rm -r ~/.attn/node/log`.
-- **This Mac only:** Enter and `o` on a host's agent say where it runs. `attn new`, moves, resumes, replies and restarts work on this Mac's agents alone.
-- **Hooks on a host:** run `attn install hooks` there, with the node's home.
+- **On another host:** agents attn started there are entered, replied to and resumed as this Mac's (see Agents on a host). Moves into attn and restarts onto a new Claude work on this Mac's agents alone, and an exec host's agents can't be entered: run `attn attach <run id>` in its home.
+- **Hooks on an exec host:** run `attn install hooks` there, with the node's home.
 
 On the host, `attn node dial-stdio` writes one line, `attn dial-stdio`, starts `attn node serve` when none runs, then carries the stream. `attn node serve` serves `node.sock` (no TCP port) until SIGTERM; its tmux and agents run on after it. A node and a daemon never share a home.
+
+### Agents on a host
+
+An ssh host runs agents as this Mac does: attn starts them in its own tmux there, in your login shell's environment there, and the board enters, replies to and resumes them.
+
+```
+$ attn host add vm ssh dev@vm.example.com
+…
+vm: put attn's hooks in Claude's settings there, so each agent's turn reaches the board at once? attn host remove takes them out [y/N] y
+vm: attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first
+vm: added to config.yaml; restarted the daemon; vm connected
+on vm:
+✓ system   linux/amd64
+✓ machine  4 CPUs and 15.6 GB of memory
+✓ shell    bash (/bin/bash), its environment read in 0.2 s, which agents here start in
+✓ tmux     /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included
+✓ tmux     /usr/bin/tmux, not used: /usr/bin/tmux is tmux 3.4
+✗ claude   claude 2.1.322 at /home/dev/.local/bin/claude (on the login PATH alone), not signed in: attn host signin vm signs it in
+✓ hooks    installed in /home/dev/.claude/settings.json (11 events)
+✓ git      git 2.43.0
+✓ disk     41.2 GB free in /home/dev
+✓ node     kept by systemd (attn-node.service), lingering on; agents run in attn-tmux.scope
+```
+
+- **The doctor** (`attn doctor --host vm`, and the end of `attn host add`) is attn's own on the host: its system and memory, your login shell there, every tmux on its login PATH and the one attn uses (3.5 or later; replies need 3.7), Claude and whether it is signed in, attn's hooks, git, free space, and how the node is kept. Of `claude auth status` it reads only whether Claude is signed in and how, never the account's email or organization.
+- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them.
+- **Signing in:** `attn host signin vm` runs Claude's own sign-in there, over `ssh -t` in this terminal: open the link it prints, and paste the code back. `attn host list` says under its table whether Claude is signed in on each host. attn never copies your login.
+- **Starting one:** `N` on the board, `tab` to the host, then a folder there; or `attn new --host vm --dir ~/project`. Nothing of this Mac's environment goes along: Claude starts in your login shell's environment there, and is the claude that shell finds. It is refused, saying why, while the host is offline, Claude there isn't signed in, or its tmux is older than 3.5.
+- **Entering one:** Enter, `o` and `b` open it by `ssh -t` through attn's connection to the host, and `ctrl+\` brings the board back. ssh's escape character is off, so `~.` reaches Claude. A terminal type the host doesn't know is taken there as `xterm-256color`.
+- **Replies and `u`** work as on this Mac; `u` resumes it on its host, in its folder and conversation.
+- **Upgrades and restarts never end an agent:** where systemd keeps the node, attn's tmux there runs in a scope of its own, `attn-tmux.scope`.
+- **`attn host remove`** is refused while an agent runs there, saying how to end it.
 
 **On Linux,** attn runs as a node: the daemon's poll, attn's tmux and the hook spool, as on macOS; the board stays on the Mac. It needs the system's tmux 3.5 or later (Debian 13 has 3.5a; Ubuntu 24.04's 3.4 is too old). Replies, and restarts that save first, need tmux 3.7. `attn daemon install` refuses there. Setting the clock by more than a second while a node runs can lose hook events; `attn daemon restart` puts it back in step.
 

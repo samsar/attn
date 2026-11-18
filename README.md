@@ -21,7 +21,7 @@ attn started with running too many agents at once and losing track of which one 
 
 ## Requirements
 
-- **macOS.** A Linux machine can run agents for a Mac's board, as a host. The board itself is macOS-only for now.
+- **macOS.** A Linux machine your ssh reaches can run agents for a Mac's board, as a host: attn starts them there, and the board enters, replies to and resumes them. The board itself is macOS-only for now.
 - **Claude Code,** a current one (`claude update`).
 - **tmux 3.5 or later,** for the agents attn starts: `brew install tmux`.
 - **Go 1.21 or later,** to build it. The Makefile fetches the exact Go version that `go.mod` names.
@@ -81,7 +81,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 
 - **Your agents' own traffic.** Claude Code, OpenCode and every agent you run talk to their providers as they would without attn. attn doesn't proxy those calls or add its own.
 - **The chief of staff's errands, only when you turn them on.** With `chief: {errands: on}` in `~/.attn/config.yaml`, after an agent's turn an errand runs `claude -p` on Sonnet to keep its card current. The packet sent to your Claude plan holds the card, the agent's title and folder, recent events, your last prompt, the agent's last words, and a slice of the transcript cut to prompts, replies and one line per tool call (never a tool's output). Private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets (lower-case names included) are removed first, best effort. With `chief: {errands: [memory]}` (or `on`), memory's errands send your memory's notes and summaries (to merge them, on Haiku) and the chief's own conversation since its last handoff with your memory's newest lines (to write what should outlast it, on Sonnet), scrubbed the same way. Errands are off by default; `chief: off` stops the chief and every errand. The chief's memory itself stays in `attn.db`; without memory's errands it leaves your machine only in the desk's own prompt.
-- **Remote hosts, if you add them.** `attn host add` reaches a Linux machine by your ssh and pushes attn's Linux build there. An exec host in `hosts:` runs your command to reach another machine; attn's stream is not encrypted by attn, so use SSH or another encrypted transport.
+- **Remote hosts, if you add them.** `attn host add` reaches a Linux machine by your ssh and pushes attn's Linux build there. With your OK it puts attn's hooks in Claude's settings there, backed up first, and `attn host remove` takes them out. Agents it starts there get that machine's own login environment; nothing of this Mac's environment goes along. Of Claude's sign-in there, attn reads only whether it is signed in and how, never the account. An exec host in `hosts:` runs your command to reach another machine; attn's stream is not encrypted by attn, so use SSH or another encrypted transport.
 
 Nothing else leaves. The [operations guide](docs/operations.md#what-attn-reads-and-writes) lists every file attn reads and writes.
 

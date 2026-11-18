@@ -77,7 +77,7 @@ Moving between columns never changes an agent's state. Only what happens in the 
 A full card has three lines inside its outline:
 
 1. The state's glyph, the title (yours, or Claude's), and how long it has been in this state.
-2. Its folder. When the board holds agents of more than one harness, the harness comes first (`opencode · proj`). For an agent attn hosts, where it is open at the right: `in a tab`, `in a split`, `in a board` or `detached`.
+2. Its folder. When the board holds agents of more than one harness, the harness comes first (`opencode · proj`). For an agent attn hosts, where it is open at the right: `in a tab`, `in a split`, `in a board` or `detached`. An agent on another host names it first: `on vm · in a tab`.
 3. What's going on (`approve Bash: git push`, `turn done`, `waiting: review`), and how full its context window is (`ctx ━━━━ 63%`).
 
 A zen card has the first line and the third, without the context. The selected card is outlined in its state's color, its title bold. A column shows the cards that fit, with `▲ 3 more` and `▼ 7 more` for the rest, and scrolls to keep the selected one in view. A window too short for a card shows each agent on one line.
@@ -92,7 +92,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 `e` edits the card: its title, goal, done-when, where it stands, the next step, what it needs from you, decisions and links. Clear the title to get Claude's back.
 
-`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path), and Claude starts there in attn's tmux, as `attn new` does.
+`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`on vm` in the picker's first line): the folders are that host's, `~` is its home there, and Claude starts on it.
 
 ## Going into an agent
 
@@ -108,6 +108,8 @@ Three more keys open an agent outside the board, where the board runs in iTerm2,
 - `s` opens a shell in the agent's folder, beside the board. It works for any agent, ended ones too.
 
 An agent attn hosts is open in one place at a time.
+
+**An agent on another host** that attn started opens the same way, by `ssh -t` to that host, with `ctrl+\` bringing the board back; `o` and `b` open it in a new tab or split each time. One started in a terminal there can be seen on the board but not entered. `s` says how to open a shell there.
 
 To answer an approval or a question, go in, answer in Claude's prompt, and `ctrl+\` back.
 
