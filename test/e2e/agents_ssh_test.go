@@ -16,6 +16,7 @@ import (
 
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 const (
@@ -206,6 +207,19 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 	odd.send(t, "\x1c")
 	if err := odd.exited(t); err != nil {
 		t.Errorf("detached: %v", err)
+	}
+	// The board's own Enter: attn attach --board there, with no daemon on box
+	// to say its line, which shows the detach key alone.
+	board := runIn(t, exec.Command(s.bin, "attach", "--board", agent.ID), withTerm(s.env, "xterm-256color"))
+	board.waitFor(t, "the agent's screen in the board's terminal", func(screen string) bool {
+		return strings.Contains(screen, hostedMark) && strings.Contains(screen, tmux.DetachKey)
+	})
+	board.send(t, "\x1c")
+	if err := board.exited(t); err != nil {
+		t.Errorf("detached from the board's terminal: %v", err)
+	}
+	if live := awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return !a.Attached }); live.Activity == model.ActivityEnded {
+		t.Errorf("after the board's terminal detached: %+v", live)
 	}
 
 	// 8. A reply, confirmed by its hash.
