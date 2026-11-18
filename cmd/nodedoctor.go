@@ -1,0 +1,357 @@
+package cmd
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux"
+	"github.com/samsar/attn/internal/shellenv"
+)
+
+// What a host needs for agents: Claude asks for 4 GB of memory, and attn
+// warns below 1 GiB free in the home.
+const (
+	enoughMemory = 4 << 30
+	enoughDisk   = 1 << 30
+	// toolWait bounds asking git its version.
+	toolWait = 5 * time.Second
+)
+
+func newNodeDoctorCmd(d deps) *cobra.Command {
+	var (
+		asJSON bool
+		host   string
+	)
+	cmd := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check what this host has for agents (attn doctor --host runs it)",
+		Long: `Check what this host has for the agents attn starts here, in your login
+shell's environment, as they start in it: the system, its CPUs and memory
+(Claude asks for 4 GB), the login shell, each tmux on its PATH with its
+version and the one attn uses (3.5 or later; replies need 3.7), Claude
+and whether it is signed in, attn's hooks in its settings, git, free
+space in your home, how systemd keeps the node, and OpenCode. attn
+doctor --host runs it over ssh; --host names the host as the Mac does,
+for the commands it says to run there. --json answers in JSON. It changes
+nothing, and refuses on a Mac and in a daemon's home.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if host != "" && !config.ValidHostName(host) {
+				return fmt.Errorf("--host takes a host's name as config.yaml gives it, not %q", host)
+			}
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			if err := checkNodeHome(h, runtime.GOOS); err != nil {
+				return err
+			}
+			findings := lookAtHost(cmd.Context(), h, host).findings()
+			if asJSON {
+				return json.NewEncoder(d.stdout).Encode(diagnosisOf(findings))
+			}
+			if err := printFindings(d.stdout, findings); err != nil {
+				return err
+			}
+			if slices.ContainsFunc(findings, func(f finding) bool { return f.verdict == fail }) {
+				return exitCode(exitFailure)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "answer in JSON, as attn doctor --host reads it")
+	cmd.Flags().StringVar(&host, "host", "", "this host's name on the Mac, for the commands it says to run")
+	return cmd
+}
+
+// checkNodeHome refuses a node's doctor on a Mac, whose attn doctor is the
+// daemon's, and in a daemon's home.
+func checkNodeHome(h home.Home, goos string) error {
+	if goos == "darwin" {
+		return errors.New("on a Mac, attn doctor checks attn: attn node doctor is a host's")
+	}
+	if _, err := os.Stat(h.DB()); err == nil {
+		return fmt.Errorf("%s is a daemon's home (attn.db): attn doctor checks it", h.Path)
+	}
+	return nil
+}
+
+// hostLook is what attn node doctor read of the host it runs on: the login
+// shell, how long it took, and its environment and PATH (else why not),
+// with this process's own PATH beside; the machine; each tmux on the
+// login PATH; Claude, where it is, its version and sign-in; its settings;
+// git; free space in the home; how systemd keeps the node; OpenCode.
+type hostLook struct {
+	host, shell, userHome string
+	env                   []string
+	envErr                error
+	took                  time.Duration
+	path, ownPath         string
+
+	cpus     int
+	memory   int64
+	free     uint64
+	freeErr  error
+	tmux     []tmux.Candidate
+	claude   string
+	version  string
+	auth     harness.Auth
+	authErr  error
+	settings string
+	doc      []byte
+	docErr   error
+	git      string
+	gitErr   error
+	keeping  daemon.Keeping
+	opencode string
+}
+
+// lookAtHost reads what this host has for agents, host being its name on
+// the Mac.
+func lookAtHost(ctx context.Context, h home.Home, host string) hostLook {
+	l := hostLook{host: host, ownPath: os.Getenv("PATH"), cpus: runtime.NumCPU(), keeping: daemon.KeepingOf(ctx, h)}
+	var homeErr error
+	l.userHome, homeErr = os.UserHomeDir()
+	began := time.Now()
+	l.shell, l.envErr = shellenv.Shell(ctx, procutil.Run, os.Environ(), shellenv.UserName())
+	if l.envErr == nil {
+		l.env, l.envErr = daemon.HostLoginEnv(ctx)
+	}
+	l.took = time.Since(began)
+	l.path = cmp.Or(lookupEnvIn(l.env, "PATH"), l.ownPath)
+	l.memory = memTotal()
+	l.free, l.freeErr = freeSpace(l.userHome)
+	if homeErr != nil {
+		l.freeErr = homeErr
+	}
+	l.tmux = tmux.New(h.Tmux(), tmux.Options{Env: l.env, Homebrew: []string{},
+		LookPaths: func(file string) []string { return tmux.OnPath(l.path, file) }}).Candidates(ctx)
+	if found := tmux.OnPath(l.path, "claude"); len(found) > 0 {
+		l.claude = found[0]
+		l.version = claude.InstalledVersion(l.claude)
+		env := l.env
+		if env == nil {
+			env = os.Environ()
+		}
+		l.auth, l.authErr = claude.AuthOf(ctx, procutil.Run, l.claude, env, h.Path)
+	}
+	dir := filepath.Join(l.userHome, ".claude")
+	if d := lookupEnvIn(l.env, config.ClaudeHomeEnv); filepath.IsAbs(d) {
+		dir = d
+	}
+	l.settings = filepath.Join(dir, "settings.json")
+	l.doc, l.docErr = os.ReadFile(l.settings)
+	if homeErr != nil && l.docErr != nil {
+		l.docErr = homeErr
+	}
+	if found := tmux.OnPath(l.path, "git"); len(found) > 0 {
+		out, err := procutil.Run(ctx, procutil.Cmd{Path: found[0], Args: []string{"--version"}, Env: l.env, Timeout: toolWait, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
+		l.git, l.gitErr = strings.TrimSpace(strings.TrimPrefix(string(out), "git version ")), err
+	}
+	if found := tmux.OnPath(l.path, "opencode"); len(found) > 0 {
+		l.opencode = found[0]
+	}
+	return l
+}
+
+// findings is what the host has for agents, in Topics' order.
+func (l hostLook) findings() []finding {
+	out := []finding{
+		{pass, "system", runtime.GOOS + "/" + runtime.GOARCH},
+		l.machineFinding(),
+		l.shellFinding(),
+	}
+	out = append(out, l.tmuxFindings()...)
+	out = append(out, l.claudeFinding(), hooksFinding(l.settings, l.doc, l.docErr, l.fix("attn host add", "--hooks")), l.gitFinding(),
+		l.diskFinding(), l.nodeFinding())
+	if l.opencode != "" {
+		out = append(out, finding{pass, "opencode", "installed at " + l.opencode + "; attn observes it on this Mac only, for now"})
+	}
+	return out
+}
+
+// fix is command for this host, as the Mac names it: attn host signin box.
+func (l hostLook) fix(command, flag string) string {
+	words := []string{command, cmp.Or(l.host, "<host>")}
+	if flag != "" {
+		words = append(words, flag)
+	}
+	return strings.Join(words, " ")
+}
+
+func (l hostLook) machineFinding() finding {
+	cpus := count(l.cpus, "CPU")
+	switch {
+	case l.memory == 0:
+		return finding{warn, "machine", cpus + "; its memory can't be read"}
+	case l.memory < enoughMemory:
+		return finding{warn, "machine", fmt.Sprintf("%s and %s of memory, where Claude asks for 4 GB", cpus, gigabytes(float64(l.memory)))}
+	}
+	return finding{pass, "machine", fmt.Sprintf("%s and %s of memory", cpus, gigabytes(float64(l.memory)))}
+}
+
+func (l hostLook) shellFinding() finding {
+	if l.envErr != nil {
+		return finding{fail, "shell", fmt.Sprintf("can't read the login shell's environment, which agents here start in: %v", l.envErr)}
+	}
+	return finding{pass, "shell", fmt.Sprintf("%s (%s), its environment read in %.1f s, which agents here start in", filepath.Base(l.shell), l.shell, l.took.Seconds())}
+}
+
+// tmuxFindings names each tmux on the login PATH: the one attn uses, and
+// whether replies work with it; one too old; or, where none will do, what
+// to put on the login PATH.
+func (l hostLook) tmuxFindings() []finding {
+	if len(l.tmux) == 0 {
+		return []finding{{fail, "tmux", "none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)"}}
+	}
+	used := slices.IndexFunc(l.tmux, func(c tmux.Candidate) bool { return c.Why == "" })
+	var out []finding
+	for i, c := range l.tmux {
+		switch {
+		case i == used && !(tmux.Binary{Version: c.Version}).SaysPaste():
+			out = append(out, finding{warn, "tmux", fmt.Sprintf("%s, tmux %s: attn starts agents with it, but replies need 3.7 or later: put a newer tmux first on the login PATH", c.Path, c.Version)})
+		case i == used:
+			out = append(out, finding{pass, "tmux", fmt.Sprintf("%s, tmux %s: attn starts agents with it, replies included", c.Path, c.Version)})
+		case used < 0:
+			out = append(out, finding{fail, "tmux", fmt.Sprintf("%s: attn starts agents in tmux 3.5 or later: put one on the login PATH, which attn tries in order", c.Why)})
+		default:
+			out = append(out, finding{pass, "tmux", fmt.Sprintf("%s, not used: %s", c.Path, c.Why)})
+		}
+	}
+	return out
+}
+
+func (l hostLook) claudeFinding() finding {
+	if l.claude == "" {
+		return finding{fail, "claude", "not on the login PATH: install Claude Code there (https://code.claude.com/docs/en/setup)"}
+	}
+	where := l.claude
+	if l.version != "" {
+		where = "claude " + l.version + " at " + l.claude
+	}
+	if len(tmux.OnPath(l.ownPath, "claude")) == 0 {
+		where += " (on the login PATH alone)"
+	}
+	switch {
+	case l.authErr != nil:
+		return finding{warn, "claude", fmt.Sprintf("%s; attn can't tell whether it is signed in: %v", where, l.authErr)}
+	case !l.auth.SignedIn:
+		return finding{fail, "claude", fmt.Sprintf("%s, not signed in: %s signs it in", where, l.fix("attn host signin", ""))}
+	case l.auth.Method != "":
+		return finding{pass, "claude", fmt.Sprintf("%s, signed in (%s)", where, l.auth.Method)}
+	}
+	return finding{pass, "claude", where + ", signed in"}
+}
+
+func (l hostLook) gitFinding() finding {
+	switch {
+	case l.git == "" && l.gitErr == nil:
+		return finding{warn, "git", "not on the login PATH: agents here can't commit"}
+	case l.gitErr != nil:
+		return finding{warn, "git", fmt.Sprintf("can't ask git its version: %v", l.gitErr)}
+	}
+	return finding{pass, "git", "git " + l.git}
+}
+
+func (l hostLook) diskFinding() finding {
+	switch {
+	case l.freeErr != nil:
+		return finding{warn, "disk", fmt.Sprintf("can't read the free space in %s: %v", cmp.Or(l.userHome, "your home"), l.freeErr)}
+	case l.free < enoughDisk:
+		return finding{warn, "disk", fmt.Sprintf("%s free in %s, under 1 GB", gigabytes(float64(l.free)), l.userHome)}
+	}
+	return finding{pass, "disk", fmt.Sprintf("%s free in %s", gigabytes(float64(l.free)), l.userHome)}
+}
+
+func (l hostLook) nodeFinding() finding {
+	k := l.keeping
+	switch {
+	case !k.Systemd:
+		return finding{pass, "node", "no systemd: the node runs detached until it or the machine stops, and the Mac's next dial starts it"}
+	case !k.Lingers:
+		return finding{warn, "node", fmt.Sprintf("lingering is off, so systemd keeps no node: it runs detached; sudo loginctl enable-linger %s there turns it on", k.User)}
+	case !k.Keeps:
+		return finding{warn, "node", "lingering is on, but systemd's user manager doesn't answer: the node runs detached"}
+	case k.Running:
+		return finding{pass, "node", "kept by systemd (" + daemon.NodeUnit + "), lingering on; agents run in " + daemon.TmuxUnit}
+	}
+	return finding{pass, "node", "systemd keeps the node (lingering on); the Mac's next dial starts it as " + daemon.NodeUnit}
+}
+
+// diagnosisOf is findings as attn node doctor --json answers them.
+func diagnosisOf(findings []finding) hostinstall.Diagnosis {
+	d := hostinstall.Diagnosis{Findings: make([]hostinstall.Finding, 0, len(findings))}
+	for _, f := range findings {
+		d.Findings = append(d.Findings, hostinstall.Finding{Verdict: verdictWords[f.verdict], Topic: f.topic, Text: f.text})
+	}
+	return d
+}
+
+// verdictWords is each verdict as a host's doctor says it.
+var verdictWords = map[verdict]string{pass: hostinstall.VerdictPass, warn: hostinstall.VerdictWarn, fail: hostinstall.VerdictFail}
+
+// memTotal is the machine's memory in bytes, from /proc/meminfo; 0 where
+// it can't be read.
+func memTotal() int64 {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	lines := bufio.NewScanner(bytes.NewReader(b))
+	for lines.Scan() {
+		fields := strings.Fields(lines.Text())
+		if len(fields) == 3 && fields[0] == "MemTotal:" && fields[2] == "kB" {
+			kib, err := strconv.ParseInt(fields[1], 10, 64)
+			if err == nil {
+				return kib << 10
+			}
+		}
+	}
+	return 0
+}
+
+// freeSpace is the space free to this user in dir's file system.
+func freeSpace(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:unconvert // Bsize's type differs by system
+}
+
+// gigabytes says n bytes in GiB as a person reads memory: 3.8 GB.
+func gigabytes(n float64) string {
+	return strconv.FormatFloat(n/(1<<30), 'f', 1, 64) + " GB"
+}
+
+// lookupEnvIn is the value of the last of env's variables named key.
+func lookupEnvIn(env []string, key string) string {
+	for _, kv := range slices.Backward(env) {
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}

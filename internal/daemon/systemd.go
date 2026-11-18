@@ -226,3 +226,29 @@ func keptBy(getenv func(string) string, cgroup []byte) model.HostKept {
 	}
 	return model.HostKept{By: model.KeptBySystemd, Unit: unit}
 }
+
+// Keeping is how systemd keeps a home's node on this machine, as its
+// doctor says it: the account; whether systemd-run is there, the user's
+// manager lingers, and it can keep a node (it lingers and answers); and
+// whether the home's unit runs now.
+type Keeping struct {
+	User                    string
+	Systemd, Lingers, Keeps bool
+	Running                 bool
+}
+
+// KeepingOf is how this machine's systemd keeps h's node.
+func KeepingOf(ctx context.Context, h home.Home) Keeping {
+	return thisSystemd().keeping(ctx, h)
+}
+
+func (s *systemd) keeping(ctx context.Context, h home.Home) Keeping {
+	k := Keeping{User: s.user}
+	if s.lookPath == nil {
+		return k
+	}
+	_, err := s.lookPath("systemd-run")
+	k.Systemd, k.Lingers, k.Keeps = err == nil, s.lingers(), s.keeps()
+	k.Running = k.Keeps && s.unitState(ctx, nodeUnit(h)) != ""
+	return k
+}

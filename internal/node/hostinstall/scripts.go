@@ -9,7 +9,9 @@ package hostinstall
 
 // probeScript says what the host is and what ~/.attn holds. Its arguments
 // are pairs of a build's directory name and SHA-256: has=<name> says that
-// build is there and hashes right.
+// build is there and hashes right. It counts the sessions of attn's tmux
+// with the tmux recorded as starting its server, else the first on PATH:
+// a host's PATH here may find an older tmux than the one attn runs.
 const probeScript = `h=$HOME/.attn
 echo "os=$(uname -s)"
 echo "arch=$(uname -m)"
@@ -33,8 +35,14 @@ if [ -f "$h/.attn-home" ] && [ ! -L "$h" ]; then
 	if [ -f "$h/node/log/log.json" ]; then echo "log=$(head -c 4096 "$h/node/log/log.json")"; fi
 	if [ -L "$h/bin/attn" ]; then echo "current=$(readlink "$h/bin/attn")"; fi
 	echo "size=$(du -sk "$h" 2>/dev/null | cut -f 1)"
-	if [ -S "$h/tmux/sock" ] && command -v tmux >/dev/null 2>&1; then
-		echo "sessions=$(tmux -S "$h/tmux/sock" list-sessions 2>/dev/null | wc -l)"
+	if [ -S "$h/tmux/sock" ]; then
+		t=$(head -n 1 "$h/tmux/binary" 2>/dev/null)
+		case $t in
+		/*) [ -x "$t" ] || t= ;;
+		*) t= ;;
+		esac
+		if [ -z "$t" ]; then t=$(command -v tmux 2>/dev/null); fi
+		if [ -n "$t" ]; then echo "sessions=$("$t" -S "$h/tmux/sock" list-sessions 2>/dev/null | wc -l)"; fi
 	fi
 	while [ $# -ge 2 ]; do
 		if [ -f "$h/builds/$1/attn" ] && [ "$(sum "$h/builds/$1/attn")" = "$2" ]; then echo "has=$1"; fi
@@ -115,14 +123,22 @@ b=$1
 shift
 exec "$ATTN_HOME/builds/$b/attn" node install "$@"`
 
-// removeScript takes attn off the host: bin/attn first, so no new dial
-// starts a node; then the node, by its unit and by node.pid, the latter
-// only when it runs one of the home's builds; lingering off where attn
-// turned it on; then the home, only a directory with attn's marker and no
-// attn.db. Last, any process still running one of its builds (one a dial
-// started meanwhile) is killed, and it says what is left. A process runs a
-// build when its executable is one, or its argv[0] where an emulator takes
-// the executable's place.
+// hooksScript runs attn node hooks $1 (install or uninstall) in ~/.attn,
+// by its current build.
+const hooksScript = `ATTN_HOME=$HOME/.attn
+export ATTN_HOME
+exec "$ATTN_HOME/bin/attn" node hooks "$1"`
+
+// removeScript takes attn off the host, refusing while attn's tmux holds
+// a session (counted as the probe counts them): bin/attn first, so no new
+// dial starts a node; then the node, by its unit and by node.pid, the
+// latter only when it runs one of the home's builds; attn's tmux server,
+// idle, and its scope; lingering off where attn turned it on; then the
+// home, only a directory with attn's marker and no attn.db. Last, any
+// process still running one of its builds (one a dial started meanwhile)
+// is killed, and it says what is left. A process runs a build when its
+// executable is one, or its argv[0] where an emulator takes the
+// executable's place.
 const removeScript = `h=$HOME/.attn
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export XDG_RUNTIME_DIR
@@ -131,6 +147,15 @@ if [ ! -e "$h" ]; then echo gone=1; exit 0; fi
 if [ ! -f "$h/.attn-home" ]; then echo refused=foreign; exit 3; fi
 if [ -e "$h/attn.db" ]; then echo refused=daemon; exit 3; fi
 r=$(cd "$h" && pwd -P) || exit 4
+t=$(head -n 1 "$h/tmux/binary" 2>/dev/null)
+case $t in
+/*) [ -x "$t" ] || t= ;;
+*) t= ;;
+esac
+if [ -z "$t" ]; then t=$(command -v tmux 2>/dev/null); fi
+n=0
+if [ -S "$h/tmux/sock" ] && [ -n "$t" ]; then n=$("$t" -S "$h/tmux/sock" list-sessions 2>/dev/null | wc -l); fi
+if [ $((n + 0)) -gt 0 ]; then echo refused=sessions; exit 3; fi
 ours() {
 	case $(readlink "/proc/$1/exe" 2>/dev/null) in
 	"$r"/builds/*) return 0 ;;
@@ -161,6 +186,8 @@ if [ -n "$p" ] && ours "$p"; then
 elif [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
 	echo "node_left=$p"
 fi
+if [ -S "$h/tmux/sock" ] && [ -n "$t" ]; then "$t" -S "$h/tmux/sock" kill-server >/dev/null 2>&1; fi
+if command -v systemctl >/dev/null 2>&1; then systemctl --user stop attn-tmux.scope >/dev/null 2>&1; fi
 if [ -f "$h/node/install.json" ] && grep -q "linger.:.attn" "$h/node/install.json"; then
 	if loginctl disable-linger >/dev/null 2>&1; then echo linger=off; else echo linger=left; fi
 fi

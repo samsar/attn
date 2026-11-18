@@ -232,17 +232,7 @@ func addAttnHooks(doc []byte, attn string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return settings.AddHooks(doc, attnHooks(attn))
-}
-
-// attnHooks is attn's hooks with attn at path, the absolute file Claude
-// runs for each event.
-func attnHooks(attn string) []settings.Hook {
-	hooks := make([]settings.Hook, 0, len(claude.Hooks))
-	for _, h := range claude.Hooks {
-		hooks = append(hooks, settings.Hook{Event: h.Event, Command: claude.HookCommandAt(h.Event, attn), Async: h.Async, Timeout: h.Timeout})
-	}
-	return hooks
+	return settings.AddHooks(doc, claude.SettingsHooks(attn))
 }
 
 // settingsPath is the Claude settings file attn's hooks go in, in the

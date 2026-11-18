@@ -232,7 +232,7 @@ func TestInstallHooksRefusesASettingsFileItCantRead(t *testing.T) {
 
 func installed(t *testing.T) string {
 	t.Helper()
-	b, err := settings.AddHooks([]byte(userSettings), attnHooks(testAttn))
+	b, err := settings.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestDoctorFindsWhatsBroken(t *testing.T) {
 }
 
 func TestDoctorOnHooks(t *testing.T) {
-	partial, err := settings.AddHooks([]byte(userSettings), attnHooks(testAttn)[:3])
+	partial, err := settings.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn)[:3])
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -317,3 +317,20 @@ func TestTheTmuxScope(t *testing.T) {
 		t.Errorf("a detached node's scope: %+v", sc)
 	}
 }
+
+// A node's doctor says whether systemd is there, lingers, keeps a node,
+// and runs the home's unit now.
+func TestKeeping(t *testing.T) {
+	h := home.Home{Path: "/srv/attn-home"}
+	f := &fakeSystemd{state: "active"}
+	if got := f.systemd(t, true, true).keeping(t.Context(), h); got != (Keeping{User: "dev", Systemd: true, Lingers: true, Keeps: true, Running: true}) {
+		t.Errorf("kept: %+v", got)
+	}
+	f = &fakeSystemd{}
+	if got := f.systemd(t, false, true).keeping(t.Context(), h); got != (Keeping{User: "dev", Systemd: true}) {
+		t.Errorf("lingering off: %+v", got)
+	}
+	if got := (&systemd{}).keeping(t.Context(), h); got != (Keeping{}) {
+		t.Errorf("no systemd: %+v", got)
+	}
+}

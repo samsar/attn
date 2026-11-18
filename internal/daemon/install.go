@@ -153,6 +153,10 @@ func InstallNode(ctx context.Context, o NodeInstallOptions) (hostinstall.Install
 	o.prune(builds, []string{name, previous}, note)
 	linger := o.linger(ctx, rec, note)
 	next := hostinstall.Record{Build: o.Build, Previous: previous, At: o.now().UTC(), By: o.Attn, Linger: linger}
+	if rec != nil {
+		// attn node hooks keeps these; an install leaves them as they are.
+		next.Hooks, next.Settings = rec.Hooks, rec.Settings
+	}
 	if rec == nil || rec.Build != next.Build || rec.Previous != next.Previous || rec.By != next.By || rec.Linger != next.Linger {
 		if err := writeRecord(h, next); err != nil {
 			return hostinstall.Installed{}, err

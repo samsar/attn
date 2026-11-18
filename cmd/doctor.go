@@ -27,6 +27,7 @@ import (
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
+	"github.com/samsar/attn/internal/safefile"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -49,7 +50,8 @@ type finding struct {
 }
 
 func newDoctorCmd(d deps) *cobra.Command {
-	return &cobra.Command{
+	var host string
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check that attn can see your Claude sessions, and that their hooks reach it",
 		Long: `Check what attn depends on, and say how to fix what isn't right: that attn on
@@ -60,12 +62,25 @@ enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from; how the daemon and the hook events
 reaching it are doing, and the tmux attn new starts agents in, with
 attn's own tmux server. It changes nothing and never starts the daemon,
-a tmux server or OpenCode. It exits 1 when something is broken.`,
+a tmux server or OpenCode. It exits 1 when something is broken.
+
+--host <name> checks a host instead: how attn reaches it, its node's
+build and how it is kept, and the last gap in its log, then, for an ssh
+host, what the host has for agents, as attn node doctor says there (its
+login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			findings := diagnose(cmd.Context(), d)
-			if err := printFindings(d.stdout, findings); err != nil {
-				return err
+			var findings []finding
+			if host != "" {
+				var err error
+				if findings, err = diagnoseHost(cmd.Context(), d, host); err != nil {
+					return err
+				}
+			} else {
+				findings = diagnose(cmd.Context(), d)
+				if err := printFindings(d.stdout, findings); err != nil {
+					return err
+				}
 			}
 			for _, f := range findings {
 				if f.verdict == fail {
@@ -75,6 +90,57 @@ a tmux server or OpenCode. It exits 1 when something is broken.`,
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&host, "host", "", "check this host, by its name in config.yaml, instead of this Mac")
+	return cmd
+}
+
+// diagnoseHost prints, and returns, what attn finds of host: on this Mac,
+// how it reaches the host, its node's build and how it is kept, and its
+// log's last gap; then what the host has for agents, as its doctor says
+// there through attn's ssh connection, for an ssh host. An exec host has
+// no such connection: its doctor is attn node doctor, run in its home.
+func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
+	h, err := home.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	f, err := safefile.Read(h.Config(), 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("read config.yaml: %w", err)
+	}
+	file, problems := config.Parse(f.Data)
+	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == name })
+	switch {
+	case len(problems) > 0:
+		return nil, fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
+	case i < 0:
+		return nil, fmt.Errorf("config.yaml names no host %s: attn host list lists them", name)
+	}
+	_, c, err := d.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held, err := c.Hosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	j := slices.IndexFunc(held.Hosts, func(x model.Host) bool { return x.Name == name })
+	if j < 0 {
+		return nil, fmt.Errorf("the daemon doesn't hold %s yet: attn daemon restart reads config.yaml again", name)
+	}
+	findings := reachFindings(held.Hosts[j])
+	if err := printFindings(d.stdout, findings); err != nil {
+		return nil, err
+	}
+	if file.Hosts[i].SSH == "" {
+		f := finding{warn, "doctor", "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"}
+		return append(findings, f), printFindings(d.stdout, []finding{f})
+	}
+	side, err := d.host(h, name, file.Hosts[i].SSH)
+	if err != nil {
+		return nil, err
+	}
+	return append(findings, d.sayDoctor(ctx, name, side)...), nil
 }
 
 func diagnose(ctx context.Context, d deps) []finding {
@@ -167,8 +233,15 @@ func checkPath(d deps) finding {
 // and don't turn hooks off.
 func checkHooks(path string) finding {
 	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, err)}
+	return hooksFinding(path, b, err, "attn install hooks")
+}
+
+// hooksFinding says whether b, Claude's settings at path as read (readErr
+// for one that couldn't be), runs all of attn's hooks and leaves hooks on;
+// fix is the command that puts them there.
+func hooksFinding(path string, b []byte, readErr error, fix string) finding {
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, readErr)}
 	}
 	r, err := settings.Inspect(b, claude.IsHookCommand)
 	switch {
@@ -177,12 +250,12 @@ func checkHooks(path string) finding {
 	case r.Disabled:
 		return finding{fail, "hooks", path + " turns every hook off (disableAllHooks)"}
 	case len(r.Events) == 0:
-		return finding{warn, "hooks", fmt.Sprintf("not installed in %s; attn install hooks has sessions report their turns as they happen, where the poll sees them every 2 to 15s", path)}
+		return finding{warn, "hooks", fmt.Sprintf("not installed in %s; %s has sessions report their turns as they happen, where the poll sees them every 2 to 15s", path, fix)}
 	}
 	missing := missingHooks(r.Events)
 	if len(missing) > 0 {
-		return finding{warn, "hooks", fmt.Sprintf("installed in %s for %d of %d events, without %v; attn install hooks adds them",
-			path, len(claude.Hooks)-len(missing), len(claude.Hooks), missing)}
+		return finding{warn, "hooks", fmt.Sprintf("installed in %s for %d of %d events, without %v; %s adds them",
+			path, len(claude.Hooks)-len(missing), len(claude.Hooks), missing, fix)}
 	}
 	return finding{pass, "hooks", fmt.Sprintf("installed in %s (%d events)", path, len(claude.Hooks))}
 }

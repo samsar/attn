@@ -23,7 +23,8 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 		Use:   "remove <name>",
 		Short: "Take attn off a host, and the host out of config.yaml",
 		Long: `Take attn off an ssh host and the host off this Mac: its node stops,
-lingering goes off if attn turned it on, ~/.attn there is removed, and
+lingering goes off if attn turned it on, the hooks attn put in Claude's
+settings there come out, ~/.attn there is removed, and
 the host leaves config.yaml, attn's ssh master for it closed and the
 daemon restarted. Claude's files there stay, and so do the sessions of
 the agents that leave the board. It refuses while attn's tmux there holds
@@ -106,6 +107,9 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	}
 	log, closeLog := hostLog(h)
 	defer closeLog()
+	if probe.Record != nil && probe.Record.Hooks == hostinstall.HooksAttn {
+		takeHooksOut(ctx, d, side, name, probe.Record.Settings)
+	}
 	r, err := side.Remove(ctx)
 	if err != nil {
 		log.Warn("host remove failed", "host", name, "why", textutil.Clean(err.Error(), 200))
@@ -113,6 +117,21 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	}
 	log.Info("host removed", "host", name, "stopped", r.Stopped, "linger", r.Linger)
 	return d.unhold(ctx, h, name, side, lock, removedWords(r))
+}
+
+// takeHooksOut takes the hooks attn put in Claude's settings on host name
+// out, before the rest of attn goes. Where it can't, it says what stays,
+// and the removal goes on: each hook left runs an attn that is gone, and
+// exits 0 printing nothing.
+func takeHooksOut(ctx context.Context, d deps, side hostSide, name, settings string) {
+	hooked, err := side.Hooks(ctx, false)
+	switch {
+	case err != nil:
+		fmt.Fprintf(d.stdout, "%s: attn's hooks stay in %s (%s); without attn each exits 0 and prints nothing: edit them out there by hand\n",
+			name, settings, textutil.Clean(err.Error(), 200))
+	case hooked.Changed:
+		fmt.Fprintf(d.stdout, "%s: attn's hooks taken out of %s\n", name, hooked.Path)
+	}
 }
 
 // removeQuestion names what attn host remove takes off the host and what
@@ -124,6 +143,9 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 	}
 	if probe.Record != nil && probe.Record.Linger == hostinstall.LingerAttn {
 		goes = append(goes, "lingering, which attn turned on")
+	}
+	if probe.Record != nil && probe.Record.Hooks == hostinstall.HooksAttn {
+		goes = append(goes, "attn's hooks in "+probe.Record.Settings)
 	}
 	agents := "No agent there is on the board."
 	if list, err := c.Agents(ctx); err == nil {

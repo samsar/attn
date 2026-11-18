@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
@@ -96,6 +97,16 @@ func HookCommand(event string) string { return "attn hook " + event + " 2>/dev/n
 // attn. A path a shell would read specially is single-quoted.
 func HookCommandAt(event, attn string) string {
 	return shellQuote(attn) + " hook " + event + " 2>/dev/null || true"
+}
+
+// SettingsHooks is attn's hooks with attn at path, as they go in Claude's
+// settings, each running that file directly (HookCommandAt).
+func SettingsHooks(attn string) []settings.Hook {
+	hooks := make([]settings.Hook, 0, len(Hooks))
+	for _, h := range Hooks {
+		hooks = append(hooks, settings.Hook{Event: h.Event, Command: HookCommandAt(h.Event, attn), Async: h.Async, Timeout: h.Timeout})
+	}
+	return hooks
 }
 
 // IsHookCommand reports whether command is one of attn's hooks for any

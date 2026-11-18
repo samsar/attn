@@ -31,6 +31,7 @@ const (
 	pushWait    = 10 * time.Minute
 	pushStall   = 60 * time.Second
 	installWait = 60 * time.Second
+	hooksWait   = 30 * time.Second
 	removeWait  = 60 * time.Second
 	// roomFactor is how many times a build's size the host's home must
 	// have free before a push: the push's copy, the build in place, and
@@ -260,6 +261,27 @@ func (h *Host) Install(ctx context.Context, b Build, take, linger bool) (Install
 	return in, nil
 }
 
+// Hooks has attn node hooks put attn's hooks in Claude's settings there,
+// or take them out (install false), and reads its answer strictly.
+func (h *Host) Hooks(ctx context.Context, install bool) (Hooked, error) {
+	verb := "uninstall"
+	if install {
+		verb = "install"
+	}
+	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: hooksScript, Args: []string{verb}, Timeout: hooksWait})
+	if err != nil {
+		return Hooked{}, err
+	}
+	var hooked Hooked
+	if err := strictJSON(out, &hooked); err != nil {
+		return Hooked{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
+	}
+	if err := hooked.valid(); err != nil {
+		return Hooked{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
+	}
+	return hooked, nil
+}
+
 // Removed is what the removal did on the host.
 type Removed struct {
 	// Gone reports that no ~/.attn is left; Stopped that it stopped a node.
@@ -274,15 +296,21 @@ type Removed struct {
 
 var removeKeys = map[string]*regexp.Regexp{
 	"gone": flag, "stopped": flag, "linger": regexp.MustCompile(`^(off|left)$`), "node_left": digits, "straggler": flag,
-	"home_left": flag, "refused": regexp.MustCompile(`^(symlink|foreign|daemon)$`),
+	"home_left": flag, "refused": regexp.MustCompile(`^(symlink|foreign|daemon|sessions)$`),
 }
 
-// Remove takes attn off the host: its node, lingering where attn turned
-// it on, and ~/.attn. Run again, it finishes a removal cut off.
+// Remove takes attn off the host: its node, its idle tmux server and that
+// server's scope, lingering where attn turned it on, and ~/.attn. It
+// refuses while attn's tmux there holds a session. Run again, it finishes
+// a removal cut off.
 func (h *Host) Remove(ctx context.Context) (Removed, error) {
 	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: removeScript, Timeout: removeWait})
 	a, aerr := readAnswer(out, removeKeys, "straggler")
-	if refused := a.get("refused"); refused != "" {
+	switch refused := a.get("refused"); refused {
+	case "":
+	case "sessions":
+		return Removed{}, fmt.Errorf("%w: attn's tmux on %s holds a session again: end its agents there, then remove %s", ErrRefused, h.Name, h.Name)
+	default:
 		return Removed{}, fmt.Errorf("%w: %s's ~/.attn is %s, which attn doesn't remove", ErrRefused, h.Name, map[string]string{
 			"symlink": "a symlink", "foreign": "not attn's (no .attn-home)", "daemon": "an attn daemon's home (attn.db)",
 		}[refused])

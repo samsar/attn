@@ -53,11 +53,16 @@ type hostSide interface {
 	Build(arch string) (hostinstall.Build, error)
 	Push(ctx context.Context, p hostinstall.Probe, b hostinstall.Build, progress func(sent int64)) (hostinstall.Pushed, error)
 	Install(ctx context.Context, b hostinstall.Build, take, linger bool) (hostinstall.Installed, error)
+	Hooks(ctx context.Context, install bool) (hostinstall.Hooked, error)
+	Doctor(ctx context.Context) (hostinstall.Diagnosis, error)
 	Remove(ctx context.Context) (hostinstall.Removed, error)
 	// Hello dials the host's node and returns its handshake.
 	Hello(ctx context.Context) (wire.Hello, error)
 	// Close closes attn's master for the host and removes its socket.
 	Close(ctx context.Context) error
+	// Terminal is ssh's argv to run attn with args there in this terminal
+	// (sshconn.Conn.Terminal).
+	Terminal(args ...string) ([]string, error)
 }
 
 // sshSide is hostSide over the system's ssh.
@@ -105,8 +110,10 @@ func (s *sshSide) Hello(ctx context.Context) (wire.Hello, error) {
 
 func (s *sshSide) Close(ctx context.Context) error { return s.conn.Exit(ctx) }
 
+func (s *sshSide) Terminal(args ...string) ([]string, error) { return s.conn.Terminal(args...) }
+
 func newHostAddCmd(d deps) *cobra.Command {
-	var linger bool
+	var linger, hooks bool
 	cmd := &cobra.Command{
 		Use:   "add <name> ssh <destination>",
 		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
@@ -121,22 +128,27 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
-Nothing of attn's goes outside ~/.attn there but lingering, if you say so.
-Run again, it puts right what it finds wrong.`,
+It asks to put attn's hooks in Claude's settings there, so each agent's
+turn reaches the board at once (--hooks answers yes; with no terminal the
+answer is no); attn host remove takes out exactly what it put in. Last,
+it says what the host has for agents, as attn doctor --host does.
+Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
+if you say so. Run again, it puts right what it finds wrong.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if args[1] != "ssh" {
 				return fmt.Errorf("attn host add takes ssh hosts: attn host add %s ssh <destination>; an exec host is written in config.yaml by hand", args[0])
 			}
-			return d.putOn(cmd.Context(), putting{name: args[0], dest: args[2], linger: linger})
+			return d.putOn(cmd.Context(), putting{name: args[0], dest: args[2], linger: linger, hooks: hooks})
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
 	return cmd
 }
 
 func newHostTakeCmd(d deps) *cobra.Command {
-	var linger, yes bool
+	var linger, hooks, yes bool
 	cmd := &cobra.Command{
 		Use:   "take <name> [ssh <destination>]",
 		Short: "Follow a host's node another attn follows, from this Mac",
@@ -147,7 +159,7 @@ is the one config.yaml names, or a new one given as add takes it. It asks
 first (--yes answers yes).`,
 		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p := putting{name: args[0], take: true, linger: linger, yes: yes}
+			p := putting{name: args[0], take: true, linger: linger, hooks: hooks, yes: yes}
 			switch {
 			case len(args) == 3 && args[1] == "ssh":
 				p.dest = args[2]
@@ -158,6 +170,7 @@ first (--yes answers yes).`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
 	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
 	return cmd
 }
@@ -167,15 +180,15 @@ first (--yes answers yes).`,
 // this run made ~/.attn there; the build put there and the bytes sent; the
 // host, this Mac's home and its daemon.
 type putting struct {
-	name, dest        string
-	take, linger, yes bool
-	repair, made      bool
-	build             string
-	sent              int64
-	side              hostSide
-	out               io.Writer
-	h                 home.Home
-	c                 *client.Client
+	name, dest               string
+	take, linger, hooks, yes bool
+	repair, made             bool
+	build                    string
+	sent                     int64
+	side                     hostSide
+	out                      io.Writer
+	h                        home.Home
+	c                        *client.Client
 }
 
 // hostLog appends to the daemon's log, where a person reads what attn did
@@ -327,9 +340,7 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 		return fmt.Errorf("%s: installing it there: %w", p.name, err)
 	}
 	p.say("%s", keptLine(in, probe))
-	if !in.Tmux.Starts {
-		p.say("%s; attn sees the agents there", tmuxWords(in.Tmux))
-	}
+	d.putHooks(ctx, p, probe)
 	if in.Left > 0 {
 		p.say("a node attn didn't start runs there (pid %d), which attn left: kill %d there stops it", in.Left, in.Left)
 	}
@@ -344,7 +355,56 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 			hello.Version, shortCommit(hello.Commit), version.Version, shortCommit(version.Commit))
 	}
 	p.made = false // the node answers: what's there stays
-	return d.hold(ctx, p)
+	if err := d.hold(ctx, p); err != nil {
+		return err
+	}
+	d.sayDoctor(ctx, p.name, p.side)
+	return nil
+}
+
+// sayDoctor prints what host has for agents, as its doctor says, under a
+// line naming it; where its doctor can't answer, why.
+func (d deps) sayDoctor(ctx context.Context, host string, side hostSide) []finding {
+	fmt.Fprintf(d.stdout, "on %s:\n", host)
+	found, err := side.Doctor(ctx)
+	if err != nil {
+		f := []finding{{warn, "doctor", fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
+		_ = printFindings(d.stdout, f) // stdout's own failure has nowhere to go
+		return f
+	}
+	findings := make([]finding, 0, len(found.Findings))
+	for _, f := range found.Findings {
+		findings = append(findings, finding{verdictOf[f.Verdict], f.Topic, f.Text})
+	}
+	_ = printFindings(d.stdout, findings) // stdout's own failure has nowhere to go
+	return findings
+}
+
+// verdictOf is each verdict a host's doctor says, as attn doctor shows it.
+var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
+
+// putHooks has attn's hooks put in Claude's settings there where you say
+// so: a terminal asks (--hooks answers yes; without one the answer is
+// no), unless they are there already, attn's or someone else's, which an
+// add again puts right without asking. The answer is recorded there; a
+// failure leaves the add going on without them, saying so.
+func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
+	install := p.hooks
+	if rec := probe.Record; rec != nil && (rec.Hooks == hostinstall.HooksAttn || rec.Hooks == hostinstall.HooksTheirs) {
+		install = true
+	}
+	if !install && d.isTerminal() {
+		install = d.confirm(fmt.Sprintf("%s: put attn's hooks in Claude's settings there, so each agent's turn reaches the board at once? attn host remove takes them out", p.name), false, "") == nil
+	}
+	hooked, err := p.side.Hooks(ctx, install)
+	switch {
+	case err != nil:
+		p.say("attn's hooks aren't in Claude's settings there: %s; attn host add %s again puts them there", textutil.Clean(err.Error(), 200), p.name)
+	case hooked.Changed && hooked.Hooks == hostinstall.HooksAttn:
+		p.say("attn's hooks put in %s, which attn backed up first", hooked.Path)
+	case hooked.Changed:
+		p.say("attn's hooks taken out of %s", hooked.Path)
+	}
 }
 
 // secondName refuses a host whose node another host already reaches.

@@ -119,15 +119,28 @@ const (
 	LingerOff    = "off"
 )
 
+// Hooks, as install.json records them: attn put its hooks in Claude's
+// settings there, they were there already as someone else's (theirs), or
+// attn put none (off).
+const (
+	HooksAttn   = "attn"
+	HooksTheirs = "theirs"
+	HooksOff    = "off"
+)
+
 // Record is node/install.json: what attn did on the host, beyond its home.
 // Build is the current build's SHA-256, Previous the name of the one
 // before (its directory under builds/); By is the attn that installed it.
+// Hooks is how attn's hooks stand in Claude's settings file there,
+// Settings (empty until attn node hooks first ran).
 type Record struct {
 	Build    string    `json:"build"`
 	Previous string    `json:"previous,omitempty"`
 	At       time.Time `json:"at"`
 	By       string    `json:"by"`
 	Linger   string    `json:"linger"`
+	Hooks    string    `json:"hooks,omitempty"`
+	Settings string    `json:"settings,omitempty"`
 }
 
 // valid checks each of r's fields by its pattern.
@@ -141,6 +154,33 @@ func (r Record) valid() error {
 		return errors.New("it names no attn")
 	case r.Linger != LingerAttn && r.Linger != LingerTheirs && r.Linger != LingerOff:
 		return fmt.Errorf("lingering %q isn't attn, theirs or off", clean(r.Linger))
+	case r.Hooks != "" && r.Hooks != HooksAttn && r.Hooks != HooksTheirs && r.Hooks != HooksOff:
+		return fmt.Errorf("hooks %q isn't attn, theirs or off", clean(r.Hooks))
+	case r.Settings != "" && !absPath.MatchString(r.Settings):
+		return errors.New("its settings file isn't an absolute path")
+	}
+	return nil
+}
+
+// Hooked is attn node hooks' answer: whether it changed Claude's settings
+// file there, which file, the copy it kept of it first, and how attn's
+// hooks stand in it now (HooksAttn, HooksTheirs or HooksOff).
+type Hooked struct {
+	Changed bool   `json:"changed"`
+	Path    string `json:"path"`
+	Backup  string `json:"backup,omitempty"`
+	Hooks   string `json:"hooks"`
+}
+
+// valid checks each of h's fields by its pattern, as a host's answer.
+func (h Hooked) valid() error {
+	switch {
+	case !absPath.MatchString(h.Path) || len(h.Path) > maxValue:
+		return errors.New("its settings file isn't an absolute path")
+	case h.Backup != "" && (!absPath.MatchString(h.Backup) || len(h.Backup) > maxValue):
+		return errors.New("its backup isn't an absolute path")
+	case h.Hooks != HooksAttn && h.Hooks != HooksTheirs && h.Hooks != HooksOff:
+		return fmt.Errorf("hooks %q isn't attn, theirs or off", clean(h.Hooks))
 	}
 	return nil
 }

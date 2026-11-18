@@ -89,6 +89,41 @@ func (s *Server) Survey(ctx context.Context) model.HostTmux {
 	return model.HostTmux{Why: err.Error()}
 }
 
+// Candidate is a tmux the server may run: its path, its version (zero
+// where it couldn't tell), and why attn starts no agents with it, if so.
+type Candidate struct {
+	Path    string
+	Version Version
+	Why     string
+}
+
+// Candidates lists each tmux Find tries, in its order, links resolved and
+// each once, with its version or why attn starts no agents with it.
+func (s *Server) Candidates(ctx context.Context) []Candidate {
+	var out []Candidate
+	for _, path := range s.locate() {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			out = append(out, Candidate{Path: path, Why: err.Error()})
+			continue
+		}
+		if slices.ContainsFunc(out, func(c Candidate) bool { return c.Path == resolved }) {
+			continue
+		}
+		b, tooOld, err := s.inspect(ctx, resolved)
+		c := Candidate{Path: resolved, Version: b.Version, Why: tooOld}
+		if err != nil {
+			c.Why = err.Error()
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// OnPath lists each file named file in the directories of list, a PATH,
+// that may be run, in its order, as Options.LookPaths takes them.
+func OnPath(list, file string) []string { return onPath(list, file) }
+
 // find is Find, also returning the first tmux found too old.
 func (s *Server) find(ctx context.Context) (b, old Binary, err error) {
 	paths := s.locate()

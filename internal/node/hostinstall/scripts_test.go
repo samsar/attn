@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -313,7 +314,7 @@ func TestRemoval(t *testing.T) {
 		if _, err := os.Lstat(b.attn()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: ~/.attn left: %v", linger, err)
 		}
-		if got := mustRead(t, systemctl); got != "--user stop attn-node.service\n--user reset-failed attn-node.service\n" {
+		if got := mustRead(t, systemctl); got != "--user stop attn-node.service\n--user reset-failed attn-node.service\n--user stop attn-tmux.scope\n" {
 			t.Errorf("%s: systemctl %q", linger, got)
 		}
 		calls, err := os.ReadFile(loginctl)
@@ -590,5 +591,127 @@ func TestAnUpgradeLeavingANode(t *testing.T) {
 	write(t, filepath.Join(b.attn(), "node", "install.json"), `{"build":"`+builds.By["amd64"].Hash+`","at":"2026-11-17T10:00:00Z","by":"c-0123456789ab","linger":"off"}`, 0o600)
 	if err := h.Upgrade(t.Context(), func(string) {}); err == nil || !strings.Contains(err.Error(), "kill 4242 there") {
 		t.Errorf("Upgrade = %v", err)
+	}
+}
+
+// tmuxAt gives the box attn's tmux at a socket, which only the test's
+// fakes answer: a socket in a short folder, linked into ~/.attn/tmux,
+// and, where recorded is set, tmux/binary naming it.
+func (b *box) tmuxAt(t *testing.T, recorded string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "tm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	tmuxDir := filepath.Join(b.attn(), "tmux")
+	if err := os.MkdirAll(tmuxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "s"), filepath.Join(tmuxDir, "sock")); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != "" {
+		write(t, filepath.Join(tmuxDir, "binary"), recorded+"\n", 0o600)
+	}
+}
+
+// The probe counts the sessions of attn's tmux with the tmux that started
+// its server, as tmux/binary records it, not the first on PATH (on the
+// owner's VM, /bin/tmux 3.4 beside a 3.8 that started it); without a
+// record, or one gone, with the first on PATH.
+func TestTheProbeCountsWithTheRecordedTmux(t *testing.T) {
+	builds := fakeBuilds(t, installedJSON)
+	for _, c := range []struct {
+		name, recorded string
+		want           int
+	}{
+		{"recorded", "newer", 2},
+		{"no record", "", 0},
+		{"the record's tmux gone", "/nowhere/tmux", 0},
+	} {
+		b := newBox(t)
+		if err := (home.Home{Path: b.attn()}).Ensure(slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		b.fake(t, "tmux", "exit 0")
+		newer := b.fake(t, "newer", "echo r-000000000001: 1 windows; echo r-000000000002: 1 windows")
+		recorded := c.recorded
+		if recorded == "newer" {
+			recorded = strings.TrimSuffix(newer, ".calls")
+		}
+		b.tmuxAt(t, recorded)
+		p, err := b.host(t, builds).Probe(t.Context())
+		if err != nil || p.Sessions != c.want {
+			t.Errorf("%s: %d sessions, %v; want %d", c.name, p.Sessions, err, c.want)
+		}
+	}
+}
+
+// The removal refuses while attn's tmux holds a session, as the probe
+// counts them, removing nothing; an idle server is ended with the tmux
+// that started it, its scope stopped, and the home removed.
+func TestRemovalRefusesASession(t *testing.T) {
+	builds := fakeBuilds(t, installedJSON)
+	for _, busy := range []bool{true, false} {
+		b := newBox(t)
+		h := b.host(t, builds)
+		if _, err := h.Push(t.Context(), Probe{}, builds.By["amd64"], nil); err != nil {
+			t.Fatal(err)
+		}
+		listing := "exit 0"
+		if busy {
+			listing = `case "$*" in *list-sessions*) echo r-000000000001: 1 windows ;; esac`
+		}
+		recorded := b.fake(t, "recorded-tmux", listing)
+		b.tmuxAt(t, strings.TrimSuffix(recorded, ".calls"))
+		systemctl := b.fake(t, "systemctl", "exit 0")
+		_, err := h.Remove(t.Context())
+		switch {
+		case busy && (!errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "holds a session")):
+			t.Errorf("busy: %v", err)
+		case busy:
+			if _, err := os.Stat(b.attn()); err != nil {
+				t.Errorf("busy: ~/.attn removed: %v", err)
+			}
+			if _, err := os.Stat(systemctl); !errors.Is(err, os.ErrNotExist) {
+				t.Error("busy: the node was stopped")
+			}
+		case err != nil:
+			t.Errorf("idle: %v", err)
+		case !strings.Contains(mustRead(t, recorded), "kill-server") || !strings.Contains(mustRead(t, systemctl), "--user stop attn-tmux.scope"):
+			t.Errorf("idle: tmux ran %q, systemctl %q", mustRead(t, recorded), mustRead(t, systemctl))
+		}
+	}
+}
+
+// attn node hooks' answer is read strictly: attn, theirs or off, absolute
+// paths, nothing else.
+func TestTheHooksAnswer(t *testing.T) {
+	builds := fakeBuilds(t, installedJSON)
+	for _, c := range []struct {
+		answer string
+		want   Hooked
+		ok     bool
+	}{
+		{`{"changed":true,"path":"/home/dev/.claude/settings.json","backup":"/home/dev/.attn/backups/settings-1.json","hooks":"attn"}`,
+			Hooked{Changed: true, Path: "/home/dev/.claude/settings.json", Backup: "/home/dev/.attn/backups/settings-1.json", Hooks: HooksAttn}, true},
+		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"theirs"}`, Hooked{Path: "/home/dev/.claude/settings.json", Hooks: HooksTheirs}, true},
+		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"off"}`, Hooked{Path: "/home/dev/.claude/settings.json", Hooks: HooksOff}, true},
+		{`{"changed":false,"path":"settings.json","hooks":"off"}`, Hooked{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"some"}`, Hooked{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"off","email":"x"}`, Hooked{}, false},
+	} {
+		b := newBox(t)
+		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\n[ \"$*\" = \"node hooks install\" ] || exit 9\necho '"+c.answer+"'\n", 0o700)
+		got, err := b.host(t, builds).Hooks(t.Context(), true)
+		if (err == nil) != c.ok || got != c.want {
+			t.Errorf("%s: %+v, %v", c.answer, got, err)
+		}
 	}
 }

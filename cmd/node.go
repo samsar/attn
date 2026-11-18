@@ -7,14 +7,21 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/local"
+	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -30,7 +37,7 @@ here; that starts attn node serve where none runs. They act on this home:
 ATTN_HOME, else ~/.attn, never one a daemon serves.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newNodeServeCmd(d), newNodeDialStdioCmd(d), newNodeInstallCmd(d))
+	cmd.AddCommand(newNodeServeCmd(d), newNodeDialStdioCmd(d), newNodeInstallCmd(d), newNodeHooksCmd(d), newNodeDoctorCmd(d), newNodeSignInCmd(d))
 	return cmd
 }
 
@@ -162,4 +169,115 @@ outlives it.`,
 			})
 		},
 	}
+}
+
+func newNodeHooksCmd(d deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "hooks",
+		Short: "Put attn's hooks in Claude's settings here, or take them out (attn host add and remove run it)",
+		Long: `Put attn's hooks in the settings of the Claude your login shell runs here
+(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), or take them out,
+as attn on a Mac runs it over ssh when you say yes to attn host add, and
+again at attn host remove. Each hook runs this home's bin/attn by its
+absolute path. The file is backed up into the home first and replaced
+whole, only if Claude hasn't rewritten it meanwhile; every other key and
+hook stays as it was. Hooks of attn's there already that attn didn't put
+there are left alone, as someone else's, and uninstall takes out only
+the hooks attn put there. node/install.json records which. It answers
+in JSON, and refuses on a Mac and in a daemon's home.`,
+		Args: cobra.NoArgs,
+	}
+	for _, c := range []struct {
+		use, short string
+		edit       func(context.Context, daemon.HooksOptions) (hostinstall.Hooked, error)
+	}{
+		{"install", "Put attn's hooks in Claude's settings here", daemon.InstallHooks},
+		{"uninstall", "Take the hooks attn put in Claude's settings here out", daemon.UninstallHooks},
+	} {
+		cmd.AddCommand(&cobra.Command{
+			Use:   c.use,
+			Short: c.short,
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				h, err := home.Resolve()
+				if err != nil {
+					return err
+				}
+				hooked, err := c.edit(cmd.Context(), daemon.HooksOptions{Home: h, LoginEnv: daemon.HostLoginEnv})
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(d.stdout).Encode(hooked)
+			},
+		})
+	}
+	return cmd
+}
+
+// signedInWait bounds telling the node a sign-in ended.
+const signedInWait = 2 * time.Second
+
+func newNodeSignInCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "sign-in claude",
+		Short: "Sign Claude in here, in this terminal (attn host signin runs it over ssh -t)",
+		Long: `Run Claude's own sign-in here, claude auth login, in this terminal: the
+claude your login shell finds, which the node starts agents with, in that
+shell's environment. Once it exits, the node asks Claude again whether
+it is signed in, so the Mac sees it at once. attn host signin runs it
+over ssh -t. attn never reads or copies a credential.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[0] != claude.ID {
+				return fmt.Errorf("attn node sign-in signs Claude in (claude), not %q", args[0])
+			}
+			if runtime.GOOS == "darwin" {
+				return errors.New("on a Mac, claude auth login signs Claude in")
+			}
+			h, err := home.Resolve()
+			if err != nil {
+				return err
+			}
+			code, err := claudeLogin(cmd.Context(), d)
+			if err != nil {
+				return err
+			}
+			told, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), signedInWait)
+			defer cancel()
+			if err := wire.SignedIn(told, h.NodeSocket()); err != nil {
+				fmt.Fprintf(d.stderr, "attn: the node here sees the sign-in within 10 minutes: %v\n", err)
+			}
+			if code != 0 {
+				return exitCode(code)
+			}
+			return nil
+		},
+	}
+}
+
+// claudeLogin runs claude auth login in this terminal, in the login shell's
+// environment, and returns its exit code. A ctrl+c reaches claude, which
+// ends its sign-in; attn waits for it.
+func claudeLogin(ctx context.Context, d deps) (int, error) {
+	env, err := daemon.HostLoginEnv(ctx)
+	if err != nil {
+		return 0, err
+	}
+	found := tmux.OnPath(lookupEnvIn(env, "PATH"), "claude")
+	if len(found) == 0 {
+		return 0, errors.New("claude isn't on the login PATH here: install Claude Code (https://code.claude.com/docs/en/setup)")
+	}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	login := exec.Command(found[0], "auth", "login") //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the claude on the login PATH
+	login.Env, login.Stdin, login.Stdout, login.Stderr = env, d.stdin, d.stdout, d.stderr
+	err = login.Run()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return max(exit.ExitCode(), 1), nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("run %s auth login: %w", found[0], err)
+	}
+	return 0, nil
 }

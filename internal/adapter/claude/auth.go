@@ -35,18 +35,25 @@ type authStatus struct {
 }
 
 // Auth runs claude auth status --json and reads whether Claude is signed in,
-// and how. Signed out, Claude exits 1 and still says so. An error says only
-// how it failed, never what Claude printed.
+// and how (AuthOf).
 func (a *Adapter) Auth(ctx context.Context) (harness.Auth, error) {
 	path, err := a.ClaudePath()
 	if err != nil {
 		return harness.Auth{}, err
 	}
-	out, err := a.cfg.Run(ctx, procutil.Cmd{
+	return AuthOf(ctx, a.cfg.Run, path, a.env, a.cfg.WorkDir)
+}
+
+// AuthOf runs claude auth status --json, the claude at path in env and dir,
+// and reads whether Claude is signed in, and how. Signed out, Claude exits 1
+// and still says so. An error says only how it failed, never what Claude
+// printed.
+func AuthOf(ctx context.Context, run func(context.Context, procutil.Cmd) ([]byte, error), path string, env []string, dir string) (harness.Auth, error) {
+	out, err := run(ctx, procutil.Cmd{
 		Path:      path,
 		Args:      authArgs,
-		Env:       append(slices.Clone(a.env), "ATTN_INTERNAL=1"),
-		Dir:       a.cfg.WorkDir,
+		Env:       append(slices.Clone(env), "ATTN_INTERNAL=1"),
+		Dir:       dir,
 		Timeout:   authTimeout,
 		MaxStdout: maxAuthStdout,
 		MaxStderr: maxAuthStderr,

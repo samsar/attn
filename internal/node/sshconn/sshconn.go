@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -141,6 +142,38 @@ func (c *Conn) Argv(remote string) []string {
 		argv = append(argv, remote)
 	}
 	return argv
+}
+
+// Terminal is ssh's argv to run attn there with args in this terminal:
+// the connection's options, with a tty forced, no escape character (a ~.
+// after a newline would otherwise end it, as typing into an agent may),
+// and attn's master ridden where it runs but never started, so the
+// session ends with this terminal. The command runs attn in the home attn
+// put there, whatever the login shell; args are tokens, each checked.
+func (c *Conn) Terminal(args ...string) ([]string, error) {
+	for _, a := range args {
+		if !token.MatchString(a) {
+			return nil, fmt.Errorf("attn passes no %q to a host", a)
+		}
+	}
+	argv := c.Argv("")
+	options := slices.Clone(argv[1 : len(argv)-2])
+	for i, o := range options {
+		switch o {
+		case "-T":
+			options[i] = "-t"
+		case "ControlMaster=auto":
+			options[i] = "ControlMaster=no"
+		case "ControlPersist=10m":
+			options[i-1], options[i] = "", ""
+		case "RequestTTY=no":
+			options[i] = "RequestTTY=force"
+		}
+	}
+	options = slices.DeleteFunc(options, func(o string) bool { return o == "" })
+	options = append(options, "-o", "EscapeChar=none")
+	remote := `exec /bin/sh -c 'ATTN_HOME="$HOME/.attn"; export ATTN_HOME; exec "$ATTN_HOME/bin/attn" ` + strings.Join(args, " ") + `'`
+	return append(append(append([]string{argv[0]}, options...), argv[len(argv)-2:]...), remote), nil
 }
 
 // Dial runs attn node dial-stdio in the host's ~/.attn and returns the

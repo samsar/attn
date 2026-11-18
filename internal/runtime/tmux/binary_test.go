@@ -231,3 +231,31 @@ func TestSocketFitsWhereTheDaemonsDoes(t *testing.T) {
 		t.Errorf("%s is %d bytes; /h/attn.sock is %d", s.Socket(), len(s.Socket()), len("/h/attn.sock"))
 	}
 }
+
+// Candidates lists each tmux Find tries, once each, in its order, with
+// its version, or why attn starts no agents with it: too old, a version it
+// doesn't know, or one it couldn't ask.
+func TestCandidates(t *testing.T) {
+	newer, newerReal := fakeTmux(t, "3.8")
+	old, oldReal := fakeTmux(t, "3.4")
+	odd, oddReal := fakeTmux(t, "master")
+	broken := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brokenReal, err := filepath.EvalSymlinks(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(t.TempDir(), Options{LookPaths: found(newer, old, newer, odd, broken), Homebrew: []string{}})
+	got := s.Candidates(t.Context())
+	if len(got) != 4 || got[0] != (Candidate{Path: newerReal, Version: Version{3, 8, "3.8"}}) ||
+		got[1] != (Candidate{Path: oldReal, Version: Version{3, 4, "3.4"}, Why: oldReal + " is tmux 3.4"}) ||
+		got[2].Path != oddReal || !strings.Contains(got[2].Why, `"tmux master", which isn't a version attn knows`) ||
+		got[3].Path != brokenReal || !strings.Contains(got[3].Why, "ask "+brokenReal) {
+		t.Errorf("candidates %+v", got)
+	}
+	if paths := OnPath(filepath.Dir(newer)+":relative:"+filepath.Dir(old), "tmux"); len(paths) != 2 {
+		t.Errorf("OnPath = %q", paths)
+	}
+}

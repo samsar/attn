@@ -3,13 +3,18 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/safefile"
+	"github.com/samsar/attn/internal/version"
 )
 
 func newHostCmd(d deps) *cobra.Command {
@@ -30,8 +35,74 @@ reach attn node dial-stdio there, written by hand:
 The daemon reads hosts: as it starts: attn daemon restart reads it again.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d))
+	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d), newHostSignInCmd(d))
 	return cmd
+}
+
+func newHostSignInCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "signin <name>",
+		Short: "Sign Claude in on an ssh host, in this terminal",
+		Long: `Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
+Claude's own sign-in (claude auth login), the claude attn starts agents
+with there, in your login shell's environment; your browser opens the
+link it prints, and you paste the code back. Once it exits, the host's
+node asks Claude again, so attn host list says signed in at once. attn
+never reads or copies a credential. ctrl+c leaves it.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return signIn(d, args[0])
+		},
+	}
+}
+
+// signIn replaces this process with ssh -t to host name, running attn node
+// sign-in claude there.
+func signIn(d deps, name string) error {
+	h, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	dest, err := sshHost(h, name)
+	if err != nil {
+		return err
+	}
+	if !d.isTerminal() {
+		return fmt.Errorf("attn host signin %s signs Claude in in this terminal, and this isn't one: run it in a terminal", name)
+	}
+	side, err := d.host(h, name, dest)
+	if err != nil {
+		return err
+	}
+	argv, err := side.Terminal("node", "sign-in", "claude")
+	if err != nil {
+		return err
+	}
+	if err := d.exec(argv[0], argv, d.environ()); err != nil {
+		return fmt.Errorf("run %s: %w", argv[0], err)
+	}
+	return nil
+}
+
+// sshHost is host name's ssh destination in h's config.yaml; an error for
+// a host it doesn't name, or an exec host.
+func sshHost(h home.Home, name string) (string, error) {
+	f, err := safefile.Read(h.Config(), 0o600)
+	if err != nil {
+		return "", fmt.Errorf("read config.yaml: %w", err)
+	}
+	file, problems := config.Parse(f.Data)
+	if len(problems) > 0 {
+		return "", fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
+	}
+	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == name })
+	switch {
+	case i < 0:
+		return "", fmt.Errorf("config.yaml names no host %s: attn host list lists them", name)
+	case file.Hosts[i].SSH == "":
+		return "", fmt.Errorf("%s is an exec host, which attn reaches by its command alone: run what you need in its home", name)
+	}
+	return file.Hosts[i].SSH, nil
 }
 
 func newHostListCmd(d deps) *cobra.Command {
@@ -163,6 +234,43 @@ func harnessWords(host string, hh model.HostHarness) string {
 		words += " · not signed in: attn host signin " + host
 	}
 	return words
+}
+
+// reachFindings is how attn reaches host from this Mac: its connection,
+// its node's build, how it is kept, and the last gap in its log.
+func reachFindings(host model.Host) []finding {
+	reach := finding{fail, "connection", fmt.Sprintf("%s %s%s: %s", host.Name, hostStateWords(host), reachedBy(host), host.Why)}
+	switch host.State {
+	case model.HostConnected:
+		reach = finding{pass, "connection", host.Name + " connected" + reachedBy(host)}
+	case model.HostConnecting, model.HostUpgrading:
+		reach.verdict = warn
+	case model.HostOffline, model.HostRefused:
+	}
+	out := []finding{reach}
+	if n := host.Node; n != nil {
+		build := fmt.Sprintf("attn %s (%s) there, sha256 %.16s", n.Version, shortCommit(n.Commit), n.Hash)
+		if n.Version == version.Version && n.Commit == version.Commit {
+			out = append(out, finding{pass, "build", build + ", this Mac's build"})
+		} else {
+			out = append(out, finding{warn, "build", fmt.Sprintf("%s, not this Mac's %s (%s)", build, version.Version, shortCommit(version.Commit))})
+		}
+	}
+	if host.Kept != nil {
+		out = append(out, finding{pass, "kept", keptWords(*host.Kept)})
+	}
+	if host.Gap != nil {
+		out = append(out, finding{warn, "gap", gapWords(*host.Gap)})
+	}
+	return out
+}
+
+// reachedBy says how attn reaches host: (ssh dev@box).
+func reachedBy(host model.Host) string {
+	if host.SSH != "" {
+		return " (ssh " + host.SSH + ")"
+	}
+	return " (" + string(host.Kind) + ")"
 }
 
 func keptWords(k model.HostKept) string {

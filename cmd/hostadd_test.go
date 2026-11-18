@@ -37,8 +37,13 @@ type fakeSide struct {
 	install   error
 	hello     wire.Hello
 	removed   hostinstall.Removed
-	// took and lingered are what Install was asked.
+	// took and lingered are what Install was asked, hooks each Hooks call's
+	// install, which answers hooked or hooksErr.
 	took, lingered bool
+	hooks          []bool
+	hooked         hostinstall.Hooked
+	hooksErr       error
+	diagnosis      hostinstall.Diagnosis
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
@@ -52,7 +57,34 @@ func newFakeSide() *fakeSide {
 		installed: hostinstall.Installed{Kept: model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"}, Linger: hostinstall.LingerTheirs,
 			Tmux: model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}},
 		hello: wire.Hello{Version: version.Version, Commit: version.Commit, Hash: vmHash},
+		diagnosis: hostinstall.Diagnosis{Findings: []hostinstall.Finding{
+			{Verdict: hostinstall.VerdictPass, Topic: "tmux", Text: "/usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included"},
+			{Verdict: hostinstall.VerdictFail, Topic: "claude", Text: "claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in"},
+		}},
 	}
+}
+
+func (f *fakeSide) Hooks(_ context.Context, install bool) (hostinstall.Hooked, error) {
+	f.steps = append(f.steps, "hooks")
+	f.hooks = append(f.hooks, install)
+	hooked := f.hooked
+	if hooked.Hooks == "" {
+		hooked = hostinstall.Hooked{Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksOff}
+		if install {
+			hooked.Changed, hooked.Hooks = true, hostinstall.HooksAttn
+		}
+	}
+	return hooked, f.hooksErr
+}
+
+// Terminal is a terminal's ssh to vm running attn with args there.
+func (*fakeSide) Terminal(args ...string) ([]string, error) {
+	return append([]string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn"}, args...), nil
+}
+
+func (f *fakeSide) Doctor(context.Context) (hostinstall.Diagnosis, error) {
+	f.steps = append(f.steps, "doctor")
+	return f.diagnosis, nil
 }
 
 func (f *fakeSide) Probe(context.Context) (hostinstall.Probe, error) {
@@ -155,28 +187,32 @@ func TestHostAdd(t *testing.T) {
 		"vm: pushing attn dev (none) for linux/amd64: 9.8 MB … 3.1 s\n" +
 		"vm: checked (sha256 6abdffedcd664c1b…), in place at ~/.attn/builds/6abdffedcd664c1b\n" +
 		"vm: kept by systemd (attn-node.service); lingering is on\n" +
-		"vm: tmux 3.4 there is too old for attn to start agents (3.5 or later); attn sees the agents there\n" +
-		"vm: added to config.yaml; restarted the daemon; vm connected\n"
+		"vm: added to config.yaml; restarted the daemon; vm connected\n" +
+		"on vm:\n" +
+		"✓ tmux    /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
+		"✗ claude  claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in\n"
 	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code != 0 || c.stdout.String() != want {
 		t.Errorf("attn host add: exit %d\n%s\nwant\n%s\nstderr %s", code, c.stdout.String(), want, c.stderr.String())
 	}
 	if got := readConfigFile(t, config); got != "theme: dark\nhosts:\n  vm:\n    ssh: dev@vm.example\n" {
 		t.Errorf("config.yaml:\n%s", got)
 	}
-	if !slices.Equal(side.steps, []string{"probe", "push", "install", "hello", "close", "restart"}) || side.took || side.lingered {
-		t.Errorf("steps %q, take %v, linger %v", side.steps, side.took, side.lingered)
+	if !slices.Equal(side.steps, []string{"probe", "push", "install", "hooks", "hello", "close", "restart", "doctor"}) || side.took || side.lingered ||
+		!slices.Equal(side.hooks, []bool{false}) {
+		t.Errorf("steps %q, take %v, linger %v, hooks %v", side.steps, side.took, side.lingered, side.hooks)
 	}
 
 	side.steps, side.probe.Attn, side.probe.Has = nil, hostinstall.HomeAttn, []string{"6abdffedcd664c1b"}
 	c.run("host", "add", "vm", "ssh", "dev@vm.example")
-	if !strings.HasSuffix(c.stdout.String(), "vm: in config.yaml already; vm connected\n") || !slices.Equal(side.steps, []string{"probe", "install", "hello", "close"}) {
+	if !strings.Contains(c.stdout.String(), "vm: in config.yaml already; vm connected\non vm:\n") ||
+		!slices.Equal(side.steps, []string{"probe", "install", "hooks", "hello", "close", "doctor"}) {
 		t.Errorf("a repair: %s; steps %q", c.stdout.String(), side.steps)
 	}
 	side.steps = nil
 	c.fleet.set(model.HostOffline)
 	c.run("host", "add", "vm", "ssh", "dev@vm.example")
-	if !strings.HasSuffix(c.stdout.String(), "vm: in config.yaml already; restarted the daemon; vm connected\n") ||
-		!slices.Equal(side.steps, []string{"probe", "install", "hello", "close", "restart"}) {
+	if !strings.Contains(c.stdout.String(), "vm: in config.yaml already; restarted the daemon; vm connected\non vm:\n") ||
+		!slices.Equal(side.steps, []string{"probe", "install", "hooks", "hello", "close", "restart", "doctor"}) {
 		t.Errorf("a repair of a host the daemon holds offline: %s; steps %q", c.stdout.String(), side.steps)
 	}
 
@@ -376,7 +412,122 @@ func TestHostTake(t *testing.T) {
 	if code := c.run("host", "take", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "attn host take asks first") || slices.Contains(side.steps, "install") {
 		t.Errorf("no terminal: exit %d, %s", code, c.stderr.String())
 	}
-	if code := c.run("host", "take", "vm", "--yes"); code != 0 || !side.took || !strings.HasSuffix(c.stdout.String(), "vm: in config.yaml already; vm connected\n") {
+	if code := c.run("host", "take", "vm", "--yes"); code != 0 || !side.took || !strings.Contains(c.stdout.String(), "vm: in config.yaml already; vm connected\non vm:\n") {
 		t.Errorf("--yes: exit %d, take %v\n%s%s", code, side.took, c.stdout.String(), c.stderr.String())
+	}
+}
+
+// attn host add asks before putting attn's hooks in Claude's settings
+// there: on a terminal, yes puts them in, as --hooks does; with no
+// terminal, or no, they stay out, recorded off. Hooks of attn's there
+// already, as the record says, are put right without asking. A failure
+// leaves the add done, saying how to try again.
+func TestHostAddAsksAboutHooks(t *testing.T) {
+	const put = "vm: attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first\n"
+	for _, c := range []struct {
+		name   string
+		args   []string
+		term   bool
+		answer string
+		record string
+		err    error
+		want   []bool
+		says   string
+	}{
+		{"--hooks", []string{"--hooks"}, false, "", "", nil, []bool{true}, put},
+		{"yes", nil, true, "y\n", "", nil, []bool{true}, put},
+		{"no", nil, true, "\n", "", nil, []bool{false}, ""},
+		{"no terminal", nil, false, "", "", nil, []bool{false}, ""},
+		{"attn's already", nil, false, "", hostinstall.HooksAttn, nil, []bool{true}, put},
+		{"theirs", nil, false, "", hostinstall.HooksTheirs, nil, []bool{true}, put},
+		{"off, asked again", nil, true, "y\n", hostinstall.HooksOff, nil, []bool{true}, put},
+		{"failing", []string{"--hooks"}, false, "", "", errors.New("attn node hooks refused: an install runs here"), []bool{true},
+			"vm: attn's hooks aren't in Claude's settings there: attn node hooks refused: an install runs here; attn host add vm again puts them there\n"},
+	} {
+		side := newFakeSide()
+		side.hooksErr = c.err
+		if c.record != "" {
+			side.probe.Attn, side.probe.Has = hostinstall.HomeAttn, []string{"6abdffedcd664c1b"}
+			side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.record}
+		}
+		cli, _ := hostsCLI(t, "", side)
+		cli.term, cli.stdin = c.term, c.answer
+		code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
+		out := cli.stdout.String()
+		if code != 0 || !slices.Equal(side.hooks, c.want) || (c.says != "" && !strings.Contains(out, c.says)) || (c.says == "" && strings.Contains(out, "hooks put")) {
+			t.Errorf("%s: exit %d, hooks %v\n%s%s", c.name, code, side.hooks, out, cli.stderr.String())
+		}
+	}
+}
+
+// attn host remove takes out the hooks attn put there before the rest,
+// saying so, and leaves others' alone; hooks that won't come out are named
+// as staying, and the removal goes on.
+func TestHostRemoveTakesTheHooksOut(t *testing.T) {
+	for _, c := range []struct {
+		name, record string
+		err          error
+		want         []bool
+		says         string
+	}{
+		{"attn's", hostinstall.HooksAttn, nil, []bool{false}, "vm: attn's hooks taken out of /home/dev/.claude/settings.json\n"},
+		{"theirs", hostinstall.HooksTheirs, nil, nil, ""},
+		{"off", hostinstall.HooksOff, nil, nil, ""},
+		{"failing", hostinstall.HooksAttn, errors.New("exit status 4"), []bool{false},
+			"vm: attn's hooks stay in /home/dev/.claude/settings.json (exit status 4); without attn each exits 0 and prints nothing: edit them out there by hand\n"},
+	} {
+		side := newFakeSide()
+		side.probe.Attn = hostinstall.HomeAttn
+		side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.record, Settings: "/home/dev/.claude/settings.json"}
+		side.hooked = hostinstall.Hooked{Changed: true, Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksOff}
+		side.hooksErr = c.err
+		side.removed = hostinstall.Removed{Gone: true}
+		cli, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+		code := cli.run("host", "remove", "vm", "--yes")
+		out := cli.stdout.String()
+		if code != 0 || !slices.Equal(side.hooks, c.want) || !strings.HasPrefix(out, c.says) || !slices.Contains(side.steps, "remove") {
+			t.Errorf("%s: exit %d, hooks %v, steps %q\n%s%s", c.name, code, side.hooks, side.steps, out, cli.stderr.String())
+		}
+	}
+}
+
+// attn doctor --host says how this Mac reaches the host, then what the
+// host has for agents, as its doctor says there, exiting 1 on a ✗; an
+// exec host has no doctor this Mac can run.
+func TestDoctorOfAHost(t *testing.T) {
+	side := newFakeSide()
+	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", side)
+	want := "✓ connection  vm connected (ssh dev@vm.example)\n" +
+		"on vm:\n" +
+		"✓ tmux    /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
+		"✗ claude  claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in\n"
+	if code := c.run("doctor", "--host", "vm"); code != exitFailure || c.stdout.String() != want {
+		t.Errorf("attn doctor --host vm: exit %d\n%s\nwant\n%s%s", code, c.stdout.String(), want, c.stderr.String())
+	}
+	if code := c.run("doctor", "--host", "box"); code != 0 || !strings.Contains(c.stdout.String(), "! doctor") || !strings.Contains(c.stdout.String(), "attn node doctor, run in its home") {
+		t.Errorf("an exec host: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if code := c.run("doctor", "--host", "nowhere"); code == 0 || !strings.Contains(c.stderr.String(), "config.yaml names no host nowhere") {
+		t.Errorf("no such host: exit %d\n%s", code, c.stderr.String())
+	}
+}
+
+// attn host signin becomes ssh -t to the host, running attn node sign-in
+// claude there, in a terminal alone; an exec host, or a host config.yaml
+// doesn't name, is refused.
+func TestHostSignIn(t *testing.T) {
+	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", newFakeSide())
+	if code := c.run("host", "signin", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "run it in a terminal") || len(c.execs) != 0 {
+		t.Errorf("no terminal: exit %d, %s, ran %+v", code, c.stderr.String(), c.execs)
+	}
+	c.term = true
+	if code := c.run("host", "signin", "vm"); code != 0 || len(c.execs) != 1 || c.execs[0].path != "/usr/bin/ssh" ||
+		!slices.Equal(c.execs[0].argv, []string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn", "node", "sign-in", "claude"}) {
+		t.Errorf("exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
+	}
+	for host, says := range map[string]string{"box": "box is an exec host", "nowhere": "config.yaml names no host nowhere"} {
+		if code := c.run("host", "signin", host); code == 0 || !strings.Contains(c.stderr.String(), says) {
+			t.Errorf("%s: exit %d, %s", host, code, c.stderr.String())
+		}
 	}
 }

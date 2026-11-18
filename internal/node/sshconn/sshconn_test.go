@@ -65,6 +65,33 @@ func TestTheArgv(t *testing.T) {
 	}
 }
 
+// A terminal's ssh to a host takes the connection's options with a tty
+// forced, no escape character, and attn's master ridden, never started;
+// -- before the destination, then a command running attn's own words in
+// the home attn put there. A word that isn't a token is refused.
+func TestTheTerminalArgv(t *testing.T) {
+	c := New(Options{Destination: "dev@box", ControlDir: "/h/ssh", Config: "/tmp/t/config"})
+	got, err := c.Terminal("attach", "--board", "r-0123456789ab")
+	want := []string{"/usr/bin/ssh", "-t", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no",
+		"-o", "ControlPath=/h/ssh/%C", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
+		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=force", "-o", "LogLevel=ERROR",
+		"-F", "/tmp/t/config", "-o", "EscapeChar=none", "--", "dev@box",
+		`exec /bin/sh -c 'ATTN_HOME="$HOME/.attn"; export ATTN_HOME; exec "$ATTN_HOME/bin/attn" attach --board r-0123456789ab'`}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("argv, %v\n got %q\nwant %q", err, got, want)
+	}
+	long := New(Options{Destination: "box", ControlDir: "/" + strings.Repeat("a", platform.MaxSocketPath)})
+	if argv, err := long.Terminal("node", "sign-in", "claude"); err != nil || !strings.Contains(strings.Join(argv, " "), "-o ControlMaster=no -o ControlPath=none") {
+		t.Errorf("without multiplexing: %q, %v", argv, err)
+	}
+	for _, odd := range []string{"r-1'; rm -rf ~", "$(id)", ""} {
+		if _, err := c.Terminal("attach", odd); err == nil {
+			t.Errorf("%q passed", odd)
+		}
+	}
+}
+
 // A folder whose control socket, with what ssh adds as it makes it,
 // would be too long to bind means no multiplexing, said once.
 func TestAControlPathTooLong(t *testing.T) {
