@@ -338,7 +338,16 @@ func freeSpace(dir string) (uint64, error) {
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0, err
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:unconvert // Bsize's type differs by system
+	return bytesOf(st.Bavail, st.Bsize)
+}
+
+// bytesOf is n blocks of size bytes, size's type being the system's
+// (int64 on Linux, uint32 on macOS).
+func bytesOf[S int64 | uint32](n uint64, size S) (uint64, error) {
+	if size < 0 {
+		return 0, fmt.Errorf("the file system says its blocks are %d bytes", size)
+	}
+	return n * uint64(size), nil
 }
 
 // gigabytes says n bytes in GiB as a person reads memory: 3.8 GB.

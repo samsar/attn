@@ -363,20 +363,23 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 }
 
 // sayDoctor prints what host has for agents, as its doctor says, under a
-// line naming it; where its doctor can't answer, why.
-func (d deps) sayDoctor(ctx context.Context, host string, side hostSide) []finding {
+// line naming it.
+func (d deps) sayDoctor(ctx context.Context, host string, side hostSide) {
 	fmt.Fprintf(d.stdout, "on %s:\n", host)
+	_ = printFindings(d.stdout, hostDoctor(ctx, side)) // stdout's own failure has nowhere to go
+}
+
+// hostDoctor is what a host has for agents, as its doctor says there;
+// where its doctor can't answer, why.
+func hostDoctor(ctx context.Context, side hostSide) []finding {
 	found, err := side.Doctor(ctx)
 	if err != nil {
-		f := []finding{{warn, "doctor", fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
-		_ = printFindings(d.stdout, f) // stdout's own failure has nowhere to go
-		return f
+		return []finding{{warn, "doctor", fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
 	}
 	findings := make([]finding, 0, len(found.Findings))
 	for _, f := range found.Findings {
 		findings = append(findings, finding{verdictOf[f.Verdict], f.Topic, f.Text})
 	}
-	_ = printFindings(d.stdout, findings) // stdout's own failure has nowhere to go
 	return findings
 }
 

@@ -499,15 +499,15 @@ func TestHostRemoveTakesTheHooksOut(t *testing.T) {
 }
 
 // attn doctor --host says how this Mac reaches the host, then what the
-// host has for agents, as its doctor says there, exiting 1 on a ✗; an
-// exec host has no doctor this Mac can run.
+// host has for agents, as its doctor says there, in one table, exiting 1
+// on a ✗; an exec host has no doctor this Mac can run.
 func TestDoctorOfAHost(t *testing.T) {
 	side := newFakeSide()
 	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", side)
 	want := "✓ connection  vm connected (ssh dev@vm.example)\n" +
 		"on vm:\n" +
-		"✓ tmux    /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
-		"✗ claude  claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in\n"
+		"✓ tmux        /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
+		"✗ claude      claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in\n"
 	if code := c.run("doctor", "--host", "vm"); code != exitFailure || c.stdout.String() != want {
 		t.Errorf("attn doctor --host vm: exit %d\n%s\nwant\n%s%s", code, c.stdout.String(), want, c.stderr.String())
 	}

@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -128,19 +128,25 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	if j < 0 {
 		return nil, fmt.Errorf("the daemon doesn't hold %s yet: attn daemon restart reads config.yaml again", name)
 	}
-	findings := reachFindings(held.Hosts[j])
-	if err := printFindings(d.stdout, findings); err != nil {
-		return nil, err
-	}
+	mac := reachFindings(held.Hosts[j])
 	if file.Hosts[i].SSH == "" {
-		f := finding{warn, "doctor", "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"}
-		return append(findings, f), printFindings(d.stdout, []finding{f})
+		mac = append(mac, finding{warn, "doctor", "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"})
+		return mac, printFindings(d.stdout, mac)
 	}
 	side, err := d.host(h, name, file.Hosts[i].SSH)
 	if err != nil {
+		if perr := printFindings(d.stdout, mac); perr != nil {
+			return nil, perr
+		}
 		return nil, err
 	}
-	return append(findings, d.sayDoctor(ctx, name, side)...), nil
+	there := hostDoctor(ctx, side)
+	width := topicWidth(mac, there)
+	if err := printTable(d.stdout, width, mac); err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(d.stdout, "on %s:\n", name)
+	return append(mac, there...), printTable(d.stdout, width, there)
 }
 
 func diagnose(ctx context.Context, d deps) []finding {
@@ -202,13 +208,34 @@ func checkTmux(ctx context.Context, srv tmuxServer) (installed, server finding) 
 }
 
 func printFindings(w io.Writer, findings []finding) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	return printTable(w, topicWidth(findings), findings)
+}
+
+// printTable prints findings, each topic padded to width, so tables
+// printed apart line up.
+func printTable(w io.Writer, width int, findings []finding) error {
+	var b strings.Builder
 	for _, f := range findings {
 		if f.text != "" {
-			fmt.Fprintf(tw, "%s %s\t%s\n", f.verdict.glyph(), f.topic, f.text)
+			fmt.Fprintf(&b, "%s %-*s  %s\n", f.verdict.glyph(), width, f.topic, f.text)
 		}
 	}
-	return tw.Flush()
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// topicWidth is the width of the widest topic among lists' findings that
+// print.
+func topicWidth(lists ...[]finding) int {
+	width := 0
+	for _, findings := range lists {
+		for _, f := range findings {
+			if f.text != "" {
+				width = max(width, utf8.RuneCountInString(f.topic))
+			}
+		}
+	}
+	return width
 }
 
 // checkPath checks that `attn` on PATH is this attn. Claude's hooks run it

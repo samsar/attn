@@ -125,3 +125,17 @@ func oneSpace(s string) string {
 	}
 	return s
 }
+
+// Free space is the free blocks times their size, whichever type the
+// system gives the size; a negative size is an error, never a huge number.
+func TestBytesOf(t *testing.T) {
+	if n, err := bytesOf(uint64(10), int64(4096)); err != nil || n != 40960 {
+		t.Errorf("Linux's int64: %d, %v", n, err)
+	}
+	if n, err := bytesOf(uint64(10), uint32(4096)); err != nil || n != 40960 {
+		t.Errorf("macOS's uint32: %d, %v", n, err)
+	}
+	if n, err := bytesOf(uint64(10), int64(-1)); err == nil {
+		t.Errorf("a negative size: %d", n)
+	}
+}
