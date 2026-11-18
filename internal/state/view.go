@@ -247,11 +247,16 @@ func (s *State) comingBack(a agent, st model.State) bool {
 }
 
 // resumable reports whether resume brings a back by resuming its conversation
-// in the node's runtime: process ended, a conversation, ran on this Mac, and
-// the node starts runs. While attn is already resuming it, resume says so
-// (BeginResume), so you don't start a second process on it.
+// in its host's runtime: process ended, a conversation, and its host starts
+// runs (this Mac's node, or a host's that answers and runs its harness).
+// While attn is already resuming it, resume says so (BeginResume), so you
+// don't start a second process on it.
 func (s *State) resumable(a agent) bool {
-	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && !s.remote(a) && s.opts.Hosts && !model.ObservedOnly(a.rec.Harness)
+	starts := s.opts.Hosts
+	if s.remote(a) {
+		starts = s.runsHarness(a.rec.Host, a.rec.Harness)
+	}
+	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && starts && !model.ObservedOnly(a.rec.Harness)
 }
 
 // harnessName returns the node's name for harness id ("OpenCode"), or id when
@@ -282,6 +287,9 @@ func detail(a agent, st model.State) string {
 		switch {
 		case a.reminds():
 			return detailDue
+		case a.unresumed() && strings.HasPrefix(a.rec.ResumeFailed, lostOnHostPrefix):
+			// Not a resume that failed: attn resumes on another host once asked.
+			return a.rec.ResumeFailed
 		case a.unresumed():
 			return "couldn't resume: " + a.rec.ResumeFailed
 		case a.exited():

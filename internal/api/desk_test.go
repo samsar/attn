@@ -94,7 +94,7 @@ func deskFixture(t *testing.T) (*chiefFixture, *fakeTerminals) {
 	if code, _, why := c.ask(t, "k-desk", ""); code != http.StatusCreated {
 		t.Fatalf("POST: %d %s", code, why)
 	}
-	c.srv.judgeHosting(t.Context())
+	c.srv.judgeHosting(t.Context(), model.HostLocal, c.srv.opts.Node)
 	return c, terms
 }
 

@@ -96,11 +96,13 @@ func (s *State) WhyExited(dir, session string, fresh bool) string {
 var ErrCantResume = errors.New("can't resume")
 
 // Resume is a resume for the caller to start: its operation and, when New,
-// Harness in Dir resuming Session with Args. Begun says whether attn saw the
-// conversation begin; if not, and there's no transcript, it starts afresh.
+// Harness in Dir on Host resuming Session with Args. Begun says whether attn
+// saw the conversation begin; if not, and there's no transcript, it starts
+// afresh.
 type Resume struct {
 	Op      model.Operation
 	New     bool
+	Host    string
 	Harness string
 	Dir     string
 	Session string
@@ -146,9 +148,9 @@ func (s *State) Hosting() <-chan struct{} { return s.judge }
 
 // BeginHosted records the run spec asks for before the caller starts it (attn
 // new), so every hosted run is one attn.db knows. It refuses the chief's home
-// (ErrChiefHome).
+// (ErrChiefHome), which is on this Mac.
 func (s *State) BeginHosted(spec node.RunSpec, now time.Time) error {
-	if s.ChiefFolder(spec.Dir) {
+	if s.hostOfRun(spec.ID) == s.opts.NodeID && s.ChiefFolder(spec.Dir) {
 		return refuse(ErrChiefHome, "%s", whyChiefHome)
 	}
 	return s.beginHosted(spec, newBatch(), now)
@@ -197,12 +199,14 @@ func (s *State) StartedOn(run, server string, now time.Time) {
 	}
 }
 
-// JudgeHosting judges the live hosted runs against h, the runtime's listing. A
-// listed run goes on, or is stopped if skipped or being ended. An unlisted run
-// has ended if its server answered; otherwise it was lost once gone says its
-// server stopped, and its agent is resumed. gone is called with mu held. It
-// writes what it finds at once.
-func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, error), now time.Time) Judged {
+// JudgeHosting judges host's live hosted runs against h, its runtime's
+// listing, its run ids named as the state names them (OnHost). A listed run
+// goes on, or is stopped if skipped or being ended. An unlisted run has
+// ended if its server answered; otherwise it was lost once gone says its
+// server stopped, and its agent is resumed: on this Mac by itself, on
+// another host once you ask (u), its card saying so. gone is called with mu
+// held. It writes what it finds at once.
+func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server string) (bool, error), now time.Time) Judged {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
@@ -210,10 +214,11 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 	for _, op := range s.resuming {
 		starting[op.RunID] = op
 	}
-	s.unconfirmed, s.unshown = false, false
-	if s.unanswered[h.Server] {
-		delete(s.unanswered, h.Server)
-		s.log.Info("attn's tmux server answers again", "server", h.Server)
+	delete(s.unconfirmed, host)
+	delete(s.unshown, host)
+	if s.unanswered[serverOn(host, h.Server)] {
+		delete(s.unanswered, serverOn(host, h.Server))
+		s.log.Info("attn's tmux server answers again", "host", host, "server", h.Server)
 	}
 	b := newBatch()
 	var (
@@ -225,7 +230,7 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 		restarts = map[string]Reason{}
 		outlived bool
 	)
-	for _, r := range s.liveHosted() {
+	for _, r := range s.liveOn(host) {
 		op, resuming := starting[r.RunID]
 		switch {
 		case slices.Contains(h.Runs, r.RunID):
@@ -239,7 +244,7 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 			if !resuming && s.agents[r.AgentID].run == "" {
 				// Its Claude is still exiting or not listed yet: judged again
 				// next poll.
-				s.unshown = true
+				s.unshown[host] = true
 			}
 		case r.Ending && !s.polled:
 			// Whether its Claude is still exiting isn't observed yet (the
@@ -260,7 +265,7 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 			// answers, at a later poll, will tell whether it runs.
 		case resuming && (r.Server == "" || r.Server == h.Server):
 			exited = append(exited, op)
-		case resuming && !s.serverGone(r.Server, gone):
+		case resuming && !s.serverGone(host, r.Server, gone):
 			// Its server didn't answer but runs: every poll rejudges while a
 			// resume awaits Claude.
 		case resuming:
@@ -285,9 +290,13 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 			// Lost, but the agent's process isn't observed yet (first poll
 			// failed) or is still ending: judged once it has, which signals
 			// judging again.
-		case !s.serverGone(r.Server, gone):
+		case !s.serverGone(host, r.Server, gone):
 			// Its server didn't answer but runs: judged again next poll.
-			s.unconfirmed = true
+			s.unconfirmed[host] = true
+		case host != s.opts.NodeID:
+			r.State, r.EndedAt = store.HostedLost, now
+			b.hosted = append(b.hosted, r)
+			s.lostOnHost(b, r, host, now)
 		default:
 			r.State, r.EndedAt = store.HostedLost, now
 			b.hosted = append(b.hosted, r)
@@ -319,48 +328,105 @@ func (s *State) JudgeHosting(h node.Hosting, gone func(server string) (bool, err
 	for _, run := range sortedKeys(restarts) {
 		s.restartRunEnded(run, restarts[run], now)
 	}
-	s.forgetUnanswered()
+	s.forgetUnanswered(host)
 	s.settle(len(b.events) > 0 || len(resumes) > 0 || outlived, now)
-	return Judged{Resumes: resumes, Stop: stop, Idle: h.Server != "" && len(h.Runs) == 0 && len(s.resuming) == 0}
+	return Judged{Resumes: resumes, Stop: stop, Idle: h.Server != "" && len(h.Runs) == 0 && !s.resumingOn(host)}
 }
 
-// serverGone reports whether server, which a listing didn't name, no longer
-// runs, per gone; when gone can't tell, the server counts as running. Each
-// change of answer is logged once. Callers hold mu.
-func (s *State) serverGone(server string, gone func(string) (bool, error)) bool {
+// serverOn names server, a server's name as host's Hosting gave it, among
+// every host's: two machines may give their servers the same name.
+func serverOn(host, server string) string { return host + "\x00" + server }
+
+// serverGone reports whether server, on host, which a listing didn't name,
+// no longer runs, per gone; when gone can't tell, the server counts as
+// running. Each change of answer is logged once. Callers hold mu.
+func (s *State) serverGone(host, server string, gone func(string) (bool, error)) bool {
 	stopped, err := gone(server)
 	switch {
 	case err != nil:
-		if !s.cantTell {
-			s.cantTell = true
-			s.log.Warn("can't tell whether attn's tmux server has stopped; judging its runs at every poll until it can", "server", server, "err", err)
+		if !s.cantTell[host] {
+			s.cantTell[host] = true
+			s.log.Warn("can't tell whether attn's tmux server has stopped; judging its runs at every poll until it can", "host", host, "server", server, "err", err)
 		}
 		return false
-	case s.cantTell:
-		s.cantTell = false
-		s.log.Info("can tell whether attn's tmux server has stopped again")
+	case s.cantTell[host]:
+		delete(s.cantTell, host)
+		s.log.Info("can tell whether attn's tmux server has stopped again", "host", host)
 	}
-	switch {
-	case !stopped && !s.unanswered[server]:
-		s.unanswered[server] = true
-		s.log.Info("attn's tmux server doesn't answer, but runs: judging its runs at every poll until it answers or stops", "server", server)
-	case stopped && s.unanswered[server]:
-		delete(s.unanswered, server)
-		s.log.Info("attn's tmux server that didn't answer has stopped", "server", server)
+	switch on := serverOn(host, server); {
+	case !stopped && !s.unanswered[on]:
+		s.unanswered[on] = true
+		s.log.Info("attn's tmux server doesn't answer, but runs: judging its runs at every poll until it answers or stops", "host", host, "server", server)
+	case stopped && s.unanswered[on]:
+		delete(s.unanswered, on)
+		s.log.Info("attn's tmux server that didn't answer has stopped", "host", host, "server", server)
 	}
 	return stopped
 }
 
-// forgetUnanswered forgets each server the log said doesn't answer once no
-// live run is noted on it (its runs ended some other way), logging that once.
-// Callers hold mu.
-func (s *State) forgetUnanswered() {
-	for server := range s.unanswered {
-		if !slices.ContainsFunc(s.liveHosted(), func(r store.Hosted) bool { return r.Server == server }) {
-			delete(s.unanswered, server)
-			s.log.Info("no longer waiting on attn's tmux server that didn't answer: no run of attn's is noted on it", "server", server)
+// forgetUnanswered forgets each of host's servers the log said doesn't
+// answer once no live run is noted on it (its runs ended some other way),
+// logging that once. Callers hold mu.
+func (s *State) forgetUnanswered(host string) {
+	for on := range s.unanswered {
+		server, isHosts := strings.CutPrefix(on, serverOn(host, ""))
+		if !isHosts || slices.ContainsFunc(s.liveOn(host), func(r store.Hosted) bool { return r.Server == server }) {
+			continue
+		}
+		delete(s.unanswered, on)
+		s.log.Info("no longer waiting on attn's tmux server that didn't answer: no run of attn's is noted on it", "host", host, "server", server)
+	}
+}
+
+// lostOnHostPrefix begins what the card of an agent says whose run attn's
+// tmux on another host lost with its server: the card says it as is.
+const lostOnHostPrefix = "lost with attn's tmux on "
+
+// lostOnHost writes to b that lost, a run on host other than this Mac, was
+// lost with attn's tmux there. Its agent isn't resumed by itself: unless
+// you archived it, its card says so and that u resumes it there. Callers
+// hold mu.
+func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
+	if lost.AgentID == "" {
+		s.log.Info("a run attn's tmux lost on a host had no agent: Claude never listed it", "host", host, "run", lost.RunID)
+		return
+	}
+	a, err := s.followed(lost.AgentID)
+	if err != nil {
+		s.log.Error("record a run attn's tmux lost on a host", "host", host, "run", lost.RunID, "agent", lost.AgentID, "err", err)
+		return
+	}
+	if why := s.notResumed(a); why != "" {
+		s.log.Info("an agent attn's tmux lost on a host goes on", "agent", a.rec.ID, "run", lost.RunID, "why", why)
+		return
+	}
+	why := Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + ": u resumes it there"}
+	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, why, now)
+}
+
+// hostOfRun returns the host a hosted run id is on: the host it names, else
+// this Mac.
+func (s *State) hostOfRun(run string) string {
+	if host, _, ok := strings.Cut(run, "/"); ok {
+		return host
+	}
+	return s.opts.NodeID
+}
+
+// liveOn returns host's live hosted runs, oldest first. Callers hold mu.
+func (s *State) liveOn(host string) []store.Hosted {
+	return slices.DeleteFunc(s.liveHosted(), func(r store.Hosted) bool { return s.hostOfRun(r.RunID) != host })
+}
+
+// resumingOn reports whether attn resumes an agent on host now. Callers
+// hold mu.
+func (s *State) resumingOn(host string) bool {
+	for _, op := range s.resuming {
+		if s.hostOfRun(op.RunID) == host {
+			return true
 		}
 	}
+	return false
 }
 
 // exitedReason returns why resume op failed when its Claude exited before
@@ -411,8 +477,8 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		return Resume{}, false
 	}
 	lost = s.carried(lost)
-	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), lost, !a.rec.Begun, now)
-	return Resume{Op: opView(op), New: true, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
+	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, now)
+	return Resume{Op: opView(op), New: true, Host: s.opts.NodeID, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
 }
 
 // notResumed says why attn doesn't resume a after its run was lost, or "": its
@@ -448,11 +514,11 @@ func (s *State) sessionRuns(session string) bool {
 }
 
 // takeResume writes to b a starting resume of agent id's conversation under
-// key, as last hosted in from. fresh means attn never saw the conversation
-// begin, so it expects to start afresh (ResumeAfresh).
-func takeResume(b *batch, id, key string, from store.Hosted, fresh bool, now time.Time) store.Operation {
+// key, in run, as last hosted in from. fresh means attn never saw the
+// conversation begin, so it expects to start afresh (ResumeAfresh).
+func takeResume(b *batch, id, key, run string, from store.Hosted, fresh bool, now time.Time) store.Operation {
 	op := store.Operation{
-		ID: operationID(key), Key: key, Kind: model.OperationResume, AgentID: id, RunID: RunID(key),
+		ID: operationID(key), Key: key, Kind: model.OperationResume, AgentID: id, RunID: run,
 		State: model.OperationStarting, Detail: resumeNote(key, from.Turn, fresh), Fresh: fresh, CreatedAt: now,
 	}
 	b.ops = append(b.ops, op)
@@ -530,9 +596,9 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		return Resume{}, false, nil
 	case model.ObservedOnly(a.rec.Harness):
 		return Resume{}, false, refuse(ErrEnded, "attn doesn't resume %s agents yet", s.harnessName(a.rec.Harness))
-	case s.remote(a):
+	case s.remote(a) && !s.runsHarness(a.rec.Host, a.rec.Harness):
 		return Resume{}, false, refuse(ErrEnded, "%s", remoteResume(a, s.view(a)))
-	case !s.opts.Hosts || a.rec.SessionID == "":
+	case (!s.remote(a) && !s.opts.Hosts) || a.rec.SessionID == "":
 		return Resume{}, false, refuse(ErrEnded, "%s", endedRefusal(s.view(a)))
 	case s.movingNow(id), s.resuming[id].Kind == model.OperationMove:
 		return Resume{}, false, refuse(ErrCantResume, "attn is moving it into its tmux: it's on the board as it starts")
@@ -562,7 +628,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		}
 	}
 	last.Harness = a.rec.Harness
-	op := takeResume(b, id, key, last, !a.rec.Begun, now)
+	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, now)
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)
 		return Resume{}, false, fmt.Errorf("record the resume of %s: %w", id, err)
@@ -573,7 +639,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 	}
 	s.followResumed(id, now)
 	s.settle(true, now)
-	return Resume{Op: opView(op), New: true, Harness: last.Harness, Dir: last.Dir, Session: a.rec.SessionID, Args: last.Args, Begun: a.rec.Begun}, true, nil
+	return Resume{Op: opView(op), New: true, Host: a.rec.Host, Harness: last.Harness, Dir: last.Dir, Session: a.rec.SessionID, Args: last.Args, Begun: a.rec.Begun}, true, nil
 }
 
 // resumeFrom returns the folder and arguments of a's latest run, hosted or
@@ -681,7 +747,7 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 				s.log.Error("can't resume an agent a daemon was resuming", "agent", op.AgentID, "err", err)
 				continue
 			}
-			out = append(out, Resume{Op: opView(op), New: true, Harness: r.Harness, Dir: r.Dir, Session: rec.SessionID, Args: r.Args, Begun: rec.Begun})
+			out = append(out, Resume{Op: opView(op), New: true, Host: s.hostOfRun(op.RunID), Harness: r.Harness, Dir: r.Dir, Session: rec.SessionID, Args: r.Args, Begun: rec.Begun})
 		}
 	}
 	clear(s.left)
@@ -714,7 +780,7 @@ func (s *State) observedHosting(now time.Time) bool {
 			started = true
 		}
 	}
-	if len(s.awaiting) > 0 || len(s.stopping) > 0 || s.unconfirmed || s.unshown || s.restartsStarting() {
+	if len(s.awaiting) > 0 || len(s.stopping) > 0 || len(s.unconfirmed) > 0 || len(s.unshown) > 0 || s.restartsStarting() {
 		signal(s.judge)
 	}
 	return started

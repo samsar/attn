@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,18 +23,20 @@ import (
 
 // Recovery. At start, and whenever the hosted runs need judging (an agent
 // ended, the poll found a run attn.db didn't know, a run started, you
-// archived an agent), the daemon judges them against what attn's tmux hosts.
-// It resumes the agents whose runs were lost with their server, a few at a
-// time; stops the runs attn ends (resumes skipped because you archived the
-// agent meanwhile, and the Claudes that done or drop ends); then ends the
-// server once it hosts nothing. Resume on an agent whose process has ended
-// works the same way.
+// archived an agent), the daemon judges them against what attn's tmux hosts,
+// host by host: this Mac's, then each host's that answers. It resumes the
+// agents whose runs were lost with this Mac's server, a few at a time (a
+// host's lost runs wait for you to resume them there); stops the runs attn
+// ends (resumes skipped because you archived the agent meanwhile, and the
+// Claudes that done or drop ends); then ends a server once it hosts nothing.
+// Resume on an agent whose process has ended works the same way, on its own
+// host.
 //
 // A resume starts in your login shell's environment, since no shell of yours
-// launched it. A conversation that never began, so Claude keeps no
-// transcript of it, is begun afresh. A resume cut short by the daemon
-// stopping is left starting, for the next daemon to start again under its
-// run id.
+// launched it: on this Mac, read here; on a host, read there by its node. A
+// conversation that never began, so Claude keeps no transcript of it, is
+// begun afresh. A resume cut short by the daemon stopping is left starting,
+// for the next daemon to start again under its run id.
 
 const (
 	// resumeConcurrency is how many resumes start at once: each waits up to
@@ -56,6 +60,7 @@ const (
 	causeNotAFolder       = "not_a_folder"
 	causeNoTranscript     = "no_transcript"
 	causeCantStart        = "cant_start"
+	causeHostOffline      = "host_offline"
 	causeTmux             = "tmux_error"
 	causeChiefRefused     = "chief_refused"
 	causeChiefHome        = "chief_home"
@@ -80,22 +85,46 @@ func (s *Server) RunRecovery(ctx context.Context) {
 	}
 }
 
-// recover judges the hosted runs, resumes the lost ones, then judges again,
-// which notes the server of the runs it started. It stops the runs attn ends
-// and judges again, which ends their records (or, while a stopped Claude is
-// still exiting, leaves them for the poll that sees it end). It ends the
-// server when it hosts nothing.
+// recover judges the hosted runs of each host whose runtime answers, this
+// Mac's first.
 func (s *Server) recover(ctx context.Context) {
-	judged, ok := s.judgeHosting(ctx)
+	for _, host := range s.runtimes() {
+		s.recoverOn(ctx, host)
+	}
+}
+
+// runtimes is each host whose hosted runs are judged now: this Mac, then
+// each host that answers.
+func (s *Server) runtimes() []string {
+	hosts := []string{model.HostLocal}
+	for _, h := range s.hostList() {
+		if h.Kind != model.HostKindLocal && h.State == model.HostConnected {
+			hosts = append(hosts, h.Name)
+		}
+	}
+	return hosts
+}
+
+// recoverOn judges host's hosted runs, resumes the lost ones (this Mac's
+// alone), then judges again, which notes the server of the runs it started.
+// It stops the runs attn ends and judges again, which ends their records
+// (or, while a stopped Claude is still exiting, leaves them for the poll
+// that sees it end). It ends host's server when it hosts nothing.
+func (s *Server) recoverOn(ctx context.Context, host string) {
+	n, ok := s.hostNode(host)
+	if !ok {
+		return
+	}
+	judged, ok := s.judgeHosting(ctx, host, n)
 	if ok && len(judged.Resumes) > 0 {
 		s.log.Info("resuming the agents attn's tmux lost", "agents", len(judged.Resumes))
 		s.resume(ctx, judged.Resumes)
-		judged, ok = s.judgeHosting(ctx)
+		judged, ok = s.judgeHosting(ctx, host, n)
 		s.resume(ctx, judged.Resumes)
 	}
 	if ok && len(judged.Stop) > 0 {
 		s.stop(ctx, judged.Stop)
-		judged, ok = s.judgeHosting(ctx)
+		judged, ok = s.judgeHosting(ctx, host, n)
 	}
 	if ok {
 		s.forgetUnstopped()
@@ -103,9 +132,38 @@ func (s *Server) recover(ctx context.Context) {
 	if !ok || !judged.Idle {
 		return
 	}
-	if _, err := s.opts.Node.EndIdle(ctx); err != nil && ctx.Err() == nil {
-		s.log.Warn("can't end attn's tmux server, which hosts nothing", "err", err)
+	if _, err := n.EndIdle(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("can't end attn's tmux server, which hosts nothing", "host", host, "err", err)
 	}
+}
+
+// hostNode is host's node: this Mac's own, or a host's the daemon holds.
+func (s *Server) hostNode(host string) (node.Node, bool) {
+	if s.opts.Hosts == nil {
+		return s.opts.Node, host == model.HostLocal
+	}
+	return s.opts.Hosts.For(host)
+}
+
+// runHost is the host a run key or id is on: the one it names, else this
+// Mac.
+func runHost(run string) string {
+	if host, _, ok := strings.Cut(run, "/"); ok {
+		return host
+	}
+	return model.HostLocal
+}
+
+// startLock is host's start lock (Server.starts).
+func (s *Server) startLock(host string) *sync.RWMutex {
+	s.startsMu.Lock()
+	defer s.startsMu.Unlock()
+	l, ok := s.starts[host]
+	if !ok {
+		l = &sync.RWMutex{}
+		s.starts[host] = l
+	}
+	return l
 }
 
 // stop stops runs that should not run: those of resumes skipped as they
@@ -140,37 +198,63 @@ func (s *Server) forgetUnstopped() {
 	}
 }
 
-// judgeHosting lists the runtime and judges the hosted runs against it while
-// no run starts, so the listing has every started run. A run whose server
-// the listing doesn't name is judged lost once the node says that server is
-// gone.
-func (s *Server) judgeHosting(ctx context.Context) (state.Judged, bool) {
-	s.starts.Lock()
-	defer s.starts.Unlock()
+// judgeHosting lists host's runtime, n's, and judges its hosted runs against
+// it while no run starts there, so the listing has every started run. A run
+// whose server the listing doesn't name is judged lost once n says that
+// server is gone.
+func (s *Server) judgeHosting(ctx context.Context, host string, n node.Node) (state.Judged, bool) {
+	starts := s.startLock(host)
+	starts.Lock()
+	defer starts.Unlock()
 	listing, cancel := context.WithTimeout(ctx, hostingTimeout)
 	defer cancel()
-	h, err := s.opts.Node.Hosting(listing)
+	h, err := n.Hosting(listing)
 	switch {
 	case errors.Is(err, node.ErrCantStart):
 		return state.Judged{}, false
 	case err != nil:
 		if ctx.Err() == nil {
-			s.log.Warn("can't list attn's tmux to judge the runs it hosts; judging them when it next can", "err", err)
+			s.log.Warn("can't list attn's tmux to judge the runs it hosts; judging them when it next can", "host", host, "err", err)
 		}
 		return state.Judged{}, false
 	}
-	judged := s.opts.State.JudgeHosting(h, s.opts.Node.ServerGone, s.opts.Now())
+	judged := s.opts.State.JudgeHosting(host, listedOn(host, h), n.ServerGone, s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
 	return judged, true
 }
 
-// resume starts resumes, at most resumeConcurrency at once, in your login
-// shell's environment (read once for them all), and logs how they went.
+// madeRunID matches the run ids attn makes (state.RunID): a host's listing
+// names no other run attn judges.
+var madeRunID = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
+
+// listedOn is h, host's listing, its run ids named as the state names
+// them: as is on this Mac, after the host's name elsewhere, where only the
+// run ids attn makes count.
+func listedOn(host string, h node.Hosting) node.Hosting {
+	if host == model.HostLocal {
+		return h
+	}
+	runs := make([]string, 0, len(h.Runs))
+	for _, run := range h.Runs {
+		if madeRunID.MatchString(run) {
+			runs = append(runs, node.OnHost(host, run))
+		}
+	}
+	return node.Hosting{Server: h.Server, Runs: runs}
+}
+
+// resume starts resumes, at most resumeConcurrency at once, this Mac's in
+// your login shell's environment (read once for them all), a host's in its
+// own (read there), and logs how they went.
 func (s *Server) resume(ctx context.Context, resumes []state.Resume) {
 	if len(resumes) == 0 {
 		return
 	}
-	env, envErr := s.recoveryEnv(ctx)
+	var env []string
+	var envErr error
+	if slices.ContainsFunc(resumes, func(res state.Resume) bool { return res.Host == model.HostLocal }) {
+		env, envErr = s.recoveryEnv(ctx)
+	}
 	var (
 		mu    sync.Mutex
 		ended = map[model.OperationState]int{}
@@ -213,18 +297,20 @@ func (s *Server) loginEnv(ctx context.Context) ([]string, error) {
 	return s.opts.LoginEnv(ctx)
 }
 
-// startResume starts res in the node's runtime, in env (or not, for envErr),
-// and records the outcome: started; still starting while Claude hasn't
-// listed its run, which the poll settles; failed with a reason (no
-// environment, folder gone, no conversation to resume, Claude exiting as it
-// starts, tmux missing); skipped, starting nothing, because you archived its
-// agent meanwhile; or, cut short by the daemon stopping, still starting for
-// the next daemon. err is the node's error, which the caller may answer
-// with.
+// startResume starts res in its host's runtime, this Mac's in env (or not,
+// for envErr), a host's in its own, and records the outcome: started; still
+// starting while Claude hasn't listed its run, which the poll settles;
+// failed with a reason (no environment, folder gone, no conversation to
+// resume, Claude exiting as it starts, tmux missing, its host offline);
+// skipped, starting nothing, because you archived its agent meanwhile; or,
+// cut short by the daemon stopping, still starting for the next daemon. err
+// is the node's error, which the caller may answer with.
 func (s *Server) startResume(ctx context.Context, res state.Resume, env []string, envErr error) (model.Operation, error) {
 	switch {
 	case cutShort(ctx):
 		return res.Op, ctx.Err()
+	case res.Host != model.HostLocal:
+		env, envErr = nil, nil
 	case envErr != nil:
 		why := "attn couldn't read your login shell's environment to start it in: " + firstLine(envErr.Error())
 		return s.resumeFailed(res, state.Reason{Cause: causeLoginShell, Text: why}), envErr
@@ -267,8 +353,9 @@ func (s *Server) startResume(ctx context.Context, res state.Resume, env []string
 // one skipped after is in the listing the next judging stops it by. It notes
 // the run's server before any judging, which judges the run by it.
 func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []string, afresh bool) (model.Operation, node.RunSpec, bool, error) {
-	s.starts.RLock()
-	defer s.starts.RUnlock()
+	starts := s.startLock(res.Host)
+	starts.RLock()
+	defer starts.RUnlock()
 	if op, open := s.opts.State.Starting(res.Op.ID); !open {
 		return op, node.RunSpec{}, false, nil
 	}
@@ -309,19 +396,19 @@ func (s *Server) resumeEnded(op model.Operation) model.Operation {
 // of its conversation and would refuse to resume it. Without a transcript, a
 // conversation that never began (no message sent, so Claude wrote none) is
 // begun afresh (afresh is true); one that had begun can't be. A move runs
-// this check before it ends its Claude.
+// this check before it ends its Claude. On a host, the folder is its node's
+// to check, as it starts the run, and the transcript is read there.
 func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool, why state.Reason) {
-	switch info, err := os.Stat(res.Dir); {
-	case errors.Is(err, fs.ErrNotExist):
-		return false, state.Reason{Cause: causeFolderGone, Text: fmt.Sprintf("its folder, %s, is gone", res.Dir)}
-	case err != nil:
-		return false, state.Reason{Cause: causeFolderUnreadable, Text: fmt.Sprintf("attn can't look at its folder, %s: %s", res.Dir, firstLine(err.Error()))}
-	case !info.IsDir():
-		return false, state.Reason{Cause: causeNotAFolder, Text: fmt.Sprintf("its folder, %s, isn't a folder any more", res.Dir)}
-	case !s.isChief(res.Dir) && s.opts.State.ChiefFolder(res.Dir):
-		return false, state.Reason{Cause: causeChiefHome, Text: state.WhyInChiefHome}
+	n, ok := s.hostNode(res.Host)
+	if !ok {
+		return false, state.Reason{Cause: causeHostOffline, Text: fmt.Sprintf("%s isn't a host attn holds now", res.Host)}
 	}
-	t, err := s.opts.Node.Transcript(ctx, node.TranscriptQuery{Harness: res.Harness, SessionID: res.Session, Cwd: res.Dir, Limit: 1})
+	if res.Host == model.HostLocal {
+		if why := s.folderCheck(res); why.Text != "" {
+			return false, why
+		}
+	}
+	t, err := n.Transcript(ctx, node.TranscriptQuery{Harness: res.Harness, SessionID: res.Session, Cwd: res.Dir, Limit: 1})
 	switch {
 	case err != nil || !t.Missing:
 		return false, state.Reason{}
@@ -329,6 +416,23 @@ func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool
 		return false, state.Reason{Cause: causeNoTranscript, Text: whyNoTranscript}
 	}
 	return true, state.Reason{}
+}
+
+// folderCheck says why res can't start in its folder on this Mac, or
+// nothing: the folder is gone, unreadable or not a folder, or the chief of
+// staff's home.
+func (s *Server) folderCheck(res state.Resume) state.Reason {
+	switch info, err := os.Stat(res.Dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return state.Reason{Cause: causeFolderGone, Text: fmt.Sprintf("its folder, %s, is gone", res.Dir)}
+	case err != nil:
+		return state.Reason{Cause: causeFolderUnreadable, Text: fmt.Sprintf("attn can't look at its folder, %s: %s", res.Dir, firstLine(err.Error()))}
+	case !info.IsDir():
+		return state.Reason{Cause: causeNotAFolder, Text: fmt.Sprintf("its folder, %s, isn't a folder any more", res.Dir)}
+	case !s.isChief(res.Dir) && s.opts.State.ChiefFolder(res.Dir):
+		return state.Reason{Cause: causeChiefHome, Text: state.WhyInChiefHome}
+	}
+	return state.Reason{}
 }
 
 // whyNoTranscript is why attn can't resume a begun conversation whose
@@ -352,6 +456,10 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 		return state.Reason{Cause: state.CauseExited, Text: s.opts.State.WhyExited(res.Dir, res.Session, afresh)}
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
+	case errors.Is(err, node.ErrNoFolder):
+		return state.Reason{Cause: causeFolderGone, Text: fmt.Sprintf("its folder on %s, %s, is gone", res.Host, res.Dir)}
+	case errors.Is(err, node.ErrNotAnswering):
+		return state.Reason{Cause: causeHostOffline, Text: firstLine(err.Error())}
 	}
 	return state.Reason{Cause: causeTmux, Text: "attn's tmux failed: " + firstLine(err.Error())}
 }
@@ -366,6 +474,9 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 // and a request already taken under its key is answered from its operation.
 func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string) bool {
 	id := r.PathValue("id")
+	if host, err := s.opts.State.HostOf(id); err == nil && host != model.HostLocal && !s.resumesOn(w, r, id, host) {
+		return true
+	}
 	res, ok, err := s.opts.State.BeginResume(id, key, s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
 	switch {
@@ -414,6 +525,27 @@ func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string
 	}
 	s.writeJSON(w, r, model.ActionResult{Agent: d.Agent, Operation: &op})
 	return true
+}
+
+// resumesOn reports whether agent id's host, another than this Mac, can
+// resume it now, answering why not when it can't: the host isn't
+// answering, or its harness there says it isn't signed in. An agent whose
+// process lives is resumed as any other is (Act).
+func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host string) bool {
+	d, err := s.opts.State.Agent(id)
+	if err != nil || d.Agent.Activity != model.ActivityEnded {
+		return true
+	}
+	switch on, found := s.hostStatus(host); {
+	case !found || on.State != model.HostConnected:
+		on.Name = host
+		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
+	case on.SignedOut(d.Agent.Harness):
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, signedOutWords(host, s.harnessName(d.Agent.Harness)))
+	default:
+		return true
+	}
+	return false
 }
 
 // cantHostRefusal says why attn can't resume agent id here (err from the

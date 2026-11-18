@@ -157,10 +157,16 @@ type fixture struct {
 	*State
 }
 
-// JudgeHosting judges the hosted runs against h as the State does, treating a
-// server h doesn't name as gone unless running says its process runs.
+// JudgeHosting judges this Mac's hosted runs against h as the State does,
+// treating a server h doesn't name as gone unless running says its process
+// runs.
 func (f *fixture) JudgeHosting(h node.Hosting, now time.Time) Judged {
-	return f.State.JudgeHosting(h, func(server string) (bool, error) { return !f.running[server], nil }, now)
+	return f.JudgeOn("local", h, now)
+}
+
+// JudgeOn judges host's hosted runs against h, as JudgeHosting does.
+func (f *fixture) JudgeOn(host string, h node.Hosting, now time.Time) Judged {
+	return f.State.JudgeHosting(host, h, func(server string) (bool, error) { return !f.running[server], nil }, now)
 }
 
 func newFixture(t *testing.T) *fixture {

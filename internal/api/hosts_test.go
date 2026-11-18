@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // testFleet holds the fixture's node, as local, and the box's.
@@ -255,5 +257,154 @@ func TestSyncTakesRecordsFirst(t *testing.T) {
 	want := []string{"running  " + testNow.Add(-time.Minute).Local().Format(time.TimeOnly), "needs_you turn_done " + testNow.Add(-2*time.Minute).Local().Format(time.TimeOnly)}
 	if !slices.Equal(doing, want) {
 		t.Errorf("activity events, newest first: %q, want %q", doing, want)
+	}
+}
+
+// boxHosts is the fixture's node as local, and box as status says, its
+// node box.
+type boxHosts struct {
+	local, box node.Node
+	status     *model.Host
+}
+
+func (h boxHosts) For(host string) (node.Node, bool) {
+	switch host {
+	case model.HostLocal:
+		return h.local, true
+	case "box":
+		return h.box, true
+	}
+	return nil, false
+}
+
+func (h boxHosts) Hosts() []model.Host {
+	return []model.Host{{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected}, *h.status}
+}
+
+// signedIn is box connected, its Claude signed in as signed says (nil for
+// can't tell).
+func signedIn(signed *bool) *model.Host {
+	return &model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box",
+		Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", SignedIn: signed}}}
+}
+
+// A start on a host goes to that host under a run id naming it, its folder
+// left for the host to check (none of the Mac's stat), with no environment
+// of the Mac's: one sent is refused. A host that isn't answering, a Claude
+// there that says it isn't signed in, a harness it doesn't run and a host
+// attn doesn't hold are refused at once, starting nothing; a folder the host
+// doesn't have is a bad request.
+func TestStartOnAHost(t *testing.T) {
+	box := signedIn(new(true))
+	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box} })
+	start := func(key, body string) *httptest.ResponseRecorder {
+		return f.send(t, http.MethodPost, "/v1/runs", http.Header{"Idempotency-Key": {key}, "Content-Type": {"application/json"}}, body)
+	}
+	const folder = "/home/dev/projects/keep"
+	rec := start("k-1", `{"host":"box","dir":"`+folder+`","args":["--model","opus"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start on box: %d %s", rec.Code, rec.Body)
+	}
+	res := decode[model.RunResult](t, rec, "application/json")
+	starts := f.node.Starts()
+	if len(starts) != 1 || starts[0].ID != "box/"+state.RunID("k-1") || starts[0].Dir != folder || starts[0].Env != nil || res.Run.ID != starts[0].ID {
+		t.Errorf("started %+v, answered %+v", starts, res)
+	}
+	refused := func(name, key, body string, status int, typ, says string) {
+		t.Helper()
+		rec := start(key, body)
+		p := decode[model.Problem](t, rec, "application/problem+json")
+		if rec.Code != status || p.Type != typ || !strings.Contains(p.Detail, says) {
+			t.Errorf("%s: %d %s %q", name, rec.Code, p.Type, p.Detail)
+		}
+	}
+	refused("an environment", "k-2", `{"host":"box","dir":"`+folder+`","env":["MAC=1"]}`, http.StatusBadRequest, problemBadRequest, "send no env")
+	refused("a relative folder", "k-3", `{"host":"box","dir":"projects"}`, http.StatusBadRequest, problemBadRequest, "absolute")
+	refused("a host attn doesn't hold", "k-4", `{"host":"lab","dir":"`+folder+`"}`, http.StatusNotFound, problemNotFound, "attn holds no host lab")
+	refused("a harness it doesn't run", "k-5", `{"host":"box","harness":"opencode","dir":"`+folder+`"}`, http.StatusConflict, problemNoHarness, `"opencode" on box`)
+	*box = *signedIn(new(false))
+	refused("signed out", "k-6", `{"host":"box","dir":"`+folder+`"}`, http.StatusConflict, problemSignedOut, "attn host signin box")
+	*box = model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, Why: "ssh couldn't reach box"}
+	refused("offline", "k-7", `{"host":"box","dir":"`+folder+`"}`, http.StatusServiceUnavailable, problemHostNotAnswering, "box offline since")
+	if starts := f.node.Starts(); len(starts) != 1 {
+		t.Errorf("refusals started %+v", starts[1:])
+	}
+
+	*box = *signedIn(nil)
+	f.node.start = func(context.Context, node.RunSpec) (node.Started, error) {
+		return node.Started{}, fmt.Errorf("%w: /home/dev/gone isn't there", node.ErrNoFolder)
+	}
+	refused("a folder the box doesn't have", "k-8", `{"host":"box","dir":"/home/dev/gone"}`, http.StatusBadRequest, problemBadRequest, "dir isn't a folder on box")
+}
+
+// A host's agents get no hints: only this Mac's runs show them.
+func TestHintsLeaveHostsOut(t *testing.T) {
+	f, runs := hostingFixture(t, sqlitetest.Open(t), "pid:1:1")
+	box := onHost("box", "pid:7:7")
+	box.RunID = "box/r-000000000007"
+	f.node.mu.Lock()
+	f.node.snap.Runs = append(f.node.snap.Runs, box)
+	f.node.snap.Hosts = []node.Host{{Name: "box", Answering: true, Harnesses: []string{"claude"}}}
+	f.node.mu.Unlock()
+	f.srv.Sync()
+	if a, ok := f.srv.opts.State.AgentOfRun(box.Key); !ok || !a.Hosted() || !a.Remote() {
+		t.Fatalf("the box's agent: %+v, %v", a, ok)
+	}
+	if got := f.srv.hints(); len(got) != 1 || got[runs["pid:1:1"].RunID] == "" {
+		t.Errorf("hints %v, want this Mac's run alone", got)
+	}
+}
+
+// u on an agent that ran on a host resumes it there, under a run id naming
+// the host, with no environment of the Mac's, its transcript read on the
+// host; while the host isn't answering, or its Claude says it isn't signed
+// in, it is refused at once, starting nothing.
+func TestResumeOnAHost(t *testing.T) {
+	status := signedIn(new(true))
+	box := newFakeNode()
+	box.transcripts = present{}
+	f := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts = true })
+		o.Hosts = boxHosts{local: o.Node, box: box, status: status}
+		o.LoginEnv = func(context.Context) ([]string, error) { return loginEnv, nil }
+	})
+	r := onHost("box", "pid:7:7")
+	r.Cwd = "/home/dev/projects/keep"
+	f.node.mu.Lock()
+	f.node.snap.Runs = []node.Run{r}
+	f.node.snap.Hosts = []node.Host{{Name: "box", Answering: true, Harnesses: []string{"claude"}}}
+	f.node.mu.Unlock()
+	f.srv.Sync()
+	id := state.AgentID("box", r.Key)
+	if _, err := f.srv.opts.State.Act(id, model.ActionPark, model.ActionRequest{}, "k-park", testNow); err != nil {
+		t.Fatal(err)
+	}
+	f.node.mu.Lock()
+	f.node.snap.Runs = nil
+	f.node.mu.Unlock()
+	f.srv.Sync()
+	resume := func(key string) *httptest.ResponseRecorder {
+		return f.send(t, http.MethodPost, "/v1/agents/"+id+"/actions/resume", http.Header{"Idempotency-Key": {key}}, "")
+	}
+	*status = *signedIn(new(false))
+	if rec := resume("k-1"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "attn host signin box") {
+		t.Errorf("signed out: %d %s", rec.Code, rec.Body)
+	}
+	*status = model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, Why: "ssh couldn't reach box"}
+	if rec := resume("k-2"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "box offline since") {
+		t.Errorf("offline: %d %s", rec.Code, rec.Body)
+	}
+	if starts := f.node.Starts(); len(starts) != 0 {
+		t.Fatalf("refusals started %+v", starts)
+	}
+	*status = *signedIn(new(true))
+	resume("k-3")
+	starts := f.node.Starts()
+	if len(starts) != 1 || !strings.HasPrefix(starts[0].ID, "box/r-") || starts[0].Env != nil || starts[0].Dir != r.Cwd ||
+		starts[0].Resume != r.Conversation.SessionID {
+		t.Errorf("started %+v", starts)
+	}
+	if len(box.queries) != 1 || box.queries[0].SessionID != r.Conversation.SessionID || len(f.node.queries) != 0 {
+		t.Errorf("transcripts read on the box %+v, here %+v", box.queries, f.node.queries)
 	}
 }

@@ -120,10 +120,12 @@ func (t *telling) took(log *slog.Logger, err error) bool {
 	return true
 }
 
-// hints is what each run attn hosts says about the other agents that need
-// you, by run id: the runs the node hosts now that the state's agents own,
-// on the board or not (an archived agent's Claude may still be open). The
-// count is the board's, less the run's own agent if the board counts it.
+// hints is what each run attn hosts on this Mac says about the other agents
+// that need you, by run id: the runs the node hosts now that the state's
+// agents own, on the board or not (an archived agent's Claude may still be
+// open). The count is the board's, less the run's own agent if the board
+// counts it. A host's runs show no hints: a slow host would fail every
+// hint here for a line saying how many others need you.
 func (s *Server) hints() map[string]string {
 	live := map[string]bool{}
 	for _, r := range s.opts.Node.Snapshot().Runs {
@@ -138,7 +140,7 @@ func (s *Server) hints() map[string]string {
 	}
 	hints := map[string]string{}
 	for _, a := range s.opts.State.Agents().Agents {
-		if !a.Hosted() || !live[a.RunID] {
+		if !a.Hosted() || a.Remote() || !live[a.RunID] {
 			continue
 		}
 		others := board.Counts.NeedsYou

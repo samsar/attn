@@ -2,10 +2,12 @@ package model
 
 import "strings"
 
-// RunRequest is POST /v1/runs: start Harness (the default when empty) in
-// the absolute directory Dir, with Args after its executable and Env, the
-// caller's environment.
+// RunRequest is POST /v1/runs: start Harness (the default when empty) on
+// Host (this Mac when empty) in the absolute directory Dir, with Args after
+// its executable and Env, the caller's environment, which a run on a host
+// never takes: it starts in that host's login shell's.
 type RunRequest struct {
+	Host    string   `json:"host,omitempty"`
 	Harness string   `json:"harness,omitempty"`
 	Dir     string   `json:"dir"`
 	Args    []string `json:"args,omitempty"`

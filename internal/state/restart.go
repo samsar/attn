@@ -231,6 +231,8 @@ func (s *State) cantRestart(a agent, save bool) string {
 		return "it is the chief of staff's desk, which attn reloads itself onto the Claude installed once it can"
 	case model.ObservedOnly(a.rec.Harness):
 		return fmt.Sprintf("attn doesn't restart %s agents yet", s.harnessName(a.rec.Harness))
+	case s.remote(a):
+		return elsewhere(a, "restarting an agent onto a new version")
 	case a.run == "" || a.activity == model.ActivityEnded:
 		return "its process has ended: resume brings it back, on the Claude installed"
 	case a.runID == "":
@@ -374,7 +376,7 @@ func (s *State) restartResume(r restart) (Resume, bool) {
 	if dir == "" {
 		dir = a.rec.Cwd
 	}
-	return Resume{Op: opView(r.op), New: true, Harness: a.rec.Harness, Dir: dir, Session: a.rec.SessionID, Args: h.Args, Begun: a.rec.Begun}, true
+	return Resume{Op: opView(r.op), New: true, Host: s.opts.NodeID, Harness: a.rec.Harness, Dir: dir, Session: a.rec.SessionID, Args: h.Args, Begun: a.rec.Begun}, true
 }
 
 // SaveTyped records how typing restart opID's save prompt went, err being what

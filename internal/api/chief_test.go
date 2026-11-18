@@ -156,7 +156,7 @@ func (c *chiefFixture) endDesk(t *testing.T) {
 	t.Helper()
 	c.node.set()
 	c.srv.Sync()
-	c.srv.judgeHosting(t.Context())
+	c.srv.judgeHosting(t.Context(), model.HostLocal, c.srv.opts.Node)
 }
 
 // setStart has the fixture's node start runs with start.
@@ -680,7 +680,7 @@ func TestRecoveryResumesTheChiefWithItsRecipe(t *testing.T) {
 	c.node.mu.Lock()
 	c.node.hosting = node.Hosting{Server: "4242@1791858682", Runs: []string{state.RunID("k-chief-1")}}
 	c.node.mu.Unlock()
-	c.srv.judgeHosting(t.Context())
+	c.srv.judgeHosting(t.Context(), model.HostLocal, c.srv.opts.Node)
 	// The server goes, and the desk's run with it.
 	c.node.mu.Lock()
 	c.node.hosting = node.Hosting{}

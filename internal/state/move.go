@@ -231,11 +231,11 @@ func (s *State) MoveSteps() []MoveStep {
 	return steps
 }
 
-// moveResume returns what resuming m's agent rec in attn's runtime starts: its
+// moveResume returns what resuming m's agent rec in attn's runtime on this Mac starts: its
 // conversation, on its harness, in its folder, with the arguments its Claude
 // was started with.
 func moveResume(m move, rec store.Agent) Resume {
-	return Resume{Op: opView(m.op), New: true, Harness: rec.Harness, Dir: rec.Cwd, Session: rec.SessionID, Args: m.args, Begun: rec.Begun}
+	return Resume{Op: opView(m.op), New: true, Host: model.HostLocal, Harness: rec.Harness, Dir: rec.Cwd, Session: rec.SessionID, Args: m.args, Begun: rec.Begun}
 }
 
 // BeginEnd reports whether move opID should end its agent's Claude now and

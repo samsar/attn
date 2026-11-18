@@ -1326,6 +1326,10 @@ paths:
         Every request carries an `Idempotency-Key`, from which the run's
         id is made: a request under a key already taken starts nothing
         new while its run lasts, so a client can always retry.
+
+        With `host`, it starts on that host instead, in attn's tmux there,
+        in the host's login shell's environment, the folder checked there:
+        its run's id names the host (`box/r-…`).
       parameters:
         - name: Idempotency-Key
           in: header
@@ -1347,13 +1351,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunResult"
         "400":
-          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists, or an `env` entry that isn't `NAME=value`.
+          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, or any `env` for a run on a host.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: A `host` the daemon doesn't hold.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A harness the daemon doesn't run (`no-harness`), the detail naming it and those it runs; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
+          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
           content:
             application/problem+json:
               schema:
@@ -1365,7 +1375,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: attn can't start agents here, tmux or claude missing, or tmux older than 3.5; the detail says how to fix it.
+          description: attn can't start agents there, tmux or claude missing, tmux older than 3.5, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
           content:
             application/problem+json:
               schema:
@@ -2513,6 +2523,7 @@ components:
             - urn:attn:problem:chief-home
             - urn:attn:problem:cant-start-chief
             - urn:attn:problem:host-not-answering
+            - urn:attn:problem:signed-out
             - urn:attn:problem:bad-stats
             - urn:attn:problem:sql-refused
             - urn:attn:problem:sql-error
@@ -2985,6 +2996,9 @@ components:
       type: object
       required: [dir]
       properties:
+        host:
+          type: string
+          description: The host to start it on, by its name in config.yaml; this Mac when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
         harness:
           type: string
           description: The harness to start, by its id (`claude`); the daemon's default when absent.
@@ -2998,7 +3012,7 @@ components:
             type: string
         env:
           type: array
-          description: Claude's environment, as `NAME=value` entries; the asking shell's. Inside a Claude session (`CLAUDECODE` set) its session's variables are left out, as are `CLAUDE_CODE_*` but for where Claude signs in.
+          description: Claude's environment, as `NAME=value` entries; the asking shell's. Inside a Claude session (`CLAUDECODE` set) its session's variables are left out, as are `CLAUDE_CODE_*` but for where Claude signs in. Never sent for a run on a host, which starts in its own login shell's.
           items:
             type: string
     RunResult:

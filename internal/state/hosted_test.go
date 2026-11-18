@@ -839,7 +839,7 @@ func TestJudgeHostingConfirmsTheServerIsGone(t *testing.T) {
 		f, _ := hostingFixture(t)
 		f.Apply(snapshot(), t0.Add(time.Minute))
 		for i := range 2 {
-			j := f.State.JudgeHosting(node.Hosting{}, func(string) (bool, error) {
+			j := f.State.JudgeHosting("local", node.Hosting{}, func(string) (bool, error) {
 				return false, errors.New("sysctl: operation not permitted")
 			}, t0.Add(2*time.Minute+time.Duration(i)*time.Second))
 			if len(j.Resumes) != 0 || len(f.liveHosted()) != 1 {
@@ -888,11 +888,11 @@ func TestResumeWaitsOnAServerThatDoesntAnswer(t *testing.T) {
 		f.ResumeStarted(res.Op.ID, t0.Add(3*time.Minute))
 		f.running = map[string]bool{server2: true}
 		waiting(t, f, res, node.Hosting{}, t0.Add(4*time.Minute))
-		if n := strings.Count(f.logs.String(), `"msg":"attn's tmux server doesn't answer, but runs: judging its runs at every poll until it answers or stops","server":"`+server2+`"`); n != 1 {
+		if n := strings.Count(f.logs.String(), `"msg":"attn's tmux server doesn't answer, but runs: judging its runs at every poll until it answers or stops","host":"local","server":"`+server2+`"`); n != 1 {
 			t.Errorf("the log says %d times that its server doesn't answer, want once:\n%s", n, f.logs.String())
 		}
 		f.JudgeHosting(node.Hosting{Server: server2, Runs: []string{res.Op.Run}}, t0.Add(5*time.Minute))
-		if !strings.Contains(f.logs.String(), `"msg":"attn's tmux server answers again","server":"`+server2+`"`) {
+		if !strings.Contains(f.logs.String(), `"msg":"attn's tmux server answers again","host":"local","server":"`+server2+`"`) {
 			t.Errorf("the log doesn't say it answers again:\n%s", f.logs.String())
 		}
 		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationStarting {
@@ -909,7 +909,7 @@ func TestResumeWaitsOnAServerThatDoesntAnswer(t *testing.T) {
 		if j := f.JudgeHosting(node.Hosting{}, t0.Add(5*time.Minute)); len(j.Resumes) != 1 {
 			t.Errorf("its server gone: judged %+v, want its agent resumed again", j)
 		}
-		if !strings.Contains(f.logs.String(), `"msg":"attn's tmux server that didn't answer has stopped","server":"`+server2+`"`) {
+		if !strings.Contains(f.logs.String(), `"msg":"attn's tmux server that didn't answer has stopped","host":"local","server":"`+server2+`"`) {
 			t.Errorf("the log doesn't say it stopped:\n%s", f.logs.String())
 		}
 	})
@@ -923,7 +923,7 @@ func TestResumeWaitsOnAServerThatDoesntAnswer(t *testing.T) {
 		for i := range 2 {
 			f.JudgeHosting(node.Hosting{}, t0.Add(6*time.Minute+time.Duration(i)*time.Second))
 		}
-		if n := strings.Count(f.logs.String(), `"msg":"no longer waiting on attn's tmux server that didn't answer: no run of attn's is noted on it","server":"`+server2+`"`); n != 1 {
+		if n := strings.Count(f.logs.String(), `"msg":"no longer waiting on attn's tmux server that didn't answer: no run of attn's is noted on it","host":"local","server":"`+server2+`"`); n != 1 {
 			t.Errorf("the log says %d times that it no longer waits on its server, want once:\n%s", n, f.logs.String())
 		}
 	})

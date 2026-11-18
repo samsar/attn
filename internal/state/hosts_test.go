@@ -189,31 +189,54 @@ func TestAConversationOnAnotherHost(t *testing.T) {
 	}
 }
 
-// A move into attn's tmux and a resume are refused for an agent on another
-// host, saying where it runs; resume isn't among its actions.
-func TestMoveAndResumeOnAHost(t *testing.T) {
+// A move into attn's tmux and a restart onto a new version are refused for
+// an agent on another host, saying where it runs.
+func TestRestartAndMoveRefusedOnAHost(t *testing.T) {
 	f := newFixture(t)
 	f.hosts = true
 	f.restart()
 	r := boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)
-	r.Args, r.ArgsRead = []string{}, true
+	r.Args, r.ArgsRead, r.RunID, r.Version = []string{}, true, "box/r-000000000007", "2.1.300"
 	f.Apply(onBox(answering, r), t0)
 	id := boxed("pid:7:7")
 	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) ||
 		err.Error() != "it runs on box: moving an agent into attn's tmux on another host comes later" {
 		t.Errorf("a move of the box's agent: %v", err)
 	}
+	if _, _, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) ||
+		err.Error() != "it runs on box: restarting an agent onto a new version on another host comes later" {
+		t.Errorf("a restart of the box's agent: %v", err)
+	}
+}
+
+// Resume brings an agent on another host back on that host, under a run
+// id naming it, while the host answers and runs its harness; while it
+// doesn't, resume is refused, saying how to pick it up there.
+func TestResumeOnItsHost(t *testing.T) {
+	f := newFixture(t)
+	f.hosts = true
+	f.restart()
+	r := withSession(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), "session-box")
+	f.Apply(onBox(answering, r), t0)
+	id := boxed("pid:7:7")
 	if _, err := f.Act(id, model.ActionPark, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	f.Apply(onBox(notAnsweringSince(t0.Add(30*time.Second))), t0.Add(time.Minute))
 	f.Apply(onBox(answering), t0.Add(time.Minute))
 	a, _ := f.agentByID(id)
-	if a.Activity != model.ActivityEnded || slices.Contains(a.Actions, model.ActionResume) {
+	if a.Activity != model.ActivityEnded || !slices.Contains(a.Actions, model.ActionResume) {
 		t.Errorf("the box's agent, its run ended: %+v", a)
 	}
+	f.Apply(onBox(notAnsweringSince(t0.Add(90*time.Second))), t0.Add(2*time.Minute))
 	_, _, err := f.BeginResume(id, nextKey(), t0.Add(2*time.Minute))
-	if !errors.Is(err, ErrEnded) || !strings.HasPrefix(err.Error(), "it ran on box, and attn resumes agents on this Mac alone for now; to pick it up, run this in a terminal on box: cd ") {
-		t.Errorf("a resume of the box's agent: %v", err)
+	if !errors.Is(err, ErrEnded) || !strings.HasPrefix(err.Error(), "it ran on box, which isn't answering now; to pick it up, run this in a terminal on box: cd ") {
+		t.Errorf("a resume while the box isn't answering: %v", err)
+	}
+	f.Apply(onBox(answering), t0.Add(3*time.Minute))
+	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Minute))
+	if err != nil || !ok || res.Host != "box" || !strings.HasPrefix(res.Op.Run, "box/r-") || res.Session != "session-box" {
+		t.Errorf("a resume of the box's agent: %+v, %v, %v", res, ok, err)
 	}
 }
 
@@ -275,5 +298,47 @@ func TestAHostsRunsByItsHarnesses(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), `"msg":"skipped a run of no harness the node runs","run":"box/pid:8:8","harness":"opencode"`) {
 		t.Errorf("the skipped run isn't logged:\n%s", f.logs.String())
+	}
+}
+
+// Each host's hosted runs are judged against its own listing alone: this
+// Mac's listing never judges a host's run, nor the host's a run of this
+// Mac's. A host's run lost with its server is recorded lost and isn't
+// resumed by itself: its agent needs you, its card saying u resumes it
+// there; a host's idle server is ended as this Mac's is.
+func TestJudgedPerHost(t *testing.T) {
+	f := newFixture(t)
+	f.hosts = true
+	f.restart()
+	mac := hosted(withSession(run("pid:1:1", model.ActivityNeedsYou, model.BecauseTurnDone), "session-mac"), "r-000000000001")
+	box := withSession(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), "session-box")
+	box.RunID = "box/r-000000000007"
+	f.Apply(onBox(answering, mac, box), t0)
+	const macServer, boxServer = "10@1", "20@2"
+	if j := f.JudgeHosting(node.Hosting{Server: macServer, Runs: []string{"r-000000000001"}}, t0.Add(time.Second)); len(j.Resumes) != 0 || j.Idle {
+		t.Errorf("this Mac's: %+v", j)
+	}
+	if j := f.JudgeOn("box", node.Hosting{Server: boxServer, Runs: []string{"box/r-000000000007"}}, t0.Add(time.Second)); len(j.Resumes) != 0 || j.Idle {
+		t.Errorf("the box's: %+v", j)
+	}
+	// Both runs go, the box's server with its own.
+	f.Apply(onBox(answering), t0.Add(time.Minute))
+	f.running = map[string]bool{macServer: true}
+	if j := f.JudgeHosting(node.Hosting{Server: macServer}, t0.Add(2*time.Minute)); len(j.Resumes) != 0 || !j.Idle {
+		t.Errorf("this Mac's, its run ended there: %+v", j)
+	}
+	if live := f.liveOn("box"); len(live) != 1 {
+		t.Errorf("the box's run after this Mac's judging: %+v", live)
+	}
+	j := f.JudgeOn("box", node.Hosting{}, t0.Add(3*time.Minute))
+	if len(j.Resumes) != 0 || len(f.liveOn("box")) != 0 {
+		t.Errorf("the box's, its server gone: %+v; live %+v", j, f.liveOn("box"))
+	}
+	a, _ := f.agentByID(boxed("pid:7:7"))
+	if a.State != model.StateNeedsYou || a.Detail != "lost with attn's tmux on box: u resumes it there" || !slices.Contains(a.Actions, model.ActionResume) {
+		t.Errorf("the box's agent: %s, %q, %v", a.State, a.Detail, a.Actions)
+	}
+	if j := f.JudgeOn("box", node.Hosting{Server: boxServer}, t0.Add(4*time.Minute)); !j.Idle {
+		t.Errorf("the box's idle server: %+v", j)
 	}
 }

@@ -98,14 +98,15 @@ func (f *fakeNode) Facts(_ context.Context, q node.FactsQuery) (model.Facts, err
 	return model.Facts{}, nil
 }
 
+// Start answers the run started, its process key pid:9:9, on server 9@9.
 func (f *fakeNode) Start(_ context.Context, spec node.RunSpec) (node.Started, error) {
 	f.called("start " + spec.ID)
-	return node.Started{}, nil
+	return node.Started{ID: spec.ID, Key: "pid:9:9", Server: "9@9"}, nil
 }
 
 func (f *fakeNode) Restart(_ context.Context, spec node.RestartSpec) (node.Started, error) {
-	f.called("restart " + spec.ID)
-	return node.Started{}, nil
+	f.called("restart " + spec.ID + " replacing " + spec.Replace)
+	return node.Started{ID: spec.ID, Key: "pid:9:9", Server: "9@9"}, nil
 }
 
 func (f *fakeNode) End(_ context.Context, run string) error {
@@ -177,10 +178,10 @@ func sameHost(a, b node.Host) bool {
 }
 
 // The snapshot adds each answering host's runs with every key (pane,
-// StartedBy, exits, prompts) prefixed, Host forced to the host's name,
-// local-only fields cleared, and runs with keys no node makes dropped.
-// The host lists its handshake's harnesses, which the state uses to place
-// its runs. Health and usage stay the local node's.
+// StartedBy, exits, prompts) and run id prefixed, Host forced to the host's
+// name, fields about this Mac's terminals cleared, and runs with keys no
+// node makes dropped. The host lists its handshake's harnesses, which the
+// state uses to place its runs. Health and usage stay the local node's.
 func TestSnapshot(t *testing.T) {
 	local := newFake(model.HostLocal, node.Snapshot{
 		Runs:   []node.Run{{Key: "pid:7:1", RunID: "r-00000000000a", Activity: model.ActivityRunning}},
@@ -202,12 +203,13 @@ func TestSnapshot(t *testing.T) {
 	}
 	got := snap.Runs[1]
 	want := node.Run{
-		Key: "box/pid:42:1791858000000000", PID: 42, StartedBy: "box/pid:41:1791857000000000",
-		Pane: node.Pane{Key: "box/pid:40:1791856000000000"}, Host: "box", Harness: "opencode", Activity: model.ActivityRunning,
+		Key: "box/pid:42:1791858000000000", PID: 42, RunID: "box/r-000000000001", Attached: true, AttachedIn: model.PlaceTab,
+		StartedBy: "box/pid:41:1791857000000000", Pane: node.Pane{Key: "box/pid:40:1791856000000000", RunID: "box/r-000000000002", Attached: true},
+		Host: "box", Harness: "opencode", Activity: model.ActivityRunning,
 	}
 	if got.Key != want.Key || got.PID != want.PID || got.StartedBy != want.StartedBy || got.Pane != want.Pane || got.Host != want.Host ||
-		got.Harness != want.Harness ||
-		got.RunID != "" || got.Attached || got.AttachedIn != "" || got.TTY != "" || got.Terminal != "" || got.TerminalID != "" {
+		got.Harness != want.Harness || got.RunID != want.RunID || got.Attached != want.Attached || got.AttachedIn != want.AttachedIn ||
+		got.TTY != "" || got.Terminal != "" || got.TerminalID != "" {
 		t.Errorf("the box's run = %+v, want %+v", got, want)
 	}
 	if len(snap.Exits) != 2 || snap.Exits["pid:6:1"] != model.ExitOnPurpose || snap.Exits["box/pid:42:1791858000000000"] != model.ExitClosed {
@@ -261,7 +263,7 @@ func TestRouting(t *testing.T) {
 	_, _ = f.Work(ctx, node.WorkQuery{SessionID: "s"})
 	_, _ = f.Facts(ctx, node.FactsQuery{SessionID: "s"})
 	_, _ = f.Start(ctx, node.RunSpec{ID: "r-3"})
-	_, _ = f.Restart(ctx, node.RestartSpec{ID: "r-3"})
+	_, _ = f.Restart(ctx, node.RestartSpec{ID: "r-3", Replace: "pid:5:5"})
 	_ = f.Hint(ctx, nil)
 	_ = f.StatusLines(ctx, model.StatusLineOn, model.ViewZen)
 	_, _ = f.Hosting(ctx)
@@ -271,7 +273,7 @@ func TestRouting(t *testing.T) {
 	if got, want := box.callsMade(), []string{"process pid:1:2", "end pid:1:2", "left-behind pid:1:2", "send r-1", "stop r-1"}; !slices.Equal(got, want) {
 		t.Errorf("the box was asked %q, want %q", got, want)
 	}
-	want := []string{"process pid:3:4", "send r-2", "transcript s", "work s", "facts s", "start r-3", "restart r-3", "hint",
+	want := []string{"process pid:3:4", "send r-2", "transcript s", "work s", "facts s", "start r-3", "restart r-3 replacing pid:5:5", "hint",
 		"status-lines", "hosting", "server-gone 7@1", "end-idle", "ingest Stop"}
 	if got := local.callsMade(); !slices.Equal(got, want) {
 		t.Errorf("the local node was asked %q, want %q", got, want)
@@ -300,6 +302,65 @@ func TestRouting(t *testing.T) {
 	}
 	if hosts := f.Hosts(); len(hosts) != 2 || hosts[0].Name != model.HostLocal || hosts[1].Name != "box" {
 		t.Errorf("hosts %+v", hosts)
+	}
+}
+
+// A host's hosted runs keep their run ids, named with the host as their
+// keys are, and where a terminal there shows them; a run id attn doesn't
+// make is dropped, as an odd key is, logged once, and the run shown as
+// one attn doesn't host.
+func TestAHostsHostedRunsKeepTheirIDs(t *testing.T) {
+	odd := boxRun()
+	odd.RunID, odd.AttachedIn, odd.Pane = "../r-1", model.PlaceSplit, node.Pane{}
+	strange := boxRun()
+	strange.Key, strange.AttachedIn, strange.Pane = "pid:43:1791858000000000", "elsewhere", node.Pane{}
+	box := newFake("box", node.Snapshot{Runs: []node.Run{odd, strange}})
+	var logs strings.Builder
+	f := fleet.New(newFake(model.HostLocal, node.Snapshot{}), self, slog.New(slog.NewTextHandler(&logs, nil)))
+	f.Hold(box)
+	for range 2 {
+		runs := f.Snapshot().Runs
+		if len(runs) != 2 || runs[0].RunID != "" || runs[0].Attached || runs[0].AttachedIn != "" ||
+			runs[1].RunID != "box/r-000000000001" || !runs[1].Attached || runs[1].AttachedIn != "" {
+			t.Errorf("runs %+v", runs)
+		}
+	}
+	if n := strings.Count(logs.String(), "left out a run id attn doesn't make"); n != 1 {
+		t.Errorf("logged %d times:\n%s", n, logs.String())
+	}
+}
+
+// Start and Restart go to the host their run id names, the prefix removed,
+// with the process a restart replaces that host's; the run started is
+// named as the snapshot names it. A host the fleet doesn't hold, or a
+// replaced process of another host, starts nothing.
+func TestStartAndRestartRouteByPrefix(t *testing.T) {
+	ctx := t.Context()
+	local, box := newFake(model.HostLocal, node.Snapshot{}), newFake("box", node.Snapshot{})
+	f := fleet.New(local, self, discard)
+	f.Hold(box)
+	started, err := f.Start(ctx, node.RunSpec{ID: "box/r-000000000001"})
+	if err != nil || started != (node.Started{ID: "box/r-000000000001", Key: "box/pid:9:9", Server: "9@9"}) {
+		t.Errorf("Start on box = %+v, %v", started, err)
+	}
+	restarted, err := f.Restart(ctx, node.RestartSpec{ID: "box/r-000000000001", Replace: "box/pid:7:7"})
+	if err != nil || restarted.ID != "box/r-000000000001" || restarted.Key != "box/pid:9:9" {
+		t.Errorf("Restart on box = %+v, %v", restarted, err)
+	}
+	if started, err := f.Start(ctx, node.RunSpec{ID: "r-000000000002"}); err != nil || started != (node.Started{ID: "r-000000000002", Key: "pid:9:9", Server: "9@9"}) {
+		t.Errorf("Start here = %+v, %v", started, err)
+	}
+	if _, err := f.Start(ctx, node.RunSpec{ID: "gone/r-000000000003"}); !errors.Is(err, node.ErrNotAnswering) {
+		t.Errorf("Start on a host the fleet doesn't hold: %v", err)
+	}
+	if _, err := f.Restart(ctx, node.RestartSpec{ID: "box/r-000000000001", Replace: "pid:7:7"}); !errors.Is(err, node.ErrNoRun) {
+		t.Errorf("Restart replacing this Mac's process on box: %v", err)
+	}
+	if got, want := box.callsMade(), []string{"start r-000000000001", "restart r-000000000001 replacing pid:7:7"}; !slices.Equal(got, want) {
+		t.Errorf("the box was asked %q, want %q", got, want)
+	}
+	if got, want := local.callsMade(), []string{"start r-000000000002"}; !slices.Equal(got, want) {
+		t.Errorf("this Mac's node was asked %q, want %q", got, want)
 	}
 }
 
@@ -523,7 +584,7 @@ func TestAHostsLog(t *testing.T) {
 	box.held = []node.HostRecord{{Position: at, Runs: []node.Run{boxRun(), {Key: "box/x"}}, Exits: map[string]model.Exit{"pid:42:1791858000000000": model.ExitClosed}}}
 	recs := f.Pending()
 	if len(recs) != 1 || recs[0].Host != "box" || !slices.Equal(recs[0].Harnesses, []string{"claude"}) || len(recs[0].Runs) != 1 ||
-		recs[0].Runs[0].Key != "box/pid:42:1791858000000000" || recs[0].Runs[0].Host != "box" || recs[0].Runs[0].RunID != "" ||
+		recs[0].Runs[0].Key != "box/pid:42:1791858000000000" || recs[0].Runs[0].Host != "box" || recs[0].Runs[0].RunID != "box/r-000000000001" ||
 		recs[0].Exits["box/pid:42:1791858000000000"] != model.ExitClosed || recs[0].Position != at {
 		t.Errorf("the box's records: %+v", recs)
 	}

@@ -158,9 +158,10 @@ func elsewhere(a agent, cant string) string {
 	return fmt.Sprintf("it runs on %s: %s on another host comes later", a.rec.Host, cant)
 }
 
-// remoteResume says why resume refuses a, whose process ended on another
-// host, and how to pick it up there yourself.
+// remoteResume says why resume refuses a, whose process ended on a host
+// that isn't answering or doesn't run its harness, and how to pick it up
+// there yourself.
 func remoteResume(a agent, v model.Agent) string {
-	return fmt.Sprintf("it ran on %s, and attn resumes agents on this Mac alone for now; to pick it up, run this in a terminal on %s: %s",
+	return fmt.Sprintf("it ran on %s, which isn't answering now; to pick it up, run this in a terminal on %s: %s",
 		a.rec.Host, a.rec.Host, strings.Join(v.PickUp(), " && "))
 }

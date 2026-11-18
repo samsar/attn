@@ -343,8 +343,9 @@ func deskCommand(spec node.RunSpec) string {
 // startChiefRun records the desk's run and the conversation it begins,
 // then starts it, as startHosted does for any other.
 func (s *Server) startChiefRun(ctx context.Context, run node.RunSpec, desk *store.ChiefDesk) (node.Started, error) {
-	s.starts.RLock()
-	defer s.starts.RUnlock()
+	starts := s.startLock(model.HostLocal)
+	starts.RLock()
+	defer starts.RUnlock()
 	defer signal(s.judgeSoon)
 	if err := s.opts.State.BeginChief(run, desk, s.opts.Now()); err != nil {
 		return node.Started{}, err

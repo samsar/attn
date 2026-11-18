@@ -100,12 +100,14 @@ type Server struct {
 
 	syncMu sync.Mutex // one Sync at a time, so notices go out in order
 
-	// starts is held shared while a run starts in the node's runtime and
-	// exclusively while the hosted runs are judged, so a judged listing has every
-	// started run. judgeSoon asks RunRecovery to judge them once a run starts.
-	// unstopped is the runs of skipped resumes that wouldn't stop, until they
-	// do; only RunRecovery uses it (recover.go).
-	starts    sync.RWMutex
+	// starts holds each host's start lock (startLock), held shared while a
+	// run starts in its runtime and exclusively while its hosted runs are
+	// judged, so a judged listing has every started run, and a slow host
+	// holds no start elsewhere. judgeSoon asks RunRecovery to judge them once
+	// a run starts. unstopped is the runs of skipped resumes that wouldn't
+	// stop, until they do; only RunRecovery uses it (recover.go).
+	startsMu  sync.Mutex
+	starts    map[string]*sync.RWMutex
 	judgeSoon chan struct{}
 	unstopped map[string]bool
 	// chiefMu serializes the desk's starts (chief.go) and a new desk asked for
@@ -154,7 +156,7 @@ func New(opts Options) *Server {
 	opts.RefreshTimeout = cmp.Or(opts.RefreshTimeout, defaultRefreshTimeout)
 
 	s := &Server{
-		opts: opts, log: opts.Log, judgeSoon: make(chan struct{}, 1), unstopped: map[string]bool{}, deskSoon: make(chan struct{}, 1),
+		opts: opts, log: opts.Log, starts: map[string]*sync.RWMutex{}, judgeSoon: make(chan struct{}, 1), unstopped: map[string]bool{}, deskSoon: make(chan struct{}, 1),
 		builds: newClientBuilds(opts.Build, opts.Log),
 	}
 	s.hub = newHub(opts.State.Seq(), opts.MaxWatchers, opts.Node.SetWatched)

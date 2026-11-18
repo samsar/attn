@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -28,12 +29,16 @@ const (
 )
 
 // startRun starts a harness (the one asked for, else the default) in the
-// node's runtime as a run attn hosts, and answers once the node sees its
-// process, with the agent, or after startWait without it. A harness the node
-// doesn't run is refused (409 no-harness), as is one attn only observes (503
-// can't-start: OpenCode), with nothing recorded. The Idempotency-Key header
-// is required so a client can always retry: a start under an already taken
-// key starts nothing new.
+// runtime of the host asked for (this Mac where none is) as a run attn
+// hosts, and answers once the node sees its process, with the agent, or
+// after startWait without it. A harness the host doesn't run is refused
+// (409 no-harness), as is one attn only observes (503 can't-start: OpenCode),
+// and, on a host, one that says it isn't signed in (409 signed-out) or a
+// host that isn't answering (503 host-not-answering), with nothing recorded.
+// A run on a host starts in its own login shell's environment: a request
+// carrying one is refused, and its folder is the host's to check. The
+// Idempotency-Key header is required so a client can always retry: a start
+// under an already taken key starts nothing new.
 func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	if !idempotencyKey.MatchString(key) {
@@ -46,8 +51,9 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = decodeBody(r, body, &req)
 	}
+	host := cmp.Or(req.Host, model.HostLocal)
 	if err == nil {
-		err = checkRun(req)
+		err = checkRun(req, host)
 	}
 	if err != nil {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
@@ -61,32 +67,33 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
 	harness := cmp.Or(req.Harness, s.opts.State.DefaultHarness())
-	switch {
-	case !s.runs(harness):
-		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness))
-		return
-	case model.ObservedOnly(harness):
-		// Refused before anything is recorded, as the harness's adapter would refuse
-		// the start: a hosted run that never started would be judged lost.
-		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart,
-			fmt.Sprintf("%v: attn doesn't start %s agents yet", node.ErrCantStart, s.harnessName(harness)))
+	if !s.startsOn(w, r, host, harness) {
 		return
 	}
 	id := state.RunID(key)
+	if host != model.HostLocal {
+		id = node.OnHost(host, id)
+	}
 	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env})
 	switch {
 	case errors.Is(err, node.ErrNoHarness):
-		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness))
+		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
 		return
 	case errors.Is(err, state.ErrChiefHome):
 		writeProblem(w, r, http.StatusConflict, problemChiefHome, err.Error())
+		return
+	case errors.Is(err, node.ErrNoFolder):
+		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, fmt.Sprintf("dir isn't a folder on %s: %s", host, firstLine(err.Error())))
+		return
+	case errors.Is(err, node.ErrNotAnswering):
+		s.notAnswering(w, r, err)
 		return
 	case errors.Is(err, node.ErrCantStart):
 		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart, err.Error())
 		return
 	case errors.Is(err, node.ErrExited):
 		writeProblem(w, r, http.StatusUnprocessableEntity, problemExited,
-			"Claude exited as it started; to see why, run it in a terminal: "+req.Command())
+			"Claude exited as it started; to see why, run it in a terminal"+onHostWords(host)+": "+req.Command())
 		return
 	case err != nil:
 		s.serverError(w, r, fmt.Errorf("start run %s: %w", id, err))
@@ -102,13 +109,74 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	s.writeJSONStatus(w, r, http.StatusCreated, res)
 }
 
+// startsOn reports whether host can start a run of harness now, answering
+// why not when it can't: a harness it doesn't run or attn only observes,
+// a host that isn't answering, or a Claude there that says it isn't signed
+// in.
+func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness string) bool {
+	switch on, found := s.hostStatus(host); {
+	case !found:
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, fmt.Sprintf("attn holds no host %s: attn host list lists them", host))
+	case host != model.HostLocal && on.State != model.HostConnected:
+		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
+	case !s.runsOn(host, harness):
+		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
+	case model.ObservedOnly(harness):
+		// Refused before anything is recorded, as the harness's adapter would refuse
+		// the start: a hosted run that never started would be judged lost.
+		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart,
+			fmt.Sprintf("%v: attn doesn't start %s agents yet", node.ErrCantStart, s.harnessName(harness)))
+	case on.SignedOut(harness):
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, signedOutWords(host, s.harnessName(harness)))
+	default:
+		return true
+	}
+	return false
+}
+
+// hostStatus is host as GET /v1/hosts shows it; false for a host the daemon
+// doesn't hold.
+func (s *Server) hostStatus(host string) (model.Host, bool) {
+	for _, h := range s.hostList() {
+		if h.Name == host {
+			return h, true
+		}
+	}
+	return model.Host{}, false
+}
+
+// offlineWords says a host isn't answering, as its agents' cards do: box
+// offline since 14:02 (why).
+func offlineWords(h model.Host) string {
+	words := fmt.Sprintf("%s offline since %s", h.Name, h.Since.Local().Format(time.TimeOnly))
+	if h.Why != "" {
+		words += " (" + h.Why + ")"
+	}
+	return words
+}
+
+// signedOutWords says a harness on host says it isn't signed in, and how
+// to sign it in.
+func signedOutWords(host, name string) string {
+	return fmt.Sprintf("%s on %s isn't signed in: attn host signin %s signs it in", name, host, host)
+}
+
+// onHostWords names host after "in a terminal", where it isn't this Mac.
+func onHostWords(host string) string {
+	if host == model.HostLocal {
+		return ""
+	}
+	return " on " + host
+}
+
 // startHosted records run, then starts it, as attn new asks. Recording first,
 // with what a resume needs, means attn.db knows every run attn's tmux hosts,
-// and then the server it started on. All of it happens while the hosted runs
-// aren't being judged; they are judged once it has started.
+// and then the server it started on. All of it happens while its host's
+// hosted runs aren't being judged; they are judged once it has started.
 func (s *Server) startHosted(ctx context.Context, run node.RunSpec) (node.Started, error) {
-	s.starts.RLock()
-	defer s.starts.RUnlock()
+	starts := s.startLock(runHost(run.ID))
+	starts.RLock()
+	defer starts.RUnlock()
 	defer signal(s.judgeSoon)
 	if err := s.opts.State.BeginHosted(run, s.opts.Now()); err != nil {
 		return node.Started{}, err
@@ -118,9 +186,19 @@ func (s *Server) startHosted(ctx context.Context, run node.RunSpec) (node.Starte
 	return started, err
 }
 
-// runs reports whether the node runs the harness of id.
+// runs reports whether this Mac's node runs the harness of id.
 func (s *Server) runs(id string) bool {
 	return slices.ContainsFunc(s.opts.Node.Info().Harnesses, func(h node.HarnessInfo) bool { return h.ID == id })
+}
+
+// runsOn reports whether host's node runs the harness of id: this Mac's as
+// its handshake says, a host's as it last said.
+func (s *Server) runsOn(host, id string) bool {
+	if host == model.HostLocal {
+		return s.runs(id)
+	}
+	on, _ := s.hostStatus(host)
+	return slices.ContainsFunc(on.Harnesses, func(h model.HostHarness) bool { return h.ID == id })
 }
 
 // harnessName is the node's name for harness id, or id when the node runs no
@@ -134,9 +212,12 @@ func (s *Server) harnessName(id string) string {
 	return id
 }
 
-// noHarness says that the node doesn't run harness id, and which harnesses
-// it runs.
-func (s *Server) noHarness(id string) string {
+// noHarness says that host's node doesn't run harness id, and, on this Mac,
+// which harnesses it runs.
+func (s *Server) noHarness(id, host string) string {
+	if host != model.HostLocal {
+		return fmt.Sprintf("attn doesn't run %q on %s", id, host)
+	}
 	return fmt.Sprintf("attn doesn't run %q here: it runs %s", id, s.runsWords())
 }
 
@@ -160,17 +241,27 @@ func checkEnv(env []string) error {
 	return nil
 }
 
-// checkRun refuses a run attn can't start as asked: a directory that isn't
-// an existing absolute path (tmux would silently start in the home directory
-// instead), or an environment entry that isn't NAME=value.
-func checkRun(req model.RunRequest) error {
-	switch info, err := os.Stat(req.Dir); {
-	case !filepath.IsAbs(req.Dir):
+// checkRun refuses a run attn can't start on host as asked: a directory
+// that isn't an absolute path, or, on this Mac, an existing one (tmux would
+// silently start in the home directory instead); an environment entry that
+// isn't NAME=value, or any on a host, whose runs start in its own login
+// shell's.
+func checkRun(req model.RunRequest, host string) error {
+	if !filepath.IsAbs(req.Dir) {
 		return fmt.Errorf("dir must be an absolute directory, not %q", req.Dir)
-	case err != nil:
-		return fmt.Errorf("dir: %w", err)
-	case !info.IsDir():
-		return fmt.Errorf("dir %s isn't a directory", req.Dir)
+	}
+	switch {
+	case host != model.HostLocal && !config.ValidHostName(host):
+		return fmt.Errorf("host %q isn't a host's name", host)
+	case host != model.HostLocal && len(req.Env) > 0:
+		return fmt.Errorf("a run on %s starts in its login shell's environment there: send no env", host)
+	case host == model.HostLocal:
+		switch info, err := os.Stat(req.Dir); {
+		case err != nil:
+			return fmt.Errorf("dir: %w", err)
+		case !info.IsDir():
+			return fmt.Errorf("dir %s isn't a directory", req.Dir)
+		}
 	}
 	if err := checkEnv(req.Env); err != nil {
 		return err

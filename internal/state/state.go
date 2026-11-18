@@ -144,16 +144,17 @@ type State struct {
 	// Claude attn ends still exiting with its session gone, and whether the log
 	// has said it outlived exitWait.
 	exits map[string]exitWatch
-	// unconfirmed says the last judging left a run unjudged because its server
-	// didn't answer; unanswered holds those servers, and cantTell says the node
-	// couldn't tell whether a server runs. Each change is logged once.
-	unconfirmed bool
+	// Each of these is by host, judged apart. unconfirmed says the host's last
+	// judging left a run unjudged because its server didn't answer;
+	// unanswered holds those servers (serverOn), and cantTell says the host's
+	// node couldn't tell whether a server runs. Each change is logged once.
+	unconfirmed map[string]bool
 	unanswered  map[string]bool
-	cantTell    bool
-	// unshown says the last judging found a hosted run with no visible agent
-	// process (its Claude exiting with its pane open, or not listed yet). Every
-	// poll judges the runs again while that holds.
-	unshown bool
+	cantTell    map[string]bool
+	// unshown says the host's last judging found a hosted run with no
+	// visible agent process (its Claude exiting with its pane open, or not
+	// listed yet). Every poll judges the runs again while that holds.
+	unshown map[string]bool
 	// restarts are the open restarts by agent id, one each; restartDue is
 	// signalled when one has a step for the caller (restart.go).
 	restarts   map[string]restart
@@ -291,7 +292,10 @@ func New(opts Options) (*State, error) {
 		stopping:    map[string]string{},
 		skippedRuns: map[string]span{},
 		exits:       map[string]exitWatch{},
+		unconfirmed: map[string]bool{},
 		unanswered:  map[string]bool{},
+		cantTell:    map[string]bool{},
+		unshown:     map[string]bool{},
 		restarts:    map[string]restart{},
 		restartDue:  make(chan struct{}, 1),
 		moves:       map[string]move{},

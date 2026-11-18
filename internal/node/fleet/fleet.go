@@ -20,8 +20,12 @@ import (
 
 // madeByANode matches the run keys a node makes: a process's
 // (node.ProcessKey) and a background job's. Any other key from a host is
-// dropped.
-var madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64})$`)
+// dropped. madeRunID matches the run ids attn makes (state.RunID); a host's
+// run with any other is shown as one attn doesn't host.
+var (
+	madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64})$`)
+	madeRunID   = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
+)
 
 // hostRefreshWait bounds how long Refresh waits on a host. A host's view
 // arrives on its watch anyway, so a slow or frozen host must not delay a
@@ -134,10 +138,10 @@ func (f *Fleet) Hosts() []model.Host {
 func (f *Fleet) Info() node.Info { return f.local.Info() }
 
 // Snapshot returns the local node's snapshot plus the runs of every
-// answering host, keyed with the host's prefix and marked as not hosted by
-// attn so recovery, Enter's tab and replies stay local. Health and usage
-// are the local node's. A host with a log answers only once its pending
-// records have been taken, so its runs are never ahead of them.
+// answering host, keys and run ids named with the host's prefix, so a
+// call naming one goes to that host. Health and usage are the local
+// node's. A host with a log answers only once its pending records have
+// been taken, so its runs are never ahead of them.
 func (f *Fleet) Snapshot() node.Snapshot {
 	snap := f.local.Snapshot()
 	snap.Exits, snap.Prompts = maps.Clone(snap.Exits), maps.Clone(snap.Prompts)
@@ -179,9 +183,10 @@ func shown(m Member) (node.Host, node.Snapshot) {
 	return h, theirs
 }
 
-// named rewrites host's runs as Snapshot shows them: keys (including
-// pane and StartedBy) prefixed with the host, local-only fields cleared,
-// and runs with keys no node makes dropped.
+// named rewrites host's runs as Snapshot shows them: keys and run ids
+// (including pane and StartedBy) prefixed with the host, fields about this
+// Mac's terminals cleared, runs with keys no node makes dropped, and run
+// ids attn doesn't make cleared, with where they were attached.
 func (f *Fleet) named(host string, runs []node.Run) []node.Run {
 	out := make([]node.Run, 0, len(runs))
 	for _, r := range runs {
@@ -189,9 +194,9 @@ func (f *Fleet) named(host string, runs []node.Run) []node.Run {
 			continue
 		}
 		r.Key, r.Host = node.OnHost(host, r.Key), host
-		r.RunID, r.Attached, r.AttachedIn = "", false, ""
+		r.RunID, r.Attached, r.AttachedIn = f.hostedOn(host, r.RunID, r.Attached, r.AttachedIn)
 		r.TTY, r.Terminal, r.TerminalID = "", "", ""
-		r.Pane.RunID, r.Pane.Attached, r.Pane.AttachedIn = "", false, ""
+		r.Pane.RunID, r.Pane.Attached, r.Pane.AttachedIn = f.hostedOn(host, r.Pane.RunID, r.Pane.Attached, r.Pane.AttachedIn)
 		switch {
 		case r.Pane.Key == "":
 		case f.made(host, r.Pane.Key):
@@ -209,6 +214,23 @@ func (f *Fleet) named(host string, runs []node.Run) []node.Run {
 		out = append(out, cleanRun(r))
 	}
 	return out
+}
+
+// hostedOn names run, a run id host's node gave, as Snapshot shows it, with
+// whether a terminal there shows it and where: run prefixed with the host
+// where attn made it, else nothing (logged once), as for a run attn
+// doesn't host.
+func (f *Fleet) hostedOn(host, run string, attached bool, in model.Place) (string, bool, model.Place) {
+	switch {
+	case run == "":
+		return "", false, ""
+	case !madeRunID.MatchString(run):
+		f.oddOnce(host, run, "left out a run id attn doesn't make")
+		return "", false, ""
+	case in != model.PlaceTab && in != model.PlaceSplit && in != model.PlaceBoard:
+		in = ""
+	}
+	return node.OnHost(host, run), attached, in
 }
 
 // exitsOn copies host's exits into into, keyed with the host's prefix.
@@ -281,13 +303,19 @@ func (f *Fleet) made(host, key string) bool {
 	if madeByANode.MatchString(key) {
 		return true
 	}
+	f.oddOnce(host, key, "left out a run whose key no node makes")
+	return false
+}
+
+// oddOnce logs msg for key, which host's node gave and attn doesn't take,
+// once per host.
+func (f *Fleet) oddOnce(host, key, msg string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.odd[host+"\x00"+key] {
 		f.odd[host+"\x00"+key] = true
-		f.log.Warn("left out a run whose key no node makes", "host", host, "key_bytes", len(key))
+		f.log.Warn(msg, "host", host, "key_bytes", len(key))
 	}
-	return false
 }
 
 // route returns the node a run key or id names and the key as that node
@@ -435,16 +463,73 @@ func (f *Fleet) Carried(id string, argv []string) ([]string, bool) {
 	return c.Carried(id, argv)
 }
 
-// Start, Restart, Hint, StatusLines, Hosting, ServerGone and EndIdle go
-// to the local node: attn starts and hosts agents only on this Mac.
+// Start starts a run on the host its run id names (this Mac's where it
+// names none), and answers with its run id and key named as Snapshot names
+// them.
 func (f *Fleet) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
-	return f.local.Start(ctx, spec)
+	n, host, id, err := f.runOn(spec.ID)
+	if err != nil {
+		return node.Started{}, err
+	}
+	spec.ID = id
+	started, err := n.Start(ctx, spec)
+	return f.startedOn(host, started), err
 }
 
+// Restart restarts a run on the host its run id names, as Start does; the
+// process it replaces must be that host's.
 func (f *Fleet) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {
-	return f.local.Restart(ctx, spec)
+	n, host, id, err := f.runOn(spec.ID)
+	if err != nil {
+		return node.Started{}, err
+	}
+	if host != "" {
+		replace, onIt := strings.CutPrefix(spec.Replace, node.OnHost(host, ""))
+		if !onIt {
+			return node.Started{}, fmt.Errorf("%w: %s isn't a process of the host %s runs on", node.ErrNoRun, spec.Replace, spec.ID)
+		}
+		spec.Replace = replace
+	}
+	spec.ID = id
+	started, err := n.Restart(ctx, spec)
+	return f.startedOn(host, started), err
 }
 
+// runOn is the node run, a run id, names, the host's name ("" for this
+// Mac), and the id as that node knows it.
+func (f *Fleet) runOn(run string) (n node.Node, host, id string, err error) {
+	host, id, prefixed := strings.Cut(run, "/")
+	if !prefixed {
+		return f.local, "", run, nil
+	}
+	m, ok := f.byName[host]
+	if !ok {
+		return nil, "", "", fmt.Errorf("%w: attn holds no host %s", node.ErrNotAnswering, host)
+	}
+	return m, host, id, nil
+}
+
+// startedOn names s, a run host's node started ("" for this Mac's), as
+// Snapshot names it: its run id and key prefixed, a key no node makes
+// dropped.
+func (f *Fleet) startedOn(host string, s node.Started) node.Started {
+	switch {
+	case host == "":
+		return s
+	case s.Key != "" && !f.made(host, s.Key):
+		s.Key = ""
+	case s.Key != "":
+		s.Key = node.OnHost(host, s.Key)
+	}
+	if s.ID != "" {
+		s.ID = node.OnHost(host, s.ID)
+	}
+	return s
+}
+
+// Hint, StatusLines, Hosting, ServerGone and EndIdle go to the local node:
+// each host's runtime is reached through For, and only this Mac's runs
+// show hints and status lines.
 func (f *Fleet) Hint(ctx context.Context, hints map[string]string) error {
 	return f.local.Hint(ctx, hints)
 }
