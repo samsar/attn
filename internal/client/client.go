@@ -143,12 +143,27 @@ func (c *Client) As(product string) *Client {
 }
 
 // Acting returns a copy of c, sharing its connections, that says it acts for
-// actor (e.g. chief) with every request. The daemon only logs it; the socket
-// is the security boundary.
+// actor (e.g. chief) with every request. The daemon logs it, and serves the
+// tool routes that actor's list; the socket is the security boundary.
 func (c *Client) Acting(actor string) *Client {
 	named := *c
 	named.actor = actor
 	return &named
+}
+
+type requestIDKey struct{}
+
+// WithRequestID returns ctx carrying id, which each request made with it
+// sends as X-Request-Id: the daemon's own reads beneath a request it serves
+// carry that request's id, so its log ties them to it.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestID is the request id ctx carries (WithRequestID), "" for none.
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 func userAgent(product string) string {
@@ -653,17 +668,32 @@ func (c *Client) call(ctx context.Context, hc *http.Client, timeout time.Duratio
 		return err
 	}
 	defer closeBody(resp)
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	return decodeAnswer(resp, path, v)
+}
+
+// decodeAnswer decodes a 2xx answer's body, read up to maxBodyBytes, into
+// v.
+func decodeAnswer(resp *http.Response, path string, v any) error {
+	b, err := readAnswer(resp, path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-	if len(b) > maxBodyBytes {
-		return fmt.Errorf("%w: %s is over %d bytes", ErrResponseTooLarge, path, maxBodyBytes)
+		return err
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
 	}
 	return nil
+}
+
+// readAnswer reads a 2xx answer's body, up to maxBodyBytes.
+func readAnswer(resp *http.Response, path string) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(b) > maxBodyBytes {
+		return nil, fmt.Errorf("%w: %s is over %d bytes", ErrResponseTooLarge, path, maxBodyBytes)
+	}
+	return b, nil
 }
 
 // do sends a request through hc and returns a 2xx response; anything else
@@ -683,6 +713,9 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, path string, b
 	}
 	if c.build != "" {
 		req.Header.Set(model.BuildHeader, c.build)
+	}
+	if id := RequestID(ctx); id != "" {
+		req.Header.Set("X-Request-Id", id)
 	}
 	maps.Copy(req.Header, header)
 	resp, err := hc.Do(req)

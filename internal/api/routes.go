@@ -67,6 +67,8 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/stats/" + model.StatsUsage, s.statsOf(model.StatsUsage)},
 		{http.MethodGet, "/v1/stats/" + model.StatsChief, s.statsOf(model.StatsChief)},
 		{http.MethodGet, "/v1/sql", s.sql},
+		{http.MethodGet, "/v1/mcp/tools", s.listTools},
+		{http.MethodPost, mcpCallRoute, s.callTool},
 	}
 }
 
@@ -100,10 +102,12 @@ func (s *Server) newMux() *http.ServeMux {
 
 // logged wraps rt's handler to first log the request at debug: its method,
 // route, client and actor (X-Attn-Actor, e.g. chief for the chief of staff's
-// attn mcp). It never logs the path, whose ids and query name agents and
-// sessions. The log thus shows a client's requests, e.g. that attn mcp sends
-// only reads. A client build other than the daemon's (X-Attn-Build) is
-// recorded (builds.go).
+// attn mcp), and, for a call of attn mcp's tools, the tool where it is one.
+// It never logs the path, whose ids and query name agents and sessions, nor
+// a call's arguments. The log thus shows a client's requests, e.g. that attn
+// mcp's tools send only reads. A client build other than the daemon's
+// (X-Attn-Build) is recorded (builds.go), but for an attn mcp relaying the
+// daemon's tools, which is never behind.
 func (s *Server) logged(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		client := product(r.UserAgent())
@@ -112,8 +116,13 @@ func (s *Server) logged(rt route) http.HandlerFunc {
 		if actor != "" {
 			attrs = append(attrs, "actor", actor)
 		}
+		if name := r.PathValue("name"); rt.pattern == mcpCallRoute && s.knownTool(name) {
+			attrs = append(attrs, "tool", name)
+		}
 		s.log.Debug("request", append(attrs, "request_id", requestID(r.Context()))...)
-		s.builds.heard(r.Header.Get(model.BuildHeader), client, actor, s.opts.Now())
+		if !servesRelay(relayOf(r)) {
+			s.builds.heard(r.Header.Get(model.BuildHeader), client, actor, s.opts.Now())
+		}
 		rt.handle(w, r)
 	}
 }

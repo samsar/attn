@@ -14,12 +14,15 @@ import (
 )
 
 // The desk keeps itself current. RunDesk looks at the chief's desk at start
-// and after every poll while one runs, comparing the build that started it
-// (started.json) with the daemon's, and the recipe attn would write now with
-// the one it started with. A recipe change counts once it holds for two
-// polls, so a prompt.local.md caught mid-save never reloads twice. The state
-// adds Claude's version and asks for the reload (state.ReloadDesk), whose
-// steps are a restart's (restarts.go).
+// and after every poll while one runs, comparing the relay version its attn
+// mcp speaks (started.json) with those the daemon serves, and the recipe
+// attn would write now with the one it started with. Its attn mcp relaying
+// the daemon's tools, a new build's tools reach it with no reload; only a
+// desk an older attn started, whose attn mcp serves its own, reloads for
+// the build. A recipe change counts once it holds for two polls, so a
+// prompt.local.md caught mid-save never reloads twice. The state adds
+// Claude's version and asks for the reload (state.ReloadDesk), whose steps
+// are a restart's (restarts.go).
 //
 // While a reload waits for a terminal showing the desk, RunDesk reads when
 // that terminal last had a key (as the reload does again just before it ends
@@ -81,13 +84,15 @@ func (s *Server) firstDesks(ctx context.Context) {
 }
 
 // keepDesk looks at the desk once: judges its shift change, begins a new
-// desk if due, asks a reload for what changed, reads the last key of a
-// terminal showing it while a reload or a shift change waits on that, and
-// updates its status line.
+// desk if due, asks a reload for what changed, releases the attn mcp lists
+// held where the chief's changed, reads the last key of a terminal showing
+// it while a reload or a shift change waits on that, and updates its status
+// line.
 func (s *Server) keepDesk(ctx context.Context) {
 	s.judgeShift(ctx)
 	s.takeNewDesk(ctx)
 	s.opts.State.ReloadDesk(s.deskCauses(), s.opts.Build.Version, s.opts.Now())
+	s.lookAtTools()
 	s.readDeskKey(ctx)
 	s.tellDeskNote(ctx)
 	s.hub.publish(s.opts.State.Seq())
@@ -112,10 +117,11 @@ func (s *Server) readDeskKey(ctx context.Context) {
 	s.opts.State.DeskKeyAt(at, s.opts.Now())
 }
 
-// deskCauses is what changed under the running desk: attn's build, when the
-// one that started it isn't the daemon's or isn't on record (logged once per
-// run at WARN); and its prompt or the rest of its recipe, once the recipe attn
-// would write now has differed for two looks. None while no desk runs.
+// deskCauses is what changed under the running desk: attn's build, when its
+// attn mcp serves its own tools (ownTools) or its start isn't on record
+// (logged once per run at WARN); and its prompt or the rest of its recipe,
+// once the recipe attn would write now has differed for two looks. None
+// while no desk runs.
 func (s *Server) deskCauses() []model.ReloadCause {
 	desk, err := s.opts.State.Chief()
 	if err != nil || desk.Run == nil || desk.Desk == nil || desk.Desk.RunID != desk.Run.ID {
@@ -131,7 +137,7 @@ func (s *Server) deskCauses() []model.ReloadCause {
 		return []model.ReloadCause{model.ReloadBuild}
 	}
 	var causes []model.ReloadCause
-	if !started.Build.Same(s.opts.Chief.Build()) {
+	if s.ownTools(started) {
 		causes = append(causes, model.ReloadBuild)
 	}
 	if s.forgets.held(desk.Run.ID) {
@@ -154,9 +160,8 @@ func (s *Server) deskCauses() []model.ReloadCause {
 	return causes
 }
 
-// deskBehind reports whether the desk runs on a build other than the
-// daemon's: the one that started it (started.json) differs or isn't on
-// record.
+// deskBehind reports whether the desk's tools may not be the daemon's: its
+// attn mcp serves its own (ownTools), or its start isn't on record.
 func (s *Server) deskBehind() bool {
 	if s.opts.Chief == nil {
 		return false
@@ -166,7 +171,25 @@ func (s *Server) deskBehind() bool {
 		return false
 	}
 	started, err := s.opts.Chief.LastStarted()
-	return err != nil || started.Run != desk.Run.ID || !started.Build.Same(s.opts.Chief.Build())
+	return err != nil || started.Run != desk.Run.ID || s.ownTools(started)
+}
+
+// ownTools reports whether the attn mcp of the desk started thus serves its
+// own tools, not the daemon's: started.json names a relay version the
+// daemon doesn't serve (an attn before the relay started it), or an attn mcp
+// acting for the chief was heard since on another build without relaying
+// (one that got no list as it started, serving its own). A same build's is
+// never heard: its own tools are the daemon's, until another build's
+// daemon hears its next call.
+func (s *Server) ownTools(started chief.Started) bool {
+	return !servesRelay(started.Relay) || s.heardOwnTools(started)
+}
+
+// heardOwnTools reports whether an attn mcp acting for the chief was heard
+// on another build than the daemon's, not relaying, since the desk started
+// thus.
+func (s *Server) heardOwnTools(started chief.Started) bool {
+	return s.builds.heardSince(mcpClient, chiefActor, started.At, s.opts.Now())
 }
 
 // tellDeskNote has the desk's status line say, wherever it shows, that a

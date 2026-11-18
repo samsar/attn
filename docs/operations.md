@@ -43,7 +43,7 @@ attn doctor                                 # checks all of the above
 | `attn daemon restart` | Stops the daemon, whatever build it is, and starts this attn's. Under launchd, has launchd start it |
 | `kill <pid>` | SIGTERM, SIGINT or SIGHUP stop it gracefully. `attn status` shows the pid. A second signal kills it at once |
 
-On a signal the daemon ends every watch stream, waits up to 5 s for requests in flight, stops polling, removes the socket, releases `daemon.pid`, closes `attn.db`, and exits 0. Every change is written before any client sees it, so nothing you set is lost.
+On a signal the daemon ends every watch stream, waits up to 5 s for requests in flight (an `attn mcp` tool call still running then is cut, an error to its client), stops polling, removes the socket, releases `daemon.pid`, closes `attn.db`, and exits 0. Every change is written before any client sees it, so nothing you set is lost.
 
 Agents attn hosts run on in attn's tmux through a stop or restart. The next daemon finds them again.
 
@@ -354,7 +354,7 @@ attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: w
 - **Its conversation:** it resumes its last one. `attn chief --new` begins another once the running one's turn ends. The chief's view lists the earlier desks; Enter resumes one, the running one handing off first.
 - **What it can do:** read and write files in its home, ask you, and read attn. It runs with `--restricted`: no command, code or web tools, and none of your instruction files, hooks, plugins, skills, MCP servers, connectors or auto memory. It needs Claude Code 2.1.304 or later. The first time, Claude asks you to trust its folder.
 - **Its prompt:** `prompt.md` is attn's, rewritten at each start; add yours in `prompt.local.md` beside it.
-- **It keeps itself current:** when attn's build, its prompt or the installed Claude changes, attn restarts it at its next safe point, resuming the same conversation.
+- **It keeps itself current:** a new build's tools reach it through `attn mcp` within seconds, in the same conversation; when its prompt, its recipe or the installed Claude changes, attn restarts it at its next safe point, resuming the same conversation.
 - **It keeps a memory:** notes a line each, yours or a project's, with summaries over the older ones, in `attn.db`. A desk begins from a view of it, in its prompt (below).
 - **Its home is its own:** `attn new`, `N`, `u` and moves there are refused.
 
@@ -421,8 +421,9 @@ For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"typ
 - **`sql`:** one read-only `SELECT` or `WITH`, 16 KiB at most, over views of a copy of `attn.db` (`stats/stats.db`, at most a minute old). 5 s, 1,000 rows and 256 KB at most.
 - **No writes by construction:** it holds the API client through an interface of reads only; the chief's memory tools reach attn through an interface of their own, given to `--as chief` alone. Nothing it reads marks anything seen.
 - **Agents' words are data:** control characters, escape sequences and invisible characters are stripped from every string agents wrote.
-- **The daemon:** it starts one if none answers, then never again; while the daemon is down each call is an error.
-- **Its build:** a client keeps the tools of the build it started. After an upgrade, `attn status` names an `attn mcp` of an older build; restart that session.
+- **The daemon:** it starts one if none answers, then never again; while the daemon is down each call is an error, and once one answers it serves its tools again.
+- **Its tools are the daemon's:** `attn mcp` relays each call to the daemon. After an upgrade, the next `attn` command starts the new build's daemon, and within seconds `attn mcp` takes its tools and tells its client (`notifications/tools/list_changed`); Claude Code lists them again in the same conversation. A build that changes no tool tells nothing. Its stderr says each change (`attn: attn's tools changed: 1 added, 0 changed, 0 removed`).
+- **Its build:** where the daemon doesn't serve the relay (another attn's left running), or doesn't answer within 10 s as it starts, `attn mcp` serves its own build's tools, says so on stderr, and keeps them until its session restarts; `attn status` names such an `attn mcp` once a daemon of another build hears it; restart that session (the chief's desk reloads itself).
 
 ## The API
 

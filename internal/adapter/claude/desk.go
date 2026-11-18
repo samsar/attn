@@ -27,9 +27,10 @@ import (
 //     status, claude.ai connectors off, managed instruction files only,
 //     auto memory off, the user's tui setting, so the desk scrolls (page
 //     keys, the wheel) as their other sessions do, and permissions.ask
-//     naming memory_forget, so Claude asks the user before each forget even
-//     where they allowed attn's other tools (checked in 2.1.327's binary:
-//     "permissions.ask) forced this prompt");
+//     naming the tools attn mcp marks destructive (memory_forget), so Claude
+//     asks the user before each call even where they allowed attn's other
+//     tools (checked in 2.1.327's binary: "permissions.ask) forced this
+//     prompt");
 //   - --system-prompt-file replaces Claude's prompt, and --name chief sets
 //     its prompt box and title;
 //   - --system-prompt-snapshot off keeps Claude from recording the prompt,
@@ -49,16 +50,15 @@ const DeskVersion = "2.1.304"
 // search off, so attn mcp's tools load directly.
 var deskTools = []string{"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "Skill", "AskUserQuestion"}
 
-// forgetTool is the desk's one tool that changes what attn keeps, as
-// Claude names an MCP server's tool: Claude asks the user each time.
-const forgetTool = "mcp__attn__memory_forget"
-
 // The desk's configuration files in its config folder, and its name.
 const (
 	deskPrompt   = "system-prompt.md"
 	deskMCP      = "mcp.json"
 	deskSettings = "settings.json"
 	deskName     = "chief"
+	// deskServer is attn mcp's name in the desk's MCP config, which Claude
+	// names its tools by (mcp__attn__board).
+	deskServer = "attn"
 	// autoMemoryEnv turns auto memory off alongside the setting, a second
 	// guard in case either is read differently.
 	autoMemoryEnv = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
@@ -126,7 +126,7 @@ func DeskRecipe(spec harness.DeskSpec, tui string) (harness.DeskRecipe, error) {
 	if err != nil {
 		return harness.DeskRecipe{}, err
 	}
-	set, err := deskSettingsFile(tui, spec.MCP.Argv[0])
+	set, err := deskSettingsFile(tui, spec.MCP.Argv[0], spec.Ask)
 	if err != nil {
 		return harness.DeskRecipe{}, err
 	}
@@ -183,7 +183,7 @@ func deskMCPConfig(mcp harness.Command) ([]byte, error) {
 			env[name] = value
 		}
 	}
-	cfg := map[string]map[string]server{"mcpServers": {"attn": {Command: mcp.Argv[0], Args: mcp.Argv[1:], Env: env}}}
+	cfg := map[string]map[string]server{"mcpServers": {deskServer: {Command: mcp.Argv[0], Args: mcp.Argv[1:], Env: env}}}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's MCP config: %w", err)
@@ -193,11 +193,16 @@ func deskMCPConfig(mcp harness.Command) ([]byte, error) {
 
 // deskSettingsFile returns the desk's --settings: claude.ai connectors off,
 // only the organization's managed instruction files (the user's and the
-// project's dropped), auto memory off, the user's tui when set, a forget
-// always asked, and attn's hooks as attn install writes them.
-func deskSettingsFile(tui, attn string) ([]byte, error) {
+// project's dropped), auto memory off, the user's tui when set, each of
+// attn mcp's tools in ask always asked, and attn's hooks as attn install
+// writes them.
+func deskSettingsFile(tui, attn string, ask []string) ([]byte, error) {
 	type permissions struct {
 		Ask []string `json:"ask"`
+	}
+	asked := make([]string, 0, len(ask))
+	for _, name := range ask {
+		asked = append(asked, "mcp__"+deskServer+"__"+name)
 	}
 	base, err := json.MarshalIndent(struct {
 		DisableClaudeAiConnectors bool        `json:"disableClaudeAiConnectors"`
@@ -205,7 +210,7 @@ func deskSettingsFile(tui, attn string) ([]byte, error) {
 		AutoMemoryEnabled         bool        `json:"autoMemoryEnabled"`
 		TUI                       string      `json:"tui,omitempty"`
 		Permissions               permissions `json:"permissions"`
-	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui, Permissions: permissions{Ask: []string{forgetTool}}}, "", "  ")
+	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui, Permissions: permissions{Ask: asked}}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's settings: %w", err)
 	}

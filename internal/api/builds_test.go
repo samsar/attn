@@ -142,3 +142,29 @@ func TestClientBuildsBounded(t *testing.T) {
 		}
 	}
 }
+
+// heardSince counts a client acting for an actor on a build not the
+// daemon's from a time on, for the hour it is kept: not one heard before
+// it, nor one on the daemon's build, and each client and actor apart.
+func TestClientBuildsHeardSince(t *testing.T) {
+	c := newClientBuilds(v2, slog.New(slog.DiscardHandler))
+	c.heard(deskBuild.Header(), "attn-mcp", "chief", testNow)
+	c.heard(v2.Header(), "attn-mcp", "chief", testNow.Add(time.Minute))
+	c.heard(deskBuild.Header(), "attn", "chief", testNow.Add(time.Minute))
+	start, later := testNow.Add(time.Second), testNow.Add(time.Minute)
+	for _, h := range []struct {
+		name, client, actor string
+		since, now          time.Time
+		want                bool
+	}{
+		{"heard as it started", "attn-mcp", "chief", testNow, later, true},
+		{"heard before it started, then on the daemon's build", "attn-mcp", "chief", start, later, false},
+		{"an hour on", "attn-mcp", "chief", testNow, testNow.Add(time.Hour + time.Second), false},
+		{"another client", "attn", "chief", start, later, true},
+		{"another actor", "attn-mcp", "", testNow, later, false},
+	} {
+		if got := c.heardSince(h.client, h.actor, h.since, h.now); got != h.want {
+			t.Errorf("%s: heard %v, want %v", h.name, got, h.want)
+		}
+	}
+}

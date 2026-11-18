@@ -27,7 +27,33 @@ func deskSpec(env ...string) harness.DeskSpec {
 		Config: "/Users/test/.attn/chief-config/claude",
 		Prompt: "# You are the chief of staff\n",
 		MCP:    harness.Command{Argv: []string{"/opt/attn/bin/attn", "mcp", "--as", "chief"}, Env: []string{"ATTN_HOME=/Users/test/.attn"}},
+		Ask:    []string{"memory_forget"},
 		Env:    env,
+	}
+}
+
+// The desk's settings ask the person before each call of the tools the
+// spec names, as Claude names attn mcp's tools, and of no other.
+func TestDeskAsksForTheGivenTools(t *testing.T) {
+	for _, c := range []struct {
+		ask  []string
+		want string
+	}{
+		{nil, `"ask": []`},
+		{[]string{"memory_forget", "write_card"}, `"ask": [
+      "mcp__attn__memory_forget",
+      "mcp__attn__write_card"
+    ]`},
+	} {
+		spec := deskSpec()
+		spec.Ask = c.ask
+		r, err := DeskRecipe(spec, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set := r.Files[2].Data; !bytes.Contains(set, []byte(c.want)) {
+			t.Errorf("asking %q, the settings:\n%s\nwant %s", c.ask, set, c.want)
+		}
 	}
 }
 

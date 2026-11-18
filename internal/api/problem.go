@@ -48,6 +48,10 @@ const (
 	problemSQLError         = model.ProblemSQLError
 	problemMemoryFull       = model.ProblemMemoryFull
 	problemForbidden        = "urn:attn:problem:forbidden"
+	problemTooLarge         = "urn:attn:problem:too-large"
+	problemNoTool           = model.ProblemNoTool
+	problemNoActor          = model.ProblemNoActor
+	problemRelayVersion     = model.ProblemRelayVersion
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -85,6 +89,10 @@ var problemTitles = map[string]string{
 	problemSQLError:         "SQLite didn't run the statement",
 	problemMemoryFull:       "memory holds no more notes now",
 	problemForbidden:        "the chief can't do that",
+	problemTooLarge:         "the body is too large",
+	problemNoTool:           "attn mcp's tools have no such tool",
+	problemNoActor:          "the daemon serves that actor no tools",
+	problemRelayVersion:     "the daemon doesn't serve that relay",
 	problemInternal:         "internal error",
 }
 

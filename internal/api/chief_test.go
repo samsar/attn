@@ -21,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -114,6 +115,7 @@ func newChiefFixture(t *testing.T, runs ...node.Run) *chiefFixture {
 func (c *chiefFixture) deskOf(b model.Build) *chief.Desk {
 	return chief.New(chief.Options{
 		Home: c.home, Attn: "/opt/attn/bin/attn", Build: b, Now: func() time.Time { return testNow },
+		Tools: chief.Tools{Instructions: mcpserver.ChiefInstructions, Ask: mcpserver.Asked()},
 		Harness: func(id string) (harness.Harness, bool) {
 			c.mu.Lock()
 			defer c.mu.Unlock()

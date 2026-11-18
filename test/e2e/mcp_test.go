@@ -17,15 +17,16 @@ import (
 )
 
 // attn mcp end to end: the SDK's client starts the real binary, which
-// starts the daemon, lists the tools (internal/mcpserver's
-// testdata/tools.golden) and calls each against the fake claude's
-// sessions: one asking for approval, its title full of escape sequences,
-// its made-up transcript (shaped as Claude Code 2.1.295 writes it) holding
-// tool output, thinking, an attachment and a subagent; and one at work. No
-// tool output, thinking or attachment reaches the client, nothing it gets
-// holds a control character, and the daemon served only reads, its log
-// naming each request's client (attn-mcp, or attn's own start and stop
-// checks) and no agent.
+// starts the daemon and relays its tools, saying they change; it lists them
+// (internal/mcpserver's testdata/tools.golden) and calls each against the
+// fake claude's sessions: one asking for approval, its title full of escape
+// sequences, its made-up transcript (shaped as Claude Code 2.1.295 writes
+// it) holding tool output, thinking, an attachment and a subagent; and one
+// at work. No tool output, thinking or attachment reaches the client,
+// nothing it gets holds a control character, and the daemon's log names
+// each request's client (attn-mcp, or attn's own start and stop checks)
+// and no agent: attn mcp asked for its tools and posted each call, naming a
+// read tool, and beneath them the daemon served its tools only reads.
 func TestMCP(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -90,6 +91,13 @@ func TestMCP(t *testing.T) {
 	}
 	if want, err := os.ReadFile("../../internal/mcpserver/testdata/tools.golden"); err != nil || string(got)+"\n" != string(want) {
 		t.Errorf("the tools differ from internal/mcpserver's golden file (%v):\n%s", err, got)
+	}
+	if caps, err := json.Marshal(cs.InitializeResult().Capabilities); err != nil || string(caps) != `{"tools":{"listChanged":true}}` {
+		t.Errorf("capabilities %s (%v), want tools that change", caps, err)
+	}
+	readTools := make([]string, 0, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		readTools = append(readTools, tool.Name)
 	}
 
 	// Every answer, text and structured content alike, holds no control
@@ -231,17 +239,33 @@ func TestMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := map[string]bool{}
+	served, called := map[string]bool{}, map[string]bool{}
+	asked := 0
 	for l := range strings.SplitSeq(strings.TrimSpace(string(logs)), "\n") {
-		var rec struct{ Msg, Client, Method, Route string }
+		var rec struct{ Msg, Client, Method, Route, Tool string }
 		if json.Unmarshal([]byte(l), &rec) != nil || rec.Msg != "request" {
 			continue
 		}
 		switch request := rec.Method + " " + rec.Route; {
+		case rec.Client == "attn-mcp" && request == "GET /v1/mcp/tools":
+			asked++
+		case rec.Client == "attn-mcp" && request == "POST /v1/mcp/tools/{name}":
+			if !slices.Contains(readTools, rec.Tool) {
+				t.Errorf("attn mcp posted a call of %q, not one of its read tools", rec.Tool)
+			}
+			called[rec.Tool] = true
 		case rec.Client == "attn-mcp":
 			served[request] = true
 		case rec.Client != "attn" || request != "GET /v1/healthz":
 			t.Errorf("the daemon served %s to %q, not attn mcp's nor a check of the daemon", request, rec.Client)
+		}
+	}
+	if asked < 2 {
+		t.Errorf("attn mcp asked for its tools %d times, want as it started and then held", asked)
+	}
+	for _, tool := range []string{"board", "archived", "agent", "changes_since", "agent_events", "agent_work", "agent_text", "usage", "status"} {
+		if !called[tool] {
+			t.Errorf("the daemon's log names no call of %s: %v", tool, called)
 		}
 	}
 	reads := []string{

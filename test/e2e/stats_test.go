@@ -187,7 +187,7 @@ func TestStatsTools(t *testing.T) {
 			continue
 		}
 		served[rec.Method+" "+rec.Route] = true
-		if rec.Method != http.MethodGet {
+		if rec.Method != http.MethodGet && rec.Route != "/v1/mcp/tools/{name}" {
 			t.Errorf("the daemon served attn mcp %s %s", rec.Method, rec.Route)
 		}
 	}

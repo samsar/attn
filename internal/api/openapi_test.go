@@ -595,6 +595,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		r.Activity, r.Because, r.Conversation.Context = model.ActivityRunning, "", node.Context{Tokens: 50_000, Window: 200_000}
 	}
 	lf.node.mu.Unlock()
+	lf.startedBeforeRelay(t)
 	lf.rebuilt(v2)
 	lf.srv.keepDesk(t.Context())
 	recordRec(http.MethodGet, "/v1/chief", lf.do(t, http.MethodGet, "/v1/chief", nil))
@@ -666,6 +667,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	exchanges = append(exchanges, statsExchanges(t)...)
 	// The chief's memory, and a shift change.
 	exchanges = append(exchanges, memoryExchanges(t)...)
+	// attn mcp's tools, as a relay is served them.
+	exchanges = append(exchanges, mcpExchanges(t)...)
 
 	// A watch asked for while the daemon shuts down: 503.
 	closing := newFixture(t, nil)

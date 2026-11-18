@@ -72,9 +72,10 @@ The daemon holds the control plane (the API server and the state) and the node. 
 
 - **The board** (`internal/ui/tui`, Bubble Tea v2) draws what the API serves, in the order it serves it. It refetches on each notice from `GET /v1/watch`, and says so and dims what it shows when it loses the daemon.
 - **The CLI** (`cmd/`, cobra): `attn agents`, `attn agent <action> <id>`, `attn new`, `attn attach`, `attn reply`, `attn status`, `attn doctor` and the rest, most with `--json`.
-- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`. It reaches the daemon through an interface holding only the API client's read methods, so no tool can reach a write. The chief's own `attn mcp --as chief` adds its memory's tools, through an interface of their own that no other `attn mcp` holds. Text from agents arrives cleaned of control characters, as the board draws it.
+- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`. They read through an interface holding only the API client's read methods, so no tool can reach a write. The chief's own `attn mcp --as chief` adds its memory's tools, through an interface of their own that no other `attn mcp` holds. Text from agents arrives cleaned of control characters, as the board draws it.
+- **The tools run in the daemon.** It builds an MCP server per actor (you, the chief) with an in-memory client on each, the tools reading through the API's own handler in process, so each read passes its route's checks. `attn mcp` relays them: it fetches its actor's list as it starts, posts each call to the daemon and returns the answer unchanged, and holds a request the daemon answers when its list changes. Then it replaces the tools that changed, and the SDK tells the client with `notifications/tools/list_changed`: a new build's tools reach a running session within seconds. A daemon that doesn't serve the relay gets this attn's own server instead, whose tools change only when the session restarts.
 
-All three share `internal/client`, which speaks HTTP over the socket and sends `X-Attn-Build` so the daemon can name clients of an older build.
+All three share `internal/client`, which speaks HTTP over the socket and sends `X-Attn-Build` so the daemon can name clients of an older build; an `attn mcp` relaying the daemon's tools is never one.
 
 ## The store
 
@@ -144,7 +145,7 @@ Fixtures recorded from real `claude agents --json` output, hook streams and tran
 
 ## The chief of staff
 
-`internal/chief`. A Claude Code session attn hosts in its own home (`~/.attn/chief`), opened with `~` or `attn chief`. It runs with `--restricted`, file tools confined to its home, no Bash, and `attn mcp --as chief` as its only MCP server, so it can read the board but can't change any agent. Its configuration lives in `~/.attn/chief-config/`, outside the folder its file tools can reach, and is rewritten at each start. attn restarts the desk when attn's build, the desk's prompt or the installed Claude changes, once the desk is idle and you aren't typing in it.
+`internal/chief`. A Claude Code session attn hosts in its own home (`~/.attn/chief`), opened with `~` or `attn chief`. It runs with `--restricted`, file tools confined to its home, no Bash, and `attn mcp --as chief` as its only MCP server, so it can read the board but can't change any agent. Its configuration lives in `~/.attn/chief-config/`, outside the folder its file tools can reach, and is rewritten at each start. A new build's tools reach it through attn mcp without a restart; attn restarts the desk when its prompt or recipe (the instructions of its tools among them) or the installed Claude changes, once the desk is idle and you aren't typing in it.
 
 **Errands**, when `chief: {errands: on}` turns them on, keep cards current. After an agent's turn ends and 90 s pass quietly, when you open an agent whose card is behind, or when a tripwire fires during a turn (the same call failing three times, a long turn with no file changed, context past 90 %), the daemon runs one `claude -p` with no tools, a JSON schema and a packet on stdin: the card, recent events and the transcript cut to a budget, with secrets scrubbed. attn checks the answer against the schema and its own policy, then writes it as `chief`, at the version it read, never over a field of yours. Errands are capped at one per agent per 10 minutes, two at once and 150 a day, and pause near your usage limits. `chief: off` turns the desk and them off; `chief: {errands: off}` (the default) keeps the desk and runs no errands.
 
@@ -172,6 +173,7 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
 | `GET`, `PATCH /v1/keys` | key bindings and settings from `config.yaml` |
 | `GET /v1/stats/{name}`, `/v1/sql` | stats, and one read-only query over a copy of attn.db's views |
+| `GET /v1/mcp/tools`, `POST /v1/mcp/tools/{name}` | attn mcp's tools for an actor, held until they change; a call of one |
 | `POST /v1/hooks` | hook intake |
 
 The API is meant to be built on: anyone who can reach the socket can write a client. Anyone who can reach it can also type into your agents, which is why it listens only on a 0600 Unix socket.
@@ -210,7 +212,7 @@ internal/home                    ATTN_HOME's layout and marker
 internal/hook                    the hook spool, written by attn hook and read by the node
 internal/keys                    the keys attn takes, the default bindings, yours over them, and conflicts
 internal/launchd                 the daemon's per-user launchd agent
-internal/mcpserver               attn mcp: its read-only tools over the API client's reads, and the chief's memory tools
+internal/mcpserver               attn mcp: its read-only tools over the API client's reads, the chief's memory tools, the daemon's catalog of them, and the relay
 internal/memory                  the chief's memory in pure Go: the counter of summaries, the view, recall's quoting
 internal/model                   the wire types the API serves and clients read
 internal/node                    the node contract between the control plane and a host

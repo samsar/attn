@@ -136,28 +136,54 @@ func (c *chiefFixture) deskRun(t *testing.T) node.Run {
 	return node.Run{}
 }
 
+// startedBeforeRelay rewrites the desk's started.json as an attn before
+// the relay wrote it, naming neither relay nor ask: its attn mcp serves its
+// own tools, so a new build reloads it.
+func (c *chiefFixture) startedBeforeRelay(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(c.home.ChiefConfig(), "claude", "started.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var start map[string]any
+	if err := json.Unmarshal(b, &start); err != nil {
+		t.Fatal(err)
+	}
+	delete(start, "relay")
+	delete(start, "ask")
+	if b, err = json.MarshalIndent(start, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // v2 is the build that replaces a test's daemon.
 var v2 = model.Build{Version: "v2", Commit: "c2", Executable: model.Executable{Path: "/opt/attn/bin/attn", Device: 1, Inode: 12}}
 
-// The daemon a new build replaced finds the desk started by the build before
-// and reloads it at its safe point: a restart of its run that resumes with
-// the desk's current recipe (never its run's start arguments), in your login
-// shell's environment, with a line on its pane saying why. The chief's
-// lifecycle then says it runs the daemon's build, with the last reload. The
-// earlier daemon, on the same build, asked nothing.
+// The daemon a new build replaced finds the desk an attn before the relay
+// started, whose attn mcp serves its own tools, and reloads it at its safe
+// point: a restart of its run that resumes with the desk's current recipe
+// (never its run's start arguments), in your login shell's environment,
+// with a line on its pane saying why. The chief's lifecycle then says it
+// runs the daemon's build, with the last reload. The earlier daemon, on the
+// same build, asked nothing.
 func TestDeskReloadsOntoANewBuild(t *testing.T) {
 	c, _ := deskFixture(t)
 	before := c.deskRun(t)
 	c.srv.keepDesk(t.Context())
 	c.srv.keepDesk(t.Context())
-	if l := c.chiefNowOf(t).Lifecycle; l == nil || l.Build != "v1" || !l.BuildCurrent || l.Reload.Waiting != nil || !l.StartedAt.Equal(testNow) {
+	if l := c.chiefNowOf(t).Lifecycle; l == nil || l.Build != "v1" || !l.BuildCurrent || !l.ToolsCurrent || l.Reload.Waiting != nil || !l.StartedAt.Equal(testNow) {
 		t.Fatalf("the desk on the daemon's build: %+v", l)
 	}
 
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	c.srv.keepDesk(t.Context())
 	ch := c.chiefNowOf(t)
-	if l := ch.Lifecycle; l == nil || l.Build != "v1" || l.BuildCurrent || l.Reload.Waiting == nil ||
+	if l := ch.Lifecycle; l == nil || l.Build != "v1" || l.BuildCurrent || l.ToolsCurrent || l.Reload.Waiting == nil ||
 		!slices.Equal(l.Reload.Waiting.Causes, []model.ReloadCause{model.ReloadBuild}) || l.Reload.Waiting.Build != "v2" {
 		t.Fatalf("after the new build: %+v", ch.Lifecycle)
 	}
@@ -186,6 +212,33 @@ func TestDeskReloadsOntoANewBuild(t *testing.T) {
 	c.srv.keepDesk(t.Context())
 	if len(c.node.Restarts()) != 1 {
 		t.Error("reloaded again with nothing changed since")
+	}
+	if started, err := c.desk.LastStarted(); err != nil || started.Relay != model.Relay || !slices.Equal(started.Ask, []string{"memory_forget"}) {
+		t.Errorf("the start the reload recorded: %+v, %v; want its relay and ask", started, err)
+	}
+}
+
+// A desk on a relay the daemon serves takes a new build's tools from it:
+// the daemon a new build replaced reloads nothing for the build, the
+// lifecycle saying its tools are current though another build started it,
+// and attn status names no attn mcp of the desk's.
+func TestDeskOnARelayKeepsItsBuild(t *testing.T) {
+	c, _ := deskFixture(t)
+	c.rebuilt(v2)
+	for range 3 {
+		c.srv.keepDesk(t.Context())
+		c.takeSteps(t)
+	}
+	l := c.chiefNowOf(t).Lifecycle
+	if n := len(c.node.Restarts()); n != 0 || l == nil || l.Reload.Waiting != nil || l.Build != "v1" || l.BuildCurrent || !l.ToolsCurrent {
+		t.Fatalf("a desk on a relay after a new build: %d restarts, lifecycle %+v", n, l)
+	}
+	h := http.Header{"User-Agent": {"attn-mcp/v1"}, "X-Attn-Actor": {"chief"}, model.BuildHeader: {deskBuild.Header()}, model.RelayHeader: {"1"}}
+	if rec := c.do(t, http.MethodGet, "/v1/mcp/tools", h); rec.Code != http.StatusOK {
+		t.Fatalf("the desk's relay asks for its tools: %d %s", rec.Code, rec.Body)
+	}
+	if got := decode[model.Status](t, c.do(t, http.MethodGet, "/v1/status", nil), "application/json").Clients; len(got) != 0 {
+		t.Errorf("clients %+v, want none: a relay is never behind", got)
 	}
 }
 
@@ -274,6 +327,7 @@ func TestDeskStartNotOnRecord(t *testing.T) {
 func TestDeskReloadWaitsForTheTerminal(t *testing.T) {
 	c, terms := deskFixture(t)
 	run := c.attachedDesk(t, terms, testNow.Add(-time.Minute))
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	c.srv.keepDesk(t.Context())
 	want := run.RunID + " attn restarts the desk onto build v2 once you leave it, or after 2 minutes without a key"
@@ -382,6 +436,7 @@ func (f *fakeTerminals) keyAt(at time.Time) {
 func TestDeskReloadOnceTheKeysAreQuiet(t *testing.T) {
 	c, terms := deskFixture(t)
 	run := c.attachedDesk(t, terms, testNow.Add(-time.Minute))
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	c.srv.keepDesk(t.Context())
 	c.takeSteps(t)
@@ -415,6 +470,7 @@ func TestDeskReloadOnceTheKeysAreQuiet(t *testing.T) {
 func TestDeskReloadHeldByAKeyAsItStarts(t *testing.T) {
 	c, terms := deskFixture(t)
 	c.attachedDesk(t, terms, testNow.Add(-3*time.Minute))
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	c.srv.keepDesk(t.Context())
 	terms.keyAt(testNow)
@@ -441,6 +497,7 @@ func TestDeskReloadThatEndsNothing(t *testing.T) {
 		return node.Started{}, fmt.Errorf("%w: tmux has no session", node.ErrNoRun)
 	}
 	c.node.mu.Unlock()
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	c.srv.keepDesk(t.Context())
 	c.takeSteps(t)
@@ -474,10 +531,11 @@ func TestDeskReloadThatEndsNothing(t *testing.T) {
 
 // The chief's attn mcp on another build than the daemon's is listed while
 // the desk runs on another build, which its reload will fix. Once the desk
-// runs the daemon's build, one still asking went with an ended desk and isn't
-// listed, nor is any once no desk runs.
+// has reloaded, the one heard before is forgotten, and none is listed while
+// no desk runs.
 func TestChiefsOlderMCPListed(t *testing.T) {
 	c, _ := deskFixture(t)
+	c.startedBeforeRelay(t)
 	c.rebuilt(v2)
 	chiefAsks := func() {
 		t.Helper()
@@ -496,13 +554,54 @@ func TestChiefsOlderMCPListed(t *testing.T) {
 	}
 	c.srv.keepDesk(t.Context())
 	c.takeSteps(t)
-	chiefAsks()
 	if got := listed(); len(got) != 0 {
 		t.Errorf("the desk reloaded onto v2: clients %+v, want none", got)
 	}
 	c.node.set()
 	c.srv.Sync()
+	chiefAsks()
 	if got := listed(); len(got) != 0 {
 		t.Errorf("no desk running: clients %+v, want none", got)
+	}
+}
+
+// A desk on a relay whose attn mcp got no list as it started serves its own
+// tools. Once a daemon of another build hears it (acting for the chief, on
+// the desk's build, not relaying), the lifecycle says its tools aren't
+// current, attn status names it, and the desk reloads for the build; then
+// nothing is named, and nothing more reloads.
+func TestDeskHeardServingItsOwnTools(t *testing.T) {
+	c, _ := deskFixture(t)
+	c.rebuilt(v2)
+	c.srv.keepDesk(t.Context())
+	if l := c.chiefNowOf(t).Lifecycle; l == nil || !l.ToolsCurrent || l.Reload.Waiting != nil {
+		t.Fatalf("a desk on a relay after a new build: %+v", l)
+	}
+	own := http.Header{"User-Agent": {"attn-mcp/v1"}, "X-Attn-Actor": {"chief"}, model.BuildHeader: {deskBuild.Header()}}
+	if rec := c.do(t, http.MethodGet, "/v1/views/board", own); rec.Code != http.StatusOK {
+		t.Fatalf("its attn mcp's read: %d", rec.Code)
+	}
+	listed := func() []model.ClientBuild {
+		t.Helper()
+		return decode[model.Status](t, c.do(t, http.MethodGet, "/v1/status", nil), "application/json").Clients
+	}
+	if got := listed(); len(got) != 1 || got[0].Actor != "chief" || got[0].Version != "v1" {
+		t.Errorf("clients %+v, want the chief's attn mcp serving its own tools", got)
+	}
+	c.srv.keepDesk(t.Context())
+	if l := c.chiefNowOf(t).Lifecycle; l == nil || l.ToolsCurrent || l.Reload.Waiting == nil ||
+		!slices.Equal(l.Reload.Waiting.Causes, []model.ReloadCause{model.ReloadBuild}) || l.Reload.Waiting.Build != "v2" {
+		t.Fatalf("its attn mcp heard serving its own tools: lifecycle %+v", l)
+	}
+	c.takeSteps(t)
+	for range 2 {
+		c.srv.keepDesk(t.Context())
+		c.takeSteps(t)
+	}
+	if n, got := len(c.node.Restarts()), listed(); n != 1 || len(got) != 0 {
+		t.Errorf("%d restarts, clients %+v; want the reload once, then none named", n, got)
+	}
+	if l := c.chiefNowOf(t).Lifecycle; l == nil || !l.BuildCurrent || !l.ToolsCurrent || l.Reload.Waiting != nil {
+		t.Errorf("after the reload: %+v", l)
 	}
 }

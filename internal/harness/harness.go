@@ -227,12 +227,15 @@ type Desk interface {
 
 // DeskSpec is what a desk starts from: its home, its configuration folder
 // outside it, its system prompt (attn's, then the user's), attn mcp's
-// command, and the base environment (the client's, or the login shell's).
+// command, the tools of attn mcp the harness asks the person about before
+// each call (by attn mcp's names), and the base environment (the client's,
+// or the login shell's).
 type DeskSpec struct {
 	Home   string
 	Config string
 	Prompt string
 	MCP    Command
+	Ask    []string
 	Env    []string
 }
 

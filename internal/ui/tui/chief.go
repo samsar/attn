@@ -451,14 +451,17 @@ func memWords(mem model.ChiefMemory, now time.Time) string {
 }
 
 // buildWords is the build that started the desk and whether it is attn's:
-// "v0.9.0 · attn's", "v0.8.0 · attn is v0.9.0 now", or that attn can't tell
-// (it reloads once it can).
+// "v0.9.0 · attn's", "v0.8.0 · tools current" where its attn mcp relays
+// attn's tools, "v0.8.0 · attn is v0.9.0 now", or that attn can't tell (it
+// reloads once it can).
 func (m Model) buildWords(l model.ChiefLifecycle) string {
 	switch {
 	case l.Build == "":
 		return "unknown: attn reloads the desk once it can"
 	case l.BuildCurrent:
 		return l.Build + " · attn's"
+	case l.ToolsCurrent:
+		return l.Build + " · tools current"
 	case m.status.Daemon.Version != "":
 		return l.Build + " · attn is " + m.status.Daemon.Version + " now"
 	}

@@ -393,44 +393,57 @@ func TestToolList(t *testing.T) {
 	}
 }
 
+// toolCase is a call of a tool against the fixture: its golden file's name,
+// the tool, its arguments, and the reads it makes.
+type toolCase struct {
+	name  string
+	tool  string
+	args  map[string]any
+	reads []string
+}
+
+// toolCases are the calls whose answers the golden files hold.
+var toolCases = []toolCase{
+	{"board", "board", nil, []string{"board ", "status"}},
+	{"board_search", "board", map[string]any{"search": "token"}, []string{"board token", "status"}},
+	{"archived", "archived", map[string]any{"search": "go"}, []string{"archived go"}},
+	{"agent", "agent", map[string]any{"id": "a-0000000000a1"}, []string{"agent a-0000000000a1", "conversations a-0000000000a1", "card a-0000000000a1 since <nil>"}},
+	{"agent_ended", "agent", map[string]any{"id": "a-0000000000d4"}, []string{"agent a-0000000000d4", "conversations a-0000000000d4", "card a-0000000000d4 since <nil>"}},
+	{"changes_since", "changes_since", map[string]any{"after": 900}, []string{"changes after 900 since 0001-01-01T00:00:00Z limit 0"}},
+	{"changes_since_time", "changes_since", map[string]any{"since": "2026-10-16T09:00:00Z"}, []string{"changes after 0 since 2026-10-16T09:00:00Z limit 0"}},
+	{"agent_events", "agent_events", map[string]any{"id": "a-0000000000a1", "before": 950}, []string{"events a-0000000000a1 before 950 limit 50"}},
+	{"agent_work", "agent_work", map[string]any{"id": "a-0000000000a1"}, []string{"work a-0000000000a1"}},
+	{"agent_text", "agent_text", map[string]any{"id": "a-0000000000a1"}, []string{`transcript a-0000000000a1 session "" before "" limit 500`}},
+	{"usage", "usage", nil, []string{"usage"}},
+	{"status", "status", nil, []string{"status"}},
+}
+
 // Each tool's text and structured content, as its golden file has them.
 func TestTools(t *testing.T) {
-	tests := []struct {
-		name  string
-		tool  string
-		args  map[string]any
-		reads []string
-	}{
-		{"board", "board", nil, []string{"board ", "status"}},
-		{"board_search", "board", map[string]any{"search": "token"}, []string{"board token", "status"}},
-		{"archived", "archived", map[string]any{"search": "go"}, []string{"archived go"}},
-		{"agent", "agent", map[string]any{"id": "a-0000000000a1"}, []string{"agent a-0000000000a1", "conversations a-0000000000a1", "card a-0000000000a1 since <nil>"}},
-		{"agent_ended", "agent", map[string]any{"id": "a-0000000000d4"}, []string{"agent a-0000000000d4", "conversations a-0000000000d4", "card a-0000000000d4 since <nil>"}},
-		{"changes_since", "changes_since", map[string]any{"after": 900}, []string{"changes after 900 since 0001-01-01T00:00:00Z limit 0"}},
-		{"changes_since_time", "changes_since", map[string]any{"since": "2026-10-16T09:00:00Z"}, []string{"changes after 0 since 2026-10-16T09:00:00Z limit 0"}},
-		{"agent_events", "agent_events", map[string]any{"id": "a-0000000000a1", "before": 950}, []string{"events a-0000000000a1 before 950 limit 50"}},
-		{"agent_work", "agent_work", map[string]any{"id": "a-0000000000a1"}, []string{"work a-0000000000a1"}},
-		{"agent_text", "agent_text", map[string]any{"id": "a-0000000000a1"}, []string{`transcript a-0000000000a1 session "" before "" limit 500`}},
-		{"usage", "usage", nil, []string{"usage"}},
-		{"status", "status", nil, []string{"status"}},
-	}
-	for _, tt := range tests {
+	for _, tt := range toolCases {
 		t.Run(tt.name, func(t *testing.T) {
 			r := fixture()
 			res := call(t, connect(t, r, ""), tt.tool, tt.args)
-			if res.IsError {
-				t.Fatalf("an error: %s", textOfResult(t, res))
-			}
-			structured, err := json.MarshalIndent(res.StructuredContent, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden(t, tt.name+".golden", textOfResult(t, res)+"---\n"+string(structured)+"\n")
+			checkGolden(t, tt.name, res)
 			if !slices.Equal(r.reads, tt.reads) {
 				t.Errorf("read %q, want %q", r.reads, tt.reads)
 			}
 		})
 	}
+}
+
+// checkGolden checks a tool's answer, text and structured content, against
+// golden file name.
+func checkGolden(t *testing.T, name string, res *mcp.CallToolResult) {
+	t.Helper()
+	if res.IsError {
+		t.Fatalf("an error: %s", textOfResult(t, res))
+	}
+	structured, err := json.MarshalIndent(res.StructuredContent, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, name+".golden", textOfResult(t, res)+"---\n"+string(structured)+"\n")
 }
 
 // agent_text gives no tool output or notices, and reads further back from

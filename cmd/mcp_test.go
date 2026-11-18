@@ -93,10 +93,12 @@ func (l *requestLog) requests(t *testing.T) []string {
 }
 
 // attn mcp over stdio with a client at the handshake revision: the
-// handshake, the tool list, a tool answer from the daemon, an unknown
-// agent as a tool error, a malformed request and an unknown tool as
-// protocol errors, nothing but JSON-RPC on stdout, and a clean exit when
-// stdin closes. Every daemon request is a read, named as attn-mcp's.
+// handshake, saying its tools change, the tool list, a tool answer from the
+// daemon, an unknown agent as a tool error, a malformed request and an
+// unknown tool as protocol errors, nothing but JSON-RPC on stdout, and a
+// clean exit when stdin closes. It relays: it asks the daemon for its tools
+// and holds a request for their next change, and posts each call, beneath
+// which the daemon's own requests are reads, each named as attn-mcp's.
 func TestMCP(t *testing.T) {
 	var log requestLog
 	n := apitest.NewNode(node.Snapshot{Runs: boardRuns(), Health: healthy})
@@ -121,6 +123,9 @@ func TestMCP(t *testing.T) {
 	result, _ := init["result"].(map[string]any)
 	if info, _ := result["serverInfo"].(map[string]any); result["protocolVersion"] != "2025-06-18" || info["name"] != "attn" {
 		t.Fatalf("initialize: %v", init)
+	}
+	if caps, err := json.Marshal(result["capabilities"]); err != nil || string(caps) != `{"tools":{"listChanged":true}}` {
+		t.Errorf("capabilities %s (%v), want tools that change", caps, err)
 	}
 	rpc.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 
@@ -166,9 +171,17 @@ func TestMCP(t *testing.T) {
 	if c.ensured != 1 {
 		t.Errorf("ensured the daemon %d times, want once, as it starts", c.ensured)
 	}
-	want := []string{"attn-mcp GET /v1/views/{name}", "attn-mcp GET /v1/status", "attn-mcp GET /v1/agents/{id}"}
-	if got := log.requests(t); !slices.Equal(got, want) {
-		t.Errorf("the daemon served %q, want %q", got, want)
+	const asked = "attn-mcp GET /v1/mcp/tools"
+	got := log.requests(t)
+	if lists := slices.DeleteFunc(slices.Clone(got), func(r string) bool { return r != asked }); len(lists) != 2 {
+		t.Errorf("the daemon was asked for the tools %d times, want twice: as attn mcp started, then held", len(lists))
+	}
+	want := []string{
+		"attn-mcp POST /v1/mcp/tools/{name}", "attn-mcp GET /v1/views/{name}", "attn-mcp GET /v1/status",
+		"attn-mcp POST /v1/mcp/tools/{name}", "attn-mcp GET /v1/agents/{id}",
+	}
+	if calls := slices.DeleteFunc(got, func(r string) bool { return r == asked }); !slices.Equal(calls, want) {
+		t.Errorf("the daemon served %q, want %q", calls, want)
 	}
 }
 

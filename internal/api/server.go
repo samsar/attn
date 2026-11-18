@@ -119,6 +119,8 @@ type Server struct {
 	keeper   deskKeeper
 	// builds is the clients heard on a build other than the daemon's (builds.go).
 	builds *clientBuilds
+	// mcp is attn mcp's tools, which the daemon runs for the relays (mcp.go).
+	mcp mcpTools
 	// errands runs the chief's errands; nil without a chief (errands.go).
 	errands *chief.Errands
 	// memory is the chief's memory, nil without a chief or a store for it;
@@ -291,11 +293,13 @@ func (s *Server) Serve(ln net.Listener) error {
 	return nil
 }
 
-// Shutdown ends every watch stream with a shutdown event and every waiting
-// transcript read with what it found, neither of which a graceful HTTP
-// shutdown would wait out; then it waits for the other requests in flight
-// until ctx ends.
+// Shutdown ends every watch stream with a shutdown event, and every waiting
+// transcript read and held list of attn mcp's tools with what it has,
+// none of which a graceful HTTP shutdown would wait out; then it waits for
+// the other requests in flight until ctx ends, and ends the sessions of
+// attn mcp's tools.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.hub.close()
-	return s.srv.Shutdown(ctx)
+	err := s.srv.Shutdown(ctx)
+	return errors.Join(err, s.closeTools())
 }

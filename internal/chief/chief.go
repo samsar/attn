@@ -95,8 +95,20 @@ type Options struct {
 	// Build is the attn starting the desk, the daemon's, which each start
 	// records in started.json.
 	Build model.Build
+	// Tools is what the desk takes from the chief's attn mcp tools, which the
+	// daemon serves its relay.
+	Tools Tools
 	// Now is the clock starts are recorded by; nil means time.Now.
 	Now func() time.Time
+}
+
+// Tools is what the desk's recipe takes from its attn mcp's tools: their
+// instructions, which its client reads once, as it starts, so that a change
+// reloads the desk; and the tools marked destructive, by name, which its
+// settings have the harness ask the person about before each call.
+type Tools struct {
+	Instructions string
+	Ask          []string
 }
 
 // Desk starts the chief of staff's desk. It is safe for concurrent use;
@@ -217,7 +229,10 @@ func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	start := Started{Build: d.opts.Build, Run: run, At: d.opts.Now(), Fingerprint: fingerprintOf(r, system)}
+	start := Started{
+		Build: d.opts.Build, Run: run, At: d.opts.Now(), Fingerprint: fingerprintOf(r, system, d.opts.Tools.Instructions),
+		Relay: model.Relay, Ask: append([]string{}, d.opts.Tools.Ask...),
+	}
 	if err := d.writeStarted(start); err != nil {
 		return node.RunSpec{}, err
 	}
@@ -363,6 +378,7 @@ func (d *Desk) recipeOn(desk harness.Desk, folder string, env []string, system s
 		Config: folder,
 		Prompt: system,
 		MCP:    harness.Command{Argv: []string{d.opts.Attn, "mcp", "--as", "chief"}, Env: []string{attnHome}},
+		Ask:    d.opts.Tools.Ask,
 		Env:    append(withoutVar(env, "ATTN_HOME"), attnHome),
 	})
 	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {

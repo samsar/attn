@@ -141,7 +141,8 @@ func TestChief(t *testing.T) {
 		t.Errorf("the board ended: %v", err)
 	}
 
-	// attn mcp --as chief: the chief's requests, all reads.
+	// attn mcp --as chief: the chief's requests, its tools' list and a call,
+	// beneath which all reads.
 	cmd := exec.CommandContext(t.Context(), bin, "mcp", "--as", "chief")
 	cmd.Env = env
 	var stderr bytes.Buffer
@@ -410,8 +411,9 @@ func checkOffTheBoard(t *testing.T, bin string, env []string, id string) {
 	}
 }
 
-// checkChiefsReads checks the daemon logged reads from the chief's attn
-// mcp, naming the chief beside attn-mcp.
+// checkChiefsReads checks the daemon logged the chief's attn mcp asking for
+// its tools and calling them, and beneath them reads alone, each naming the
+// chief beside attn-mcp.
 func checkChiefsReads(t *testing.T, h home.Home) {
 	t.Helper()
 	b, err := os.ReadFile(h.DaemonLog())
@@ -427,7 +429,7 @@ func checkChiefsReads(t *testing.T, h home.Home) {
 			continue
 		}
 		chiefs++
-		if rec.Actor != "chief" || rec.Client != "attn-mcp" || rec.Method != http.MethodGet {
+		if rec.Actor != "chief" || rec.Client != "attn-mcp" || rec.Method != http.MethodGet && rec.Route != "/v1/mcp/tools/{name}" {
 			t.Errorf("a request acting for someone: %s", line)
 		}
 	}

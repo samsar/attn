@@ -17,8 +17,10 @@ import (
 // build not its own, and logs each such build once, naming the client and
 // actor but never a path. Logging stops after clientBuildsKept builds, so no
 // client makes a line per request. GET /v1/status lists them, so attn status
-// can name an attn mcp left running on an older binary. A malformed header
-// is ignored.
+// can name an attn mcp left running on an older binary, serving its own
+// tools: one relaying the daemon's is never kept (logged, routes.go). So the
+// chief's attn mcp kept since its desk started is one serving its own tools,
+// which reloads the desk (desk.go). A malformed header is ignored.
 
 const (
 	// clientBuildsKept bounds the clients kept and the builds logged: at most an
@@ -139,10 +141,23 @@ func (c *clientBuilds) list(now time.Time) []model.ClientBuild {
 	return out
 }
 
+// heardSince reports whether client, acting for actor, was heard on a build
+// not the daemon's at or after at, in the hour before now.
+func (c *clientBuilds) heardSince(client, actor string, at, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, h := range c.kept {
+		if k.client == client && k.actor == actor && !h.last.Before(at) && now.Sub(h.last) <= clientBuildFor {
+			return true
+		}
+	}
+	return false
+}
+
 // clients is the client builds GET /v1/status lists. The chief's attn mcp is
-// listed only while the desk runs on a build other than the daemon's
-// (deskBehind), which its reload will fix; otherwise that attn mcp went with
-// an ended desk, and attn status would promise a reload no one waits for.
+// listed only while the desk's serves its own tools (deskBehind), which its
+// reload will fix; otherwise that attn mcp went with an ended desk, and attn
+// status would promise a reload no one waits for.
 func (s *Server) clients() []model.ClientBuild {
 	out := s.builds.list(s.opts.Now())
 	if s.deskBehind() {

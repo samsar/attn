@@ -87,13 +87,16 @@ type Chief struct {
 }
 
 // ChiefLifecycle is the running desk's life: when it last started (a
-// reload counts), the attn build that started it and whether that is the
-// daemon's, the Claude it runs and the one installed, its context, its
-// reloads, and any new desk you asked for meanwhile.
+// reload counts), the attn build that started it, whether that is the
+// daemon's, and whether its tools are the daemon's (that build's, or its
+// attn mcp relaying the daemon's), the Claude it runs and the one
+// installed, its context, its reloads, and any new desk you asked for
+// meanwhile.
 type ChiefLifecycle struct {
 	StartedAt    time.Time     `json:"started_at,omitzero"`
 	Build        string        `json:"build,omitempty"`
 	BuildCurrent bool          `json:"build_current"`
+	ToolsCurrent bool          `json:"tools_current"`
 	Claude       string        `json:"claude,omitempty"`
 	Installed    string        `json:"installed,omitempty"`
 	Context      *Context      `json:"context,omitempty"`

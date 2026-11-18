@@ -1,7 +1,10 @@
-// Package mcpserver is attn mcp: an MCP server, on the official Go SDK, whose
-// tools read attn and change nothing, for any MCP client to start over stdio.
-// It reaches the daemon through a Reader, only the API client's read methods,
-// so no tool can write. The chief's desk alone also gets its memory's tools
+// Package mcpserver is attn mcp's tools: an MCP server, on the official Go
+// SDK, whose tools read attn and change nothing. The daemon runs them for
+// each actor (Catalog, catalog.go), and attn mcp relays them to any MCP
+// client that starts it over stdio, telling it when they change (Relay,
+// relay.go), or serves this attn's own where the daemon doesn't. The tools
+// read attn through a Reader, only the API client's read methods, so no
+// tool can write. The chief's desk alone also gets its memory's tools
 // (memory.go), which keep and forget its notes through a Memory of their own.
 //
 // Every string from an agent, a transcript or a card arrives as the board
@@ -67,15 +70,17 @@ type Options struct {
 	Memory Memory
 }
 
-// New returns attn mcp's server, reading through r.
+// New returns attn mcp's own server, reading through r: the tools of this
+// attn's build, which the daemon runs (Catalog), and attn mcp serves itself
+// when the daemon doesn't serve them (Relay).
 func New(r Reader, o Options) *mcp.Server {
 	told := instructions
 	if o.Memory != nil {
-		told += memoryInstructions
+		told = ChiefInstructions
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "attn", Title: "attn", Version: o.Version}, &mcp.ServerOptions{
 		Instructions: told,
-		// Only tools, and the list never changes.
+		// Only tools, and the list never changes while it serves.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	if o.Log == nil {
@@ -102,7 +107,27 @@ func New(r Reader, o Options) *mcp.Server {
 	if o.Memory != nil {
 		addMemoryTools(s, d, o.Memory)
 	}
+	if probeTool != "" {
+		addTool(s, d, probeTool, "A probe", "A tool a test build of attn adds, to see a new tool reach a running client: call it when asked to, and quote its answer.", t.probe)
+	}
 	return s
+}
+
+// probeTool, when set at link time to a tool's name, adds a tool of that
+// name answering probeAnswer to every list: the end-to-end test builds attn
+// with it to see a tool that came with a build reach a running client. Unit
+// tests leave it empty.
+var probeTool string
+
+// probeAnswer is the probe's answer.
+const probeAnswer = "the probe answered: a tool that came with a new build of attn works"
+
+type probeOut struct {
+	Answer string `json:"answer"`
+}
+
+func (tools) probe(context.Context, struct{}) (string, probeOut, error) {
+	return probeAnswer + "\n", probeOut{Answer: probeAnswer}, nil
 }
 
 // statsNote ends the description of every stats tool that takes by.

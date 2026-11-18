@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,6 +19,9 @@ import (
 // testBuild is the attn that starts a test's desk.
 var testBuild = model.Build{Version: "v0.9.0-3-gabc1234", Commit: "abc1234", Executable: model.Executable{Path: "/opt/attn/bin/attn", Device: 16777230, Inode: 4242}}
 
+// testTools is what a test's desk takes from the chief's attn mcp tools.
+var testTools = Tools{Instructions: "attn's tools read attn", Ask: []string{"memory_forget"}}
+
 // startedDesk returns a desk on h in a test home, started by testBuild at
 // at.
 func startedDesk(t *testing.T, h harness.Harness, at time.Time) (*Desk, home.Home) {
@@ -27,17 +32,20 @@ func startedDesk(t *testing.T, h harness.Harness, at time.Time) (*Desk, home.Hom
 		Harness: func(id string) (harness.Harness, bool) { return h, id == "claude" },
 		Setting: func() model.ChiefSetting { return model.ChiefSetting{} },
 		Build:   testBuild,
+		Tools:   testTools,
 		Now:     func() time.Time { return at },
 	}), hm
 }
 
 // Each start records, in a private started.json beside the files it
-// wrote, the build, the run, when, and the recipe's fingerprint, which
-// matches the recipe attn would start now; the daemon caches it, and a
-// later daemon reads it back.
+// wrote, the build, the run, when, the recipe's fingerprint, which matches
+// the recipe attn would start now, the relay version its attn mcp speaks,
+// and the tools its settings ask about, which its harness was given; the
+// daemon caches it, and a later daemon reads it back.
 func TestStartedNotesEachStart(t *testing.T) {
 	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
-	d, hm := startedDesk(t, &fakeHarness{}, at)
+	fake := &fakeHarness{}
+	d, hm := startedDesk(t, fake, at)
 	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -53,16 +61,19 @@ func TestStartedNotesEachStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Started{Build: testBuild, Run: "r-0000000000a1", At: at, Fingerprint: now}
-	if onDisk != want {
+	want := Started{Build: testBuild, Run: "r-0000000000a1", At: at, Fingerprint: now, Relay: model.Relay, Ask: []string{"memory_forget"}}
+	if !reflect.DeepEqual(onDisk, want) {
 		t.Errorf("started.json says %+v\nwant %+v", onDisk, want)
 	}
-	if kept, err := d.LastStarted(); err != nil || kept != want {
+	if kept, err := d.LastStarted(); err != nil || !reflect.DeepEqual(kept, want) {
 		t.Errorf("the start kept: %+v, %v", kept, err)
 	}
 	next := New(Options{Home: hm, Harness: d.opts.Harness, Setting: d.opts.Setting})
-	if read, err := next.LastStarted(); err != nil || read != want {
+	if read, err := next.LastStarted(); err != nil || !reflect.DeepEqual(read, want) {
 		t.Errorf("a daemon after it reads %+v, %v; want %+v", read, err, want)
+	}
+	if !slices.Equal(fake.asked.Ask, testTools.Ask) {
+		t.Errorf("the harness was asked to ask about %q, want %q", fake.asked.Ask, testTools.Ask)
 	}
 
 	// The next start rewrites it whole.
@@ -71,6 +82,23 @@ func TestStartedNotesEachStart(t *testing.T) {
 	}
 	if kept, err := d.LastStarted(); err != nil || kept.Run != "r-0000000000a2" {
 		t.Errorf("after the next start: %+v, %v", kept, err)
+	}
+}
+
+// A start an attn before the relay recorded, with neither relay nor ask,
+// reads as relay 0, asking about nothing: its attn mcp serves its own
+// tools.
+func TestStartedBeforeTheRelay(t *testing.T) {
+	d, _ := startedDesk(t, &fakeHarness{}, time.Now())
+	if err := os.MkdirAll(d.Config(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"build":{"version":"v1","executable":{}},"run":"r-0000000000a1","started_at":"2026-10-21T09:00:00Z","prompt":"p","recipe":"r"}`
+	if err := os.WriteFile(filepath.Join(d.Config(), "started.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := d.LastStarted(); err != nil || s.Run != "r-0000000000a1" || s.Relay != 0 || s.Ask != nil {
+		t.Errorf("a start before the relay: %+v, %v; want it read, relay 0, asking nothing", s, err)
 	}
 }
 
@@ -162,6 +190,13 @@ func TestFingerprint(t *testing.T) {
 		t.Errorf("prompt.local.md emptied again: %+v, %v; want the start's", back, err)
 	}
 
+	// The instructions of the chief's attn mcp tools, which its client reads
+	// once, as it starts, are the recipe's.
+	told := New(Options{Home: d.opts.Home, Attn: d.opts.Attn, Harness: d.opts.Harness, Setting: d.opts.Setting, Tools: Tools{Instructions: "other words"}})
+	if other, err := told.Fingerprint(); err != nil || other.Prompt != started.Prompt || other.Recipe == started.Recipe {
+		t.Errorf("other instructions: %+v, %v; want its recipe alone changed", other, err)
+	}
+
 	h.extra = []string{"--more"}
 	// The recipe is requested again once its inputs change; here
 	// prompt.local.md's time moves, as a save would move it.
@@ -180,7 +215,7 @@ func TestFingerprint(t *testing.T) {
 	if len(after) != len(config) {
 		t.Errorf("the config folder holds %d entries after the fingerprints, %d before: nothing is written", len(after), len(config))
 	}
-	if again, err := d.LastStarted(); err != nil || again != started {
+	if again, err := d.LastStarted(); err != nil || !reflect.DeepEqual(again, started) {
 		t.Errorf("started.json after the fingerprints: %+v, %v; want it as the start wrote it", again, err)
 	}
 }
@@ -213,11 +248,11 @@ func TestRestore(t *testing.T) {
 	if err := d.Restore(before); err != nil {
 		t.Fatal(err)
 	}
-	if kept, err := d.LastStarted(); err != nil || kept != first {
+	if kept, err := d.LastStarted(); err != nil || !reflect.DeepEqual(kept, first) {
 		t.Errorf("put back: %+v, %v; want %+v", kept, err, first)
 	}
 	next := New(Options{Home: hm, Harness: d.opts.Harness, Setting: d.opts.Setting})
-	if read, err := next.LastStarted(); err != nil || read != first {
+	if read, err := next.LastStarted(); err != nil || !reflect.DeepEqual(read, first) {
 		t.Errorf("a daemon after it reads %+v, %v; want %+v", read, err, first)
 	}
 

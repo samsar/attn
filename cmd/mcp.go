@@ -23,6 +23,16 @@ It starts the attn daemon if none is running as it starts, as every
 command does; if the daemon stops later, each tool call is an error
 until it answers again. It writes nothing on stdout but the protocol.
 
+The tools are the daemon's: attn mcp relays each call to it, and when a
+new build of attn brings other tools, the daemon the next attn command
+starts serves them, and attn mcp tells its client within seconds
+(notifications/tools/list_changed), the session going on. A daemon that
+doesn't serve them, another attn's left running, gets this attn's own
+tools served instead, which change only when the session restarts; so
+does one that doesn't answer within 10 s as it starts. attn mcp says so
+on stderr, and attn status names it once a daemon of another build
+hears it.
+
 Give the client attn's absolute path (command -v attn) as the command,
 mcp as its argument. Claude Code, for this project or, with --scope user,
 for all of them:
@@ -35,10 +45,11 @@ With ATTN_HOME set, give the client it too (claude mcp add -e ATTN_HOME=…;
 OpenCode's "environment"). attn writes no client's config.
 
 The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
-which says so with every request: the daemon's log names the chief
-beside attn-mcp. It gets the same reads, and its memory's tools beside
-them (memory_wake, memory_recall, memory_zoom, memory_note and
-memory_forget), which no other attn mcp serves.`,
+which says so with every request: the daemon serves it the chief's
+tools, and its log names the chief beside attn-mcp. It gets the same
+reads, and its memory's tools beside them (memory_wake, memory_recall,
+memory_zoom, memory_note and memory_forget), which no other attn mcp
+serves.`,
 		Args: func(_ *cobra.Command, _ []string) error {
 			if as != "" && as != chiefRef {
 				return fmt.Errorf("attn mcp --as takes chief, not %q", as)
@@ -59,9 +70,9 @@ memory_forget), which no other attn mcp serves.`,
 			if as == chiefRef {
 				o.Memory = c
 			}
-			return mcpserver.Serve(ctx, c, o, d.stdin, d.stdout)
+			return mcpserver.Relay(ctx, c, c, o, d.stdin, d.stdout)
 		},
 	}
-	cmd.Flags().StringVar(&as, "as", "", "whom it serves, for the daemon's log: chief, for the chief of staff's desk")
+	cmd.Flags().StringVar(&as, "as", "", "whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, its memory's tools beside the reads")
 	return cmd
 }

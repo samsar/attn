@@ -881,3 +881,24 @@ func TestChiefErrandsGolden(t *testing.T) {
 		})
 	}
 }
+
+// The build row names the build that started the desk and whether its
+// tools are attn's: started by attn's build, relayed by its attn mcp
+// whatever build started it, or neither.
+func TestBuildWords(t *testing.T) {
+	var m Model
+	m.status.Daemon.Version = "v0.9.0"
+	for _, c := range []struct {
+		l    model.ChiefLifecycle
+		want string
+	}{
+		{model.ChiefLifecycle{Build: "v0.9.0", BuildCurrent: true, ToolsCurrent: true}, "v0.9.0 · attn's"},
+		{model.ChiefLifecycle{Build: "v0.8.0", ToolsCurrent: true}, "v0.8.0 · tools current"},
+		{model.ChiefLifecycle{Build: "v0.8.0"}, "v0.8.0 · attn is v0.9.0 now"},
+		{model.ChiefLifecycle{}, "unknown: attn reloads the desk once it can"},
+	} {
+		if got := m.buildWords(c.l); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.l, got, c.want)
+		}
+	}
+}

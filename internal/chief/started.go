@@ -18,42 +18,51 @@ import (
 
 // The desk keeps itself current: each start writes started.json in its
 // configuration folder, beside the files it started with, recording the
-// attn build, the run, when, and its recipe (Fingerprint). The daemon
-// compares that with its own build and the recipe it would write now, and
-// reloads the desk when either differs. The current recipe is computed in
-// memory without writing anything, and its one on-disk input
-// (prompt.local.md) is reread only when its size or modification time
-// changes.
+// attn build, the run, when, its recipe (Fingerprint), the relay version
+// its attn mcp speaks and the tools its settings ask the person about. The
+// daemon reloads the desk when its attn mcp relays a version the daemon
+// doesn't serve (a desk an older attn started), or when the recipe it would
+// write now differs: a relay takes a new build's tools with no reload. The
+// current recipe is computed in memory without writing anything, and its
+// one on-disk input (prompt.local.md) is reread only when its size or
+// modification time changes.
 
 // startedFile records the desk's start, in its configuration folder.
 const startedFile = "started.json"
 
 // Fingerprint hashes a recipe: its system prompt (attn's and the user's),
-// and the rest (arguments and every file it writes, the prompt's
-// included), so that a change elsewhere changes only Recipe.
+// and the rest (arguments, every file it writes, the prompt's included, and
+// the instructions its attn mcp's client reads once, as it starts), so that
+// a change elsewhere changes only Recipe.
 type Fingerprint struct {
 	Prompt string `json:"prompt"`
 	Recipe string `json:"recipe"`
 }
 
 // Started is a desk start as started.json records it: the attn build, the
-// run id, when, and the recipe's fingerprint.
+// run id, when, the recipe's fingerprint, the relay version its attn mcp
+// speaks (0 for a start by an attn before the relay), and the tools its
+// settings have the harness ask the person about before each call.
 type Started struct {
 	Build model.Build `json:"build"`
 	Run   string      `json:"run"`
 	At    time.Time   `json:"started_at"`
 	Fingerprint
+	Relay int      `json:"relay"`
+	Ask   []string `json:"ask"`
 }
 
 // ErrNoStart means started.json is missing, unreadable or malformed, so
 // it says nothing about the build that started the desk.
 var ErrNoStart = errors.New("no start of the desk on record")
 
-// fingerprintOf returns r's fingerprint with system as its system prompt.
-// Its environment, which depends on who asked, isn't part of it.
-func fingerprintOf(r harness.DeskRecipe, system string) Fingerprint {
+// fingerprintOf returns r's fingerprint with system as its system prompt
+// and told as its attn mcp's instructions. Its environment, which depends
+// on who asked, isn't part of it.
+func fingerprintOf(r harness.DeskRecipe, system, told string) Fingerprint {
 	prompt := sha256.Sum256([]byte(system))
 	h := sha256.New()
+	h.Write(fmt.Appendf(nil, "%d\x00%s", len(told), told))
 	for _, a := range r.Args {
 		h.Write([]byte(a))
 		h.Write([]byte{0})
@@ -113,7 +122,7 @@ func (d *Desk) Fingerprint() (Fingerprint, error) {
 	if err != nil {
 		return Fingerprint{}, err
 	}
-	d.fingerprint, d.fingerprintKey, d.fingerprinted = fingerprintOf(r, system), key, true
+	d.fingerprint, d.fingerprintKey, d.fingerprinted = fingerprintOf(r, system, d.opts.Tools.Instructions), key, true
 	return d.fingerprint, nil
 }
 

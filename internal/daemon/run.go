@@ -22,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -371,11 +372,13 @@ func maintain(ctx context.Context, db *sqlite.DB, counts *stats.Service, chiefHo
 
 // newChief returns the chief of staff's desk in the daemon's home, on n's
 // harnesses, as config.yaml's chief: says (ks, read live), else on the
-// daemon's default harness (harnesses: default:, as read at startup).
+// daemon's default harness (harnesses: default:, as read at startup), its
+// recipe taking what the chief's attn mcp tools tell the harness.
 func newChief(opts Options, n node.Node, ks *config.Keys) *chief.Desk {
 	return chief.New(chief.Options{
 		Home: opts.Home, Attn: opts.Executable.Path, Harness: harnessesOf(n), Setting: ks.Chief, DefaultHarness: opts.DefaultHarness,
 		Build: model.Build{Version: opts.Version, Commit: version.Commit, Executable: opts.Executable},
+		Tools: chief.Tools{Instructions: mcpserver.ChiefInstructions, Ask: mcpserver.Asked()},
 	})
 }
 

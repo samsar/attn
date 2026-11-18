@@ -64,7 +64,9 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 
 // deskLifecycle is the running desk's lifecycle: the state's, plus when attn
 // last started it and with which build (from started.json, if it names this
-// run), and whether that build is the daemon's.
+// run), whether that build is the daemon's, and whether its tools are the
+// daemon's: that build's, or its attn mcp a relay the daemon serves, and no
+// attn mcp of the chief's heard serving its own since.
 func (s *Server) deskLifecycle(desk state.ChiefDesk) *model.ChiefLifecycle {
 	l := s.opts.State.DeskLifecycle(s.opts.Now())
 	if l == nil || desk.Run == nil {
@@ -72,6 +74,7 @@ func (s *Server) deskLifecycle(desk state.ChiefDesk) *model.ChiefLifecycle {
 	}
 	if started, err := s.opts.Chief.LastStarted(); err == nil && started.Run == desk.Run.ID {
 		l.StartedAt, l.Build, l.BuildCurrent = started.At, started.Build.Version, started.Build.Same(s.opts.Chief.Build())
+		l.ToolsCurrent = (l.BuildCurrent || servesRelay(started.Relay)) && !s.heardOwnTools(started)
 	}
 	return l
 }

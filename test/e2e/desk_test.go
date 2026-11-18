@@ -24,13 +24,16 @@ import (
 
 // TestDeskKeepsItselfCurrent has the chief's desk keep itself current end
 // to end, with the fake Claude installed as 2.1.304 alone in attn's tmux,
-// and attn built twice as make build does (TestUpgrade's builds):
-//   - attn rebuilt and the daemon replaced by the next command: the desk
-//     reloads at its prompt in the same run and tmux session, resuming
-//     with exactly the recipe (--system-prompt-snapshot off included), its
-//     recorded start the new build's file, the pane and the chief's view
-//     saying why; attn's tmux server never ends under it;
-//   - an old-build attn mcp still talking: attn status names it;
+// and attn built as make build does (TestUpgrade's builds):
+//   - a desk an attn before the relay started (its started.json naming no
+//     relay), attn rebuilt and the daemon replaced by the next command: the
+//     desk reloads at its prompt in the same run and tmux session,
+//     resuming with exactly the recipe (--system-prompt-snapshot off
+//     included), its recorded start the new build's file, the pane and the
+//     chief's view saying why; attn's tmux server never ends under it;
+//   - an old-build attn mcp still talking, a relay: attn status names none;
+//   - attn rebuilt with another tool: the desk, on a relay, reloads
+//     nothing, the chief's view saying its tools are current;
 //   - a newer Claude installed while a terminal shows the desk: the reload
 //     waits, the status line saying so, and happens once the terminal
 //     leaves;
@@ -120,7 +123,8 @@ func TestDeskKeepsItselfCurrent(t *testing.T) {
 	old := oldMCP(t, bin, env)
 
 	// attn is rebuilt; the next command replaces the daemon, which reloads the
-	// desk.
+	// desk an attn before the relay started.
+	startedBeforeRelay(t, config)
 	buildVersion(t, bin, "e2e-new", launchctl)
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 || !strings.Contains(out, "replaced the daemon") {
 		t.Fatalf("after the build: exit %d\n%s", code, out)
@@ -147,13 +151,30 @@ func TestDeskKeepsItselfCurrent(t *testing.T) {
 		return err == nil && strings.Contains(string(b), "attn restarted the desk onto build e2e-new (attn's build changed); your conversation continues")
 	})
 
-	// The old build's attn mcp is still talking: attn status names it.
+	// The old build's attn mcp is still talking, a relay of the new daemon's
+	// tools: attn status names none.
 	old.board(t)
-	if out, code := attn(t, bin, env, "status"); code != 0 || !strings.Contains(out, "an attn mcp of an older build is running (") ||
-		!strings.Contains(out, "restart its session") {
-		t.Errorf("attn status, an attn mcp of the old build talking: exit %d\n%s", code, out)
+	if out, code := attn(t, bin, env, "status"); code != 0 || strings.Contains(out, "attn mcp") {
+		t.Errorf("attn status, a relay of the old build talking: exit %d\n%s", code, out)
 	}
 	old.close(t)
+
+	// attn is rebuilt with another tool: the desk, its attn mcp a relay, takes
+	// it with no reload.
+	last := ch.Lifecycle.Reload.Last
+	buildProbed(t, bin, "e2e-probe", launchctl, probe)
+	replaceDaemon(t, bin, env)
+	c = client.New(h.Socket())
+	watching(t, c)
+	ch = awaitChief(t, c, "the desk's tools current on the probe's build", func(ch model.Chief) bool {
+		return ch.Lifecycle != nil && ch.Lifecycle.ToolsCurrent && !ch.Lifecycle.BuildCurrent
+	})
+	holds(t, "the desk as it was, over three polls and its looks", 6*time.Second, func() bool {
+		ch, err := c.Chief(t.Context())
+		l := ch.Lifecycle
+		return err == nil && ch.Run != nil && ch.Run.ID == run && l != nil && l.Reload.Waiting == nil && l.Reload.Last != nil &&
+			l.Reload.Last.At.Equal(last.At) && l.Build == "e2e-new" && len(startsOf(t, deskHome)) == 2
+	})
 
 	// A newer Claude lands while a terminal shows the desk: the reload waits,
 	// saying so on the terminal's status line, then goes once it leaves.
@@ -225,6 +246,39 @@ func TestDeskKeepsItselfCurrent(t *testing.T) {
 
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
 	checkLog(t, h, []string{"hello chief", "Call me by the e2e name.", conversation})
+}
+
+// holds fails the test if cond is false at any look within d.
+func holds(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		if !cond() {
+			t.Fatalf("%s: no longer so", what)
+		}
+	}
+}
+
+// startedBeforeRelay rewrites the desk's started.json in config as an attn
+// before the relay wrote it, naming neither relay nor ask.
+func startedBeforeRelay(t *testing.T, config string) {
+	t.Helper()
+	path := filepath.Join(config, "started.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var start map[string]any
+	if err := json.Unmarshal(b, &start); err != nil {
+		t.Fatal(err)
+	}
+	delete(start, "relay")
+	delete(start, "ask")
+	if b, err = json.Marshal(start); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // watching holds a watch stream on c's daemon open until the test ends, as
