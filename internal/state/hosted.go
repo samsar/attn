@@ -989,7 +989,7 @@ func (s *State) archiveResume(b *batch, rec store.Agent, source store.Source, no
 		}
 	}
 	b.ops = append(b.ops, skipped)
-	awaiting := s.awaiting[op.ID]
+	awaiting, left := s.awaiting[op.ID], s.left[op.ID]
 	note, noted := s.notes[id]
 	delete(s.resuming, id)
 	delete(s.awaiting, op.ID)
@@ -1000,6 +1000,9 @@ func (s *State) archiveResume(b *batch, rec store.Agent, source store.Source, no
 			s.resuming[id] = op
 			if awaiting {
 				s.awaiting[op.ID] = true
+			}
+			if left {
+				s.left[op.ID] = true
 			}
 			if noted {
 				s.notes[id] = note
