@@ -43,7 +43,7 @@ func (s *Server) newErrands() *chief.Errands {
 		return nil
 	}
 	return chief.NewErrands(chief.ErrandsOptions{
-		Desk: s.opts.Chief, Agents: errandAgents{s}, Notify: s.Notify, Watch: s.hub.hold, Now: s.opts.Now, Log: s.log,
+		Desk: s.opts.Chief, Agents: errandAgents{s}, Memory: s.memory, Notify: s.Notify, Watch: s.hub.hold, Now: s.opts.Now, Log: s.log,
 	})
 }
 

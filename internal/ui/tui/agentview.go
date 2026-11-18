@@ -557,7 +557,8 @@ func (m Model) agentKeys(a model.Agent, ok bool) []string {
 			pairs = m.keys.pair(keys.OpenWork, workOpens(it))
 		}
 		pairs = slices.Concat(pairs, back, tab)
-	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewArchived, model.KeyViewKeys, model.KeyViewChief:
+	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewArchived, model.KeyViewKeys, model.KeyViewChief,
+		model.KeyViewMemory:
 		pairs = slices.Concat(m.keys.pair(keys.GoToTab, m.enterHint(a)), tab, back)
 	}
 	pairs = append(pairs, m.besideHint(a)...)

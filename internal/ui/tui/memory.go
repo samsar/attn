@@ -1,0 +1,347 @@
+package tui
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// The chief's memory, one level in from the board, opened from the palette
+// (Memory): what it holds at a glance, then every note, newest first, with
+// its date, scope, writer and line. / searches them through recall, x
+// forgets the one selected after asking, and its foot says what a forget
+// can't reach. It shows in the chief's frame (chiefOpen), so the app and
+// location bars are the chief's; Esc goes back where it came from.
+
+// memoryRow is the palette's row that opens the chief's memory.
+const memoryRow = "memory"
+
+// memoryView is the chief's memory while open: what it holds, the notes as
+// last fetched for the search kept, the list's selection, the search, a
+// note being asked about forgetting, why the last fetch failed, and whether
+// it was opened over the chief's view.
+type memoryView struct {
+	open      bool
+	fromChief bool
+	info      *model.Memory
+	notes     []model.MemoryNote
+	list      listView
+	search    search
+	forgets   *model.MemoryNote
+	err       string
+}
+
+// memoryMsg is a fetch of the chief's memory for the words q.
+type memoryMsg struct {
+	q     string
+	info  model.Memory
+	notes []model.MemoryNote
+	err   error
+}
+
+// forgotMsg is the answer to forgetting a note.
+type forgotMsg struct {
+	note model.MemoryNote
+	res  model.Forgotten
+	err  error
+}
+
+// memoryItem is the palette's row that opens the chief's memory.
+func (Model) memoryItem() paletteItem {
+	it := newItem(kindView, memoryRow, "Memory", "", viewSynonyms[memoryRow])
+	it.detail = "the chief's notes, newest first: / searches, x forgets one"
+	return it
+}
+
+// openMemory opens the chief's memory in the chief's frame.
+func (m Model) openMemory() (Model, tea.Cmd) {
+	var closed tea.Cmd
+	if m.open.id != "" {
+		closed = m.closeAgent()
+	}
+	from := m.chiefOpen
+	m.archived, m.chiefOpen = archivedView{}, true
+	m.mem = memoryView{open: true, fromChief: from, search: search{box: newField("", maxSearchRunes)}}
+	return m, tea.Batch(closed, m.fetchMemory())
+}
+
+// closeMemory goes back where the memory was opened from.
+func (m *Model) closeMemory() {
+	m.chiefOpen = m.mem.fromChief
+	m.mem = memoryView{}
+}
+
+// fetchMemory reads memory and its notes for the search kept.
+func (m Model) fetchMemory() tea.Cmd {
+	ctx, api, q := m.ctx, m.api, strings.TrimSpace(m.mem.search.words())
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		info, err := api.Memory(ctx)
+		if err != nil {
+			return memoryMsg{q: q, err: err}
+		}
+		notes, err := api.MemoryNotes(ctx, model.NotesQuery{Q: q})
+		return memoryMsg{q: q, info: info, notes: notes.Notes, err: err}
+	}
+}
+
+// onMemory takes in a fetch, unless it was for words since changed.
+func (m Model) onMemory(msg memoryMsg) (tea.Model, tea.Cmd) {
+	if !m.mem.open || msg.q != strings.TrimSpace(m.mem.search.words()) {
+		return m, nil
+	}
+	if msg.err != nil {
+		m.mem.err = cleanErr(msg.err)
+		return m, nil
+	}
+	info := msg.info
+	info.Waits, info.Off, info.Full, info.Unreached = clean(info.Waits), clean(info.Off), clean(info.Full), clean(info.Unreached)
+	notes := make([]model.MemoryNote, len(msg.notes))
+	for i, n := range msg.notes {
+		n.Scope, n.Source, n.Text = clean(n.Scope), clean(n.Source), clean(n.Text)
+		notes[i] = n
+	}
+	m.mem.info, m.mem.notes, m.mem.err = &info, notes, ""
+	m.mem.list.row = max(min(m.mem.list.row, len(notes)-1), 0)
+	return m, nil
+}
+
+// onMemoryKey handles a key in the chief's memory: the search box while it
+// has the keys, the answer while a forget is asked about, else moving, /,
+// x, and back.
+func (m Model) onMemoryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	switch {
+	case m.mem.forgets != nil:
+		note := *m.mem.forgets
+		m.mem.forgets = nil
+		if k != "y" {
+			return m, nil
+		}
+		return m, m.forgetCmd(note)
+	case m.mem.search.typing:
+		was := m.mem.search.words()
+		m.mem.search.key(msg)
+		if m.mem.search.words() != was {
+			m.mem.list = listView{}
+			return m, m.fetchMemory()
+		}
+		return m, nil
+	case k == keys.Esc && m.mem.search.on():
+		m.mem.search.clear()
+		m.mem.list = listView{}
+		return m, m.fetchMemory()
+	case k == keys.Esc:
+		m.closeMemory()
+		return m, nil
+	}
+	switch name := m.keys.in(model.KeyViewMemory, k); name {
+	case keys.Back:
+		m.closeMemory()
+	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
+		m.mem.list.row, m.mem.list.start = moved(name, m.mem.list.row, m.mem.list.start, len(m.mem.notes), m.memoryRoom())
+	case keys.Search:
+		m.mem.search.start()
+	case keys.ForgetNote:
+		if n, ok := m.noteSelected(); ok && !n.Forgotten {
+			m.mem.forgets = &n
+		}
+	default:
+		return m.onSharedKey(name)
+	}
+	return m, nil
+}
+
+func (m Model) noteSelected() (model.MemoryNote, bool) {
+	if m.mem.list.row >= len(m.mem.notes) {
+		return model.MemoryNote{}, false
+	}
+	return m.mem.notes[m.mem.list.row], true
+}
+
+// forgetCmd forgets note.
+func (m Model) forgetCmd(note model.MemoryNote) tea.Cmd {
+	ctx, api := m.ctx, m.api
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		pos := note.Pos
+		res, err := api.Forget(ctx, model.ForgetRequest{Scope: note.Scope, Pos: &pos})
+		return forgotMsg{note: note, res: res, err: err}
+	}
+}
+
+// onForgot says how a forget went, and reads memory again.
+func (m Model) onForgot(msg forgotMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.addToast(toastErr, "Couldn't forget the note: "+cleanErr(msg.err))
+		return m, nil
+	}
+	m.addToast(toastOK, "Forgot the note")
+	return m, m.fetchMemory()
+}
+
+// memoryRoom is the rows the notes get under the memory view's head: the
+// page size.
+func (m Model) memoryRoom() int {
+	w, h := m.bodySize()
+	return max(h-len(m.memoryHead(w))-len(m.memoryFoot(w)), 1)
+}
+
+// memoryBody is the chief's memory, w×h: its head, the notes, its foot.
+func (m Model) memoryBody(w, h int) string {
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	head, foot := m.memoryHead(w), m.memoryFoot(w)
+	lines := head
+	room := max(h-len(head)-len(foot), 1)
+	switch {
+	case m.mem.info == nil && m.mem.err != "":
+		lines = append(lines, faint.Render(ansi.Truncate("can't read it: "+m.mem.err, w, "…")))
+	case m.mem.info == nil:
+		lines = append(lines, faint.Render("reading it…"))
+	case len(m.mem.notes) == 0 && m.mem.search.on():
+		lines = append(lines, faint.Render("no note holds those words"))
+	case len(m.mem.notes) == 0:
+		lines = append(lines, wrapped(faint, "no notes yet: the chief keeps a line when you say remember, and its handoffs keep what should outlast a desk", w)...)
+	default:
+		start, end := rowStack.window(len(m.mem.notes), room, m.mem.list.row, m.mem.list.start)
+		for i := start; i < end; i++ {
+			lines = append(lines, m.noteRow(m.mem.notes[i], w, i == m.mem.list.row))
+		}
+	}
+	for len(lines) < h-len(foot) {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines[:min(len(lines), h-len(foot))], foot...), "\n")
+}
+
+// memoryHead is what memory holds, above the notes.
+func (m Model) memoryHead(w int) []string {
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	lines := []string{m.sectionTitle("MEMORY")}
+	if i := m.mem.info; i != nil {
+		lines[0] += faint.Render("  " + memoryWords(*i, m.now))
+		lines[0] = ansi.Truncate(lines[0], w, "…")
+		if why := cmp.Or(i.Off, i.Full); why != "" {
+			lines = append(lines, wrapped(faint, why, w)...)
+		}
+	}
+	return lines
+}
+
+// memoryFoot is what a forget can't reach, or the question of a forget.
+func (m Model) memoryFoot(w int) []string {
+	if n := m.mem.forgets; n != nil {
+		ask := lipgloss.NewStyle().Foreground(m.pal.stuck)
+		return wrapped(ask, fmt.Sprintf("forget “%s”? y forgets it, any other key keeps it", n.Text), w)
+	}
+	if m.mem.info == nil || m.mem.info.Unreached == "" {
+		return nil
+	}
+	return wrapped(lipgloss.NewStyle().Foreground(m.pal.faint), upper(m.mem.info.Unreached)+".", w)
+}
+
+// memoryWords is what memory holds in words: "412 notes · 3 to merge ·
+// merged 10:42", or why the compactor waits.
+func memoryWords(i model.Memory, now time.Time) string {
+	forgotten := 0
+	for _, s := range i.Scopes {
+		forgotten += s.Forgotten
+	}
+	parts := []string{countOf(i.Notes-forgotten, "note")}
+	if i.Due > 0 {
+		parts = append(parts, fmt.Sprintf("%d to merge", i.Due))
+	}
+	if !i.MergedAt.IsZero() {
+		parts = append(parts, "merged "+clockOrDay(i.MergedAt, now))
+	}
+	if i.Waits != "" {
+		parts = append(parts, i.Waits)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// noteRow is one note, w cells wide: its date, scope, writer and line;
+// bright behind a bar when selected.
+func (m Model) noteRow(n model.MemoryNote, w int, selected bool) string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	if selected {
+		text = lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
+	}
+	words := n.Text
+	if n.Forgotten {
+		words, text = "(forgotten)", lipgloss.NewStyle().Foreground(m.pal.faint)
+	}
+	cells := []string{
+		subtle.Render(fit(n.At.Local().Format(time.DateOnly), 10)),
+		subtle.Render(fit(scopeWords(n.Scope), 14)),
+		subtle.Render(fit(n.Source, 7)),
+	}
+	line := ansi.Truncate(" "+strings.Join(cells, " ")+"  "+text.Render(words), w, "…")
+	if !selected {
+		return line
+	}
+	bar := lipgloss.NewStyle().Foreground(m.pal.accent).Render("▌")
+	return bar + withBg(strings.TrimPrefix(line, " "), w-1, m.pal.selected)
+}
+
+// scopeWords names a note's scope on its row: you, or the project's
+// folder's last name.
+func scopeWords(scope string) string {
+	folder, ok := strings.CutPrefix(scope, "project:")
+	if !ok {
+		return scope
+	}
+	return folder[strings.LastIndexByte(folder, '/')+1:]
+}
+
+// memoryLocation is the memory's location bar.
+func (m Model) memoryLocation() string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	rest := subtle.Render("the chief's notes, newest first")
+	if m.mem.search.on() && !m.mem.search.typing {
+		rest = m.kept(m.mem.search)
+	}
+	return spread(" "+m.barLeft(rest, "board", "memory"), m.navHints()+" ", m.w)
+}
+
+// memoryKeys are the memory's status-bar keys.
+func (m Model) memoryKeys() []string {
+	pairs := m.keys.pair(keys.Search, "search")
+	if n, ok := m.noteSelected(); ok && !n.Forgotten {
+		pairs = append(pairs, m.keys.pair(keys.ForgetNote, "forget")...)
+	}
+	return append(pairs, keys.Esc, "back ←")
+}
+
+// countOf is n and noun, made plural unless n is 1: "1 note", "3 notes".
+func countOf(n int, noun string) string {
+	return fmt.Sprintf("%d %s", n, plural(n, noun, noun+"s"))
+}
+
+// clockOrDay is t as a clock where it is today, else its day.
+func clockOrDay(t, now time.Time) string {
+	if t.Local().Format(time.DateOnly) == now.Local().Format(time.DateOnly) {
+		return t.Local().Format("15:04")
+	}
+	return t.Local().Format("Jan 2")
+}
+
+// upper is s with its first letter upper case.
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

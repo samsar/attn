@@ -21,13 +21,13 @@
  ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    Waiting on…                                                        w                                                            
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Drop  asks first                                                   X                                                            
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Edit card                                                          e                                                            
- ▕ ◆ design attn                             5m ▏         ▌   view      Conversations  M5 weekly digest                                                                                                 
- ▕   attn                                       ▏         ▌   view      Keys                                                               ?                                                            
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   view      Archived                                                           a                                                            
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Overview  M5 weekly digest                                         d                                                            
- ▕ ◆ git-repos-q6                            2h ▏         ▌   theme     Dark  attn's own dark background                                                                                                
- ▕   git-repos                                  ▏         ▌                                                                                                                                             
+ ▕ ◆ design attn                             5m ▏         ▌   view      Memory  the chief's notes, newest first: / searches, x forgets one                                                              
+ ▕   attn                                       ▏         ▌   view      Conversations  M5 weekly digest                                                                                                 
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   view      Keys                                                               ?                                                            
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Archived                                                           a                                                            
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Overview  M5 weekly digest                                         d                                                            
+ ▕   git-repos                                  ▏         ▌   theme     Dark  attn's own dark background                                                                                                
  ▕   turn done                            ctx – ▏         ▌                                                                                                                                             
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
                                                           ▌ actions act on “M5 weekly digest”                                                                                                           

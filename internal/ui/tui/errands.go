@@ -37,7 +37,7 @@ func (m *Model) onErrands(msg errandsMsg) {
 	}
 	e := cleanErrands(msg.errands)
 	m.errands, m.errandsErr = &e, ""
-	m.errand.row = max(min(m.errand.row, len(e.Errands)-1), 0)
+	m.errand.row = max(min(m.errand.row, len(m.chief.Desks)+len(e.Errands)-1), 0)
 }
 
 // cleanErrands cleans every daemon-supplied string in e.
@@ -66,11 +66,14 @@ func cleanAll(ss []string) []string {
 	return out
 }
 
+// errandSelected is the errand the chief view's cursor is on: its list runs
+// through the earlier desks, then the errands.
 func (m Model) errandSelected() (model.Errand, bool) {
-	if m.errands == nil || m.errand.row >= len(m.errands.Errands) {
+	i := m.errand.row - len(m.chief.Desks)
+	if m.errands == nil || i < 0 || i >= len(m.errands.Errands) {
 		return model.Errand{}, false
 	}
-	return m.errands.Errands[m.errand.row], true
+	return m.errands.Errands[i], true
 }
 
 // chiefPause is the app bar's text about paused errands: why, while paused
@@ -99,9 +102,10 @@ func (m Model) errandsLines(w, rows int) []string {
 		return append(lines, faint.Render("none yet: an agent's card is kept after its turn ends"))
 	}
 	room := max(rows-len(lines), 1)
-	start, end := rowStack.window(len(e.Errands), room, m.errand.row, m.errand.start)
+	row := m.errand.row - len(m.chief.Desks)
+	start, end := rowStack.window(len(e.Errands), room, max(row, 0), max(m.errand.start-len(m.chief.Desks), 0))
 	for i := start; i < end; i++ {
-		lines = append(lines, m.errandRow(e.Errands[i], w, i == m.errand.row))
+		lines = append(lines, m.errandRow(e.Errands[i], w, i == row))
 	}
 	return lines
 }
@@ -137,7 +141,7 @@ func (m Model) errandsRoom() int {
 		return 1
 	}
 	w, h := m.bodySize()
-	return max(h-len(m.deskSection(w))-len(m.errandsHead(w)), 1)
+	return max(h-len(m.deskSection(w))-len(m.desksSection(w))-len(m.errandsHead(w)), 1)
 }
 
 // errandRow is one errand, w cells wide: start time, agent, reason, duration
@@ -180,6 +184,12 @@ func errandWhy(e model.Errand) string {
 		return "tripwire: " + tripWords(e.Tripwire)
 	case model.ErrandAfterTurn:
 		return "after its turn"
+	case model.ErrandDue:
+		return "memory: merging"
+	case model.ErrandQuiet:
+		return "memory: desk quiet"
+	case model.ErrandShift:
+		return "memory: new desk"
 	}
 	return string(e.Why)
 }

@@ -126,15 +126,16 @@ func TestExecRunWaitsForTheProcessItReplaces(t *testing.T) {
 		}
 	}
 
-	// Only a run that replaces a process writes its note.
+	// A run that replaces nothing writes its note before it starts too: a new
+	// desk says why attn began it.
 	path, err := s.writeLaunch(Spec{ID: "r-0123456789ac", Dir: t.TempDir(), Argv: []string{"/opt/test/claude"}, Note: note})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pane bytes.Buffer
 	_ = ExecRun(path, noWait(t), &pane, func(string, []string, []string) error { return errors.New("exec stopped by the test") })
-	if pane.Len() != 0 {
-		t.Errorf("a run started afresh wrote %q on its pane", pane.String())
+	if pane.String() != note+"\n" {
+		t.Errorf("a new run wrote %q on its pane, want its note", pane.String())
 	}
 }
 

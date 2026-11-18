@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -51,7 +54,89 @@ running.`,
 		},
 	}
 	cmd.Flags().BoolVar(&fresh, "new", false, "begin a new conversation, once the desk running ends its turn, where the desk resumes its last one otherwise")
+	cmd.AddCommand(newForgetCmd(d))
 	return cmd
+}
+
+func newForgetCmd(d deps) *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "forget you|<folder>|--all",
+		Short: "Forget the chief's notes: yours, a project's, or all of them",
+		Long: `Forget the chief of staff's notes whole: yours (you), a project's (its
+folder), or every note (--all). Their words leave attn.db, its index and
+every summary over them, and the scope's log begins again; the desk's
+prompt is written again without them, and the desk reloads at its next
+safe point. One note at a time is the Memory view's x, or the chief's
+own memory_forget, which Claude asks you about each time.
+
+A forget doesn't reach attn's backups of attn.db until they roll off (7
+daily copies, 3 before a change), nor Claude's own transcripts of the
+desk's conversations, which are yours as any session's are.`,
+		Args: func(_ *cobra.Command, args []string) error {
+			switch {
+			case all && len(args) > 0:
+				return errors.New("attn chief forget --all takes no scope: it forgets every note")
+			case !all && len(args) != 1:
+				return errors.New("attn chief forget takes you, a project's folder, or --all")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			req := model.ForgetRequest{All: all}
+			if !all {
+				scope, err := forgetScope(args[0])
+				if err != nil {
+					return err
+				}
+				req.Scope = scope
+			}
+			_, c, err := d.connect(cmd.Context())
+			if err != nil {
+				return err
+			}
+			f, err := c.Forget(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(d.stdout, "attn: forgot %s.\n%s.\n", notesWord(f.Notes), upperFirst(f.Unreached))
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "forget every note, yours and every project's")
+	return cmd
+}
+
+// forgetScope is the scope attn chief forget names: you, or a project's
+// folder, made absolute.
+func forgetScope(arg string) (string, error) {
+	if arg == "you" {
+		return arg, nil
+	}
+	folder, err := filepath.Abs(arg)
+	if err != nil {
+		return "", fmt.Errorf("attn chief forget: %w", err)
+	}
+	return "project:" + folder, nil
+}
+
+// notesWord is n notes in words: "1 note", "12 notes", "no notes".
+func notesWord(n int) string {
+	switch n {
+	case 0:
+		return "no notes"
+	case 1:
+		return "1 note"
+	}
+	return fmt.Sprintf("%d notes", n)
+}
+
+// upperFirst is s with its first letter upper case.
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // openChief has the daemon start the chief's desk (or return the running
@@ -80,11 +165,45 @@ func openChief(ctx context.Context, d deps, fresh bool) error {
 		fmt.Fprintln(d.stdout, "attn: the chief's desk ends once its turn does; a new one begins then, which attn chief opens")
 		return nil
 	}
+	if since, ok := ch.ShiftHandingOff(); ok {
+		fmt.Fprintln(d.stdout, "attn: changing the chief's shift…")
+		if ch, err = awaitShift(ctx, d, c, since); err != nil {
+			return err
+		}
+	}
 	ref, err := deskRef(ch)
 	if err != nil {
 		return err
 	}
 	return attach(ctx, d, ref, "")
+}
+
+// ShiftWait is how long a client asking for the desk waits for a shift
+// change's handoff to begin the new one: the handoff's own time.
+const ShiftWait = 120 * time.Second
+
+// shiftPoll is how often a client waiting on a shift change asks again.
+const shiftPoll = time.Second
+
+// awaitShift waits, up to ShiftWait from since, for the shift change under
+// way to begin the new desk, and answers the desk then: the new one, or
+// the old one where the handoff ran past it, the shift change going at its
+// next safe point.
+func awaitShift(ctx context.Context, d deps, c *client.Client, since time.Time) (model.Chief, error) {
+	for {
+		ch, err := c.Chief(ctx)
+		if err != nil {
+			return model.Chief{}, err
+		}
+		if _, still := ch.ShiftHandingOff(); !still || d.now().Sub(since) >= ShiftWait {
+			return ch, nil
+		}
+		select {
+		case <-ctx.Done():
+			return model.Chief{}, ctx.Err()
+		case <-time.After(shiftPoll):
+		}
+	}
 }
 
 // deskRef is the ref attn attach opens the desk by: its agent's id once the

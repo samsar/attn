@@ -220,6 +220,8 @@ func (m Model) keyView() model.KeyView {
 	switch {
 	case m.open.id != "":
 		return m.agentKeyView()
+	case m.chiefOpen && m.mem.open:
+		return model.KeyViewMemory
 	case m.chiefOpen:
 		return model.KeyViewChief
 	case m.archived.open:

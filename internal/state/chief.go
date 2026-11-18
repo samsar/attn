@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/samsar/attn/internal/model"
@@ -168,14 +170,93 @@ func (s *State) lastChief() string {
 }
 
 // BeginChief records the desk run spec asks for, as BeginHosted does, keeping
-// it under the home's own path.
-func (s *State) BeginChief(spec node.RunSpec, now time.Time) error {
+// it under the home's own path, with desk, the conversation it begins (none
+// for a resume), in the same write.
+func (s *State) BeginChief(spec node.RunSpec, desk *store.ChiefDesk, now time.Time) error {
 	spec.Dir = s.opts.ChiefHome
-	return s.beginHosted(spec, now)
+	b := newBatch()
+	if desk != nil {
+		d := *desk
+		d.Run, d.BeganAt = spec.ID, stamp(now)
+		b.desks = append(b.desks, d)
+	}
+	return s.beginHosted(spec, b, now)
+}
+
+// FirstDesks records, as begun before attn kept memory, the conversation of
+// every desk agent with none recorded among known (its first run in the
+// chief's home taken as its beginning), so each has its row.
+func (s *State) FirstDesks(known map[string]bool, now time.Time) error {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	runs, err := s.store.HostedIn(ctx, s.opts.ChiefHome)
+	if err != nil {
+		return fmt.Errorf("load the runs of the chief's desk: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := newBatch()
+	seen := map[string]bool{}
+	for _, h := range runs {
+		if h.AgentID == "" || known[h.AgentID] || seen[h.AgentID] || !s.inChiefHome(h.Dir) {
+			continue
+		}
+		seen[h.AgentID] = true
+		b.desks = append(b.desks, store.ChiefDesk{Run: h.RunID, Agent: h.AgentID, BeganAt: h.CreatedAt, BeganWhy: model.BeganFirst,
+			BeforeMemory: true})
+	}
+	if err := s.commit(b, stamp(now)); err != nil {
+		s.settle(false, stamp(now))
+		return fmt.Errorf("record the desks from before memory: %w", err)
+	}
+	return nil
 }
 
 // BeginChiefResume resumes agent id, the chief's desk, as BeginResume does for
 // other agents, in the home's own path whatever Claude named the folder.
 func (s *State) BeginChiefResume(id, key string, now time.Time) (Resume, bool, error) {
 	return s.beginResume(id, key, true, now)
+}
+
+// DeskFacts is the running desk as the shift change and memory read it: its
+// agent as clients see it, its run, and whether its conversation has a
+// prompt of yours (begun).
+type DeskFacts struct {
+	Agent model.Agent
+	Run   string
+	Begun bool
+}
+
+// RunningDesk returns the running desk's facts, false while none runs.
+func (s *State) RunningDesk() (DeskFacts, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.runningDesk()
+	if !ok {
+		return DeskFacts{}, false
+	}
+	return DeskFacts{Agent: s.view(a), Run: a.runID, Begun: a.rec.Begun}, true
+}
+
+// Folders returns the folders of every agent attn keeps, on the board and
+// off it, the chief's desk's left out.
+func (s *State) Folders() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := s.storedArchived()
+	if err != nil {
+		s.log.Warn("read the archived agents' folders", "err", err)
+	}
+	seen := map[string]bool{}
+	for id, a := range s.agents {
+		if !s.isChief(id) {
+			seen[a.rec.Cwd] = true
+		}
+	}
+	for _, r := range stored {
+		if !s.isChief(r.Agent.ID) {
+			seen[r.Agent.Cwd] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }

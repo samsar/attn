@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,31 +16,34 @@ import (
 // events.
 const errandRetention = eventRetention
 
-const errandColumns = `id, agent_id, why, tripwire, card_version, through, model, state, tokens_in, tokens_out, tokens_cached,
-	cost_usd, turns, wrote, yours, scrubbed, verdict, detail, started_at, ended_at`
+const errandColumns = `id, agent_id, kind, why, tripwire, card_version, through, model, state, tokens_in, tokens_out, tokens_cached,
+	cost_usd, turns, wrote, yours, scrubbed, made, verdict, detail, started_at, ended_at`
 
 // errandCopyColumns are the errand columns the sql tool's copy keeps:
 // all of them, since none holds text a model or the user wrote (wrote and
-// yours are JSON arrays of field names, verdict is fine, watch or stuck,
-// and detail is attn's words for why it failed, was stale or skipped).
+// yours are JSON arrays of field names, made a count, verdict is fine,
+// watch or stuck, and detail is attn's words for why it failed, was stale
+// or skipped).
 var errandCopyColumns = []copyColumn{
-	{"id", "TEXT"}, {"agent_id", "TEXT"}, {"why", "TEXT"}, {"tripwire", "TEXT"}, {"card_version", "INTEGER"},
+	{"id", "TEXT"}, {"agent_id", "TEXT"}, {"kind", "TEXT"}, {"why", "TEXT"}, {"tripwire", "TEXT"}, {"card_version", "INTEGER"},
 	{"through", "INTEGER"}, {"model", "TEXT"}, {"state", "TEXT"}, {"tokens_in", "INTEGER"}, {"tokens_out", "INTEGER"},
 	{"tokens_cached", "INTEGER"}, {"cost_usd", "REAL"}, {"turns", "INTEGER"}, {"wrote", "TEXT"}, {"yours", "TEXT"},
-	{"scrubbed", "INTEGER"}, {"verdict", "TEXT"}, {"detail", "TEXT"}, {"started_at", "INTEGER"}, {"ended_at", "INTEGER"},
+	{"scrubbed", "INTEGER"}, {"made", "INTEGER"}, {"verdict", "TEXT"}, {"detail", "TEXT"}, {"started_at", "INTEGER"},
+	{"ended_at", "INTEGER"},
 }
 
 // scanErrand scans errandColumns.
 func scanErrand(s scanner) (model.Errand, error) {
 	var (
-		e                   model.Errand
-		why, state, verdict string
-		wrote, yours        string
-		started             int64
-		ended               sql.NullInt64
+		e              model.Errand
+		kind, why      string
+		state, verdict string
+		wrote, yours   string
+		started        int64
+		ended          sql.NullInt64
 	)
-	if err := s.Scan(&e.ID, &e.Agent, &why, &e.Tripwire, &e.Version, &e.Through, &e.Model, &state, &e.TokensIn, &e.TokensOut,
-		&e.TokensCached, &e.CostUSD, &e.Turns, &wrote, &yours, &e.Scrubbed, &verdict, &e.Detail, &started, &ended); err != nil {
+	if err := s.Scan(&e.ID, &e.Agent, &kind, &why, &e.Tripwire, &e.Version, &e.Through, &e.Model, &state, &e.TokensIn, &e.TokensOut,
+		&e.TokensCached, &e.CostUSD, &e.Turns, &wrote, &yours, &e.Scrubbed, &e.Made, &verdict, &e.Detail, &started, &ended); err != nil {
 		return model.Errand{}, err
 	}
 	if err := json.Unmarshal([]byte(wrote), &e.Wrote); err != nil {
@@ -48,7 +52,8 @@ func scanErrand(s scanner) (model.Errand, error) {
 	if err := json.Unmarshal([]byte(yours), &e.Yours); err != nil {
 		return model.Errand{}, fmt.Errorf("errand %s's fields left as yours: %w", e.ID, err)
 	}
-	e.Why, e.State, e.Verdict, e.StartedAt = model.ErrandWhy(why), model.ErrandState(state), model.Verdict(verdict), fromMS(started)
+	e.Kind, e.Why, e.State, e.Verdict, e.StartedAt = model.ErrandKind(kind), model.ErrandWhy(why), model.ErrandState(state),
+		model.Verdict(verdict), fromMS(started)
 	if ended.Valid {
 		e.EndedAt = fromMS(ended.Int64)
 	}
@@ -110,9 +115,10 @@ func (d *DB) RunningErrands(ctx context.Context) ([]model.Errand, error) {
 
 func (d *DB) ErrandsSince(ctx context.Context, since time.Time) (model.ErrandsDay, error) {
 	var day model.ErrandsDay
-	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
-		COALESCE(SUM(tokens_cached), 0), COALESCE(SUM(cost_usd), 0) FROM errands WHERE started_at >= ?`, ms(since)).
-		Scan(&day.Count, &day.TokensIn, &day.TokensOut, &day.TokensCached, &day.CostUSD)
+	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE kind <> 'card'), COUNT(*) FILTER (WHERE kind = 'compact'),
+		COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cached), 0), COALESCE(SUM(cost_usd), 0)
+		FROM errands WHERE started_at >= ?`, ms(since)).
+		Scan(&day.Count, &day.Memory, &day.Compactions, &day.TokensIn, &day.TokensOut, &day.TokensCached, &day.CostUSD)
 	if err != nil {
 		return model.ErrandsDay{}, fmt.Errorf("count the chief's errands: %w", err)
 	}
@@ -145,10 +151,10 @@ func (d *DB) CardFieldsNamed(ctx context.Context, name string) (map[string]store
 	return out, nil
 }
 
-// PutErrand stores e's current state: its state, spend, writes and
-// leftovers, secrets scrubbed from its packet, verdict, reason, and end.
-// Its agent, reason to run, what it read and its start come from its
-// first write.
+// PutErrand stores e's current state: the model that answered, its state,
+// spend, writes and leftovers, what it made, secrets scrubbed from its
+// packet, verdict, reason, and end. Its agent, kind, reason to run, what it
+// read and its start come from its first write.
 func (t txn) PutErrand(e model.Errand) error {
 	wrote, err := json.Marshal(nonNil(e.Wrote))
 	if err != nil {
@@ -158,15 +164,16 @@ func (t txn) PutErrand(e model.Errand) error {
 	if err != nil {
 		return fmt.Errorf("save errand %s: %w", e.ID, err)
 	}
+	kind := cmp.Or(e.Kind, model.ErrandCard)
 	_, err = t.exec("save errand "+e.ID, `INSERT INTO errands (`+errandColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
-			state = excluded.state, tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out,
+			model = excluded.model, state = excluded.state, tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out,
 			tokens_cached = excluded.tokens_cached, cost_usd = excluded.cost_usd, turns = excluded.turns,
-			wrote = excluded.wrote, yours = excluded.yours, scrubbed = excluded.scrubbed, verdict = excluded.verdict,
-			detail = excluded.detail, ended_at = excluded.ended_at`,
-		e.ID, e.Agent, string(e.Why), e.Tripwire, e.Version, e.Through, e.Model, string(e.State), e.TokensIn, e.TokensOut,
-		e.TokensCached, e.CostUSD, e.Turns, string(wrote), string(yours), e.Scrubbed, string(e.Verdict), e.Detail,
+			wrote = excluded.wrote, yours = excluded.yours, scrubbed = excluded.scrubbed, made = excluded.made,
+			verdict = excluded.verdict, detail = excluded.detail, ended_at = excluded.ended_at`,
+		e.ID, e.Agent, string(kind), string(e.Why), e.Tripwire, e.Version, e.Through, e.Model, string(e.State), e.TokensIn, e.TokensOut,
+		e.TokensCached, e.CostUSD, e.Turns, string(wrote), string(yours), e.Scrubbed, e.Made, string(e.Verdict), e.Detail,
 		ms(e.StartedAt), nullMS(e.EndedAt))
 	return err
 }

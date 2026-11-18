@@ -1,7 +1,8 @@
 // Package mcpserver is attn mcp: an MCP server, on the official Go SDK, whose
 // tools read attn and change nothing, for any MCP client to start over stdio.
 // It reaches the daemon through a Reader, only the API client's read methods,
-// so no tool can write.
+// so no tool can write. The chief's desk alone also gets its memory's tools
+// (memory.go), which keep and forget its notes through a Memory of their own.
 //
 // Every string from an agent, a transcript or a card arrives as the board
 // draws it, without control characters, escape sequences or invisible
@@ -62,12 +63,18 @@ type Options struct {
 	// stopped answering, and that it answers again. Usually stderr, which a
 	// client may keep in its log. Nil for none.
 	Log io.Writer
+	// Memory adds the memory tools, for the chief's desk alone; nil for none.
+	Memory Memory
 }
 
 // New returns attn mcp's server, reading through r.
 func New(r Reader, o Options) *mcp.Server {
+	told := instructions
+	if o.Memory != nil {
+		told += memoryInstructions
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "attn", Title: "attn", Version: o.Version}, &mcp.ServerOptions{
-		Instructions: instructions,
+		Instructions: told,
 		// Only tools, and the list never changes.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
@@ -92,6 +99,9 @@ func New(r Reader, o Options) *mcp.Server {
 	addTool(s, d, "stats_usage", "Usage over time", "The account's usage windows (5-hour and 7-day) over the range: each day's peak and last used percent per window, each window that reset with its peak, and, for 2 days or less, every sample; from the samples attn keeps each time Claude fetches the numbers.", t.statsUsage)
 	addTool(s, d, "stats_chief", "The chief of staff's work", "What the chief of staff did and cost: its card errands by how each ended and why it ran, their tokens in, out and cached, Claude's cost estimate, the fields they wrote and those left as the user's; and the desk's own tokens. By day unless asked."+statsNote, t.statsChief)
 	addTool(s, d, "sql", "SQL over attn's data", sqlDescription, t.sql)
+	if o.Memory != nil {
+		addMemoryTools(s, d, o.Memory)
+	}
 	return s
 }
 
@@ -108,7 +118,7 @@ const sqlDescription = `One read-only SQL statement, a SELECT or a WITH with no 
 - events (seq, at, source, type, agent_id, session_id, payload): attn's event log, the last 30 days; payload is JSON (json_extract reads it); source is you, poll, hook, timer or chief; type is agent.adopted, activity, intent, seen, card, run.started, run.ended, reply.sent, resume.started and so on.
 - cards (agent_id, field, value, author, at, version): each field of each card as last written, and who wrote it (you or chief); field is title, goal, done_when, stands, next_step, needs, decisions, links or health, the chief's one-line verdict on how the agent is going, a JSON object (verdict fine, watch or stuck, and why), which the chief alone writes.
 - card_writes (agent_id, version, author, at, fields): each write of a card.
-- errands (id, agent_id, why, tripwire, card_version, through, model, state, tokens_in, tokens_out, tokens_cached, cost_usd, turns, wrote, yours, scrubbed, verdict, detail, started_at, ended_at): the chief's card errands, the last 30 days; why is turn, opened or tripwire (tripwire names which); state is running, done, failed, stale or skipped; through is the newest event (seq) it read; wrote and yours are JSON arrays of the fields it wrote and those it left as the user's; verdict is the health line it gave (fine, watch or stuck); detail is attn's words for why it failed, was stale or skipped.
+- errands (id, agent_id, kind, why, tripwire, card_version, through, model, state, tokens_in, tokens_out, tokens_cached, cost_usd, turns, wrote, yours, scrubbed, made, verdict, detail, started_at, ended_at): the chief's errands, the last 30 days; kind is card, compact (memory's summaries merged) or handoff (the desk's conversation handed into memory), memory's booked to the desk's agent; why is turn, opened or tripwire (tripwire names which) for a card, due for a compaction, quiet or shift for a handoff; state is running, done, failed, stale or skipped; through is, for a card, the newest event (seq) it read, for a compaction the summaries it took, for a handoff the time of the newest record it read; wrote and yours are JSON arrays of the fields it wrote and those it left as the user's; made is the summaries or notes memory's errand wrote; verdict is the health line it gave (fine, watch or stuck); detail is attn's words for why it failed, was stale or skipped. The chief's memory itself is in no view.
 - agent_days (day, agent_id, metric, value): each agent's numbers for each day, kept 400 days, a row a number: running_s, needs_you_s, needs_approval_s, needs_question_s, needs_dialog_s, needs_turn_done_s, needs_error_s, needs_exited_s, waiting_s, paused_s, unknown_s, turns, needs_approval, needs_question, needs_dialog, needs_turn_done, needs_error, needs_exited, waits, wait_s, wait_longest_s, wait_longest_at, waits_under_1m, waits_1_5m, waits_5_15m, waits_15_60m, waits_1_4h, waits_over_4h, begun, left_done, left_dropped, left_ended, resume_failed, seen, intents, card_writes_you, card_writes_chief, replies, resumes, restarts, moves, errands, errands_done, errands_failed, errands_stale, errands_skipped, errands_turn, errands_opened, errands_tripwire, errand_tokens_in, errand_tokens_out, errand_tokens_cached, errand_cost_micro_usd, errand_fields_written, errand_fields_yours (seconds end in _s, wait_longest_at is a time). Only closed days rolled up are here: the stats tools count today from the events.
 - tokens (session_id, agent_id, day, model, subagents, responses, input, cache_write, cache_read, output): each conversation's tokens per day and model, as its responses' records give them; subagents is 1 for its subagents' and workflow agents'.
 - claude_totals (session_id, agent_id, process, cost_usd, input, cache_write, cache_read, output, lines_added, lines_removed, api_ms, duration_ms, read_at): Claude's own totals of each process of a conversation, whole conversations; cost_usd is its estimate at API prices.

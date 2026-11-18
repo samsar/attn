@@ -68,12 +68,12 @@ func TestResolve(t *testing.T) {
 	}{
 		{name: "nothing", want: map[string]string{Archived: "a", MoveDown: "j down", Chief: "~ `"}},
 		{name: "the chief's key, yours, in place of both", entries: []Entry{entry(2, Chief, "c")}, want: map[string]string{Chief: "c"}, yours: []string{Chief}},
-		{name: "yours", entries: []Entry{entry(2, Archived, "A"), entry(3, model.ActionDone, "ctrl+D"), entry(4, MoveDown, "j", "x")},
-			want: map[string]string{Archived: "A", model.ActionDone: "ctrl+d", MoveDown: "j x"}, yours: []string{Archived, model.ActionDone, MoveDown}},
+		{name: "yours", entries: []Entry{entry(2, Archived, "A"), entry(3, model.ActionDone, "ctrl+D"), entry(4, MoveDown, "j", "Y")},
+			want: map[string]string{Archived: "A", model.ActionDone: "ctrl+d", MoveDown: "j Y"}, yours: []string{Archived, model.ActionDone, MoveDown}},
 		{name: "none", entries: []Entry{entry(2, model.ActionDrop)}, want: map[string]string{model.ActionDrop: ""}, yours: []string{model.ActionDrop}},
 		{name: "the defaults again", entries: []Entry{entry(2, Archived, "a")}, want: map[string]string{Archived: "a"}},
-		{name: "a reserved key its binding always has", entries: []Entry{entry(2, Back, "esc", "x"), entry(3, Quit, "Q", "ctrl+c")},
-			want: map[string]string{Back: "x", Quit: "Q"}, yours: []string{Back, Quit}},
+		{name: "a reserved key its binding always has", entries: []Entry{entry(2, Back, "esc", "Y"), entry(3, Quit, "Q", "ctrl+c")},
+			want: map[string]string{Back: "Y", Quit: "Q"}, yours: []string{Back, Quit}},
 		{name: "a swap", entries: []Entry{entry(2, model.ActionPark, "d"), entry(3, Details, "p")},
 			want: map[string]string{model.ActionPark: "d", Details: "p"}, yours: []string{model.ActionPark, Details}},
 		{name: "a key that means one thing in each view", entries: []Entry{entry(2, Previous, "d")}, want: map[string]string{Previous: "d", Details: "d"}, yours: []string{Previous}},
@@ -103,7 +103,7 @@ func TestResolve(t *testing.T) {
 				`3:10: archived: "g g" isn't a key attn takes: attn takes one key at a time, never a sequence of them`}},
 		{name: "a reserved key", entries: []Entry{entry(2, Details, "x", "esc"), entry(3, Archived, "ctrl+c")},
 			errs: []string{"2:11: details: esc always goes back, so nothing else takes it", "3:10: archived: ctrl+c always quits, so nothing else takes it"}},
-		{name: "a key given twice", entries: []Entry{entry(2, MoveDown, "x", "x")}, errs: []string{"2:11: move_down: x is given twice"}},
+		{name: "a key given twice", entries: []Entry{entry(2, MoveDown, "Y", "Y")}, errs: []string{"2:11: move_down: Y is given twice"}},
 		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "x"), entry(4, model.ActionDrop, "x")},
 			errs: []string{"4:10: x is both Park and Drop on the board, in Archived and in an agent's view"}},
 		{name: "a key a default has", entries: []Entry{entry(3, Archived, "d")},
@@ -173,7 +173,7 @@ func TestRebinding(t *testing.T) {
 		err                string
 	}{
 		{name: "free", binding: Archived, key: "A", set: map[string]string{Archived: "A"}},
-		{name: "keeps the rest", binding: MoveDown, key: "x", set: map[string]string{MoveDown: "x down"}},
+		{name: "keeps the rest", binding: MoveDown, key: "Y", set: map[string]string{MoveDown: "Y down"}},
 		{name: "a key it has after its first", binding: MoveDown, key: "down", set: map[string]string{MoveDown: "down"}},
 		{name: "a swap", binding: model.ActionPark, key: "d", set: map[string]string{model.ActionPark: "d", Details: "p"}, other: Details},
 		{name: "a swap keeps the other's rest", binding: Archived, key: "j", set: map[string]string{Archived: "j", MoveDown: "a down"}, other: MoveDown},
@@ -325,7 +325,8 @@ func TestConflictsAcrossViews(t *testing.T) {
 	for _, x := range c {
 		said = append(said, x.String())
 	}
-	want := []string{"x is Details, Search and Drop on the board and in Archived", "x is both Next agent and Drop in an agent's view"}
+	want := []string{"x is Details, Search and Drop on the board and in Archived", "x is both Next agent and Drop in an agent's view",
+		"x is both Search and Forget the note in the chief's memory"}
 	if !slices.Equal(said, want) {
 		t.Errorf("conflicts %q, want %q", said, want)
 	}

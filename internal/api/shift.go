@@ -1,0 +1,324 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/samsar/attn/internal/chief"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
+)
+
+// The shift change. At each look RunDesk judges whether one is due
+// (chief.ShiftDue) and asks the state for a new desk as attn, which begins
+// as a new desk you ask for does, at the running desk's safe point (and,
+// while a terminal shows it, once it is left or quiet), the handoff first:
+// memory's errand reads the conversation from where the last one stopped
+// and writes what should outlast it as notes. Then the new desk starts,
+// its prompt holding memory's view from those notes, and the old one ends,
+// its conversation kept to resume, listed as an earlier desk.
+
+// pastDesks is how many earlier desks the chief's view lists.
+const pastDesks = 10
+
+// resumableFor is how long whether an earlier desk's transcript is there is
+// taken as read.
+const resumableFor = 5 * time.Minute
+
+// memoryOn reports whether memory's errands run, so a new desk hands off
+// first.
+func (s *Server) memoryOn() bool {
+	return s.errands != nil && s.memory != nil && s.opts.Chief.Errands().Memory
+}
+
+// judgeShift asks for a shift change where one is due, and calls off the
+// one attn asked for where its rule no longer holds; with memory's errands
+// off none comes on its own.
+func (s *Server) judgeShift(ctx context.Context) {
+	now := s.opts.Now()
+	if !s.memoryOn() || s.opts.Chief.Rotation() == model.RotateNever {
+		s.opts.State.CallOffShift(now)
+		return
+	}
+	desk, ok := s.opts.State.RunningDesk()
+	if !ok {
+		return
+	}
+	row, ok := s.deskRow(ctx, desk.Agent.ID)
+	if !ok {
+		return
+	}
+	n := chief.ShiftNow{Rule: s.opts.Chief.Rotation(), Looks: s.opts.State.Looks(), Began: row.BeganAt, Prompted: desk.Begun, Now: now}
+	if c := desk.Agent.Context; c != nil {
+		n.Context = float64(c.UsedPercent)
+	}
+	if a := desk.Agent; a.Activity == model.ActivityNeedsYou && a.Because == model.BecauseTurnDone {
+		n.Quiet = a.Since
+	}
+	why, away := chief.ShiftDue(n)
+	if why == "" {
+		s.opts.State.CallOffShift(now)
+		return
+	}
+	if s.opts.State.AskShift(why, away, now) {
+		s.hub.publish(s.opts.State.Seq())
+	}
+}
+
+// changeDesk begins the new desk change asks for, its handoff first while
+// memory's errands run. A shift change attn asked for waits through the
+// pause, memory's share of the day, or another of memory's errands
+// running; one you asked for goes then without its tail.
+func (s *Server) changeDesk(ctx context.Context, change state.DeskChange) {
+	h, why := model.HandoffOff, ""
+	if s.memoryOn() {
+		s.opts.State.ShiftHanding(change.Key, s.opts.Now())
+		s.hub.publish(s.opts.State.Seq())
+		var err error
+		h, why, err = s.errands.HandOff(ctx)
+		s.opts.State.ShiftHanding(change.Key, time.Time{})
+		switch {
+		case errors.Is(err, chief.ErrHandoffBusy), errors.Is(err, chief.ErrHandoffWaits) && change.Auto:
+			s.log.Debug("the chief's new desk waits for its handoff", "why", why)
+			return
+		case errors.Is(err, chief.ErrHandoffWaits):
+			h = model.HandoffSkipped
+		}
+	}
+	s.chiefMu.Lock()
+	defer s.chiefMu.Unlock()
+	now, ok := s.opts.State.NewDeskDue(s.opts.Now())
+	if !ok || now.Key != change.Key {
+		return
+	}
+	if _, err := s.replaceDesk(ctx, now, h, why); err != nil {
+		s.log.Warn("the new chief's desk didn't start; the one running runs on", "err", firstLine(err.Error()))
+	}
+}
+
+// deskRow is agent's desk conversation as attn.db keeps it.
+func (s *Server) deskRow(ctx context.Context, agent string) (store.ChiefDesk, bool) {
+	desks, err := s.desks(ctx)
+	if err != nil {
+		return store.ChiefDesk{}, false
+	}
+	i := slices.IndexFunc(desks, func(d store.ChiefDesk) bool { return d.Agent == agent })
+	if i < 0 {
+		return store.ChiefDesk{}, false
+	}
+	return desks[i], true
+}
+
+// desks is every desk conversation, the newest first, none where attn keeps
+// no memory.
+func (s *Server) desks(ctx context.Context) ([]store.ChiefDesk, error) {
+	if s.opts.Memory == nil {
+		return nil, nil
+	}
+	return s.opts.Memory.ChiefDesks(ctx)
+}
+
+// handoffLines counts the notes each desk conversation's handoffs wrote, by
+// its session id; none where attn keeps no memory or can't read it.
+func (s *Server) handoffLines(ctx context.Context) map[string]int {
+	if s.opts.Memory == nil {
+		return map[string]int{}
+	}
+	lines, err := s.opts.Memory.HandoffLines(ctx)
+	if err != nil {
+		return map[string]int{}
+	}
+	return lines
+}
+
+// deskMemory is the memory part of row's desk's prompt: its view from the
+// notes its conversation began with, and the line on the handoff of the
+// desk before it where that didn't go.
+func (s *Server) deskMemory(ctx context.Context, row store.ChiefDesk) string {
+	if s.memory == nil {
+		return ""
+	}
+	return s.memory.DeskPrompt(ctx, row.WakeThrough, s.handoffBefore(ctx, row))
+}
+
+// handoffBefore is the line on how the desk before row's handed off, ""
+// where it did or none came before.
+func (s *Server) handoffBefore(ctx context.Context, row store.ChiefDesk) string {
+	desks, err := s.desks(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, d := range desks {
+		if d.BeganAt.Before(row.BeganAt) && d.Run != row.Run {
+			return chief.HandoffWords(d.Handoff, d.HandoffWhy)
+		}
+	}
+	return ""
+}
+
+// youNotes is how many notes your log holds, a new desk's view's size.
+func (s *Server) youNotes(ctx context.Context) int {
+	st, err := s.memory.Stats(ctx)
+	if err != nil {
+		return 0
+	}
+	for _, c := range st.Scopes {
+		if c.Scope.Kind() == "you" {
+			return c.Notes
+		}
+	}
+	return 0
+}
+
+// chiefSpecFor is chiefSpec for agent's desk, its prompt's memory rendered
+// again from the notes its conversation began with: a forget since is in
+// it, so it no longer calls for a reload.
+func (s *Server) chiefSpecFor(ctx context.Context, spec node.RunSpec, agent string, env []string) (node.RunSpec, error) {
+	mem := ""
+	if row, ok := s.deskRow(ctx, agent); ok {
+		mem = s.deskMemory(ctx, row)
+	}
+	run, err := s.chiefSpec(spec, env, mem)
+	if err == nil {
+		s.forgets.clear(spec.ID)
+	}
+	return run, err
+}
+
+// shiftNow is the shift change as the chief's view shows it: its rule, why
+// none comes on its own, the one due and what it waits for, a handoff
+// running for it, and the last.
+func (s *Server) shiftNow(ctx context.Context, desk state.ChiefDesk) model.ChiefShift {
+	sh := model.ChiefShift{Rule: s.opts.Chief.Rotation()}
+	switch {
+	case sh.Rule == model.RotateNever:
+	case !s.memoryOn():
+		sh.Off = "memory's errands are off: chief: errands: in config.yaml"
+	case s.opts.State.ShiftFailed() != "":
+		sh.Off = "the last shift change didn't begin: " + s.opts.State.ShiftFailed() + "; attn tries again once you're next away"
+	}
+	if why, waits, handing, ok := s.opts.State.Shift(s.opts.Now()); ok {
+		sh.Due, sh.Waits, sh.HandingOff = why, waits, handing
+	}
+	if desk.Desk == nil {
+		return sh
+	}
+	desks, err := s.desks(ctx)
+	if err != nil {
+		return sh
+	}
+	lines := s.handoffLines(ctx)
+	for i, d := range desks {
+		if d.Agent != desk.Desk.ID {
+			continue
+		}
+		sh.Last = &model.ChiefShiftLast{At: d.BeganAt, Why: d.BeganWhy}
+		if i+1 < len(desks) {
+			prev := desks[i+1]
+			sh.Last.Handoff, sh.Last.Detail = prev.Handoff, prev.HandoffWhy
+			sh.Last.Lines = lines[s.sessionOf(prev.Agent)]
+		}
+		break
+	}
+	return sh
+}
+
+// memoryNow is memory at a glance for the chief's view.
+func (s *Server) memoryNow(ctx context.Context) *model.ChiefMemory {
+	if s.memory == nil {
+		return nil
+	}
+	st, err := s.memory.Stats(ctx)
+	if err != nil {
+		return nil
+	}
+	m := &model.ChiefMemory{Due: st.Due, MergedAt: st.MergedAt}
+	for _, c := range st.Scopes {
+		m.Notes += c.Notes - c.Forgotten
+	}
+	if s.errands != nil {
+		m.Waits = s.errands.MemoryWaits()
+	}
+	return m
+}
+
+// pastDesksNow is the earlier desks, the newest first, pastDesks at most,
+// the running one left out, each resumable unless its transcript is gone.
+func (s *Server) pastDesksNow(ctx context.Context, running string) []model.ChiefDeskPast {
+	out := []model.ChiefDeskPast{}
+	desks, err := s.desks(ctx)
+	if err != nil {
+		return out
+	}
+	lines := s.handoffLines(ctx)
+	for _, d := range desks {
+		if len(out) == pastDesks {
+			break
+		}
+		if d.Agent == "" || d.Agent == running {
+			continue
+		}
+		out = append(out, model.ChiefDeskPast{
+			Agent: d.Agent, BeganAt: d.BeganAt, BeganWhy: d.BeganWhy, EndedAt: d.EndedAt, Handoff: d.Handoff,
+			Lines: lines[s.sessionOf(d.Agent)], Resumable: s.resumable(ctx, d.Agent),
+		})
+	}
+	return out
+}
+
+// sessionOf is agent's conversation's session id, "" where attn keeps none.
+func (s *Server) sessionOf(agent string) string {
+	d, err := s.opts.State.Agent(agent)
+	if err != nil {
+		return ""
+	}
+	return d.Agent.SessionID
+}
+
+// resumable reports whether agent's conversation can be resumed: its
+// transcript is still there, as read within resumableFor.
+func (s *Server) resumable(ctx context.Context, agent string) bool {
+	s.resumables.Lock()
+	r, ok := s.resumables.m[agent]
+	s.resumables.Unlock()
+	if ok && s.opts.Now().Sub(r.at) < resumableFor {
+		return r.ok
+	}
+	reading, cancel := context.WithTimeout(ctx, deskWait)
+	defer cancel()
+	tr, err := errandAgents{s}.Transcript(reading, agent, model.TranscriptQuery{Limit: 1})
+	ok = err == nil && !tr.Missing
+	s.resumables.Lock()
+	s.resumables.m[agent] = resumableRead{ok: ok, at: s.opts.Now()}
+	s.resumables.Unlock()
+	return ok
+}
+
+// resumableRead is whether an earlier desk's transcript was there, and
+// when that was read.
+type resumableRead struct {
+	ok bool
+	at time.Time
+}
+
+// errandAgents' reads of the desk and the projects, for memory's errands.
+
+func (a errandAgents) Desk() (chief.DeskNow, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), deskWait)
+	defer cancel()
+	desk, err := a.s.opts.State.Chief()
+	if err != nil || desk.Desk == nil {
+		return chief.DeskNow{}, false
+	}
+	row, ok := a.s.deskRow(ctx, desk.Desk.ID)
+	if !ok {
+		return chief.DeskNow{}, false
+	}
+	return chief.DeskNow{Row: row, Agent: *desk.Desk, Running: desk.Run != nil && desk.Desk.RunID == desk.Run.ID}, true
+}
+
+func (a errandAgents) Projects() []string { return a.s.projects() }

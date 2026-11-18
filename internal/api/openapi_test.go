@@ -664,6 +664,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)
+	// The chief's memory, and a shift change.
+	exchanges = append(exchanges, memoryExchanges(t)...)
 
 	// A watch asked for while the daemon shuts down: 503.
 	closing := newFixture(t, nil)

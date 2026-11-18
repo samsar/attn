@@ -10,6 +10,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
 )
 
 // The chief of staff's desk. GET /v1/chief says where it is and, while it
@@ -31,7 +32,7 @@ func (s *Server) chiefView(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, "this daemon hosts no chief of staff")
 		return
 	}
-	c, err := s.chiefNow()
+	c, err := s.chiefNow(r.Context())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -40,16 +41,25 @@ func (s *Server) chiefView(w http.ResponseWriter, r *http.Request) {
 }
 
 // chiefNow is the desk as GET /v1/chief serves it.
-func (s *Server) chiefNow() (model.Chief, error) {
+func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 	d := s.opts.Chief
 	desk, err := s.opts.State.Chief()
 	if err != nil {
 		return model.Chief{}, fmt.Errorf("read the chief's desk: %w", err)
 	}
-	return model.Chief{
+	running := ""
+	if desk.Run != nil && desk.Desk != nil {
+		running = desk.Desk.ID
+	}
+	c := model.Chief{
 		Seq: s.opts.State.Seq(), Off: d.Off(), Harness: d.Harness(), Home: d.Home(), Config: d.Config(), CantStart: d.CantStart(),
 		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Paused: s.errands.Paused(), Lifecycle: s.deskLifecycle(desk),
-	}, nil
+		Desks: s.pastDesksNow(ctx, running),
+	}
+	if c.Lifecycle != nil {
+		c.Lifecycle.Shift, c.Lifecycle.Memory = s.shiftNow(ctx, desk), s.memoryNow(ctx)
+	}
+	return c, nil
 }
 
 // deskLifecycle is the running desk's lifecycle: the state's, plus when attn
@@ -110,12 +120,20 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.serverError(w, r, fmt.Errorf("read the chief's desk: %w", err))
 		return
-	case desk.Run != nil && req.New && desk.Run.ID != state.RunID(key):
-		if s.askNewDesk(r.Context(), w, r, key, req.Env) {
+	case desk.Run != nil && (req.New || req.Desk != "") && desk.Run.ID != state.RunID(key):
+		if desk.Desk != nil && req.Desk == desk.Desk.ID {
+			s.opts.State.AskDesk(s.opts.Now())
+			s.answerChief(w, r, http.StatusOK)
+			return
+		}
+		if s.askNewDesk(r.Context(), w, r, key, req.Env, req.Desk) {
 			return
 		}
 	case desk.Run != nil:
 		s.opts.State.AskDesk(s.opts.Now())
+		if s.shiftAtOnce(r.Context(), w, r) {
+			return
+		}
 		s.answerChief(w, r, http.StatusOK)
 		return
 	}
@@ -131,8 +149,19 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
-	if req.New || desk.Desk == nil || desk.Desk.SessionID == "" {
-		spec, err := s.startNewDesk(ctx, key, req.Env)
+	resume := ""
+	switch {
+	case req.Desk != "":
+		resume = req.Desk
+	case !req.New && desk.Desk != nil && desk.Desk.SessionID != "":
+		resume = desk.Desk.ID
+	}
+	if resume == "" {
+		why := model.BeganAsked
+		if desk.Desk == nil {
+			why = model.BeganFirst
+		}
+		spec, err := s.startNewDesk(ctx, key, req.Env, why, "")
 		if err != nil {
 			s.chiefStartFailed(w, r, err, spec)
 			return
@@ -149,13 +178,14 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.resumeChief(ctx, w, r, desk.Desk.ID, key, env)
+	s.resumeChief(ctx, w, r, resume, key, env, req.Desk != "")
 }
 
-// resumeChief resumes the desk's last conversation (agent id's) in env, as
-// resume brings back any hosted agent (startResume) but with the desk's own
-// recipe (startResumeRun), and answers.
-func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http.Request, id, key string, env []string) {
+// resumeChief resumes the desk's last conversation, or with earlier an
+// earlier desk's (agent id's), in env, as resume brings back any hosted
+// agent (startResume) but with the desk's own recipe (startResumeRun), and
+// answers.
+func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http.Request, id, key string, env []string, earlier bool) {
 	res, ok, err := s.opts.State.BeginChiefResume(id, key, s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
 	switch {
@@ -186,6 +216,9 @@ func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http
 		writeProblem(w, r, http.StatusConflict, problemCantResume, "attn couldn't resume the chief's last conversation: "+op.Detail+"; attn chief --new begins another")
 		return
 	}
+	if earlier {
+		s.resumedEarlier(ctx, id)
+	}
 	attrs := []any{"run", res.Op.Run, "resumed", true, "harness", s.opts.Chief.Harness()}
 	if op.State == model.OperationStarted {
 		s.log.Info("started the chief's desk", attrs...)
@@ -197,23 +230,44 @@ func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http
 	s.answerChief(w, r, http.StatusCreated)
 }
 
-// startNewDesk starts a desk in a new conversation, in env (your login
-// shell's when empty), recording the run first under the run id key makes.
-// It returns the run, or the one it asked for, and why it didn't start.
-func (s *Server) startNewDesk(ctx context.Context, key string, env []string) (node.RunSpec, error) {
+// resumedEarlier records that agent's earlier desk begins again now, as you
+// asked: its shift is judged from now.
+func (s *Server) resumedEarlier(ctx context.Context, agent string) {
+	if s.opts.Memory == nil {
+		return
+	}
+	if err := s.opts.Memory.ResumeChiefDesk(ctx, agent, s.opts.Now()); err != nil {
+		s.log.Warn("attn couldn't record that an earlier desk resumed", "err", err)
+	}
+}
+
+// startNewDesk starts a desk in a new conversation, begun for why, in env
+// (your login shell's when empty), recording the run and its conversation
+// first under the run id key makes. Its prompt's memory is the view of your
+// notes as it begins, with handoff, the line on how the desk before it
+// handed off where that didn't go. It returns the run, or the one it asked
+// for, and why it didn't start.
+func (s *Server) startNewDesk(ctx context.Context, key string, env []string, why model.BeganWhy, handoff string) (node.RunSpec, error) {
 	if len(env) == 0 {
 		var err error
 		if env, err = s.loginEnv(ctx); err != nil {
 			return node.RunSpec{}, &loginShellError{err: err}
 		}
 	}
-	spec, err := s.opts.Chief.Prepare(env, state.RunID(key))
+	desk := store.ChiefDesk{BeganWhy: why}
+	mem := ""
+	if s.memory != nil {
+		desk.WakeThrough = s.youNotes(ctx)
+		mem = s.memory.DeskPrompt(ctx, desk.WakeThrough, handoff)
+	}
+	spec, err := s.opts.Chief.Prepare(env, state.RunID(key), mem)
 	if err != nil {
 		return node.RunSpec{}, err
 	}
+	spec.Note = chief.ShiftNote(why)
 	starting, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
-	started, err := s.startChiefRun(starting, spec)
+	started, err := s.startChiefRun(starting, spec, &desk)
 	if err != nil {
 		return spec, err
 	}
@@ -275,13 +329,13 @@ func deskCommand(spec node.RunSpec) string {
 	return model.RunRequest{Dir: spec.Dir, Args: append(args, spec.Args...)}.Command()
 }
 
-// startChiefRun records the desk's run, then starts it, as startHosted does
-// for any other.
-func (s *Server) startChiefRun(ctx context.Context, run node.RunSpec) (node.Started, error) {
+// startChiefRun records the desk's run and the conversation it begins,
+// then starts it, as startHosted does for any other.
+func (s *Server) startChiefRun(ctx context.Context, run node.RunSpec, desk *store.ChiefDesk) (node.Started, error) {
 	s.starts.RLock()
 	defer s.starts.RUnlock()
 	defer signal(s.judgeSoon)
-	if err := s.opts.State.BeginChief(run, s.opts.Now()); err != nil {
+	if err := s.opts.State.BeginChief(run, desk, s.opts.Now()); err != nil {
 		return node.Started{}, err
 	}
 	started, err := s.opts.Node.Start(ctx, run)
@@ -291,15 +345,15 @@ func (s *Server) startChiefRun(ctx context.Context, run node.RunSpec) (node.Star
 
 // chiefSpec is spec, a resume of the desk's conversation, with the desk's
 // current recipe in place of what it last started with: its home and
-// configuration rewritten, its arguments and environment (from env) the
-// harness's now. A conversation keeps its harness, so one from a harness
-// other than the desk's current one is refused (a *chief.Refusal) with
-// nothing written.
-func (s *Server) chiefSpec(spec node.RunSpec, env []string) (node.RunSpec, error) {
+// configuration rewritten, mem its prompt's memory, its arguments and
+// environment (from env) the harness's now. A conversation keeps its
+// harness, so one from a harness other than the desk's current one is
+// refused (a *chief.Refusal) with nothing written.
+func (s *Server) chiefSpec(spec node.RunSpec, env []string, mem string) (node.RunSpec, error) {
 	if on := s.opts.Chief.Harness(); spec.Harness != "" && spec.Harness != on {
 		return node.RunSpec{}, &chief.Refusal{Reason: fmt.Sprintf("its conversation is %s's, and the chief runs on %s now", spec.Harness, on)}
 	}
-	desk, err := s.opts.Chief.Prepare(env, spec.ID)
+	desk, err := s.opts.Chief.Prepare(env, spec.ID, mem)
 	if err != nil {
 		return node.RunSpec{}, err
 	}
@@ -317,7 +371,7 @@ func (s *Server) isChief(dir string) bool {
 // the node's last observation.
 func (s *Server) answerChief(w http.ResponseWriter, r *http.Request, status int) {
 	s.Sync()
-	c, err := s.chiefNow()
+	c, err := s.chiefNow(r.Context())
 	if err != nil {
 		s.serverError(w, r, err)
 		return

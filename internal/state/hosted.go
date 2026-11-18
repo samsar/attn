@@ -151,11 +151,11 @@ func (s *State) BeginHosted(spec node.RunSpec, now time.Time) error {
 	if s.ChiefFolder(spec.Dir) {
 		return refuse(ErrChiefHome, "%s", whyChiefHome)
 	}
-	return s.beginHosted(spec, now)
+	return s.beginHosted(spec, newBatch(), now)
 }
 
 // beginHosted is BeginHosted for any folder.
-func (s *State) beginHosted(spec node.RunSpec, now time.Time) error {
+func (s *State) beginHosted(spec node.RunSpec, b *batch, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
@@ -170,7 +170,6 @@ func (s *State) beginHosted(spec node.RunSpec, now time.Time) error {
 			args = nil
 		}
 	}
-	b := newBatch()
 	b.hosted = append(b.hosted, store.Hosted{RunID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Args: args, State: store.HostedLive, CreatedAt: now})
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)

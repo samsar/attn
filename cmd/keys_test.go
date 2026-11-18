@@ -250,7 +250,7 @@ func TestKeysCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bad + ":2:13: ctrl+k is both Archived and Command palette on the board\n" +
-		bad + ":3:11: : is both Search and Command palette on the board and in Archived\n"
+		bad + ":3:11: : is both Search and Command palette on the board, in Archived and in the chief's memory\n"
 	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != want {
 		t.Errorf("the palette's keys taken: exit %d:\n%s\nwant\n%s", code, c.stdout.String(), want)
 	}

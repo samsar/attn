@@ -267,10 +267,12 @@ type ErrandSpec struct {
 
 // ErrandResult is how an errand ended, as its harness reported it. Subtype
 // is the harness's own word (Claude's success, error_max_turns, ...).
-// Output is the JSON the schema asked for. The run's other output is never
-// kept.
+// Model is the model that answered, as the harness names it, "" where it
+// doesn't say. Output is the JSON the schema asked for. The run's other
+// output is never kept.
 type ErrandResult struct {
 	Subtype      string
+	Model        string
 	Failed       bool
 	Turns        int
 	CostUSD      float64

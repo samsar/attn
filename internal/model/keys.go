@@ -25,6 +25,9 @@ const (
 	// KeyViewChief is the chief of staff's view, one level in from the
 	// board like Archived.
 	KeyViewChief KeyView = "chief"
+	// KeyViewMemory is the chief's memory, every note, one level in from the
+	// board.
+	KeyViewMemory KeyView = "memory"
 )
 
 // Binding is one thing a key does: a registry action or one of the board's

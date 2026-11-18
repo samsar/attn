@@ -278,7 +278,7 @@ func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []str
 	}
 	if s.isChief(res.Dir) {
 		var err error
-		if spec, err = s.chiefSpec(spec, env); err != nil {
+		if spec, err = s.chiefSpecFor(ctx, spec, res.Op.Agent, env); err != nil {
 			return res.Op, node.RunSpec{}, true, err
 		}
 	}

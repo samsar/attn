@@ -480,6 +480,7 @@ var (
 		viewArchived: {"archive", "done", "dropped", "ended", "history", "old"},
 		viewKeys:     {"help", "shortcuts", "bindings", "rebind", "keymap"},
 		viewChief:    {"chief of staff", "staff", "desk", "assistant"},
+		memoryRow:    {"notes", "remember", "forget", "recall", "chief's memory"},
 	}
 	tabSynonyms = [...][]string{
 		tabOverview:      {"details", "info", "process", "card", "describe"},
@@ -584,8 +585,11 @@ func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 		}
 		items = append(items, it)
 	}
-	if !m.chiefOpen {
+	if !m.chiefOpen || m.mem.open {
 		items = append(items, newItem(kindView, viewChief, "Chief", "", viewSynonyms[viewChief]))
+	}
+	if !m.mem.open {
+		items = append(items, m.memoryItem())
 	}
 	if ok {
 		for i, t := range tabs {
@@ -950,11 +954,14 @@ func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 		if m.open.id != "" {
 			closed = m.closeAgent()
 		}
-		m.archived, m.chiefOpen = archivedView{}, false
+		m.archived, m.chiefOpen, m.mem = archivedView{}, false, memoryView{}
 		m.track()
 		return m, closed
 	case viewChief:
+		m.mem = memoryView{}
 		return m.openChief()
+	case memoryRow:
+		return m.openMemory()
 	case viewArchived:
 		var closed tea.Cmd
 		if m.open.id != "" {

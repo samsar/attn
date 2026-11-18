@@ -61,6 +61,12 @@ func loadFixture(t *testing.T, name string) fixture {
 type fakeAPI struct {
 	mu sync.Mutex
 	f  fixture
+	// memory and notes are the chief's memory served; recalls are the words
+	// asked of it, and forgets the forgets.
+	memory  model.Memory
+	notes   []model.MemoryNote
+	recalls []string
+	forgets []model.ForgetRequest
 	// archived is the agents off the board, which Archived narrows by search,
 	// each search recorded; boardSearches are the board's.
 	archived      []model.Agent
@@ -225,6 +231,48 @@ func (f *fakeAPI) ChiefErrands(context.Context, string, int) (model.Errands, err
 		return model.Errands{}, &client.APIError{Status: http.StatusNotFound}
 	}
 	return f.errands, nil
+}
+
+func (f *fakeAPI) Memory(context.Context) (model.Memory, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.memory, nil
+}
+
+// MemoryNotes answers the notes holding every word of q.Q, newest first.
+func (f *fakeAPI) MemoryNotes(_ context.Context, q model.NotesQuery) (model.MemoryNotes, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recalls = append(f.recalls, q.Q)
+	out := model.MemoryNotes{Notes: []model.MemoryNote{}}
+	for _, n := range f.notes {
+		if !n.Forgotten && containsAll(n.Text, q.Q) {
+			out.Notes = append(out.Notes, n)
+		}
+	}
+	return out, nil
+}
+
+func containsAll(text, words string) bool {
+	for w := range strings.FieldsSeq(words) {
+		if !strings.Contains(strings.ToLower(text), strings.ToLower(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *fakeAPI) Forget(_ context.Context, req model.ForgetRequest) (model.Forgotten, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgets = append(f.forgets, req)
+	for i, n := range f.notes {
+		if req.Pos != nil && n.Scope == req.Scope && n.Pos == *req.Pos {
+			f.notes[i].Forgotten, f.notes[i].Text = true, ""
+			return model.Forgotten{Notes: 1, Unreached: "backups"}, nil
+		}
+	}
+	return model.Forgotten{Unreached: "backups"}, nil
 }
 
 func (f *fakeAPI) StartChief(_ context.Context, req model.ChiefRequest, _ string) (model.Chief, error) {

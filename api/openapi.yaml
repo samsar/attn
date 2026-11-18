@@ -1553,6 +1553,266 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/memory:
+    get:
+      operationId: memory
+      summary: The chief's memory at a glance
+      description: |
+        What the chief of staff's memory holds: each scope's notes (`you`,
+        or `project:<folder>`) and those forgotten among them, the
+        summaries due a merge, when the compactor last merged and why it
+        waits, why memory's errands are off (`off`), and why a note would be
+        refused now (`full`); and what a forget doesn't reach.
+      responses:
+        "200":
+          description: Memory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "404":
+          description: The daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/memory/wake:
+    get:
+      operationId: memoryWake
+      summary: The view of memory a desk begins from
+      description: |
+        Your notes as a desk begins from them, in `lines` lines (96 unless
+        asked): the canonical cover of your log, oldest broadest, split
+        newest first, summaries not merged yet first, until the lines run
+        out, so the newest notes are whole. With `project`, its notes
+        beside yours, half each, a scope with fewer leaving the rest to the
+        other. Then the projects with notes.
+      parameters:
+        - name: project
+          in: query
+          description: A project's folder, or its scope (`project:<folder>`).
+          schema:
+            type: string
+        - name: lines
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 96
+      responses:
+        "200":
+          description: The view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryWake"
+        "400":
+          description: A project that isn't a folder, or lines out of bounds.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/memory/notes:
+    get:
+      operationId: memoryNotes
+      summary: Memory's notes, recalled by their words or newest first
+      description: |
+        The notes holding every word of `q`, each matched as a word's start
+        (attn quotes each word, so no search syntax is read as such), or,
+        without `q`, every note, forgotten ones too; of one `scope` where
+        given; newest first, `limit` at most (50), `before` reading on.
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: scope
+          in: query
+          description: "`you`, or `project:<folder>`."
+          schema:
+            type: string
+        - name: before
+          in: query
+          description: The `before` an earlier answer gave.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: The notes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryNotes"
+        "400":
+          description: A scope, cursor or limit it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: addNote
+      summary: Keep a note
+      description: |
+        Keeps one line in yours, or a project's (a folder of an agent attn
+        knows): cleaned as a card's fields are, its secrets scrubbed, cut to
+        280 bytes. Its writer is `chief` for the chief's attn mcp
+        (`X-Attn-Actor: chief`), which gets 3 a turn and 30 a day, its
+        reference the desk's conversation and your last prompt's record;
+        `you` otherwise. 200 in all a day, 100,000 kept. A line the same as
+        one of its scope's last 10 is answered as kept already (200).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteRequest"
+      responses:
+        "200":
+          description: The note was kept already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteAnswer"
+        "201":
+          description: The note, kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteAnswer"
+        "400":
+          description: No words, a scope it doesn't take, or a folder of no agent attn knows.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Past a cap (`urn:attn:problem:memory-full`); the detail says which.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/memory/zoom:
+    get:
+      operationId: memoryZoom
+      summary: A summary's two halves
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: level
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: idx
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: Its halves, older first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryZoom"
+        "400":
+          description: A scope, level or index it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such summary, or the daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/memory/forget:
+    post:
+      operationId: forget
+      summary: Forget a note, a scope, or every note
+      description: |
+        Forgets one note (`scope` and `pos`): its words leave its row, the
+        index and every summary over it (merged again, or `(forgotten)`
+        where both halves are), the index is optimized and attn.db's
+        write-ahead log emptied, tried again each minute while a reader
+        holds it; the running desk's prompt is written again without it and
+        the desk reloads at its next safe point where its prompt held it.
+        A note forgotten already is nothing. `scope` alone forgets a scope
+        whole, its log beginning again at 0; `all` every note. The chief's
+        attn mcp forgets one note at a time (403 otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgetRequest"
+      responses:
+        "200":
+          description: What it forgot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Forgotten"
+        "400":
+          description: A request it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The chief forgetting more than one note.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such note, or the daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/actions:
     get:
       operationId: actions
@@ -2251,6 +2511,8 @@ components:
             - urn:attn:problem:bad-stats
             - urn:attn:problem:sql-refused
             - urn:attn:problem:sql-error
+            - urn:attn:problem:memory-full
+            - urn:attn:problem:forbidden
             - urn:attn:problem:internal
         title:
           type: string
@@ -2789,10 +3051,268 @@ components:
           description: "Why the chief's errands wait, while they do: its account past 80% of its 5h window (`5h at 83%`) or 90% of its 7d, or the day's errands spent (`150 errands today`). The board's top line says it beside the brand."
         lifecycle:
           $ref: "#/components/schemas/ChiefLifecycle"
+        desks:
+          type: array
+          description: The earlier desks' conversations, the newest first, 10 at most, the running one left out; empty, never absent.
+          items:
+            $ref: "#/components/schemas/ChiefDeskPast"
+    Memory:
+      type: object
+      required: [seq, scopes, notes, due, unreached]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryScope"
+        notes:
+          type: integer
+          description: Every note kept, forgotten ones too.
+        due:
+          type: integer
+          description: The summaries due a merge.
+        merged_at:
+          type: string
+          format: date-time
+        waits:
+          type: string
+          description: Why the compactor waits.
+        "off":
+          type: string
+          description: "Why memory's errands don't run (`chief: errands:` leaving them out)."
+        full:
+          type: string
+          description: Why a note would be refused now.
+        unreached:
+          type: string
+          description: What a forget doesn't reach.
+    MemoryScope:
+      type: object
+      required: [scope, notes, forgotten]
+      properties:
+        scope:
+          type: string
+          description: "`you`, or `project:<folder>`."
+        notes:
+          type: integer
+        forgotten:
+          type: integer
+    MemoryNote:
+      type: object
+      required: [scope, pos, at, source, text]
+      properties:
+        scope:
+          type: string
+        pos:
+          type: integer
+          description: Its place in its scope's log, from 0.
+        at:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum: [you, chief, handoff, card, extraction]
+        text:
+          type: string
+          description: Its line; empty once forgotten.
+        forgotten:
+          type: boolean
+    MemoryNotes:
+      type: object
+      required: [notes]
+      properties:
+        notes:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryNote"
+        before:
+          type: string
+          description: "More notes are older: pass this as `before` to read them."
+    MemoryLine:
+      type: object
+      required: [scope, kind, level, idx, from_pos, to_pos, from, to, text, line]
+      properties:
+        scope:
+          type: string
+        kind:
+          type: string
+          description: "note (one, whole), summary (its notes merged) or pending (notes with no line yet, or older than the view reaches)."
+          enum: [note, summary, pending]
+        level:
+          type: integer
+        idx:
+          type: integer
+        from_pos:
+          type: integer
+        to_pos:
+          type: integer
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        source:
+          type: string
+        text:
+          type: string
+        line:
+          type: string
+          description: The line as a desk reads it, its place first.
+    MemoryWake:
+      type: object
+      required: [lines, projects]
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryLine"
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryScope"
+    MemoryZoom:
+      type: object
+      required: [children]
+      properties:
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryLine"
+    NoteRequest:
+      type: object
+      required: [text]
+      properties:
+        scope:
+          type: string
+          description: "`you` (the default), or `project:<folder>`."
+        text:
+          type: string
+    NoteAnswer:
+      type: object
+      required: [note]
+      properties:
+        note:
+          $ref: "#/components/schemas/MemoryNote"
+        repeat:
+          type: boolean
+          description: The note was kept already, as one of its scope's last 10.
+    ForgetRequest:
+      type: object
+      properties:
+        scope:
+          type: string
+        pos:
+          type: integer
+          minimum: 0
+        all:
+          type: boolean
+    Forgotten:
+      type: object
+      required: [notes, unreached]
+      properties:
+        notes:
+          type: integer
+          description: How many notes it forgot; 0 for one forgotten already.
+        unreached:
+          type: string
+          description: What a forget doesn't reach.
+    ChiefDeskPast:
+      type: object
+      description: An earlier desk's conversation, which `POST /v1/chief` with `desk` resumes.
+      required: [agent, began_at, began_why, handoff, lines, resumable]
+      properties:
+        agent:
+          type: string
+          description: The desk's agent.
+        began_at:
+          type: string
+          format: date-time
+          description: When its conversation began, or you last resumed it.
+        began_why:
+          $ref: "#/components/schemas/BeganWhy"
+        ended_at:
+          type: string
+          format: date-time
+          description: When another desk took its place.
+        handoff:
+          $ref: "#/components/schemas/Handoff"
+        lines:
+          type: integer
+          description: The notes its handoffs wrote.
+        resumable:
+          type: boolean
+          description: Its transcript is there to resume; false where Claude removed it.
+    BeganWhy:
+      type: string
+      description: "Why a desk's conversation began: the first desk (`first`), a shift change by attn (`daily`, once you were away 6 hours; `context`, its context past 60% and quiet), or you asking (`asked`: n, attn chief --new, an earlier desk resumed)."
+      enum: [first, daily, context, asked]
+    Handoff:
+      type: string
+      description: "How a desk's conversation was handed into memory as the next began: done, failed, skipped (its detail says why), off (memory's errands off), or empty while it hasn't been."
+      enum: ["", done, failed, skipped, "off"]
+    ChiefShift:
+      type: object
+      description: The shift change, attn beginning a new desk on its own.
+      required: [rule]
+      properties:
+        rule:
+          type: string
+          description: "config.yaml's `chief: rotate:`: daily (the default), context or never."
+          enum: [daily, context, never]
+        "off":
+          type: string
+          description: Why no shift change comes on its own (memory's errands off), or why the last didn't begin.
+        due:
+          $ref: "#/components/schemas/BeganWhy"
+        waits:
+          type: string
+          description: What a shift change due waits for, in words that follow "waits for".
+        handing_off:
+          type: string
+          format: date-time
+          description: Since when its handoff runs; a client asking for the desk meanwhile waits for the new one, up to the handoff's 120 s.
+        last:
+          type: object
+          description: When the running desk began, why, and how the one before it handed off.
+          required: [at, why, handoff, lines]
+          properties:
+            at:
+              type: string
+              format: date-time
+            why:
+              $ref: "#/components/schemas/BeganWhy"
+            handoff:
+              $ref: "#/components/schemas/Handoff"
+            lines:
+              type: integer
+            detail:
+              type: string
+              description: Why its handoff failed or was skipped.
+    ChiefMemory:
+      type: object
+      description: The chief's memory at a glance.
+      required: [notes, due]
+      properties:
+        notes:
+          type: integer
+          description: The notes it holds, those forgotten left out.
+        due:
+          type: integer
+          description: The summaries due a merge.
+        merged_at:
+          type: string
+          format: date-time
+          description: When the compactor last merged.
+        waits:
+          type: string
+          description: Why memory's errands wait, or are off.
     ChiefLifecycle:
       type: object
       description: The running desk's life; absent while none runs.
-      required: [build_current, reload]
+      required: [build_current, reload, shift]
       properties:
         started_at:
           type: string
@@ -2857,6 +3377,10 @@ components:
                 why:
                   type: string
                   description: Why it failed or was skipped.
+        shift:
+          $ref: "#/components/schemas/ChiefShift"
+        memory:
+          $ref: "#/components/schemas/ChiefMemory"
         new_desk:
           type: object
           description: A new desk asked for while this one runs, which begins once it ends its turn.
@@ -2873,14 +3397,17 @@ components:
               description: Why it didn't begin, the desk running running on; until you ask again.
     ReloadCause:
       type: string
-      description: "Why attn reloads the desk: attn's build changed (`build`), a newer Claude is installed (`claude`), its prompt changed (`prompt`: attn's words and yours, `prompt.local.md`), or the rest of its recipe (`recipe`: its arguments, attn mcp's and its settings' files)."
-      enum: [build, claude, prompt, recipe]
+      description: "Why attn reloads the desk: attn's build changed (`build`), a newer Claude is installed (`claude`), its prompt changed (`prompt`: attn's words and yours, `prompt.local.md`), the rest of its recipe (`recipe`: its arguments, attn mcp's and its settings' files), or a note its prompt's memory held was forgotten (`memory`)."
+      enum: [build, claude, prompt, recipe, memory]
     ChiefRequest:
       type: object
       properties:
         new:
           type: boolean
           description: Begin another conversation, where the desk resumes its last one otherwise.
+        desk:
+          type: string
+          description: Resume an earlier desk's conversation, by its agent (Chief's `desks`); with a desk running, as `new` replaces it.
         env:
           type: array
           description: The desk's environment to start from, as `NAME=value` entries, the asking shell's (your login shell's when absent); its harness's recipe makes it its own, attn's home as `ATTN_HOME`.
@@ -2918,14 +3445,20 @@ components:
     ErrandsDay:
       type: object
       description: What the day's errands (the local day) came to, those running as far as they've gone.
-      required: [count, cap, tokens_in, tokens_out, tokens_cached, cost_usd]
+      required: [count, cap, memory, compactions, tokens_in, tokens_out, tokens_cached, cost_usd]
       properties:
         count:
           type: integer
-          description: How many began today.
+          description: How many began today, of every kind.
         cap:
           type: integer
           description: The most a day takes (150).
+        memory:
+          type: integer
+          description: Memory's errands among them (30 a day at most; card errands stop at 120 while memory's are on).
+        compactions:
+          type: integer
+          description: The compactor's among memory's.
         tokens_in:
           type: integer
           format: int64
@@ -2954,8 +3487,8 @@ components:
           description: When the chief judged it stuck.
     Errand:
       type: object
-      description: "One of the chief's errands: a short headless run on its harness that read what was new of an agent and answered what its card should say."
-      required: [id, agent, why, card_version, through, model, state, tokens_in, tokens_out, tokens_cached, cost_usd, turns, wrote, yours, scrubbed, started_at]
+      description: "One of the chief's errands: a short headless run on its harness that read a packet and answered: a card errand, what was new of an agent and what its card should say; memory's, booked to the desk's agent, a compaction of memory's summaries or a handoff of the desk's conversation into notes."
+      required: [id, agent, kind, why, card_version, through, model, state, tokens_in, tokens_out, tokens_cached, cost_usd, turns, wrote, yours, scrubbed, made, started_at]
       properties:
         id:
           type: string
@@ -2965,10 +3498,14 @@ components:
         title:
           type: string
           description: The agent's title, as the board names it, where attn still has it.
+        kind:
+          type: string
+          description: "card, compact (memory's summaries merged) or handoff (the desk's conversation handed into memory)."
+          enum: [card, compact, handoff]
         why:
           type: string
-          description: "Why it ran: turn (its turn ended, or it came to need you, then 90 s with no event), opened (you opened it, its card behind its events), tripwire (a tripwire fired during its turn)."
-          enum: [turn, opened, tripwire]
+          description: "Why it ran: turn (its turn ended, or it came to need you, then 90 s with no event), opened (you opened it, its card behind its events), tripwire (a tripwire fired during its turn); due (summaries came due); quiet (the desk was quiet after a turn), shift (a new desk began)."
+          enum: [turn, opened, tripwire, due, quiet, shift]
         tripwire:
           type: string
           description: The tripwire that started it.
@@ -2979,7 +3516,7 @@ components:
         through:
           type: integer
           format: int64
-          description: The newest event of the agent's its packet read up to.
+          description: "A card errand's: the newest event of the agent's its packet read up to; a compaction's, the summaries it took; a handoff's, the time (Unix ms) of the newest record it read."
         model:
           type: string
         state:
@@ -3015,6 +3552,9 @@ components:
         scrubbed:
           type: integer
           description: How many secrets the scrubber took from its packet; never what they were.
+        made:
+          type: integer
+          description: The summaries or notes memory's errand wrote.
         verdict:
           $ref: "#/components/schemas/Verdict"
         detail:
@@ -4192,7 +4732,7 @@ components:
     KeyView:
       type: string
       description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too.
-      enum: [board, archived, agent, transcript, conversations, events, background, keys, chief]
+      enum: [board, archived, agent, transcript, conversations, events, background, keys, chief, memory]
     Binding:
       type: object
       required: [name, label, keys, defaults, views, yours]

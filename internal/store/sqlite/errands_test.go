@@ -18,7 +18,7 @@ import (
 // errand returns a running errand of agent's, begun at started.
 func errand(id, agent string, started time.Time) model.Errand {
 	return model.Errand{
-		ID: id, Agent: agent, Why: model.ErrandAfterTurn, Version: 3, Through: 42, Model: "sonnet",
+		ID: id, Agent: agent, Kind: model.ErrandCard, Why: model.ErrandAfterTurn, Version: 3, Through: 42, Model: "sonnet",
 		State: model.ErrandRunning, StartedAt: started,
 	}
 }
@@ -57,9 +57,13 @@ func TestMigrateToErrands(t *testing.T) {
 	health := store.CardField{Name: model.FieldHealth, Value: `{"verdict":"stuck","why":"looping"}`, By: model.AuthorChief, At: t0, Version: 3}
 	err = db.Write(ctx, func(tx store.Tx) error {
 		return errors.Join(tx.PutCardField("a-000000000001", health),
-			tx.PutCardVersion(store.CardVersion{AgentID: "a-000000000001", Version: 3, By: model.AuthorChief, At: t0, Fields: []string{model.FieldHealth}}),
-			tx.PutErrand(errand("e-000000000001", "a-000000000001", t0)))
+			tx.PutCardVersion(store.CardVersion{AgentID: "a-000000000001", Version: 3, By: model.AuthorChief, At: t0, Fields: []string{model.FieldHealth}}))
 	})
+	if err == nil {
+		// Version 16's errands, as its code wrote them.
+		_, err = db.db.ExecContext(ctx, `INSERT INTO errands (id, agent_id, why, card_version, through, model, state, started_at)
+			VALUES ('e-000000000001', 'a-000000000001', 'turn', 3, 42, 'sonnet', 'running', ?)`, ms(t0))
+	}
 	if err != nil {
 		t.Fatalf("a health line and an errand at 16: %v", err)
 	}

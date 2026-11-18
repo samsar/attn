@@ -41,6 +41,9 @@ type batch struct {
 	// removed.
 	hostLogs []store.HostLog
 	forget   []string
+	// desks are the desk conversations begun, and looks your looks to keep.
+	desks []store.ChiefDesk
+	looks *store.Looks
 	// respond, when set, builds the response stored with the idempotency key,
 	// once the events have their seqs; request is filled in with it.
 	respond func(b *batch) ([]byte, error)
@@ -81,7 +84,7 @@ func (b *batch) empty() bool {
 	return len(b.events) == 0 && len(b.agents) == 0 && len(b.cardFields) == 0 && len(b.cardVersions) == 0 && len(b.runs) == 0 &&
 		len(b.ended) == 0 && len(b.convs) == 0 && len(b.merges) == 0 && len(b.ops) == 0 && len(b.hosted) == 0 &&
 		len(b.args) == 0 && len(b.errands) == 0 && len(b.samples) == 0 && len(b.hostLogs) == 0 && len(b.forget) == 0 &&
-		b.request == nil
+		len(b.desks) == 0 && b.looks == nil && b.request == nil
 }
 
 // save writes rec, except its card.
@@ -188,6 +191,16 @@ func (b *batch) write(tx store.Tx) error {
 			return err
 		}
 	}
+	for _, d := range b.desks {
+		if err := tx.PutChiefDesk(d); err != nil {
+			return err
+		}
+	}
+	if b.looks != nil {
+		if err := tx.PutLooks(*b.looks); err != nil {
+			return err
+		}
+	}
 	if b.respond == nil {
 		return nil
 	}
@@ -210,6 +223,7 @@ func news(source store.Source) bool {
 // runs follow what it wrote. An empty batch can't show that writes work again.
 // Callers hold mu.
 func (s *State) commit(b *batch, now time.Time) error {
+	s.looked(b, now)
 	if b.empty() {
 		return nil
 	}
@@ -220,6 +234,9 @@ func (s *State) commit(b *batch, now time.Time) error {
 	s.stored(err, now)
 	if err != nil {
 		return err
+	}
+	if b.looks != nil {
+		s.looksKept = *b.looks
 	}
 	for _, h := range b.hosted {
 		if h.State == store.HostedLive {

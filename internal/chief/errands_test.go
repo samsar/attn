@@ -104,6 +104,9 @@ type fakeAgents struct {
 	writes  []model.CardPatch
 	refusal error
 	wentOn  bool
+	// desk and projects are what memory's errands read.
+	desk     *DeskNow
+	projects []string
 }
 
 func newFakeAgents() *fakeAgents {
@@ -115,6 +118,21 @@ func (f *fakeAgents) set(agents ...state.ErrandAgent) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.agents = agents
+}
+
+func (f *fakeAgents) Desk() (DeskNow, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.desk == nil {
+		return DeskNow{}, false
+	}
+	return *f.desk, true
+}
+
+func (f *fakeAgents) Projects() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.projects)
 }
 
 func (f *fakeAgents) ErrandAgents() []state.ErrandAgent {
@@ -285,7 +303,7 @@ func startRunner(t *testing.T, agents *fakeAgents, h *errandHarness) runner {
 	var off, errands, watched atomic.Bool
 	errands.Store(true)
 	r := startRunnerWith(t, agents, h, &watched, func() model.ChiefSetting {
-		return model.ChiefSetting{Off: off.Load(), Errands: errands.Load()}
+		return model.ChiefSetting{Off: off.Load(), Errands: model.ErrandKinds{Cards: errands.Load()}}
 	})
 	r.off, r.errands = &off, &errands
 	return r
@@ -636,8 +654,8 @@ func TestErrandsOffByDefault(t *testing.T) {
 		if h.ran() != 0 || r.Off() != errErrandsOff || watched.Load() {
 			t.Errorf("%d errands, off %q, watched %v; want none, %q, and no watch", h.ran(), r.Off(), watched.Load(), errErrandsOff)
 		}
-		if r.desk.Off() || r.desk.ErrandsOn() {
-			t.Errorf("desk off %v, errands on %v; want the desk on and errands off", r.desk.Off(), r.desk.ErrandsOn())
+		if r.desk.Off() || r.desk.Errands() != (model.ErrandKinds{}) {
+			t.Errorf("desk off %v, errands %+v; want the desk on and errands off", r.desk.Off(), r.desk.Errands())
 		}
 	})
 }

@@ -103,6 +103,8 @@ func (m Model) screen() string {
 	switch {
 	case m.open.id != "":
 		content = m.agentBody(bodyW, bodyH)
+	case m.chiefOpen && m.mem.open:
+		content = m.memoryBody(bodyW, bodyH)
 	case m.chiefOpen:
 		content = m.chiefBody(bodyW, bodyH)
 	case m.archived.open:
@@ -168,6 +170,8 @@ func (m Model) youAre() (levels []string, title string) {
 	case m.open.id != "":
 		a, _ := m.openAgentNow()
 		return m.agentLevels(), a.Title
+	case m.chiefOpen && m.mem.open:
+		return []string{"board", "memory"}, ""
 	case m.chiefOpen:
 		return []string{"board", "chief"}, ""
 	case m.archived.open:
@@ -301,6 +305,8 @@ func (m Model) locationBar() string {
 	switch {
 	case m.open.id != "":
 		return m.agentLocation()
+	case m.chiefOpen && m.mem.open:
+		return m.memoryLocation()
 	case m.chiefOpen:
 		return m.chiefLocation()
 	case m.archived.open:
@@ -418,6 +424,8 @@ func (m Model) statusBar() string {
 	switch a, ok := m.current(); {
 	case m.open.id != "":
 		pairs = m.agentKeys(a, ok)
+	case m.chiefOpen && m.mem.open:
+		pairs = m.memoryKeys()
 	case m.chiefOpen:
 		pairs = m.chiefKeys()
 	case m.archived.open:

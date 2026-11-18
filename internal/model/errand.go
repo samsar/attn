@@ -2,10 +2,27 @@ package model
 
 import "time"
 
-// ErrandWhy is why the chief of staff ran an errand on an agent's card.
+// ErrandKind is what an errand does: keep an agent's card, merge memory's
+// summaries, or hand the desk's conversation into memory.
+type ErrandKind string
+
+const (
+	ErrandCard    ErrandKind = "card"
+	ErrandCompact ErrandKind = "compact"
+	ErrandHandoff ErrandKind = "handoff"
+)
+
+// ErrandWhy is why the chief of staff ran an errand.
 type ErrandWhy string
 
 const (
+	// ErrandDue: memory's summaries came due (a compaction).
+	ErrandDue ErrandWhy = "due"
+	// ErrandQuiet: the desk went quiet after a turn (a handoff).
+	ErrandQuiet ErrandWhy = "quiet"
+	// ErrandShift: a new desk begins (a handoff).
+	ErrandShift ErrandWhy = "shift"
+
 	// ErrandAfterTurn: its turn ended or it came to need you, then 90 s
 	// passed with no further event.
 	ErrandAfterTurn ErrandWhy = "turn"
@@ -50,15 +67,20 @@ const (
 )
 
 // Errand is one of the chief of staff's errands (GET /v1/chief/errands):
-// a short headless run that reads what is new on an agent and answers what
-// to write on its card. Version is the card version its packet read and
-// Through the newest event it read. Yours is the fields it left because
-// you wrote them. Scrubbed counts the secrets removed from its packet,
-// never what they were. Detail says why it failed, was stale or skipped.
+// a short headless run that reads a packet and answers. A card errand
+// reads what is new on an agent and answers what to write on its card:
+// Version is the card version its packet read and Through the newest event
+// it read. Yours is the fields it left because you wrote them. A memory
+// errand is booked to the desk's agent: a compaction's Through is the
+// summaries it took, a handoff's the time (Unix ms) of the newest record
+// it read; Made is the summaries or notes it wrote. Scrubbed counts the
+// secrets removed from its packet, never what they were. Detail says why
+// it failed, was stale or skipped.
 type Errand struct {
 	ID           string      `json:"id"`
 	Agent        string      `json:"agent"`
 	Title        string      `json:"title,omitempty"`
+	Kind         ErrandKind  `json:"kind"`
 	Why          ErrandWhy   `json:"why"`
 	Tripwire     string      `json:"tripwire,omitempty"`
 	Version      int64       `json:"card_version"`
@@ -73,6 +95,7 @@ type Errand struct {
 	Wrote        []string    `json:"wrote"`
 	Yours        []string    `json:"yours"`
 	Scrubbed     int         `json:"scrubbed"`
+	Made         int         `json:"made"`
 	Verdict      Verdict     `json:"verdict,omitempty"`
 	Detail       string      `json:"detail,omitempty"`
 	StartedAt    time.Time   `json:"started_at"`
@@ -80,10 +103,13 @@ type Errand struct {
 }
 
 // ErrandsDay totals the local day's errands against the daily Cap,
-// including running ones so far.
+// including running ones so far; Memory and Compactions are memory's
+// errands among them, and its compactions.
 type ErrandsDay struct {
 	Count        int     `json:"count"`
 	Cap          int     `json:"cap"`
+	Memory       int     `json:"memory"`
+	Compactions  int     `json:"compactions"`
 	TokensIn     int64   `json:"tokens_in"`
 	TokensOut    int64   `json:"tokens_out"`
 	TokensCached int64   `json:"tokens_cached"`

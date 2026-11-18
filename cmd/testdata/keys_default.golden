@@ -243,14 +243,30 @@ IN THE CHIEF'S VIEW
   ctrl+f pgdown  page_down          Page down
   ctrl+b pgup    page_up            Page up
   ~ `            chief              Chief of staff
-  enter          open_errand_agent  Open the errand's agent
+  enter          open_errand_agent  Open the errand's agent, or resume the desk
   n              new_chief          New chief desk
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
   ctrl+z         zen                Show more or less
-  ctrl+c                            Quit                     always
-  esc                               Back                     always
+  ctrl+c                            Quit                                         always
+  esc                               Back                                         always
+
+IN THE CHIEF'S MEMORY
+  j down         move_down    Move down
+  k up           move_up      Move up
+  g home         first        First
+  G end          last         Last
+  ctrl+f pgdown  page_down    Page down
+  ctrl+b pgup    page_up      Page up
+  /              search       Search
+  x              forget_note  Forget the note
+  q              back         Back
+  ?              help         Keys
+  : ctrl+k       palette      Command palette
+  ctrl+z         zen          Show more or less
+  ctrl+c                      Quit               always
+  esc                         Back               always
 
 mouse: wheel
 theme: auto

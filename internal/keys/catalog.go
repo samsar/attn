@@ -76,6 +76,9 @@ const (
 	// OpenErrandAgent opens the agent of the errand selected in the chief's
 	// view.
 	OpenErrandAgent = "open_errand_agent"
+	// ForgetNote forgets the note selected in the chief's memory, after
+	// asking.
+	ForgetNote = "forget_note"
 	// NewChief starts a new chief's desk, like attn chief --new; the current
 	// one ends after its turn.
 	NewChief = "new_chief"
@@ -88,11 +91,15 @@ var (
 	// from.
 	inChief = []model.KeyView{model.KeyViewChief}
 	toChief = []model.KeyView{model.KeyViewBoard, model.KeyViewChief}
+	// inMemory is the chief's memory, and beside is both views one level in
+	// that are the chief's.
+	inMemory = []model.KeyView{model.KeyViewMemory}
+	beside   = slices.Concat(inChief, inMemory)
 	// InAgent is an agent's view, on any tab.
 	InAgent    = []model.KeyView{model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents, model.KeyViewBackground}
 	scrolling  = slices.Concat(inLists, InAgent, inKeys)
 	onAgents   = slices.Concat(inLists, InAgent)
-	goingBack  = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, inChief)
+	goingBack  = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, beside)
 	inKeys     = []model.KeyView{model.KeyViewKeys}
 	inRecords  = []model.KeyView{model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents, model.KeyViewBackground}
 	toFirst    = slices.Concat(inLists, inRecords)
@@ -102,7 +109,7 @@ var (
 	inWork     = []model.KeyView{model.KeyViewBackground}
 	// paging is where page keys work: views one level in, whose lists can
 	// outgrow the screen, but not the board, whose columns rarely do.
-	paging = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, inChief)
+	paging = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, beside)
 )
 
 // board is the board's own bindings, ahead of the registry's actions.
@@ -120,25 +127,27 @@ var (
 //     agent's view; t opens that tab from the board.
 //   - N starts a new agent from the board, leaving n for deny.
 //   - ~ and ` (the same key unshifted) show the chief's desk from the board
-//     and its view. There, errands are a list, Enter opens an errand's
-//     agent, and n starts a new desk (n is free since no agent is acted
-//     on).
+//     and its view. There, earlier desks and errands are a list, Enter
+//     resumes a desk (after asking) or opens an errand's agent, and n
+//     starts a new desk (n is free since no agent is acted on).
+//   - The chief's memory lists its notes: / searches them, x forgets the
+//     one selected after asking.
 //   - ctrl+f/ctrl+b and pgdown/pgup page, as in less and vim, wherever a
 //     list can outgrow the screen; a text field keeps them for its cursor.
 var board = []model.Binding{
 	{Name: MoveLeft, Label: "Column left", Defaults: []string{"h", "left"}, Views: onBoard},
 	{Name: MoveRight, Label: "Column right", Defaults: []string{"l", "right"}, Views: onBoard},
-	{Name: MoveDown, Label: "Move down", Defaults: []string{"j", "down"}, Views: slices.Concat(scrolling, inChief)},
-	{Name: MoveUp, Label: "Move up", Defaults: []string{"k", "up"}, Views: slices.Concat(scrolling, inChief)},
-	{Name: First, Label: "First", Defaults: []string{"g", "home"}, Views: slices.Concat(toFirst, inChief)},
-	{Name: Last, Label: "Last", Defaults: []string{"G", "end"}, Views: slices.Concat(toFirst, inChief)},
+	{Name: MoveDown, Label: "Move down", Defaults: []string{"j", "down"}, Views: slices.Concat(scrolling, beside)},
+	{Name: MoveUp, Label: "Move up", Defaults: []string{"k", "up"}, Views: slices.Concat(scrolling, beside)},
+	{Name: First, Label: "First", Defaults: []string{"g", "home"}, Views: slices.Concat(toFirst, beside)},
+	{Name: Last, Label: "Last", Defaults: []string{"G", "end"}, Views: slices.Concat(toFirst, beside)},
 	{Name: PageDown, Label: "Page down", Defaults: []string{"ctrl+f", "pgdown"}, Views: paging},
 	{Name: PageUp, Label: "Page up", Defaults: []string{"ctrl+b", "pgup"}, Views: paging},
 	{Name: NextNeedsYou, Label: "Next that needs you", Defaults: []string{"!"}, Views: onBoard},
 	{Name: Details, Label: "Details", Defaults: []string{"d"}, Views: inLists},
 	{Name: Transcript, Label: "Transcript", Defaults: []string{"t"}, Views: inLists},
 	{Name: Archived, Label: "Archived", Defaults: []string{"a"}, Views: onBoard},
-	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: inLists},
+	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: slices.Concat(inLists, inMemory)},
 	{Name: Previous, Label: "Previous agent", Defaults: []string{"["}, Views: InAgent},
 	{Name: Next, Label: "Next agent", Defaults: []string{"]"}, Views: InAgent},
 	{Name: NextTab, Label: "Next tab", Defaults: []string{"tab"}, Views: InAgent},
@@ -159,12 +168,13 @@ var board = []model.Binding{
 	{Name: Shell, Label: "Shell beside the board", Defaults: []string{"s"}, Views: onAgents},
 	{Name: New, Label: "New agent", Defaults: []string{"N"}, Views: onBoard},
 	{Name: Chief, Label: "Chief of staff", Defaults: []string{"~", "`"}, Views: toChief},
-	{Name: OpenErrandAgent, Label: "Open the errand's agent", Defaults: []string{"enter"}, Views: inChief},
+	{Name: OpenErrandAgent, Label: "Open the errand's agent, or resume the desk", Defaults: []string{"enter"}, Views: inChief},
 	{Name: NewChief, Label: "New chief desk", Defaults: []string{"n"}, Views: inChief},
+	{Name: ForgetNote, Label: "Forget the note", Defaults: []string{"x"}, Views: inMemory},
 	{Name: Back, Label: "Back", Defaults: []string{"q"}, Views: goingBack},
-	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, inChief)},
-	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, inChief)},
-	{Name: Zen, Label: "Show more or less", Defaults: []string{"ctrl+z"}, Views: slices.Concat(scrolling, inChief)},
+	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, beside)},
+	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, beside)},
+	{Name: Zen, Label: "Show more or less", Defaults: []string{"ctrl+z"}, Views: slices.Concat(scrolling, beside)},
 	{Name: Quit, Label: "Quit", Defaults: []string{"q"}, Views: onBoard},
 	{Name: Rebind, Label: "Rebind", Defaults: []string{"r"}, Views: inKeys},
 	{Name: Reset, Label: "Reset to default", Defaults: []string{"backspace"}, Views: inKeys},

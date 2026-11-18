@@ -253,7 +253,7 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		// it doesn't yet. The previous start is restored if the new Claude doesn't
 		// start.
 		before = s.opts.Chief.StartRecord()
-		run, err := s.chiefSpec(spec.RunSpec, env)
+		run, err := s.chiefSpecFor(ctx, spec.RunSpec, res.Op.Agent, env)
 		if err != nil {
 			// Nothing was ended: the desk runs on, and the chief's view says why.
 			s.opts.State.RestartFailed(step.Op.ID, state.Reason{Cause: causeChiefRefused, Text: chiefStartWords(err)}, s.opts.Now())

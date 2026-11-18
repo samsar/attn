@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/keys"
@@ -142,6 +144,12 @@ func cleanChief(c model.Chief) model.Chief {
 		d := cleanAgent(*c.Desk)
 		c.Desk = &d
 	}
+	desks := make([]model.ChiefDeskPast, len(c.Desks))
+	for i, d := range c.Desks {
+		d.Agent = clean(d.Agent)
+		desks[i] = d
+	}
+	c.Desks = desks
 	return c
 }
 
@@ -195,14 +203,25 @@ func (m Model) openChief() (Model, tea.Cmd) {
 // onChiefKey handles a key in the chief's view: Esc and back return to the
 // board, the chief's key opens the desk, the rest are shared keys.
 func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.mem.open {
+		return m.onMemoryKey(msg)
+	}
 	k := msg.String()
+	if m.resuming != nil {
+		d := *m.resuming
+		m.resuming = nil
+		if k != "y" {
+			return m, nil
+		}
+		return m.resumeDesk(d)
+	}
 	if k == keys.Esc {
 		m.chiefOpen = false
 		return m, nil
 	}
-	n := 0
+	n := len(m.chief.Desks)
 	if m.errands != nil {
-		n = len(m.errands.Errands)
+		n += len(m.errands.Errands)
 	}
 	switch name := m.keys.in(model.KeyViewChief, k); name {
 	case keys.Back:
@@ -211,6 +230,10 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		m.errand.row, m.errand.start = moved(name, m.errand.row, m.errand.start, n, m.errandsRoom())
 	case keys.OpenErrandAgent:
+		if d, ok := m.deskSelected(); ok && d.Resumable {
+			m.resuming = &d
+			return m, nil
+		}
 		if e, ok := m.errandSelected(); ok {
 			return m.openAgent(model.Agent{ID: e.Agent, Title: e.Title}, tabOverview)
 		}
@@ -231,7 +254,7 @@ func (m Model) chiefBody(w, h int) string {
 		faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 		return "\n" + lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render("loading the chief's desk…"))
 	}
-	lines := m.deskSection(w)
+	lines := append(m.deskSection(w), m.desksSection(w)...)
 	lines = append(lines, m.errandsLines(w, max(h-len(lines), 1))...)
 	if start := append([]string{"", m.sectionTitle("HOW TO START IT")}, m.startLines(m.chief, w)...); len(lines)+len(start) <= h {
 		lines = append(lines, start...)
@@ -302,7 +325,83 @@ func (m Model) lifeLines(l model.ChiefLifecycle, w int) []string {
 	if nd := l.NewDesk; nd != nil {
 		lines = append(lines, m.row("new desk", newDeskWords(*nd), w))
 	}
-	return append(lines, m.row("shift change", "not yet", w))
+	lines = append(lines, m.row("shift change", m.shiftWords(l.Shift), w))
+	if last := l.Shift.Last; last != nil {
+		lines = append(lines, m.row("last shift", m.lastShiftWords(*last), w))
+	}
+	if mem := l.Memory; mem != nil {
+		lines = append(lines, m.row("memory", memWords(*mem, m.now), w))
+	}
+	return lines
+}
+
+// shiftWords says when the desk next changes shift: its rule, or one due
+// and what it waits for, or why none comes on its own.
+func (m Model) shiftWords(s model.ChiefShift) string {
+	switch {
+	case !s.HandingOff.IsZero():
+		return "under way · handing off since " + model.FormatSince(m.now.Sub(s.HandingOff)) + " ago"
+	case s.Due != "":
+		return "due · waits for " + orDash(s.Waits)
+	case s.Off != "":
+		return "off · " + s.Off
+	}
+	switch s.Rule {
+	case model.RotateContext:
+		return "context · once its context passes 60% and it is quiet 30 minutes"
+	case model.RotateNever:
+		return "never · only when you ask: n"
+	case model.RotateDaily:
+	}
+	return "daily · once you're away 6 hours"
+}
+
+// lastShiftWords says when the running desk began and why, and how the one
+// before handed off.
+func (m Model) lastShiftWords(l model.ChiefShiftLast) string {
+	parts := []string{model.FormatSince(m.now.Sub(l.At)) + " ago", beganWords(l.Why)}
+	switch l.Handoff {
+	case model.HandoffDone:
+		parts = append(parts, "handoff "+countOf(l.Lines, "line"))
+	case model.HandoffFailed:
+		parts = append(parts, "handoff failed: "+l.Detail)
+	case model.HandoffSkipped:
+		parts = append(parts, "no handoff: "+l.Detail)
+	case model.HandoffOff:
+		parts = append(parts, "no handoff: memory's errands were off")
+	case model.HandoffNone:
+	}
+	return strings.Join(parts, " · ")
+}
+
+// beganWords is why a desk began, in words.
+func beganWords(why model.BeganWhy) string {
+	switch why {
+	case model.BeganDaily:
+		return "you were away 6 hours"
+	case model.BeganContext:
+		return "its context filled"
+	case model.BeganAsked:
+		return "you asked"
+	case model.BeganFirst:
+	}
+	return "the first desk"
+}
+
+// memWords is memory at a glance: "412 notes · 3 to merge · merged 10:42",
+// then why its compactor waits.
+func memWords(mem model.ChiefMemory, now time.Time) string {
+	parts := []string{countOf(mem.Notes, "note")}
+	if mem.Due > 0 {
+		parts = append(parts, fmt.Sprintf("%d to merge", mem.Due))
+	}
+	if !mem.MergedAt.IsZero() {
+		parts = append(parts, "merged "+clockOrDay(mem.MergedAt, now))
+	}
+	if mem.Waits != "" {
+		parts = append(parts, mem.Waits)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // buildWords is the build that started the desk and whether it is attn's:
@@ -380,6 +479,17 @@ func cleanLifecycle(l model.ChiefLifecycle) model.ChiefLifecycle {
 		c.Waits, c.Failed = clean(c.Waits), clean(c.Failed)
 		l.NewDesk = &c
 	}
+	l.Shift.Off, l.Shift.Waits = clean(l.Shift.Off), clean(l.Shift.Waits)
+	if last := l.Shift.Last; last != nil {
+		c := *last
+		c.Detail = clean(c.Detail)
+		l.Shift.Last = &c
+	}
+	if mem := l.Memory; mem != nil {
+		c := *mem
+		c.Waits = clean(c.Waits)
+		l.Memory = &c
+	}
 	return l
 }
 
@@ -449,8 +559,85 @@ func (m Model) chiefKeys() []string {
 		label = "open the desk"
 	}
 	pairs := append(m.keys.pair(keys.Chief, label), m.keys.pair(keys.NewChief, "new desk")...)
+	if d, ok := m.deskSelected(); ok && d.Resumable {
+		pairs = append(pairs, m.keys.pair(keys.OpenErrandAgent, "resume it")...)
+	}
 	if _, ok := m.errandSelected(); ok {
 		pairs = append(pairs, m.keys.pair(keys.OpenErrandAgent, "its agent")...)
 	}
 	return append(pairs, keys.Esc, "board ←")
+}
+
+// deskSelected is the earlier desk the chief view's cursor is on.
+func (m Model) deskSelected() (model.ChiefDeskPast, bool) {
+	if m.errand.row >= len(m.chief.Desks) {
+		return model.ChiefDeskPast{}, false
+	}
+	return m.chief.Desks[m.errand.row], true
+}
+
+// desksSection is the earlier desks, w cells wide, newest first, each with
+// when it began, why, how long it ran and its handoff's lines; Enter asks
+// to resume the one selected. None where there are none.
+func (m Model) desksSection(w int) []string {
+	if len(m.chief.Desks) == 0 {
+		return nil
+	}
+	lines := []string{m.sectionTitle("EARLIER DESKS")}
+	for i, d := range m.chief.Desks {
+		lines = append(lines, m.pastDeskRow(d, w, i == m.errand.row))
+	}
+	if d := m.resuming; d != nil {
+		ask := lipgloss.NewStyle().Foreground(m.pal.stuck)
+		lines = append(lines, wrapped(ask, "resume the desk begun "+d.BeganAt.Local().Format("Jan 2 15:04")+
+			"? y resumes it, the one running handing off first; any other key keeps it", w)...)
+	}
+	return append(lines, "")
+}
+
+// pastDeskRow is an earlier desk, w cells wide: when it began, why, how
+// long it ran, and its handoff; faint where it can't be resumed.
+func (m Model) pastDeskRow(d model.ChiefDeskPast, w int, selected bool) string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	if selected {
+		text = lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
+	}
+	ran := "–"
+	if !d.EndedAt.IsZero() {
+		ran = model.FormatSince(d.EndedAt.Sub(d.BeganAt))
+	}
+	handoff := "handoff " + countOf(d.Lines, "line")
+	switch {
+	case !d.Resumable:
+		handoff = "its transcript is gone"
+	case d.Handoff == model.HandoffNone && d.Lines == 0:
+		handoff = "nothing handed off"
+	}
+	cells := []string{
+		text.Render(fit(d.BeganAt.Local().Format("Jan 2 15:04"), 12)),
+		subtle.Render(fit(beganWords(d.BeganWhy), 22)),
+		subtle.Render(fitRight(ran, 6)),
+	}
+	line := ansi.Truncate(" "+strings.Join(cells, " ")+"  "+subtle.Render(handoff), w, "…")
+	if !selected {
+		return line
+	}
+	bar := lipgloss.NewStyle().Foreground(m.pal.accent).Render("▌")
+	return bar + withBg(strings.TrimPrefix(line, " "), w-1, m.pal.selected)
+}
+
+// resumeDesk asks the daemon to resume earlier desk d, the one running
+// handing off and ending first, as attn chief --new begins another.
+func (m Model) resumeDesk(d model.ChiefDeskPast) (tea.Model, tea.Cmd) {
+	if m.opening != nil {
+		return m.stillOpening()
+	}
+	ctx, api, env := m.ctx, m.api, m.environ()
+	return m.begin("Resuming an earlier desk", func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, chiefStartTimeout)
+		defer cancel()
+		ch, err := api.StartChief(ctx, model.ChiefRequest{Env: env, Desk: d.Agent}, client.NewIdempotencyKey())
+		return chiefStartedMsg{chief: ch, err: err}
+	})
 }

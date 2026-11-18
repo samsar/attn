@@ -389,6 +389,7 @@ func (c *counter) errand(e model.Errand) {
 		n[MetricErrandsOpened]++
 	case model.ErrandTripwire:
 		n[MetricErrandsTripwire]++
+	case model.ErrandDue, model.ErrandQuiet, model.ErrandShift:
 	}
 	n[MetricErrandTokensIn] += e.TokensIn
 	n[MetricErrandTokensOut] += e.TokensOut

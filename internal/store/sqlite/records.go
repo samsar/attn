@@ -710,6 +710,7 @@ func (t txn) MergeAgent(from, into string) error {
 		`UPDATE operations SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE hosted SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE errands SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE chief_desks SET agent_id = ? WHERE agent_id = ?`,
 	} {
 		if _, err := t.exec(what, move, into, from); err != nil {
 			return err
@@ -790,6 +791,10 @@ func (t txn) PutHosted(h store.Hosted) error {
 			agent_id = excluded.agent_id, server = excluded.server, state = excluded.state,
 			turn = excluded.turn, ending = excluded.ending, ended_at = excluded.ended_at`,
 		h.RunID, h.AgentID, h.Dir, string(args), h.Server, string(h.State), h.Turn, h.Ending, ms(h.CreatedAt), nullMS(h.EndedAt), h.Harness)
+	if err != nil || h.AgentID == "" {
+		return err
+	}
+	_, err = t.exec("name a desk's agent", `UPDATE chief_desks SET agent_id = ? WHERE run_id = ? AND agent_id = ''`, h.AgentID, h.RunID)
 	return err
 }
 

@@ -37,6 +37,7 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	}
 	b.samples = s.samples
 	s.hostPositions(b, snap.Hosts, now)
+	s.lookAtPrompts(snap, b)
 	if err := s.commitMerging(b, now); err != nil {
 		shown := s.withActivity(next)
 		s.observed = s.seenAs(s.observed, shown)

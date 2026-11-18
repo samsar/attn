@@ -53,7 +53,7 @@ func (h *deskHarness) Desk(spec harness.DeskSpec) (harness.DeskRecipe, error) {
 	return harness.DeskRecipe{
 		Args:  []string{"--restricted", "--settings", filepath.Join(spec.Config, "settings.json")},
 		Env:   append(slices.Clone(spec.Env), "DESK=1"),
-		Files: []harness.DeskFile{{Name: "settings.json", Data: []byte("{}\n")}},
+		Files: []harness.DeskFile{{Name: "system-prompt.md", Data: []byte(spec.Prompt)}, {Name: "settings.json", Data: []byte("{}\n")}},
 	}, nil
 }
 
@@ -84,14 +84,16 @@ func (c *chiefFixture) setting(s model.ChiefSetting) {
 
 func newChiefFixture(t *testing.T, runs ...node.Run) *chiefFixture {
 	t.Helper()
-	// The fixture opts into errands so tests that exercise them don't each
-	// say so; a test of the default (off) sets model.ChiefSetting{}.
-	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{Errands: true}, db: sqlitetest.Open(t)}
+	// The fixture opts into card errands so tests that exercise them don't
+	// each say so; a test of the default (off) sets model.ChiefSetting{}, and
+	// one of memory's turns them on.
+	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{Errands: model.ErrandKinds{Cards: true}},
+		db: sqlitetest.Open(t)}
 	c.desk = c.deskOf(deskBuild)
 	c.fixture = newFixture(t, func(o *Options) {
 		o.State = newTestState(t, c.db, func(so *state.Options) { so.Hosts, so.ChiefHome = true, c.desk.Home() })
 		o.LoginEnv = func(context.Context) ([]string, error) { return []string{"HOME=/Users/test", "SHELL=/bin/zsh"}, nil }
-		o.Chief, o.Build = c.desk, deskBuild
+		o.Chief, o.Build, o.Memory = c.desk, deskBuild, c.db
 	}, runs...)
 	c.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
 		r := testRun("pid:42:1", model.ActivityNeedsYou, model.BecauseTurnDone)

@@ -103,7 +103,7 @@ func readFile(t *testing.T, path string) string {
 func TestPrepare(t *testing.T) {
 	h := &fakeHarness{}
 	d, hm := testDesk(t, h, model.ChiefSetting{})
-	spec, err := d.Prepare([]string{"HOME=/Users/test", "ATTN_HOME=/elsewhere"}, "r-0000000000a1")
+	spec, err := d.Prepare([]string{"HOME=/Users/test", "ATTN_HOME=/elsewhere"}, "r-0000000000a1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestPrepare(t *testing.T) {
 func TestPrepareKeepsYourPrompt(t *testing.T) {
 	d, hm := testDesk(t, &fakeHarness{}, model.ChiefSetting{})
 	homeDir := filepath.Join(hm.Path, "chief")
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	local := filepath.Join(homeDir, "prompt.local.md")
@@ -167,7 +167,7 @@ func TestPrepareKeepsYourPrompt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(homeDir, "prompt.md"), []byte("tampered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, local); got != "\nCall me Alex.\n\n" {
@@ -195,7 +195,7 @@ func TestPrepareTightensTheHome(t *testing.T) {
 	if err := os.Chmod(homeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if m := modeOf(t, homeDir); m != 0o700 {
@@ -225,7 +225,7 @@ func TestPrepareRefuses(t *testing.T) {
 			if tt.attn != "" {
 				d.opts.Attn = tt.attn
 			}
-			_, err := d.Prepare(nil, "r-0000000000a1")
+			_, err := d.Prepare(nil, "r-0000000000a1", "")
 			r, ok := errors.AsType[*Refusal](err)
 			if !ok || !strings.Contains(r.Reason, tt.why) {
 				t.Fatalf("err %v, want a refusal saying %q", err, tt.why)
@@ -239,7 +239,7 @@ func TestPrepareRefuses(t *testing.T) {
 		})
 	}
 	d, _ := testDesk(t, &fakeHarness{refuse: node.ErrCantStart}, model.ChiefSetting{})
-	if _, err := d.Prepare(nil, "r-0000000000a1"); !errors.Is(err, node.ErrCantStart) {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); !errors.Is(err, node.ErrCantStart) {
 		t.Errorf("no claude: err %v, want ErrCantStart", err)
 	}
 }

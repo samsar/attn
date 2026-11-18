@@ -25,8 +25,11 @@ import (
 //   - --strict-mcp-config with --mcp-config gives it attn mcp alone;
 //   - --settings is attn's file: attn's hooks so the board reads its
 //     status, claude.ai connectors off, managed instruction files only,
-//     auto memory off, and the user's tui setting, so the desk scrolls
-//     (page keys, the wheel) as their other sessions do;
+//     auto memory off, the user's tui setting, so the desk scrolls (page
+//     keys, the wheel) as their other sessions do, and permissions.ask
+//     naming memory_forget, so Claude asks the user before each forget even
+//     where they allowed attn's other tools (checked in 2.1.327's binary:
+//     "permissions.ask) forced this prompt");
 //   - --system-prompt-file replaces Claude's prompt, and --name chief sets
 //     its prompt box and title;
 //   - --system-prompt-snapshot off keeps Claude from recording the prompt,
@@ -45,6 +48,10 @@ const DeskVersion = "2.1.304"
 // the user, by Claude 2.1.304's names. Leaving out ToolSearch turns tool
 // search off, so attn mcp's tools load directly.
 var deskTools = []string{"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "Skill", "AskUserQuestion"}
+
+// forgetTool is the desk's one tool that changes what attn keeps, as
+// Claude names an MCP server's tool: Claude asks the user each time.
+const forgetTool = "mcp__attn__memory_forget"
 
 // The desk's configuration files in its config folder, and its name.
 const (
@@ -186,15 +193,19 @@ func deskMCPConfig(mcp harness.Command) ([]byte, error) {
 
 // deskSettingsFile returns the desk's --settings: claude.ai connectors off,
 // only the organization's managed instruction files (the user's and the
-// project's dropped), auto memory off, the user's tui when set, and attn's
-// hooks as attn install writes them.
+// project's dropped), auto memory off, the user's tui when set, a forget
+// always asked, and attn's hooks as attn install writes them.
 func deskSettingsFile(tui, attn string) ([]byte, error) {
+	type permissions struct {
+		Ask []string `json:"ask"`
+	}
 	base, err := json.MarshalIndent(struct {
-		DisableClaudeAiConnectors bool   `json:"disableClaudeAiConnectors"`
-		InstructionFiles          string `json:"instructionFiles"`
-		AutoMemoryEnabled         bool   `json:"autoMemoryEnabled"`
-		TUI                       string `json:"tui,omitempty"`
-	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui}, "", "  ")
+		DisableClaudeAiConnectors bool        `json:"disableClaudeAiConnectors"`
+		InstructionFiles          string      `json:"instructionFiles"`
+		AutoMemoryEnabled         bool        `json:"autoMemoryEnabled"`
+		TUI                       string      `json:"tui,omitempty"`
+		Permissions               permissions `json:"permissions"`
+	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui, Permissions: permissions{Ask: []string{forgetTool}}}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's settings: %w", err)
 	}

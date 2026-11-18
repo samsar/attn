@@ -75,6 +75,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case dataMsg:
 		return m.onData(msg)
+	case memoryMsg:
+		return m.onMemory(msg)
+	case forgotMsg:
+		return m.onForgot(msg)
 	case archivedMsg:
 		return m.onArchivedFetched(msg)
 	case restartedMsg:
@@ -244,6 +248,9 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(cmd, m.onCard(*msg.card))
 		}
 		cmd = tea.Batch(cmd, m.refreshTab(), mouse)
+		if m.mem.open {
+			cmd = tea.Batch(cmd, m.fetchMemory())
+		}
 		m.followPickUp()
 		m.refreshPalette()
 	}

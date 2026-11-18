@@ -86,16 +86,18 @@ type RunSpec struct {
 	Env     []string
 	Resume  string
 	Begin   string
+	// Note is a line the run prints before it starts (the chief's desk says
+	// why attn began or reloaded it); for a restart, once the old process has
+	// exited.
+	Note string `json:",omitempty"`
 }
 
 // RestartSpec starts a run again in its own place, usually resuming its
 // conversation, replacing the process whose run key is Replace; the node ends
-// that process first. Note is a line the run prints once the old process has
-// exited, before it starts (the chief's desk says why it reloaded).
+// that process first.
 type RestartSpec struct {
 	RunSpec
 	Replace string
-	Note    string `json:",omitempty"`
 }
 
 // Terminals is an extra interface of the node that hosts the chief's desk

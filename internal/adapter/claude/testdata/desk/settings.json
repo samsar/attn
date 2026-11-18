@@ -2,6 +2,11 @@
   "disableClaudeAiConnectors": true,
   "instructionFiles": "managed-only",
   "autoMemoryEnabled": false,
+  "permissions": {
+    "ask": [
+      "mcp__attn__memory_forget"
+    ]
+  },
   "hooks": {
     "Notification": [
       {

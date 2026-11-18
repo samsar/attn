@@ -49,8 +49,9 @@ func TestMigrateToStats(t *testing.T) {
 			t.Errorf("no table %s after the migration: %v", want, tables)
 		}
 	}
-	if errands, err := db.ErrandsBegun(ctx, time.UnixMilli(0), t0); err != nil || len(errands) != 1 {
-		t.Errorf("the errands after the migration: %+v, %v; want the one kept", errands, err)
+	var kept int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM errands`).Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("the errands after the migration: %d, %v; want the one kept", kept, err)
 	}
 	p, err := goose.NewProvider(goose.DialectSQLite3, db.db, upTo(t, 17))
 	if err != nil {

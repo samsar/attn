@@ -111,12 +111,20 @@ type Agents interface {
 	ErrandsSince(since time.Time) (model.ErrandsDay, error)
 	// Usage returns the usage windows of the chief's account.
 	Usage() model.Usage
+	// Desk returns the newest desk's conversation, for memory's errands; false
+	// before any desk began.
+	Desk() (DeskNow, bool)
+	// Projects returns the folders of the projects of the agents attn keeps,
+	// which a handoff's note may name.
+	Projects() []string
 }
 
 // ErrandsOptions configure Errands.
 type ErrandsOptions struct {
 	Desk   *Desk
 	Agents Agents
+	// Memory is the chief's memory, which memory's errands merge and write.
+	Memory *Memory
 	// Notify reports that an errand began or ended, or that why errands
 	// wait or don't run changed, so clients reread the chief.
 	Notify func()
@@ -149,14 +157,27 @@ type Errands struct {
 	turns map[string]*turnWatch
 	// running is the running errands, by agent, each with its cancel.
 	running map[string]context.CancelFunc
-	// day is the local day being counted, and count the errands begun in
-	// it.
-	day   time.Time
-	count int
+	// day is the local day being counted, count the errands begun in it,
+	// memCount memory's among them and compactions the compactor's.
+	day                          time.Time
+	count, memCount, compactions int
+	// mem is memory's errand running, one at a time; lastHandoff when the
+	// last handoff began; quietRead the quiet stretch a handoff found nothing
+	// left in; compactAfter when a failed compaction's next may start, and
+	// compactStep the last wait; memWaits why memory's errands wait, and
+	// memPending whether one is due.
+	mem          *memRun
+	lastHandoff  time.Time
+	quietRead    quietMark
+	compactAfter time.Time
+	compactStep  time.Duration
+	memWaits     string
+	memPending   bool
 	// paused and off say why errands wait or don't run; watching is what
-	// Watch was last told.
-	paused, off string
-	watching    bool
+	// Watch was last told, and cardsPending whether a card errand is due.
+	paused, off  string
+	watching     bool
+	cardsPending bool
 	// reading reports that the tripwires are reading the running turns.
 	reading bool
 
@@ -241,7 +262,8 @@ func (e *Errands) Off() string {
 	return e.off
 }
 
-// Today summarizes the day's errands against the daily limit.
+// Today summarizes the day's errands against the daily limit, of every
+// kind.
 func (e *Errands) Today() (model.ErrandsDay, error) {
 	day, err := e.opts.Agents.ErrandsSince(midnight(e.opts.Now()))
 	day.Cap = errandsADay
@@ -288,37 +310,61 @@ func (e *Errands) step(ctx context.Context) time.Duration {
 		e.stopAll(firstLine(refused))
 		return idleWait
 	}
-	agents := e.opts.Agents.ErrandAgents()
-	e.track(agents, now)
-	wait := e.startDue(ctx, run, agents, now)
-	e.readTurns(ctx, agents, now)
+	kinds := e.opts.Desk.Errands()
+	kinds.Memory = kinds.Memory && e.opts.Memory != nil
+	e.stopKinds(kinds)
+	var agents []state.ErrandAgent
+	if kinds.Cards {
+		agents = e.opts.Agents.ErrandAgents()
+		e.track(agents, now)
+	}
+	wait := e.startDue(ctx, run, agents, kinds, now)
+	if kinds.Memory {
+		wait = min(wait, e.startMemory(ctx, run, now))
+	}
+	e.mu.Lock()
+	// Fresh usage can lift the pause, but nothing lifts the daily cap before
+	// midnight: past it, only running errands keep the node watching.
+	e.watch(((e.cardsPending && e.cardRoom(kinds)) || (e.memPending && e.memRoom())) || e.atOnce() > 0)
+	e.mu.Unlock()
+	if kinds.Cards {
+		e.readTurns(ctx, agents, now)
+	}
 	return wait
 }
 
-// startDue starts the errands due at now within the limits and returns
-// how long until the next comes due.
-func (e *Errands) startDue(ctx context.Context, run harness.Errands, agents []state.ErrandAgent, now time.Time) time.Duration {
+// cardRoom reports whether the day leaves room for a card errand: its 150,
+// less memory's share while memory's errands are on. Callers hold mu.
+func (e *Errands) cardRoom(kinds model.ErrandKinds) bool {
+	if kinds.Memory {
+		return e.count-e.memCount < errandsADay-memoryShare && e.count < errandsADay
+	}
+	return e.count < errandsADay
+}
+
+// startDue starts the card errands due at now within the limits and
+// returns how long until the next comes due.
+func (e *Errands) startDue(ctx context.Context, run harness.Errands, agents []state.ErrandAgent, kinds model.ErrandKinds,
+	now time.Time) time.Duration {
 	e.mu.Lock()
 	changed := e.off != ""
 	e.off = ""
 	if d := midnight(now); !d.Equal(e.day) {
-		e.day, e.count = d, 0
+		e.day, e.count, e.memCount, e.compactions = d, 0, 0, 0
 	}
 	paused := e.pauseOf()
 	changed = changed || paused != e.paused
 	e.paused = paused
 	ready, pending, wait := e.dueAt(agents, now)
+	e.cardsPending = pending
 	var start []due
 	for _, d := range ready {
-		if paused != "" || len(e.running) >= errandsAtOnce || e.count >= errandsADay {
+		if paused != "" || e.atOnce() >= errandsAtOnce || !e.cardRoom(kinds) {
 			break
 		}
 		start = append(start, d)
 		e.begin(d, now)
 	}
-	// Fresh usage can lift the pause, but nothing lifts the daily cap before
-	// midnight: past it, only running errands keep the node watching.
-	e.watch((pending && e.count < errandsADay) || len(e.running) > 0)
 	e.mu.Unlock()
 
 	for _, d := range start {
@@ -328,6 +374,20 @@ func (e *Errands) startDue(ctx context.Context, run harness.Errands, agents []st
 		e.notify()
 	}
 	return wait
+}
+
+// stopKinds stops the running errands of each kind config.yaml turned off.
+func (e *Errands) stopKinds(kinds model.ErrandKinds) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !kinds.Cards {
+		for _, cancel := range e.running {
+			cancel()
+		}
+	}
+	if !kinds.Memory && e.mem != nil {
+		e.mem.cancel()
+	}
 }
 
 // load reads what the previous daemon left: the errands it left running
@@ -344,17 +404,22 @@ func (e *Errands) load(now time.Time) bool {
 	if err == nil {
 		var day model.ErrandsDay
 		day, err = e.opts.Agents.ErrandsSince(midnight(now))
-		e.day, e.count = midnight(now), day.Count
+		e.day, e.count, e.memCount, e.compactions = midnight(now), day.Count, day.Memory, day.Compactions
 	}
 	if err != nil {
 		e.opts.Log.Warn("the chief's errands wait: attn couldn't read the last ones", "err", err)
 		return false
 	}
 	for _, l := range last {
-		if l.State == model.ErrandSkipped || (l.State == model.ErrandFailed && l.Detail == whyDaemonStopped) {
-			continue // its agent's trigger is re-armed
+		switch {
+		case l.Kind == model.ErrandHandoff:
+			e.lastHandoff = l.StartedAt
+		case l.Kind == model.ErrandCompact:
+		case l.State == model.ErrandSkipped || (l.State == model.ErrandFailed && l.Detail == whyDaemonStopped):
+			// its agent's trigger is re-armed
+		default:
+			e.last[l.Agent] = lastErrand{through: l.Through, started: l.StartedAt, trip: l.Tripwire}
 		}
-		e.last[l.Agent] = lastErrand{through: l.Through, started: l.StartedAt, trip: l.Tripwire}
 	}
 	e.loaded = true
 	return true
@@ -646,6 +711,9 @@ func (e *Errands) stopAll(why string) {
 	for _, cancel := range e.running {
 		cancel()
 	}
+	if e.mem != nil {
+		e.mem.cancel()
+	}
 	e.watch(false)
 	e.mu.Unlock()
 	if changed {
@@ -674,7 +742,7 @@ func (e *Errands) notify() {
 func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 	a := d.agent.Agent
 	rec := model.Errand{
-		ID: newErrandID(), Agent: a.ID, Why: d.why, Through: d.agent.News, Model: errandModel,
+		ID: newErrandID(), Agent: a.ID, Kind: model.ErrandCard, Why: d.why, Through: d.agent.News, Model: errandModel,
 		State: model.ErrandRunning, StartedAt: e.opts.Now(),
 	}
 	if d.trip != nil {
@@ -693,7 +761,7 @@ func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 	e.answer(ctx, run, d, card, &rec)
 	switch off := e.Off(); {
 	case rec.State != model.ErrandRunning:
-	case off != "":
+	case off != "" || !e.opts.Desk.Errands().Cards:
 		rec.State, rec.Detail = model.ErrandSkipped, e.stoppedBy(off)
 		e.unbegin(d)
 	default:
@@ -711,11 +779,13 @@ func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 // (off's reason): chief: off, the chief's errands off, or its harness
 // having none.
 func (e *Errands) stoppedBy(off string) string {
-	switch {
+	switch kinds := e.opts.Desk.Errands(); {
 	case e.opts.Desk.Off():
 		return "chief: off stopped it"
-	case !e.opts.Desk.ErrandsOn():
+	case kinds == model.ErrandKinds{}:
 		return "the chief's errands are off"
+	case !kinds.Cards:
+		return "the chief's card errands are off"
 	}
 	return "attn stopped it: " + off
 }
@@ -734,7 +804,7 @@ func (e *Errands) answer(ctx context.Context, run harness.Errands, d due, card m
 		return
 	}
 	rec.Scrubbed = scrubbed
-	dir, prompt, err := e.opts.Desk.prepareErrand()
+	dir, prompt, err := e.opts.Desk.prepareErrand(errandPromptFile, errandPrompt)
 	if err != nil {
 		fail("attn couldn't write its prompt: %s", firstLine(err))
 		return
@@ -743,18 +813,7 @@ func (e *Errands) answer(ctx context.Context, run harness.Errands, d due, card m
 		Dir: dir, Prompt: prompt, Schema: []byte(cardSchema), Packet: []byte(pkt),
 		Model: errandModel, MaxTurns: errandMaxTurns, MaxBudgetUSD: errandBudgetUSD, Timeout: runTimeout(),
 	})
-	rec.TokensIn, rec.TokensOut, rec.TokensCached, rec.CostUSD, rec.Turns = res.TokensIn, res.TokensOut, res.TokensCached, res.CostUSD, res.Turns
-	switch {
-	case ctx.Err() != nil:
-		return
-	case err != nil:
-		fail("%s", firstLine(err))
-		return
-	case res.Failed:
-		fail("%s", ended(res.Subtype))
-		return
-	case len(res.Output) == 0:
-		fail("it gave no answer")
+	if !took(ctx, rec, res, err) {
 		return
 	}
 	t, err := policy(res.Output, card, d.agent.Agent.Activity == model.ActivityNeedsYou)

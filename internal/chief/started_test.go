@@ -38,7 +38,7 @@ func startedDesk(t *testing.T, h harness.Harness, at time.Time) (*Desk, home.Hom
 func TestStartedNotesEachStart(t *testing.T) {
 	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
 	d, hm := startedDesk(t, &fakeHarness{}, at)
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(d.Config(), "started.json")
@@ -66,7 +66,7 @@ func TestStartedNotesEachStart(t *testing.T) {
 	}
 
 	// The next start rewrites it whole.
-	if _, err := d.Prepare(nil, "r-0000000000a2"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a2", ""); err != nil {
 		t.Fatal(err)
 	}
 	if kept, err := d.LastStarted(); err != nil || kept.Run != "r-0000000000a2" {
@@ -127,7 +127,7 @@ func TestStartedOfAnotherShape(t *testing.T) {
 func TestFingerprint(t *testing.T) {
 	h := &fakeHarness{}
 	d, _ := startedDesk(t, h, time.Now())
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	started, err := d.LastStarted()
@@ -199,7 +199,7 @@ func TestFingerprintRefused(t *testing.T) {
 func TestRestore(t *testing.T) {
 	d, hm := startedDesk(t, &fakeHarness{}, time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC))
 	none := d.StartRecord()
-	if _, err := d.Prepare(nil, "r-0000000000a1"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a1", ""); err != nil {
 		t.Fatal(err)
 	}
 	first, err := d.LastStarted()
@@ -207,7 +207,7 @@ func TestRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := d.StartRecord()
-	if _, err := d.Prepare(nil, "r-0000000000a2"); err != nil {
+	if _, err := d.Prepare(nil, "r-0000000000a2", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Restore(before); err != nil {

@@ -45,6 +45,9 @@ type API interface {
 	StartRun(ctx context.Context, req model.RunRequest, key string) (model.RunResult, error)
 	Chief(ctx context.Context) (model.Chief, error)
 	ChiefErrands(ctx context.Context, before string, limit int) (model.Errands, error)
+	Memory(ctx context.Context) (model.Memory, error)
+	MemoryNotes(ctx context.Context, q model.NotesQuery) (model.MemoryNotes, error)
+	Forget(ctx context.Context, req model.ForgetRequest) (model.Forgotten, error)
 	StartChief(ctx context.Context, req model.ChiefRequest, key string) (model.Chief, error)
 	Restart(ctx context.Context, id string, req model.RestartRequest, key string) (model.Operation, error)
 	RestartAll(ctx context.Context, req model.RestartRequest, key string) (model.Restarts, error)
@@ -147,6 +150,10 @@ type Model struct {
 	errands    *model.Errands
 	errandsErr string
 	errand     listView
+	// mem is the chief's memory while open, in the chief's frame (memory.go);
+	// resuming is the earlier desk asked about resuming.
+	mem      memoryView
+	resuming *model.ChiefDeskPast
 	// timestamps: transcripts show each record's time. transcriptGen numbers
 	// opened transcripts, so a read for one since closed is dropped.
 	timestamps    bool

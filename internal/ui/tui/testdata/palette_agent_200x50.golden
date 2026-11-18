@@ -28,7 +28,7 @@
  terminal     Ghostty, on /dev/ttys002                    ▌   view      Board                                                              q  sh ×2, curio-mcp                                          
  host         mbp                                         ▌   view      Archived                                                               the last 2s                                              
                                                           ▌   view      Chief                                                                                                                           
-                                                          ▌ ▼ 25 more                                                                                                                                   
+                                                          ▌ ▼ 26 more                                                                                                                                   
  SESSION                                                  ▌                                                                                                                                             
  session      00000000-0000-4000-8000-000000000002        ▌ actions act on “token refresh, safely”                                                                                                      
  conversation 2 of 2 · /clear, a resume or a rollover star▌                                                                                                                                             

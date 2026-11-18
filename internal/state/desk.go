@@ -67,15 +67,39 @@ type deskLife struct {
 	keyRead     time.Time
 	logged      string
 	newDesk     *newDesk
+	// shiftAway is when the absence the shift change asked for began;
+	// shiftFailed the absence whose shift change didn't begin, which isn't
+	// tried again, and shiftWhy why.
+	shiftAway   time.Time
+	shiftFailed time.Time
+	shiftWhy    string
 }
 
-// newDesk is a new desk you asked for, under key, while one runs in run: when
-// you asked and, if it didn't begin, why.
+// newDesk is a new desk asked for, under key, while one runs in run: by you,
+// or by attn for a shift change (auto, why daily or context), where resume
+// names an earlier desk's agent to resume in place of a new conversation;
+// when it was asked, when its handoff began, and, if it didn't begin, why.
 type newDesk struct {
-	key    string
-	run    string
-	asked  time.Time
-	failed string
+	key     string
+	run     string
+	asked   time.Time
+	failed  string
+	auto    bool
+	why     model.BeganWhy
+	resume  string
+	handing time.Time
+}
+
+// DeskChange is a new desk due to begin: the key it was asked under, the
+// running desk's agent it replaces ("" for none), why, the earlier desk's
+// agent it resumes ("" for a new conversation), and whether attn asked
+// for it.
+type DeskChange struct {
+	Key    string
+	Desk   string
+	Why    model.BeganWhy
+	Resume string
+	Auto   bool
 }
 
 // shownIn reports whether nd is still news while the desk runs in run: waiting,
@@ -112,14 +136,15 @@ func (s *State) runningDesk() (agent, bool) {
 
 // keepLifeOf makes the kept reload state desk agent a's, resetting it when it
 // was another agent's; a requested new desk that didn't begin is forgotten once
-// the desk runs in another run. Callers hold mu.
+// the desk runs in another run, and a shift change's failure once another
+// desk runs. Callers hold mu.
 func (s *State) keepLifeOf(a agent) {
 	nd := s.desk.newDesk
 	if nd != nil && !nd.shownIn(a.runID) {
 		nd = nil
 	}
 	if s.desk.agent != a.rec.ID {
-		s.desk = deskLife{agent: a.rec.ID}
+		s.desk = deskLife{agent: a.rec.ID, shiftFailed: s.desk.shiftFailed}
 	}
 	s.desk.newDesk = nd
 }
@@ -225,14 +250,19 @@ func (s *State) askDesk(now time.Time) {
 }
 
 // DeskKeys reports whether the caller should read when a terminal showing the
-// desk last had a key, and in which run: while a reload waits at its safe point
-// for such a terminal.
+// desk last had a key, and in which run: while a reload or a shift change
+// waits at its safe point for such a terminal.
 func (s *State) DeskKeys() (run string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, running := s.runningDesk()
+	if !running || !a.attached || s.safePointWaits(a, true) != "" {
+		return "", false
+	}
 	r, open := s.restarts[a.rec.ID]
-	if !running || !open || !r.desk || r.op.State != model.OperationWaiting || !a.attached || s.safePointWaits(a, true) != "" {
+	reload := open && r.desk && r.op.State == model.OperationWaiting
+	shift := s.desk.newDesk != nil && s.desk.newDesk.auto && s.desk.newDesk.failed == ""
+	if !reload && !shift {
 		return "", false
 	}
 	return a.runID, true
@@ -335,10 +365,12 @@ func (s *State) deskReloadEnded(r restart, state model.OperationState, why Reaso
 	}
 }
 
-// AskNewDesk takes your request, under key, for a new desk while one runs; it
-// begins at the running desk's safe point, and a waiting reload is called off.
-// It returns what it waits for, and running false when no desk runs.
-func (s *State) AskNewDesk(key string, now time.Time) (waits string, running bool) {
+// AskNewDesk takes your request, under key, for a new desk while one runs,
+// resuming the earlier desk of agent resume where it names one; it begins at
+// the running desk's safe point, a shift change attn asked for or a waiting
+// reload called off for it. It returns what it waits for, and running false
+// when no desk runs.
+func (s *State) AskNewDesk(key, resume string, now time.Time) (waits string, running bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
@@ -347,53 +379,143 @@ func (s *State) AskNewDesk(key string, now time.Time) (waits string, running boo
 		return "", false
 	}
 	s.askDesk(now)
-	if s.desk.newDesk == nil || s.desk.newDesk.key != key {
-		s.desk.newDesk = &newDesk{key: key, run: a.runID, asked: now}
-		s.log.Info("a new chief's desk begins once the one running ends its turn")
+	if nd := s.desk.newDesk; nd == nil || nd.key != key {
+		s.desk.newDesk = &newDesk{key: key, run: a.runID, asked: now, why: model.BeganAsked, resume: resume}
+		s.log.Info("a new chief's desk begins once the one running ends its turn", "resumes", resume != "")
 	}
-	if r, open := s.restarts[a.rec.ID]; open && r.desk && r.op.State == model.OperationWaiting {
-		s.endRestart(r, model.OperationSkipped, Reason{Text: whyNewDesk}, store.SourceYou, now)
-	}
+	s.callOffReload(a, now)
 	s.settle(true, now)
 	return s.deskWaits(a, false, now), true
 }
 
-// NewDeskDue returns the key of the new desk you asked for once the running
-// desk, agent desk, is at its safe point with no restart of it starting.
-func (s *State) NewDeskDue(now time.Time) (key, desk string, ok bool) {
+// callOffReload calls off a's reload while it waits, for a new desk.
+// Callers hold mu.
+func (s *State) callOffReload(a agent, now time.Time) {
+	if r, open := s.restarts[a.rec.ID]; open && r.desk && r.op.State == model.OperationWaiting {
+		s.endRestart(r, model.OperationSkipped, Reason{Text: whyNewDesk}, store.SourceYou, now)
+	}
+}
+
+// AskShift asks, as attn, for a shift change for why (daily or context),
+// unless a new desk is asked for already or one for the absence that began
+// at away failed: it begins at the running desk's safe point, while a
+// terminal shows it once it is left or its keys go quiet, a waiting reload
+// called off. It reports whether one is asked for now.
+func (s *State) AskShift(why model.BeganWhy, away, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now = stamp(now)
+	a, ok := s.runningDesk()
+	switch {
+	case !ok:
+		return false
+	case s.desk.newDesk != nil:
+		return s.desk.newDesk.auto && s.desk.newDesk.failed == ""
+	case !away.IsZero() && away.Equal(s.desk.shiftFailed):
+		return false
+	}
+	s.keepLifeOf(a)
+	key := "shift-" + a.runID + "-" + strconv.FormatInt(now.UnixMilli(), 10)
+	s.desk.newDesk = &newDesk{key: key, run: a.runID, asked: now, auto: true, why: why}
+	s.desk.shiftAway = away
+	s.log.Info("the chief's desk changes shift once it can", "why", why)
+	s.callOffReload(a, now)
+	s.settle(true, now)
+	return true
+}
+
+// CallOffShift calls off the shift change attn asked for, unless its
+// handoff has begun: its rule no longer holds.
+func (s *State) CallOffShift(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if nd := s.desk.newDesk; nd != nil && nd.auto && nd.handing.IsZero() {
+		s.desk.newDesk = nil
+		s.log.Info("the chief's shift change was called off: its rule no longer holds")
+		s.settle(true, stamp(now))
+	}
+}
+
+// ShiftHanding notes that the handoff of the new desk asked under key began
+// at at; zero at says it ended.
+func (s *State) ShiftHanding(key string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if nd := s.desk.newDesk; nd != nil && nd.key == key {
+		nd.handing = stamp(at)
+		s.settle(true, stamp(at))
+	}
+}
+
+// Shift returns the new desk attn asked for, why, what it waits for, and
+// since when its handoff runs; ok false where none is asked for.
+func (s *State) Shift(now time.Time) (why model.BeganWhy, waits string, handing time.Time, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nd := s.desk.newDesk
+	if nd == nil || !nd.auto || nd.failed != "" {
+		return "", "", time.Time{}, false
+	}
+	if a, running := s.runningDesk(); running {
+		waits = s.deskWaits(a, true, stamp(now))
+	}
+	return nd.why, waits, nd.handing, true
+}
+
+// NewDeskDue returns the new desk asked for once the running desk is at its
+// safe point (and, for a shift change, left or quiet where a terminal shows
+// it) with no restart of it starting.
+func (s *State) NewDeskDue(now time.Time) (DeskChange, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	nd := s.desk.newDesk
 	if nd == nil || nd.failed != "" {
-		return "", "", false
+		return DeskChange{}, false
 	}
+	change := DeskChange{Key: nd.key, Why: nd.why, Resume: nd.resume, Auto: nd.auto}
 	a, running := s.runningDesk()
 	if !running {
-		return nd.key, "", true
+		return change, true
 	}
 	if r, open := s.restarts[a.rec.ID]; open && r.op.State == model.OperationStarting {
-		return "", "", false
+		return DeskChange{}, false
 	}
-	if s.deskWaits(a, false, stamp(now)) != "" {
-		return "", "", false
+	if s.deskWaits(a, nd.auto, stamp(now)) != "" {
+		return DeskChange{}, false
 	}
-	return nd.key, a.rec.ID, true
+	change.Desk = a.rec.ID
+	return change, true
 }
 
 // NewDeskEnded takes in that the new desk asked under key began or, with why,
 // didn't: the running desk runs on, and the chief's view says why until you ask
-// again.
+// again. A shift change that didn't begin is tried again only once you are
+// next away, or when you ask.
 func (s *State) NewDeskEnded(key, why string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if nd := s.desk.newDesk; nd != nil && nd.key == key {
-		if why == "" {
+		switch {
+		case why == "":
 			s.desk.newDesk = nil
-		} else {
+			if nd.auto {
+				s.desk.shiftWhy = ""
+			}
+		case nd.auto:
+			s.desk.newDesk, s.desk.shiftFailed, s.desk.shiftWhy = nil, s.desk.shiftAway, why
+		default:
 			nd.failed = why
 		}
 	}
 	s.settle(true, stamp(now))
+}
+
+// ShiftFailed is why the last shift change attn asked for didn't begin, ""
+// once one has since, or none failed.
+func (s *State) ShiftFailed() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.desk.shiftWhy
 }
 
 // DeskLifecycle returns the running desk's life as the state knows it: its
@@ -424,7 +546,7 @@ func (s *State) DeskLifecycle(now time.Time) *model.ChiefLifecycle {
 		}
 		l.Reload.Waiting = w
 	}
-	if nd := s.desk.newDesk; nd != nil && nd.shownIn(a.runID) {
+	if nd := s.desk.newDesk; nd != nil && !nd.auto && nd.shownIn(a.runID) {
 		l.NewDesk = &model.ChiefNewDesk{AskedAt: nd.asked, Failed: nd.failed}
 		if nd.failed == "" {
 			l.NewDesk.Waits = s.deskWaits(a, false, now)

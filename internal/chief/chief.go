@@ -46,17 +46,24 @@ const (
 //go:embed prompt.md
 var prompt string
 
-// errandPrompt is attn's instructions to a card errand: what it answers,
-// and that the packet is data.
-//
-//go:embed card-errand.md
-var errandPrompt string
+// The errands' prompts, attn's instructions to each kind: what it
+// answers, and that its packet is data.
+var (
+	//go:embed card-errand.md
+	errandPrompt string
+	//go:embed compact-errand.md
+	compactPrompt string
+	//go:embed handoff-errand.md
+	handoffPrompt string
+)
 
-// An errand's files in the desk's configuration: its prompt, and the
-// empty folder it runs in.
+// An errand's files in the desk's configuration: its prompt, by kind, and
+// the empty folder it runs in.
 const (
-	errandPromptFile = "card-errand.md"
-	errandDir        = "errand"
+	errandPromptFile  = "card-errand.md"
+	compactPromptFile = "compact-errand.md"
+	handoffPromptFile = "handoff-errand.md"
+	errandDir         = "errand"
 )
 
 // Refusal is attn declining to start the desk: chief: off, a harness that
@@ -143,10 +150,24 @@ func (d *Desk) Off() bool { return d.opts.Setting().Off }
 // errands off, the default.
 const errErrandsOff = "config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on"
 
-// ErrandsOn reports whether config.yaml turns the chief's errands on. The
-// desk itself is on unless chief: off, but the errands send an agent's
-// text to the provider, so they are opt-in.
-func (d *Desk) ErrandsOn() bool { return !d.Off() && d.opts.Setting().Errands }
+// Why one kind of errand doesn't run while the other does.
+const (
+	whyCardsOff  = "config.yaml leaves the card errands off: chief: errands: cards (or on) turns them on"
+	whyMemoryOff = "config.yaml leaves memory's errands off: chief: errands: memory (or on) turns them on"
+)
+
+// Errands returns which of the chief's errands config.yaml turns on, none
+// under chief: off. The desk itself is on unless chief: off, but errands
+// send text to the provider on their own, so they are opt-in.
+func (d *Desk) Errands() model.ErrandKinds {
+	if d.Off() {
+		return model.ErrandKinds{}
+	}
+	return d.opts.Setting().Errands
+}
+
+// Rotation is when the desk changes shift on its own (chief: rotate:).
+func (d *Desk) Rotation() model.Rotate { return d.opts.Setting().Rotation() }
 
 // Check returns why attn can't start the desk now, or nil, as Prepare
 // would, asking for the recipe without writing anything.
@@ -165,11 +186,13 @@ func (d *Desk) CantStart() string {
 
 // Prepare creates the desk's home and configuration and returns the spec
 // of run that starts it in env, the requester's environment, plus
-// ATTN_HOME so its hooks and attn mcp reach this daemon. started.json is
+// ATTN_HOME so its hooks and attn mcp reach this daemon. Its system prompt
+// is attn's, then yours, then mem, the conversation's memory, which the
+// fingerprint leaves out: a note never reloads the desk. started.json is
 // written last, after the files it describes; the caller supplies a
 // conversation to resume. It returns a *Refusal when attn won't start the
 // desk, and node.ErrCantStart when its harness isn't installed.
-func (d *Desk) Prepare(env []string, run string) (node.RunSpec, error) {
+func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 	if _, err := d.deskOf(); err != nil {
 		return node.RunSpec{}, err
 	}
@@ -181,7 +204,15 @@ func (d *Desk) Prepare(env []string, run string) (node.RunSpec, error) {
 	if err != nil {
 		return node.RunSpec{}, err
 	}
-	if err := d.writeConfig(r.Files); err != nil {
+	files := r.Files
+	if mem != "" {
+		_, full, err := d.recipe(env, withMemory(system, mem))
+		if err != nil {
+			return node.RunSpec{}, err
+		}
+		files = full.Files
+	}
+	if err := d.writeConfig(files); err != nil {
 		return node.RunSpec{}, err
 	}
 	d.mu.Lock()
@@ -195,6 +226,29 @@ func (d *Desk) Prepare(env []string, run string) (node.RunSpec, error) {
 
 // Build is the attn starting the desk: the daemon's.
 func (d *Desk) Build() model.Build { return d.opts.Build }
+
+// WriteMemory writes the desk's configuration again with mem as its
+// prompt's memory, for the running desk to take at its next reload: after a
+// forget of a line its prompt held, which must leave the file at once.
+func (d *Desk) WriteMemory(mem string) error {
+	local, err := os.ReadFile(filepath.Join(d.Home(), localPromptFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", localPromptFile, err)
+	}
+	_, r, err := d.recipe(nil, withMemory(systemPrompt(prompt, local), mem))
+	if err != nil {
+		return err
+	}
+	return d.writeConfig(r.Files)
+}
+
+// withMemory is system with mem after it, on a line of its own.
+func withMemory(system, mem string) string {
+	if mem == "" {
+		return system
+	}
+	return strings.TrimRight(system, "\n") + "\n\n" + mem
+}
 
 // recipe returns the harness's id and desk recipe for env, with system as
 // its system prompt.
@@ -245,13 +299,13 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 }
 
 // errandsOf returns the chief's harness as an errand runner, or why attn
-// runs none: chief: off, a harness without errands, or one too old or not
-// installed.
+// runs none: chief: off, no kind of errand on, a harness without errands,
+// or one too old or not installed.
 func (d *Desk) errandsOf() (harness.Errands, error) {
 	switch {
 	case d.Off():
 		return nil, refuse("config.yaml says chief: off, so attn runs no errands")
-	case !d.opts.Setting().Errands:
+	case d.Errands() == model.ErrandKinds{}:
 		return nil, refuse(errErrandsOff)
 	}
 	h, ok := d.opts.Harness(d.Harness())
@@ -272,17 +326,17 @@ func (d *Desk) errandsOf() (harness.Errands, error) {
 	return e, nil
 }
 
-// prepareErrand writes an errand's prompt and creates its run folder in
-// the desk's private configuration, returning both.
-func (d *Desk) prepareErrand() (dir, promptFile string, err error) {
+// prepareErrand writes an errand's prompt (name, text) and creates its
+// run folder in the desk's private configuration, returning both.
+func (d *Desk) prepareErrand(name, text string) (dir, promptFile string, err error) {
 	dir = filepath.Join(d.Config(), errandDir)
 	for _, dir := range []string{d.opts.Home.ChiefConfig(), d.Config(), dir} {
 		if err := ensureDir(dir); err != nil {
 			return "", "", err
 		}
 	}
-	promptFile = filepath.Join(d.Config(), errandPromptFile)
-	if err := writeFile(promptFile, []byte(errandPrompt)); err != nil {
+	promptFile = filepath.Join(d.Config(), name)
+	if err := writeFile(promptFile, []byte(text)); err != nil {
 		return "", "", err
 	}
 	return dir, promptFile, nil

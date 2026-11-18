@@ -105,6 +105,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 	if opts.Chief != nil {
 		desk = opts.Chief(attnhome.Home{Path: home})
 	}
+	db := sqlitetest.Open(t)
 	st, err := state.New(state.Options{
 		Start:   start,
 		NodeID:  "local",
@@ -117,7 +118,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 		Harnesses:       n.Info().Harnesses,
 		DefaultHarness:  state.HarnessClaude,
 		ChiefHome:       chiefHome(desk),
-		Store:           sqlitetest.Open(t),
+		Store:           db,
 		Log:             slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -125,6 +126,9 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 	}
 	ks := config.Load(filepath.Join(home, "config.yaml"), keys.Defaults(state.Actions()), slog.New(slog.DiscardHandler), time.Now)
 	apiOpts := api.Options{Node: n, State: st, Keys: ks, Health: health, Now: opts.Now, Log: slog.New(slog.DiscardHandler), Chief: desk}
+	if desk != nil {
+		apiOpts.Memory = db
+	}
 	if opts.API != nil {
 		opts.API(&apiOpts)
 	}

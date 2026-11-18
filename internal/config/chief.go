@@ -5,20 +5,26 @@ import (
 	"regexp"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/samsar/attn/internal/model"
 )
 
 // chief: configures the chief of staff: off stops attn starting its desk,
 // on is the default, or settings by name (harness:, the harness it runs
-// on; errands:, whether its errands run). The errands are off unless
-// errands: on says otherwise, since each sends a packet of the agent's
-// text to the provider. Whether a harness can host the desk is the
-// daemon's call when it starts it, not the parser's, so a newer attn's
-// harness name still parses.
+// on; errands:, which of its errands run; rotate:, when its desk changes
+// shift). The errands are off unless errands: says otherwise, since each
+// sends a packet of text to the provider: on runs every kind, or name
+// them (cards, memory, or a list of both). Whether a harness can host the
+// desk is the daemon's call when it starts it, not the parser's, so a
+// newer attn's harness name still parses.
 const (
-	chiefWords    = "off, on, or its settings by name (harness:, errands:)"
+	chiefWords    = "off, on, or its settings by name (harness:, errands:, rotate:)"
 	chiefHarness  = "harness"
 	chiefErrands  = "errands"
-	chiefSettings = "harness:, errands:"
+	chiefRotate   = "rotate"
+	chiefSettings = "harness:, errands:, rotate:"
+	errandsWords  = "give it off, on, cards, memory, or a list of them ([cards, memory])"
+	rotateWords   = "give it daily, context or never"
 )
 
 // harnessName is the shape of a harness name: claude, opencode.
@@ -60,14 +66,49 @@ func (p *parser) chiefSettings(n *yaml.Node) {
 				p.file.Chief.Harness = value.Value
 			}
 		case chiefErrands:
-			switch {
-			case value.Kind != yaml.ScalarNode || isNull(value) || isTagged(value) || (value.Value != "on" && value.Value != "off"):
-				p.problem(value, "chief: errands: give it on or off")
+			if kinds, ok := p.errandKinds(value); ok {
+				p.file.Chief.Errands = kinds
+			}
+		case chiefRotate:
+			switch r := model.Rotate(value.Value); {
+			case value.Kind != yaml.ScalarNode || isNull(value) || isTagged(value) ||
+				(r != model.RotateDaily && r != model.RotateContext && r != model.RotateNever):
+				p.problem(value, "chief: rotate: "+rotateWords)
 			default:
-				p.file.Chief.Errands = value.Value == "on"
+				p.file.Chief.Rotate = r
 			}
 		default:
 			p.problem(name, fmt.Sprintf("chief: there is no setting %q: chief: has %s", name.Value, chiefSettings))
 		}
 	}
+}
+
+// errandKinds reads errands:: off, on, a kind, or a list of kinds. It
+// reports false, with a problem, for anything else.
+func (p *parser) errandKinds(n *yaml.Node) (model.ErrandKinds, bool) {
+	var kinds model.ErrandKinds
+	words := []*yaml.Node{n}
+	switch {
+	case n.Kind == yaml.ScalarNode && !isNull(n) && !isTagged(n) && n.Value == "off":
+		return kinds, true
+	case n.Kind == yaml.ScalarNode && !isNull(n) && !isTagged(n) && n.Value == "on":
+		return model.AllErrands, true
+	case n.Kind == yaml.SequenceNode && len(n.Content) > 0:
+		words = n.Content
+	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n):
+		p.problem(n, "chief: errands: "+errandsWords)
+		return kinds, false
+	}
+	for _, w := range words {
+		switch {
+		case w.Kind == yaml.ScalarNode && !isTagged(w) && w.Value == "cards":
+			kinds.Cards = true
+		case w.Kind == yaml.ScalarNode && !isTagged(w) && w.Value == "memory":
+			kinds.Memory = true
+		default:
+			p.problem(w, "chief: errands: "+errandsWords)
+			return model.ErrandKinds{}, false
+		}
+	}
+	return kinds, true
 }

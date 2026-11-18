@@ -18,6 +18,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/stats"
+	"github.com/samsar/attn/internal/store"
 )
 
 // Server timeouts. The peers are local processes, so anything slow is a
@@ -75,6 +76,8 @@ type Options struct {
 	Stats  *stats.Service
 	SQL    SQL
 	Tokens Tokens
+	// Memory keeps the chief's memory and desks; nil keeps none.
+	Memory store.Memory
 
 	// Limits; zero takes the default.
 	MaxWatchers    int           // concurrent watch streams (64)
@@ -114,8 +117,22 @@ type Server struct {
 	keeper   deskKeeper
 	// builds is the clients heard on a build other than the daemon's (builds.go).
 	builds *clientBuilds
-	// errands runs the chief's card errands; nil without a chief (errands.go).
+	// errands runs the chief's errands; nil without a chief (errands.go).
 	errands *chief.Errands
+	// memory is the chief's memory, nil without a chief or a store for it;
+	// forgets is the last forget of a line the running desk's prompt held
+	// (memory.go).
+	memory  *chief.Memory
+	forgets deskForgets
+	// changing is held while a new desk hands off and begins off RunDesk's
+	// goroutine, background those goroutines; resumables is whether each
+	// earlier desk's transcript is there, as last read (shift.go).
+	changing   sync.Mutex
+	background sync.WaitGroup
+	resumables struct {
+		sync.Mutex
+		m map[string]resumableRead
+	}
 }
 
 func New(opts Options) *Server {
@@ -145,7 +162,9 @@ func New(opts Options) *Server {
 	var stop context.CancelFunc
 	s.stopping, stop = context.WithCancel(context.Background())
 	s.srv.RegisterOnShutdown(stop)
+	s.memory = s.newMemory()
 	s.errands = s.newErrands()
+	s.resumables.m = map[string]resumableRead{}
 	return s
 }
 

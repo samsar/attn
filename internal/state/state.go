@@ -171,6 +171,10 @@ type State struct {
 	// reloads and of a requested new desk (desk.go).
 	chiefs map[string]time.Time
 	desk   deskLife
+	// looks are your looks (looks.go), looksKept as attn.db last kept them,
+	// and promptSeen the newest prompt taken in of each run, by key.
+	looks, looksKept store.Looks
+	promptSeen       map[string]time.Time
 	// positions is the state's position in each host's log, by host, as attn.db
 	// keeps it; taking is the host whose record ApplyHost is taking, judged as
 	// one answering with a view that stands (hostlog.go).
@@ -295,6 +299,7 @@ func New(opts Options) (*State, error) {
 		argsKept:    map[string]bool{},
 		chiefs:      map[string]time.Time{},
 		positions:   map[string]node.Position{},
+		promptSeen:  map[string]time.Time{},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
@@ -324,6 +329,9 @@ func New(opts Options) (*State, error) {
 		return nil, err
 	}
 	if err := s.loadLastReload(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadLooks(ctx); err != nil {
 		return nil, err
 	}
 	logs, err := s.store.HostLogs(ctx)

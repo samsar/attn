@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,10 +169,26 @@ type errandOutput struct {
 		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	} `json:"usage"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
+	ModelUsage       map[string]json.RawMessage `json:"modelUsage"`
+	StructuredOutput json.RawMessage            `json:"structured_output"`
 }
 
 var errErrandNoResult = errors.New("claude -p printed no result attn can read")
+
+// answeredBy is the model an errand ran on, as Claude names it in
+// modelUsage, which an alias (--model haiku) doesn't say: the first by
+// name where Claude used more than one, "" where it names none or one
+// that isn't a model's name.
+func answeredBy(usage map[string]json.RawMessage) string {
+	names := slices.Sorted(maps.Keys(usage))
+	if len(names) == 0 || !modelName.MatchString(names[0]) {
+		return ""
+	}
+	return names[0]
+}
+
+// modelName is the shape of a model's name: claude-haiku-4-5-20251001.
+var modelName = regexp.MustCompile(`^[a-z0-9][a-z0-9.\[\]-]{0,63}$`)
 
 // parseErrand reads claude -p's JSON result from its whole output, or its
 // last line if anything came before. TokensIn counts fresh input including
@@ -185,7 +203,7 @@ func parseErrand(out []byte) (harness.ErrandResult, error) {
 		}
 	}
 	r := harness.ErrandResult{
-		Subtype: o.Subtype, Failed: o.IsError, Turns: o.NumTurns, CostUSD: o.TotalCostUSD,
+		Subtype: o.Subtype, Model: answeredBy(o.ModelUsage), Failed: o.IsError, Turns: o.NumTurns, CostUSD: o.TotalCostUSD,
 		TokensIn:     o.Usage.InputTokens + o.Usage.CacheCreationInputTokens,
 		TokensOut:    o.Usage.OutputTokens,
 		TokensCached: o.Usage.CacheReadInputTokens,

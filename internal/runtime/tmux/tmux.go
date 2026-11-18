@@ -150,8 +150,8 @@ type Spec struct {
 	// requesting terminal are dropped (PaneKeeps).
 	Env []string
 	// Replaces, for Respawn only, is the process now in the pane, which
-	// the new run waits out. Note is a line printed on the pane once it has
-	// exited.
+	// the new run waits out. Note is a line printed on the pane before the
+	// run starts, once any replaced process has exited.
 	Replaces Process
 	Note     string
 }

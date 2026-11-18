@@ -77,7 +77,7 @@ func (n *Node) runSpec(spec node.RunSpec) (tmux.Spec, error) {
 	if err != nil {
 		return tmux.Spec{}, err
 	}
-	return tmux.Spec{ID: spec.ID, Dir: spec.Dir, Argv: cmd.Argv, Env: cmd.Env}, nil
+	return tmux.Spec{ID: spec.ID, Dir: spec.Dir, Argv: cmd.Argv, Env: cmd.Env, Note: spec.Note}, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the
@@ -97,7 +97,7 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 	if err != nil {
 		return node.Started{}, err
 	}
-	run.Replaces, run.Note = tmux.Process{PID: pid, Start: start}, spec.Note
+	run.Replaces = tmux.Process{PID: pid, Start: start}
 	host, err := n.runtime.Respawn(ctx, run)
 	switch {
 	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld):

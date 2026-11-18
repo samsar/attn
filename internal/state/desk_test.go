@@ -344,11 +344,11 @@ func TestNewDeskWhileOneRuns(t *testing.T) {
 	working := withAttached(f.deskDoing(model.ActivityRunning, ""))
 	f.Apply(deskSnap(working, "2.1.200"), t0.Add(time.Second))
 	f.ReloadDesk([]model.ReloadCause{model.ReloadBuild}, "v2", t0.Add(2*time.Second))
-	waits, running := f.AskNewDesk("k-new", t0.Add(3*time.Second))
+	waits, running := f.AskNewDesk("k-new", "", t0.Add(3*time.Second))
 	if !running || waits != waitsTurn {
 		t.Fatalf("AskNewDesk = %q, %v; want it waiting for its turn to end", waits, running)
 	}
-	if _, _, due := f.NewDeskDue(t0.Add(3 * time.Second)); due {
+	if _, due := f.NewDeskDue(t0.Add(3 * time.Second)); due {
 		t.Error("a new desk due while the desk works")
 	}
 	l := f.DeskLifecycle(t0.Add(3 * time.Second))
@@ -363,22 +363,23 @@ func TestNewDeskWhileOneRuns(t *testing.T) {
 
 	// Its turn ends with a terminal still showing it: the new desk is due.
 	f.Apply(deskSnap(withAttached(f.deskDoing(model.ActivityNeedsYou, model.BecauseTurnDone)), "2.1.200"), t0.Add(5*time.Second))
-	key, desk, due := f.NewDeskDue(t0.Add(5 * time.Second))
+	change, due := f.NewDeskDue(t0.Add(5 * time.Second))
+	key, desk := change.Key, change.Desk
 	if !due || key != "k-new" || desk != deskID {
 		t.Fatalf("NewDeskDue = %q, %q, %v", key, desk, due)
 	}
 	f.NewDeskEnded("k-new", "", t0.Add(6*time.Second))
-	if _, _, due := f.NewDeskDue(t0.Add(6 * time.Second)); due {
+	if _, due := f.NewDeskDue(t0.Add(6 * time.Second)); due {
 		t.Error("a new desk still due once it began")
 	}
 
 	// One that didn't begin says why until you ask again.
-	f.AskNewDesk("k-again", t0.Add(7*time.Second))
+	f.AskNewDesk("k-again", "", t0.Add(7*time.Second))
 	f.NewDeskEnded("k-again", "the chief's Claude exited as it started", t0.Add(8*time.Second))
 	if l := f.DeskLifecycle(t0.Add(8 * time.Second)); l.NewDesk == nil || l.NewDesk.Failed != "the chief's Claude exited as it started" || l.NewDesk.Waits != "" {
 		t.Errorf("a new desk that didn't begin: %+v", l.NewDesk)
 	}
-	if _, _, due := f.NewDeskDue(t0.Add(8 * time.Second)); due {
+	if _, due := f.NewDeskDue(t0.Add(8 * time.Second)); due {
 		t.Error("a new desk that failed is due again")
 	}
 }
@@ -539,14 +540,14 @@ func TestNewDeskBeginsItsOwnLife(t *testing.T) {
 	f.Apply(deskSnap(desk, "2.1.200"), t0.Add(time.Second))
 	f.ReloadDesk([]model.ReloadCause{model.ReloadPrompt}, "v2", t0.Add(2*time.Second))
 	f.RestartFailed(f.reloadStep().Op.ID, Reason{Text: "no"}, t0.Add(3*time.Second))
-	f.AskNewDesk("k-new", t0.Add(4*time.Second))
+	f.AskNewDesk("k-new", "", t0.Add(4*time.Second))
 	f.NewDeskEnded("k-new", "the chief's Claude exited as it started", t0.Add(5*time.Second))
 	if l := f.DeskLifecycle(t0.Add(5 * time.Second)); l.Reload.Last == nil || l.NewDesk == nil || l.NewDesk.Failed == "" {
 		t.Fatalf("the desk before: %+v", l)
 	}
 
 	const newKey, newRun = "pid:46:1", "r-00000000c41f"
-	if err := f.BeginChief(node.RunSpec{ID: newRun, Harness: "claude", Args: deskArgs}, t0.Add(6*time.Second)); err != nil {
+	if err := f.BeginChief(node.RunSpec{ID: newRun, Harness: "claude", Args: deskArgs}, nil, t0.Add(6*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if l := f.DeskLifecycle(t0.Add(6 * time.Second)); l == nil || l.Claude != "2.1.200" {

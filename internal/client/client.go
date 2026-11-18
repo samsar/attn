@@ -728,3 +728,83 @@ func closeBody(resp *http.Response) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxProblemBytes)) // best effort: a failed drain only costs the connection
 	resp.Body.Close()
 }
+
+// Memory is the chief's memory at a glance: each scope's notes, the
+// summaries due, and why its compactor waits.
+func (c *Client) Memory(ctx context.Context) (model.Memory, error) {
+	var m model.Memory
+	err := c.get(ctx, requestTimeout, "/v1/memory", &m)
+	return m, err
+}
+
+// MemoryWake is the view of memory a desk begins from, with project's
+// beside yours where named ("" for none), in lines lines (0 for 96).
+func (c *Client) MemoryWake(ctx context.Context, project string, lines int) (model.MemoryWake, error) {
+	v := url.Values{}
+	if project != "" {
+		v.Set("project", project)
+	}
+	if lines > 0 {
+		v.Set("lines", strconv.Itoa(lines))
+	}
+	var w model.MemoryWake
+	err := c.get(ctx, requestTimeout, withQuery("/v1/memory/wake", v), &w)
+	return w, err
+}
+
+// MemoryNotes is memory's notes, newest first: those matching q's words
+// where given.
+func (c *Client) MemoryNotes(ctx context.Context, q model.NotesQuery) (model.MemoryNotes, error) {
+	v := url.Values{}
+	for name, value := range map[string]string{"q": q.Q, "scope": q.Scope, "before": q.Before} {
+		if value != "" {
+			v.Set(name, value)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var n model.MemoryNotes
+	err := c.get(ctx, requestTimeout, withQuery("/v1/memory/notes", v), &n)
+	return n, err
+}
+
+// MemoryZoom is a summary's two halves.
+func (c *Client) MemoryZoom(ctx context.Context, scope string, level, idx int) (model.MemoryZoom, error) {
+	v := url.Values{"scope": {scope}, "level": {strconv.Itoa(level)}, "idx": {strconv.Itoa(idx)}}
+	var z model.MemoryZoom
+	err := c.get(ctx, requestTimeout, withQuery("/v1/memory/zoom", v), &z)
+	return z, err
+}
+
+// AddNote keeps a note, as the chief where the client acts for it, else as
+// you.
+func (c *Client) AddNote(ctx context.Context, req model.NoteRequest) (model.NoteAnswer, error) {
+	var a model.NoteAnswer
+	err := c.postJSON(ctx, "/v1/memory/notes", req, &a)
+	return a, err
+}
+
+// Forget forgets a note, a scope whole, or every note.
+func (c *Client) Forget(ctx context.Context, req model.ForgetRequest) (model.Forgotten, error) {
+	var f model.Forgotten
+	err := c.postJSON(ctx, "/v1/memory/forget", req, &f)
+	return f, err
+}
+
+// postJSON posts req as JSON to path and decodes the answer into v.
+func (c *Client) postJSON(ctx context.Context, path string, req, v any) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+	return c.call(ctx, c.http, requestTimeout, http.MethodPost, path, body, http.Header{"Content-Type": {"application/json"}}, v)
+}
+
+// withQuery is path with v's query, where it has one.
+func withQuery(path string, v url.Values) string {
+	if len(v) == 0 {
+		return path
+	}
+	return path + "?" + v.Encode()
+}

@@ -205,6 +205,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		Stats:     counts,
 		SQL:       sql,
 		Tokens:    reader,
+		Memory:    db,
 		Log:       log,
 	})
 
@@ -247,8 +248,11 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// Conversation tokens, from the first poll's conversations on.
 	background.Go(func() { reader.Run(nodeCtx) })
 	// The chief's desk kept current, reloaded in place when attn's build, its
-	// recipe or Claude changes, from the first poll's desk on.
+	// recipe or Claude changes, and changing shift, from the first poll's desk
+	// on.
 	background.Go(func() { srv.RunDesk(nodeCtx) })
+	// attn.db's write-ahead log emptied after a forget a reader held up.
+	background.Go(func() { srv.RunMemory(nodeCtx) })
 
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()

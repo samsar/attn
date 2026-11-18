@@ -30,7 +30,7 @@ func chiefFixture(t *testing.T) (*fixture, node.Run) {
 	}
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, chiefHome: home}
 	f.restart()
-	if err := f.BeginChief(node.RunSpec{ID: deskRun, Harness: "claude", Args: deskArgs}, t0); err != nil {
+	if err := f.BeginChief(node.RunSpec{ID: deskRun, Harness: "claude", Args: deskArgs}, nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	desk := deskOf(home, model.ActivityNeedsYou, model.BecauseTurnDone)
@@ -110,7 +110,7 @@ func TestChiefBeforeItRuns(t *testing.T) {
 	if d, err := f.Chief(); err != nil || d.Run != nil || d.Desk != nil {
 		t.Errorf("before any: %+v, %v", d, err)
 	}
-	if err := f.BeginChief(node.RunSpec{ID: deskRun, Harness: "claude", Args: deskArgs}, t0); err != nil {
+	if err := f.BeginChief(node.RunSpec{ID: deskRun, Harness: "claude", Args: deskArgs}, nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	if d, err := f.Chief(); err != nil || d.Run == nil || d.Run.ID != deskRun || d.Run.Dir != home || d.Desk != nil {

@@ -431,6 +431,8 @@ type Store interface {
 	// HostLogs returns the control plane's position in each host's log, by
 	// host name.
 	HostLogs(ctx context.Context) ([]HostLog, error)
+	// Looks returns your looks as last kept, zero before any.
+	Looks(ctx context.Context) (Looks, error)
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
 	// irreversible change, and returns the copy's path.
@@ -512,6 +514,11 @@ type Tx interface {
 	// DropHostLog forgets it for a host attn no longer holds.
 	PutHostLog(l HostLog) error
 	DropHostLog(host string) error
+	// PutChiefDesk records a desk conversation as it begins (one recorded
+	// already is left as it is), and PutLooks your looks. A hosted run's
+	// agent, once PutHosted names it, becomes its desk row's.
+	PutChiefDesk(d ChiefDesk) error
+	PutLooks(l Looks) error
 }
 
 // Usage window names, as usage_samples stores them.

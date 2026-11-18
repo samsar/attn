@@ -36,9 +36,9 @@ const (
 )
 
 // launch is a run file's content. Env excludes what tmux sets for the pane.
-// For a Respawn, Replaces is the process to wait out first and Note a line
-// to print on the pane before the run starts (e.g. why the chief's desk
-// reloaded).
+// For a Respawn, Replaces is the process to wait out first; Note is a line
+// to print on the pane before the run starts (e.g. why attn began or
+// reloaded the chief's desk).
 type launch struct {
 	Dir      string    `json:"dir"`
 	Argv     []string  `json:"argv"`
@@ -92,10 +92,9 @@ func (s *Server) writeLaunch(spec Spec) (string, error) {
 	if err := sweep(dir, time.Now()); err != nil {
 		return "", err
 	}
-	l := launch{Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env)}
+	l := launch{Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env), Note: spec.Note}
 	if p := spec.Replaces; p.PID > 0 {
 		l.Replaces = &replaced{PID: p.PID, Start: p.Start.UnixMicro()}
-		l.Note = spec.Note
 	}
 	b, err := json.Marshal(l)
 	if err != nil {

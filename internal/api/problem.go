@@ -45,6 +45,8 @@ const (
 	problemBadStats         = model.ProblemBadStats
 	problemSQLRefused       = model.ProblemSQLRefused
 	problemSQLError         = model.ProblemSQLError
+	problemMemoryFull       = model.ProblemMemoryFull
+	problemForbidden        = "urn:attn:problem:forbidden"
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -79,6 +81,8 @@ var problemTitles = map[string]string{
 	problemBadStats:         "the stats don't take that range or key",
 	problemSQLRefused:       "attn runs one SELECT or WITH statement, nothing else",
 	problemSQLError:         "SQLite didn't run the statement",
+	problemMemoryFull:       "memory holds no more notes now",
+	problemForbidden:        "the chief can't do that",
 	problemInternal:         "internal error",
 }
 
