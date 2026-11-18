@@ -32,16 +32,19 @@ import (
 const (
 	fakeNodeEnv  = "ATTN_FAKE_NODE"
 	nodeSpawnLog = "nodes-spawned.log" // in the home: one line per node started
-	nodePathFile = "node-path.txt"     // in the home: the last node's PATH
+	nodeEnvFile  = "node-env.txt"      // in the home: the last node's PATH and CLAUDE_CONFIG_DIR, a line each
 )
 
 // loginPath is the PATH the tests' login shell sets: the test's own,
 // so the fake node runs as it would, after a folder only a profile adds.
 var loginPath = "/attn-test/profile/bin" + string(filepath.ListSeparator) + os.Getenv("PATH")
 
+// loginClaudeHome is the Claude home the tests' login shell sets.
+const loginClaudeHome = "/home/dev/.claude-work"
+
 // testLogin is the tests' login shell, never the user's.
 func testLogin(context.Context) ([]string, error) {
-	return []string{"HOME=/home/dev", "PATH=" + loginPath, "FROM_PROFILE=yes"}, nil
+	return []string{"HOME=/home/dev", "PATH=" + loginPath, "CLAUDE_CONFIG_DIR=" + loginClaudeHome, "FROM_PROFILE=yes"}, nil
 }
 
 // noLogin is a login shell attn can't read.
@@ -59,7 +62,7 @@ func runFakeNode() int {
 		fmt.Fprintln(os.Stderr, "fake node:", err)
 		return 1
 	}
-	if err := os.WriteFile(filepath.Join(h.Path, nodePathFile), []byte(os.Getenv("PATH")), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.Path, nodeEnvFile), []byte(os.Getenv("PATH")+"\n"+os.Getenv("CLAUDE_CONFIG_DIR")), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "fake node:", err)
 		return 1
 	}
@@ -306,25 +309,26 @@ func TestDialStdio(t *testing.T) {
 	if held, _, _ := ProbeLock(h.NodePIDFile()); !held {
 		t.Error("the node didn't outlive the dials")
 	}
-	if b, err := os.ReadFile(filepath.Join(h.Path, nodePathFile)); err != nil || string(b) != loginPath {
-		t.Errorf("the node's PATH: %q, %v; want the login shell's, %q", b, err, loginPath)
+	if b, err := os.ReadFile(filepath.Join(h.Path, nodeEnvFile)); err != nil || string(b) != loginPath+"\n"+loginClaudeHome {
+		t.Errorf("the node's PATH and Claude home: %q, %v; want the login shell's, %q and %q", b, err, loginPath, loginClaudeHome)
 	}
 }
 
-// A node starts in the login shell's PATH alone, not its whole
-// environment; where the shell can't be read, in the dial's, said in
+// A node starts in the login shell's PATH and Claude home alone, not its
+// whole environment; where the shell can't be read, in the dial's, said in
 // node.log without the PATH.
 func TestDialStdioStartsTheNodeInTheLoginShellsPATH(t *testing.T) {
 	t.Setenv(fakeNodeEnv, "1")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-dial")
 	for _, c := range []struct {
 		name  string
 		login func(context.Context) ([]string, error)
-		path  string
+		env   string
 		says  string
 	}{
-		{"read", testLogin, loginPath, ""},
-		{"unreadable", noLogin, os.Getenv("PATH"), "your login shell, /bin/bash, didn't say its environment"},
-		{"setting no PATH", func(context.Context) ([]string, error) { return []string{"HOME=/home/dev"}, nil }, os.Getenv("PATH"), "it sets no PATH"},
+		{"read", testLogin, loginPath + "\n" + loginClaudeHome, ""},
+		{"unreadable", noLogin, os.Getenv("PATH") + "\n/home/dev/.claude-dial", "your login shell, /bin/bash, didn't say its environment"},
+		{"setting no PATH", func(context.Context) ([]string, error) { return []string{"HOME=/home/dev"}, nil }, os.Getenv("PATH") + "\n/home/dev/.claude-dial", "it sets no PATH"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := shortHome(t)
@@ -341,8 +345,8 @@ func TestDialStdioStartsTheNodeInTheLoginShellsPATH(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Errorf("DialStdio = %v", err)
 			}
-			if b, err := os.ReadFile(filepath.Join(h.Path, nodePathFile)); err != nil || string(b) != c.path {
-				t.Errorf("the node's PATH: %q, %v; want %q", b, err, c.path)
+			if b, err := os.ReadFile(filepath.Join(h.Path, nodeEnvFile)); err != nil || string(b) != c.env {
+				t.Errorf("the node's PATH and Claude home: %q, %v; want %q", b, err, c.env)
 			}
 			b, err := os.ReadFile(h.NodeLog())
 			if err != nil {

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -149,12 +148,12 @@ func (s *systemd) keeps() bool {
 }
 
 // startNode starts h's node as its unit, running exe, or h's current
-// build where it has one, in PATH path, or the dial's where path is "",
-// unless the unit is there already, starting or restarting, which the
-// caller then waits for. It says which unit and file it ran when it
-// fails. A unit keeps the PATH it started with through systemd's
-// restarts; an upgrade stops it, so the next dial starts it anew.
-func (s *systemd) startNode(ctx context.Context, h home.Home, exe, path string) error {
+// build where it has one, with env's variables (nodeEnv), or the dial's
+// where env is nil, unless the unit is there already, starting or
+// restarting, which the caller then waits for. It says which unit and file
+// it ran when it fails. A unit keeps the variables it started with through
+// systemd's restarts; an upgrade stops it, so the next dial starts it anew.
+func (s *systemd) startNode(ctx context.Context, h home.Home, exe string, env []string) error {
 	unit := nodeUnit(h)
 	if s.unitState(ctx, unit) != "" {
 		return nil
@@ -166,7 +165,10 @@ func (s *systemd) startNode(ctx context.Context, h home.Home, exe, path string) 
 	if err != nil {
 		return err
 	}
-	if _, err := s.run(ctx, procutil.Cmd{Path: run, Args: unitArgs(h, exe, cmp.Or(path, s.getenv("PATH"))), Env: s.env, Timeout: systemctlWait,
+	if env == nil {
+		env = pick(s.env, nodeVars)
+	}
+	if _, err := s.run(ctx, procutil.Cmd{Path: run, Args: unitArgs(h, exe, env), Env: s.env, Timeout: systemctlWait,
 		MaxStdout: 4 << 10, MaxStderr: 4 << 10}); err != nil {
 		return fmt.Errorf("systemd-run --unit %s %s node serve: %w", strings.TrimSuffix(unit, ".service"), exe, err)
 	}
@@ -174,11 +176,14 @@ func (s *systemd) startNode(ctx context.Context, h home.Home, exe, path string) 
 }
 
 // unitArgs is systemd-run's argv after its name for h's node: its unit,
-// restarted when the node fails, given 15 s to stop, in PATH path.
-func unitArgs(h home.Home, exe, path string) []string {
-	return []string{"--user", "--unit", strings.TrimSuffix(nodeUnit(h), ".service"), "--collect",
-		"-p", "Restart=on-failure", "-p", "RestartSec=5s", "-p", "TimeoutStopSec=15s",
-		"--setenv", "ATTN_HOME=" + h.Path, "--setenv", "PATH=" + path, "--", exe, "node", "serve"}
+// restarted when the node fails, given 15 s to stop, with env's variables.
+func unitArgs(h home.Home, exe string, env []string) []string {
+	args := []string{"--user", "--unit", strings.TrimSuffix(nodeUnit(h), ".service"), "--collect",
+		"-p", "Restart=on-failure", "-p", "RestartSec=5s", "-p", "TimeoutStopSec=15s", "--setenv", "ATTN_HOME=" + h.Path}
+	for _, kv := range env {
+		args = append(args, "--setenv", kv)
+	}
+	return append(args, "--", exe, "node", "serve")
 }
 
 // unitState is unit's state while it is there and running or about to

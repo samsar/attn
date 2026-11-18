@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/node/wire"
 )
@@ -98,41 +99,57 @@ func startNode(ctx context.Context, opts DialOptions) (net.Conn, error) {
 	if login == nil {
 		login = loginEnv
 	}
-	path := nodePath(ctx, h, login)
+	env := nodeEnv(ctx, h, login)
 	sd := opts.systemd
 	if sd == nil {
 		sd = thisSystemd()
 	}
 	if sd.keeps() {
-		err := sd.startNode(ctx, h, opts.Executable, path)
+		err := sd.startNode(ctx, h, opts.Executable, env)
 		if err == nil {
 			return awaitNode(ctx, h, nil, cmp.Or(opts.StartTimeout, nodeStartTimeout))
 		}
 		logToNode(h, "can't start the node by systemd; starting it detached", err)
 	}
-	exited, err := spawnNode(h, opts.Executable, path)
+	exited, err := spawnNode(h, opts.Executable, env)
 	if err != nil {
 		return nil, err
 	}
 	return awaitNode(ctx, h, exited, cmp.Or(opts.StartTimeout, nodeStartTimeout))
 }
 
-// nodePath is the PATH a node starts in: the user's login shell's, as a
-// terminal tab's, which agents on a Mac start in too. An ssh session's
-// PATH misses what ~/.bashrc adds when it returns early for a shell that
-// isn't interactive, as Ubuntu's does, and with it a tmux the user put
-// first. "" means the shell couldn't be read, said in node.log: the node
-// then starts in the dial's PATH.
-func nodePath(ctx context.Context, h home.Home, login func(context.Context) ([]string, error)) string {
+// nodeVars are what a node takes of the environment it starts in: PATH,
+// which finds tmux and claude, and, where set, CLAUDE_CONFIG_DIR, the
+// Claude home whose sign-in and sessions it reads.
+var nodeVars = []string{"PATH", config.ClaudeHomeEnv}
+
+// nodeEnv is what a node starts with of the user's login shell's
+// environment (nodeVars), as a terminal tab's, which agents on a Mac start
+// in too. An ssh session misses what ~/.bashrc sets after it returns early
+// for a shell that isn't interactive, as Ubuntu's does: a tmux the user
+// put first on PATH, or a Claude home of theirs. nil means the shell
+// couldn't be read, said in node.log: the node then starts in the dial's.
+func nodeEnv(ctx context.Context, h home.Home, login func(context.Context) ([]string, error)) []string {
 	env, err := login(ctx)
 	if err == nil {
-		if path := lookupEnv(env, "PATH"); path != "" {
-			return path
+		if lookupEnv(env, "PATH") != "" {
+			return pick(env, nodeVars)
 		}
 		err = errors.New("it sets no PATH")
 	}
 	logToNode(h, "can't read the login shell's PATH; the node starts in the ssh session's", err)
-	return ""
+	return nil
+}
+
+// pick is each of names that env sets, as name=value.
+func pick(env, names []string) []string {
+	var out []string
+	for _, name := range names {
+		if v := lookupEnv(env, name); v != "" {
+			out = append(out, name+"="+v)
+		}
+	}
+	return out
 }
 
 // lookupEnv is the value of the last of env's variables named key, "" for
@@ -158,10 +175,10 @@ func logToNode(h home.Home, msg string, err error) {
 }
 
 // spawnNode starts attn node serve for h detached, in its own session
-// with spawnEnv's environment, PATH set to path unless it is "", appending
-// its output (including any crash message) to node.log, and reaps it in
-// the background.
-func spawnNode(h home.Home, exe, path string) (<-chan error, error) {
+// with spawnEnv's environment, env's variables set over it, appending its
+// output (including any crash message) to node.log, and reaps it in the
+// background.
+func spawnNode(h home.Home, exe string, env []string) (<-chan error, error) {
 	if err := rotateLog(h.NodeLog()); err != nil {
 		return nil, err
 	}
@@ -174,8 +191,9 @@ func spawnNode(h home.Home, exe, path string) (<-chan error, error) {
 	// Not CommandContext: the node outlives this dial.
 	cmd := exec.Command(exe, "node", "serve") //nolint:noctx,gosec // it must outlive ctx; G702: exe is this attn's own file
 	cmd.Env = spawnEnv(os.Environ(), h.Path)
-	if path != "" {
-		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }), "PATH="+path)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(have string) bool { return strings.HasPrefix(have, name+"=") }), kv)
 	}
 	cmd.Dir = h.Path
 	cmd.Stdout, cmd.Stderr = logFile, logFile
