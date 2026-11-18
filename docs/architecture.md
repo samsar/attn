@@ -39,7 +39,7 @@ The board runs the terminal drivers itself (iTerm2, Ghostty, Rex), since only it
 
 **Run.** One process hosting an agent, keyed by its pid plus the kernel's start time for it, since pids get reused. A run carries its tty, the terminal app its process ancestry leads to, and, for a hosted agent, the run id (`r-…`) of its session in attn's tmux. A run can host several conversations, and a conversation several runs. An OpenCode session has no process of its own: its run is keyed `opencode:<id>` and its pane is the TUI that shows it.
 
-**Host.** Where agents run. `local` is this Mac. Other hosts are named in `config.yaml`'s `hosts:`, each with an argv whose stdin and stdout reach `attn node dial-stdio` on that machine (`ssh box attn node dial-stdio`, a container exec). Each host runs a node.
+**Host.** Where agents run. `local` is this Mac. Other hosts are named in `config.yaml`'s `hosts:`: an `ssh:` destination, where `attn host add` put attn and the daemon keeps it at the Mac's build, judged by its hash, or an `exec:` argv whose stdin and stdout reach `attn node dial-stdio` on that machine (a container exec). Each host runs a node.
 
 **Status.** Two parts:
 
@@ -91,6 +91,7 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 - **The local node** (`internal/node/local`) implements it for this machine. It observes each harness on its own cadence and with its own health, so one failing makes only its own agents unknown. It polls every 2 s while a client watches and every 15 s otherwise.
 - **The wire** (`internal/node/wire`) carries the same contract over a byte stream: HTTP/2 without TLS, JSON under `/node/v0/`, many calls and a watch on one stream. The handshake checks the node is of the Mac's own build; v0 promises nothing between builds. The stream has no encryption or authentication of its own: the `hosts:` command is what protects it, so use `ssh` or another encrypted transport.
 - **The fleet** (`internal/node/fleet`) presents the local node and one remote node per host as a single node. Each host's run keys are prefixed with its name (`box/pid:…`), and a call goes to the node of the run it names.
+- **SSH hosts** (`internal/node/sshconn`, `internal/node/hostinstall`). The Mac reaches an ssh host by `/usr/bin/ssh` in batch mode through a ControlMaster of attn's, nothing forwarded. `attn host add` pushes the Mac's Linux build there and runs `attn node install` from it; fixed sh scripts do the probe, the push and the removal, their answers read as untrusted. The daemon upgrades a host whose node is of another build, by its hash.
 - **The node log** (`internal/node/nodelog`). A served node writes every change it observes to a log on its disk, numbered `(node, epoch, seq)`. After a dropped connection the Mac reads it from where it last committed, so nothing a remote session did while offline is lost. A host that doesn't answer shows its agents as offline, never ended or done.
 
 `attn node serve` runs a node on a machine's own socket, `attn node dial-stdio` connects stdin and stdout to it (starting it if needed), and a home serves either a daemon or a node, never both. Linux nodes read the process table from `/proc`; `make build` also writes static `attn-linux-amd64` and `attn-linux-arm64`.
@@ -214,9 +215,11 @@ internal/memory                  the chief's memory in pure Go: the counter of s
 internal/model                   the wire types the API serves and clients read
 internal/node                    the node contract between the control plane and a host
 internal/node/fleet              the local node and every host's remote node, as one node
+internal/node/hostinstall        attn on an ssh host: the probe, the push, the install and the removal
 internal/node/local              the node for this machine: observing harnesses, hook intake, usage, hosting
 internal/node/nodelog            a served node's on-disk log of what it observed, read after a drop
 internal/node/nodetest           test support: one suite over the node contract, in process and over the wire
+internal/node/sshconn            a host reached by the system's ssh, through attn's ControlMaster
 internal/node/wire               the node contract over a byte stream: handshake, Server, Remote
 internal/platform                OS specifics behind build tags: the process table, process starts, signals, socket limits
 internal/procutil                subprocesses with a timeout, capped output and a process-group kill

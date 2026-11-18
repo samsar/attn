@@ -7,14 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/claude"
@@ -22,19 +18,12 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/fleet"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/version"
-)
-
-const (
-	// stderrKeep is how many trailing bytes of an exec host command's stderr
-	// are kept, and stderrLines how many last lines explain why it ended.
-	stderrKeep  = 4 << 10
-	stderrLines = 3
-	// execWaitDelay bounds the wait for a command's stderr to close after it
-	// exits, since a process it left behind may hold it open.
-	execWaitDelay = 2 * time.Second
 )
 
 // heldHosts is attn.db's view of the hosts the control plane holds: the
@@ -51,43 +40,144 @@ type heldHosts interface {
 // records, acknowledged as this attn (attnID). While hosts: can't be read,
 // the hosts db already knows are held as placeholders that never answer,
 // so their agents stay unknown instead of ending as they would for a host
-// config.yaml no longer names.
+// config.yaml no longer names. An ssh host's node is kept at this Mac's
+// Linux build, found beside the daemon's file as it starts.
 func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger) (node.Node, *fleet.Fleet, error) {
 	f := fleet.New(n, localHost(n.Info(), opts.Executable.Path, started, log), log)
-	conns := map[string]wire.Connection{}
 	hosts, unread, _ := config.ReadHosts(opts.Home.Config())
-	names := make([]string, 0, len(hosts))
-	env := hostEnv(os.Environ())
-	for _, h := range hosts {
-		names, conns[h.Name] = append(names, h.Name), execConn{argv: h.Exec, env: env}
-	}
 	if unread != nil {
-		var err error
-		if names, err = heldBy(ctx, db); err != nil {
+		names, err := heldBy(ctx, db)
+		if err != nil {
 			return nil, nil, err
 		}
-		conn := unreadConn{why: fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)}
+		hosts = hosts[:0]
 		for _, name := range names {
-			conns[name] = conn
+			hosts = append(hosts, config.Host{Name: name})
 		}
 		log.Warn("config.yaml's hosts: can't be read; the hosts attn.db has agents on are held, not answering, until it can",
 			"problem", unread.String(), "hosts", len(names))
 	}
-	if len(names) == 0 {
+	if len(hosts) == 0 {
 		return n, f, nil
 	}
-	id, err := attnID(opts.Home)
+	id, err := AttnID(opts.Home)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, name := range names {
-		f.Hold(wire.NewRemote(wire.RemoteOptions{
-			Name: name, Kind: model.HostKindExec, Conn: conns[name],
-			Version: version.Version, Commit: version.Commit, Claims: f, Attn: id, Positions: positions{db}, Log: log,
-		}))
+	if err := knownNodes(ctx, db, f); err != nil {
+		return nil, nil, err
 	}
-	log.Info("holding hosts beside this Mac's node", "hosts", len(names), "attn", id)
+	r := remotes{opts: opts, attn: id, env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
+	for _, h := range hosts {
+		switch {
+		case unread != nil:
+			f.Hold(r.unread(h.Name, fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)))
+		case h.SSH != "":
+			f.Hold(r.ssh(h))
+		default:
+			f.Hold(r.exec(h))
+		}
+	}
+	log.Info("holding hosts beside this Mac's node", "hosts", len(hosts), "attn", id)
 	return f, f, nil
+}
+
+// remotes builds the daemon's hosts.
+type remotes struct {
+	opts      Options
+	attn      string
+	env       []string
+	claims    wire.Claims
+	positions wire.Positions
+	log       *slog.Logger
+	// builds are this Mac's Linux builds, found as the first ssh host is
+	// held.
+	builds *hostinstall.Builds
+}
+
+func (r *remotes) base(name string, kind model.HostKind, conn wire.Connection) wire.RemoteOptions {
+	return wire.RemoteOptions{
+		Name: name, Kind: kind, Conn: conn,
+		Version: version.Version, Commit: version.Commit, Claims: r.claims, Attn: r.attn, Positions: r.positions, Log: r.log,
+	}
+}
+
+func (r *remotes) exec(h config.Host) *wire.Remote {
+	return wire.NewRemote(r.base(h.Name, model.HostKindExec, execConn{argv: h.Exec, env: r.env}))
+}
+
+func (r *remotes) unread(name string, why error) *wire.Remote {
+	return wire.NewRemote(r.base(name, model.HostKindExec, unreadConn{why: why}))
+}
+
+// ssh is an ssh host, upgraded to this Mac's Linux build for its node's
+// architecture whenever its node is of another, under the host's lock.
+func (r *remotes) ssh(h config.Host) *wire.Remote {
+	conn := sshconn.New(sshconn.Options{
+		Destination: h.SSH, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
+		Log: r.log.With("host", h.Name),
+	})
+	if ok, why := conn.Multiplexed(); !ok {
+		r.log.Warn("no ssh multiplexing", "host", h.Name, "why", why)
+	}
+	builds := r.linuxBuilds()
+	inst := &hostinstall.Host{
+		Name: h.Name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(),
+		Attn: r.attn, Version: version.Version, Commit: version.Commit, Log: r.log,
+	}
+	o := r.base(h.Name, model.HostKindSSH, conn)
+	o.SSH = h.SSH
+	o.Upgrade = func(ctx context.Context, step func(string)) error {
+		lockCtx, cancel := context.WithTimeout(ctx, time.Second)
+		lock, err := hostinstall.Lock(lockCtx, r.opts.Home.SSHDir(), h.Name)
+		cancel()
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
+		return restartTakesIt(inst.Upgrade(ctx, step))
+	}
+	o.Expect = func(goos, arch string) (string, string, bool) {
+		b, ok := builds.By[arch]
+		return b.Hash, b.Path, ok && goos == "linux"
+	}
+	return wire.NewRemote(o)
+}
+
+// restartTakesIt says, of a Linux build that changed since the daemon found
+// it, that attn daemon restart takes the new one, before the build's name:
+// the host's why is cut short, and a path is long.
+func restartTakesIt(err error) error {
+	if changed, ok := errors.AsType[*hostinstall.BuildChangedError](err); ok {
+		return fmt.Errorf("%w; attn daemon restart takes the new one: %s", hostinstall.ErrBuildChanged, filepath.Base(changed.Path))
+	}
+	return err
+}
+
+// linuxBuilds finds this Mac's Linux builds beside the daemon's file, once.
+func (r *remotes) linuxBuilds() hostinstall.Builds {
+	if r.builds == nil {
+		b, err := hostinstall.FindBuilds(r.opts.Executable.Path)
+		if err != nil {
+			r.log.Warn("can't find the Linux builds beside the daemon; ssh hosts aren't upgraded", "err", err)
+		}
+		r.log.Info("Linux builds found", "dir", b.Dir, "builds", len(b.By))
+		r.builds = &b
+	}
+	return *r.builds
+}
+
+// knownNodes tells f which host attn.db reads each node's log through:
+// of two hosts reaching one node, that host keeps it.
+func knownNodes(ctx context.Context, db heldHosts, f *fleet.Fleet) error {
+	logs, err := db.HostLogs(ctx)
+	if err != nil {
+		return fmt.Errorf("read where attn stands in its hosts' logs: %w", err)
+	}
+	for _, l := range logs {
+		f.Know(l.Host, l.Node)
+	}
+	return nil
 }
 
 // heldBy returns, by name, every host but this Mac that db follows agents
@@ -152,11 +242,11 @@ func localHost(info node.Info, exe string, started time.Time, log *slog.Logger) 
 	}
 }
 
-// hostEnv is an exec host command's environment: the daemon's minus
-// ATTN_HOME and the variables tying a process to a Claude session, so a
-// node it starts never takes the daemon's home or a session's identity by
-// mistake.
-func hostEnv(environ []string) []string {
+// HostEnv is the environment of the commands that reach a host (ssh, an
+// exec host's command): environ minus ATTN_HOME and the variables tying a
+// process to a Claude session, so a node it starts never takes the
+// daemon's home or a session's identity by mistake.
+func HostEnv(environ []string) []string {
 	env := claude.ScrubEnv(environ)
 	out := env[:0]
 	for _, kv := range env {
@@ -174,136 +264,17 @@ type execConn struct {
 	argv, env []string
 }
 
-// Dial runs the command, which lives as long as the stream, not ctx.
-func (c execConn) Dial(context.Context) (io.ReadWriteCloser, error) {
-	return startExec(c.argv, c.env)
-}
+// lineWait bounds the wait for attn's line on an exec host's stream.
+const lineWait = 30 * time.Second
 
-// execStream is a running exec host command: its stdin and stdout are the
-// stream, and its stderr's last lines say why it ended. Closing the stream
-// kills it and its process group.
-type execStream struct {
-	name   string // the command, as a person reads it
-	cmd    *exec.Cmd
-	stdin  *os.File
-	stdout *os.File
-	stderr *tail
-	exited chan struct{} // closed once Wait returns, waitErr its error
-	// waitErr is the command's exit, read once exited is closed.
-	waitErr error
-
-	closeOnce sync.Once
-	// killed reports that Close sent SIGKILL, which ended the command
-	// unless it had already exited, as its exit status shows.
-	killed atomic.Bool
-}
-
-// startExec starts argv in its own process group, so the stream's end
-// kills whatever it started too. Its pipes are the stream itself, so no
-// exec goroutine sits between them and HTTP/2.
-func startExec(argv, env []string) (*execStream, error) {
-	inR, inW, err := os.Pipe()
+// Dial runs the command and returns the stream from just after attn's
+// line, which ctx bounds the wait for. The command then lives as long as
+// the stream, not ctx.
+func (c execConn) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	s, err := procutil.StartStream(c.argv, c.env)
 	if err != nil {
-		return nil, fmt.Errorf("make the command's stdin: %w", err)
+		return nil, err
 	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("make the command's stdout: %w", err), inR.Close(), inW.Close())
-	}
-	s := &execStream{name: filepath.Base(argv[0]), stdin: inW, stdout: outR, stderr: &tail{max: stderrKeep}, exited: make(chan struct{})}
-	// Not CommandContext: the command lives as long as the stream, whatever
-	// dialed it.
-	s.cmd = exec.Command(argv[0], argv[1:]...) //nolint:gosec,noctx // G204: config.yaml's argv, run whole as the person wrote it
-	s.cmd.Env = env
-	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = inR, outW, s.stderr
-	s.cmd.WaitDelay = execWaitDelay
-	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	startErr := s.cmd.Start()
-	// The command holds its own pipe ends now, or never will.
-	closeErr := errors.Join(inR.Close(), outW.Close())
-	if startErr != nil {
-		return nil, errors.Join(fmt.Errorf("run %s: %w", argv[0], startErr), inW.Close(), outR.Close(), closeErr)
-	}
-	go func() {
-		s.waitErr = s.cmd.Wait()
-		close(s.exited)
-	}()
-	return s, nil
-}
-
-func (s *execStream) Read(p []byte) (int, error)  { return s.stdout.Read(p) }
-func (s *execStream) Write(p []byte) (int, error) { return s.stdin.Write(p) }
-
-// Close kills the command and its group, unless it already exited, and
-// waits for it.
-func (s *execStream) Close() error {
-	s.closeOnce.Do(func() {
-		select {
-		case <-s.exited:
-		default:
-			s.killed.Store(true)
-			// It may exit as it is killed; either way it is gone.
-			_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
-		}
-		_, _ = s.stdin.Close(), s.stdout.Close()
-		<-s.exited
-	})
-	return nil
-}
-
-// EndedBecause returns why the command ended, once the stream is closed:
-// its last stderr lines, after its exit status if it exited by itself; nil
-// when it was killed or exited 0 without saying anything.
-func (s *execStream) EndedBecause() error {
-	<-s.exited
-	words, killed := s.stderr.lastLines(stderrLines), s.killed.Load() && signalled(s.waitErr, syscall.SIGKILL)
-	switch {
-	case words == "" && (killed || s.waitErr == nil):
-		return nil
-	case words == "":
-		return fmt.Errorf("%s exited: %w", s.name, s.waitErr)
-	case killed || s.waitErr == nil:
-		return fmt.Errorf("%s said: %s", s.name, words)
-	}
-	return fmt.Errorf("%s exited (%w): %s", s.name, s.waitErr, words)
-}
-
-// signalled reports whether exit error err says sig ended the command.
-func signalled(err error, sig syscall.Signal) bool {
-	exit, ok := errors.AsType[*exec.ExitError](err)
-	if !ok {
-		return false
-	}
-	status, ok := exit.Sys().(syscall.WaitStatus)
-	return ok && status.Signaled() && status.Signal() == sig
-}
-
-// tail keeps the last max bytes written to it.
-type tail struct {
-	max int
-	mu  sync.Mutex
-	b   []byte
-}
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.b = append(t.b, p...)
-	if over := len(t.b) - t.max; over > 0 {
-		t.b = t.b[over:]
-	}
-	return len(p), nil
-}
-
-// lastLines returns its last n non-blank lines, joined on one line.
-func (t *tail) lastLines(n int) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	var lines []string
-	for line := range strings.SplitSeq(string(t.b), "\n") {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, strings.TrimSpace(line))
-		}
-	}
-	return strings.Join(lines[max(0, len(lines)-n):], " · ")
+	stream, _, err := wire.AfterLine(ctx, s, lineWait)
+	return stream, err
 }

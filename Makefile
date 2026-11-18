@@ -23,8 +23,10 @@ BIN_DIR       := bin
 # make test-linux runs a container per architecture; amd64 is emulated on
 # Apple silicon.
 LINUX_ARCHS   := arm64 amd64
-# The image the Linux tests run in, built from test/linux/Dockerfile.
+# The image the Linux tests run in, built from test/linux/Dockerfile, and
+# the one make test-ssh-linux adds as a host, from test/linux/sshd.Dockerfile.
 LINUX_IMAGE   := attn-test-linux
+SSH_IMAGE     := attn-test-sshd
 
 # go test's -timeout per package. The e2e tests take about 7 minutes and
 # get their own bound; make test-linux allows longer, since emulation is
@@ -54,13 +56,15 @@ help:
 
 ## build: build attn into ./bin, and the Linux node beside it (attn-linux-amd64, attn-linux-arm64)
 # Always runs go build; its cache decides what is stale. The Linux builds
-# are static (no cgo) so they run on any host's libc.
+# are static (no cgo) so they run on any host's libc. They are written
+# first: a daemon finds them as it starts, and the first command after
+# bin/attn changes replaces the daemon.
 .PHONY: build
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn .
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn-linux-amd64 .
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn-linux-arm64 .
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn .
 
 ## test: run unit tests under -race (no network, never the real claude)
 .PHONY: test
@@ -98,6 +102,23 @@ test-remote-linux: $(LINUX_ARCHS:%=test-remote-linux-%)
 $(LINUX_ARCHS:%=test-remote-linux-%): test-remote-linux-%:
 	docker build --quiet --platform linux/$* --build-arg GO_VERSION=$(GO_VERSION) -t $(LINUX_IMAGE):$* test/linux
 	ATTN_E2E_REMOTE_LINUX=$* $(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=e2e -run '^TestANodeInALinuxContainer$$' ./test/e2e/...
+
+## test-ssh-linux: attn host add, upgrades and remove against an sshd container, arm64 then amd64 (test-ssh-linux-<arch> for one); needs Docker
+# The image is test/linux/sshd.Dockerfile's plain target. The test reaches
+# it by ssh with a key and config of its own alone, never ~/.ssh, and
+# stops the container when it ends.
+.PHONY: test-ssh-linux $(LINUX_ARCHS:%=test-ssh-linux-%)
+test-ssh-linux: $(LINUX_ARCHS:%=test-ssh-linux-%)
+
+$(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
+	docker build --quiet --platform linux/$* --target plain -t $(SSH_IMAGE):plain-$* -f test/linux/sshd.Dockerfile test/linux
+	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^TestAnSSHHost$$' ./test/e2e/...
+
+## test-ssh-linux-systemd: the same against an sshd container with systemd as its init (privileged), arm64; needs Docker
+.PHONY: test-ssh-linux-systemd
+test-ssh-linux-systemd:
+	docker build --quiet --platform linux/arm64 --target systemd -t $(SSH_IMAGE):systemd-arm64 -f test/linux/sshd.Dockerfile test/linux
+	ATTN_E2E_SSH_SYSTEMD=arm64 $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^TestAnSSHHostUnderSystemd$$' ./test/e2e/...
 
 ## vet: go vet, including the e2e test
 .PHONY: vet

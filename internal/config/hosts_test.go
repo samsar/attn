@@ -30,7 +30,7 @@ func TestParseHosts(t *testing.T) {
 		{name: "beside the other settings", file: "keys:\n  archived: A\nhosts:\n  box: {exec: [ssh, box]}\nmouse: on\n",
 			hosts: []Host{{Name: "box", Exec: []string{"ssh", "box"}}}},
 		{name: "not a mapping", file: "hosts: [box]\n",
-			errs: []string{"1:8: hosts: names each host with how attn reaches it, such as box: {exec: [ssh, box, attn, node, dial-stdio]}"}},
+			errs: []string{"1:8: hosts: names each host with how attn reaches it, such as box: {ssh: dev@box}"}},
 		{name: "local", file: "hosts:\n  local:\n    exec: [ssh, mac]\n", errs: []string{"2:3: hosts: local is this Mac's name in attn; give the host another"}},
 		{name: "capitals", file: "hosts:\n  Box:\n    exec: [ssh, box]\n",
 			errs: []string{`2:3: hosts: "Box" isn't a host's name: lower-case letters, digits and -, at most 32`}},
@@ -39,11 +39,10 @@ func TestParseHosts(t *testing.T) {
 		{name: "a name that is a list", file: "hosts:\n  [box]: {exec: [ssh]}\n",
 			errs: []string{"2:3: hosts: a host's name is a word of lower-case letters, digits and -, such as box"}},
 		{name: "twice", file: "hosts:\n  box: {exec: [ssh, box]}\n  box: {exec: [ssh, box2]}\n", errs: []string{"3:3: hosts: box is given twice"}},
-		{name: "a host that is a list", file: "hosts:\n  box: [ssh, box]\n",
-			errs: []string{"2:8: box: give it exec:, the command that reaches attn node dial-stdio there"}},
-		{name: "no exec", file: "hosts:\n  box: {}\n", errs: []string{"2:3: box: give it exec:, the command that reaches attn node dial-stdio there"}},
-		{name: "another kind", file: "hosts:\n  box:\n    ssh: box\n",
-			errs: []string{`3:5: box: there is no "ssh"; a host has exec:`, "2:3: box: give it exec:, the command that reaches attn node dial-stdio there"}},
+		{name: "a host that is a list", file: "hosts:\n  box: [ssh, box]\n", errs: []string{"2:8: box" + giveIt}},
+		{name: "no way in", file: "hosts:\n  box: {}\n", errs: []string{"2:3: box" + giveIt}},
+		{name: "another kind", file: "hosts:\n  box:\n    docker: box\n",
+			errs: []string{`3:5: box: there is no "docker"; a host has ssh: or exec:`, "2:3: box" + giveIt}},
 		{name: "exec twice", file: "hosts:\n  box:\n    exec: [ssh, box]\n    exec: [ssh, box2]\n", errs: []string{"4:5: box: exec: is given twice"}},
 		{name: "exec of nothing", file: "hosts:\n  box:\n    exec: []\n",
 			errs: []string{"3:11: box: exec: give it the command as a list, such as [ssh, box, attn, node, dial-stdio]"}},
@@ -59,7 +58,52 @@ func TestParseHosts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, problems := Parse([]byte(tt.file))
-			if !slices.EqualFunc(f.Hosts, tt.hosts, func(a, b Host) bool { return a.Name == b.Name && slices.Equal(a.Exec, b.Exec) }) {
+			if !slices.EqualFunc(f.Hosts, tt.hosts, Host.same) {
+				t.Errorf("hosts = %+v, want %+v", f.Hosts, tt.hosts)
+			}
+			var errs []string
+			for _, p := range problems {
+				errs = append(errs, fmt.Sprintf("%d:%d: %s", p.Line, p.Column, p.Message))
+			}
+			if !slices.Equal(errs, tt.errs) {
+				t.Errorf("problems:\n got %q\nwant %q", errs, tt.errs)
+			}
+		})
+	}
+}
+
+// A host's ssh: is a destination as ssh takes it, which attn passes on
+// whole: never an option, nor anything but letters, digits and ._-@:[]/;
+// a host has it or exec:, never both. Each problem at its line and column.
+func TestParseSSHHosts(t *testing.T) {
+	long := strings.Repeat("a", 256)
+	tests := []struct {
+		name, file string
+		hosts      []Host
+		errs       []string
+	}{
+		{name: "an alias", file: "hosts:\n  box:\n    ssh: box\n", hosts: []Host{{Name: "box", SSH: "box"}}},
+		{name: "user and host", file: "hosts:\n  box: {ssh: dev@box.exe.xyz}\n", hosts: []Host{{Name: "box", SSH: "dev@box.exe.xyz"}}},
+		{name: "a URL", file: "hosts:\n  box: {ssh: \"ssh://dev@[fe80::1]:2222\"}\n", hosts: []Host{{Name: "box", SSH: "ssh://dev@[fe80::1]:2222"}}},
+		{name: "beside an exec host", file: "hosts:\n  box: {ssh: box}\n  dev: {exec: [ssh, dev]}\n",
+			hosts: []Host{{Name: "box", SSH: "box"}, {Name: "dev", Exec: []string{"ssh", "dev"}}}},
+		{name: "an option", file: "hosts:\n  box: {ssh: -oProxyCommand=evil}\n",
+			errs: []string{`2:14: box: ssh: "-oProxyCommand=evil" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+		{name: "spaces", file: "hosts:\n  box: {ssh: dev box}\n",
+			errs: []string{`2:14: box: ssh: "dev box" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+		{name: "empty", file: "hosts:\n  box: {ssh: ''}\n", errs: []string{"2:14: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
+		{name: "nothing", file: "hosts:\n  box:\n    ssh:\n", errs: []string{"3:9: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
+		{name: "a list", file: "hosts:\n  box: {ssh: [dev, box]}\n", errs: []string{"2:14: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
+		{name: "too long", file: "hosts:\n  box: {ssh: " + long + "}\n",
+			errs: []string{`2:14: box: ssh: "` + long + `" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+		{name: "both", file: "hosts:\n  box:\n    ssh: box\n    exec: [ssh, box]\n", errs: []string{"4:5: box: give it ssh: or exec:, not both"}},
+		{name: "ssh twice", file: "hosts:\n  box:\n    ssh: box\n    ssh: box2\n", errs: []string{"4:5: box: ssh: is given twice"}},
+		{name: "an unknown key", file: "hosts:\n  box:\n    ssh: box\n    port: 22\n", errs: []string{`4:5: box: there is no "port"; a host has ssh: or exec:`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, problems := Parse([]byte(tt.file))
+			if !slices.EqualFunc(f.Hosts, tt.hosts, Host.same) {
 				t.Errorf("hosts = %+v, want %+v", f.Hosts, tt.hosts)
 			}
 			var errs []string

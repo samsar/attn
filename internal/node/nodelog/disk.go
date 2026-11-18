@@ -32,8 +32,9 @@ const (
 // doesn't serve until it reads again.
 var errBroken = errors.New("the log can't be read")
 
-// meta is log.json. Follows is empty until an attn acknowledges the log.
-type meta struct {
+// Meta is log.json, as a node writes it in its log's directory. Follows
+// is empty until an attn acknowledges the log.
+type Meta struct {
 	Format  int       `json:"format"`
 	Node    string    `json:"node"`
 	Epoch   string    `json:"epoch"`
@@ -66,7 +67,7 @@ type entry struct {
 
 // stored is a log as read from its directory.
 type stored struct {
-	meta    meta
+	meta    Meta
 	base    base
 	segs    []segment
 	entries []entry

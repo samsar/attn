@@ -1,17 +1,16 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,84 +19,15 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/fleet"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/store"
 )
-
-// An exec host's command is the stream: its stdin comes back on its
-// stdout. Closing the stream kills it and its whole group; a command Close
-// killed gives no reason for ending.
-func TestExecStream(t *testing.T) {
-	s, err := startExec([]string{"/bin/sh", "-c", "sleep 60 & echo $!; exec cat"}, os.Environ())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := bufio.NewReader(s)
-	line, err := lines.ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil {
-		t.Fatalf("the child's pid: %q", line)
-	}
-	if _, err := io.WriteString(s, "ping\n"); err != nil {
-		t.Fatal(err)
-	}
-	if echo, err := lines.ReadString('\n'); err != nil || echo != "ping\n" {
-		t.Errorf("echoed %q, %v", echo, err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if why := s.EndedBecause(); why != nil {
-		t.Errorf("a command Close killed ended because %v", why)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for syscall.Kill(child, 0) == nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("the command's child %d outlived the stream", child)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// A command exiting by itself ends the stream, explained by its exit
-// status and last stderr lines, or by its status alone when silent. The
-// stream is closed as its end is read, as a session does, possibly before
-// Wait reports the exit; its status still shows it exited by itself.
-func TestExecStreamEndedBecause(t *testing.T) {
-	for _, c := range []struct {
-		script, want string
-	}{
-		{"echo starting >&2; echo 'Error response from daemon: container attn-box is not running' >&2; exit 1",
-			"sh exited (exit status 1): starting · Error response from daemon: container attn-box is not running"},
-		{"echo nope >&2; exit 3", "sh exited (exit status 3): nope"},
-		{"exit 3", "sh exited: exit status 3"},
-		{"echo 'attn: no route' >&2", "sh said: attn: no route"},
-	} {
-		s, err := startExec([]string{"/bin/sh", "-c", c.script}, os.Environ())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if b, err := io.ReadAll(s); err != nil || len(b) != 0 {
-			t.Errorf("%s: read %q, %v", c.script, b, err)
-		}
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if why := s.EndedBecause(); why == nil || why.Error() != c.want {
-			t.Errorf("%s: ended because %v, want %q", c.script, why, c.want)
-		}
-	}
-	if _, err := startExec([]string{"/no/such/command"}, os.Environ()); err == nil || !strings.Contains(err.Error(), "run /no/such/command") {
-		t.Errorf("a command that isn't there: %v", err)
-	}
-}
 
 // The command runs in the daemon's environment minus ATTN_HOME and the
 // variables tying a process to a Claude session.
 func TestHostEnv(t *testing.T) {
-	env := hostEnv([]string{"PATH=/usr/bin", "ATTN_HOME=/Users/test/.attn", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"})
+	env := HostEnv([]string{"PATH=/usr/bin", "ATTN_HOME=/Users/test/.attn", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"})
 	if want := []string{"PATH=/usr/bin", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"}; !slices.Equal(env, want) {
 		t.Errorf("env %q, want %q", env, want)
 	}
@@ -177,6 +107,96 @@ func TestWithHosts(t *testing.T) {
 	if again, err := os.ReadFile(h.AttnIDFile()); err != nil || string(again) != string(id) {
 		t.Errorf("its id held again: %q, %v; was %q", again, err, id)
 	}
+}
+
+// attn host add and a daemon starting may mint this attn's id at once:
+// each gets the one id kept, and nothing else is left beside it.
+func TestAnIDMintedOnce(t *testing.T) {
+	h := home.Home{Path: t.TempDir()}
+	ids := make([]string, 8)
+	var minting sync.WaitGroup
+	for i := range ids {
+		minting.Go(func() {
+			id, err := AttnID(h)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		})
+	}
+	minting.Wait()
+	kept, err := os.ReadFile(h.AttnIDFile())
+	if err != nil || slices.ContainsFunc(ids, func(id string) bool { return id+"\n" != string(kept) }) {
+		t.Errorf("kept %q, %v; minted %q", kept, err, ids)
+	}
+	if entries, err := os.ReadDir(h.Path); err != nil || len(entries) != 1 {
+		t.Errorf("beside the id: %v, %v", entries, err)
+	}
+}
+
+// An ssh host is held as one, its destination shown, connecting; attn.db's
+// positions name which host each node belongs to.
+func TestWithAnSSHHost(t *testing.T) {
+	h := shortHome(t)
+	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	logs := &lockedBuffer{}
+	_, hosts, _ := withHostsIn(t, h, "hosts:\n  vm:\n    ssh: dev@vm.example\n  lab: {exec: [/bin/false]}\n", nil, logs)
+	list := hosts.Hosts()
+	if len(list) != 3 || list[1].Name != "vm" || list[1].Kind != model.HostKindSSH || list[1].SSH != "dev@vm.example" || list[1].State != model.HostConnecting ||
+		list[2].Kind != model.HostKindExec || list[2].SSH != "" {
+		t.Errorf("hosts %+v", list)
+	}
+	if !strings.Contains(logs.String(), `"msg":"Linux builds found"`) {
+		t.Errorf("log %s", logs)
+	}
+}
+
+// A Linux build that changed since the daemon found it fails the upgrade
+// saying attn daemon restart takes the new one, before the build's name,
+// whole within the host's why however long the build's path and the
+// host's name.
+func TestABuildChangedSaysTheRemedyFirst(t *testing.T) {
+	path := "/Users/someone/src/github.com/some/attn/bin/attn-linux-amd64"
+	if len(path) != 60 {
+		t.Fatalf("a path of %d", len(path))
+	}
+	changed := fmt.Errorf("open it: %w", &hostinstall.BuildChangedError{Path: path, How: "is another file now"})
+	err := restartTakesIt(changed)
+	if want := "the Linux build changed since attn found it; attn daemon restart takes the new one: attn-linux-amd64"; err.Error() != want ||
+		!errors.Is(err, hostinstall.ErrBuildChanged) {
+		t.Errorf("%v; want %q", err, want)
+	}
+	if other := errors.New("the host took no byte for 1m0s"); restartTakesIt(other).Error() != other.Error() {
+		t.Errorf("another error changed: %v", restartTakesIt(other))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := wire.NewRemote(wire.RemoteOptions{
+			Name: strings.Repeat("h", 32), Kind: model.HostKindSSH, SSH: "dev@box", Conn: noAttnConn{},
+			Version: strings.Repeat("v", 30), Commit: "abcdef1234", Log: slog.New(slog.DiscardHandler),
+			Expect: func(string, string) (string, string, bool) { return strings.Repeat("ab", 32), path, true },
+			Upgrade: func(_ context.Context, step func(string)) error {
+				step("pushing the build")
+				return restartTakesIt(changed)
+			},
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _ = r.Run(ctx) }()
+		synctest.Wait()
+		got := r.Status()
+		if got.State != model.HostRefused || !strings.Contains(got.Why, "; attn daemon restart takes the new one: attn-linux-amd64") {
+			t.Errorf("%s: %q", got.State, got.Why)
+		}
+	})
+}
+
+// noAttnConn is a host whose dial finds no attn there.
+type noAttnConn struct{}
+
+func (noAttnConn) Dial(context.Context) (io.ReadWriteCloser, error) {
+	return nil, fmt.Errorf("%w: sh: attn: not found", wire.ErrNoAttn)
 }
 
 // While hosts: can't be read (bad YAML, a problem in hosts:), the hosts

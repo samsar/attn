@@ -11,8 +11,9 @@ import (
 	"github.com/samsar/attn/internal/node"
 )
 
-// hostsServed is this Mac and three hosts: one offline, one connected
-// (clock a little behind, a gap in its log), one refused.
+// hostsServed is this Mac and five hosts: one offline, one connected
+// (clock a little behind, a gap in its log), one refused, and two ssh
+// hosts, one kept by systemd and one upgrading.
 type hostsServed struct{}
 
 func (hostsServed) For(string) (node.Node, bool) { return nil, false }
@@ -32,13 +33,20 @@ func (hostsServed) Hosts() []model.Host {
 				Why: "the node's log passed its 16 MiB cap with no attn acknowledging it"}},
 		{Name: "old", Kind: model.HostKindExec, State: model.HostRefused, Since: cliNow, Node: old,
 			Why: "refused: old runs attn 0.9.0 (abc1234), this Mac dev (abc1234): /node/v0 needs the same build"},
+		{Name: "vm", Kind: model.HostKindSSH, State: model.HostConnected, Node: build("n-0123456789cd", "vm", "linux", "amd64", 0), SSH: "dev@vm.exe.xyz",
+			Kept: &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
+			Tmux: &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}},
+		{Name: "pi", Kind: model.HostKindSSH, State: model.HostUpgrading, Since: cliNow, Why: "upgrading attn there", SSH: "pi", Node: old,
+			Kept: &model.HostKept{By: model.KeptDetached}, Tmux: &model.HostTmux{Version: "3.5a", Starts: true},
+			Upgrade: &model.HostUpgrade{To: "dev (abc1234)", Step: "pushing the build", Since: cliNow}},
 	}
 }
 
 // attn host list prints each host, this Mac first: how attn reaches it,
-// its state, machine, system, build and clock skew, aligned; then why
-// each disconnected host is down and each host's last gap. --json prints
-// it as the API serves it.
+// its state, machine, system, build and clock skew, aligned; then how
+// each ssh host runs, why each disconnected host is down (or what its
+// upgrade is doing), and each host's last gap. --json prints it as the
+// API serves it.
 func TestHostList(t *testing.T) {
 	n := apitest.NewNode(node.Snapshot{Health: healthy})
 	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
@@ -52,16 +60,21 @@ func TestHostList(t *testing.T) {
 		"dev    exec   offline since " + since + "  –         –             –                –\n" +
 		"box    exec   connected               box       linux/arm64   dev (abc1234)    1.2s behind\n" +
 		"old    exec   refused                 old       linux/amd64   0.9.0 (abc1234)  in step\n" +
+		"vm     ssh    connected               vm        linux/amd64   dev (abc1234)    in step\n" +
+		"pi     ssh    upgrading               old       linux/amd64   0.9.0 (abc1234)  in step\n" +
 		"\n" +
+		"vm: ssh dev@vm.exe.xyz · kept by systemd (attn-node.service) · tmux 3.4 there is too old for attn to start agents (3.5 or later)\n" +
+		"pi: ssh pi · kept detached · tmux 3.5a there\n" +
 		"dev: ssh exited (exit status 255): ssh: connect to host dev port 22: Connection refused\n" +
 		"old: refused: old runs attn 0.9.0 (abc1234), this Mac dev (abc1234): /node/v0 needs the same build\n" +
+		"pi: upgrading attn there to dev (abc1234): pushing the build\n" +
 		"box: a gap from " + from + " to " + since + ", 37 records: the node's log passed its 16 MiB cap with no attn acknowledging it\n"
 	if code := c.run("host", "list"); code != 0 || c.stdout.String() != want {
 		t.Errorf("attn host list: exit %d\n%s\nwant\n%s\nstderr %s", code, c.stdout.String(), want, c.stderr.String())
 	}
 	c = &testCLI{t: t}
 	var got model.Hosts
-	if code := c.run("host", "list", "--json"); code != 0 || json.Unmarshal(c.stdout.Bytes(), &got) != nil || len(got.Hosts) != 4 || got.Hosts[1].Why == "" {
+	if code := c.run("host", "list", "--json"); code != 0 || json.Unmarshal(c.stdout.Bytes(), &got) != nil || len(got.Hosts) != 6 || got.Hosts[1].Why == "" {
 		t.Errorf("attn host list --json: exit %d\n%s", code, c.stdout.String())
 	}
 }

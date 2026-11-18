@@ -100,9 +100,12 @@ type testCLI struct {
 	removed   bool
 	loaded    bool
 	// stopped is the pid attn daemon stop finds; restarted is what attn daemon
-	// restart does.
-	stopped   int
-	restarted daemon.Restarted
+	// restart does, and restarts how often it ran. ensureHome, when set,
+	// makes the home as the daemon's start does.
+	stopped    int
+	restarted  daemon.Restarted
+	restarts   int
+	ensureHome func(home.Home) error
 	// stdin is a hook's input, and ancestry the processes above it.
 	stdin    string
 	ancestry []string
@@ -128,6 +131,10 @@ type testCLI struct {
 	ghosttyAsked int
 	rexWindow    func(ctx context.Context, pane string) (string, error)
 	rexAsked     []string
+	// side is the ssh host attn host add, take and remove reach, and fleet
+	// the daemon's hosts, which a restart connects.
+	side  *fakeSide
+	fleet *vmFleet
 }
 
 type execCall struct {
@@ -204,12 +211,24 @@ var tmux38 = tmux.Binary{Path: "/opt/homebrew/Cellar/tmux/3.8/bin/tmux", Version
 
 func (c *testCLI) deps() deps {
 	return deps{
-		ensureDaemon: func(context.Context, home.Home) (daemon.Upgrade, error) {
+		ensureDaemon: func(_ context.Context, h home.Home) (daemon.Upgrade, error) {
 			c.ensured++
+			if c.ensureHome != nil {
+				if err := c.ensureHome(h); err != nil {
+					return daemon.Upgrade{}, err
+				}
+			}
 			return c.upgrade, nil
 		},
 		stopDaemon: func(context.Context, home.Home) (int, error) { return c.stopped, nil },
 		restartDaemon: func(context.Context, home.Home) (daemon.Restarted, error) {
+			c.restarts++
+			if c.fleet != nil {
+				c.fleet.set(model.HostConnected)
+			}
+			if c.side != nil {
+				c.side.steps = append(c.side.steps, "restart")
+			}
 			return c.restarted, nil
 		},
 		newClient:  client.New,
@@ -284,15 +303,29 @@ func (c *testCLI) deps() deps {
 			}
 			return c.rexWindow(ctx, pane)
 		},
+		// Only the host the test sets; never ssh.
+		host: func(_ home.Home, name, dest string) (hostSide, error) {
+			if c.side == nil {
+				return nil, errors.New("no host in this test")
+			}
+			c.side.reached = append(c.side.reached, name+" "+dest)
+			return c.side, nil
+		},
 	}
 }
 
 func (c *testCLI) run(args ...string) int {
 	c.t.Helper()
+	return c.runIn(c.t.Context(), args...)
+}
+
+// runIn runs the command until ctx ends.
+func (c *testCLI) runIn(ctx context.Context, args ...string) int {
+	c.t.Helper()
 	c.stdout.Reset()
 	c.stderr.Reset()
 	d := c.deps()
-	return run(c.t.Context(), newRootCmd(d), args, &c.stdout, &c.stderr)
+	return run(ctx, newRootCmd(d), args, &c.stdout, &c.stderr)
 }
 
 // boardRuns is the fixture board: one agent of each kind the board shows,

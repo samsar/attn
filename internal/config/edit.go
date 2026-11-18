@@ -393,8 +393,7 @@ func sameSettings(a, b File, skip string) bool {
 			return false
 		}
 	}
-	return a.Harnesses == b.Harnesses &&
-		slices.EqualFunc(a.Hosts, b.Hosts, func(x, y Host) bool { return x.Name == y.Name && slices.Equal(x.Exec, y.Exec) })
+	return a.Harnesses == b.Harnesses && slices.EqualFunc(a.Hosts, b.Hosts, Host.same)
 }
 
 // entryKeys maps each entry's name to its keys.
@@ -408,4 +407,143 @@ func entryKeys(entries []keys.Entry) map[string][]string {
 		out[e.Name] = names
 	}
 	return out
+}
+
+// EditHosts returns config.yaml's data with host h added to hosts:, or,
+// with h nil, the host named name dropped. Only that host's lines change:
+// a dropped host's lines go, and an added one goes after the last host,
+// indented as they are, or under a new hosts: at the end. data must parse
+// without problems, and hosts: be written in blocks, not braces. The
+// result is parsed back and must give the hosts asked for, with every
+// other setting and key as it was, or EditHosts fails with ErrCantEdit.
+// An added host is an ssh host; exec hosts are written by hand.
+func EditHosts(data []byte, name string, h *Host) ([]byte, error) {
+	before, problems := Parse(data)
+	switch {
+	case len(problems) > 0:
+		return nil, fmt.Errorf("%w: line %d: %s", ErrCantEdit, problems[0].Line, problems[0].Message)
+	case oddBreak.Match(data):
+		return nil, errOddBreaks
+	}
+	want := slices.DeleteFunc(slices.Clone(before.Hosts), func(x Host) bool { return x.Name == name })
+	if h != nil {
+		if len(want) != len(before.Hosts) {
+			return nil, fmt.Errorf("%w: hosts: names %s already", ErrCantEdit, name)
+		}
+		want = append(want, *h)
+	} else if len(want) == len(before.Hosts) {
+		return data, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCantEdit, err)
+	}
+	l := layout{lines: splitLines(string(data))}
+	edit, err := l.hostsEdit(&doc, name, h)
+	if err != nil {
+		return nil, err
+	}
+	out := apply(l.lines, []lineEdit{edit})
+	after, err := readBack(out)
+	if err != nil {
+		return nil, err
+	}
+	expected := before
+	expected.Hosts = want
+	if !sameSettings(after, expected, "") || after.Chief != before.Chief || !maps.EqualFunc(entryKeys(after.Keys), entryKeys(before.Keys), slices.Equal) {
+		return nil, errNotAsMade
+	}
+	return out, nil
+}
+
+// hostsEdit returns the edit adding h to hosts: in doc, or dropping host
+// name with h nil.
+func (l layout) hostsEdit(doc *yaml.Node, name string, h *Host) (lineEdit, error) {
+	var root *yaml.Node
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		root = doc.Content[0]
+	}
+	if root != nil && root.Style&yaml.FlowStyle != 0 {
+		return lineEdit{}, fmt.Errorf("%w: it is written in braces; write each setting on a line of its own", ErrCantEdit)
+	}
+	indent := ""
+	if root != nil && len(root.Content) > 0 {
+		indent = strings.Repeat(" ", root.Content[0].Column-1)
+	}
+	for i := 0; root != nil && i+1 < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		if k.Value != hostsSetting {
+			continue
+		}
+		limit := len(l.lines)
+		if i+2 < len(root.Content) {
+			limit = root.Content[i+2].Line - 1
+		}
+		if h == nil {
+			return l.dropHost(k, v, name, limit)
+		}
+		return l.addHost(k, v, *h, limit)
+	}
+	if h == nil {
+		return lineEdit{}, fmt.Errorf("%w: hosts: names no %s", ErrCantEdit, name)
+	}
+	return l.insert(len(l.lines), slices.Concat([]string{indent + hostsSetting + ":\n"}, hostLines(indent+"  ", *h))), nil
+}
+
+// addHost returns the edit adding h to hosts: (key k, value v), whose
+// section ends before line limit.
+func (l layout) addHost(k, v *yaml.Node, h Host, limit int) (lineEdit, error) {
+	switch {
+	case isNull(v):
+		if rest := afterColon(l.lines[k.Line-1]); rest != "" && !strings.HasPrefix(rest, "#") {
+			return lineEdit{}, fmt.Errorf("%w: hosts: has %s after it; write it with nothing after it, and each host below", ErrCantEdit, rest)
+		}
+		return l.insert(k.Line, hostLines(strings.Repeat(" ", k.Column-1)+"  ", h)), nil
+	case v.Kind != yaml.MappingNode || v.Style&yaml.FlowStyle != 0 || len(v.Content) == 0:
+		return lineEdit{}, fmt.Errorf("%w: hosts: is written in braces; write each host on lines of its own, then attn can change them", ErrCantEdit)
+	}
+	last := l.lastContent(v.Content[len(v.Content)-2].Line-1, limit)
+	return l.insert(last+1, hostLines(strings.Repeat(" ", v.Content[0].Column-1), h)), nil
+}
+
+// dropHost returns the edit dropping host name from hosts: (key k, value
+// v), whose section ends before line limit. A hosts: left with no host, on
+// a line with nothing else, goes too.
+func (l layout) dropHost(k, v *yaml.Node, name string, limit int) (lineEdit, error) {
+	if v.Kind != yaml.MappingNode || v.Style&yaml.FlowStyle != 0 {
+		return lineEdit{}, fmt.Errorf("%w: hosts: is written in braces; write each host on lines of its own, then attn can change them", ErrCantEdit)
+	}
+	for i := 0; i+1 < len(v.Content); i += 2 {
+		if v.Content[i].Value != name {
+			continue
+		}
+		next := limit
+		if i+2 < len(v.Content) {
+			next = v.Content[i+2].Line - 1
+		}
+		start := v.Content[i].Line - 1
+		edit := lineEdit{from: start, to: l.lastContent(start, next)}
+		if len(v.Content) == 2 && start == k.Line && afterColon(l.lines[k.Line-1]) == "" {
+			edit.from = k.Line - 1
+		}
+		return edit, nil
+	}
+	return lineEdit{}, fmt.Errorf("%w: hosts: names no %s", ErrCantEdit, name)
+}
+
+// hostLines are an ssh host's lines, its name at indent.
+func hostLines(indent string, h Host) []string {
+	return []string{indent + h.Name + ":\n", indent + "  " + sshKey + ": " + destinationScalar(h.SSH) + "\n"}
+}
+
+// plainDestination is a destination YAML reads back as itself unquoted.
+var plainDestination = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@:/-]*$`)
+
+// destinationScalar writes dest as YAML reads it back: plain where it
+// can be, else quoted.
+func destinationScalar(dest string) string {
+	if plainDestination.MatchString(dest) && !slices.Contains(yamlWords, strings.ToLower(dest)) {
+		return dest
+	}
+	return strconv.Quote(dest)
 }

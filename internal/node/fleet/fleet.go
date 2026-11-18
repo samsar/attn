@@ -58,9 +58,11 @@ type Fleet struct {
 	changed chan struct{} // cap 1; signalled when any node's Changed fires
 
 	mu sync.Mutex
-	// claims maps node id to the host that reaches it; odd records the
-	// dropped run keys already logged, by host.
+	// claims maps node id to the host that reaches it; known, node id to
+	// the host attn.db reads its log through; odd records the dropped run
+	// keys already logged, by host.
 	claims map[string]string
+	known  map[string]string
 	odd    map[string]bool
 }
 
@@ -69,8 +71,14 @@ type Fleet struct {
 func New(local node.Node, self model.Host, log *slog.Logger) *Fleet {
 	return &Fleet{
 		local: local, self: self, byName: map[string]Member{}, log: log,
-		changed: make(chan struct{}, 1), claims: map[string]string{}, odd: map[string]bool{},
+		changed: make(chan struct{}, 1), claims: map[string]string{}, known: map[string]string{}, odd: map[string]bool{},
 	}
+}
+
+// Know records that attn.db reads node id's log through host: of two
+// hosts that reach that node, host keeps it. Call it before Run.
+func (f *Fleet) Know(host, id string) {
+	f.known[id] = host
 }
 
 // Hold adds m to the fleet. Call it before Run.
@@ -79,13 +87,17 @@ func (f *Fleet) Hold(m Member) {
 	f.byName[m.Name()] = m
 }
 
-// Claim assigns node id to host, unless another host already reaches it:
-// a node belongs to one host so its runs show on the board once.
+// Claim assigns node id to host, unless another host already reaches it,
+// or is the one attn.db reads its log through (Know): a node belongs to
+// one host so its runs show on the board once.
 func (f *Fleet) Claim(host, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if other, ok := f.claims[id]; ok && other != host {
 		return fmt.Errorf("%s reaches the node %s already, which %s reaches too: a node is one host's", other, id, host)
+	}
+	if other, ok := f.known[id]; ok && other != host && f.byName[other] != nil {
+		return fmt.Errorf("%s reaches the node %s, which %s reaches too: a node is one host's, and attn follows it as %s", other, id, host, other)
 	}
 	f.claims[id] = host
 	return nil

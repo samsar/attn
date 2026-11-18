@@ -1,0 +1,522 @@
+package cmd
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/node/sshconn"
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/safefile"
+	"github.com/samsar/attn/internal/textutil"
+	"github.com/samsar/attn/internal/version"
+)
+
+const (
+	// connectWait bounds the wait for a host put there to be connected.
+	connectWait = 30 * time.Second
+	// helloWait bounds the new node's handshake; cleanupWait the removal
+	// of what a failed add made.
+	helloWait   = 30 * time.Second
+	cleanupWait = time.Minute
+	// lockQuiet is how long a command waits for the host's lock before
+	// saying it waits.
+	lockQuiet = time.Second
+)
+
+// errDeclined means you answered no: nothing changed.
+var errDeclined = errors.New("nothing changed")
+
+// hostSide is attn's reach into one ssh host, for attn host add, take and
+// remove: hostinstall's steps there, the node's handshake, and attn's
+// master for it.
+type hostSide interface {
+	Probe(ctx context.Context) (hostinstall.Probe, error)
+	Refusal(p hostinstall.Probe, take bool) error
+	Build(arch string) (hostinstall.Build, error)
+	Push(ctx context.Context, p hostinstall.Probe, b hostinstall.Build, progress func(sent int64)) (hostinstall.Pushed, error)
+	Install(ctx context.Context, b hostinstall.Build, take, linger bool) (hostinstall.Installed, error)
+	Remove(ctx context.Context) (hostinstall.Removed, error)
+	// Hello dials the host's node and returns its handshake.
+	Hello(ctx context.Context) (wire.Hello, error)
+	// Close closes attn's master for the host and removes its socket.
+	Close(ctx context.Context) error
+}
+
+// sshSide is hostSide over the system's ssh.
+type sshSide struct {
+	*hostinstall.Host
+	conn *sshconn.Conn
+}
+
+// newSSHSide reaches host name at dest with this attn's Linux builds.
+func newSSHSide(h home.Home, name, dest string) (hostSide, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the attn binary: %w", err)
+	}
+	builds, err := hostinstall.FindBuilds(exe)
+	if err != nil {
+		return nil, err
+	}
+	id, err := daemon.AttnID(h)
+	if err != nil {
+		return nil, err
+	}
+	conn := sshconn.New(sshconn.Options{Destination: dest, ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
+	return &sshSide{conn: conn, Host: &hostinstall.Host{
+		Name: name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(), Attn: id, Version: version.Version, Commit: version.Commit,
+	}}, nil
+}
+
+func (s *sshSide) Build(arch string) (hostinstall.Build, error) { return s.Builds.For(arch) }
+
+func (s *sshSide) Hello(ctx context.Context) (wire.Hello, error) {
+	stream, err := s.conn.Dial(ctx)
+	if err != nil {
+		return wire.Hello{}, err
+	}
+	c, err := wire.Connect(ctx, stream)
+	if err != nil {
+		return wire.Hello{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, helloWait)
+	defer cancel()
+	hello, err := c.Hello(ctx)
+	return hello, errors.Join(err, c.Close())
+}
+
+func (s *sshSide) Close(ctx context.Context) error { return s.conn.Exit(ctx) }
+
+func newHostAddCmd(d deps) *cobra.Command {
+	var linger bool
+	cmd := &cobra.Command{
+		Use:   "add <name> ssh <destination>",
+		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
+		Long: `Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
+hold it beside this Mac. The destination is as ssh takes it: an alias of
+your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
+mode: it never asks for a password or passphrase, nor accepts a host key
+for you, so run ssh <destination> once by hand first if it would.
+
+attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
+<arch>, beside this attn) into ~/.attn there, checks it, and starts its
+node: kept by a systemd user unit where lingering is on, else detached.
+Lingering off, it asks to turn it on (--linger answers yes). Once the
+node answers, it adds the host to config.yaml and restarts the daemon.
+Nothing of attn's goes outside ~/.attn there but lingering, if you say so.
+Run again, it puts right what it finds wrong.`,
+		Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[1] != "ssh" {
+				return fmt.Errorf("attn host add takes ssh hosts: attn host add %s ssh <destination>; an exec host is written in config.yaml by hand", args[0])
+			}
+			return d.putOn(cmd.Context(), putting{name: args[0], dest: args[2], linger: linger})
+		},
+	}
+	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
+	return cmd
+}
+
+func newHostTakeCmd(d deps) *cobra.Command {
+	var linger, yes bool
+	cmd := &cobra.Command{
+		Use:   "take <name> [ssh <destination>]",
+		Short: "Follow a host's node another attn follows, from this Mac",
+		Long: `Follow a host's node that another attn (another Mac's, or another home's)
+follows: attn stops that node and removes its log, so the other attn
+loses what it hadn't read, then goes on as attn host add does. The host
+is the one config.yaml names, or a new one given as add takes it. It asks
+first (--yes answers yes).`,
+		Args: cobra.RangeArgs(1, 3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p := putting{name: args[0], take: true, linger: linger, yes: yes}
+			switch {
+			case len(args) == 3 && args[1] == "ssh":
+				p.dest = args[2]
+			case len(args) != 1:
+				return fmt.Errorf("attn host take %s, or attn host take %s ssh <destination>", args[0], args[0])
+			}
+			return d.putOn(cmd.Context(), p)
+		},
+	}
+	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
+	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
+	return cmd
+}
+
+// putting is attn host add or take under way: the host and what was
+// asked; whether config.yaml has the host already (repair), and whether
+// this run made ~/.attn there; the build put there and the bytes sent; the
+// host, this Mac's home and its daemon.
+type putting struct {
+	name, dest        string
+	take, linger, yes bool
+	repair, made      bool
+	build             string
+	sent              int64
+	side              hostSide
+	out               io.Writer
+	h                 home.Home
+	c                 *client.Client
+}
+
+// hostLog appends to the daemon's log, where a person reads what attn did
+// to a host: the commands' lines beside the daemon's own. Nothing is
+// logged where it can't be opened.
+func hostLog(h home.Home) (*slog.Logger, func()) {
+	f, err := os.OpenFile(h.DaemonLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return slog.New(slog.DiscardHandler), func() {}
+	}
+	return slog.New(slog.NewJSONHandler(f, nil)), func() { _ = f.Close() } // each line is written whole as it is logged
+}
+
+// putOn puts attn on a host and holds it: checks touching nothing, the
+// probe and its refusals, the push where the build isn't there, attn node
+// install, the new node's handshake, then config.yaml and the daemon.
+// What a failed add made there, it removes. The daemon's log says the
+// host added, or the step that failed.
+func (d deps) putOn(ctx context.Context, p putting) error {
+	h, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	p.h, p.out = h, d.stdout
+	if err := p.checkConfig(); err != nil {
+		return err
+	}
+	// The home is made, and its daemon running, before the host's lock or
+	// attn's id is written into it.
+	if _, p.c, err = d.connect(ctx); err != nil {
+		return err
+	}
+	lock, err := d.lockHost(ctx, h, p.name)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	if p.side, err = d.host(h, p.name, p.dest); err != nil {
+		return err
+	}
+	log, closeLog := hostLog(h)
+	defer closeLog()
+	start := time.Now()
+	err = d.putSteps(ctx, &p)
+	if err != nil {
+		log.Warn("host add failed", "host", p.name, "why", textutil.Clean(err.Error(), 200))
+	} else {
+		log.Info("host added", "host", p.name, "version", version.Version, "commit", version.Commit, "hash", p.build,
+			"bytes", p.sent, "took", time.Since(start).Round(time.Millisecond).String(), "take", p.take)
+	}
+	if err != nil && p.made {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
+		defer cancel()
+		if _, rerr := p.side.Remove(cleanup); rerr != nil {
+			return fmt.Errorf("%w; the ~/.attn it made there is left: %w", err, rerr)
+		}
+		return fmt.Errorf("%w; it took away the ~/.attn it made there", err)
+	}
+	return err
+}
+
+// lockHost takes host name's lock, waiting until ctx ends while attn
+// changes the host already (the daemon's upgrade, or another attn host
+// command), and saying so after lockQuiet.
+func (d deps) lockHost(ctx context.Context, h home.Home, name string) (*hostinstall.HostLock, error) {
+	quiet, cancel := context.WithTimeout(ctx, lockQuiet)
+	lock, err := hostinstall.Lock(quiet, h.SSHDir(), name)
+	cancel()
+	if !errors.Is(err, wire.ErrBusy) || ctx.Err() != nil {
+		return lock, err
+	}
+	fmt.Fprintf(d.stdout, "%s: waiting while attn changes it already (an upgrade by the daemon, or another attn host command); ctrl+c stops\n", name)
+	return hostinstall.Lock(ctx, h.SSHDir(), name)
+}
+
+// checkConfig checks, touching nothing, the name, the destination and
+// config.yaml: a host there by that name must be this one (which is put
+// right), and config.yaml one attn can add it to.
+func (p *putting) checkConfig() error {
+	if !config.ValidHostName(p.name) {
+		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
+	}
+	f, err := safefile.Read(p.h.Config(), 0o600)
+	if err != nil {
+		return fmt.Errorf("read config.yaml: %w", err)
+	}
+	file, problems := config.Parse(f.Data)
+	if len(problems) > 0 {
+		return fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
+	}
+	if i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == p.name }); i >= 0 {
+		there := file.Hosts[i]
+		switch {
+		case there.SSH == "":
+			return fmt.Errorf("%s is an exec host in config.yaml, which attn doesn't put itself on", p.name)
+		case p.dest == "":
+			p.dest = there.SSH
+		case there.SSH != p.dest:
+			return fmt.Errorf("%s is ssh %s in config.yaml: attn host remove %s first", p.name, there.SSH, p.name)
+		}
+		p.repair = true
+	}
+	if p.dest == "" {
+		return fmt.Errorf("config.yaml names no %s: attn host take %s ssh <destination>", p.name, p.name)
+	}
+	if !config.ValidDestination(p.dest) {
+		return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255", p.dest)
+	}
+	if !p.repair {
+		if _, err := config.EditHosts(f.Data, p.name, &config.Host{Name: p.name, SSH: p.dest}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// putSteps runs the steps on the host, then the writes on this Mac.
+func (d deps) putSteps(ctx context.Context, p *putting) error {
+	probe, err := p.side.Probe(ctx)
+	if err != nil {
+		return fmt.Errorf("%s: looking at the host: %w", p.name, err)
+	}
+	p.say("%s %s (%s); %s", probe.OS, probe.Arch, filepath.Base(probe.Shell), homeWords(probe))
+	if err := p.side.Refusal(probe, p.take); err != nil {
+		return err
+	}
+	if err := p.secondName(ctx, probe); err != nil {
+		return err
+	}
+	if p.take {
+		if err := d.confirm(fmt.Sprintf("attn host take %s stops the node there, another attn's (%s), and removes its log: that attn loses what it hadn't read. Take %s?",
+			p.name, cmp.Or(probe.Owner(), "none"), p.name), p.yes, "attn host take"); err != nil {
+			return err
+		}
+	}
+	b, err := p.side.Build(probe.GOArch)
+	if err != nil {
+		return err
+	}
+	p.build = b.Name()
+	if !probe.Holds(b) {
+		if err := d.push(ctx, p, probe, b); err != nil {
+			return err
+		}
+	}
+	p.say("checked (sha256 %s), in place at ~/.attn/builds/%s", b.Short(), b.Name())
+	in, err := p.side.Install(ctx, b, p.take, d.lingers(p, probe))
+	if err != nil {
+		return fmt.Errorf("%s: installing it there: %w", p.name, err)
+	}
+	p.say("%s", keptLine(in, probe))
+	if !in.Tmux.Starts {
+		p.say("%s; attn sees the agents there", tmuxWords(in.Tmux))
+	}
+	if in.Left > 0 {
+		p.say("a node attn didn't start runs there (pid %d), which attn left: kill %d there stops it", in.Left, in.Left)
+	}
+	hello, err := p.side.Hello(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s: starting the node: %w", p.name, err)
+	case hello.Hash != b.Hash:
+		return fmt.Errorf("%s: its node runs sha256 %.16s…, not the build attn pushed (%s)", p.name, hello.Hash, b.Short())
+	case hello.Version != version.Version || hello.Commit != version.Commit:
+		return fmt.Errorf("%s: its node runs %s, but that is attn %s (%s), not this Mac's %s (%s): make build writes both, then run this again", p.name, b.Path,
+			hello.Version, shortCommit(hello.Commit), version.Version, shortCommit(version.Commit))
+	}
+	p.made = false // the node answers: what's there stays
+	return d.hold(ctx, p)
+}
+
+// secondName refuses a host whose node another host already reaches.
+func (p *putting) secondName(ctx context.Context, probe hostinstall.Probe) error {
+	if probe.Node == "" {
+		return nil
+	}
+	held, err := p.c.Hosts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, other := range held.Hosts {
+		if other.Name != p.name && other.Node != nil && other.Node.ID == probe.Node {
+			return fmt.Errorf("%w: %s's node (%s) is the one %s reaches already: attn holds a node by one name", hostinstall.ErrRefused, p.name, probe.Node, other.Name)
+		}
+	}
+	return nil
+}
+
+// push pushes b, showing its progress on a terminal.
+func (d deps) push(ctx context.Context, p *putting, probe hostinstall.Probe, b hostinstall.Build) error {
+	line := fmt.Sprintf("%s: pushing attn %s (%s) for linux/%s: ", p.name, version.Version, shortCommit(version.Commit), b.Arch)
+	var progress func(int64)
+	if d.isTerminal() {
+		progress = func(sent int64) { fmt.Fprintf(p.out, "\r%s%s", line, hostinstall.Megabytes(sent)) }
+	}
+	pushed, err := p.side.Push(ctx, probe, b, progress)
+	p.made, p.sent = pushed.Made, pushed.Sent
+	if progress != nil {
+		fmt.Fprint(p.out, "\r")
+	}
+	if err != nil {
+		fmt.Fprintf(p.out, "%s%s, cut off\n", line, hostinstall.Megabytes(pushed.Sent))
+		return fmt.Errorf("%s: pushing the build: %w", p.name, err)
+	}
+	fmt.Fprintf(p.out, "%s%s … %.1f s\n", line, hostinstall.Megabytes(pushed.Sent), pushed.Took.Seconds())
+	return nil
+}
+
+// lingers asks whether to turn lingering on, where systemd is there and
+// lingering off: --linger answers yes, a terminal asks, and without one
+// the answer is no.
+func (d deps) lingers(p *putting, probe hostinstall.Probe) bool {
+	switch {
+	case probe.Linger || !probe.SystemdRun:
+		return false
+	case p.linger:
+		return true
+	case !d.isTerminal():
+		return false
+	}
+	return d.confirm(fmt.Sprintf("%s: lingering is off for %s there, so systemd keeps no node without a login. Turn it on (loginctl enable-linger)?",
+		p.name, probe.User), false, "") == nil
+}
+
+// hold writes the host into config.yaml, closes the command's master and
+// restarts the daemon, so the daemon logs in by itself, then waits for
+// the host to be connected and says where it stands. A host config.yaml
+// had already is restarted only where the daemon doesn't hold it
+// connected: one it holds as needing you, or refused after an upgrade
+// failed, would otherwise wait out minutes before it is asked again.
+func (d deps) hold(ctx context.Context, p *putting) error {
+	did := []string{"in config.yaml already"}
+	restart := true
+	if p.repair {
+		held, err := p.c.Hosts(ctx)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == p.name })
+		restart = i < 0 || held.Hosts[i].State != model.HostConnected
+	} else {
+		if _, err := safefile.Edit(p.h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
+			return config.EditHosts(f.Data, p.name, &config.Host{Name: p.name, SSH: p.dest})
+		}, nil); err != nil {
+			return fmt.Errorf("%s: adding it to config.yaml: %w", p.name, err)
+		}
+		did = []string{"added to config.yaml"}
+	}
+	if err := p.side.Close(ctx); err != nil {
+		return fmt.Errorf("%s: closing attn's ssh master: %w", p.name, err)
+	}
+	if restart {
+		if _, err := d.restartDaemon(ctx, p.h); err != nil {
+			return fmt.Errorf("%s: restarting the daemon: %w", p.name, err)
+		}
+		did = append(did, "restarted the daemon")
+	}
+	host, err := d.awaitHost(ctx, p.c, p.name, connectWait)
+	if err != nil {
+		return err
+	}
+	if host.State != model.HostConnected {
+		p.say("%s; %s isn't connected after %s: %s", strings.Join(did, "; "), p.name, connectWait, cmp.Or(host.Why, hostStateWords(host)))
+		return exitCode(1)
+	}
+	p.say("%s; %s connected", strings.Join(did, "; "), p.name)
+	return nil
+}
+
+// awaitHost waits up to wait for host name to be connected, and returns it
+// as it stands then.
+func (d deps) awaitHost(ctx context.Context, c *client.Client, name string, wait time.Duration) (model.Host, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		hosts, err := c.Hosts(ctx)
+		if err != nil {
+			return model.Host{}, err
+		}
+		i := slices.IndexFunc(hosts.Hosts, func(h model.Host) bool { return h.Name == name })
+		if i >= 0 && (hosts.Hosts[i].State == model.HostConnected || time.Now().After(deadline)) {
+			return hosts.Hosts[i], nil
+		}
+		if time.Now().After(deadline) {
+			return model.Host{Name: name, State: model.HostConnecting, Why: "the daemon doesn't hold it"}, nil
+		}
+		if err := d.pause(ctx, 200*time.Millisecond); err != nil {
+			return model.Host{}, err
+		}
+	}
+}
+
+func (p *putting) say(format string, a ...any) {
+	fmt.Fprintf(p.out, "%s: %s\n", p.name, fmt.Sprintf(format, a...))
+}
+
+// homeWords says what ~/.attn is on a host.
+func homeWords(p hostinstall.Probe) string {
+	switch {
+	case p.Attn == hostinstall.HomeAbsent:
+		return "nothing of attn's there yet"
+	case p.Attn != hostinstall.HomeAttn:
+		return "a ~/.attn that isn't attn's"
+	case p.Current != "":
+		return "attn there, its build " + filepath.Base(filepath.Dir(p.Current)) + " current"
+	}
+	return "attn's ~/.attn there, no build current"
+}
+
+// keptLine says how the node will be kept, and lingering.
+func keptLine(in hostinstall.Installed, probe hostinstall.Probe) string {
+	lingering := "lingering is on"
+	if in.Linger == hostinstall.LingerOff {
+		lingering = "lingering is off"
+	}
+	switch {
+	case in.Kept.By == model.KeptBySystemd:
+		return keptWords(in.Kept) + "; " + lingering
+	case !probe.SystemdRun:
+		return "kept detached: no systemd there"
+	case in.Linger == hostinstall.LingerOff:
+		return fmt.Sprintf("kept detached; lingering is off, so systemd can't keep it: sudo loginctl enable-linger %s there turns it on", probe.User)
+	}
+	return "kept detached; " + lingering + ", but systemd's user manager doesn't answer there yet"
+}
+
+// confirm asks question on a terminal, yes answering it for you; without
+// a terminal or yes it refuses, saying how command asks.
+func (d deps) confirm(question string, yes bool, command string) error {
+	if yes {
+		return nil
+	}
+	if !d.isTerminal() {
+		return fmt.Errorf("%s asks first: run it in a terminal, or pass --yes", command)
+	}
+	fmt.Fprint(d.stdout, question+" [y/N] ")
+	answer, err := bufio.NewReader(d.stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+		return nil
+	}
+	return errDeclined
+}

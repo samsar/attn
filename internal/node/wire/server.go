@@ -53,6 +53,9 @@ type Server struct {
 	mux   *http.ServeMux
 	// logged is n as a node.Logged, or nil.
 	logged node.Logged
+	// installer names the attn that installed the node, asked at each
+	// handshake; nil for none.
+	installer func() string
 
 	mu       sync.Mutex
 	watchers map[chan struct{}]bool // each open watch, and whether it watches
@@ -223,13 +226,23 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handshake answers hello with the current clock and log position.
+// SetInstaller has each handshake name the attn installer returns as the
+// one that put the node there (Hello.InstalledBy), asked at each answer,
+// as attn host take may change it while the node runs. Call it before
+// Serve.
+func (s *Server) SetInstaller(installer func() string) { s.installer = installer }
+
+// handshake answers hello with the current clock, log position and
+// installer.
 func (s *Server) handshake(w http.ResponseWriter, r *http.Request) {
 	h := s.hello
 	h.Clock = time.Now()
 	if s.logged != nil {
 		info := s.logged.LogInfo()
 		h.Log = &info
+	}
+	if s.installer != nil {
+		h.InstalledBy = s.installer()
 	}
 	s.writeJSON(w, r, h)
 }

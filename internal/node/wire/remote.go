@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sync"
@@ -18,16 +19,38 @@ import (
 	"github.com/samsar/attn/internal/textutil"
 )
 
-// ErrRefused means the node answers but the Mac won't use it: another
-// build of attn, an unsupported protocol, a node another host already
-// reaches, or one whose log follows another attn.
-var ErrRefused = errors.New("refused")
+var (
+	// ErrRefused means the node answers but the Mac won't use it: another
+	// build of attn, an unsupported protocol, a node another host already
+	// reaches, or one whose log follows another attn.
+	ErrRefused = errors.New("refused")
+	// ErrNeedsYou means a connection can't reach its host without a person:
+	// a login or host key ssh won't use by itself. The host is asked again
+	// only after RemoteOptions.NeedsYouWait.
+	ErrNeedsYou = errors.New("needs you")
+	// ErrNoAttn means attn isn't where a connection looks for it on its
+	// host. A host attn puts itself on is repaired where its install says
+	// attn was there; else it stays offline, saying so.
+	ErrNoAttn = errors.New("attn isn't there")
+	// ErrBusy means attn on this Mac is changing the host already (attn
+	// host add, take or remove): an upgrade waits for it, the host offline
+	// meanwhile.
+	ErrBusy = errors.New("attn is changing this host already")
+	// errUpgraded ends a session whose node was upgraded: the host is
+	// dialed again at once.
+	errUpgraded = errors.New("upgraded")
+)
 
 // Defaults for RemoteOptions.
 const (
-	defaultMinBackoff  = time.Second
-	defaultMaxBackoff  = time.Minute
-	defaultRefusedWait = time.Minute
+	defaultMinBackoff   = time.Second
+	defaultMaxBackoff   = time.Minute
+	defaultRefusedWait  = time.Minute
+	defaultNeedsYouWait = 15 * time.Minute
+	defaultUpgradeRetry = 10 * time.Minute
+	// upgradeWait bounds an upgrade: a push of a build over a slow uplink,
+	// its install, and the old node's stop.
+	upgradeWait = 12 * time.Minute
 	// callWait bounds calls that have no deadline of their own: the
 	// handshake, a snapshot read, ServerGone.
 	callWait = 10 * time.Second
@@ -60,10 +83,12 @@ type Positions interface {
 }
 
 type RemoteOptions struct {
-	// Name is the host's name, Kind how it is reached, Conn its way in.
+	// Name is the host's name, Kind how it is reached, Conn its way in, and
+	// SSH an ssh host's destination, shown in Status.
 	Name string
 	Kind model.HostKind
 	Conn Connection
+	SSH  string
 	// Version and Commit are this Mac's build, which the node's must match.
 	Version, Commit string
 	// Claims may be nil, to claim nothing.
@@ -74,11 +99,23 @@ type RemoteOptions struct {
 	Attn      string
 	Positions Positions
 	Log       *slog.Logger
+	// Upgrade, for a host attn puts itself on, puts this Mac's build there,
+	// reporting each step once it found an install of attn's to upgrade:
+	// with it set, a node of another build is upgraded rather than
+	// refused, if it follows this attn or none. Expect gives this Mac's
+	// build for a node's system and architecture, its hash and path; ok is
+	// false where it has none. An Upgrade that finds nothing of attn's to
+	// upgrade returns ErrNoAttn, having reported no step.
+	Upgrade func(ctx context.Context, step func(string)) error
+	Expect  func(os, arch string) (hash, path string, ok bool)
 	// After a dropped stream the host is redialed after MinBackoff,
 	// doubling up to MaxBackoff, and reset once it connected and caught
-	// up; after a refused handshake, after RefusedWait. Zero means 1s, 60s
-	// and 60s.
-	MinBackoff, MaxBackoff, RefusedWait time.Duration
+	// up; after a refused handshake, after RefusedWait; after a connection
+	// that needs a person, or an Upgrade that found nothing of attn's
+	// there (which attn host add puts right), after NeedsYouWait. A failed
+	// upgrade isn't tried again for UpgradeRetry. Zero means 1s, 60s, 60s,
+	// 15 minutes and 10 minutes.
+	MinBackoff, MaxBackoff, RefusedWait, NeedsYouWait, UpgradeRetry time.Duration
 }
 
 // Remote is a host's node reached over a stream, as a node.Node on the
@@ -116,6 +153,10 @@ type Remote struct {
 	// read in the log, kept until the next.
 	logs logs
 	gap  *model.HostGap
+	// upgrade is the upgrade under way, or the last that failed; upgraded
+	// is set once one succeeded, until the host connects.
+	upgrade  *model.HostUpgrade
+	upgraded bool
 }
 
 // NewRemote returns a Remote in the connecting state; Run connects it.
@@ -123,6 +164,8 @@ func NewRemote(opts RemoteOptions) *Remote {
 	opts.MinBackoff = cmp.Or(opts.MinBackoff, defaultMinBackoff)
 	opts.MaxBackoff = cmp.Or(opts.MaxBackoff, defaultMaxBackoff)
 	opts.RefusedWait = cmp.Or(opts.RefusedWait, defaultRefusedWait)
+	opts.NeedsYouWait = cmp.Or(opts.NeedsYouWait, defaultNeedsYouWait)
+	opts.UpgradeRetry = cmp.Or(opts.UpgradeRetry, defaultUpgradeRetry)
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
@@ -147,7 +190,7 @@ func (r *Remote) Name() string { return r.opts.Name }
 func (r *Remote) Status() model.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := model.Host{Name: r.opts.Name, Kind: r.opts.Kind, State: r.state, Since: r.since}
+	h := model.Host{Name: r.opts.Name, Kind: r.opts.Kind, State: r.state, Since: r.since, SSH: r.opts.SSH}
 	if r.state != model.HostConnected {
 		h.Why = r.why
 	}
@@ -156,10 +199,15 @@ func (r *Remote) Status() model.Host {
 			ID: r.hello.Info.ID, Machine: r.hello.Info.Host, OS: r.hello.OS, Arch: r.hello.Arch,
 			Version: r.hello.Version, Commit: r.hello.Commit, Hash: r.hello.Hash, SkewMS: r.skew.Milliseconds(),
 		}
+		h.Kept, h.Tmux = r.hello.Kept, r.hello.Tmux
 	}
 	if r.gap != nil {
 		gap := *r.gap
 		h.Gap = &gap
+	}
+	if r.upgrade != nil {
+		upgrade := *r.upgrade
+		h.Upgrade = &upgrade
 	}
 	return h
 }
@@ -168,7 +216,8 @@ func (r *Remote) Status() model.Host {
 // whenever the stream drops. Only a host that connected and caught up
 // resets the backoff, so a node that shakes hands and then always fails
 // (an answer past its cap, a refused watch, a log page that never arrives)
-// is dialed less and less often.
+// is dialed less and less often. A host whose node was just upgraded is
+// dialed again at once.
 func (r *Remote) Run(ctx context.Context) error {
 	backoff := r.opts.MinBackoff
 	for {
@@ -180,10 +229,16 @@ func (r *Remote) Run(ctx context.Context) error {
 			backoff = r.opts.MinBackoff
 		}
 		wait := backoff
-		if errors.Is(err, ErrRefused) {
+		switch {
+		case errors.Is(err, errUpgraded):
+			continue
+		case errors.Is(err, ErrRefused):
 			wait = r.opts.RefusedWait
 			r.drop(model.HostRefused, err)
-		} else {
+		case errors.Is(err, ErrNeedsYou), errors.Is(err, ErrNoAttn) && r.opts.Upgrade != nil:
+			wait = r.opts.NeedsYouWait
+			r.drop(model.HostOffline, err)
+		default:
 			backoff = min(2*backoff, r.opts.MaxBackoff)
 			r.drop(model.HostOffline, err)
 		}
@@ -198,10 +253,14 @@ func (r *Remote) Run(ctx context.Context) error {
 }
 
 // session dials the host once and follows its node until the stream
-// drops or ctx ends, returning why it ended.
+// drops or ctx ends, returning why it ended. A host attn puts itself on
+// whose node is of another build, or missing, is upgraded instead.
 func (r *Remote) session(ctx context.Context) error {
 	stream, err := r.opts.Conn.Dial(ctx)
 	if err != nil {
+		if errors.Is(err, ErrNoAttn) && r.opts.Upgrade != nil {
+			return r.upgradeNode(ctx, err)
+		}
 		return err
 	}
 	conn, err := Connect(ctx, stream)
@@ -210,11 +269,18 @@ func (r *Remote) session(ctx context.Context) error {
 	}
 	err = r.shake(ctx, conn)
 	_ = conn.Close() // the stream is done, however it ended
-	if errors.Is(err, ErrRefused) {
+	switch {
+	case errors.Is(err, errAnotherBuild):
+		return r.upgradeNode(ctx, err)
+	case errors.Is(err, ErrRefused):
 		return err
 	}
 	return endedBecause(stream, err)
 }
+
+// errAnotherBuild means a host attn puts itself on runs a node it would
+// upgrade: of another build, or with a handshake it can't read.
+var errAnotherBuild = errors.New("its node is another build")
 
 // shake takes the node's handshake on conn, then follows the node until
 // the stream drops.
@@ -223,6 +289,9 @@ func (r *Remote) shake(ctx context.Context, conn *Conn) error {
 	hello, err := conn.Hello(hctx)
 	cancel()
 	if err != nil {
+		if r.opts.Upgrade != nil && !errors.Is(err, ErrDropped) {
+			return fmt.Errorf("%w: attn can't read its handshake: %w", errAnotherBuild, err)
+		}
 		return err
 	}
 	if err := r.accept(hello); err != nil {
@@ -236,13 +305,20 @@ func (r *Remote) shake(ctx context.Context, conn *Conn) error {
 }
 
 // accept accepts hello's node if it speaks this protocol, runs this Mac's
-// build, has a valid id, follows no other attn and no other host has
-// claimed it. Status shows the node that answered either way.
+// build, has a valid id, is no other attn's (anothers) and no other host
+// has claimed it. Status shows the node that answered either way. On a
+// host attn puts itself on, a node of another build is to be upgraded
+// (errAnotherBuild), unless it is another attn's.
 func (r *Remote) accept(hello Hello) error {
 	hello = cleaned(hello)
 	r.mu.Lock()
 	r.hello = &hello
 	r.mu.Unlock()
+	if r.opts.Upgrade != nil {
+		if err := r.ours(hello); err != nil {
+			return err
+		}
+	}
 	name := r.opts.Name
 	switch {
 	case hello.MinProto > Proto || hello.Proto < MinProto:
@@ -252,8 +328,9 @@ func (r *Remote) accept(hello Hello) error {
 			hello.Version, shortCommit(hello.Commit), r.opts.Version, shortCommit(r.opts.Commit))
 	case !servedID.MatchString(hello.Info.ID):
 		return fmt.Errorf("%w: %s's node has no id attn reads (%q)", ErrRefused, name, hello.Info.ID)
-	case hello.Log != nil && hello.Log.Follows != "" && hello.Log.Follows != r.opts.Attn:
-		return followedBy(name, hello.Log.Follows)
+	}
+	if err := r.anothers(hello); err != nil {
+		return err
 	}
 	if r.opts.Claims != nil {
 		if err := r.opts.Claims.Claim(name, hello.Info.ID); err != nil {
@@ -265,10 +342,147 @@ func (r *Remote) accept(hello Hello) error {
 	return nil
 }
 
+// ours checks a node on a host attn puts itself on against this Mac's
+// build for its system and architecture, by hash: another hash or
+// protocol is upgraded, unless the node is another attn's (anothers). A
+// node of the right hash but another version runs a Linux build left from
+// another make build, which this daemon found as it started: refused, as
+// pushing it again would change nothing. The remedy comes before the
+// versions, which may be long, so the why's cut never takes it.
+func (r *Remote) ours(hello Hello) error {
+	name := r.opts.Name
+	hash, path, ok := r.opts.Expect(hello.OS, hello.Arch)
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: %s's node runs on %s/%s, for which this Mac has no build of attn", ErrRefused, name, hello.OS, hello.Arch)
+	case hello.Hash == hash && hello.Proto == Proto && (hello.Version != r.opts.Version || hello.Commit != r.opts.Commit):
+		return fmt.Errorf("%w: %s's node runs another make build's %s: make build writes both, then attn daemon restart (attn %s (%s) there, this Mac's %s (%s))",
+			ErrRefused, name, filepath.Base(path), hello.Version, shortCommit(hello.Commit), r.opts.Version, shortCommit(r.opts.Commit))
+	case hello.Hash == hash && hello.Proto == Proto:
+		return nil
+	}
+	if err := r.anothers(hello); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: attn %s (%s), sha256 %s", errAnotherBuild, hello.Version, shortCommit(hello.Commit), shortHash(hello.Hash))
+}
+
+// anothers refuses hello's node if it is another attn's, as attn host add
+// judges a host (hostinstall.Probe.Owner): the one its log follows, else,
+// while no attn follows it, the one that installed it. Such a node is
+// that attn's to follow and upgrade; two attns holding one would take
+// turns at it.
+func (r *Remote) anothers(hello Hello) error {
+	switch attn, followed := hello.Owner(); {
+	case attn == "" || attn == r.opts.Attn:
+		return nil
+	case followed:
+		return r.followedBy(attn)
+	default:
+		return r.installedBy(attn)
+	}
+}
+
+// upgradeNode puts this Mac's build on the host and returns errUpgraded
+// once it is there. From the Upgrade's first step the host is upgrading,
+// its agents offline; one that finds nothing of attn's to upgrade leaves
+// the host as it was, saying nothing. One that failed isn't tried again
+// for UpgradeRetry: the host is refused, saying so.
+func (r *Remote) upgradeNode(ctx context.Context, cause error) error {
+	if err := r.upgradeHeld(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	again := r.upgraded
+	r.mu.Unlock()
+	var err error
+	if again {
+		// An upgrade that succeeded left a node of another build, or none:
+		// another would too, at every dial.
+		r.beginUpgrade(cause)
+		r.upgradeStep("starting the new node")
+		err = fmt.Errorf("the node there is still another build after its upgrade (%s)", textutil.Clean(cause.Error(), maxWhyRunes))
+	} else {
+		begun := false
+		step := func(s string) {
+			if !begun {
+				begun = true
+				r.beginUpgrade(cause)
+			}
+			r.upgradeStep(s)
+		}
+		uctx, cancel := context.WithTimeout(ctx, upgradeWait)
+		err = r.opts.Upgrade(uctx, step)
+		cancel()
+		if !begun && err != nil && !quiet(ctx, err) {
+			r.beginUpgrade(cause)
+		}
+	}
+	switch {
+	case err == nil:
+		r.mu.Lock()
+		r.upgraded = true
+		r.mu.Unlock()
+		return errUpgraded
+	case quiet(ctx, err):
+		r.mu.Lock()
+		r.upgrade = nil
+		r.mu.Unlock()
+		return err
+	}
+	why := textutil.Clean(err.Error(), maxWhyRunes)
+	r.mu.Lock()
+	r.upgrade.Failed, r.upgrade.Since = why, time.Now()
+	step := r.upgrade.Step
+	r.mu.Unlock()
+	r.log.Warn("upgrading attn on the host failed", "step", step, "why", why)
+	return fmt.Errorf("%w: upgrading attn on %s failed %s: %s", ErrRefused, r.opts.Name, step, why)
+}
+
+// quiet reports whether an upgrade's err leaves the host to Run's usual
+// handling, no failure of its own: ctx ended, nothing of attn's there, a
+// login that needs you, or another change of the host under way.
+func quiet(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, ErrNoAttn) || errors.Is(err, ErrNeedsYou) || errors.Is(err, ErrBusy)
+}
+
+// upgradeHeld refuses an upgrade within UpgradeRetry of one that failed.
+func (r *Remote) upgradeHeld() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u := r.upgrade
+	if u == nil || u.Failed == "" || time.Since(u.Since) >= r.opts.UpgradeRetry {
+		return nil
+	}
+	return fmt.Errorf("%w: upgrading attn on %s failed %s: %s; attn tries again at %s", ErrRefused, r.opts.Name, u.Step, u.Failed,
+		u.Since.Add(r.opts.UpgradeRetry).Local().Format(time.TimeOnly))
+}
+
+// beginUpgrade marks the host upgrading, saying why: its runs are held
+// offline, as in any drop.
+func (r *Remote) beginUpgrade(cause error) {
+	r.log.Info("upgrading attn on the host", "why", textutil.Clean(cause.Error(), maxWhyRunes))
+	r.drop(model.HostUpgrading, errors.New("upgrading attn there"))
+	r.mu.Lock()
+	r.upgrade = &model.HostUpgrade{To: r.opts.Version + " (" + shortCommit(r.opts.Commit) + ")", Step: "looking at the host", Since: time.Now()}
+	r.mu.Unlock()
+	signal(r.changed)
+}
+
+// upgradeStep records the step an upgrade is on.
+func (r *Remote) upgradeStep(step string) {
+	r.mu.Lock()
+	if r.upgrade != nil {
+		r.upgrade.Step = textutil.Clean(step, maxWhyRunes)
+	}
+	r.mu.Unlock()
+	signal(r.changed)
+}
+
 // cleaned strips control characters from the node's handshake fields and
 // cuts each short, since they are shown and logged.
 func cleaned(h Hello) Hello {
-	words := []*string{&h.Version, &h.Commit, &h.Date, &h.Hash, &h.OS, &h.Arch, &h.Info.ID, &h.Info.Host}
+	words := []*string{&h.Version, &h.Commit, &h.Date, &h.Hash, &h.OS, &h.Arch, &h.Info.ID, &h.Info.Host, &h.InstalledBy}
 	if h.Log != nil {
 		log := *h.Log
 		h.Log = &log
@@ -276,6 +490,12 @@ func cleaned(h Hello) Hello {
 	}
 	for _, word := range words {
 		*word = textutil.Clean(*word, maxWordRunes)
+	}
+	if h.Kept != nil {
+		h.Kept = &model.HostKept{By: textutil.Clean(h.Kept.By, maxWordRunes), Unit: textutil.Clean(h.Kept.Unit, maxWordRunes)}
+	}
+	if h.Tmux != nil {
+		h.Tmux = &model.HostTmux{Version: textutil.Clean(h.Tmux.Version, maxWordRunes), Starts: h.Tmux.Starts, Why: textutil.Clean(h.Tmux.Why, maxWhyRunes)}
 	}
 	if len(h.Info.Harnesses) > 0 {
 		harnesses := make([]node.HarnessInfo, len(h.Info.Harnesses))
@@ -294,11 +514,26 @@ func cleaned(h Hello) Hello {
 	return h
 }
 
-// followedBy returns the refusal for host's node whose log follows attn,
-// with how to release it.
-func followedBy(host, attn string) error {
-	return fmt.Errorf("%w: %s's node follows another attn (%s); to follow it from this Mac, stop that node and remove node/log in its home",
-		ErrRefused, host, textutil.Clean(attn, maxWordRunes))
+// followedBy returns the refusal for the host's node whose log follows
+// attn, with how to release it: attn host take for a host attn puts
+// itself on, else by hand.
+func (r *Remote) followedBy(attn string) error {
+	how := "to follow it from this Mac, stop that node and remove node/log in its home"
+	if r.opts.Upgrade != nil {
+		how = "attn host take " + r.opts.Name + " follows it from this Mac"
+	}
+	return fmt.Errorf("%w: %s's node follows another attn (%s); %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
+}
+
+// installedBy returns the refusal for the host's node that attn installed
+// and no attn follows yet, in attn host add's words, with how to take it:
+// attn host take for a host attn puts itself on, else by hand.
+func (r *Remote) installedBy(attn string) error {
+	how := "to follow it from this Mac, stop that node and remove node/log and node/install.json in its home"
+	if r.opts.Upgrade != nil {
+		how = "attn host take " + r.opts.Name + " follows it from this Mac"
+	}
+	return fmt.Errorf("%w: %s runs a node another attn put there (%s), which no attn follows yet: %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
 }
 
 // release releases the node's claim for another host to take.
@@ -374,6 +609,7 @@ func (r *Remote) read(ctx context.Context, conn *Conn, connect bool) error {
 	case r.conn == conn:
 	case connect:
 		r.conn, r.state, r.since, r.why = conn, model.HostConnected, time.Now(), ""
+		r.upgrade, r.upgraded = nil, false
 		r.connChanged()
 		r.log.Info("host connected")
 	default:
@@ -408,12 +644,15 @@ func (r *Remote) drop(state model.HostState, err error) {
 		r.heldSince = now
 	}
 	switch {
-	case state == model.HostOffline:
+	case state == model.HostOffline, state == model.HostUpgrading:
 		r.since = r.heldSince
 	case was != state:
 		r.since = now
 	}
 	r.state, r.why, r.logs = state, why, logs{}
+	if r.upgrade != nil && r.upgrade.Failed == "" && state != model.HostUpgrading {
+		r.upgrade, r.upgraded = nil, false
+	}
 	r.mu.Unlock()
 	switch {
 	case was == model.HostConnected:
@@ -719,4 +958,12 @@ func shortCommit(c string) string {
 		return c[:7]
 	}
 	return c
+}
+
+// shortHash returns the first sixteen characters of a hash.
+func shortHash(h string) string {
+	if len(h) > 16 {
+		return h[:16]
+	}
+	return h
 }

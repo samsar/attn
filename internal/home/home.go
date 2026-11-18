@@ -102,6 +102,19 @@ func (h Home) NodeBootFile() string      { return filepath.Join(h.NodeDir(), "bo
 // AttnIDFile holds this attn's id, which a host's node follows it by.
 func (h Home) AttnIDFile() string { return filepath.Join(h.Path, "id") }
 
+// SSHDir holds the control sockets of attn's ssh connections, and the
+// lock that serializes changing each ssh host.
+func (h Home) SSHDir() string { return filepath.Join(h.Path, "ssh") }
+
+// Paths of a home attn put on a host: each build it pushed, in a directory
+// named by its hash (BuildsDir), Bin, a symlink to the current one, and
+// what attn did there beyond the home (NodeInstallFile) with the lock one
+// install holds at a time.
+func (h Home) BuildsDir() string       { return filepath.Join(h.Path, "builds") }
+func (h Home) Bin() string             { return filepath.Join(h.Path, "bin", "attn") }
+func (h Home) NodeInstallFile() string { return filepath.Join(h.NodeDir(), "install.json") }
+func (h Home) NodeInstallLock() string { return filepath.Join(h.NodeDir(), "install.lock") }
+
 // ValidateSocketPath fails for a path the platform can't bind
 // (platform.MaxSocketPath), naming the path and limit rather than a bare
 // "invalid argument".

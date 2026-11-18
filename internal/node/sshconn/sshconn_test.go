@@ -1,0 +1,202 @@
+package sshconn
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/platform"
+)
+
+// fakeSSH writes an ssh that runs the remote command (the last word
+// after the destination) under /bin/sh, as a host's login shell would,
+// after body, which may print or exit first; it records its argv.
+func fakeSSH(t *testing.T, body string) (path, argv string) {
+	t.Helper()
+	dir := t.TempDir()
+	path, argv = filepath.Join(dir, "ssh"), filepath.Join(dir, "argv")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argv + "\n" + body + "\n" +
+		"while [ \"$1\" != -- ]; do shift; done\nshift 2\nexec /bin/sh -c \"$1\"\n"
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path, argv
+}
+
+// conn is a connection through ssh, its control sockets in a short
+// folder.
+func conn(t *testing.T, ssh string) *Conn {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return New(Options{Destination: "dev@box", ControlDir: dir, SSH: ssh, Env: []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}})
+}
+
+// Every call is the system's ssh in batch mode, attn's master, nothing
+// forwarded and no tty, -F where ATTN_SSH_CONFIG names a file, and --
+// before the destination, then one command.
+func TestTheArgv(t *testing.T) {
+	c := New(Options{Destination: "dev@box", ControlDir: "/h/ssh"})
+	want := []string{"/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=auto", "-o", "ControlPersist=10m",
+		"-o", "ControlPath=/h/ssh/%C", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
+		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR",
+		"--", "dev@box", "true"}
+	if got := c.Argv("true"); !slices.Equal(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+	c = New(Options{Destination: "box", ControlDir: "/h/ssh", Config: "/tmp/t/config"})
+	if got := c.Argv("true"); !slices.Equal(got[len(got)-5:], []string{"-F", "/tmp/t/config", "--", "box", "true"}) {
+		t.Errorf("with a config: %q", got)
+	}
+	if got := c.control("check"); !slices.Equal(got[:3], []string{"/usr/bin/ssh", "-O", "check"}) || !slices.Equal(got[len(got)-2:], []string{"--", "box"}) {
+		t.Errorf("-O check: %q", got)
+	}
+}
+
+// A folder whose control socket, with what ssh adds as it makes it,
+// would be too long to bind means no multiplexing, said once.
+func TestAControlPathTooLong(t *testing.T) {
+	fits := "/" + strings.Repeat("a", platform.MaxSocketPath-1-controlNameLen-tempSuffix-1)
+	if ok, why := New(Options{Destination: "box", ControlDir: fits}).Multiplexed(); !ok {
+		t.Errorf("a folder that fits: %s", why)
+	}
+	long := fits + "a"
+	c := New(Options{Destination: "box", ControlDir: long})
+	ok, why := c.Multiplexed()
+	if ok || !strings.Contains(why, "ssh logs in on every call") {
+		t.Errorf("a folder too long: %v, %q", ok, why)
+	}
+	if argv := strings.Join(c.Argv("true"), " "); !strings.Contains(argv, "-o ControlMaster=no -o ControlPath=none") {
+		t.Errorf("without multiplexing: %s", argv)
+	}
+}
+
+// A dial skips what a login shell prints before attn's line, and says it
+// once; past 64 KiB first, it gives up.
+func TestTheStreamSkipsWhatAShellPrints(t *testing.T) {
+	ssh, _ := fakeSSH(t, `echo "welcome to box"; echo "attn dial-stdio"; exec cat`)
+	var logs bytes.Buffer
+	c := conn(t, ssh)
+	c.opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	for range 2 {
+		s, err := c.Dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(s, "ping\n"); err != nil {
+			t.Fatal(err)
+		}
+		b := make([]byte, 5)
+		if _, err := io.ReadFull(s, b); err != nil || string(b) != "ping\n" {
+			t.Errorf("after the line: %q, %v", b, err)
+		}
+		s.Close()
+	}
+	if n := strings.Count(logs.String(), "attn skips it"); n != 1 {
+		t.Errorf("said %d times:\n%s", n, logs.String())
+	}
+	flood, _ := fakeSSH(t, `head -c 70000 /dev/zero | tr "\0" x; echo; echo "attn dial-stdio"`)
+	if _, err := conn(t, flood).Dial(t.Context()); !errors.Is(err, wire.ErrNoLine) {
+		t.Errorf("past 64 KiB first: %v", err)
+	}
+}
+
+// A script's output is what its frame holds, at most 64 KiB in all; what a
+// shell prints around the frame is ignored; a call is cut at its timeout,
+// its group killed.
+func TestExecBounded(t *testing.T) {
+	for _, c := range []struct {
+		name, body, script string
+		want, err          string
+	}{
+		{"framed", `echo "a greeting"`, "echo a=1", "a=1\n", ""},
+		{"exits non-zero", "", "echo a=1; echo why >&2; exit 3", "a=1\n", "exit status 3: why"},
+		{"floods", "", "head -c 70000 /dev/zero", "", "passed 65536 bytes"},
+		{"sleeps", "", "sleep 30", "", "timed out"},
+		{"never frames", "echo a=1; exit 0", "", "", "wasn't framed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ssh, _ := fakeSSH(t, c.body)
+			start := time.Now()
+			out, err := conn(t, ssh).Exec(t.Context(), Call{Script: c.script, Timeout: 2 * time.Second})
+			if string(out) != c.want || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
+				t.Errorf("Exec = %q, %v; want %q, %q", out, err, c.want, c.err)
+			}
+			if time.Since(start) > 10*time.Second {
+				t.Errorf("took %s", time.Since(start))
+			}
+		})
+	}
+	c := conn(t, "/bin/false")
+	if _, err := c.Exec(t.Context(), Call{Script: "echo 'x'", Timeout: time.Second}); err == nil {
+		t.Error("a script with a quote ran")
+	}
+	if _, err := c.Exec(t.Context(), Call{Script: "true", Args: []string{"$(reboot)"}, Timeout: time.Second}); err == nil {
+		t.Error("an argument that isn't a token went")
+	}
+}
+
+// What ssh says as it exits 255 tells a login or a host key, which need
+// you, from the network; 127 is no attn there, 126 one that can't run.
+// Each is told apart as well when ssh closes its stdout first and exits a
+// moment later, as a real one does once the remote command ends.
+func TestWhatNeedsYou(t *testing.T) {
+	for _, c := range []struct {
+		name, stderr string
+		code         string
+		is           error
+		says         string
+	}{
+		{"a login", "dev@box: Permission denied (publickey).", "255", wire.ErrNeedsYou, "add your key to your agent (ssh-add), or run ssh dev@box once by hand"},
+		{"an unknown host key", "Host key verification failed.", "255", wire.ErrNeedsYou, "run ssh dev@box once by hand to check and accept it"},
+		{"a changed host key", "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "255", wire.ErrNeedsYou, "host key has changed"},
+		{"the network", "ssh: connect to host box port 22: Connection refused", "255", nil, "ssh couldn't reach dev@box"},
+		{"no attn", "sh: 1: exec: /home/dev/.attn/bin/attn: not found", "127", wire.ErrNoAttn, "not found"},
+		{"a noexec home", "sh: 1: /home/dev/.attn/bin/attn: Permission denied", "126", ErrNoExec, "noexec"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, first := range []string{"", "exec 1>&-; sleep 0.3; "} {
+				ssh, _ := fakeSSH(t, first+"echo '"+c.stderr+"' >&2; exit "+c.code)
+				_, dialErr := conn(t, ssh).Dial(t.Context())
+				_, execErr := conn(t, ssh).Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
+				for _, err := range []error{dialErr, execErr} {
+					if err == nil || !strings.Contains(err.Error(), c.says) || (c.is != nil && !errors.Is(err, c.is)) ||
+						(c.is == nil && (errors.Is(err, wire.ErrNeedsYou) || errors.Is(err, wire.ErrNoAttn))) {
+						t.Errorf("%q: %v; want %v saying %q", first, err, c.is, c.says)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The master's socket is the one ssh -G expands the control path to,
+// within attn's folder; Exit asks the master to exit and removes it.
+func TestControlSocket(t *testing.T) {
+	dir := t.TempDir()
+	ssh := filepath.Join(dir, "ssh")
+	c := conn(t, ssh)
+	socket := filepath.Join(c.opts.ControlDir, "0123")
+	script := "#!/bin/sh\ncase $1 in -G) echo \"user dev\"; echo \"controlpath " + socket + "\" ;; -O) echo \"Exit request sent.\" >&2 ;; esac\n"
+	if err := os.WriteFile(ssh, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ControlSocket(t.Context()); err != nil || got != socket {
+		t.Errorf("ControlSocket = %q, %v", got, err)
+	}
+	if err := c.Exit(t.Context()); err != nil {
+		t.Errorf("Exit = %v", err)
+	}
+}

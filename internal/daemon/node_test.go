@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/wire"
 )
@@ -81,6 +82,7 @@ func serveNode(t *testing.T, h home.Home) *nodeRun {
 		r.err = ServeNode(ctx, NodeOptions{
 			Home: h, Log: testLogger(t, &lockedBuffer{}), Executable: os.Args[0], LockWait: 100 * time.Millisecond,
 			NewNode: func(*slog.Logger) node.Node { return newGatedNode() },
+			Tmux:    func(context.Context) model.HostTmux { return testTmux },
 		})
 	}()
 	t.Cleanup(r.stop)
@@ -201,7 +203,8 @@ type pipeStream struct {
 }
 
 // dial runs DialStdio for h, starting this test binary as its node if none
-// answers, until the returned stream is closed.
+// answers, until the returned stream is closed. The stream begins just
+// after attn's line, which must come first.
 func dial(t *testing.T, h home.Home) (io.ReadWriteCloser, <-chan error) {
 	t.Helper()
 	inR, inW := io.Pipe()
@@ -211,7 +214,11 @@ func dial(t *testing.T, h home.Home) (io.ReadWriteCloser, <-chan error) {
 		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW, Log: slog.New(slog.DiscardHandler)})
 		outW.Close()
 	}()
-	return pipeStream{Reader: outR, WriteCloser: inW}, done
+	stream, skipped, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
+	if err != nil || skipped != 0 {
+		t.Errorf("attn's line: skipped %d, %v", skipped, err)
+	}
+	return stream, done
 }
 
 // stopNodeAtEnd stops the node holding h's node lock, if the test left

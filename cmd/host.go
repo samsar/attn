@@ -17,16 +17,20 @@ func newHostCmd(d deps) *cobra.Command {
 		Use:   "host",
 		Short: "The hosts attn holds beside this Mac",
 		Long: `The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
-with the command whose stdin and stdout reach attn node dial-stdio there:
+either with where ssh reaches it, for a Linux host attn puts itself on
+(attn host add writes it), or with the command whose stdin and stdout
+reach attn node dial-stdio there, written by hand:
 
   hosts:
     box:
-      exec: [/usr/local/bin/docker, exec, -i, attn-box, /opt/attn/attn, node, dial-stdio]
+      ssh: dev@box.exe.xyz
+    lab:
+      exec: [/usr/local/bin/docker, exec, -i, attn-lab, /opt/attn/attn, node, dial-stdio]
 
 The daemon reads hosts: as it starts: attn daemon restart reads it again.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newHostListCmd(d))
+	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d))
 	return cmd
 }
 
@@ -64,9 +68,9 @@ view after).
 	return cmd
 }
 
-// printHosts prints a table of hosts, then, after a blank line, why each
-// disconnected host is down and each host's last gap. Those lines sit
-// outside the table so they don't break its columns.
+// printHosts prints a table of hosts, then, after a blank line, how each
+// ssh host runs, why each disconnected host is down, and each host's last
+// gap. Those lines sit outside the table so they don't break its columns.
 func printHosts(w io.Writer, hosts []model.Host) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "HOST\tKIND\tSTATE\tMACHINE\tSYSTEM\tBUILD\tCLOCK")
@@ -86,7 +90,15 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 	}
 	var whys []string
 	for _, h := range hosts {
-		if h.Why != "" {
+		if h.SSH != "" {
+			whys = append(whys, h.Name+": "+sshWords(h))
+		}
+	}
+	for _, h := range hosts {
+		switch {
+		case h.State == model.HostUpgrading && h.Upgrade != nil:
+			whys = append(whys, fmt.Sprintf("%s: upgrading attn there to %s: %s", h.Name, h.Upgrade.To, h.Upgrade.Step))
+		case h.Why != "":
 			whys = append(whys, h.Name+": "+h.Why)
 		}
 	}
@@ -112,8 +124,42 @@ func hostStateWords(h model.Host) string {
 		return "offline since " + h.Since.Local().Format(time.TimeOnly)
 	case model.HostRefused:
 		return "refused"
+	case model.HostUpgrading:
+		return "upgrading"
 	}
 	return string(h.State)
+}
+
+// sshWords says how an ssh host is reached and its node runs: ssh
+// dev@box · kept by systemd (attn-node.service) · tmux 3.4 there is too
+// old for attn to start agents (3.5 or later).
+func sshWords(h model.Host) string {
+	words := []string{"ssh " + h.SSH}
+	if h.Kept != nil {
+		words = append(words, keptWords(*h.Kept))
+	}
+	if h.Tmux != nil {
+		words = append(words, tmuxWords(*h.Tmux))
+	}
+	return strings.Join(words, " · ")
+}
+
+func keptWords(k model.HostKept) string {
+	if k.By == model.KeptBySystemd {
+		return "kept by systemd (" + k.Unit + ")"
+	}
+	return "kept " + k.By
+}
+
+// tmuxWords says what the node makes of the tmux there.
+func tmuxWords(t model.HostTmux) string {
+	switch {
+	case t.Starts:
+		return "tmux " + t.Version + " there"
+	case t.Version != "":
+		return "tmux " + t.Version + " there is " + t.Why
+	}
+	return "tmux there: " + t.Why
 }
 
 // gapWords describes a gap in what attn read of a host's log.

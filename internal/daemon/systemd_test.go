@@ -1,0 +1,286 @@
+package daemon
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/procutil"
+)
+
+// fakeSystemd is a user's systemd manager that lingers and answers
+// (where lingering and manager say so), recording each command it runs;
+// start runs for systemd-run, or as the unit is shown starting, and fail
+// fails systemd-run.
+type fakeSystemd struct {
+	mu    sync.Mutex
+	calls [][]string
+	envs  [][]string
+	state string // what systemctl show answers for the unit
+	start func()
+	fail  bool
+}
+
+// systemd returns f as the manager of user dev, its private socket
+// listening where manager is set, lingering where linger is.
+func (f *fakeSystemd) systemd(t *testing.T, linger, manager bool) *systemd {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	s := userSystemd("dev", 1000, []string{"PATH=/usr/bin:/bin", "XDG_RUNTIME_DIR=" + filepath.Join(dir, "run")})
+	s.lingerDir = filepath.Join(dir, "linger")
+	if linger {
+		writeFile(t, filepath.Join(s.lingerDir, "dev"), "")
+	}
+	if manager {
+		if err := os.MkdirAll(filepath.Join(s.runtimeDir, "systemd"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", filepath.Join(s.runtimeDir, "systemd", "private"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+	}
+	s.lookPath = func(name string) (string, error) { return "/fake/" + name, nil }
+	s.run = func(_ context.Context, c procutil.Cmd) ([]byte, error) {
+		f.mu.Lock()
+		f.calls, f.envs = append(f.calls, append([]string{filepath.Base(c.Path)}, c.Args...)), append(f.envs, c.Env)
+		state, start, fail := f.state, f.start, f.fail
+		f.mu.Unlock()
+		switch {
+		case c.Path == "/fake/systemctl" && slices.Contains(c.Args, "show"):
+			if state == "activating" && start != nil {
+				start()
+			}
+			return []byte(state + "\n"), nil
+		case c.Path == "/fake/systemd-run" && fail:
+			return nil, &procutil.ExitError{Code: 1, Stderr: "Failed to start transient service unit"}
+		case c.Path == "/fake/systemd-run" && start != nil:
+			start()
+		}
+		return nil, nil
+	}
+	return s
+}
+
+func (f *fakeSystemd) ran() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// XDG_RUNTIME_DIR, unset over ssh, defaults to /run/user/<uid> for the
+// manager's commands; a value given is kept.
+func TestTheUserManagersRuntimeDir(t *testing.T) {
+	s := userSystemd("dev", 1000, []string{"PATH=/usr/bin"})
+	if s.runtimeDir != "/run/user/1000" || !slices.Equal(s.env, []string{"PATH=/usr/bin", "XDG_RUNTIME_DIR=/run/user/1000"}) {
+		t.Errorf("defaulted: %q, %q", s.runtimeDir, s.env)
+	}
+	s = userSystemd("dev", 1000, []string{"XDG_RUNTIME_DIR=/run/user/77"})
+	if s.runtimeDir != "/run/user/77" || len(s.env) != 1 {
+		t.Errorf("given: %q, %q", s.runtimeDir, s.env)
+	}
+	if (&systemd{}).keeps() {
+		t.Error("no manager keeps the node")
+	}
+}
+
+// dialWith runs DialStdio for h with manager sd, returning its
+// handshake's node id, or the dial's error.
+func dialWith(t *testing.T, h home.Home, sd *systemd) (string, error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW,
+			Log: slog.New(slog.DiscardHandler), StartTimeout: 5 * time.Second, systemd: sd})
+		outW.Close()
+	}()
+	stream, _, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
+	if err != nil {
+		return "", err
+	}
+	conn, err := wire.Connect(t.Context(), stream)
+	if err != nil {
+		return "", <-done
+	}
+	defer conn.Close()
+	hello, err := conn.Hello(t.Context())
+	if err != nil {
+		return "", <-done
+	}
+	return hello.Info.ID, nil
+}
+
+// The node of ~/.attn, the home attn puts on a host, is kept by
+// attn-node.service; another home's by a unit named by its path, the
+// same each time, so two homes of one user never share one.
+func TestTheNodesUnit(t *testing.T) {
+	t.Setenv("HOME", "/home/dev")
+	if got := nodeUnit(home.Home{Path: "/home/dev/.attn"}); got != NodeUnit {
+		t.Errorf("~/.attn: %s", got)
+	}
+	other := nodeUnit(home.Home{Path: "/srv/attn"})
+	if !regexp.MustCompile(`^attn-node-[0-9a-f]{8}\.service$`).MatchString(other) || other != nodeUnit(home.Home{Path: "/srv/attn"}) ||
+		other == nodeUnit(home.Home{Path: "/srv/attn2"}) {
+		t.Errorf("another home: %s", other)
+	}
+	if args := unitArgs(home.Home{Path: "/srv/attn"}, "/srv/attn/bin/attn", "/usr/bin"); !slices.Equal(args[:3], []string{"--user", "--unit", strings.TrimSuffix(other, ".service")}) {
+		t.Errorf("systemd-run %q", args)
+	}
+}
+
+// Where lingering is on and the user's manager answers, a dial with no
+// node answering starts it by systemd-run as the transient unit, in the
+// dial's PATH, XDG_RUNTIME_DIR set; a unit there already, starting, is
+// waited for. Elsewhere, and when systemd-run fails (said in node.log),
+// it starts the node detached.
+func TestDialStdioKeepsTheNode(t *testing.T) {
+	t.Setenv(fakeNodeEnv, "1")
+	for _, c := range []struct {
+		name            string
+		linger, manager bool
+		fail            bool
+		unit            bool
+	}{
+		{name: "by systemd", linger: true, manager: true, unit: true},
+		{name: "not lingering", manager: true},
+		{name: "no manager", linger: true},
+		{name: "systemd-run failing", linger: true, manager: true, fail: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := shortHome(t)
+			stopNodeAtEnd(t, h)
+			f := &fakeSystemd{state: "inactive", fail: c.fail}
+			f.start = func() {
+				if _, err := spawnNode(h, os.Args[0]); err != nil {
+					t.Error(err)
+				}
+			}
+			sd := f.systemd(t, c.linger, c.manager)
+			if id, err := dialWith(t, h, sd); err != nil || id == "" {
+				t.Fatalf("dial: %q, %v", id, err)
+			}
+			var run []string
+			for _, call := range f.ran() {
+				if call[0] == "systemd-run" {
+					run = call[1:]
+				}
+			}
+			switch {
+			case c.unit && !slices.Equal(run, unitArgs(h, os.Args[0], "/usr/bin:/bin")):
+				t.Errorf("systemd-run %q", run)
+			case !c.unit && !c.fail && run != nil:
+				t.Errorf("systemd-run ran: %q", run)
+			}
+			if c.unit && !slices.Contains(f.envs[0], "XDG_RUNTIME_DIR="+sd.runtimeDir) {
+				t.Errorf("env %q", f.envs[0])
+			}
+			if c.fail {
+				if b, err := os.ReadFile(h.NodeLog()); err != nil || !strings.Contains(string(b), "can't start the node by systemd; starting it detached") ||
+					!strings.Contains(string(b), "systemd-run --unit "+strings.TrimSuffix(nodeUnit(h), ".service")) {
+					t.Errorf("node.log: %s, %v", b, err)
+				}
+			}
+		})
+	}
+	h := shortHome(t)
+	stopNodeAtEnd(t, h)
+	f := &fakeSystemd{state: "activating", start: func() {
+		if _, err := spawnNode(h, os.Args[0]); err != nil {
+			t.Error(err)
+		}
+	}}
+	sd := f.systemd(t, true, true)
+	if id, err := dialWith(t, h, sd); err != nil || id == "" {
+		t.Fatalf("a unit starting: %q, %v", id, err)
+	}
+	if slices.ContainsFunc(f.ran(), func(call []string) bool { return call[0] == "systemd-run" }) {
+		t.Errorf("systemd-run ran beside a unit starting: %q", f.ran())
+	}
+}
+
+// The handshake says how the node runs: by the systemd unit whose
+// invocation it runs in, else detached; and the tmux its runtime found.
+func TestTheHandshakeSaysKeptAndTmux(t *testing.T) {
+	env := func(id string) func(string) string { return func(string) string { return id } }
+	unit := []byte("0::/user.slice/user-1000.slice/user@1000.service/app.slice/attn-node.service\n")
+	for _, c := range []struct {
+		name   string
+		getenv func(string) string
+		cgroup []byte
+		want   model.HostKept
+	}{
+		{"by the unit", env("ed3967c5"), unit, model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"}},
+		{"no invocation", env(""), unit, model.HostKept{By: model.KeptDetached}},
+		{"an ssh session's scope", env("ed3967c5"), []byte("0::/user.slice/user-1000.slice/session-3.scope\n"), model.HostKept{By: model.KeptDetached}},
+		{"no cgroup", env(""), nil, model.HostKept{By: model.KeptDetached}},
+	} {
+		if got := keptBy(c.getenv, c.cgroup); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+	h := shortHome(t)
+	serveNode(t, h)
+	hello := helloOn(t, h.NodeSocket())
+	if hello.Kept == nil || hello.Kept.By != model.KeptDetached || hello.Tmux == nil || *hello.Tmux != testTmux {
+		t.Errorf("handshake kept %+v, tmux %+v", hello.Kept, hello.Tmux)
+	}
+}
+
+// The handshake names the attn install.json says installed the node, read
+// at each answer: attn host take rewrites it, and the node it took may be
+// one a dial started meanwhile.
+func TestTheHandshakeSaysWhoInstalledIt(t *testing.T) {
+	h := shortHome(t)
+	serveNode(t, h)
+	if hello := helloOn(t, h.NodeSocket()); hello.InstalledBy != "" {
+		t.Errorf("no install.json: installed by %q", hello.InstalledBy)
+	}
+	for _, by := range []string{"c-0123456789ab", "c-ba9876543210"} {
+		rec := hostinstall.Record{Build: strings.Repeat("ab", 32), At: time.Now(), By: by, Linger: hostinstall.LingerOff}
+		if err := writeRecord(h, rec); err != nil {
+			t.Fatal(err)
+		}
+		if hello := helloOn(t, h.NodeSocket()); hello.InstalledBy != by {
+			t.Errorf("installed by %q, want %q", hello.InstalledBy, by)
+		}
+	}
+	if err := os.WriteFile(h.NodeInstallFile(), []byte(`{"by":"not an attn"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hello := helloOn(t, h.NodeSocket()); hello.InstalledBy != "" {
+		t.Errorf("an install.json naming no attn: installed by %q", hello.InstalledBy)
+	}
+}
+
+// testTmux is what serveNode's node makes of its tmux.
+var testTmux = model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}

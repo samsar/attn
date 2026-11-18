@@ -450,7 +450,7 @@ func (r *Remote) followed(ctx context.Context, conn *Conn) error {
 	if h, err := conn.Hello(ctx); err == nil && h.Log != nil {
 		attn = h.Log.Follows
 	}
-	return followedBy(r.opts.Name, attn)
+	return r.followedBy(attn)
 }
 
 // LogInfo returns where the node's log stands per its current handshake,

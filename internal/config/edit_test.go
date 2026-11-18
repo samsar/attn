@@ -274,3 +274,79 @@ func TestEditSettingRefuses(t *testing.T) {
 		}
 	}
 }
+
+// EditHosts adds an ssh host after the last, or under a new hosts: at the
+// end, and drops one host's lines, its trailing comment going with the
+// next host; every other byte stays. Braces it refuses, as it does a
+// host named twice or one not there.
+func TestEditHosts(t *testing.T) {
+	const yours = `# my attn settings
+keys:
+  archived: A
+hosts:
+  # the Linux box
+  dev: {exec: [ssh, dev, attn, node, dial-stdio]}
+  old:
+    exec: [ssh, old]   # going
+theme: dark
+`
+	box := &Host{Name: "box", SSH: "dev@box.exe.xyz"}
+	for _, tt := range []struct {
+		name, file, host string
+		add              *Host
+		want, err        string
+	}{
+		{name: "added after the last host", file: yours, host: "box", add: box, want: `# my attn settings
+keys:
+  archived: A
+hosts:
+  # the Linux box
+  dev: {exec: [ssh, dev, attn, node, dial-stdio]}
+  old:
+    exec: [ssh, old]   # going
+  box:
+    ssh: dev@box.exe.xyz
+theme: dark
+`},
+		{name: "dropped", file: yours, host: "old", want: `# my attn settings
+keys:
+  archived: A
+hosts:
+  # the Linux box
+  dev: {exec: [ssh, dev, attn, node, dial-stdio]}
+theme: dark
+`},
+		{name: "the first dropped, the next's comment staying", file: "hosts:\n  dev: {exec: [ssh, dev]}\n  # next\n  box:\n    ssh: box\n", host: "dev",
+			want: "hosts:\n  # next\n  box:\n    ssh: box\n"},
+		{name: "the last dropped, and hosts: with it", file: "theme: dark\nhosts:\n  box:\n    ssh: box\n", host: "box", want: "theme: dark\n"},
+		{name: "the last dropped before a setting", file: "hosts:\n  box:\n    ssh: box\ntheme: dark\n", host: "box", want: "theme: dark\n"},
+		{name: "the last dropped, hosts: kept for its comment", file: "hosts:   # mine\n  box:\n    ssh: box\n", host: "box", want: "hosts:   # mine\n"},
+		{name: "the last dropped, hosts: kept for the comment under it", file: "hosts:\n  # the box\n  box:\n    ssh: box\n", host: "box", want: "hosts:\n  # the box\n"},
+		{name: "a new hosts: at the end", file: "theme: dark", host: "box", add: box, want: "theme: dark\nhosts:\n  box:\n    ssh: dev@box.exe.xyz\n"},
+		{name: "a new file", file: "", host: "box", add: box, want: "hosts:\n  box:\n    ssh: dev@box.exe.xyz\n"},
+		{name: "under an empty hosts:", file: "hosts:   # none yet\ntheme: dark\n", host: "box", add: box,
+			want: "hosts:   # none yet\n  box:\n    ssh: dev@box.exe.xyz\ntheme: dark\n"},
+		{name: "a destination YAML would misread, quoted", file: "", host: "box", add: &Host{Name: "box", SSH: "[fe80::1]"},
+			want: "hosts:\n  box:\n    ssh: \"[fe80::1]\"\n"},
+		{name: "hosts: in braces", file: "hosts: {dev: {exec: [ssh, dev]}}\n", host: "box", add: box, err: "hosts: is written in braces"},
+		{name: "the file in braces", file: "{theme: dark}\n", host: "box", add: box, err: "it is written in braces"},
+		{name: "named already", file: yours, host: "dev", add: &Host{Name: "dev", SSH: "dev"}, err: "hosts: names dev already"},
+		{name: "a file with problems", file: "theme: purple\n", host: "box", add: box, err: "line 1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := EditHosts([]byte(tt.file), tt.host, tt.add)
+			if tt.err != "" {
+				if !errors.Is(err, ErrCantEdit) || !strings.Contains(err.Error(), tt.err) {
+					t.Errorf("EditHosts = %q, %v; want ErrCantEdit saying %q", out, err, tt.err)
+				}
+				return
+			}
+			if err != nil || string(out) != tt.want {
+				t.Errorf("EditHosts = %v\n%s\nwant\n%s", err, out, tt.want)
+			}
+		})
+	}
+	if out, err := EditHosts([]byte(yours), "nowhere", nil); err != nil || string(out) != yours {
+		t.Errorf("dropping a host not there: %v\n%s", err, out)
+	}
+}

@@ -81,6 +81,9 @@ type deps struct {
 	// openCodeTUIs lists the running OpenCode TUIs, which doctor checks for
 	// attn's plugin.
 	openCodeTUIs func() ([]opencode.TUI, error)
+	// host reaches ssh host name at dest, for attn host add, take and
+	// remove.
+	host func(h home.Home, name, dest string) (hostSide, error)
 }
 
 func defaultDeps() deps {
@@ -132,6 +135,7 @@ func defaultDeps() deps {
 			}
 			return daemon.Loaded(ctx, jobs)
 		},
+		host:     newSSHSide,
 		stdin:    os.Stdin,
 		getenv:   os.Getenv,
 		ancestry: hookAncestry,

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/samsar/attn/internal/model"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -125,6 +127,34 @@ func TestFind(t *testing.T) {
 			if got != tt.want || (tt.err != nil && !errors.Is(err, tt.err)) || (tt.says != "" && (err == nil || !strings.Contains(err.Error(), tt.says))) ||
 				(tt.err == nil && tt.says == "" && err != nil) {
 				t.Errorf("Find = %+v, %v; want %+v, %v saying %q", got, err, tt.want, tt.err, tt.says)
+			}
+		})
+	}
+}
+
+// Survey says, as a node's handshake carries it, the tmux attn starts
+// agents in, or the first one too old and why, or none installed.
+func TestSurvey(t *testing.T) {
+	ok, _ := fakeTmux(t, "3.5a")
+	old, _ := fakeTmux(t, "3.4")
+	older, _ := fakeTmux(t, "3.3")
+	found := func(path string) func(string) (string, error) {
+		return func(string) (string, error) { return path, nil }
+	}
+	for _, tt := range []struct {
+		name     string
+		path     func(string) (string, error)
+		homebrew []string
+		want     model.HostTmux
+	}{
+		{"one it starts agents in", found(ok), []string{}, model.HostTmux{Version: "3.5a", Starts: true}},
+		{"too old", found(old), []string{}, model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}},
+		{"each too old: the first", found(older), []string{old}, model.HostTmux{Version: "3.3", Why: "too old for attn to start agents (3.5 or later)"}},
+		{"none", notOnPath, []string{}, model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := New(t.TempDir(), Options{LookPath: tt.path, Homebrew: tt.homebrew}).Survey(t.Context()); got != tt.want {
+				t.Errorf("Survey = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

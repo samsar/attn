@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
 )
 
@@ -66,9 +67,31 @@ type Binary struct {
 // Homebrew's that is minVersion or later. Its ErrNotInstalled and ErrTooOld
 // errors say how to fix the problem on this system.
 func (s *Server) Find(ctx context.Context) (Binary, error) {
+	b, _, err := s.find(ctx)
+	return b, err
+}
+
+// Survey says what the server makes of the tmux it would run, as a node's
+// handshake carries it: its version, or the first found too old when
+// every one is, and why attn can't start agents with it.
+func (s *Server) Survey(ctx context.Context) model.HostTmux {
+	b, old, err := s.find(ctx)
+	switch {
+	case err == nil:
+		return model.HostTmux{Version: b.Version.Name, Starts: true}
+	case errors.Is(err, ErrTooOld) && old.Version.Name != "":
+		return model.HostTmux{Version: old.Version.Name, Why: fmt.Sprintf("too old for attn to start agents (%s or later)", minVersion)}
+	case errors.Is(err, ErrNotInstalled):
+		return model.HostTmux{Why: fmt.Sprintf("not installed: attn starts agents in tmux %s or later", minVersion)}
+	}
+	return model.HostTmux{Why: err.Error()}
+}
+
+// find is Find, also returning the first tmux found too old.
+func (s *Server) find(ctx context.Context) (b, old Binary, err error) {
 	paths := s.locate()
 	if len(paths) == 0 {
-		return Binary{}, fmt.Errorf("%w: attn runs agents in tmux %s or later; %s", ErrNotInstalled, minVersion, s.fix(nil))
+		return Binary{}, Binary{}, fmt.Errorf("%w: attn runs agents in tmux %s or later; %s", ErrNotInstalled, minVersion, s.fix(nil))
 	}
 	// refused gives a reason per candidate, in order; failed holds the
 	// candidates that couldn't be run at all.
@@ -92,14 +115,17 @@ func (s *Server) Find(ctx context.Context) (Binary, error) {
 			refused, failed = append(refused, err.Error()), append(failed, err)
 		case reason != "":
 			refused = append(refused, reason)
+			if old.Path == "" && b.Version.Name != "" {
+				old = b
+			}
 		default:
-			return b, nil
+			return b, Binary{}, nil
 		}
 	}
 	if len(failed) == len(refused) {
-		return Binary{}, errors.Join(failed...)
+		return Binary{}, Binary{}, errors.Join(failed...)
 	}
-	return Binary{}, fmt.Errorf("%w: %s; attn needs %s or later: %s", ErrTooOld, strings.Join(refused, "; "), minVersion, s.fix(paths))
+	return Binary{}, old, fmt.Errorf("%w: %s; attn needs %s or later: %s", ErrTooOld, strings.Join(refused, "; "), minVersion, s.fix(paths))
 }
 
 // fix says how to get a usable tmux, given the paths found too old:
@@ -119,7 +145,7 @@ func (s *Server) fix(tooOld []string) string {
 }
 
 // inspect runs tmux -V at path. tooOld is set when the version is below
-// minVersion or unreadable.
+// minVersion or unreadable; b then holds what it read.
 func (s *Server) inspect(ctx context.Context, path string) (b Binary, tooOld string, err error) {
 	out, err := s.opts.Run(ctx, procutil.Cmd{Path: path, Args: []string{"-V"}, Env: s.env, Timeout: commandTimeout, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
 	if err != nil {
@@ -130,7 +156,7 @@ func (s *Server) inspect(ctx context.Context, path string) (b Binary, tooOld str
 	case !ok:
 		return Binary{}, fmt.Sprintf("%s says it is %q, which isn't a version attn knows", path, strings.TrimSpace(string(out))), nil
 	case !v.atLeast(minVersion):
-		return Binary{}, fmt.Sprintf("%s is tmux %s", path, v), nil
+		return Binary{Path: path, Version: v}, fmt.Sprintf("%s is tmux %s", path, v), nil
 	}
 	return Binary{Path: path, Version: v}, "", nil
 }

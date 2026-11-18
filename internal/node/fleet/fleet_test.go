@@ -378,6 +378,42 @@ func TestTwoHostsReachingOneNode(t *testing.T) {
 	})
 }
 
+// Of two names for one node, the one attn.db reads its log through keeps
+// it, even when the other answers first; a host attn.db knows that is no
+// longer held claims nothing.
+func TestTwoNamesForOneNode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFake("theirs", node.Snapshot{})
+		srv := wire.NewServer(n, wire.Self(node.Info{ID: "n-0123456789ab", Host: "box-machine"}, "0123abcd"), discard)
+		ln := newPipeListener()
+		ctx, cancel := context.WithCancel(t.Context())
+		var running sync.WaitGroup
+		running.Go(func() { _ = srv.Serve(ctx, ln) })
+		f := fleet.New(newFake(model.HostLocal, node.Snapshot{}), self, discard)
+		f.Know("box", "n-0123456789ab")
+		f.Know("gone", "n-ba9876543210")
+		remote := func(name string) *wire.Remote {
+			return wire.NewRemote(wire.RemoteOptions{Name: name, Kind: model.HostKindSSH, Conn: ln,
+				Version: version.Version, Commit: version.Commit, Claims: f, Log: discard})
+		}
+		alias, known := remote("alias"), remote("box")
+		f.Hold(alias)
+		f.Hold(known)
+		running.Go(func() { _ = alias.Run(ctx) })
+		h := await(t, alias, model.HostRefused)
+		if want := "refused: box reaches the node n-0123456789ab, which alias reaches too: a node is one host's, and attn follows it as box"; h.Why != want {
+			t.Errorf("why %q, want %q", h.Why, want)
+		}
+		running.Go(func() { _ = known.Run(ctx) })
+		await(t, known, model.HostConnected)
+		if err := f.Claim("other", "n-ba9876543210"); err != nil {
+			t.Errorf("a node attn.db knows by a host no longer held: %v", err)
+		}
+		cancel()
+		running.Wait()
+	})
+}
+
 func await(t *testing.T, r *wire.Remote, state model.HostState) model.Host {
 	t.Helper()
 	for range 6000 {

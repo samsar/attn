@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -14,18 +15,44 @@ import (
 // hostsSetting lists hosts by name, each with how attn reaches its node.
 const hostsSetting = "hosts"
 
-// execKey gives the command whose stdin and stdout reach attn node
-// dial-stdio on the host.
-const execKey = "exec"
+// A host's way in: execKey gives the command whose stdin and stdout reach
+// attn node dial-stdio on the host; sshKey, the destination ssh reaches it
+// at, where attn puts itself.
+const (
+	execKey = "exec"
+	sshKey  = "ssh"
+)
 
-// hostName is the shape of a host name.
-var hostName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+// hostName is the shape of a host name, and destination of an ssh
+// destination attn passes to ssh: an alias, user@host, or
+// ssh://user@host:port, never an option.
+var (
+	hostName    = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+	destination = regexp.MustCompile(`^[A-Za-z0-9._@:\[\]/-]{1,255}$`)
+)
 
-// Host is a host config.yaml names, reached by running Exec exactly as
-// given, which must run attn node dial-stdio at the far end.
+// Host is a host config.yaml names, reached either by running Exec exactly
+// as given, which must run attn node dial-stdio at the far end, or by ssh
+// at SSH, where attn puts itself.
 type Host struct {
 	Name string
 	Exec []string
+	SSH  string
+}
+
+// ValidHostName reports whether name is one hosts: takes: lower-case
+// letters, digits and -, at most 32, and not local.
+func ValidHostName(name string) bool { return hostName.MatchString(name) && name != model.HostLocal }
+
+// ValidDestination reports whether dest is an ssh destination attn takes:
+// letters, digits and ._-@:[]/, not beginning with -, at most 255.
+func ValidDestination(dest string) bool {
+	return destination.MatchString(dest) && !strings.HasPrefix(dest, "-")
+}
+
+// same reports whether a and b are the same host, reached the same way.
+func (a Host) same(b Host) bool {
+	return a.Name == b.Name && a.SSH == b.SSH && slices.Equal(a.Exec, b.Exec)
 }
 
 // ReadHosts returns the hosts config.yaml at path names, as the daemon
@@ -54,7 +81,7 @@ func (p *parser) hosts(n *yaml.Node) {
 	case isNull(n):
 		return
 	case n.Kind != yaml.MappingNode:
-		p.problem(n, "hosts: names each host with how attn reaches it, such as box: {exec: [ssh, box, attn, node, dial-stdio]}")
+		p.problem(n, "hosts: names each host with how attn reaches it, such as box: {ssh: dev@box}")
 		p.unread(&p.hostsBad, len(p.problems)-1)
 		return
 	}
@@ -66,8 +93,8 @@ func (p *parser) hosts(n *yaml.Node) {
 		if !p.hostName(name, seen) {
 			continue
 		}
-		if argv, ok := p.exec(name.Value, name, value); ok {
-			hosts = append(hosts, Host{Name: name.Value, Exec: argv})
+		if h, ok := p.host(name.Value, name, value); ok {
+			hosts = append(hosts, h)
 		}
 	}
 	if len(p.problems) > before {
@@ -95,30 +122,58 @@ func (p *parser) hostName(n *yaml.Node, seen map[string]bool) bool {
 	return false
 }
 
-// exec returns the command in host's exec:; name is the host's name node.
-func (p *parser) exec(host string, name, value *yaml.Node) ([]string, bool) {
+// giveIt says what a host needs: one way in.
+const giveIt = ": give it ssh:, where ssh reaches it, or exec:, the command that reaches attn node dial-stdio there"
+
+// host returns host's way in, its exec: or its ssh:, exactly one; name is
+// the host's name node.
+func (p *parser) host(host string, name, value *yaml.Node) (Host, bool) {
 	if value.Kind != yaml.MappingNode {
-		p.problem(value, host+": give it exec:, the command that reaches attn node dial-stdio there")
-		return nil, false
+		p.problem(value, host+giveIt)
+		return Host{}, false
 	}
-	var argv []string
-	found := false
+	h := Host{Name: host}
+	seen := map[string]bool{}
+	ok := true
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		key, v := value.Content[i], value.Content[i+1]
 		switch {
-		case key.Value != execKey:
-			p.problem(key, fmt.Sprintf("%s: there is no %q; a host has exec:", host, key.Value))
-		case found:
-			p.problem(key, host+": exec: is given twice")
+		case key.Value != execKey && key.Value != sshKey:
+			p.problem(key, fmt.Sprintf("%s: there is no %q; a host has ssh: or exec:", host, key.Value))
+			ok = false
+		case seen[key.Value]:
+			p.problem(key, host+": "+key.Value+": is given twice")
+			ok = false
+		case seen[execKey] || seen[sshKey]:
+			p.problem(key, host+": give it ssh: or exec:, not both")
+			ok = false
+		case key.Value == execKey:
+			h.Exec = p.argv(host, v)
+			ok = ok && h.Exec != nil
 		default:
-			found = true
-			argv = p.argv(host, v)
+			h.SSH = p.destination(host, v)
+			ok = ok && h.SSH != ""
 		}
+		seen[key.Value] = true
 	}
-	if !found {
-		p.problem(name, host+": give it exec:, the command that reaches attn node dial-stdio there")
+	if !seen[execKey] && !seen[sshKey] {
+		p.problem(name, host+giveIt)
+		return Host{}, false
 	}
-	return argv, argv != nil
+	return h, ok
+}
+
+// destination parses a host's ssh:.
+func (p *parser) destination(host string, n *yaml.Node) string {
+	switch {
+	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n) || n.Value == "":
+		p.problem(n, host+": ssh: give it a destination as ssh takes it, such as dev@box")
+	case !ValidDestination(n.Value):
+		p.problem(n, fmt.Sprintf("%s: ssh: %q isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255", host, n.Value))
+	default:
+		return n.Value
+	}
+	return ""
 }
 
 // argv parses a host's exec: as a list of words, the first an absolute

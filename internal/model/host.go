@@ -18,6 +18,9 @@ const (
 	// HostKindExec is a node reached by running config.yaml's exec:
 	// command, whose stdin and stdout reach attn node dial-stdio there.
 	HostKindExec HostKind = "exec"
+	// HostKindSSH is a node attn put on a host it reaches by ssh, as
+	// config.yaml's ssh: names it, and keeps at this Mac's build.
+	HostKindSSH HostKind = "ssh"
 )
 
 // HostState is how a host's node is answering.
@@ -33,6 +36,9 @@ const (
 	// HostRefused: its node answers but attn won't use it: another attn
 	// build, or a node another host already reaches.
 	HostRefused HostState = "refused"
+	// HostUpgrading: attn is putting this Mac's build on an ssh host. Its
+	// agents show offline meanwhile.
+	HostUpgrading HostState = "upgrading"
 )
 
 // Host is one entry of GET /v1/hosts.
@@ -49,6 +55,48 @@ type Host struct {
 	// Gap is the last gap in what attn read of the node's log, kept until
 	// the next gap or a daemon restart.
 	Gap *HostGap `json:"gap,omitempty"`
+	// SSH is an ssh host's destination, as config.yaml gives it.
+	SSH string `json:"ssh,omitempty"`
+	// Kept and Tmux are what the node's last handshake said of how it runs.
+	Kept *HostKept `json:"kept,omitempty"`
+	Tmux *HostTmux `json:"tmux,omitempty"`
+	// Upgrade is attn putting this Mac's build on the host: under way while
+	// the host is upgrading, else the last that failed.
+	Upgrade *HostUpgrade `json:"upgrade,omitempty"`
+}
+
+// Ways a node is kept running.
+const (
+	// KeptBySystemd: a transient systemd user unit restarts it if it fails.
+	KeptBySystemd = "systemd"
+	// KeptDetached: it runs in a session of its own until it stops or the
+	// machine does; the next dial starts it again.
+	KeptDetached = "detached"
+)
+
+// HostKept is how a node is kept running: By is KeptBySystemd, with the
+// unit, or KeptDetached.
+type HostKept struct {
+	By   string `json:"by"`
+	Unit string `json:"unit,omitempty"`
+}
+
+// HostTmux is the tmux a node's runtime found: its version, empty for
+// none, and whether attn starts agents with it, else Why not.
+type HostTmux struct {
+	Version string `json:"version,omitempty"`
+	Starts  bool   `json:"starts"`
+	Why     string `json:"why,omitempty"`
+}
+
+// HostUpgrade is attn putting a build on a host: the build it goes to (a
+// version and short commit), the step under way or that failed, since
+// when, and Failed, why it failed; empty while it runs.
+type HostUpgrade struct {
+	To     string    `json:"to"`
+	Step   string    `json:"step"`
+	Since  time.Time `json:"since"`
+	Failed string    `json:"failed,omitempty"`
 }
 
 // HostGap is a stretch of a host's log attn couldn't read, by the host's

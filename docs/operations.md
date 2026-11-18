@@ -105,7 +105,9 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with memory's view), `mcp.json`, `settings.json`, the errands' prompts. Rewritten at each start |
 | `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
 | `id` | This attn's id, which a host's node follows |
-| `node.sock`, `node.pid`, `node.start.lock`, `node/` | On a host only: the node's socket, lock, id and event log |
+| `ssh/` | ssh's control sockets for attn's connections to ssh hosts, and each host's lock |
+| `node.sock`, `node.pid`, `node.start.lock`, `node/` | On a host only: the node's socket, lock, id and event log, and `node/install.json`, what `attn host add` did there |
+| `builds/`, `bin/attn` | On an ssh host only: the builds attn pushed, each in a folder named by its hash, and a link to the current one |
 
 To look inside the database while the daemon runs, open it read-only: `sqlite3 -readonly ~/.attn/attn.db`. A write from elsewhere holds up the daemon for up to 5 s a request.
 
@@ -134,6 +136,8 @@ chief:
   errands: on            # or cards, memory, [cards, memory]; off by default
   rotate: daily          # or context, never: when the desk changes shift
 hosts:
+  vm:
+    ssh: dev@vm.example.com
   box:
     exec: [/usr/local/bin/docker, exec, -i, attn-box, /opt/attn/attn, node, dial-stdio]
 ```
@@ -150,7 +154,8 @@ hosts:
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode whose version attn reads. attn never runs it. `ATTN_OPENCODE_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
-| `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board (see Hosts and Linux nodes) |
+| `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
+| `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
@@ -247,26 +252,51 @@ Enter on a card brings the agent's tab to the front and marks it read. For agent
 
 ## Hosts and Linux nodes
 
-A host is a machine, container or sandbox whose agents join the Mac's board. The Mac reaches it through a command whose stdin and stdout get to `attn node dial-stdio` there (`docker exec -i`, `ssh`, `gh codespace ssh`).
+A host is a machine, container or sandbox whose agents join the Mac's board. A Linux machine your ssh reaches is added by `attn host add`, which puts attn there and keeps it at the Mac's build. Anything else is reached through a command whose stdin and stdout get to `attn node dial-stdio` there (`docker exec -i`, `gh codespace ssh`), written in `config.yaml` by hand.
 
 ```yaml
 hosts:
+  vm:
+    ssh: dev@vm.example.com
   box:
     exec: [/usr/local/bin/docker, exec, -i, attn-box, env, ATTN_HOME=/srv/attn, /opt/attn/attn, node, dial-stdio]
 ```
 
+### SSH hosts
+
+```
+$ attn host add vm ssh dev@vm.example.com
+vm: Linux x86_64 (bash); nothing of attn's there yet
+vm: pushing attn 0.4.0 (55cfe8f) for linux/amd64: 9.8 MB … 3.1 s
+vm: checked (sha256 6abdffedcd664c1b…), in place at ~/.attn/builds/6abdffedcd664c1b
+vm: kept by systemd (attn-node.service); lingering is on
+vm: tmux 3.4 there is too old for attn to start agents (3.5 or later); attn sees the agents there
+vm: added to config.yaml; restarted the daemon; vm connected
+```
+
+- **The destination** is as ssh takes it: an alias of your `~/.ssh/config`, `user@host`, or `ssh://user@host:port`. Your ssh config's ProxyJump, keys and Tailscale names apply. The host is Linux on x86_64 or aarch64.
+- **attn's ssh** is `/usr/bin/ssh` in batch mode, through a ControlMaster of attn's (`~/.attn/ssh/`). It never asks for a password or passphrase and never accepts a host key for you: run `ssh <destination>` once by hand first, or add your key to your agent. It forwards nothing (no agent, X11, ports or environment) and asks for no tty.
+- **What it puts there:** `~/.attn` (0700): the build, pushed gzipped and checked by its SHA-256 there, in `builds/<16 hex>/`, `bin/attn` linking to it, the node's own state, and `node/install.json`. Nothing outside `~/.attn` but lingering, if you say yes. It refuses a `~/.attn` that isn't attn's, another OS or architecture, too little room, a node another host already reaches, and a node another attn put there (`attn host take` makes it this Mac's). Run again, it puts right what it finds wrong.
+- **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
+- **Upgrades are automatic:** after a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
+- **A login it can't make** (a key it can't use, an unknown or changed host key) says `needs you` and is asked again every 15 minutes.
+- **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
+- **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
+- **One change at a time:** `add`, `take`, `remove` and the daemon's upgrades of a host wait for each other; a command that waits says so, and ctrl+c stops it.
+- **Not yet:** starting agents on a host, entering one, and a host's hooks.
+
 - **The name:** lower-case letters, digits and `-`, at most 32, never `local`. It is part of the host's agents' ids, so renaming a host makes new agents.
-- **The command** runs as given, its first word an absolute path or a command on the daemon's PATH. It runs without the daemon's `ATTN_HOME`: give the node's in the command.
+- **An exec host's command** runs as given, its first word an absolute path or a command on the daemon's PATH. It runs without the daemon's `ATTN_HOME`: give the node's in the command.
 - **The stream is not encrypted by attn.** It carries session data, transcripts and whatever you type there. Use `ssh` (or another encrypted transport) for a remote host; a plain TCP connection or a shared pipe is readable on the way.
-- **The same build:** a host must run this Mac's build of attn. `make build` also writes `bin/attn-linux-amd64` and `bin/attn-linux-arm64`, static. A host of another build is refused.
-- **`attn host list`** shows each host's state (`connecting`, `connected`, `offline since …`, `refused`), its machine, system, build and clock offset, and the last gap in its log.
+- **The same build:** a host must run this Mac's build of attn. `make build` also writes `bin/attn-linux-amd64` and `bin/attn-linux-arm64`, static. An ssh host is upgraded to it; an exec host of another build is refused.
+- **`attn host list`** shows each host's state (`connecting`, `connected`, `offline since …`, `refused`, `upgrading`), its machine, system, build and clock offset, how an ssh host's node is kept and its tmux, and the last gap in its log.
 - **Offline,** a host ends nothing: its agents show as unknown until it is back. The daemon redials after 1 s, backing off to a minute.
 - **Nothing is lost:** the node logs each change on its own disk (`node/log`, up to 16 MiB not yet read by the Mac) and the Mac replays it once the stream is back. What the Mac couldn't read shows as a gap.
-- **One attn per node:** a node follows the first attn that reads its log. To release it, on the host: `kill $(cat ~/.attn/node.pid)`, then `rm -r ~/.attn/node/log`.
+- **One attn per node:** a node follows the first attn that reads its log; until one does, it is the attn's that put it there. `attn host take` releases an ssh host's; on another, on the host: `kill $(cat ~/.attn/node.pid)`, then `rm -r ~/.attn/node/log`.
 - **This Mac only:** Enter and `o` on a host's agent say where it runs. `attn new`, moves, resumes, replies and restarts work on this Mac's agents alone.
 - **Hooks on a host:** run `attn install hooks` there, with the node's home.
 
-On the host, `attn node dial-stdio` starts `attn node serve` when none runs, then carries the stream. `attn node serve` serves `node.sock` (no TCP port) until SIGTERM; its tmux and agents run on after it. A node and a daemon never share a home.
+On the host, `attn node dial-stdio` writes one line, `attn dial-stdio`, starts `attn node serve` when none runs, then carries the stream. `attn node serve` serves `node.sock` (no TCP port) until SIGTERM; its tmux and agents run on after it. A node and a daemon never share a home.
 
 **On Linux,** attn runs as a node: the daemon's poll, attn's tmux and the hook spool, as on macOS; the board stays on the Mac. It needs the system's tmux 3.5 or later (Debian 13 has 3.5a; Ubuntu 24.04's 3.4 is too old). Replies, and restarts that save first, need tmux 3.7. `attn daemon install` refuses there. Setting the clock by more than a second while a node runs can lose hook events; `attn daemon restart` puts it back in step.
 
@@ -409,7 +439,10 @@ It reads a process's environment only when you ask to move a session, compares i
 - Its own home, and the launchd plist `attn daemon install` writes.
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled.
+- On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
+
+**It runs `ssh`:** `/usr/bin/ssh`, in batch mode, to the ssh hosts you add, and nothing else over it but attn's own scripts and its node.
 
 **It runs `claude`:**
 
@@ -431,6 +464,7 @@ It reads a process's environment only when you ask to move a session, compares i
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
 | `ATTN_INTERNAL` | unset | Set to `1` in sessions attn starts for its own work, whose hooks then send nothing |
+| `ATTN_SSH_CONFIG` | unset | A config file attn's ssh reads in place of `~/.ssh/config` |
 
 ## Backups and resetting
 

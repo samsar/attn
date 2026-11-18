@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/version"
 )
@@ -55,19 +56,36 @@ const (
 
 // Hello is the node's handshake (GET /node/v0/hello). Hash is the SHA-256
 // of the node's executable, read once at start; Log is set only for a
-// node that keeps a log (node.Logged).
+// node that keeps a log (node.Logged). Kept and Tmux say how a served node
+// runs: what keeps it running, and the tmux its runtime found.
+// InstalledBy is the attn that put the node there (node/install.json's
+// by), read at each answer; empty for a node no attn installed, and from
+// a build that doesn't say.
 type Hello struct {
-	Proto    int           `json:"proto"`
-	MinProto int           `json:"min_proto"`
-	Version  string        `json:"version"`
-	Commit   string        `json:"commit"`
-	Date     string        `json:"date"`
-	Hash     string        `json:"hash"`
-	OS       string        `json:"os"`
-	Arch     string        `json:"arch"`
-	Clock    time.Time     `json:"clock"`
-	Info     node.Info     `json:"info"`
-	Log      *node.LogInfo `json:"log,omitempty"`
+	Proto       int             `json:"proto"`
+	MinProto    int             `json:"min_proto"`
+	Version     string          `json:"version"`
+	Commit      string          `json:"commit"`
+	Date        string          `json:"date"`
+	Hash        string          `json:"hash"`
+	OS          string          `json:"os"`
+	Arch        string          `json:"arch"`
+	Clock       time.Time       `json:"clock"`
+	Info        node.Info       `json:"info"`
+	Log         *node.LogInfo   `json:"log,omitempty"`
+	Kept        *model.HostKept `json:"kept,omitempty"`
+	Tmux        *model.HostTmux `json:"tmux,omitempty"`
+	InstalledBy string          `json:"installed_by,omitempty"`
+}
+
+// Owner is the attn whose node h's is: the one its log follows, else,
+// while no attn follows it, the one that installed it; "" for none.
+// followed says which.
+func (h Hello) Owner() (attn string, followed bool) {
+	if h.Log != nil && h.Log.Follows != "" {
+		return h.Log.Follows, true
+	}
+	return h.InstalledBy, false
 }
 
 // Self returns this build's handshake for a node with the given info and

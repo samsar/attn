@@ -11,10 +11,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"time"
 
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/nodelog"
 	"github.com/samsar/attn/internal/node/wire"
@@ -51,6 +53,9 @@ type NodeOptions struct {
 	// Executable is the file this attn runs, whose SHA-256 the handshake
 	// carries.
 	Executable string
+	// Tmux says what the node's runtime makes of the tmux it found, for
+	// the handshake; nil says nothing.
+	Tmux func(ctx context.Context) model.HostTmux
 
 	// LockWait is how long to retry a held lock; zero means 2s.
 	LockWait time.Duration
@@ -66,7 +71,7 @@ type NodeOptions struct {
 // *Refusal when it won't serve until the cause is fixed.
 func ServeNode(ctx context.Context, opts NodeOptions) error {
 	log, h := opts.Log, opts.Home
-	if err := h.Ensure(log); err != nil {
+	if err := ensureHome(h, opts.Executable, log); err != nil {
 		return refusal(err, home.ErrForeignHome)
 	}
 	socket := h.NodeSocket()
@@ -117,7 +122,16 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 		}
 	}()
 	hello := wire.Self(info, hash)
+	kept := keptBy(os.Getenv, ownCgroup())
+	hello.Kept = &kept
+	if opts.Tmux != nil {
+		t := opts.Tmux(ctx)
+		hello.Tmux = &t
+	}
 	srv := wire.NewServer(logged, hello, log)
+	// The handshake names who installed the node, so an attn whose daemon
+	// still dials it after attn host take moved it to another is refused.
+	srv.SetInstaller(func() string { return installedBy(h) })
 	ln, err := listen(ctx, socket)
 	if err != nil {
 		return refusal(err, errNotASocket)
@@ -131,7 +145,7 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 		}
 	}()
 	log.Info("node ready", "pid", os.Getpid(), "node", id, "version", hello.Version, "commit", hello.Commit,
-		"hash", hash, "socket", socket)
+		"hash", hash, "socket", socket, "kept", kept.By, "unit", kept.Unit)
 	err = srv.Serve(ctx, ln)
 	stopNode()
 	<-ran
@@ -139,6 +153,16 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 		log.Info("node stopped serving", "cause", context.Cause(ctx))
 	}
 	return err
+}
+
+// ownCgroup is this process's cgroup on Linux; nothing elsewhere, which
+// keptBy reads as a node no systemd unit keeps.
+func ownCgroup() []byte {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // OpenNodeLog opens h's node.log for appending, rotating it first once
@@ -168,40 +192,60 @@ func nodeID(h home.Home) (string, error) {
 	return keptID(h.NodeIDFile(), "n-", servedID, "node")
 }
 
-// attnID returns this attn's id, minted when the daemon first holds a host
-// and kept in the home's id file (0600). A host's node follows the attn
-// that first acknowledges its log, by this id, and refuses others. The
-// caller holds the daemon's lock, so no one else mints it meanwhile.
-func attnID(h home.Home) (string, error) {
+// AttnID returns this attn's id, minted when the daemon first holds a
+// host, or attn host add first puts attn on one, and kept in the home's id
+// file (0600). A host's node follows the attn that first acknowledges its
+// log, by this id, and refuses others.
+func AttnID(h home.Home) (string, error) {
 	return keptID(h.AttnIDFile(), "c-", attnIDs, "attn")
 }
 
 // keptID returns the id at path matching shape, or mints prefix plus 12
-// hex characters there, written atomically so a process stopped mid-write
-// never leaves half an id. what names whose id it is.
+// hex characters there. A minted id is written whole beside path, then
+// linked into place, which fails where another process kept one first:
+// that one is read back, so two minting at once keep one id, and one
+// stopped mid-write never leaves half an id. what names whose id it is.
 func keptID(path, prefix string, shape *regexp.Regexp, what string) (string, error) {
-	b, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		id := string(bytes.TrimSpace(b))
-		if !shape.MatchString(id) {
-			return "", fmt.Errorf("%s holds no %s id attn wrote; remove it, and attn mints another", path, what)
-		}
-		return id, nil
-	case !errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Errorf("read the %s's id: %w", what, err)
+	if id, err := readID(path, shape, what); !errors.Is(err, fs.ErrNotExist) {
+		return id, err
 	}
 	raw := make([]byte, 6)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("mint the %s's id: %w", what, err)
 	}
 	id := prefix + hex.EncodeToString(raw)
-	temp := path + ".tmp"
-	if err := os.WriteFile(temp, []byte(id+"\n"), 0o600); err != nil {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
 		return "", fmt.Errorf("keep the %s's id: %w", what, err)
 	}
-	if err := os.Rename(temp, path); err != nil {
+	_, werr := temp.WriteString(id + "\n")
+	err = errors.Join(werr, temp.Close())
+	if err == nil {
+		err = os.Link(temp.Name(), path)
+	}
+	_ = os.Remove(temp.Name()) // linked or failed, it is done with; one left over is harmless
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return readID(path, shape, what)
+	case err != nil:
 		return "", fmt.Errorf("keep the %s's id: %w", what, err)
+	}
+	return id, nil
+}
+
+// readID reads the id at path, which must match shape; fs.ErrNotExist
+// where there is none.
+func readID(path string, shape *regexp.Regexp, what string) (string, error) {
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", err
+	case err != nil:
+		return "", fmt.Errorf("read the %s's id: %w", what, err)
+	}
+	id := string(bytes.TrimSpace(b))
+	if !shape.MatchString(id) {
+		return "", fmt.Errorf("%s holds no %s id attn wrote; remove it, and attn mints another", path, what)
 	}
 	return id, nil
 }

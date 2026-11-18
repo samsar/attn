@@ -1,0 +1,435 @@
+// Package sshconn reaches a host's node over the system's ssh: Dial opens
+// a stream to attn node dial-stdio there, and Exec runs one of attn's
+// fixed scripts there, before a node exists. Every call goes through a
+// ControlMaster of attn's, in batch mode: ssh never prompts, never accepts
+// a host key, and carries nothing of the Mac's but the stream.
+package sshconn
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+const (
+	// Path is the ssh attn runs, the system's whatever the PATH, so the
+	// command and the daemon reach a host alike.
+	Path = "/usr/bin/ssh"
+	// ConfigEnv names a config file for ssh to read instead of
+	// ~/.ssh/config (its -F).
+	ConfigEnv = "ATTN_SSH_CONFIG"
+
+	// controlNameLen is the length of %C, a SHA-1 in hex, and tempSuffix
+	// what ssh adds to a control path while it makes the socket.
+	controlNameLen = 40
+	tempSuffix     = 17
+
+	// maxOutput caps what a script's call reads on stdout; maxStderr is how
+	// much of its stderr explains a failure.
+	maxOutput = 64 << 10
+	maxStderr = 4 << 10
+	// lineWait bounds the wait for attn's line on a dial: a login, and a
+	// node started.
+	lineWait = 30 * time.Second
+	// controlWait bounds -O check and -O exit.
+	controlWait = 5 * time.Second
+	// waitDelay bounds how long a call reads ssh's output after it exits.
+	waitDelay = 2 * time.Second
+
+	// frameBegin and frameEnd frame a script's output, so what a login
+	// shell prints around it is ignored.
+	frameBegin = "attn-exec-begin"
+	frameEnd   = "attn-exec-end"
+)
+
+// dialCommand runs attn node dial-stdio in the home attn put on the host.
+const dialCommand = `exec /bin/sh -c 'ATTN_HOME="$HOME/.attn"; export ATTN_HOME; exec "$ATTN_HOME/bin/attn" node dial-stdio'`
+
+// ErrNoExec means the host's home can't run programs (a noexec mount).
+var ErrNoExec = errors.New("~/.attn can't run programs there")
+
+// Options configure a Conn.
+type Options struct {
+	// Destination is as ssh takes it: an alias of your ssh config,
+	// user@host, or ssh://user@host:port.
+	Destination string
+	// ControlDir holds attn's control sockets (0700); Config is the file
+	// for -F, empty for ssh's own.
+	ControlDir, Config string
+	// Env is ssh's environment.
+	Env []string
+	// SSH is the ssh to run; empty means Path.
+	SSH string
+	// Log says, once, that a shell printed before attn's line.
+	Log *slog.Logger
+}
+
+// Conn is a host reached by ssh.
+type Conn struct {
+	opts Options
+	// controlPath is ssh's ControlPath, "" when a socket there would be
+	// too long to bind, and ssh logs in on every call.
+	controlPath string
+	// skipped is set once a dial skipped what a shell printed first.
+	skipped atomic.Bool
+}
+
+// New returns a connection to opts.Destination.
+func New(opts Options) *Conn {
+	if opts.SSH == "" {
+		opts.SSH = Path
+	}
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	c := &Conn{opts: opts}
+	if len(opts.ControlDir)+1+controlNameLen+tempSuffix <= platform.MaxSocketPath {
+		c.controlPath = filepath.Join(opts.ControlDir, "%C")
+	}
+	return c
+}
+
+// Destination is the host as ssh takes it.
+func (c *Conn) Destination() string { return c.opts.Destination }
+
+// Multiplexed reports whether calls share one login, else why not: a
+// control socket in ControlDir would be too long to bind.
+func (c *Conn) Multiplexed() (bool, string) {
+	if c.controlPath != "" {
+		return true, ""
+	}
+	return false, fmt.Sprintf("%s is too long a folder for ssh's control sockets (%d bytes a socket, past %d), so ssh logs in on every call",
+		c.opts.ControlDir, len(c.opts.ControlDir)+1+controlNameLen+tempSuffix, platform.MaxSocketPath)
+}
+
+// Argv is ssh's argv for remote, one constant command, as every call runs
+// it: batch mode, attn's ControlMaster, nothing forwarded, no tty, and --
+// before the destination.
+func (c *Conn) Argv(remote string) []string {
+	argv := []string{c.opts.SSH, "-T",
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
+	if c.controlPath != "" {
+		argv = append(argv, "-o", "ControlMaster=auto", "-o", "ControlPersist=10m", "-o", "ControlPath="+c.controlPath)
+	} else {
+		argv = append(argv, "-o", "ControlMaster=no", "-o", "ControlPath=none")
+	}
+	argv = append(argv, "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
+		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR")
+	if c.opts.Config != "" {
+		argv = append(argv, "-F", c.opts.Config)
+	}
+	argv = append(argv, "--", c.opts.Destination)
+	if remote != "" {
+		argv = append(argv, remote)
+	}
+	return argv
+}
+
+// Dial runs attn node dial-stdio in the host's ~/.attn and returns the
+// stream from just after attn's line, or why it failed in words:
+// ErrNeedsYou for a login or host key ssh won't use by itself, ErrNoAttn
+// where no attn is there, ErrNoExec for a home that can't run it. ctx
+// bounds the wait for attn's line; the stream then lives as long as it is
+// open, not ctx.
+func (c *Conn) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	if err := c.ensureControlDir(); err != nil {
+		return nil, err
+	}
+	s, err := procutil.StartStream(c.Argv(dialCommand), c.opts.Env)
+	if err != nil {
+		return nil, err
+	}
+	conn, skipped, err := wire.AfterLine(ctx, stream{s, c.opts.Destination}, lineWait)
+	if skipped > 0 && c.skipped.CompareAndSwap(false, true) {
+		c.opts.Log.Info("the host's shell prints before attn's line; attn skips it", "bytes", skipped)
+	}
+	return conn, err
+}
+
+// stream is a dial's ssh, whose end is said in words.
+type stream struct {
+	*procutil.Stream
+	dest string
+}
+
+func (s stream) EndedBecause() error {
+	why := s.Stream.EndedBecause()
+	if e, ok := errors.AsType[*procutil.Ended](why); ok {
+		return inWords(s.dest, e.Code, e.Words, why)
+	}
+	return why
+}
+
+// Call is one of attn's scripts run on the host by Exec.
+type Call struct {
+	// Script is run by /bin/sh with Args as its $1 and on. It holds no
+	// single quote or backslash, so the login shell passes it on whole,
+	// whether bash, dash, zsh or fish; Args are checked tokens.
+	Script string
+	Args   []string
+	// Stdin is streamed to the script; nil gives it none.
+	Stdin io.Reader
+	// Timeout bounds the call.
+	Timeout time.Duration
+}
+
+// Exec runs call on the host and returns its output between the frame's
+// lines, at most 64 KiB in all, what a login shell printed around it
+// ignored. A script exiting non-zero returns its output too, with an
+// *ExitError; ssh failing returns the error in words, as Dial does.
+func (c *Conn) Exec(ctx context.Context, call Call) ([]byte, error) {
+	for _, a := range call.Args {
+		if !token.MatchString(a) {
+			return nil, fmt.Errorf("attn passes no %q to a host", a)
+		}
+	}
+	if strings.ContainsAny(call.Script, `'\`) {
+		return nil, errors.New("a host's script holds no single quote or backslash")
+	}
+	if err := c.ensureControlDir(); err != nil {
+		return nil, err
+	}
+	remote := "exec /bin/sh -c '" + framed(call.Script) + "' attn"
+	if len(call.Args) > 0 {
+		remote += " " + strings.Join(call.Args, " ")
+	}
+	out, code, words, err := c.run(ctx, c.Argv(remote), call.Stdin, call.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	inFrame, whole := frame(out)
+	switch {
+	case !whole && code != 0:
+		return inFrame, inWords(c.opts.Destination, code, words, &ExitError{Code: code, Stderr: words})
+	case !whole:
+		return nil, errors.New("the host's answer wasn't framed as attn frames it")
+	case code != 0:
+		return inFrame, &ExitError{Code: code, Stderr: words}
+	}
+	return inFrame, nil
+}
+
+// ExitError is a script that exited non-zero: its code, and the last
+// lines of its stderr.
+type ExitError struct {
+	Code   int
+	Stderr string
+}
+
+func (e *ExitError) Error() string {
+	if e.Stderr == "" {
+		return fmt.Sprintf("exit status %d", e.Code)
+	}
+	return fmt.Sprintf("exit status %d: %s", e.Code, e.Stderr)
+}
+
+// run runs argv with stdin, within timeout, in a process group of its
+// own, returning its stdout (capped), exit code and stderr's last lines.
+// Only a failure to run it, or a cut, is an error.
+func (c *Conn) run(ctx context.Context, argv []string, stdin io.Reader, timeout time.Duration) (out []byte, code int, words string, err error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	stdout, stderr := &capped{max: maxOutput}, &tail{max: maxStderr}
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...) //nolint:gosec // G204: /usr/bin/ssh, its options and a fixed script
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = c.opts.Env, stdin, stdout, stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = waitDelay
+	runErr := cmd.Run()
+	words = lastLines(string(stderr.b))
+	switch {
+	case stdout.over:
+		return nil, 0, words, fmt.Errorf("the host's answer passed %d bytes", maxOutput)
+	case ctx.Err() != nil:
+		return nil, 0, words, fmt.Errorf("interrupted: %w", ctx.Err())
+	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		return nil, 0, words, fmt.Errorf("%w after %s", procutil.ErrTimeout, timeout)
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](runErr); ok {
+		return stdout.b, exit.ExitCode(), words, nil
+	}
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) {
+		return nil, 0, words, fmt.Errorf("run %s: %w", argv[0], runErr)
+	}
+	return stdout.b, 0, words, nil
+}
+
+// Check reports whether attn's master for the host runs (ssh -O check).
+func (c *Conn) Check(ctx context.Context) error {
+	if c.controlPath == "" {
+		return errors.New("no master: ssh logs in on every call")
+	}
+	_, code, words, err := c.run(ctx, c.control("check"), nil, controlWait)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("no master for %s: %s", c.opts.Destination, words)
+	}
+	return err
+}
+
+// Exit closes attn's master for the host, if one runs (ssh -O exit), and
+// removes its socket, which a master killed leaves behind.
+func (c *Conn) Exit(ctx context.Context) error {
+	if c.controlPath == "" {
+		return nil
+	}
+	if _, _, _, err := c.run(ctx, c.control("exit"), nil, controlWait); err != nil {
+		return err
+	}
+	socket, err := c.ControlSocket(ctx)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(socket); err == nil && info.Mode().Type() == fs.ModeSocket {
+		if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove the control socket: %w", err)
+		}
+	}
+	return nil
+}
+
+// ControlSocket is the master's socket for the host, as ssh expands its
+// control path for it (ssh -G, which connects nowhere).
+func (c *Conn) ControlSocket(ctx context.Context) (string, error) {
+	argv := c.Argv("")
+	argv = append(append([]string{argv[0], "-G"}, argv[1:len(argv)-2]...), argv[len(argv)-2:]...)
+	out, code, words, err := c.run(ctx, argv, nil, controlWait)
+	switch {
+	case err != nil:
+		return "", err
+	case code != 0:
+		return "", fmt.Errorf("ssh -G %s: exit status %d: %s", c.opts.Destination, code, words)
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if path, ok := strings.CutPrefix(line, "controlpath "); ok && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {
+			return path, nil
+		}
+	}
+	return "", errors.New("ssh -G names no control socket of attn's")
+}
+
+// control is ssh's argv for -O cmd.
+func (c *Conn) control(cmd string) []string {
+	argv := c.Argv("")
+	return append(append([]string{argv[0], "-O", cmd}, argv[1:len(argv)-2]...), argv[len(argv)-2:]...)
+}
+
+// ensureControlDir makes the folder of attn's control sockets, 0700.
+func (c *Conn) ensureControlDir() error {
+	if c.controlPath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(c.opts.ControlDir, 0o700); err != nil {
+		return fmt.Errorf("make the folder of attn's ssh sockets: %w", err)
+	}
+	return nil
+}
+
+// inWords says why ssh to dest failed, given its exit code and stderr's
+// last lines: a login or host key it won't use by itself needs you (exit
+// 255, but for the network), and 127 and 126 are the host's shell finding
+// no attn, or one it can't run. Anything else is err.
+func inWords(dest string, code int, words string, err error) error {
+	words = textutil.Clean(words, 200)
+	switch {
+	case code == 255 && strings.Contains(words, "REMOTE HOST IDENTIFICATION HAS CHANGED"),
+		code == 255 && strings.Contains(words, "has changed and you have requested strict checking"):
+		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: find out why, then run ssh %s once by hand", wire.ErrNeedsYou, dest, dest)
+	case code == 255 && strings.Contains(words, "Host key verification failed"):
+		return fmt.Errorf("%w: ssh doesn't know %s's host key (%s): run ssh %s once by hand to check and accept it", wire.ErrNeedsYou, dest, words, dest)
+	case code == 255 && strings.Contains(words, "Permission denied"):
+		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or run ssh %s once by hand", wire.ErrNeedsYou, dest, words, dest)
+	case code == 255:
+		return fmt.Errorf("ssh couldn't reach %s: %s", dest, words)
+	case code == 127:
+		return fmt.Errorf("%w: %s", wire.ErrNoAttn, words)
+	case code == 126:
+		return fmt.Errorf("%w (a home mounted noexec?): %s", ErrNoExec, words)
+	}
+	return err
+}
+
+// framed wraps script so its output is framed: a subshell runs it, and
+// its exit status is the call's.
+func framed(script string) string {
+	return "echo " + frameBegin + "\n(\n" + script + "\n)\ns=$?\necho " + frameEnd + "\nexit $s"
+}
+
+// frame returns what out holds between the frame's lines, and whether it
+// holds the whole frame. An unfinished frame returns what it holds.
+func frame(out []byte) ([]byte, bool) {
+	begin := []byte(frameBegin + "\n")
+	i := bytes.Index(out, begin)
+	if i < 0 || (i > 0 && out[i-1] != '\n') {
+		return nil, false
+	}
+	rest := out[i+len(begin):]
+	end := []byte(frameEnd + "\n")
+	j := bytes.LastIndex(rest, end)
+	if j < 0 || (j > 0 && rest[j-1] != '\n') {
+		return rest, false
+	}
+	return rest[:j], true
+}
+
+// token is an argument attn passes to a host's script: hex, an id, a
+// word or a flag.
+var token = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// lastLines returns s's last three non-blank lines, joined on one line.
+func lastLines(s string) string {
+	var lines []string
+	for line := range strings.SplitSeq(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			lines = append(lines, t)
+		}
+	}
+	return strings.Join(lines[max(0, len(lines)-3):], " · ")
+}
+
+// capped keeps up to max bytes, noting whether more came.
+type capped struct {
+	b    []byte
+	max  int
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if len(c.b)+len(p) > c.max {
+		c.over = true
+		return 0, errors.New("past the cap")
+	}
+	c.b = append(c.b, p...)
+	return len(p), nil
+}
+
+// tail keeps the last max bytes written to it.
+type tail struct {
+	b   []byte
+	max int
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if over := len(t.b) - t.max; over > 0 {
+		t.b = t.b[over:]
+	}
+	return len(p), nil
+}

@@ -2020,10 +2020,11 @@ paths:
       description: |
         Every host attn holds, `local` (this Mac) first, then each host
         config.yaml's `hosts:` names, as the daemon read it as it started
-        (`attn daemon restart` reads it again). A host is reached by
-        running its `exec:` command, whose stdin and stdout reach `attn
-        node dial-stdio` there; its node answers `/node/v0`, of this
-        Mac's own build alone. A host offline ends none of its agents:
+        (`attn daemon restart` reads it again). A host is reached by ssh,
+        where `attn host add` put attn, or by running its `exec:` command;
+        either reaches `attn node dial-stdio` there. Its node answers
+        `/node/v0`, of this Mac's own build alone: an ssh host's node of
+        another build is upgraded by the daemon, judged by its hash. A host offline ends none of its agents:
         they stay on the board as unknown, saying since when. Its node
         keeps a log of what its sessions do, which attn reads once it is
         back, so nothing they did meanwhile is lost; a gap in it is said
@@ -4365,18 +4366,21 @@ components:
           description: The host's name in config.yaml, or `local` for this Mac.
         kind:
           type: string
-          enum: [local, exec]
-          description: How attn reaches its node, in the daemon's own process (`local`), or by running its `exec:` command.
+          enum: [local, exec, ssh]
+          description: How attn reaches its node, in the daemon's own process (`local`), by running its `exec:` command, or by ssh to the host attn put itself on (`ssh`).
         state:
           type: string
-          enum: [connecting, connected, offline, refused]
+          enum: [connecting, connected, offline, refused, upgrading]
           description: |
             How its node is answering: `connecting` until attn first reaches
             it, `connected`, `offline` once it stopped (or attn couldn't
-            reach it), and `refused` for a node attn won't use (another
-            build of attn, one another host reaches already, or one whose
-            log follows another attn), asked again every minute. Clients
-            read a state they don't know as not connected.
+            reach it; a login or host key ssh won't use by itself is asked
+            again every 15 minutes), `refused` for a node attn won't use
+            (another build of attn on an exec host, one another host reaches
+            already, one whose log follows another attn, or an ssh host
+            whose upgrade failed), asked again every minute, and
+            `upgrading` while attn puts this Mac's build on an ssh host.
+            Clients read a state they don't know as not connected.
         since:
           type: string
           format: date-time
@@ -4388,6 +4392,66 @@ components:
           $ref: "#/components/schemas/HostNode"
         gap:
           $ref: "#/components/schemas/HostGap"
+        ssh:
+          type: string
+          description: An ssh host's destination, as config.yaml's `ssh:` gives it.
+        kept:
+          $ref: "#/components/schemas/HostKept"
+        tmux:
+          $ref: "#/components/schemas/HostTmux"
+        upgrade:
+          $ref: "#/components/schemas/HostUpgrade"
+    HostKept:
+      type: object
+      description: How the node keeps running, as its last handshake said.
+      required: [by]
+      properties:
+        by:
+          type: string
+          enum: [systemd, detached]
+          description: |
+            `systemd`: a transient systemd user unit restarts it if it
+            fails; `detached`: it runs in a session of its own until it
+            stops, and the next dial starts it again. Clients read a word
+            they don't know as detached.
+        unit:
+          type: string
+          description: The unit, for `systemd` (`attn-node.service`).
+    HostTmux:
+      type: object
+      description: The tmux the node's runtime found there, as its last handshake said.
+      required: [starts]
+      properties:
+        version:
+          type: string
+          description: Its version, or the first found too old; absent where there is none.
+        starts:
+          type: boolean
+          description: Whether attn starts agents with it.
+        why:
+          type: string
+          description: Why attn doesn't, where it doesn't.
+    HostUpgrade:
+      type: object
+      description: |
+        attn putting this Mac's build on an ssh host: the one under way
+        while the host is `upgrading`, else the last that failed, until
+        one succeeds. A failed upgrade isn't tried again for 10 minutes.
+      required: [to, step, since]
+      properties:
+        to:
+          type: string
+          description: The build it goes to, its version and short commit.
+        step:
+          type: string
+          description: The step under way, or the one that failed.
+        since:
+          type: string
+          format: date-time
+          description: When it began, or failed.
+        failed:
+          type: string
+          description: Why it failed; absent while it runs.
     HostNode:
       type: object
       description: A host's node, as its handshake last said; absent until one has.

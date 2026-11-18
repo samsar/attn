@@ -86,7 +86,7 @@ type Log struct {
 	changed chan struct{} // cap 1, signalled once an observation is logged
 
 	mu      sync.Mutex
-	meta    meta
+	meta    Meta
 	base    base
 	segs    []segment
 	entries []entry  // the records kept, after the base's, oldest first
@@ -183,7 +183,7 @@ func begin(dir, nodeID string) (stored, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return stored{}, fmt.Errorf("mint the log's epoch: %w", err)
 	}
-	m := meta{Format: format, Node: nodeID, Epoch: hex.EncodeToString(raw), Began: time.Now().Round(0)}
+	m := Meta{Format: format, Node: nodeID, Epoch: hex.EncodeToString(raw), Began: time.Now().Round(0)}
 	if err := writeJSON(filepath.Join(dir, metaFile), m); err != nil {
 		return stored{}, fmt.Errorf("begin the node's log: %w", err)
 	}

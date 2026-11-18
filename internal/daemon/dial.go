@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/node/wire"
 )
 
 // ErrNodeStartFailed means attn node dial-stdio started the home's node
@@ -30,7 +31,8 @@ type DialOptions struct {
 	// Executable is this attn, run as attn node serve when no node
 	// answers.
 	Executable string
-	// Stdin and Stdout carry the stream; nothing else is written to Stdout.
+	// Stdin and Stdout carry the stream; nothing else is written to Stdout
+	// but attn's line before it (wire.Line).
 	Stdin  io.Reader
 	Stdout io.Writer
 	// Log reports, on stderr, failures before the stream begins.
@@ -38,13 +40,21 @@ type DialOptions struct {
 
 	// StartTimeout bounds the wait for a started node; zero means 10s.
 	StartTimeout time.Duration
+	// systemd reaches the user's systemd manager; nil means this
+	// machine's, on Linux, and none elsewhere.
+	systemd *systemd
 }
 
-// DialStdio connects to the home's node, starting one detached if none
-// answers, then relays bytes between Stdin/Stdout and the node's socket
-// until either side closes or ctx ends. It holds no state, and the node
+// DialStdio writes attn's line (wire.Line), then connects to the home's
+// node, starting one if none answers, and relays bytes between
+// Stdin/Stdout and the node's socket until either side closes or ctx ends.
+// A node is kept by a transient systemd user unit where the user's manager
+// keeps one, else detached. DialStdio holds no state, and the node
 // outlives it: no connection ends a node.
 func DialStdio(ctx context.Context, opts DialOptions) error {
+	if _, err := io.WriteString(opts.Stdout, wire.Line); err != nil {
+		return fmt.Errorf("write attn's line: %w", err)
+	}
 	conn, err := dialNode(ctx, opts.Home)
 	if err != nil {
 		if conn, err = startNode(ctx, opts); err != nil {
@@ -64,7 +74,7 @@ func dialNode(ctx context.Context, h home.Home) (net.Conn, error) {
 // (node.start.lock), and connects once it answers.
 func startNode(ctx context.Context, opts DialOptions) (net.Conn, error) {
 	h := opts.Home
-	if err := h.Ensure(opts.Log); err != nil {
+	if err := ensureHome(h, opts.Executable, opts.Log); err != nil {
 		return nil, err
 	}
 	if err := home.ValidateSocketPath(h.NodeSocket()); err != nil {
@@ -79,11 +89,33 @@ func startNode(ctx context.Context, opts DialOptions) (net.Conn, error) {
 	if conn, err := dialNode(ctx, h); err == nil {
 		return conn, nil
 	}
+	sd := opts.systemd
+	if sd == nil {
+		sd = thisSystemd()
+	}
+	if sd.keeps() {
+		err := sd.startNode(ctx, h, opts.Executable)
+		if err == nil {
+			return awaitNode(ctx, h, nil, cmp.Or(opts.StartTimeout, nodeStartTimeout))
+		}
+		logToNode(h, "can't start the node by systemd; starting it detached", err)
+	}
 	exited, err := spawnNode(h, opts.Executable)
 	if err != nil {
 		return nil, err
 	}
 	return awaitNode(ctx, h, exited, cmp.Or(opts.StartTimeout, nodeStartTimeout))
+}
+
+// logToNode writes a warning to h's node.log, which the node's own lines
+// share.
+func logToNode(h home.Home, msg string, err error) {
+	f, ferr := os.OpenFile(h.NodeLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if ferr != nil {
+		return // nowhere to say it; the node starts detached all the same
+	}
+	defer f.Close()
+	slog.New(slog.NewJSONHandler(f, nil)).Warn(msg, "err", err)
 }
 
 // spawnNode starts attn node serve for h detached, in its own session
@@ -100,7 +132,7 @@ func spawnNode(h home.Home, exe string) (<-chan error, error) {
 	defer logFile.Close() // the child has its own descriptor once started
 
 	// Not CommandContext: the node outlives this dial.
-	cmd := exec.Command(exe, "node", "serve") //nolint:noctx // it must outlive ctx
+	cmd := exec.Command(exe, "node", "serve") //nolint:noctx,gosec // it must outlive ctx; G702: exe is this attn's own file
 	cmd.Env = spawnEnv(os.Environ(), h.Path)
 	cmd.Dir = h.Path
 	cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -115,7 +147,8 @@ func spawnNode(h home.Home, exe string) (<-chan error, error) {
 
 // awaitNode connects to h's node once it answers within timeout, or says
 // why not: the node exited (it lost the home to another, which then
-// answers, or it refused) or took too long.
+// answers, or it refused) or took too long. A nil exited is a node
+// systemd runs, which never exits from here.
 func awaitNode(ctx context.Context, h home.Home, exited <-chan error, timeout time.Duration) (net.Conn, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
