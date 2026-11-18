@@ -26,7 +26,15 @@ var attachCommand = tmux.Command{Path: tmux38.Path, Args: []string{"-u", "-S", "
 // attn attach finds the agent's run through the daemon, marks the agent
 // read and execs tmux in this shell's environment.
 func TestAttach(t *testing.T) {
-	c := &testCLI{t: t, term: true, env: []string{"HOME=/Users/test", "TERM=xterm-ghostty"}, tmux: &fakeTmux{command: attachCommand}}
+	// The terminal's description is there, so an attach off a Mac keeps TERM.
+	info := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(info, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info, "x", "xterm-ghostty"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &testCLI{t: t, term: true, env: []string{"HOME=/Users/test", "TERM=xterm-ghostty", "TERMINFO=" + info}, tmux: &fakeTmux{command: attachCommand}}
 	s := startAPI(t, append(boardRuns(), hostedFixtureRun()), healthy)
 	id := state.AgentID("local", "pid:5:5")
 	if a, ok := s.State.AgentOfRun("pid:5:5"); !ok || !a.Unread {
