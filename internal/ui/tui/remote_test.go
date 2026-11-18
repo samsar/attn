@@ -31,8 +31,8 @@ func remoteModel(t *testing.T) (Model, *fakeAPI, *fakeOpener, model.Agent) {
 }
 
 // Enter on an agent attn started on another host hands the board's
-// terminal over to attn attach on it, never holding the frame (no frame
-// crosses ssh), and never looks for a tab here, which can't tell which
+// terminal over to attn attach on it, holding the frame as for an agent
+// here (the update's sequences cross ssh), and never looks for a tab here, which can't tell which
 // shows it; o opens it in a tab and b beside the board. Its card names its
 // host before its place, short where narrow.
 func TestEnterOnAnAgentOnAnotherHost(t *testing.T) {
@@ -42,7 +42,7 @@ func TestEnterOnAnAgentOnAnotherHost(t *testing.T) {
 	}
 	m, cmd := pressCmd(t, m, "enter")
 	if cmd == nil || m.opening == nil || m.opening.what != "Opening “token refresh, safely” here" ||
-		!slices.Equal(here.opened, []string{"here " + race.ID}) || len(here.synced) != 1 || here.synced[0] {
+		!slices.Equal(here.opened, []string{"here " + race.ID}) || len(here.synced) != 1 || !here.synced[0] {
 		t.Fatalf("Enter: cmd %v, opening %+v, opened %q, held %v", cmd != nil, m.opening, here.opened, here.synced)
 	}
 	for key, want := range map[string]string{"o": "enter " + race.ID, "b": "split " + race.ID} {

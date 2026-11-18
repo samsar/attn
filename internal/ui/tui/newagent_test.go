@@ -430,7 +430,8 @@ func TestNewAgentOnAHost(t *testing.T) {
 	if len(api.starts) != 1 || api.starts[0].Host != "box" || api.starts[0].Dir != "/home/dev/projects/keep" || api.starts[0].Env != nil {
 		t.Errorf("started %+v", api.starts)
 	}
-	if here := openerOf(m); len(here.synced) != 1 || here.synced[0] {
+	// Held as an agent here is, where the terminal draws in updates.
+	if here := openerOf(m); len(here.synced) != 1 || here.synced[0] != (m.syncs && m.out != nil) {
 		t.Errorf("handed over %v", here.synced)
 	}
 }

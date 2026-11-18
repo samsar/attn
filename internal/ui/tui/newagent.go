@@ -471,8 +471,6 @@ func (m Model) onStarted(msg startedMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
 		m.addToast(toastErr, "No agent started in "+where+": "+startRefused(msg.err))
-	case m.here.InPlace() && msg.host != model.HostLocal:
-		return m.handOver(a, a.ID, false, false)
 	case m.here.InPlace():
 		return m.showHere(a, a.ID, false)
 	default:

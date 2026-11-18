@@ -182,7 +182,7 @@ func (m Model) enter(a model.Agent) (tea.Model, tea.Cmd) {
 		m.addToast(toastInfo, remoteNoTab(cleanAgent(a)))
 		return m, nil
 	case a.Remote() && m.here.InPlace():
-		return m.handOver(a, a.ID, false, false)
+		return m.showHere(a, a.ID, false)
 	case a.Remote():
 		return m.openTab(a)
 	case !m.showsHere(a):

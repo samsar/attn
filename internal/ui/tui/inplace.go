@@ -40,8 +40,9 @@ func (m Model) showHere(a model.Agent, id string, zoomed bool) (tea.Model, tea.C
 	return m.handOver(a, id, zoomed, m.syncs && m.out != nil)
 }
 
-// handOver is showHere, holding the board's frame (held) only where the
-// agent's attn attach can take it from there: never one over ssh.
+// handOver is showHere, holding the board's frame (held) until the agent's
+// first: its attn attach takes it from there, over ssh too, where the
+// update's sequences pass through.
 func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model, tea.Cmd) {
 	h, err := m.here.Handover(m.ctx, id, held)
 	if err != nil {
