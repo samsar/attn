@@ -39,8 +39,9 @@ type Run func(context.Context, procutil.Cmd) ([]byte, error)
 // Login returns the environment the user's login shell starts with. It
 // runs shell as a login, interactive shell, as a terminal tab does, so it
 // reads every profile file (zsh reads .zshrc only when interactive), with
-// base as its inherited environment. No terminal is attached: profile
-// output is skipped, and a profile waiting for input gets none. The
+// base as its inherited environment. No terminal is attached, even when
+// attn runs in one: profile output is skipped, and a profile waiting for
+// input gets none. The
 // command is constant, with no attn values, and the environment starts
 // after a random marker. A helper the profile started that holds the
 // output open is ignored, since the environment was printed by then.
@@ -57,7 +58,7 @@ func Login(ctx context.Context, run Run, shell string, base []string) ([]string,
 	command := "printf '%s' " + marker + "; exec /usr/bin/env -0"
 	out, err := run(ctx, procutil.Cmd{
 		Path: shell, Args: []string{"-l", "-i", "-c", command}, Env: append(slices.Clip(base), "SHELL="+shell), Dir: home(base),
-		Timeout: timeout, MaxStdout: maxOutput, MaxStderr: 64 << 10,
+		Timeout: timeout, MaxStdout: maxOutput, MaxStderr: 64 << 10, NoTerminal: true,
 	})
 	if err != nil && !errors.Is(err, procutil.ErrOutputLeftOpen) {
 		return nil, fmt.Errorf("start your login shell, %s: %w", shell, err)

@@ -53,6 +53,10 @@ type Cmd struct {
 	// command exits or is killed, since a process it left (or one that
 	// left its group) can hold them open. Zero means one second.
 	WaitDelay time.Duration
+	// NoTerminal runs it in a session of its own, with no controlling
+	// terminal: an interactive shell run from a terminal would otherwise
+	// try to take it over and stop.
+	NoTerminal bool
 }
 
 // ExitError is a command that exited non-zero. Stderr is the head of its
@@ -108,6 +112,11 @@ func Run(ctx context.Context, c Cmd) ([]byte, error) {
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if c.NoTerminal {
+		// A session's leader leads its process group too, which the kills
+		// below name.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = cmp.Or(c.WaitDelay, defaultWaitDelay)
 

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 // The fakes are this test binary re-executed with fakeModeEnv set; TestMain
@@ -34,6 +36,30 @@ func TestMain(m *testing.M) {
 
 func runFake(mode string) int {
 	switch mode {
+	case "terminal":
+		if f, err := os.Open("/dev/tty"); err == nil {
+			f.Close()
+			fmt.Print("a terminal")
+			return 0
+		}
+		fmt.Print("no terminal")
+		return 0
+	case "under-a-terminal":
+		// Run, in a terminal, of a command asking for one, with NoTerminal and
+		// without.
+		self, err := os.Executable()
+		if err != nil {
+			return 2
+		}
+		for _, alone := range []bool{false, true} {
+			out, err := Run(context.Background(), Cmd{Path: self, Env: []string{fakeModeEnv + "=terminal"}, Timeout: 10 * time.Second,
+				MaxStdout: 1 << 10, MaxStderr: 1 << 10, NoTerminal: alone})
+			if err != nil {
+				return 2
+			}
+			fmt.Printf("%v: %s\n", alone, out)
+		}
+		return 0
 	case "echo":
 		fmt.Print("hello from the fake")
 		return 0
@@ -315,5 +341,34 @@ func TestExitCause(t *testing.T) {
 	}
 	if got := ExitCause(errors.New("boom")); got != "boom" {
 		t.Errorf("ExitCause = %q, want boom", got)
+	}
+}
+
+// A command Run runs from a terminal keeps it as its controlling terminal,
+// unless NoTerminal: in a session of its own, it has none to take over.
+func TestRunWithoutATerminal(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self)
+	cmd.Env = append(os.Environ(), fakeModeEnv+"=under-a-terminal")
+	ptm, err := pty.Start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptm.Close()
+	var out bytes.Buffer
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		_, _ = io.Copy(&out, ptm) // ends as the command's terminal closes
+	}()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	<-read
+	if got := strings.ReplaceAll(out.String(), "\r", ""); got != "false: a terminal\ntrue: no terminal\n" {
+		t.Errorf("under a terminal: %q", got)
 	}
 }
