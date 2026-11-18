@@ -292,3 +292,28 @@ func TestTheHandshakeSaysWhoInstalledIt(t *testing.T) {
 
 // testTmux is what serveNode's node makes of its tmux.
 var testTmux = model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}
+
+// A node a unit keeps starts its tmux server in a scope of its own, named
+// as its unit is (attn-tmux for ~/.attn, another home's by its path), the
+// user's manager reached through XDG_RUNTIME_DIR; a detached node starts
+// it as it is.
+func TestTheTmuxScope(t *testing.T) {
+	var f fakeSystemd
+	s := f.systemd(t, true, true)
+	t.Setenv("HOME", t.TempDir())
+	def, err := home.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := home.Home{Path: "/srv/attn-home"}
+	for h, unit := range map[home.Home]string{def: "attn-tmux", other: "attn-tmux-" + strings.TrimPrefix(strings.TrimSuffix(nodeUnit(other), ".service"), "attn-node-")} {
+		sc := s.tmuxScope(h)
+		want := []string{"/fake/systemd-run", "--user", "--scope", "--collect", "--quiet", "--unit", unit, "--"}
+		if !slices.Equal(sc.Argv, want) || !slices.Equal(sc.Env, []string{"XDG_RUNTIME_DIR=" + s.runtimeDir}) {
+			t.Errorf("%s: %q in %q; want %q", h.Path, sc.Argv, sc.Env, want)
+		}
+	}
+	if sc := TmuxScope(def, model.HostKept{By: model.KeptDetached}); sc != nil {
+		t.Errorf("a detached node's scope: %+v", sc)
+	}
+}

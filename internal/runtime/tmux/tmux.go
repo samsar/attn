@@ -42,6 +42,9 @@ const (
 	maxStderr      = 64 << 10
 	// dialTimeout bounds the check that a server answers on the socket.
 	dialTimeout = time.Second
+	// scopeTimeout bounds starting the server in its scope: systemd-run
+	// waits on the user's manager before tmux runs.
+	scopeTimeout = 10 * time.Second
 )
 
 // Names in the server's directory. The socket name is no longer than the
@@ -71,6 +74,9 @@ var (
 	// ErrNoClient means the target terminal is no longer attached to
 	// attn's tmux.
 	ErrNoClient = errors.New("that terminal no longer shows attn's tmux")
+	// ErrNoScope means the server couldn't start in its scope
+	// (Options.Scope). Nothing started.
+	ErrNoScope = errors.New("attn's tmux server can't start in a scope of its own")
 )
 
 // Options configure a Server. The function fields are test seams; New
@@ -94,6 +100,18 @@ type Options struct {
 	// Verify reports whether path is a tmux on disk. nil uses the real -V
 	// check; tests that fake Run set their own.
 	Verify func(ctx context.Context, path string) bool
+	// Scope, where set, is the command the server starts under, so it
+	// lives in a cgroup of its own and outlives what started it; nil
+	// starts it as a child of this process's session.
+	Scope *Scope
+}
+
+// Scope is a command that starts tmux's server in a scope of its own, as
+// systemd-run --user --scope does: Argv, beginning with an absolute path,
+// goes before tmux's own, and runs in tmux's environment plus Env.
+type Scope struct {
+	Argv []string
+	Env  []string
 }
 
 // Server is attn's tmux server, kept in dir with its socket, configuration
@@ -223,11 +241,37 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 	// One command list, so the option is set even on a run that exits at
 	// once.
 	args = append(args, ";", "set-option", "-t", paneTarget(spec.ID), runOption, spec.ID)
-	out, err := s.tmux(ctx, bin, args...)
+	start := s.tmux
+	if !running && s.opts.Scope != nil {
+		start = s.scoped
+	}
+	out, err := start(ctx, bin, args...)
 	if err != nil {
 		return Host{}, errors.Join(fmt.Errorf("start run %s in attn's tmux: %w", spec.ID, err), removeFile(file))
 	}
 	return hostOf(out)
+}
+
+// scoped runs a tmux command that starts the server under Options.Scope,
+// the server's scope failing as a whole: ErrNoScope, naming why.
+func (s *Server) scoped(ctx context.Context, bin string, command ...string) ([]byte, error) {
+	sc := s.opts.Scope
+	if len(sc.Argv) == 0 || !filepath.IsAbs(sc.Argv[0]) {
+		return nil, fmt.Errorf("%w: its command must begin with an absolute path", ErrNoScope)
+	}
+	out, err := s.opts.Run(ctx, procutil.Cmd{
+		Path:      sc.Argv[0],
+		Args:      append(append(slices.Clone(sc.Argv[1:]), bin), s.args(command...)...),
+		Env:       append(slices.Clone(s.env), sc.Env...),
+		Dir:       s.dir,
+		Timeout:   scopeTimeout,
+		MaxStdout: maxStdout,
+		MaxStderr: maxStderr,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w (%s): %w", ErrNoScope, filepath.Base(sc.Argv[0]), err)
+	}
+	return out, nil
 }
 
 // hosting returns the server bin reaches and whether it hosts a session

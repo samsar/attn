@@ -21,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 // NodeUnit is the transient systemd user unit that keeps the node of a
@@ -32,11 +33,47 @@ const NodeUnit = "attn-node.service"
 // attn puts on a host; another home's is named by its path, so two homes
 // of one user never share a unit.
 func nodeUnit(h home.Home) string {
+	return homeUnit(h, strings.TrimSuffix(NodeUnit, ".service")) + ".service"
+}
+
+// homeUnit is the name of h's unit called base: base for ~/.attn, base
+// and 8 hex characters of another home's path.
+func homeUnit(h home.Home, base string) string {
 	if def, err := home.Default(); err == nil && def.Path == h.Path {
-		return NodeUnit
+		return base
 	}
 	sum := sha256.Sum256([]byte(h.Path))
-	return "attn-node-" + hex.EncodeToString(sum[:4]) + ".service"
+	return base + "-" + hex.EncodeToString(sum[:4])
+}
+
+// TmuxUnit is the transient scope attn's tmux server runs in on a host
+// whose node a systemd unit keeps: its own cgroup, so stopping the node's
+// unit, which ends every process in the unit's, never ends an agent.
+const TmuxUnit = "attn-tmux.scope"
+
+// TmuxScope is the scope h's tmux server starts in where kept says a
+// systemd unit keeps its node: TmuxUnit for ~/.attn, another home's named
+// by its path, as nodeUnit names units. nil elsewhere: the server then
+// runs detached, as the node does.
+func TmuxScope(h home.Home, kept model.HostKept) *tmux.Scope {
+	sd := thisSystemd()
+	if kept.By != model.KeptBySystemd || sd.lookPath == nil {
+		return nil
+	}
+	return sd.tmuxScope(h)
+}
+
+// tmuxScope is the scope h's tmux server starts in, by s.
+func (s *systemd) tmuxScope(h home.Home) *tmux.Scope {
+	run, err := s.lookPath("systemd-run")
+	if err != nil {
+		run = "/usr/bin/systemd-run" // the start then fails, naming it
+	}
+	unit := homeUnit(h, strings.TrimSuffix(TmuxUnit, ".scope"))
+	return &tmux.Scope{
+		Argv: []string{run, "--user", "--scope", "--collect", "--quiet", "--unit", unit, "--"},
+		Env:  []string{"XDG_RUNTIME_DIR=" + s.runtimeDir},
+	}
 }
 
 // systemctlWait bounds each systemctl, systemd-run or loginctl call.

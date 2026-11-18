@@ -1525,3 +1525,43 @@ func TestRunValuesStayOutOfTmux(t *testing.T) {
 		t.Errorf("%d runs' files left (%v), want none: each pane removes its own", len(files), err)
 	}
 }
+
+// With a scope, only the new-session that starts the server runs under
+// it, with the scope's environment beside tmux's; a later run joins the
+// server as is. A scope that fails starts nothing: no server, no run file.
+func TestTmuxInItsScope(t *testing.T) {
+	s, b := server(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "scoped")
+	s.opts.Scope = &Scope{
+		Argv: []string{"/bin/sh", "-c", `echo "$SCOPED $1" >> "$0"; exec "$@"`, log},
+		Env:  []string{"SCOPED=yes"},
+	}
+	for _, id := range []string{"r-000000000001", "r-000000000002"} {
+		if _, err := s.Create(t.Context(), Spec{ID: id, Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(log); err != nil || string(got) != "yes "+b.Path+"\n" {
+		t.Errorf("the scope ran %q, %v; want once, for the server's start", got, err)
+	}
+	if l, err := s.List(t.Context()); err != nil || len(l.Sessions) != 2 {
+		t.Errorf("the server hosts %+v, %v", l.Sessions, err)
+	}
+
+	failing := New(shortDir(t), Options{Env: os.Environ(), Exec: []string{self, execRun},
+		Scope: &Scope{Argv: []string{"/bin/sh", "-c", "echo Failed to connect to user scope bus >&2; exit 1"}}})
+	_, err = failing.Create(t.Context(), Spec{ID: "r-000000000003", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
+	if !errors.Is(err, ErrNoScope) || !strings.Contains(err.Error(), "Failed to connect") {
+		t.Errorf("a scope that fails: %v; want ErrNoScope, saying why", err)
+	}
+	if _, err := failing.List(t.Context()); !errors.Is(err, ErrNoServer) {
+		t.Errorf("after a scope failed: %v; want no server", err)
+	}
+	if left, err := os.ReadDir(failing.launchesDir()); err != nil || len(left) > 0 {
+		t.Errorf("run files left: %v, %v", left, err)
+	}
+}
