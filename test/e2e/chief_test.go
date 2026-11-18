@@ -340,7 +340,8 @@ func envsOf(t *testing.T, dir string) [][]string {
 		if err := json.Unmarshal([]byte(line), &env); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, env)
+		// PATH is the test's own; the desk's variables are what's checked.
+		out = append(out, slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }))
 	}
 	return out
 }
