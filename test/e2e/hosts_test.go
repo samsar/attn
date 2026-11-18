@@ -27,7 +27,7 @@ import (
 
 // A second node on this Mac, in its own home, reached by an exec
 // connection: its agent shows on the board beside the local one, named
-// for its host and read over the wire; a hook there, through its spool,
+// for its host and read over the wire; a hook there, by its node's socket,
 // turns it turn done. With its node killed it stays, unknown and not
 // answering, nothing ended, and once the next dial starts a node it is
 // back as it was, with the same node id. A node of another build is
@@ -54,7 +54,8 @@ func TestASecondNode(t *testing.T) {
 
 	here := session{pid: startHelper(t, self).Process.Pid, cwd: "/tmp/e2e/here", name: "here-name", sessionID: "00000000-0000-4000-8000-0000000000e1", status: "busy"}
 	// The box's session runs its hooks as Claude would, attn on its PATH and
-	// the box's home, which no daemon serves, so they go through its spool.
+	// the box's home, which no daemon serves, so they reach its node by the
+	// node's socket.
 	boxEnv := append(os.Environ(), "ATTN_HOME="+box.Path, "PATH="+filepath.Dir(bin)+":/usr/bin:/bin", "CLAUDE_CODE_ENTRYPOINT=cli", "GORACE=atexit_sleep_ms=0")
 	sess, send := startHookSession(t, self, boxEnv)
 	there := session{pid: sess.Process.Pid, cwd: "/tmp/e2e/there", name: "there-name", sessionID: "00000000-0000-4000-8000-0000000000e2", status: "busy"}
@@ -109,7 +110,7 @@ func TestASecondNode(t *testing.T) {
 	send(`Stop {"session_id":"` + there.sessionID + `","hook_event_name":"Stop","last_assistant_message":"done"}`)
 	done := awaitRow(t, bin, env, theirs.ID, func(a model.Agent) bool { return a.State == model.StateNeedsYou })
 	if done.Because != model.BecauseTurnDone || done.HeardAt.IsZero() {
-		t.Errorf("after a hook through the box's spool: %+v", done)
+		t.Errorf("after a hook by the box's node's socket: %+v", done)
 	}
 	// Claude's own listing says so too, which a fresh node reads.
 	there.status = "idle"

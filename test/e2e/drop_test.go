@@ -155,7 +155,8 @@ func TestEventsAcrossADrop(t *testing.T) {
 	})
 	stream.upAndKillAgain(t)
 	awaitRowFor(t, bin, env, id, time.Minute, func(r model.Agent) bool { return r.State == model.StateRunning })
-	ev.expect(id, "the stream killed as it caught up", "activity needs_you approval", "activity running")
+	// The prompt's hook reaches the box's node by its socket, so the node logs it running before the ask.
+	ev.expect(id, "the stream killed as it caught up", "activity running", "activity needs_you approval", "activity running")
 
 	// And once more after.
 	stream.down(t)
