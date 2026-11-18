@@ -278,3 +278,93 @@ func TestCantStartWritesNothing(t *testing.T) {
 		t.Errorf("CantStart wrote %v (%v)", entries, err)
 	}
 }
+
+// A forget's words leave the last desk's prompt whatever config.yaml names
+// now. With a harness named that can't host the desk, the folder of the one
+// that wrote the prompt is written again with that one's recipe; where that
+// one can't write it either (too old now, or attn no longer runs it),
+// memory's part is taken out of the prompt there, attn's and yours kept,
+// and the error says so. A folder holding no prompt is left as it is.
+func TestWriteMemoryWhereTheHarnessCantHost(t *testing.T) {
+	claude := &fakeHarness{}
+	hosts := map[string]harness.Harness{"claude": claude, "pi": noDesk{}}
+	set := model.ChiefSetting{}
+	hm := home.Home{Path: t.TempDir()}
+	d := New(Options{
+		Home: hm, Attn: "/opt/attn/bin/attn",
+		Harness: func(id string) (harness.Harness, bool) {
+			h, ok := hosts[id]
+			return h, ok
+		},
+		Setting: func() model.ChiefSetting { return set },
+	})
+	before := memoryHeading + "\nyou #0 · zebracorn is the codename\nyou #1 · ship on tuesday\n"
+	after := memoryHeading + "\nyou #1 · ship on tuesday\n"
+	if _, err := d.Prepare(nil, "r-0000000000a1", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hm.Path, "chief", "prompt.local.md"), []byte("Call me Alex.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	system := systemPrompt(prompt, []byte("Call me Alex.\n"))
+	config := filepath.Join(hm.Path, "chief-config", "claude")
+	file := filepath.Join(config, "system-prompt.md")
+	if got := readFile(t, file); !strings.Contains(got, "zebracorn") {
+		t.Fatalf("the desk's prompt before:\n%s", got)
+	}
+	errands := filepath.Join(hm.Path, "chief-config", "pi")
+	if err := os.MkdirAll(errands, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(errands, "card-errand.md"), []byte("an errand's prompt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	set = model.ChiefSetting{Harness: "pi"}
+	if d.CantStart() == "" {
+		t.Fatal("pi hosts the desk")
+	}
+	if err := d.WriteMemory(after); err != nil {
+		t.Errorf("a forget with pi named: %v", err)
+	}
+	if got := readFile(t, file); got != withMemory(system, after) {
+		t.Errorf("the prompt after a forget with pi named:\n%s", got)
+	}
+	if got := readFile(t, filepath.Join(errands, "card-errand.md")); got != "an errand's prompt\n" {
+		t.Errorf("pi's errand prompt: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(errands, "system-prompt.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a desk's prompt written where none was: %v", err)
+	}
+
+	without := strings.TrimRight(system, "\n") + "\n"
+	for _, tt := range []struct {
+		name   string
+		unhost func()
+		why    string
+	}{
+		{"claude too old now", func() { claude.refuse = &harness.NoDesk{Reason: "the chief needs Claude Code 2.1.304 or later"} },
+			"the chief needs Claude Code 2.1.304 or later"},
+		{"claude no longer run", func() { delete(hosts, "claude") }, `attn doesn't run "claude" here`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.WriteFile(file, []byte(withMemory(system, before)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tt.unhost()
+			err := d.WriteMemory(after)
+			if err == nil || !strings.Contains(err.Error(), "took memory out of the desk's prompt in "+config) || !strings.Contains(err.Error(), tt.why) {
+				t.Errorf("err %v, want memory taken out because %q", err, tt.why)
+			}
+			if got := readFile(t, file); got != without {
+				t.Errorf("the prompt after a forget its harness can't write:\n%s", got)
+			}
+			if m := modeOf(t, file); m != 0o600 {
+				t.Errorf("the prompt's mode %v, want 0600", m)
+			}
+			if got := readFile(t, filepath.Join(config, "mcp.json")); !strings.Contains(got, "/opt/attn/bin/attn mcp") {
+				t.Errorf("mcp.json: %q", got)
+			}
+		})
+	}
+}

@@ -1438,11 +1438,12 @@ paths:
         the harness it runs on, its home and the folder of its
         configuration (`$ATTN_HOME/chief-config/<harness>`); `off` where
         config.yaml says `chief: off`; why attn can't start it, where it
-        can't; and, while it runs, its lifecycle: when attn
-        last started it and the build that did, the Claude it runs and the
-        one installed, its context, a reload waiting and the last, and a
-        new desk asked for while it runs. The watch stream says when any
-        of it changes, as for any agent.
+        can't; what memory holds, whether or not it runs; and, while it
+        runs, its lifecycle: when attn last started it and the build that
+        did, the Claude it runs and the one installed, its context, a
+        reload waiting and the last, its shift change, and a new desk asked
+        for while it runs. The watch stream says when any of it changes, as
+        for any agent.
       responses:
         "200":
           description: The desk.
@@ -1775,8 +1776,11 @@ paths:
         index and every summary over it (merged again, or `(forgotten)`
         where both halves are), the index is optimized and attn.db's
         write-ahead log emptied, tried again each minute while a reader
-        holds it; the running desk's prompt is written again without it and
-        the desk reloads at its next safe point where its prompt held it.
+        holds it; the last desk's prompt is written again without it, in
+        each harness's configuration that holds one (memory taken out of it
+        where attn can't write it again), whether or not the desk runs, and
+        a running desk reloads at its next safe point where its prompt held
+        it.
         A note forgotten already is nothing. `scope` alone forgets a scope
         whole, its log beginning again at 0; `all` every note. The chief's
         attn mcp forgets one note at a time (403 otherwise).
@@ -3051,6 +3055,8 @@ components:
           description: "Why the chief's errands wait, while they do: its account past 80% of its 5h window (`5h at 83%`) or 90% of its 7d, or the day's errands spent (`150 errands today`). The board's top line says it beside the brand."
         lifecycle:
           $ref: "#/components/schemas/ChiefLifecycle"
+        memory:
+          $ref: "#/components/schemas/ChiefMemory"
         desks:
           type: array
           description: The earlier desks' conversations, the newest first, 10 at most, the running one left out; empty, never absent.
@@ -3215,7 +3221,7 @@ components:
       properties:
         notes:
           type: integer
-          description: How many notes it forgot; 0 for one forgotten already.
+          description: How many notes it forgot; 0 for one forgotten already, and a scope's or every note's leaves out those forgotten before.
         unreached:
           type: string
           description: What a forget doesn't reach.
@@ -3293,7 +3299,7 @@ components:
               description: Why its handoff failed or was skipped.
     ChiefMemory:
       type: object
-      description: The chief's memory at a glance.
+      description: The chief's memory at a glance, whether or not a desk runs; absent where the daemon keeps no memory or can't read it.
       required: [notes, due]
       properties:
         notes:
@@ -3379,8 +3385,6 @@ components:
                   description: Why it failed or was skipped.
         shift:
           $ref: "#/components/schemas/ChiefShift"
-        memory:
-          $ref: "#/components/schemas/ChiefMemory"
         new_desk:
           type: object
           description: A new desk asked for while this one runs, which begins once it ends its turn.

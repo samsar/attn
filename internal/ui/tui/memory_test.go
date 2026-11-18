@@ -122,8 +122,8 @@ func TestChiefShiftAndEarlierDesks(t *testing.T) {
 		Claude: "2.1.327", Installed: "2.1.327",
 		Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, Waits: "you to leave it, or 2 minutes without a key",
 			Last: &model.ChiefShiftLast{At: testNow.Add(-9 * time.Hour), Why: model.BeganDaily, Handoff: model.HandoffDone, Lines: 5}},
-		Memory: &model.ChiefMemory{Notes: 412, Due: 3, MergedAt: testNow.Add(-20 * time.Minute)},
 	}
+	c.Memory = &model.ChiefMemory{Notes: 412, Due: 3, MergedAt: testNow.Add(-20 * time.Minute)}
 	c.Desks = []model.ChiefDeskPast{
 		{Agent: "a-0000000000d1", BeganAt: testNow.Add(-33 * time.Hour), BeganWhy: model.BeganFirst, EndedAt: testNow.Add(-9 * time.Hour),
 			Handoff: model.HandoffDone, Lines: 5, Resumable: true},
@@ -240,7 +240,7 @@ func TestMemoryReadsAgainAsItMoves(t *testing.T) {
 	update := func(notes int) {
 		t.Helper()
 		c := m.chief
-		c.Lifecycle = &model.ChiefLifecycle{Memory: &model.ChiefMemory{Notes: notes, MergedAt: testNow}}
+		c.Memory = &model.ChiefMemory{Notes: notes, MergedAt: testNow}
 		next, cmd := m.Update(dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &c, at: testNow})
 		m = next.(Model)
 		if cmd != nil {
@@ -264,5 +264,54 @@ func TestMemoryReadsAgainAsItMoves(t *testing.T) {
 	api.mu.Unlock()
 	if moved != read+1 {
 		t.Errorf("a note more read the notes %d times, want once", moved-read)
+	}
+}
+
+// With no desk running, the chief serves no lifecycle but still says what
+// memory holds: a forget elsewhere (attn chief forget --all) has the open
+// Memory view read again, the forgotten words gone from it, and the chief's
+// view says what memory holds.
+func TestMemoryReadsAgainWithNoDesk(t *testing.T) {
+	m, api, _ := chiefModel(t, chiefOf(nil, false), 120, 32)
+	api.memory = model.Memory{Scopes: []model.MemoryScope{{Scope: "you", Notes: 2}}, Notes: 2}
+	api.notes = []model.MemoryNote{
+		{Scope: "you", Pos: 1, At: testNow.Add(-time.Hour), Source: "you", Text: "zebracorn is the codename"},
+		{Scope: "you", Pos: 0, At: testNow.Add(-2 * time.Hour), Source: "you", Text: "ship on tuesday"},
+	}
+	update := func(notes int) {
+		t.Helper()
+		c := chiefOf(nil, false)
+		c.Memory = &model.ChiefMemory{Notes: notes}
+		next, cmd := m.Update(dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &c, at: testNow})
+		m = next.(Model)
+		if cmd != nil {
+			m = runAll(t, m, cmd)
+		}
+	}
+	update(2)
+	m, cmd := m.openMemory()
+	m = runAll(t, m, cmd)
+	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "zebracorn") || m.chief.Lifecycle != nil {
+		t.Fatalf("the Memory view before the forget (lifecycle %+v):\n%s", m.chief.Lifecycle, screen)
+	}
+	api.mu.Lock()
+	api.memory = model.Memory{Scopes: []model.MemoryScope{}}
+	api.notes = nil
+	read := len(api.recalls)
+	api.mu.Unlock()
+	update(0)
+	api.mu.Lock()
+	again := len(api.recalls)
+	api.mu.Unlock()
+	if again != read+1 {
+		t.Errorf("a forget with no desk running read the notes %d times, want once", again-read)
+	}
+	if screen := ansi.Strip(m.View().Content); strings.Contains(screen, "zebracorn") || len(m.mem.notes) != 0 {
+		t.Errorf("the Memory view after the forget still shows %d notes:\n%s", len(m.mem.notes), screen)
+	}
+	m = press(t, m, "esc")
+	m, _ = m.openChief()
+	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "memory       0 notes") {
+		t.Errorf("the chief's view with no desk says nothing of memory:\n%s", screen)
 	}
 }

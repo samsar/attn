@@ -369,8 +369,9 @@ func (s *Server) projects() []string {
 // or every one, whole). The desk's prompt file outlives the desk that last
 // began, so it is written again at once wherever it held the note or named
 // the scope: your note within the view that desk began from, yours or every
-// one whole, or a project's whole. A running desk whose view held your note
-// reloads at its next safe point.
+// one whole, or a project's whole; with the desks unread, without memory,
+// which the next start writes whole, as if it held yours. A running desk
+// whose view held your note reloads at its next safe point.
 func (s *Server) forgot(scope memory.Scope, pos int) {
 	yours := scope == memory.You || scope == ""
 	if !yours && pos >= 0 {
@@ -379,21 +380,31 @@ func (s *Server) forgot(scope memory.Scope, pos int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskWait)
 	defer cancel()
-	desks, err := s.desks(ctx)
-	if err != nil || len(desks) == 0 {
+	held, mem := yours, ""
+	switch desks, err := s.desks(ctx); {
+	case err != nil:
+	case len(desks) == 0:
 		return
+	default:
+		row := desks[0]
+		held = yours && pos < row.WakeThrough
+		if !held && yours {
+			return
+		}
+		mem = s.deskMemory(ctx, row)
 	}
-	row := desks[0]
-	held := yours && pos < row.WakeThrough
-	if !held && yours {
-		return
-	}
-	if err := s.opts.Chief.WriteMemory(s.deskMemory(ctx, row)); err != nil {
-		s.log.Warn("attn couldn't write the desk's prompt again after a forget; a running desk that held the note reloads all the same", "err", err)
-	}
+	s.writeMemory(mem)
 	if desk, running := s.opts.State.RunningDesk(); running && held {
 		s.forgets.mark(desk.Run)
 		signal(s.deskSoon)
+	}
+}
+
+// writeMemory writes the desk's prompt again with mem as its memory after a
+// forget, logging where it couldn't.
+func (s *Server) writeMemory(mem string) {
+	if err := s.opts.Chief.WriteMemory(mem); err != nil {
+		s.log.Warn("after a forget, attn couldn't write the desk's prompt again everywhere; a running desk that held the note reloads all the same", "err", err)
 	}
 }
 

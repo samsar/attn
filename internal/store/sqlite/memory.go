@@ -408,19 +408,19 @@ func (d *DB) ForgetAll(ctx context.Context) (int, error) {
 }
 
 // forgetWhere deletes the notes and summaries where cond holds, and their
-// words from the index.
+// words from the index. It returns the notes it took that were still kept:
+// a note forgotten before keeps its row, but was counted by its own forget.
 func (d *DB) forgetWhere(ctx context.Context, what, cond string, args ...any) (int, error) {
 	took := 0
 	err := d.write(ctx, func(t txn) error {
-		res, err := t.exec(what, `DELETE FROM memory_notes WHERE `+cond, args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
+		took = 0
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT COUNT(*) FROM memory_notes WHERE forgotten_at IS NULL AND (`+cond+`)`,
+			args...).Scan(&took); err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
-		took = int(n)
+		if _, err := t.exec(what, `DELETE FROM memory_notes WHERE `+cond, args...); err != nil {
+			return err
+		}
 		if _, err := t.exec(what, `DELETE FROM memory_nodes WHERE `+cond, args...); err != nil {
 			return err
 		}

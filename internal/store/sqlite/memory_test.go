@@ -273,6 +273,32 @@ func TestForgetScope(t *testing.T) {
 	}
 }
 
+// A scope forgotten whole counts the notes it still kept: one forgotten
+// before keeps its row but was counted by its own forget, here and in all.
+func TestForgetScopeCountsKeptNotes(t *testing.T) {
+	db := openTest(t, migrations.FS).DB
+	ctx := t.Context()
+	addNotes(t, db, memory.You, "a", "b", "c")
+	addNotes(t, db, memory.Project("/p"), "d", "e")
+	for _, f := range []struct {
+		scope memory.Scope
+		pos   int
+	}{{memory.You, 1}, {memory.Project("/p"), 0}} {
+		if forgot, err := db.Forget(ctx, f.scope, f.pos, t0); err != nil || !forgot {
+			t.Fatalf("forget %s #%d: %v, %v", f.scope, f.pos, forgot, err)
+		}
+	}
+	if n, err := db.ForgetScope(ctx, memory.You); err != nil || n != 2 {
+		t.Errorf("forget you, a note forgotten before: %d, %v; want the 2 kept", n, err)
+	}
+	if n, err := db.ForgetAll(ctx); err != nil || n != 1 {
+		t.Errorf("forget all, a note forgotten before: %d, %v; want the 1 kept", n, err)
+	}
+	if n, err := db.ForgetAll(ctx); err != nil || n != 0 {
+		t.Errorf("forget all again: %d, %v", n, err)
+	}
+}
+
 // A reader in the write-ahead log makes a checkpoint answer busy at once,
 // never after the busy timeout, and the connection waits as before after.
 func TestCheckpointWhileAReaderHoldsTheLog(t *testing.T) {

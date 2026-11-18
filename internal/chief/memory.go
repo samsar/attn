@@ -213,7 +213,8 @@ func (m *Memory) Forget(ctx context.Context, scope memory.Scope, pos int) (bool,
 }
 
 // ForgetScope forgets scope whole, its log beginning again at 0, or every
-// scope where scope is "". It returns how many notes it took.
+// scope where scope is "". It returns how many kept notes it took, those
+// forgotten before left out.
 func (m *Memory) ForgetScope(ctx context.Context, scope memory.Scope) (int, error) {
 	var (
 		n   int

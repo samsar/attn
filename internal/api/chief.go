@@ -13,8 +13,8 @@ import (
 	"github.com/samsar/attn/internal/store"
 )
 
-// The chief of staff's desk. GET /v1/chief says where it is and, while it
-// runs, its lifecycle. POST /v1/chief starts it, one at a time, or answers
+// The chief of staff's desk. GET /v1/chief says where it is, what memory
+// holds and, while it runs, its lifecycle. POST /v1/chief starts it, one at a time, or answers
 // with the one running: it resumes the last conversation or, asked for a new
 // one (or with none to resume), begins another, as a run of attn's tmux in
 // its home, through the node's Start with its harness's recipe. A new desk
@@ -54,10 +54,10 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 	c := model.Chief{
 		Seq: s.opts.State.Seq(), Off: d.Off(), Harness: d.Harness(), Home: d.Home(), Config: d.Config(), CantStart: d.CantStart(),
 		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Paused: s.errands.Paused(), Lifecycle: s.deskLifecycle(desk),
-		Desks: s.pastDesksNow(ctx, running),
+		Memory: s.memoryNow(ctx), Desks: s.pastDesksNow(ctx, running),
 	}
 	if c.Lifecycle != nil {
-		c.Lifecycle.Shift, c.Lifecycle.Memory = s.shiftNow(ctx, desk), s.memoryNow(ctx)
+		c.Lifecycle.Shift = s.shiftNow(ctx, desk)
 	}
 	return c, nil
 }

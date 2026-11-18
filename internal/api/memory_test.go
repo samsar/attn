@@ -198,7 +198,8 @@ func TestForgetReachesTheDesk(t *testing.T) {
 	if causes := c.srv.deskCauses(); !slices.Contains(causes, model.ReloadMemory) {
 		t.Errorf("causes %v, want a memory reload", causes)
 	}
-	if code, body := c.forgetIt(t, "", `{"all":true}`); code != http.StatusOK || !strings.Contains(body, `"notes":2`) {
+	// The note forgotten before isn't counted again.
+	if code, body := c.forgetIt(t, "", `{"all":true}`); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
 		t.Errorf("forget all: %d %s", code, body)
 	}
 }
@@ -227,8 +228,14 @@ func TestForgetWithNoDeskRunning(t *testing.T) {
 	if _, running := c.srv.opts.State.RunningDesk(); running {
 		t.Fatal("the desk still runs")
 	}
+	if ch := c.chiefNowOf(t); ch.Lifecycle != nil || ch.Memory == nil || ch.Memory.Notes != 2 {
+		t.Errorf("the chief with no desk running: lifecycle %+v, memory %+v; want memory's 2 notes alone", ch.Lifecycle, ch.Memory)
+	}
 	if code, body := c.forgetIt(t, "", `{"scope":"you","pos":0}`); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
 		t.Fatalf("forget: %d %s", code, body)
+	}
+	if ch := c.chiefNowOf(t); ch.Memory == nil || ch.Memory.Notes != 1 {
+		t.Errorf("memory with no desk running after a forget: %+v", ch.Memory)
 	}
 	if b, err := os.ReadFile(prompt); err != nil || strings.Contains(string(b), "zebracorn") || !strings.Contains(string(b), "# Your memory") {
 		t.Errorf("the prompt after a forget with no desk running: %v\n%s", err, b)
@@ -241,6 +248,46 @@ func TestForgetWithNoDeskRunning(t *testing.T) {
 	}
 	if causes := c.srv.deskCauses(); slices.Contains(causes, model.ReloadMemory) {
 		t.Errorf("causes %v with no desk running", causes)
+	}
+}
+
+// With config.yaml naming a harness that can't host the desk, a forget
+// still takes the note's words from the last desk's prompt: written again
+// with the recipe of the harness that wrote it, or, where that one can't
+// write it either, with memory taken out of it.
+func TestForgetWhereTheDeskCantBeHosted(t *testing.T) {
+	c := newChiefFixture(t)
+	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
+	for _, text := range []string{"zebracorn is the codename", "quokkafish is the other", "ship on tuesday"} {
+		if code, _, why := c.note(t, "", jsonOf(model.NoteRequest{Text: text})); code != http.StatusCreated {
+			t.Fatalf("%d %s", code, why)
+		}
+	}
+	if code, _, why := c.ask(t, "k-unhosted-desk", `{"new":true}`); code != http.StatusCreated {
+		t.Fatalf("POST /v1/chief: %d %s", code, why)
+	}
+	prompt := filepath.Join(c.desk.Config(), "system-prompt.md")
+	c.endDesk(t)
+	c.setting(model.ChiefSetting{Harness: "pi", Errands: model.ErrandKinds{Memory: true}})
+	if why := c.desk.CantStart(); why == "" {
+		t.Fatal("the desk can start on pi")
+	}
+	if code, body := c.forgetIt(t, "", `{"scope":"you","pos":0}`); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
+		t.Fatalf("forget: %d %s", code, body)
+	}
+	if b, err := os.ReadFile(prompt); err != nil || strings.Contains(string(b), "zebracorn") || !strings.Contains(string(b), "quokkafish") {
+		t.Errorf("the prompt after a forget with pi named: %v\n%s", err, b)
+	}
+	c.harness.mu.Lock()
+	c.harness.tooOld = "the chief needs Claude Code 2.1.304 or later"
+	c.harness.mu.Unlock()
+	if code, body := c.forgetIt(t, "", `{"scope":"you","pos":1}`); code != http.StatusOK || !strings.Contains(body, `"notes":1`) {
+		t.Fatalf("forget: %d %s", code, body)
+	}
+	b, err := os.ReadFile(prompt)
+	if err != nil || strings.Contains(string(b), "quokkafish") || strings.Contains(string(b), "What follows are notes and summaries") ||
+		!strings.Contains(string(b), "# You are the chief of staff") {
+		t.Errorf("the prompt after a forget its harness can't write: %v\n%s", err, b)
 	}
 }
 

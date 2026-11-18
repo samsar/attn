@@ -175,6 +175,11 @@ func cleanChief(c model.Chief) model.Chief {
 		l := cleanLifecycle(*c.Lifecycle)
 		c.Lifecycle = &l
 	}
+	if c.Memory != nil {
+		mem := *c.Memory
+		mem.Waits = clean(mem.Waits)
+		c.Memory = &mem
+	}
 	if c.Run != nil {
 		r := *c.Run
 		r.ID, r.Dir = clean(r.ID), clean(r.Dir)
@@ -309,7 +314,7 @@ func (m Model) deskSection(w int) []string {
 }
 
 // deskLines is where the desk is, as rows, with its life while it runs
-// (lifeLines).
+// (lifeLines), then what memory holds, running or not.
 func (m Model) deskLines(c model.Chief, w int) []string {
 	state, since := m.deskState(c), "–"
 	if d := c.Desk; d != nil {
@@ -337,6 +342,9 @@ func (m Model) deskLines(c model.Chief, w int) []string {
 	if l := c.Lifecycle; l != nil {
 		lines = append(lines, m.lifeLines(*l, w)...)
 	}
+	if mem := c.Memory; mem != nil {
+		lines = append(lines, m.row("memory", memWords(*mem, m.now), w))
+	}
 	if c.Off {
 		lines = append(lines, m.row("chief:", "off, in config.yaml: attn starts no desk; one running runs on until you end it", w))
 	}
@@ -345,7 +353,8 @@ func (m Model) deskLines(c model.Chief, w int) []string {
 
 // lifeLines is the running desk's life, as rows: since when attn last
 // started it, the build, its context, a pending reload and why, the last
-// reload, a requested new desk, and shift change (not available yet).
+// reload, a requested new desk, when it next changes shift and how the
+// last went.
 func (m Model) lifeLines(l model.ChiefLifecycle, w int) []string {
 	running := "–"
 	if !l.StartedAt.IsZero() {
@@ -368,9 +377,6 @@ func (m Model) lifeLines(l model.ChiefLifecycle, w int) []string {
 	lines = append(lines, m.row("shift change", m.shiftWords(l.Shift), w))
 	if last := l.Shift.Last; last != nil {
 		lines = append(lines, m.row("last shift", m.lastShiftWords(*last), w))
-	}
-	if mem := l.Memory; mem != nil {
-		lines = append(lines, m.row("memory", memWords(*mem, m.now), w))
 	}
 	return lines
 }
@@ -524,11 +530,6 @@ func cleanLifecycle(l model.ChiefLifecycle) model.ChiefLifecycle {
 		c := *last
 		c.Detail = clean(c.Detail)
 		l.Shift.Last = &c
-	}
-	if mem := l.Memory; mem != nil {
-		c := *mem
-		c.Waits = clean(c.Waits)
-		l.Memory = &c
 	}
 	return l
 }

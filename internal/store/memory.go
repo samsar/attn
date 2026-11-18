@@ -161,7 +161,7 @@ type Memory interface {
 	Forget(ctx context.Context, scope memory.Scope, pos int, at time.Time) (bool, error)
 	// ForgetScope deletes scope's notes and summaries, its log beginning
 	// again at 0, and ForgetAll every scope's; each returns the notes it
-	// took.
+	// took that were still kept, those forgotten before left out.
 	ForgetScope(ctx context.Context, scope memory.Scope) (int, error)
 	ForgetAll(ctx context.Context) (int, error)
 	// Checkpoint copies the write-ahead log into attn.db and empties it, or

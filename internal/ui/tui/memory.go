@@ -170,14 +170,6 @@ func cleanNotes(notes []model.MemoryNote) []model.MemoryNote {
 	return out
 }
 
-// memoryOf is memory at a glance in l, nil where l serves none.
-func memoryOf(l *model.ChiefLifecycle) *model.ChiefMemory {
-	if l == nil {
-		return nil
-	}
-	return l.Memory
-}
-
 // memoryMoved reports whether memory at a glance changed from was to now,
 // so the Memory view reads its notes again.
 func memoryMoved(was, now *model.ChiefMemory) bool {

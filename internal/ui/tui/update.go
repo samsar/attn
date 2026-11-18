@@ -235,9 +235,9 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		m.oldBuild = msg.oldBuild
 		memMoved := false
 		if msg.chief != nil {
-			was := m.chief.Lifecycle
+			was := m.chief.Memory
 			m.chief = cleanChief(*msg.chief)
-			memMoved = memoryMoved(memoryOf(was), memoryOf(m.chief.Lifecycle))
+			memMoved = memoryMoved(was, m.chief.Memory)
 		}
 		if msg.errands != nil {
 			m.onErrands(*msg.errands)

@@ -212,7 +212,7 @@ func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 		}
 		files = full.Files
 	}
-	if err := d.writeConfig(files); err != nil {
+	if err := d.writeConfig(d.Config(), files); err != nil {
 		return node.RunSpec{}, err
 	}
 	d.mu.Lock()
@@ -227,24 +227,106 @@ func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 // Build is the attn starting the desk: the daemon's.
 func (d *Desk) Build() model.Build { return d.opts.Build }
 
-// WriteMemory writes the desk's configuration again with mem as its
-// prompt's memory, for the running desk to take at its next reload: after a
-// forget of a line its prompt held, which must leave the file at once. It
-// writes under chief: off too, since the last desk's prompt outlives it.
+// WriteMemory writes the desk's prompt again with mem as its memory, for
+// the running desk to take at its next reload: after a forget, whose words
+// must leave every file at once. The last desk's prompt outlives it, and
+// config.yaml may name another harness since, or one that can't host the
+// desk, so it writes each harness's configuration folder there is, chief:
+// off or not, with that harness's recipe. Where it can't (attn no longer
+// runs that harness, it can't host the desk, or it refuses the recipe), it
+// takes memory's part out of the prompt there instead, which the next start
+// writes whole. The error says where it took memory out, and where it
+// couldn't.
 func (d *Desk) WriteMemory(mem string) error {
-	local, err := os.ReadFile(filepath.Join(d.Home(), localPromptFile))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", localPromptFile, err)
+	root := d.opts.Home.ChiefConfig()
+	dirs, err := os.ReadDir(root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read %s: %w", root, err)
 	}
-	desk, err := d.hostOf()
+	local, unread := os.ReadFile(filepath.Join(d.Home(), localPromptFile))
+	if errors.Is(unread, fs.ErrNotExist) {
+		unread = nil
+	} else if unread != nil {
+		unread = fmt.Errorf("read %s: %w", localPromptFile, unread)
+	}
+	system := withMemory(systemPrompt(prompt, local), mem)
+	var errs []error
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+		folder := filepath.Join(root, dir.Name())
+		why := unread
+		if why == nil {
+			why = d.writeMemoryOn(dir.Name(), folder, system)
+		}
+		if why == nil {
+			continue
+		}
+		took, err := dropMemory(folder)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("attn couldn't write the desk's prompt in %s again (%w), nor take memory out of it: %w", folder, why, err))
+		case took > 0:
+			errs = append(errs, fmt.Errorf("attn took memory out of the desk's prompt in %s, the next start writing it whole, since it couldn't write it again: %w", folder, why))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// writeMemoryOn writes harness id's desk recipe in folder, with system as
+// its prompt.
+func (d *Desk) writeMemoryOn(id, folder, system string) error {
+	h, ok := d.opts.Harness(id)
+	if !ok {
+		return fmt.Errorf("attn doesn't run %q here", id)
+	}
+	desk, ok := h.(harness.Desk)
+	if !ok {
+		return fmt.Errorf("%s can't host the chief", h.Name())
+	}
+	r, err := d.recipeOn(desk, folder, nil, system)
 	if err != nil {
 		return err
 	}
-	r, err := d.recipeOn(desk, nil, withMemory(systemPrompt(prompt, local), mem))
+	return d.writeConfig(folder, r.Files)
+}
+
+// dropMemory takes memory's part out of each file in folder that holds it
+// as withMemory wrote it, keeping the prompt before it; a file it can't
+// write again is removed. It returns how many files held it.
+func dropMemory(folder string) (int, error) {
+	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("read %s: %w", folder, err)
 	}
-	return d.writeConfig(r.Files)
+	took := 0
+	var errs []error
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(folder, e.Name())
+		b, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read %s: %w", path, err))
+			continue
+		}
+		kept, _, held := bytes.CutLast(b, []byte(memoryHeading))
+		if !held {
+			continue
+		}
+		took++
+		if err := writeFile(path, append(bytes.TrimRight(kept, "\n"), '\n')); err != nil {
+			if gone := os.Remove(path); gone != nil {
+				errs = append(errs, err, fmt.Errorf("remove %s: %w", path, gone))
+			}
+		}
+	}
+	return took, errors.Join(errs...)
 }
 
 // withMemory is system with mem after it, on a line of its own.
@@ -262,22 +344,23 @@ func (d *Desk) recipe(env []string, system string) (string, harness.DeskRecipe, 
 	if err != nil {
 		return "", harness.DeskRecipe{}, err
 	}
-	r, err := d.recipeOn(desk, env, system)
+	r, err := d.recipeOn(desk, d.Config(), env, system)
 	if err != nil {
 		return "", harness.DeskRecipe{}, err
 	}
 	return d.Harness(), r, nil
 }
 
-// recipeOn is desk's recipe for env, with system as its system prompt.
-func (d *Desk) recipeOn(desk harness.Desk, env []string, system string) (harness.DeskRecipe, error) {
+// recipeOn is desk's recipe for env, its configuration in folder, with
+// system as its system prompt.
+func (d *Desk) recipeOn(desk harness.Desk, folder string, env []string, system string) (harness.DeskRecipe, error) {
 	if !filepath.IsAbs(d.opts.Attn) {
 		return harness.DeskRecipe{}, refuse("attn can't tell its own path, which the desk's attn mcp runs")
 	}
 	attnHome := "ATTN_HOME=" + d.opts.Home.Path
 	r, err := desk.Desk(harness.DeskSpec{
 		Home:   d.Home(),
-		Config: d.Config(),
+		Config: folder,
 		Prompt: system,
 		MCP:    harness.Command{Argv: []string{d.opts.Attn, "mcp", "--as", "chief"}, Env: []string{attnHome}},
 		Env:    append(withoutVar(env, "ATTN_HOME"), attnHome),
@@ -294,11 +377,6 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 	if d.Off() {
 		return nil, refuse("config.yaml says chief: off, so attn starts no chief until you take it out")
 	}
-	return d.hostOf()
-}
-
-// hostOf is deskOf, chief: off or not.
-func (d *Desk) hostOf() (harness.Desk, error) {
 	id := d.Harness()
 	h, ok := d.opts.Harness(id)
 	switch {
@@ -430,15 +508,15 @@ func systemPrompt(attns string, yours []byte) string {
 }
 
 // writeConfig writes the desk's configuration files, private to the user,
-// in its folder.
-func (d *Desk) writeConfig(files []harness.DeskFile) error {
-	for _, dir := range []string{d.opts.Home.ChiefConfig(), d.Config()} {
+// in folder, a harness's.
+func (d *Desk) writeConfig(folder string, files []harness.DeskFile) error {
+	for _, dir := range []string{d.opts.Home.ChiefConfig(), folder} {
 		if err := ensureDir(dir); err != nil {
 			return err
 		}
 	}
 	for _, f := range files {
-		if err := writeFile(filepath.Join(d.Config(), f.Name), f.Data); err != nil {
+		if err := writeFile(filepath.Join(folder, f.Name), f.Data); err != nil {
 			return err
 		}
 	}

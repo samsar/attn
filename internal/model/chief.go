@@ -77,6 +77,10 @@ type Chief struct {
 	Paused string `json:"paused,omitempty"`
 	// Lifecycle is absent while no desk runs.
 	Lifecycle *ChiefLifecycle `json:"lifecycle,omitempty"`
+	// Memory is what memory holds, and why its compactor waits, whether or
+	// not a desk runs; absent where this daemon keeps no memory or can't
+	// read it.
+	Memory *ChiefMemory `json:"memory,omitempty"`
 	// Desks are the earlier desks' conversations, the newest first, 10 at
 	// most, each resumable unless its transcript is gone.
 	Desks []ChiefDeskPast `json:"desks"`
@@ -97,8 +101,6 @@ type ChiefLifecycle struct {
 	NewDesk      *ChiefNewDesk `json:"new_desk,omitempty"`
 	// Shift is when the desk next changes shift, and how the last went.
 	Shift ChiefShift `json:"shift"`
-	// Memory is what memory holds, and why its compactor waits.
-	Memory *ChiefMemory `json:"memory,omitempty"`
 }
 
 // BeganWhy is why a desk's conversation began: the first desk, a shift
