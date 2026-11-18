@@ -164,7 +164,12 @@ func TestASecondNode(t *testing.T) {
 	if onBox.Host != "box" || !onBox.Hosted() {
 		t.Errorf("the agent started on the box: %+v", onBox)
 	}
-	if out, code := attn(t, bin, env, "reply", onBox.ID, "hello box"); code != 0 || !slices.Equal(promptsOf(t, dir), []string{"hello box"}) {
+	out, code = attn(t, bin, env, "reply", onBox.ID, "hello box")
+	if code != 0 && strings.Contains(out, "replies need tmux 3.7 or later") && len(promptsOf(t, dir)) == 0 {
+		// The rest ends the agent by a reply, as replies_test does.
+		t.Skipf("this tmux types no replies: the rest needs 3.7")
+	}
+	if code != 0 || !slices.Equal(promptsOf(t, dir), []string{"hello box"}) {
 		t.Errorf("a reply on the box: exit %d, prompts %q\n%s", code, promptsOf(t, dir), out)
 	}
 	enter := attachIn(t, bin, env, onBox.ID)
