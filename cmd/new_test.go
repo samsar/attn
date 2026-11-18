@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/api"
+	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -141,4 +143,46 @@ func TestNewOnAnOlderDaemon(t *testing.T) {
 		!strings.Contains(c.stderr.String(), "this daemon is an attn from before attn new; attn daemon restart runs this one") {
 		t.Errorf("exit %d, %q", code, c.stderr.String())
 	}
+}
+
+// attn new --host starts Claude on that host, in a folder there given
+// absolute or from ~ (its home, as the daemon says), with no environment
+// of this shell's; its run id names the host.
+func TestNewOnAHost(t *testing.T) {
+	fleet := &homeFleet{vm: model.HostConnected}
+	n := apitest.NewNode(node.Snapshot{Health: healthy})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+		API: func(o *api.Options) { o.Hosts = fleet }})
+	t.Setenv("ATTN_HOME", s.Home)
+	c := &testCLI{t: t, env: []string{"HOME=/Users/test", "MAC_ONLY=1"}}
+	for _, args := range [][]string{
+		{"new", "--host", "vm", "--dir", "/home/dev/projects/keep", "--", "--model", "opus"},
+		{"new", "--host", "vm", "--dir", "~/projects/keep", "--", "--model", "opus"},
+		{"new", "--host", "vm", "~/projects/keep", "--", "--model", "opus"},
+	} {
+		if code := c.run(args...); code != 0 || !strings.Contains(c.stdout.String(), "started in attn's tmux on vm, in /home/dev/projects/keep") {
+			t.Errorf("attn %q: exit %d\n%s%s", args, code, c.stdout.String(), c.stderr.String())
+		}
+	}
+	for _, start := range s.Node.Starts() {
+		if !strings.HasPrefix(start.ID, "vm/r-") || start.Dir != "/home/dev/projects/keep" || start.Env != nil || !slices.Equal(start.Args, []string{"--model", "opus"}) {
+			t.Errorf("started %+v", start)
+		}
+	}
+	for _, args := range [][]string{{"new", "--host", "vm"}, {"new", "--host", "vm", "--dir", "projects/keep"}} {
+		if code := c.run(args...); code == 0 {
+			t.Errorf("attn %q: exit 0", args)
+		}
+	}
+}
+
+// homeFleet is a vmFleet whose vm answers that its home is /home/dev and
+// its Claude is signed in.
+type homeFleet struct{ vmFleet }
+
+func (f *homeFleet) Hosts() []model.Host {
+	hosts := f.vmFleet.Hosts()
+	hosts[1].Home = "/home/dev"
+	hosts[1].Harnesses = []model.HostHarness{{ID: "claude", Name: "Claude Code", SignedIn: new(true)}}
+	return hosts
 }

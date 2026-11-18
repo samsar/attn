@@ -59,8 +59,9 @@ var (
 	// one with arguments through /bin/sh -c, so the path may hold no shell
 	// metacharacters, quotes or spaces.
 	plainPath = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]+$`)
-	// madeID matches an id attn made: an agent's or a run's.
-	madeID = regexp.MustCompile(`^[ar]-[0-9a-f]{12}$`)
+	// madeID matches an id attn made: an agent's, or a run's, on this Mac or
+	// named after a host's name (box/r-…).
+	madeID = regexp.MustCompile(`^(a-[0-9a-f]{12}|([a-z0-9-]{1,32}/)?r-[0-9a-f]{12})$`)
 )
 
 // Line returns c as the terminal runs it: attn's path, the verb (attn

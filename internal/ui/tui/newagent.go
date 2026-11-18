@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ import (
 // path (from / or ~) becomes its own first row. Enter starts Claude in the
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
+// Where the daemon holds hosts, tab picks the host it starts on, listing
+// the folders agents ran in there, ~ its home.
 
 const (
 	maxPickerWidth = 76
@@ -51,9 +54,16 @@ type folder struct {
 
 type folderPicker struct {
 	text field
-	// recent is the folders agents ran in, most recent first, one each; rows is
-	// what the list offers for the text, row the selected one, start the first
-	// shown.
+	// host is where the agent starts, hosts every host it may (this Mac
+	// first), and home that host's home, "" where unknown. archived is the
+	// agents off the board, read for their folders.
+	host     string
+	hosts    []model.Host
+	home     string
+	archived []model.Agent
+	// recent is the folders agents ran in on host, most recent first, one each;
+	// rows is what the list offers for the text, row the selected one, start
+	// the first shown.
 	recent     []folder
 	rows       []folder
 	row, start int
@@ -65,21 +75,39 @@ type folderPicker struct {
 	look    int
 }
 
-// newFolderPicker is the picker over recent with nothing typed.
-func newFolderPicker(recent []folder, home string) *folderPicker {
-	p := &folderPicker{text: newField("", maxPathRunes), recent: recent}
-	p.narrow(home)
+// newFolderPicker is the picker on this Mac, whose home is home, over the
+// board's folders, with hosts to switch to (this Mac's first), nothing
+// typed.
+func newFolderPicker(board model.Board, hosts []model.Host, home string) *folderPicker {
+	p := &folderPicker{text: newField("", maxPathRunes), host: model.HostLocal, hosts: hosts, home: home}
+	p.recent = recentFolders(board, nil, p.host)
+	p.narrow()
 	return p
 }
 
-// recentFolders are the folders agents ran in, on the board and archived,
-// most recent first, one each. A board agent was last at work when it entered
-// its state or its hooks last reported; an archived one when it left the
-// board.
-func recentFolders(board model.Board, archived []model.Agent) []folder {
+// switchHost moves the picker to the next host, wrapping around, with that
+// host's folders from board and the archived agents it has, nothing typed
+// changed; homeDir is this Mac's home.
+func (p *folderPicker) switchHost(board model.Board, homeDir string) {
+	i := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host })
+	next := p.hosts[(i+1)%len(p.hosts)]
+	p.host, p.home = next.Name, next.Home
+	if next.Name == model.HostLocal {
+		p.home = homeDir
+	}
+	p.recent = recentFolders(board, p.archived, p.host)
+	p.narrow()
+}
+
+// recentFolders are the folders agents ran in on host, on the board and
+// archived, most recent first, one each. A board agent was last at work when
+// it entered its state or its hooks last reported; an archived one when it
+// left the board.
+func recentFolders(board model.Board, archived []model.Agent, host string) []folder {
 	newest := map[string]folder{}
-	add := func(dir string, at time.Time, onBoard bool) {
-		if !filepath.IsAbs(dir) {
+	add := func(a model.Agent, at time.Time, onBoard bool) {
+		dir := a.Cwd
+		if !filepath.IsAbs(dir) || cmp.Or(a.Host, model.HostLocal) != host {
 			return
 		}
 		dir = filepath.Clean(dir)
@@ -92,12 +120,12 @@ func recentFolders(board model.Board, archived []model.Agent) []folder {
 	}
 	for _, c := range board.Columns {
 		for _, a := range c.Rows {
-			add(a.Cwd, latest(a.Since, a.HeardAt, a.CreatedAt), true)
+			add(a, latest(a.Since, a.HeardAt, a.CreatedAt), true)
 		}
 	}
 	for _, a := range archived {
 		if a.Left != nil {
-			add(a.Cwd, a.Left.At, false)
+			add(a, a.Left.At, false)
 		}
 	}
 	out := make([]folder, 0, len(newest))
@@ -123,11 +151,12 @@ func latest(times ...time.Time) time.Time {
 	return out
 }
 
-// narrow sets the rows for what is typed: a path (from / or ~) first, then
-// the folders under it; otherwise the folders whose shown path contains every
-// word, case-insensitively; with nothing typed, all of them. The first row is
-// selected.
-func (p *folderPicker) narrow(home string) {
+// narrow sets the rows for what is typed: a path (from / or ~, the host's
+// home) first, then the folders under it; otherwise the folders whose shown
+// path contains every word, case-insensitively; with nothing typed, all of
+// them. The first row is selected.
+func (p *folderPicker) narrow() {
+	home := p.home
 	p.row, p.start, p.note = 0, 0, ""
 	text := strings.TrimSpace(p.text.value())
 	// A new slice: a copy of the picker shares the old one.
@@ -215,12 +244,12 @@ type lookedMsg struct {
 	err  error
 }
 
-// startedMsg is the result of starting an agent in dir: what the daemon
-// started (res), or why not (err).
+// startedMsg is the result of starting an agent on host in dir: what the
+// daemon started (res), or why not (err).
 type startedMsg struct {
-	dir string
-	res model.RunResult
-	err error
+	host, dir string
+	res       model.RunResult
+	err       error
 }
 
 // onNew opens the folder picker over the screen with the board's folders and
@@ -231,7 +260,7 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	if m.opening != nil {
 		return m.stillOpening()
 	}
-	m.picker = newFolderPicker(recentFolders(m.board, nil), m.homeDir)
+	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
 	ctx, api := m.ctx, m.api
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -239,6 +268,18 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 		list, err := api.Archived(ctx, "")
 		return pickerFoldersMsg{agents: list.Agents, err: err}
 	}
+}
+
+// startHosts is where N may start an agent: this Mac, then each host the
+// daemon holds, by name.
+func (m Model) startHosts() []model.Host {
+	hosts := []model.Host{{Name: model.HostLocal, Kind: model.HostKindLocal}}
+	for _, h := range m.hosts {
+		if h.Kind != model.HostKindLocal {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
 }
 
 // onPickerFolders adds the archived agents' folders to the picker, keeping
@@ -256,8 +297,9 @@ func (m Model) onPickerFolders(msg pickerFoldersMsg) (tea.Model, tea.Cmd) {
 	for i, a := range msg.agents {
 		agents[i] = cleanAgent(a)
 	}
-	p.recent = recentFolders(m.board, agents)
-	p.narrow(m.homeDir)
+	p.archived = agents
+	p.recent = recentFolders(m.board, agents, p.host)
+	p.narrow()
 	if i := slices.IndexFunc(p.rows, func(f folder) bool { return f.path == selected }); i >= 0 {
 		p.row = i
 		p.track(m.pickerRows())
@@ -280,13 +322,15 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case k == "enter":
 		return m.pickFolder(p)
+	case k == "tab" && len(p.hosts) > 1:
+		p.switchHost(m.board, m.homeDir)
 	case k == "up", k == "ctrl+p":
 		p.move(-1, m.pickerRows())
 	case k == "down", k == "ctrl+n":
 		p.move(1, m.pickerRows())
 	default:
 		if p.text.key(msg) {
-			p.narrow(m.homeDir)
+			p.narrow()
 		}
 	}
 	m.picker = &p
@@ -297,20 +341,36 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
 	p := *m.picker
 	if !p.looking && p.text.paste(text) {
-		p.narrow(m.homeDir)
+		p.narrow()
 	}
 	m.picker = &p
 	return m, nil
 }
 
 // pickFolder checks the selected folder (a stat, off the Update loop) before
-// an agent starts there. With none selected, the picker says what it takes.
+// an agent starts there; a host's folder is its node's to check, as it
+// starts. With none selected, the picker says what it takes.
 func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
-	if p.row >= len(p.rows) {
+	switch typed := strings.TrimSpace(p.text.value()); {
+	case p.row < len(p.rows) && p.host != model.HostLocal:
+		m.picker = nil
+		dir := p.rows[p.row].path
+		return m.begin("Starting an agent in "+tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir))
+	case p.row < len(p.rows):
+	case strings.HasPrefix(typed, "~") && p.home == "":
+		p.note = "attn doesn't know " + p.host + "'s home yet: type the whole path"
+		m.picker = &p
+		return m, nil
+	case strings.HasPrefix(typed, "~") && p.host == model.HostLocal:
+		p.note = "~ stands for your home alone: type ~/… or the whole path"
+		m.picker = &p
+		return m, nil
+	case strings.HasPrefix(typed, "~"):
+		p.note = "~ stands for " + p.host + "'s home alone: type ~/… or the whole path"
+		m.picker = &p
+		return m, nil
+	default:
 		p.note = "Type a folder's path, from / or ~, or words that narrow the folders above"
-		if strings.HasPrefix(strings.TrimSpace(p.text.value()), "~") {
-			p.note = "~ stands for your home alone: type ~/… or the whole path"
-		}
 		m.picker = &p
 		return m, nil
 	}
@@ -365,17 +425,23 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.picker = nil
-	return m.begin("Starting an agent in "+tilde(msg.dir, m.homeDir), m.startCmd(msg.dir))
+	return m.begin("Starting an agent in "+tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir))
 }
 
-// startCmd has the daemon start Claude in dir with the board's environment,
-// as attn new does. The client bounds the request, since the daemon waits
-// for Claude to list the run.
-func (m Model) startCmd(dir string) tea.Cmd {
-	ctx, api, env := m.ctx, m.api, m.environ()
+// startCmd has the daemon start Claude on host in dir, as attn new does:
+// on this Mac with the board's environment, on a host in its own. The
+// client bounds the request, since the daemon waits for Claude to list the
+// run.
+func (m Model) startCmd(host, dir string) tea.Cmd {
+	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir}
+	if host == model.HostLocal {
+		req.Env = m.environ()
+	} else {
+		req.Host = host
+	}
 	return func() tea.Msg {
-		res, err := api.StartRun(ctx, model.RunRequest{Dir: dir, Env: env}, client.NewIdempotencyKey())
-		return startedMsg{dir: dir, res: res, err: err}
+		res, err := api.StartRun(ctx, req, client.NewIdempotencyKey())
+		return startedMsg{host: host, dir: dir, res: res, err: err}
 	}
 }
 
@@ -395,6 +461,9 @@ func startedID(res model.RunResult) string {
 func (m Model) onStarted(msg startedMsg) (tea.Model, tea.Cmd) {
 	m.endOpening()
 	where := tilde(msg.dir, m.homeDir)
+	if msg.host != model.HostLocal {
+		where = msg.dir + " on " + msg.host
+	}
 	a := model.Agent{ID: startedID(msg.res), Title: filepath.Base(msg.dir)}
 	if msg.res.Agent != nil {
 		a = cleanAgent(*msg.res.Agent)
@@ -402,6 +471,8 @@ func (m Model) onStarted(msg startedMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
 		m.addToast(toastErr, "No agent started in "+where+": "+startRefused(msg.err))
+	case m.here.InPlace() && msg.host != model.HostLocal:
+		return m.handOver(a, a.ID, false, false)
 	case m.here.InPlace():
 		return m.showHere(a, a.ID, false)
 	default:
@@ -436,6 +507,9 @@ func (m Model) pickerBox(p folderPicker) string {
 	if !m.here.InPlace() {
 		does = "Claude in attn's tmux"
 	}
+	if len(p.hosts) > 1 {
+		does = "on " + m.hostWords(p.host) + " · " + does
+	}
 	lines := []string{accent.Render("New agent") + "  " + subtle.Render(ansi.Truncate(does, w-15, "…")), ""}
 	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
 	if p.text.empty() {
@@ -452,8 +526,20 @@ func (m Model) pickerBox(p folderPicker) string {
 			lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.errored).Render(l))
 		}
 	}
-	lines = append(lines, "", m.pal.keyHints("enter", "start it there", "↑/↓", "pick", "esc", "close"))
+	hints := []string{"enter", "start it there", "↑/↓", "pick"}
+	if len(p.hosts) > 1 {
+		hints = append(hints, "tab", "host")
+	}
+	lines = append(lines, "", m.pal.keyHints(append(hints, "esc", "close")...))
 	return m.panel(lines, w, m.pal.accent)
+}
+
+// hostWords names host as the picker does: this Mac, or the host's name.
+func (Model) hostWords(host string) string {
+	if host == model.HostLocal {
+		return "this Mac"
+	}
+	return host
 }
 
 // folderLines are the picker's listed folders in w cells: each as you'd type
@@ -468,7 +554,7 @@ func (m Model) folderLines(p folderPicker, w int) []string {
 	for i := p.start; i < min(p.start+rows, len(p.rows)); i++ {
 		f := p.rows[i]
 		note := m.folderNote(f)
-		path := cutStart(tilde(f.path, m.homeDir), max(w-4-lipgloss.Width(note)-2, 8))
+		path := cutStart(tilde(f.path, p.home), max(w-4-lipgloss.Width(note)-2, 8))
 		line := " " + path
 		gap := max(w-lipgloss.Width(line)-lipgloss.Width(note)-1, 1)
 		if i == p.row {

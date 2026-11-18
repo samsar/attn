@@ -169,14 +169,22 @@ func (m Model) onEnter() (tea.Model, tea.Cmd) {
 	return m.enter(a)
 }
 
-// enter is Enter on a: the current agent or the chief's desk.
+// enter is Enter on a: the current agent or the chief's desk. One attn
+// started on another host opens here, in place of the board as attn
+// attach over ssh -t, never held in sync, since this Mac can't tell which
+// of its terminals shows it there; where the board shows nothing in place,
+// in a tab, as o does.
 func (m Model) enter(a model.Agent) (tea.Model, tea.Cmd) {
 	switch {
 	case m.opening != nil:
 		return m.stillOpening()
-	case a.Remote():
+	case a.Remote() && !enters(a):
 		m.addToast(toastInfo, remoteNoTab(cleanAgent(a)))
 		return m, nil
+	case a.Remote() && m.here.InPlace():
+		return m.handOver(a, a.ID, false, false)
+	case a.Remote():
+		return m.openTab(a)
 	case !m.showsHere(a):
 		return m.openTab(a)
 	case m.offered(a):
@@ -315,7 +323,7 @@ func (m Model) openTab(a model.Agent) (tea.Model, tea.Cmd) {
 	switch {
 	case m.opening != nil:
 		return m.stillOpening()
-	case a.Remote():
+	case a.Remote() && !enters(a):
 		m.addToast(toastInfo, remoteNoTab(cleanAgent(a)))
 		return m, nil
 	}
@@ -333,10 +341,33 @@ func (m Model) openTab(a model.Agent) (tea.Model, tea.Cmd) {
 		func(err error) tea.Msg { return enteredMsg{agent: a, err: err} })
 }
 
-// remoteNoTab says where a, on another host, runs; entering it isn't
-// supported yet.
+// enters reports whether Enter, o and b open a, an agent on another host:
+// one attn started there, live, its host answering.
+func enters(a model.Agent) bool {
+	return a.Hosted() && live(a) && a.Activity != model.ActivityUnknown
+}
+
+// remoteNoTab says why a, an agent on another host, doesn't open: it has
+// ended (u resumes it there), its host isn't answering, or it runs in a
+// terminal there, which attn can't enter.
 func remoteNoTab(a model.Agent) string {
-	return quote(a.Title) + " runs on " + a.Host + ": entering an agent on another host comes later"
+	switch {
+	case !live(a):
+		return quote(a.Title) + " on " + a.Host + " has ended: u resumes it there"
+	case a.Activity == model.ActivityUnknown:
+		return quote(a.Title) + " is " + a.Detail
+	}
+	return quote(a.Title) + " runs on " + a.Host + " in a terminal there, which attn can't enter: Enter opens the agents attn starts there"
+}
+
+// remoteShell says how to open a shell in the folder of a, an agent on
+// another host: ssh to it, as the daemon names its destination.
+func (m Model) remoteShell(a model.Agent) string {
+	how := "a shell there is yours to open"
+	if i := slices.IndexFunc(m.hosts, func(h model.Host) bool { return h.Name == a.Host }); i >= 0 && m.hosts[i].SSH != "" {
+		how = "ssh " + m.hosts[i].SSH + " opens a shell there"
+	}
+	return quote(a.Title) + " runs on " + a.Host + ", in " + a.Cwd + ": " + how
 }
 
 // hostedNoTab says how to open attn-hosted a (or the attn tmux run showing
@@ -534,6 +565,12 @@ func (m Model) onBeside(verb terminal.Verb) (tea.Model, tea.Cmd) {
 	}
 	clean := cleanAgent(a)
 	switch {
+	case verb == terminal.Shell && a.Remote():
+		m.addToast(toastInfo, m.remoteShell(clean))
+		return m, nil
+	case verb == terminal.Attach && a.Remote() && !enters(a):
+		m.addToast(toastInfo, remoteNoTab(clean))
+		return m, nil
 	case verb == terminal.Attach && a.Activity == model.ActivityEnded:
 		m.addToast(toastInfo, quote(clean.Title)+" has ended: there is nothing to open beside the board")
 		return m, nil

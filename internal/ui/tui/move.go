@@ -128,6 +128,8 @@ func moveItems(a model.Agent, ok bool) []paletteItem {
 // knows, or ""; the daemon has the final say.
 func cantMove(a model.Agent) string {
 	switch {
+	case a.Remote():
+		return "it runs on " + a.Host + ": moving an agent into attn's tmux on another host comes later"
 	case a.Hosted():
 		return "attn hosts it already"
 	case !live(a):

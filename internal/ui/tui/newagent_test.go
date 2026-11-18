@@ -240,7 +240,7 @@ func TestNewAgentRefused(t *testing.T) {
 		here := openerOf(m)
 		here.app, here.inAttnTmux = model.TerminalTmux, tt.inAttnTmux
 		api.started, api.startErr = model.RunResult{Run: model.HostedRun{ID: "r-0000000000aa"}, Agent: &model.Agent{ID: "a-0000000000aa", Title: "new"}}, tt.startErr
-		m = settle(t, press(t, m, "esc"), m.startCmd(dir))
+		m = settle(t, press(t, m, "esc"), m.startCmd(model.HostLocal, dir))
 		if len(m.toasts) != 1 || m.toasts[0].text != tt.says || len(here.opened) != 0 {
 			t.Errorf("%s: toasts %+v, opened %q; want %q, nothing opened", tt.name, m.toasts, here.opened, tt.says)
 		}
@@ -312,7 +312,7 @@ func TestRecentFolders(t *testing.T) {
 		{Cwd: "/d", Left: &model.Left{At: testNow.Add(-time.Minute)}},
 		{Cwd: "/e"},
 	}
-	got := recentFolders(board, archived)
+	got := recentFolders(board, archived, model.HostLocal)
 	want := []folder{
 		{path: "/a/b", at: testNow.Add(-time.Minute), onBoard: true},
 		{path: "/c", at: testNow.Add(-time.Minute), onBoard: true},
@@ -387,4 +387,62 @@ func TestNewAgentGolden(t *testing.T) {
 	m = typePicker(t, m, "/nowhere/at/all")
 	m, cmd := pressCmd(t, m, "enter")
 	golden(t, "new_agent_gone_120x32", run(t, m, cmd))
+}
+
+// With hosts, tab moves the picker from this Mac to each host and back,
+// its first line saying which; each lists the folders agents ran in there,
+// ~ its home. On a host, Enter starts the agent there at once, the folder
+// left for its node to check, with no environment of the board's, and the
+// board hands its terminal to it without holding the frame.
+func TestNewAgentOnAHost(t *testing.T) {
+	f := cardFixture(t)
+	f.Board.Columns[0].Rows[0].Host, f.Board.Columns[0].Rows[0].Cwd = "box", "/home/dev/projects/keep"
+	m, api := apiModel(t, f, 120, 32)
+	api.mu.Lock()
+	api.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box.example", Home: "/home/dev"}}
+	api.mu.Unlock()
+	m = run(t, m, m.fetchCmd())
+	m.homeDir = pickerHome
+	m.environ = func() []string { return []string{"HOME=" + pickerHome} }
+	m, cmd := pressCmd(t, m, "N")
+	m = settle(t, m, cmd)
+	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent  on this Mac · Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
+		t.Errorf("on this Mac:\n%s", first)
+	}
+	golden(t, "new_agent_hosts_120x32", m)
+	m = press(t, m, "tab")
+	if m.picker.host != "box" || len(m.picker.rows) != 1 || m.picker.rows[0].path != "/home/dev/projects/keep" {
+		t.Fatalf("after tab: host %q, rows %+v", m.picker.host, m.picker.rows)
+	}
+	golden(t, "new_agent_on_a_host_120x32", m)
+	if again := press(t, m, "tab"); again.picker.host != model.HostLocal {
+		t.Errorf("tab again: host %q, want this Mac", again.picker.host)
+	}
+	typed := typePicker(t, m, "~/x")
+	if len(typed.picker.rows) == 0 || typed.picker.rows[0].path != "/home/dev/x" {
+		t.Errorf("~/x on box: %+v", typed.picker.rows)
+	}
+	m, cmd = pressCmd(t, m, "enter")
+	if m.picker != nil || cmd == nil {
+		t.Fatalf("Enter on box: picker %v, cmd %v", m.picker != nil, cmd != nil)
+	}
+	m = run(t, m, cmd)
+	if len(api.starts) != 1 || api.starts[0].Host != "box" || api.starts[0].Dir != "/home/dev/projects/keep" || api.starts[0].Env != nil {
+		t.Errorf("started %+v", api.starts)
+	}
+	if here := openerOf(m); len(here.synced) != 1 || here.synced[0] {
+		t.Errorf("handed over %v", here.synced)
+	}
+}
+
+// A card on a wide board names its host in full before its place.
+func TestTheCardsHost(t *testing.T) {
+	f := hostedFixture(t)
+	race := &f.Board.Columns[0].Rows[1]
+	race.Host, race.RunID = "box", "box/r-0123456789ab"
+	m := boardModel(t, f, 200, 50)
+	if card := ansi.Strip(m.View().Content); !strings.Contains(card, "on box · detached") {
+		t.Errorf("no host on the wide card:\n%s", card)
+	}
+	golden(t, "card_on_a_host_200x50", m)
 }

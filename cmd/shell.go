@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
 )
 
@@ -89,10 +91,27 @@ func shell(ctx context.Context, d deps, id string) error {
 		return err
 	}
 	a := detail.Agent
+	if a.Remote() {
+		return remoteShell(a)
+	}
 	if err := checkFolder(id, a.Cwd); err != nil {
 		return err
 	}
 	return execShell(d, sh, a.Cwd, a.Title)
+}
+
+// remoteShell says how to open a shell in the folder of a, an agent on
+// another host: ssh to it, as config.yaml names it.
+func remoteShell(a model.Agent) error {
+	h, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	how := "a shell there is yours to open"
+	if dest, err := sshHost(h, a.Host); err == nil {
+		how = "ssh " + dest + " opens a shell there"
+	}
+	return fmt.Errorf("%s runs on %s, in %s: %s", a.ID, a.Host, a.Cwd, how)
 }
 
 func checkFolder(id, dir string) error {

@@ -242,6 +242,9 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		if msg.errands != nil {
 			m.onErrands(*msg.errands)
 		}
+		if msg.hosts != nil {
+			m.hosts = msg.hosts
+		}
 		m.setData(m.boardFor(msg), msg.status, msg.usage, msg.at)
 		if msg.archived != nil {
 			m.onArchived(*msg.archived)

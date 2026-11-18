@@ -142,8 +142,16 @@ func (h *Here) Handover(ctx context.Context, id string, synced bool) (*Handover,
 // attn attach. It returns ErrShownElsewhere when only terminals attn can't
 // bring to the front show it (another app, over ssh), since a board tab
 // would take it from there, and ErrRunEnded once attn's tmux no longer
-// runs it.
+// runs it. An agent on another host always opens in a new tab: this Mac
+// can't tell which of its tabs holds an ssh to it, and attn attach there
+// lets go of any other.
 func (h *Here) Enter(ctx context.Context, a model.Agent) error {
+	if a.Remote() {
+		if err := hosted(a); err != nil {
+			return err
+		}
+		return h.OpenTab(ctx, a.ID)
+	}
 	if err := h.front(ctx, a); !errors.Is(err, ErrNotShown) {
 		return err
 	}
@@ -226,9 +234,15 @@ func (h *Here) front(ctx context.Context, a model.Agent) error {
 // and ErrShownNotFocused when a is in the split but the split couldn't be
 // brought to the front. a may be a run Claude hasn't listed yet (a resume
 // u started), standing in for its agent with the run id as both ID and
-// RunID, which attn attach accepts like an agent's.
+// RunID, which attn attach accepts like an agent's. An agent on another
+// host opens in a new split: attn's tmux here can't show it, and attn
+// attach there lets go of any other terminal.
 func (h *Here) Split(ctx context.Context, a model.Agent, setting model.StatusLine, view model.View) error {
 	if err := hosted(a); err != nil {
+		return err
+	}
+	if a.Remote() && h.CanOpen() {
+		_, err := h.open(ctx, Command{Verb: Attach, ID: a.ID, Beside: h.Place.TTY}, Opener.Split)
 		return err
 	}
 	if !h.CanOpen() || h.Tmux == nil {

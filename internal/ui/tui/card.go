@@ -161,11 +161,14 @@ func (m Model) cardBody(a model.Agent, w, lines int, selected bool) []string {
 // folder placeFolder cells, or whole. The folder is cut, never the place.
 func (m Model) folderLine(a model.Agent, w int) string {
 	room := w - cardIndent - len(cardMargin)
-	folder, place := m.folderOf(a, room), m.place(a, placeFormAt(room-minFolder-len(placeGap)))
-	if place == "" {
-		place = m.place(a, shortPlace)
-		if left := room - len(placeGap) - lipgloss.Width(place); left < min(placeFolder, lipgloss.Width(folder)) {
-			place = ""
+	folder, place := m.folderOf(a, room), ""
+	// A host's name makes its cards' places wider than any form's widest,
+	// so each is checked against its own folder too.
+	for _, form := range []placeForm{placeFormAt(room - minFolder - len(placeGap)), shortPlace} {
+		p := m.place(a, form)
+		if p != "" && room-len(placeGap)-lipgloss.Width(p) >= min(placeFolder, lipgloss.Width(folder)) {
+			place = p
+			break
 		}
 	}
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
@@ -337,18 +340,31 @@ func placeFormAt(room int) placeForm {
 	return noPlace
 }
 
-// place is where an attn-hosted a is, in form: cyan while a terminal shows
-// it, faint when none does. "" for an adopted agent (its own tab is its
-// place) and for noPlace.
+// place is where a is, in form: on another host, that host, faint ("on
+// box", or "box" in shortPlace); for an attn-hosted agent, then where it
+// shows, cyan while a terminal shows it, faint when none does. "" for an
+// adopted agent on this Mac (its own tab is its place) and for noPlace.
 func (m Model) place(a model.Agent, form placeForm) string {
-	if form == noPlace || !a.Hosted() {
+	if form == noPlace || (!a.Hosted() && !a.Remote()) {
 		return ""
 	}
-	c := m.pal.faint
-	if a.Attached {
-		c = m.pal.cyan
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	var words []string
+	if a.Remote() {
+		on := a.Host
+		if form == longPlace {
+			on = "on " + on
+		}
+		words = append(words, faint.Render(on))
 	}
-	return lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form))
+	if a.Hosted() {
+		c := m.pal.faint
+		if a.Attached {
+			c = m.pal.cyan
+		}
+		words = append(words, lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form)))
+	}
+	return strings.Join(words, faint.Render(folderSep))
 }
 
 // placeWords is where attn-hosted a is shown, in form: the tab, split or

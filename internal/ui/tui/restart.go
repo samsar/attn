@@ -87,6 +87,8 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 // knows, or ""; the daemon has the final say.
 func cantRestart(a model.Agent, installed string) string {
 	switch {
+	case a.Remote():
+		return "it runs on " + a.Host + ": restarting an agent onto a new version on another host comes later"
 	case !a.Hosted():
 		return "only for agents attn started"
 	case !live(a):

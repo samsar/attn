@@ -1,23 +1,94 @@
 package tui
 
-import "testing"
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
 
-// Enter and o on an agent on another host only toast where it runs: no
-// terminal is asked and nothing is marked read.
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// remoteModel is the hosted fixture's board with its hosted agent on box
+// (its run named after it), box held at dev@box.example, selected, in an
+// iTerm2 whose screen draws in synchronized updates.
+func remoteModel(t *testing.T) (Model, *fakeAPI, *fakeOpener, model.Agent) {
+	t.Helper()
+	f := hostedFixture(t)
+	race := &f.Board.Columns[0].Rows[1]
+	race.Host, race.RunID = "box", "box/r-0123456789ab"
+	m, api := apiModel(t, f, 120, 32)
+	api.mu.Lock()
+	api.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box.example", Home: "/home/dev"}}
+	api.mu.Unlock()
+	m = run(t, m, m.fetchCmd())
+	openerOf(m).app = model.TerminalITerm2
+	m.syncs, m.out = true, newScreen(os.Stdout)
+	m = press(t, m, "j")
+	return m, api, openerOf(m), m.board.Columns[0].Rows[1]
+}
+
+// Enter on an agent attn started on another host hands the board's
+// terminal over to attn attach on it, never holding the frame (no frame
+// crosses ssh), and never looks for a tab here, which can't tell which
+// shows it; o opens it in a tab and b beside the board. Its card names its
+// host before its place, short where narrow.
 func TestEnterOnAnAgentOnAnotherHost(t *testing.T) {
-	for _, key := range []string{"enter", "o"} {
-		t.Run(key, func(t *testing.T) {
-			f := loadFixture(t, "mixed")
-			f.Board.Columns[0].Rows[0].Host = "box\x1b[31m"
-			m, api, term := enterModel(t, f, 120, 32)
+	m, _, here, race := remoteModel(t)
+	if card := ansi.Strip(m.View().Content); !strings.Contains(card, "box · detached") {
+		t.Errorf("the card names no host:\n%s", card)
+	}
+	m, cmd := pressCmd(t, m, "enter")
+	if cmd == nil || m.opening == nil || m.opening.what != "Opening “token refresh, safely” here" ||
+		!slices.Equal(here.opened, []string{"here " + race.ID}) || len(here.synced) != 1 || here.synced[0] {
+		t.Fatalf("Enter: cmd %v, opening %+v, opened %q, held %v", cmd != nil, m.opening, here.opened, here.synced)
+	}
+	for key, want := range map[string]string{"o": "enter " + race.ID, "b": "split " + race.ID} {
+		m, _, here, _ := remoteModel(t)
+		run(t, m, cmdOf(t, m, key))
+		if !slices.Equal(here.opened, []string{want}) {
+			t.Errorf("%s: opened %q, want %q", key, here.opened, want)
+		}
+	}
+}
+
+// What Enter, o and b can't open on another host only toast why: an agent
+// that ended there (u resumes it there), one its host can't show now, one
+// in a terminal there. s names the ssh that opens a shell there; restart
+// and a move into attn say why not.
+func TestAnAgentOnAnotherHostThatDoesntOpen(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(*model.Agent)
+		keys []string
+		want string
+	}{
+		{"ended", func(a *model.Agent) { a.Activity, a.State = model.ActivityEnded, model.StateEnded }, []string{"enter", "o", "b"},
+			"“token refresh, safely” on box has ended: u resumes it there"},
+		{"its host offline", func(a *model.Agent) { a.Activity, a.Detail = model.ActivityUnknown, "unknown: box offline since 14:02" }, []string{"enter", "o", "b"},
+			"“token refresh, safely” is unknown: box offline since 14:02"},
+		{"in a terminal there", func(a *model.Agent) { a.Runtime, a.RunID = "", "" }, []string{"enter", "o", "b"},
+			"“token refresh, safely” runs on box in a terminal there, which attn can't enter: Enter opens the agents attn starts there"},
+		{"a shell", func(*model.Agent) {}, []string{"s"},
+			"“token refresh, safely” runs on box, in " + "/Users/test/projects/atlas" + ": ssh dev@box.example opens a shell there"},
+	} {
+		for _, key := range c.keys {
+			m, api, here, _ := remoteModel(t)
+			c.set(&m.board.Columns[0].Rows[1])
+			m.rows[m.col] = 1
 			m, cmd := pressCmd(t, m, key)
-			if cmd != nil || m.opening != nil || len(term.refs) != 0 || len(api.acts) != 0 {
-				t.Errorf("%s: cmd %v, opening %v, asked %+v, acts %+v", key, cmd != nil, m.opening, term.refs, api.acts)
+			if cmd != nil || len(here.opened) != 0 || len(api.acts) != 0 || len(m.toasts) != 1 || !strings.HasPrefix(m.toasts[0].text, c.want) {
+				t.Errorf("%s, %s: cmd %v, opened %q, toasts %+v\nwant %q", c.name, key, cmd != nil, here.opened, m.toasts, c.want)
 			}
-			want := "“M5 weekly digest” runs on box[31m: entering an agent on another host comes later"
-			if len(m.toasts) != 1 || m.toasts[0].kind != toastInfo || m.toasts[0].text != want {
-				t.Errorf("toasts %+v\nwant %q", m.toasts, want)
-			}
-		})
+		}
+	}
+	a := model.Agent{Host: "box", Runtime: model.RuntimeTmux, RunID: "box/r-0123456789ab", Activity: model.ActivityRunning, Version: "2.1.300"}
+	if why := cantRestart(a, "2.1.322"); why != "it runs on box: restarting an agent onto a new version on another host comes later" {
+		t.Errorf("restart: %q", why)
+	}
+	if why := cantMove(a); why != "it runs on box: moving an agent into attn's tmux on another host comes later" {
+		t.Errorf("move: %q", why)
 	}
 }

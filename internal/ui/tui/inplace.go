@@ -37,7 +37,12 @@ type backMsg struct {
 // afterwards (onBack); it travels in the handover's message so nothing
 // outlives the handover. One at a time with o, b, s and N.
 func (m Model) showHere(a model.Agent, id string, zoomed bool) (tea.Model, tea.Cmd) {
-	held := m.syncs && m.out != nil
+	return m.handOver(a, id, zoomed, m.syncs && m.out != nil)
+}
+
+// handOver is showHere, holding the board's frame (held) only where the
+// agent's attn attach can take it from there: never one over ssh.
+func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model, tea.Cmd) {
 	h, err := m.here.Handover(m.ctx, id, held)
 	if err != nil {
 		m.addToast(m.openFallback(cleanAgent(asOpened(a)), terminal.Attach, false, err))

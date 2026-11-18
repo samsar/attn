@@ -78,9 +78,11 @@ type fakeAPI struct {
 	acts          []act
 	result        model.ActionResult
 	err           error
-	noRegistry    bool // answer GET /v1/actions as a daemon without the registry would
-	noUsage       bool // answer GET /v1/usage as a daemon without usage would
-	noKeys        bool // answer GET /v1/keys as a daemon without keys would
+	// hosts is the hosts served beside this Mac, none unless set.
+	hosts      []model.Host
+	noRegistry bool // answer GET /v1/actions as a daemon without the registry would
+	noUsage    bool // answer GET /v1/usage as a daemon without usage would
+	noKeys     bool // answer GET /v1/keys as a daemon without keys would
 	// noSettings: serve the keys without the theme, as an older daemon does, and
 	// refuse a change that sets it or the mouse; theme is served otherwise, auto
 	// unless set. noStatusLine: serve none and refuse changes to it. view is the
@@ -508,6 +510,14 @@ func (f *fakeAPI) Act(_ context.Context, id, action string, req model.ActionRequ
 	defer f.mu.Unlock()
 	f.acts = append(f.acts, act{id, action, req, key})
 	return f.result, f.err
+}
+
+// Hosts is this Mac, then the hosts set.
+func (f *fakeAPI) Hosts(context.Context) (model.Hosts, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	local := model.Host{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected}
+	return model.Hosts{Hosts: append([]model.Host{local}, f.hosts...)}, nil
 }
 
 // Keys is the key map set, or the defaults, as a daemon without config.yaml

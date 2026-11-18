@@ -56,6 +56,7 @@ type API interface {
 	Move(ctx context.Context, id, key string) (model.Operation, error)
 	CancelMove(ctx context.Context, id string) (model.Operation, error)
 	Operation(ctx context.Context, id string, wait time.Duration) (model.Operation, error)
+	Hosts(ctx context.Context) (model.Hosts, error)
 }
 
 // Model is the board's state. Every string in it that came from the API has
@@ -124,6 +125,9 @@ type Model struct {
 	// checks, so an answer for a closed picker is dropped.
 	picker  *folderPicker
 	homeDir string
+	// hosts is every host the daemon holds, this Mac first, as last fetched:
+	// where N starts an agent, and how a host's agent is reached.
+	hosts   []model.Host
 	environ func() []string
 	stat    func(string) (fs.FileInfo, error)
 	looks   int
@@ -235,8 +239,11 @@ type (
 		// chief is the chief's desk, nil when it couldn't be fetched (an older
 		// daemon), keeping what the board had; errands are fetched while its view is
 		// open.
-		chief    *model.Chief
-		errands  *errandsMsg
+		chief   *model.Chief
+		errands *errandsMsg
+		// hosts is every host the daemon holds, nil when it couldn't be fetched,
+		// keeping what the board had.
+		hosts    []model.Host
 		oldBuild bool
 		err      error
 		at       time.Time
@@ -315,6 +322,9 @@ func (m Model) fetchCmd() tea.Cmd {
 		}
 		if ch, err := api.Chief(ctx); err == nil {
 			msg.chief = &ch
+		}
+		if hosts, err := api.Hosts(ctx); err == nil {
+			msg.hosts = cleanHosts(hosts.Hosts)
 		}
 		if chiefOpen {
 			e, err := api.ChiefErrands(ctx, "", errandsShown)
@@ -497,6 +507,16 @@ func cleanUsage(u model.Usage) model.Usage {
 }
 
 func clean(s string) string { return textutil.Clean(s, 0) }
+
+// cleanHosts is hosts with the words the board shows of each cleaned:
+// its name, why it is down, its destination and home. Never nil.
+func cleanHosts(hosts []model.Host) []model.Host {
+	out := make([]model.Host, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home)})
+	}
+	return out
+}
 
 // cleanErr is an error as the status bar shows it.
 func cleanErr(err error) string { return textutil.Clean(err.Error(), 200) }

@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/api"
+	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -605,8 +607,8 @@ func TestAttachRefused(t *testing.T) {
 		{"an agent attn didn't start", state.AgentID("local", "pid:1:1"), "", false, &fakeTmux{}, nil, exitFailure,
 			"isn't an agent attn started (it runs where attn can't tell); attn attach opens those attn new starts"},
 		{"no such agent", "a-ffffffffffff", "", false, &fakeTmux{}, nil, exitFailure, "no agent a-ffffffffffff: attn agents lists them"},
-		{"no id", "", "", false, &fakeTmux{}, nil, exitUsage, `attn attach takes an agent's id (a-…), as attn agents prints it, a run id (r-…), or chief, not ""`},
-		{"a title", "fix token refresh race", "", false, &fakeTmux{}, nil, exitUsage, "a run id (r-…), or chief, not \"fix token refresh race\""},
+		{"no id", "", "", false, &fakeTmux{}, nil, exitUsage, `attn attach takes an agent's id (a-…), as attn agents prints it, a run id (r-…, or box/r-… on a host), or chief, not ""`},
+		{"a title", "fix token refresh race", "", false, &fakeTmux{}, nil, exitUsage, "a run id (r-…, or box/r-… on a host), or chief, not \"fix token refresh race\""},
 		{"not in a terminal", "r-00000000000f", "", true, &fakeTmux{command: attachCommand}, nil, exitFailure,
 			"attn attach shows the agent in this terminal, and this isn't one: run it in a terminal"},
 		{"in a pane of attn's tmux no terminal shows", "r-00000000000f", "/h/tmux/sock,1,3", true, &fakeTmux{attachErr: tmux.ErrNotShown, owns: "/h/tmux/sock,1,3"}, nil, exitFailure,
@@ -774,5 +776,91 @@ func TestDoctorOnTmux(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// attn attach on an agent attn started on a host becomes ssh -t there,
+// running attn attach on its run there (--board from the board, never
+// --synced), the agent marked read first; by its agent's id or its run id
+// named after the host. A host that isn't answering is refused before ssh.
+func TestAttachOnAHost(t *testing.T) {
+	fleet := &vmFleet{vm: model.HostConnected}
+	r := boardRuns()[1]
+	r.Key, r.Host, r.RunID = node.OnHost("vm", "pid:5:5"), "vm", "vm/r-0123456789ab"
+	n := apitest.NewNode(node.Snapshot{Runs: []node.Run{r}, Health: healthy, Hosts: []node.Host{{Name: "vm", Answering: true, Harnesses: []string{"claude"}}}})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+		API: func(o *api.Options) { o.Hosts = fleet }})
+	t.Setenv("ATTN_HOME", s.Home)
+	if err := os.WriteFile(filepath.Join(s.Home, "config.yaml"), []byte("hosts:\n  vm:\n    ssh: dev@vm.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := state.AgentID("vm", r.Key)
+	ssh := func(args ...string) []string {
+		return append([]string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn", "attach"}, args...)
+	}
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"attach", id}, ssh("r-0123456789ab")},
+		{[]string{"attach", "--board", id}, ssh("--board", "r-0123456789ab")},
+		{[]string{"attach", "--board", "--synced", id}, ssh("--board", "r-0123456789ab")},
+		{[]string{"attach", "vm/r-0123456789ab"}, ssh("r-0123456789ab")},
+	} {
+		cli := &testCLI{t: t, term: true, side: newFakeSide(), fleet: fleet}
+		if code := cli.run(c.args...); code != 0 || len(cli.execs) != 1 || !slices.Equal(cli.execs[0].argv, c.want) {
+			t.Errorf("attn %q: exit %d, ran %+v\n%s", c.args, code, cli.execs, cli.stderr.String())
+		}
+	}
+	if a, ok := s.State.AgentOfRun(r.Key); !ok || a.Unread {
+		t.Errorf("the vm's agent after attaching: %+v, %v; want it read", a, ok)
+	}
+	fleet.set(model.HostOffline)
+	cli := &testCLI{t: t, term: true, side: newFakeSide(), fleet: fleet}
+	if code := cli.run("attach", id); code == 0 || !strings.Contains(cli.stderr.String(), "vm offline since") || len(cli.execs) != 0 {
+		t.Errorf("offline: exit %d, %s, ran %+v", code, cli.stderr.String(), cli.execs)
+	}
+}
+
+// attn attach takes a run id named after a host (box/r-…) as attn makes
+// them, and nothing else that names a host.
+func TestAHostRunID(t *testing.T) {
+	for id, ok := range map[string]bool{
+		"box/r-0123456789ab": true, "lab-2/r-0123456789ab": true,
+		"Box/r-0123456789ab": false, "box/r-0123": false, "box/../r-0123456789ab": false, "/r-0123456789ab": false,
+		"box/a-0123456789ab": false, "box/r-0123456789ab/x": false,
+	} {
+		if got := hostRunPattern.MatchString(id); got != ok {
+			t.Errorf("%q: %v, want %v", id, got, ok)
+		}
+	}
+}
+
+// On a host, attn attach takes TERM as it is where the host's terminfo
+// describes it (TERMINFO, ~/.terminfo, TERMINFO_DIRS, then the system's,
+// by letter or its hex), and xterm-256color where it doesn't, saying which
+// it replaced.
+func TestTermFallback(t *testing.T) {
+	info, home := t.TempDir(), t.TempDir()
+	for _, path := range []string{filepath.Join(info, "x", "xterm-ghostty"), filepath.Join(home, ".terminfo", "61", "alacritty")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"HOME=" + home, "TERMINFO_DIRS=" + info + ":"}
+	for term, want := range map[string]bool{"xterm-ghostty": true, "alacritty": true, "xterm-attn-e2e": false, "../x": false} {
+		if got := hasTerminfo(term, env); got != want {
+			t.Errorf("%s: %v, want %v", term, got, want)
+		}
+	}
+	got, from := knownTerm([]string{"HOME=/h", "TERM=xterm-attn-e2e"}, func(string) bool { return false })
+	if from != "xterm-attn-e2e" || !slices.Equal(got, []string{"HOME=/h", "TERM=xterm-256color"}) {
+		t.Errorf("an unknown TERM: %q, %q", got, from)
+	}
+	if got, from := knownTerm([]string{"TERM=xterm-ghostty"}, func(string) bool { return true }); from != "" || !slices.Equal(got, []string{"TERM=xterm-ghostty"}) {
+		t.Errorf("a known TERM: %q, %q", got, from)
 	}
 }

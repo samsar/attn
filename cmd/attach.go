@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -22,10 +24,11 @@ import (
 )
 
 // What attn attach takes: an agent's id, or the run id attn new prints
-// for a run Claude hasn't listed yet.
+// for a run Claude hasn't listed yet, on this Mac or on a host (box/r-…).
 var (
 	agentIDPattern = regexp.MustCompile(`^a-[0-9a-f]{12}$`)
 	runIDPattern   = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
+	hostRunPattern = regexp.MustCompile(`^([a-z0-9-]{1,32})/(r-[0-9a-f]{12})$`)
 )
 
 // tmuxServer is attn's tmux server as attn attach, doctor and the board
@@ -81,8 +84,8 @@ off.`,
 			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
 				return err
 			}
-			if !agentIDPattern.MatchString(args[0]) && !runIDPattern.MatchString(args[0]) && args[0] != chiefRef {
-				return fmt.Errorf("attn attach takes an agent's id (a-…), as attn agents prints it, a run id (r-…), or chief, not %q", args[0])
+			if !agentIDPattern.MatchString(args[0]) && !runIDPattern.MatchString(args[0]) && !hostRunPattern.MatchString(args[0]) && args[0] != chiefRef {
+				return fmt.Errorf("attn attach takes an agent's id (a-…), as attn agents prints it, a run id (r-…, or box/r-… on a host), or chief, not %q", args[0])
 			}
 			if args[0] == chiefRef && (board || beside != "") {
 				return errors.New("attn attach chief opens the chief in a terminal of yours; the board opens it by its id")
@@ -99,6 +102,9 @@ off.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if m := hostRunPattern.FindStringSubmatch(args[0]); m != nil {
+				return attachOnHost(cmd.Context(), d, m[1], m[2], board, func() {})
+			}
 			if board {
 				return attachInBoard(cmd.Context(), d, args[0], synced)
 			}
@@ -151,6 +157,9 @@ func attach(ctx context.Context, d deps, ref, beside string) error {
 		if agent, seen, err = hostedRun(ctx, d, ref); err != nil {
 			return err
 		}
+		if m := hostRunPattern.FindStringSubmatch(agent.RunID); m != nil {
+			return attachOnHost(ctx, d, m[1], m[2], false, seen)
+		}
 		run = agent.RunID
 	}
 	if _, ok := splitOf(here.Tab, clients, func(v tmux.Viewer) bool { return v.Run == run }); ok {
@@ -202,6 +211,9 @@ func attachInBoard(ctx context.Context, d deps, ref string, synced bool) error {
 		if agent, seen, err = hostedRun(ctx, d, ref); err != nil {
 			return err
 		}
+		if m := hostRunPattern.FindStringSubmatch(agent.RunID); m != nil {
+			return attachOnHost(ctx, d, m[1], m[2], true, seen)
+		}
 		run = agent.RunID
 	}
 	heldBy := 0
@@ -223,6 +235,73 @@ func attachInBoard(ctx context.Context, d deps, ref string, synced bool) error {
 		cancel()
 	}
 	return execTmux(d, c, tmuxEnv, false, seen)
+}
+
+// attachOnHost replaces this process with ssh -t to host, running attn
+// attach there on run, its run id: in this terminal, or, with board, in the
+// board's own (--board, never --synced: no frame is held across ssh). The
+// argv is built from config.yaml's destination and a checked run id, never
+// from the host's words; seen marks the agent read first. A host that
+// isn't answering is refused at once, before ssh. Another terminal showing
+// the agent there lets go of it, as attn attach there detaches others.
+func attachOnHost(ctx context.Context, d deps, host, run string, board bool, seen func()) error {
+	h, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	dest, err := sshHost(h, host)
+	if err != nil {
+		return fmt.Errorf("%s runs on %s: %w", run, host, err)
+	}
+	if err := answering(ctx, d, host); err != nil {
+		return err
+	}
+	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
+		return errors.New("attn attach shows the agent in this terminal, and this isn't one: run it in a terminal")
+	}
+	side, err := d.host(h, host, dest)
+	if err != nil {
+		return err
+	}
+	args := []string{"attach"}
+	if board {
+		args = append(args, "--board")
+	}
+	argv, err := side.Terminal(append(args, run)...)
+	if err != nil {
+		return err
+	}
+	seen()
+	if err := d.exec(argv[0], argv, d.environ()); err != nil {
+		return fmt.Errorf("run %s: %w", argv[0], err)
+	}
+	return nil
+}
+
+// answering refuses host unless the daemon holds it connected, in the
+// words its agents' cards use.
+func answering(ctx context.Context, d deps, host string) error {
+	_, c, err := d.connect(ctx)
+	if err != nil {
+		return err
+	}
+	held, err := c.Hosts(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(held.Hosts, func(x model.Host) bool { return x.Name == host })
+	switch {
+	case i < 0:
+		return fmt.Errorf("the daemon doesn't hold %s: attn daemon restart reads config.yaml again", host)
+	case held.Hosts[i].State != model.HostConnected:
+		on := held.Hosts[i]
+		why := fmt.Sprintf("%s offline since %s", host, on.Since.Local().Format(time.TimeOnly))
+		if on.Why != "" {
+			why += " (" + on.Why + ")"
+		}
+		return errors.New(why)
+	}
+	return nil
 }
 
 // statusLine is config.yaml's status_line and view: as h's daemon serves
@@ -268,11 +347,69 @@ func execTmux(d deps, c tmux.Command, tmuxEnv string, inOwn bool, seen func()) e
 	if tmuxEnv != "" && !inOwn {
 		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TMUX=") })
 	}
+	if runtime.GOOS != "darwin" {
+		var from string
+		if env, from = knownTerm(env, func(term string) bool { return hasTerminfo(term, env) }); from != "" {
+			fmt.Fprintf(d.stderr, "attn: this host has no terminfo for TERM=%s; attaching as %s\n", from, fallbackTerm)
+		}
+	}
 	seen()
 	if err := d.exec(c.Path, append([]string{c.Path}, c.Args...), env); err != nil {
 		return fmt.Errorf("run %s: %w", c.Path, err)
 	}
 	return nil
+}
+
+// fallbackTerm is the TERM a host's attach takes where it has no terminfo
+// for the Mac terminal's own: tmux refuses a terminal it can't describe,
+// and every host has this one.
+const fallbackTerm = "xterm-256color"
+
+// knownTerm is env with TERM fallbackTerm where known says the terminfo has
+// no entry for its TERM, and the TERM it replaced; env as is otherwise.
+func knownTerm(env []string, known func(term string) bool) ([]string, string) {
+	term := lookupEnvIn(env, "TERM")
+	if term == "" || known(term) {
+		return env, ""
+	}
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "TERM=") })
+	return append(env, "TERM="+fallbackTerm), term
+}
+
+// terminfoDirs are where ncurses looks for a terminal's description when
+// the environment names no other place.
+var terminfoDirs = []string{"/etc/terminfo", "/lib/terminfo", "/usr/share/terminfo", "/usr/lib/terminfo"}
+
+// hasTerminfo reports whether ncurses finds term's description, as env
+// sets where it looks (TERMINFO, ~/.terminfo, TERMINFO_DIRS, then the
+// system's), in a folder named by its first letter or that letter's hex.
+func hasTerminfo(term string, env []string) bool {
+	if strings.ContainsAny(term, "/\x00") || term == "." || term == ".." {
+		return false
+	}
+	dirs := []string{lookupEnvIn(env, "TERMINFO")}
+	if userHome := lookupEnvIn(env, "HOME"); userHome != "" {
+		dirs = append(dirs, filepath.Join(userHome, ".terminfo"))
+	}
+	for _, dir := range filepath.SplitList(lookupEnvIn(env, "TERMINFO_DIRS")) {
+		if dir == "" {
+			dirs = append(dirs, terminfoDirs...)
+			continue
+		}
+		dirs = append(dirs, dir)
+	}
+	dirs = append(dirs, terminfoDirs...)
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		for _, sub := range []string{term[:1], fmt.Sprintf("%02x", term[0])} {
+			if _, err := os.Stat(filepath.Join(dir, sub, term)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // terminalsShowing lists the terminals showing attn's runs, with their
@@ -483,6 +620,8 @@ func hostedRun(ctx context.Context, d deps, id string) (a model.Agent, seen func
 		return model.Agent{}, nil, fmt.Errorf("%s has ended: its process is gone", id)
 	case !a.Hosted() && a.ShownBy != nil && runIDPattern.MatchString(a.ShownBy.RunID):
 		a.Runtime, a.RunID = model.RuntimeTmux, a.ShownBy.RunID
+	case !a.Hosted() && a.Remote():
+		return model.Agent{}, nil, fmt.Errorf("%s runs on %s in a terminal there, which attn can't enter: attn attach opens the agents attn starts", id, a.Host)
 	case !a.Hosted() && a.Kind == model.KindBackground && a.Terminal == "":
 		return model.Agent{}, nil, fmt.Errorf("%s runs in Claude's background, and no terminal attn can find shows it: %s", id, opensInBackground(a))
 	case !a.Hosted():
