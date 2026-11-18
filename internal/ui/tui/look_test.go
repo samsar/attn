@@ -93,6 +93,10 @@ func TestLook(t *testing.T) {
 			m, _ := errandsModel(t, someErrands(), w, h)
 			return m
 		}},
+		{"memory", func(t *testing.T, w, h int) Model {
+			m, _ := memoryModel(t, w, h)
+			return press(t, m, "j")
+		}},
 		{"palette", func(t *testing.T, w, h int) Model { return press(t, boardModel(t, cardFixture(t), w, h), ":") }},
 		{"palette_end", func(t *testing.T, w, h int) Model { return press(t, boardModel(t, cardFixture(t), w, h), ":", "up") }},
 		{"palette_words", func(t *testing.T, w, h int) Model {

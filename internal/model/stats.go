@@ -254,6 +254,7 @@ type UsageSample struct {
 type ChiefStats struct {
 	StatsHead
 	Rows      []ErrandRow `json:"rows" jsonschema:"the card errands, by day unless asked"`
+	Memory    []MemoryDay `json:"memory" jsonschema:"memory's errands, booked to the desk, by day"`
 	Desk      []DeskDay   `json:"desk" jsonschema:"the desk's own tokens, its conversations', by day"`
 	Proposals []string    `json:"proposals" jsonschema:"proposals and the user's answers: none until attn has proposals"`
 }
@@ -275,6 +276,21 @@ type ErrandRow struct {
 	CostUSD       float64 `json:"cost_usd" jsonschema:"Claude's own estimate, at API prices"`
 	FieldsWritten int64   `json:"fields_written"`
 	FieldsYours   int64   `json:"fields_yours" jsonschema:"fields left as the user wrote them"`
+}
+
+// MemoryDay is memory's errands on a day: compactions and handoffs, their
+// tokens, and the summaries and notes they made.
+type MemoryDay struct {
+	Day          string  `json:"day"`
+	Compactions  int64   `json:"compactions"`
+	Handoffs     int64   `json:"handoffs"`
+	CompactIn    int64   `json:"compact_tokens_in"`
+	CompactOut   int64   `json:"compact_tokens_out"`
+	HandoffIn    int64   `json:"handoff_tokens_in"`
+	HandoffOut   int64   `json:"handoff_tokens_out"`
+	TokensCached int64   `json:"tokens_cached"`
+	CostUSD      float64 `json:"cost_usd" jsonschema:"Claude's own estimate, at API prices"`
+	Made         int64   `json:"made" jsonschema:"the summaries and notes they wrote"`
 }
 
 // DeskDay is the desk's tokens on a day.

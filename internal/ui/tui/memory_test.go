@@ -1,0 +1,164 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// memoryModel is the board with the chief's memory open from the palette,
+// its fetch taken in.
+func memoryModel(t *testing.T, w, h int) (Model, *fakeAPI) {
+	t.Helper()
+	desk := deskAgent(false)
+	m, api, _ := chiefModel(t, chiefOf(&desk, true), w, h)
+	api.memory = model.Memory{
+		Scopes: []model.MemoryScope{{Scope: "you", Notes: 3, Forgotten: 1}, {Scope: "project:/Users/test/projects/attn", Notes: 1}},
+		Notes:  4, Due: 2, MergedAt: testNow.Add(-time.Hour), Waits: "it merges at 10:42, 10 minutes after the first came due",
+		Unreached: "a forget doesn't reach attn's backups of attn.db until they roll off (7 daily copies, 3 before a change), " +
+			"nor Claude's own transcripts of the desk's conversations, which are yours as any session's are",
+	}
+	api.notes = []model.MemoryNote{
+		{Scope: "project:/Users/test/projects/attn", Pos: 0, At: testNow.Add(-2 * time.Hour), Source: "handoff", Text: "its CI needs docker"},
+		{Scope: "you", Pos: 2, At: testNow.Add(-26 * time.Hour), Source: "chief", Text: "prefers squash merges, never rebases"},
+		{Scope: "you", Pos: 1, At: testNow.Add(-50 * time.Hour), Forgotten: true},
+		{Scope: "you", Pos: 0, At: testNow.Add(-74 * time.Hour), Source: "you", Text: "the canary lives in us-east"},
+	}
+	m, cmd := m.openMemory()
+	return send(t, m, cmd()), api
+}
+
+// The chief's memory at each size: what it holds, every note newest first
+// with its date, scope and writer, and what a forget can't reach.
+func TestMemoryGolden(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {120, 32}, {160, 40}, {200, 50}} {
+		name := fmt.Sprintf("memory_%dx%d", size[0], size[1])
+		t.Run(name, func(t *testing.T) {
+			m, _ := memoryModel(t, size[0], size[1])
+			golden(t, name, send(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]}))
+		})
+	}
+}
+
+// The palette opens the memory; Esc goes back to where it came from.
+func TestMemoryFromThePalette(t *testing.T) {
+	m, _ := memoryModel(t, 120, 32)
+	if m.keyView() != model.KeyViewMemory || !strings.Contains(ansi.Strip(m.View().Content), "prefers squash merges, never rebases") {
+		t.Fatalf("the memory isn't shown:\n%s", ansi.Strip(m.View().Content))
+	}
+	if m = press(t, m, "esc"); m.chiefOpen || m.mem.open {
+		t.Errorf("Esc from the board's memory: chief %v, memory %v", m.chiefOpen, m.mem.open)
+	}
+	m, _ = memoryModel(t, 120, 32)
+	m.mem.fromChief = true
+	if m = press(t, m, "q"); !m.chiefOpen || m.mem.open {
+		t.Errorf("q from the chief's memory: chief %v, memory %v", m.chiefOpen, m.mem.open)
+	}
+}
+
+// x asks before it forgets the note selected; any key but y keeps it; a
+// forgotten note can't be forgotten again.
+func TestMemoryForgetAsks(t *testing.T) {
+	m, api := memoryModel(t, 120, 32)
+	m = press(t, m, "j", "x")
+	if m.mem.forgets == nil || !strings.Contains(ansi.Strip(m.View().Content), "y forgets it") {
+		t.Fatalf("x didn't ask:\n%s", ansi.Strip(m.View().Content))
+	}
+	if m = press(t, m, "n"); m.mem.forgets != nil || len(api.forgets) != 0 {
+		t.Errorf("n forgot: %+v", api.forgets)
+	}
+	m, cmd := pressCmd(t, press(t, m, "x"), "y")
+	if cmd == nil {
+		t.Fatal("y sent nothing")
+	}
+	runAll(t, m, cmd)
+	if len(api.forgets) != 1 || api.forgets[0].Scope != "you" || *api.forgets[0].Pos != 2 {
+		t.Errorf("forgets %+v", api.forgets)
+	}
+	if m = press(t, m, "j", "x"); m.mem.forgets != nil {
+		t.Error("x asked to forget a note forgotten already")
+	}
+}
+
+// / searches the notes through recall as you type; Esc clears the search,
+// then leaves.
+func TestMemorySearch(t *testing.T) {
+	m, api := memoryModel(t, 120, 32)
+	m = press(t, m, "/")
+	for _, r := range "canary" {
+		var cmd tea.Cmd
+		m, cmd = pressCmd(t, m, string(r))
+		m = runAll(t, m, cmd)
+	}
+	if got := api.recalls[len(api.recalls)-1]; got != "canary" || len(m.mem.notes) != 1 {
+		t.Errorf("recalled %q: %d notes", got, len(m.mem.notes))
+	}
+	m = press(t, m, "enter")
+	if !strings.Contains(ansi.Strip(m.View().Content), "/canary") {
+		t.Errorf("the search kept isn't shown:\n%s", ansi.Strip(m.View().Content))
+	}
+	m, cmd := pressCmd(t, m, "esc")
+	m = runAll(t, m, cmd)
+	if m.mem.search.on() || len(m.mem.notes) != 4 || !m.mem.open {
+		t.Errorf("Esc kept the search: %q, %d notes", m.mem.search.words(), len(m.mem.notes))
+	}
+}
+
+// The chief's view says when the desk next changes shift, how the last
+// went and what memory holds; earlier desks are listed, Enter asking
+// before it resumes one.
+func TestChiefShiftAndEarlierDesks(t *testing.T) {
+	desk := deskAgent(false)
+	c := chiefOf(&desk, true)
+	c.Lifecycle = &model.ChiefLifecycle{
+		Claude: "2.1.327", Installed: "2.1.327",
+		Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, Waits: "you to leave it, or 2 minutes without a key",
+			Last: &model.ChiefShiftLast{At: testNow.Add(-9 * time.Hour), Why: model.BeganDaily, Handoff: model.HandoffDone, Lines: 5}},
+		Memory: &model.ChiefMemory{Notes: 412, Due: 3, MergedAt: testNow.Add(-20 * time.Minute)},
+	}
+	c.Desks = []model.ChiefDeskPast{
+		{Agent: "a-0000000000d1", BeganAt: testNow.Add(-33 * time.Hour), BeganWhy: model.BeganFirst, EndedAt: testNow.Add(-9 * time.Hour),
+			Handoff: model.HandoffDone, Lines: 5, Resumable: true},
+		{Agent: "a-0000000000d2", BeganAt: testNow.Add(-80 * time.Hour), BeganWhy: model.BeganAsked, EndedAt: testNow.Add(-33 * time.Hour), Resumable: false},
+	}
+	m, api, _ := chiefModel(t, c, 120, 40)
+	m, _ = m.openChief()
+	screen := ansi.Strip(send(t, m, tea.WindowSizeMsg{Width: 120, Height: 40}).View().Content)
+	for _, want := range []string{
+		"shift change due · waits for you to leave it, or 2 minutes without a key",
+		"last shift   9h ago · you were away 6 hours · handoff 5 lines",
+		"memory       412 notes · 3 to merge · merged",
+		"EARLIER DESKS", "its transcript is gone",
+	} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the chief's view lacks %q:\n%s", want, screen)
+		}
+	}
+	m = press(t, m, "enter")
+	if m.resuming == nil || !strings.Contains(ansi.Strip(m.View().Content), "y resumes it") {
+		t.Fatalf("Enter on an earlier desk didn't ask:\n%s", ansi.Strip(m.View().Content))
+	}
+	m, cmd := pressCmd(t, m, "y")
+	if cmd == nil || m.opening == nil {
+		t.Fatal("y resumed nothing")
+	}
+	start, _ := opens(t, cmd)
+	start()
+	if len(api.chiefStarts) != 1 || api.chiefStarts[0].Desk != "a-0000000000d1" {
+		t.Errorf("asked %+v", api.chiefStarts)
+	}
+	m = press(t, m, "j")
+	if m = press(t, m, "enter"); m.resuming != nil {
+		t.Error("Enter asked to resume a desk whose transcript is gone")
+	}
+	if !slices.ContainsFunc(m.paletteItems(), func(it paletteItem) bool { return it.name == memoryRow }) {
+		t.Error("the palette has no Memory")
+	}
+}

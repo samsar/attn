@@ -60,6 +60,16 @@ const (
 	MetricErrandCostMicroUSD  = "errand_cost_micro_usd"
 	MetricErrandFieldsWritten = "errand_fields_written"
 	MetricErrandFieldsYours   = "errand_fields_yours"
+
+	// Memory's errands begun that day, booked to the desk's agent: its
+	// compactions and handoffs, with their tokens and what they made.
+	MetricErrandsCompact   = "errands_compact"
+	MetricErrandsHandoff   = "errands_handoff"
+	MetricCompactTokensIn  = "compact_tokens_in"
+	MetricCompactTokensOut = "compact_tokens_out"
+	MetricHandoffTokensIn  = "handoff_tokens_in"
+	MetricHandoffTokensOut = "handoff_tokens_out"
+	MetricMemoryMade       = "memory_made"
 )
 
 // whys are the reasons an agent needs you, each with its time and count

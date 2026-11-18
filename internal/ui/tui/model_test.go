@@ -246,7 +246,7 @@ func (f *fakeAPI) MemoryNotes(_ context.Context, q model.NotesQuery) (model.Memo
 	f.recalls = append(f.recalls, q.Q)
 	out := model.MemoryNotes{Notes: []model.MemoryNote{}}
 	for _, n := range f.notes {
-		if !n.Forgotten && containsAll(n.Text, q.Q) {
+		if q.Q == "" || !n.Forgotten && containsAll(n.Text, q.Q) {
 			out.Notes = append(out.Notes, n)
 		}
 	}

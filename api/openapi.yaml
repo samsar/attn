@@ -5782,7 +5782,7 @@ components:
     ChiefStats:
       type: object
       description: What the chief of staff did and cost.
-      required: [from, to, zone, by, more, missing_days, notes, rows, desk, proposals]
+      required: [from, to, zone, by, more, missing_days, notes, rows, memory, desk, proposals]
       properties:
         from:
           type: string
@@ -5820,6 +5820,11 @@ components:
           items:
             $ref: "#/components/schemas/ErrandRow"
           description: "The card errands, a row each of the keys `by` makes, the most errands first (by day alone, the oldest day first)."
+        memory:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryDay"
+          description: "Memory's errands, booked to the desk, by day, the oldest first."
         desk:
           type: array
           items:
@@ -5830,6 +5835,33 @@ components:
           items:
             type: string
           description: "Proposals and your answers: none until attn has proposals."
+    MemoryDay:
+      type: object
+      required: [day, compactions, handoffs, compact_tokens_in, compact_tokens_out, handoff_tokens_in, handoff_tokens_out, tokens_cached, cost_usd, made]
+      properties:
+        day:
+          type: string
+          format: date
+        compactions:
+          type: integer
+        handoffs:
+          type: integer
+        compact_tokens_in:
+          type: integer
+        compact_tokens_out:
+          type: integer
+        handoff_tokens_in:
+          type: integer
+        handoff_tokens_out:
+          type: integer
+        tokens_cached:
+          type: integer
+        cost_usd:
+          type: number
+          description: Claude's own estimate, at API prices.
+        made:
+          type: integer
+          description: The summaries and notes they wrote.
     ErrandRow:
       type: object
       required: [errands, done, failed, stale, skipped, for_turn, for_opened, for_tripwire, tokens_in, tokens_out, tokens_cached, cost_usd, fields_written, fields_yours]

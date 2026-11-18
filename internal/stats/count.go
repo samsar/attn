@@ -397,6 +397,19 @@ func (c *counter) errand(e model.Errand) {
 	n[MetricErrandCostMicroUSD] += int64(math.Round(e.CostUSD * 1e6))
 	n[MetricErrandFieldsWritten] += int64(len(e.Wrote))
 	n[MetricErrandFieldsYours] += int64(len(e.Yours))
+	switch e.Kind {
+	case model.ErrandCompact:
+		n[MetricErrandsCompact]++
+		n[MetricCompactTokensIn] += e.TokensIn
+		n[MetricCompactTokensOut] += e.TokensOut
+		n[MetricMemoryMade] += int64(e.Made)
+	case model.ErrandHandoff:
+		n[MetricErrandsHandoff]++
+		n[MetricHandoffTokensIn] += e.TokensIn
+		n[MetricHandoffTokensOut] += e.TokensOut
+		n[MetricMemoryMade] += int64(e.Made)
+	case model.ErrandCard:
+	}
 }
 
 // toSeconds converts n's millisecond times to seconds and drops zeros. The

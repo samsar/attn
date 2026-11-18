@@ -301,10 +301,16 @@ func connect(t *testing.T, r Reader, version string) *mcp.ClientSession {
 // connectLogged is connect, with the server's daemon log written to log.
 func connectLogged(t *testing.T, r Reader, version string, log io.Writer) *mcp.ClientSession {
 	t.Helper()
+	return connectWith(t, r, version, Options{Log: log})
+}
+
+// connectWith is connect with o, its version and clock the tests'.
+func connectWith(t *testing.T, r Reader, version string, o Options) *mcp.ClientSession {
+	t.Helper()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	o := Options{Version: "v0.4.0-test", Now: func() time.Time { return now }, Log: log}
+	o.Version, o.Now = "v0.4.0-test", func() time.Time { return now }
 	go func() { done <- New(r, o).Run(ctx, serverT) }()
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
 	cs, err := c.Connect(t.Context(), clientT, &mcp.ClientSessionOptions{ProtocolVersion: version})

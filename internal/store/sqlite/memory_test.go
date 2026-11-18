@@ -100,7 +100,7 @@ func TestAddNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var places []string
+	places := make([]string, 0, len(due))
 	for _, d := range due {
 		places = append(places, d.Node.String())
 	}
@@ -170,7 +170,7 @@ func TestForgetLeavesNoWord(t *testing.T) {
 	d := openTest(t, migrations.FS)
 	db, ctx := d.DB, t.Context()
 	const planted = "zebracornword"
-	var texts []string
+	texts := make([]string, 0, 64)
 	for i := range 64 {
 		texts = append(texts, fmt.Sprintf("filler note %d about the project", i))
 	}
@@ -180,7 +180,7 @@ func TestForgetLeavesNoWord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var merges []store.Merge
+	merges := make([]store.Merge, 0, len(due))
 	for _, n := range due {
 		merges = append(merges, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen, Text: "about " + planted + " and more", Model: "haiku", At: t0})
 	}

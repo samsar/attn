@@ -176,3 +176,21 @@ func TestErrandRefused(t *testing.T) {
 		t.Errorf("no claude: %v, want ErrCantStart", err)
 	}
 }
+
+// An errand keeps the model Claude says answered, never the alias it was
+// asked for, nor anything that isn't a model's name.
+func TestErrandModel(t *testing.T) {
+	for usage, want := range map[string]string{
+		`{"claude-haiku-4-5-20251001":{"inputTokens":10}}`: "claude-haiku-4-5-20251001",
+		`{"claude-sonnet-5-5":{},"claude-haiku-5-5":{}}`:   "claude-haiku-5-5",
+		`{}`:                     "",
+		`{"Haiku; rm -rf /":{}}`: "",
+		`{"claude-opus-5-5[1m]":{"inputTokens":1}}`: "claude-opus-5-5[1m]",
+	} {
+		out := `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"modelUsage":` + usage + `,"structured_output":{}}`
+		r, err := parseErrand([]byte(out))
+		if err != nil || r.Model != want {
+			t.Errorf("modelUsage %s: %q, %v; want %q", usage, r.Model, err, want)
+		}
+	}
+}

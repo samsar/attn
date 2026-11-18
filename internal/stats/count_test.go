@@ -266,3 +266,24 @@ func TestCountAcrossAClockChange(t *testing.T) {
 		t.Errorf("the day the clocks go back: %ds running, want 25h", n)
 	}
 }
+
+// Memory's errands are booked to the desk's agent, by kind, with their
+// tokens and what they made; the chief's answer reads them by day.
+func TestCountMemoryErrands(t *testing.T) {
+	errands := []model.Errand{
+		{Agent: "a-desk", Kind: model.ErrandCompact, Why: model.ErrandDue, State: model.ErrandDone, TokensIn: 5000, TokensOut: 2500, Made: 30, StartedAt: at(0, 9, 0)},
+		{Agent: "a-desk", Kind: model.ErrandHandoff, Why: model.ErrandShift, State: model.ErrandDone, TokensIn: 12000, TokensOut: 800, Made: 4,
+			CostUSD: 0.05, StartedAt: at(0, 10, 0)},
+		{Agent: "a-1", Kind: model.ErrandCard, Why: model.ErrandAfterTurn, State: model.ErrandDone, TokensIn: 9000, StartedAt: at(0, 11, 0)},
+	}
+	got := Count(nil, errands, Span{Loc: time.Local, From: day0, Until: day0.AddDate(0, 0, 1)})
+	days := memoryDays(counted{numbers: got}, map[string]bool{"a-desk": true})
+	want := []model.MemoryDay{{Day: day0.Format(time.DateOnly), Compactions: 1, Handoffs: 1, CompactIn: 5000, CompactOut: 2500,
+		HandoffIn: 12000, HandoffOut: 800, CostUSD: 0.05, Made: 34}}
+	if len(days) != 1 || days[0] != want[0] {
+		t.Errorf("memory's days %+v, want %+v", days, want)
+	}
+	if n := got[DayAgent{Day: day0.Format(time.DateOnly), Agent: "a-1"}]; n[MetricErrandsCompact] != 0 || n[MetricErrands] != 1 {
+		t.Errorf("a card errand's numbers: %v", n)
+	}
+}

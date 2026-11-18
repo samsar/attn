@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	stdflag "flag"
 	"os"
@@ -261,5 +262,32 @@ func TestDeskWithoutClaude(t *testing.T) {
 	})
 	if _, err := a.Desk(deskSpec()); !errors.Is(err, node.ErrCantStart) {
 		t.Errorf("err %v, want ErrCantStart", err)
+	}
+}
+
+// The memory part of the desk's prompt stays out of Claude's transcripts
+// only while Claude doesn't record the prompt: the recipe holds the flag
+// whatever the prompt, and a forget reaches the prompt file alone.
+func TestDeskMemoryNeedsNoSnapshot(t *testing.T) {
+	spec := deskSpec()
+	spec.Prompt += "\n# Your memory\n\nyou #0 · 2026-11-17 · chief · prefers squash merges\n"
+	r, err := DeskRecipe(spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(r.Args, "--system-prompt-snapshot")
+	if i < 0 || i+1 >= len(r.Args) || r.Args[i+1] != "off" {
+		t.Errorf("arguments %q: want --system-prompt-snapshot off", r.Args)
+	}
+	if string(r.Files[0].Data) != spec.Prompt || slices.ContainsFunc(r.Args, func(a string) bool { return strings.Contains(a, "squash") }) {
+		t.Errorf("the memory is somewhere other than the prompt file")
+	}
+	var set struct {
+		Permissions struct {
+			Ask []string `json:"ask"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(r.Files[2].Data, &set); err != nil || !slices.Equal(set.Permissions.Ask, []string{"mcp__attn__memory_forget"}) {
+		t.Errorf("permissions %+v, %v: want a forget always asked", set.Permissions, err)
 	}
 }

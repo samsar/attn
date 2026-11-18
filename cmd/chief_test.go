@@ -209,3 +209,33 @@ func TestChiefOffTheAgents(t *testing.T) {
 		t.Errorf("attn agents: exit %d, listed the desk:\n%s", code, list.stdout.String())
 	}
 }
+
+// attn chief forget forgets yours, a project's (its folder made absolute)
+// or every note, saying how many and what a forget can't reach; it takes
+// one of them, no more.
+func TestChiefForget(t *testing.T) {
+	s := chiefAPI(t, &deskHarness{}, &model.ChiefSetting{})
+	ctx := t.Context()
+	for _, n := range []model.NoteRequest{{Text: "prefers squash merges"}, {Text: "open: the sync PR"}, {Scope: "project:/Users/test/projects/attn", Text: "its CI is slow"}} {
+		if _, err := s.Client.AddNote(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &testCLI{t: t}
+	if code := c.run("chief", "forget", "you"); code != 0 || !strings.HasPrefix(c.stdout.String(), "attn: forgot 2 notes.\nA forget doesn't reach attn's backups") {
+		t.Errorf("forget you: exit %d, said %q%q", code, c.stdout.String(), c.stderr.String())
+	}
+	all := &testCLI{t: t}
+	if code := all.run("chief", "forget", "--all"); code != 0 || !strings.HasPrefix(all.stdout.String(), "attn: forgot 1 note.") {
+		t.Errorf("forget --all: exit %d, said %q%q", code, all.stdout.String(), all.stderr.String())
+	}
+	for _, args := range [][]string{{"chief", "forget"}, {"chief", "forget", "you", "--all"}, {"chief", "forget", "you", "/p"}} {
+		bad := &testCLI{t: t}
+		if code := bad.run(args...); code == 0 || !strings.Contains(bad.stderr.String(), "attn chief forget") {
+			t.Errorf("%q: exit %d, said %q", args, code, bad.stderr.String())
+		}
+	}
+	if got, err := forgetScope("projects/api"); err != nil || !strings.HasPrefix(got, "project:/") || !strings.HasSuffix(got, "/projects/api") {
+		t.Errorf("a relative folder: %q, %v", got, err)
+	}
+}

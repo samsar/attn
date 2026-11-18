@@ -188,6 +188,7 @@ func (s *Service) Chief(ctx context.Context, sq model.StatsQuery) (model.ChiefSt
 			"desk is the tokens of the desk's own conversations, as their responses' records give them.",
 		}),
 		Rows:      make([]model.ErrandRow, 0, len(rs)),
+		Memory:    memoryDays(c, chief),
 		Desk:      desk,
 		Proposals: []string{},
 	}
@@ -203,6 +204,36 @@ func (s *Service) Chief(ctx context.Context, sq model.StatsQuery) (model.ChiefSt
 		})
 	}
 	return out, nil
+}
+
+// memoryDays is memory's errands by day: those booked to the desk's agents.
+func memoryDays(c counted, chief map[string]bool) []model.MemoryDay {
+	byDay := map[string]*model.MemoryDay{}
+	for k, n := range c.numbers {
+		if !chief[k.Agent] || n[MetricErrandsCompact]+n[MetricErrandsHandoff] == 0 {
+			continue
+		}
+		d := byDay[k.Day]
+		if d == nil {
+			d = &model.MemoryDay{Day: k.Day}
+			byDay[k.Day] = d
+		}
+		d.Compactions += n[MetricErrandsCompact]
+		d.Handoffs += n[MetricErrandsHandoff]
+		d.CompactIn += n[MetricCompactTokensIn]
+		d.CompactOut += n[MetricCompactTokensOut]
+		d.HandoffIn += n[MetricHandoffTokensIn]
+		d.HandoffOut += n[MetricHandoffTokensOut]
+		d.TokensCached += n[MetricErrandTokensCached]
+		d.CostUSD += float64(n[MetricErrandCostMicroUSD]) / 1e6
+		d.Made += n[MetricMemoryMade]
+	}
+	out := make([]model.MemoryDay, 0, len(byDay))
+	for _, d := range byDay {
+		out = append(out, *d)
+	}
+	slices.SortFunc(out, func(a, b model.MemoryDay) int { return cmp.Compare(a.Day, b.Day) })
+	return out
 }
 
 func coveredBy(c counted) func(string) bool {
