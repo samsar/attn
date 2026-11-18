@@ -42,8 +42,8 @@ const (
 
 // An Ubuntu 24.04 sshd container with nothing of attn's, reached through
 // an ssh config of the test's alone: a push cut off leaves nothing; attn
-// host add puts attn there, detached, in the login shell's PATH, and says
-// its tmux 3.4 is too old to start agents; a node killed is started again in the same epoch; a
+// host add puts attn there, detached, in the login shell's PATH, its
+// doctor saying tmux 3.4 is too old to start agents; a node killed is started again in the same epoch; a
 // bin/attn taken away is put back at once; a rebuild of another version,
 // then one of only another date, is put there by the daemon by itself, by
 // hash, the build before kept and the one before it pruned; attn host
@@ -72,8 +72,8 @@ func TestAnSSHHost(t *testing.T) {
 
 	out, code := s.attn(t, "host", "add", "box", "ssh", "box")
 	if code != 0 || !strings.Contains(out, "box: kept detached: no systemd there\n") ||
-		!strings.Contains(out, "box: tmux 3.4 there is too old for attn to start agents (3.5 or later); attn sees the agents there\n") ||
-		!strings.HasSuffix(out, "box: added to config.yaml; restarted the daemon; box connected\n") {
+		!strings.Contains(out, "box: added to config.yaml; restarted the daemon; box connected\non box:\n") ||
+		!strings.Contains(oneSpace(out), "✗ tmux /usr/bin/tmux is tmux 3.4: attn starts agents in tmux 3.5 or later: put one on the login PATH") {
 		t.Fatalf("attn host add: exit %d\n%s", code, out)
 	}
 	first := s.connectedOn(t, s.linux)
@@ -270,7 +270,7 @@ func (s *sshBox) takenByAnother(t *testing.T) {
 	}
 	ours := id(s.h)
 
-	if out, code := attn(t, s.bin, otherEnv, "host", "take", "box", "ssh", "box", "--yes"); code != 0 || !strings.HasSuffix(out, "; box connected\n") {
+	if out, code := attn(t, s.bin, otherEnv, "host", "take", "box", "ssh", "box", "--yes"); code != 0 || !strings.Contains(out, "; box connected\non box:\n") {
 		t.Fatalf("attn host take from another home: exit %d\n%s", code, out)
 	}
 	theirs := id(other)
@@ -280,7 +280,7 @@ func (s *sshBox) takenByAnother(t *testing.T) {
 	}
 	hostNamed(t, s.bin, otherEnv, "box", model.HostConnected)
 
-	if out, code := s.attn(t, "host", "take", "box", "--yes"); code != 0 || !strings.HasSuffix(out, "restarted the daemon; box connected\n") {
+	if out, code := s.attn(t, "host", "take", "box", "--yes"); code != 0 || !strings.Contains(out, "restarted the daemon; box connected\non box:\n") {
 		t.Fatalf("attn host take back: exit %d\n%s", code, out)
 	}
 	if refused := hostNamed(t, s.bin, otherEnv, "box", model.HostRefused); !strings.Contains(refused.Why, "("+ours+")") {
@@ -309,6 +309,15 @@ type sshBox struct {
 
 func newSSHBox(t *testing.T, target, arch string) *sshBox {
 	t.Helper()
+	return newSSHBoxWith(t, target, arch, "")
+}
+
+// newSSHBoxWith is newSSHBox, with claude, where set, a fake claude built
+// for the container, mounted read-only where Claude's native installer
+// keeps a version (claudeAt), which the agents image links on the login
+// PATH alone.
+func newSSHBoxWith(t *testing.T, target, arch, claude string) *sshBox {
+	t.Helper()
 	docker, err := exec.LookPath("docker")
 	if err != nil {
 		t.Skip("no Docker on PATH")
@@ -331,6 +340,9 @@ func newSSHBox(t *testing.T, target, arch string) *sshBox {
 		args = append(args, "--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock")
 	} else {
 		args = append(args, "--init")
+	}
+	if claude != "" {
+		args = append(args, "--mount", "type=bind,src="+claude+",dst="+claudeAt+",readonly")
 	}
 	if out, err := exec.CommandContext(t.Context(), docker, append(args, sshImage+":"+target+"-"+arch)...).CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)

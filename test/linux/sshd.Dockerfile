@@ -3,11 +3,18 @@
 # takes keys alone. The user dev has bash and a home holding folders of
 # its own, which attn must leave as they are. No Go, no attn.
 #
-# plain runs sshd alone, as a container's command. systemd runs systemd
-# as init (docker run --privileged --cgroupns=private --tmpfs /run --tmpfs
-# /run/lock), with lingering on for dev and pam_systemd out of sshd's
-# PAM, so systemctl --user answers over ssh only with XDG_RUNTIME_DIR set,
-# and there is no user D-Bus.
+# plain runs sshd alone, as a container's command. agents is plain as the
+# owner's VM has it for agents: tmux 3.8, built from its release, first on
+# the login PATH in /usr/local/bin, with Ubuntu's /bin/tmux 3.4 kept;
+# claude on the login PATH alone, ~/.local/bin/claude naming the version's
+# file as Claude's native installer does (the test mounts the fake there);
+# dev's ~/.bashrc as Ubuntu's skeleton writes it, then that folder on PATH
+# and a mark of its own, both past its early return, so only a login
+# shell has them; and Claude's settings holding a theme alone. systemd is
+# agents with systemd as init (docker run --privileged
+# --cgroupns=private --tmpfs /run --tmpfs /run/lock), with lingering on
+# for dev and pam_systemd out of sshd's PAM, so systemctl --user answers
+# over ssh only with XDG_RUNTIME_DIR set, and there is no user D-Bus.
 FROM ubuntu:24.04 AS plain
 
 RUN apt-get update \
@@ -27,7 +34,33 @@ RUN useradd --create-home --shell /bin/bash dev \
 EXPOSE 22
 CMD ["/usr/sbin/sshd", "-D", "-e"]
 
-FROM plain AS systemd
+FROM plain AS tmux
+ARG TMUX_VERSION=3.8
+ARG TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends build-essential pkg-config bison libevent-dev libncurses-dev curl ca-certificates \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& curl -fsSLo /tmp/tmux.tar.gz "https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz" \
+	&& echo "${TMUX_SHA256}  /tmp/tmux.tar.gz" | sha256sum -c - \
+	&& tar -xzf /tmp/tmux.tar.gz -C /tmp \
+	&& cd "/tmp/tmux-${TMUX_VERSION}" \
+	&& ./configure --prefix=/usr/local \
+	&& make -j"$(nproc)" \
+	&& make install
+
+FROM plain AS agents
+COPY --from=tmux /usr/local/bin/tmux /usr/local/bin/tmux
+RUN install -d /home/dev/.local/bin /home/dev/.local/share/claude/versions /home/dev/.claude /home/dev/.e2e/hosted \
+	&& ln -s /home/dev/.local/share/claude/versions/2.1.322 /home/dev/.local/bin/claude \
+	&& echo "[]" > /home/dev/.e2e/agents.json \
+	&& printf '%s\n' '{' '  "theme": "dark"' '}' > /home/dev/.claude/settings.json \
+	&& grep -q '\*) return;;' /home/dev/.bashrc \
+	&& printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' 'export ATTN_E2E_LOGIN=1' >> /home/dev/.bashrc \
+	&& chown -R dev:dev /home/dev \
+	&& chmod 700 /home/dev/.claude /home/dev/.e2e \
+	&& chmod 600 /home/dev/.claude/settings.json
+
+FROM agents AS systemd
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends systemd systemd-sysv dbus libpam-systemd \

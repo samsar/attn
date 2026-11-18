@@ -103,22 +103,24 @@ $(LINUX_ARCHS:%=test-remote-linux-%): test-remote-linux-%:
 	docker build --quiet --platform linux/$* --build-arg GO_VERSION=$(GO_VERSION) -t $(LINUX_IMAGE):$* test/linux
 	ATTN_E2E_REMOTE_LINUX=$* $(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=e2e -run '^TestANodeInALinuxContainer$$' ./test/e2e/...
 
-## test-ssh-linux: attn host add, upgrades and remove against an sshd container, arm64 then amd64 (test-ssh-linux-<arch> for one); needs Docker
-# The image is test/linux/sshd.Dockerfile's plain target. The test reaches
-# it by ssh with a key and config of its own alone, never ~/.ssh, and
-# stops the container when it ends.
+## test-ssh-linux: attn host add, agents there, upgrades and remove against sshd containers, arm64 then amd64 (test-ssh-linux-<arch> for one); needs Docker
+# The images are test/linux/sshd.Dockerfile's plain and agents targets.
+# The tests reach them by ssh with a key and config of their own alone,
+# never ~/.ssh, mount only a fake claude built for Linux, and stop each
+# container when they end.
 .PHONY: test-ssh-linux $(LINUX_ARCHS:%=test-ssh-linux-%)
 test-ssh-linux: $(LINUX_ARCHS:%=test-ssh-linux-%)
 
 $(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
 	docker build --quiet --platform linux/$* --target plain -t $(SSH_IMAGE):plain-$* -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^TestAnSSHHost$$' ./test/e2e/...
+	docker build --quiet --platform linux/$* --target agents -t $(SSH_IMAGE):agents-$* -f test/linux/sshd.Dockerfile test/linux
+	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestAHostWithOldTmux)$$' ./test/e2e/...
 
 ## test-ssh-linux-systemd: the same against an sshd container with systemd as its init (privileged), arm64; needs Docker
 .PHONY: test-ssh-linux-systemd
 test-ssh-linux-systemd:
 	docker build --quiet --platform linux/arm64 --target systemd -t $(SSH_IMAGE):systemd-arm64 -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_SYSTEMD=arm64 $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^TestAnSSHHostUnderSystemd$$' ./test/e2e/...
+	ATTN_E2E_SSH_SYSTEMD=arm64 $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHostUnderSystemd|TestAgentsOnAnSSHHostUnderSystemd)$$' ./test/e2e/...
 
 ## vet: go vet, including the e2e test
 .PHONY: vet

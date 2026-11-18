@@ -190,7 +190,7 @@ const (
 
 // notedVars are the variables a fake session records: those the chief's
 // desk must or must not be started with.
-var notedVars = []string{"ATTN_HOME", "ATTN_INTERNAL", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"}
+var notedVars = []string{"ATTN_HOME", "ATTN_INTERNAL", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "PATH", loginMark, macOnly}
 
 func notedEnv() []string {
 	var out []string
@@ -302,20 +302,24 @@ func submit(session, cwd string, raw []byte) string {
 		return prompt
 	}
 	runHook(claude.HookUserPromptSubmit, map[string]string{"session_id": session, "hook_event_name": claude.HookUserPromptSubmit, "prompt": prompt})
+	if onAHost {
+		// A host's turn ends at once, so its Stop shows what a hook there does.
+		noteTranscript(session, cwd, prompt)
+		runHook(claude.HookStop, map[string]string{"session_id": session, "hook_event_name": claude.HookStop, "last_assistant_message": "done"})
+	}
 	return prompt
 }
 
-// runHook runs attn's hook for event as Claude runs a command hook:
-// through sh, the input on stdin. The hook prints nothing and always exits
-// 0, so the test reads what reached the daemon.
+// runHook runs the hooks for event as Claude runs a command hook (attn's
+// on PATH on this Mac; on a host, those its settings hold): through sh,
+// the input on stdin. attn's hook prints nothing and always exits 0, so
+// the test reads what reached the daemon.
 func runHook(event string, input map[string]string) {
 	b, err := json.Marshal(input)
 	if err != nil {
 		return
 	}
-	hook := exec.Command("/bin/sh", "-c", claude.HookCommand(event))
-	hook.Stdin = bytes.NewReader(b)
-	_ = hook.Run()
+	runEach(hookCommands(event), b)
 }
 
 // fakeVersion is the Claude Code version a fake session stands for: its

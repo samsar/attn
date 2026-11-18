@@ -65,11 +65,13 @@ const (
 func TestMain(m *testing.M) {
 	// Copies of this binary named as a terminal app or a shell stand in for
 	// them (enter_test.go, rex_test.go).
-	switch filepath.Base(os.Args[0]) {
-	case fakeTerminalName, fakeGhosttyName, fakeRexName:
+	switch base := filepath.Base(os.Args[0]); {
+	case base == fakeTerminalName, base == fakeGhosttyName, base == fakeRexName:
 		os.Exit(fakeTerminal(os.Args[1:]))
-	case fakeShellName, "-" + fakeShellName:
+	case base == fakeShellName, base == "-"+fakeShellName:
 		os.Exit(fakeShell())
+	case base == "claude" && os.Getenv(modeEnv) == "":
+		os.Exit(claudeOnAHost())
 	}
 	switch os.Getenv(modeEnv) {
 	case "claude":
@@ -116,6 +118,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(filepath.Dir(shell))
 	os.RemoveAll(ocDir)
+	removeLinuxClaudes()
 	os.Exit(code)
 }
 

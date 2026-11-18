@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -27,7 +30,9 @@ import (
 // turns it turn done. With its node killed it stays, unknown and not
 // answering, nothing ended, and once the next dial starts a node it is
 // back as it was, with the same node id. A node of another build is
-// refused, naming both builds.
+// refused, naming both builds. attn new --host box starts an agent in the
+// box's home's tmux, its run named after the box, which takes a reply and,
+// once it has ended, resumes there; an exec host has no terminal to enter.
 func TestASecondNode(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -51,9 +56,10 @@ func TestASecondNode(t *testing.T) {
 
 	otherBin := filepath.Join(t.TempDir(), "attn")
 	buildVersion(t, otherBin, "e2e-other", "/usr/bin/false")
+	boxHosted := t.TempDir()
 	writeConfig(t, h, map[string][]string{
 		"box": {"/usr/bin/env", "ATTN_HOME=" + box.Path, "ATTN_CLAUDE_BIN=" + self, "CLAUDE_CONFIG_DIR=" + boxConfig,
-			agentsEnv + "=" + boxAgents, bin, "node", "dial-stdio"},
+			agentsEnv + "=" + boxAgents, hostedEnv + "=" + boxHosted, "PATH=" + filepath.Dir(bin) + ":/usr/bin:/bin", bin, "node", "dial-stdio"},
 		"old": {"/usr/bin/env", "ATTN_HOME=" + old.Path, "ATTN_CLAUDE_BIN=" + self, agentsEnv + "=" + writeAgents(t, nil),
 			otherBin, "node", "dial-stdio"},
 	})
@@ -127,6 +133,61 @@ func TestASecondNode(t *testing.T) {
 	if got := agentEvents(t, bin, env, theirs.ID); !slices.Equal(got, events) {
 		t.Errorf("events as the box came back: %q, were %q", got, events)
 	}
+
+	// An agent attn starts on the box, in its home's tmux, attn's hooks in
+	// the box's Claude's settings.
+	hooked, err := settings.AddHooks(nil, claude.SettingsHooks(bin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(boxConfig, "settings.json"), hooked, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	out, code := attn(t, bin, env, "new", "--host", "box", "--dir", dir, "--json")
+	var res model.RunResult
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !strings.HasPrefix(res.Run.ID, "box/r-") {
+		t.Fatalf("attn new --host box: exit %d\n%s", code, out)
+	}
+	started := awaitRows(t, bin, env, "the agent started on the box", func(rows []model.Agent) bool {
+		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID })
+	})
+	onBox := started[slices.IndexFunc(started, func(a model.Agent) bool { return a.RunID == res.Run.ID })]
+	if onBox.Host != "box" || !onBox.Hosted() {
+		t.Errorf("the agent started on the box: %+v", onBox)
+	}
+	if out, code := attn(t, bin, env, "reply", onBox.ID, "hello box"); code != 0 || !slices.Equal(promptsOf(t, dir), []string{"hello box"}) {
+		t.Errorf("a reply on the box: exit %d, prompts %q\n%s", code, promptsOf(t, dir), out)
+	}
+	enter := attachIn(t, bin, env, onBox.ID)
+	if err := enter.exited(t); err == nil || !enter.wrote("an exec host") {
+		t.Errorf("attn attach on an exec host's agent: %v\n%s", err, enter.written())
+	}
+	// Its turn ends, by a hook in the box's home, which reaches its node by
+	// the node's socket.
+	stop := exec.CommandContext(t.Context(), bin, "hook", "Stop")
+	stop.Env = append(slices.Clone(boxEnv), "CLAUDE_CODE_ENTRYPOINT=cli")
+	stop.Stdin = strings.NewReader(`{"session_id":"` + onBox.SessionID + `","hook_event_name":"Stop","last_assistant_message":"done"}`)
+	if out, err := stop.CombinedOutput(); err != nil {
+		t.Fatalf("a Stop hook on the box: %v\n%s", err, out)
+	}
+	awaitRow(t, bin, env, onBox.ID, func(a model.Agent) bool { return a.Because == model.BecauseTurnDone })
+	if out, code := attn(t, bin, env, "reply", onBox.ID, "/exit", "--command"); code != 0 && !strings.Contains(out, "doesn't say when it takes a command") {
+		t.Fatalf("/exit on the box: exit %d\n%s", code, out)
+	}
+	awaitRow(t, bin, env, onBox.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
+	writeTranscript(t, boxConfig, session{cwd: dir, sessionID: onBox.SessionID}, "e2e started on the box")
+	if out, code := attn(t, bin, env, "agent", "resume", onBox.ID); code != 0 {
+		t.Fatalf("attn agent resume on the box: exit %d\n%s", code, out)
+	}
+	if starts := startsOf(t, dir); len(starts) != 2 || !slices.Contains(starts[1], "--resume") {
+		t.Errorf("the box's starts: %q", starts)
+	}
+	awaitRow(t, bin, env, onBox.ID, func(a model.Agent) bool {
+		return a.Activity != model.ActivityEnded && strings.HasPrefix(a.RunID, "box/r-")
+	})
+	attn(t, bin, env, "reply", onBox.ID, "/exit", "--command")
+	awaitAgentShown(t, bin, env, onBox.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
 	checkLog(t, h, []string{there.name, there.cwd, "e2e title on the box"})
 }
@@ -213,7 +274,13 @@ func byTitle(t *testing.T, rows []model.Agent, title string) model.Agent {
 // within 30 s.
 func hostNamed(t *testing.T, bin string, env []string, name string, state model.HostState) model.Host {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	return hostWithin(t, bin, env, name, state, 30*time.Second)
+}
+
+// hostWithin is hostNamed, waiting up to wait.
+func hostWithin(t *testing.T, bin string, env []string, name string, state model.HostState, wait time.Duration) model.Host {
+	t.Helper()
+	deadline := time.Now().Add(wait)
 	for {
 		out, code := attn(t, bin, env, "host", "list", "--json")
 		var hosts model.Hosts
@@ -225,7 +292,7 @@ func hostNamed(t *testing.T, bin string, env []string, name string, state model.
 			return hosts.Hosts[i]
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("host %s not %s after 30s:\n%s", name, state, out)
+			t.Fatalf("host %s not %s after %s:\n%s", name, state, wait, out)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

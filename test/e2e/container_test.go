@@ -303,6 +303,23 @@ func (c *container) look(t *testing.T, want uint64) uint64 {
 	}
 }
 
+// pause freezes every process in the container, as a host whose network
+// is gone for good looks from this Mac, until unpause or the test's end.
+func (c *container) pause(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command(c.docker, "pause", c.name).CombinedOutput(); err != nil {
+		t.Fatalf("docker pause: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command(c.docker, "unpause", c.name).Run() }) // unpaused already, or stopping
+}
+
+func (c *container) unpause(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command(c.docker, "unpause", c.name).CombinedOutput(); err != nil {
+		t.Fatalf("docker unpause: %v\n%s", err, out)
+	}
+}
+
 // stop stops the container, which --rm removes.
 func (c *container) stop(t *testing.T) {
 	t.Helper()
