@@ -173,7 +173,7 @@ func (m Model) archivedTypingCount() string {
 func (m Model) typing() (s search, count string, keeps, ok bool) {
 	switch {
 	case m.chiefOpen && m.mem.open && m.mem.search.typing:
-		return m.mem.search, countOf(len(m.mem.notes), "match"), true, true
+		return m.mem.search, m.memoryMatches(), true, true
 	case m.open.id != "" || m.chiefOpen:
 	case m.archived.open:
 		if m.archived.search.typing {

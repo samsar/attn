@@ -191,3 +191,78 @@ func chiefKeyWaitsForTheShift(t *testing.T) {
 		t.Errorf("waited for %+v, %v; want the new desk", got.chief.Desk, got.err)
 	}
 }
+
+// The notes are read a page at a time, the next as the selection nears the
+// end of those read; while more are left the search's count says so.
+func TestMemoryPagesOn(t *testing.T) {
+	m, api := memoryModel(t, 120, 32)
+	api.mu.Lock()
+	api.notePage, api.notes = 50, nil
+	for i := range 120 {
+		api.notes = append(api.notes, model.MemoryNote{Scope: "you", Pos: 119 - i, At: testNow, Source: "you", Text: fmt.Sprintf("filler note %d", 119-i)})
+	}
+	api.mu.Unlock()
+	m = runAll(t, m, m.fetchMemory(0))
+	if len(m.mem.notes) != 50 || m.mem.before == "" {
+		t.Fatalf("the first page: %d notes, before %q", len(m.mem.notes), m.mem.before)
+	}
+	if m, cmd := pressCmd(t, m, "j"); cmd != nil {
+		t.Errorf("a page read at the top of the list: %v", m.mem.paging)
+	}
+	for _, want := range []int{100, 120} {
+		var cmd tea.Cmd
+		m, cmd = pressCmd(t, m, "G")
+		if cmd == nil {
+			t.Fatalf("G with %d notes read asked for no page", len(m.mem.notes))
+		}
+		if m = runAll(t, m, cmd); len(m.mem.notes) != want || m.mem.notes[want-1].Pos != 120-want {
+			t.Fatalf("after G: %d notes, want %d", len(m.mem.notes), want)
+		}
+	}
+	if _, cmd := pressCmd(t, m, "G"); m.mem.before != "" || cmd != nil {
+		t.Errorf("a page asked with none left: before %q", m.mem.before)
+	}
+	m = press(t, m, "/")
+	for _, r := range "filler" {
+		var cmd tea.Cmd
+		m, cmd = pressCmd(t, m, string(r))
+		m = runAll(t, m, cmd)
+	}
+	if _, count, _, _ := m.typing(); count != "50+ notes match" {
+		t.Errorf("the count with more left: %q", count)
+	}
+}
+
+// The Memory view reads memory again as memory at a glance moves, not at
+// every update.
+func TestMemoryReadsAgainAsItMoves(t *testing.T) {
+	m, api := memoryModel(t, 120, 32)
+	update := func(notes int) {
+		t.Helper()
+		c := m.chief
+		c.Lifecycle = &model.ChiefLifecycle{Memory: &model.ChiefMemory{Notes: notes, MergedAt: testNow}}
+		next, cmd := m.Update(dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &c, at: testNow})
+		m = next.(Model)
+		if cmd != nil {
+			m = runAll(t, m, cmd)
+		}
+	}
+	update(3)
+	api.mu.Lock()
+	read := len(api.recalls)
+	api.mu.Unlock()
+	update(3)
+	api.mu.Lock()
+	again := len(api.recalls)
+	api.mu.Unlock()
+	if again != read {
+		t.Errorf("an update with memory unchanged read the notes %d more times", again-read)
+	}
+	update(4)
+	api.mu.Lock()
+	moved := len(api.recalls)
+	api.mu.Unlock()
+	if moved != read+1 {
+		t.Errorf("a note more read the notes %d times, want once", moved-read)
+	}
+}

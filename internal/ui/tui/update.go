@@ -77,6 +77,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onData(msg)
 	case memoryMsg:
 		return m.onMemory(msg)
+	case notesPageMsg:
+		return m.onNotesPage(msg)
 	case forgotMsg:
 		return m.onForgot(msg)
 	case archivedMsg:
@@ -231,8 +233,11 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 			m.takeView(msg.keys.View)
 		}
 		m.oldBuild = msg.oldBuild
+		memMoved := false
 		if msg.chief != nil {
+			was := m.chief.Lifecycle
 			m.chief = cleanChief(*msg.chief)
+			memMoved = memoryMoved(memoryOf(was), memoryOf(m.chief.Lifecycle))
 		}
 		if msg.errands != nil {
 			m.onErrands(*msg.errands)
@@ -248,8 +253,8 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(cmd, m.onCard(*msg.card))
 		}
 		cmd = tea.Batch(cmd, m.refreshTab(), mouse)
-		if m.mem.open {
-			cmd = tea.Batch(cmd, m.fetchMemory())
+		if m.mem.open && memMoved {
+			cmd = tea.Batch(cmd, m.fetchMemory(len(m.mem.notes)))
 		}
 		m.followPickUp()
 		m.refreshPalette()

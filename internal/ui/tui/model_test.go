@@ -61,12 +61,14 @@ func loadFixture(t *testing.T, name string) fixture {
 type fakeAPI struct {
 	mu sync.Mutex
 	f  fixture
-	// memory and notes are the chief's memory served; recalls are the words
-	// asked of it, and forgets the forgets.
-	memory  model.Memory
-	notes   []model.MemoryNote
-	recalls []string
-	forgets []model.ForgetRequest
+	// memory and notes are the chief's memory served, notePage notes at a
+	// time when set; recalls are the words asked of it, and forgets the
+	// forgets.
+	memory   model.Memory
+	notes    []model.MemoryNote
+	notePage int
+	recalls  []string
+	forgets  []model.ForgetRequest
 	// archived is the agents off the board, which Archived narrows by search,
 	// each search recorded; boardSearches are the board's.
 	archived      []model.Agent
@@ -239,16 +241,28 @@ func (f *fakeAPI) Memory(context.Context) (model.Memory, error) {
 	return f.memory, nil
 }
 
-// MemoryNotes answers the notes holding every word of q.Q, newest first.
+// MemoryNotes answers the notes holding every word of q.Q, newest first,
+// notePage at a time from q.Before (an index) when set.
 func (f *fakeAPI) MemoryNotes(_ context.Context, q model.NotesQuery) (model.MemoryNotes, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recalls = append(f.recalls, q.Q)
-	out := model.MemoryNotes{Notes: []model.MemoryNote{}}
+	var matching []model.MemoryNote
 	for _, n := range f.notes {
 		if q.Q == "" || !n.Forgotten && containsAll(n.Text, q.Q) {
-			out.Notes = append(out.Notes, n)
+			matching = append(matching, n)
 		}
+	}
+	from := 0
+	if q.Before != "" {
+		var err error
+		if from, err = strconv.Atoi(q.Before); err != nil {
+			return model.MemoryNotes{}, err
+		}
+	}
+	out := model.MemoryNotes{Notes: append([]model.MemoryNote{}, matching[from:]...)}
+	if f.notePage > 0 && len(out.Notes) > f.notePage {
+		out.Notes, out.Before = out.Notes[:f.notePage], strconv.Itoa(from+f.notePage)
 	}
 	return out, nil
 }

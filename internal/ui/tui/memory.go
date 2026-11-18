@@ -17,23 +17,28 @@ import (
 
 // The chief's memory, one level in from the board, opened from the palette
 // (Memory): what it holds at a glance, then every note, newest first, with
-// its date, scope, writer and line. / searches them through recall, x
-// forgets the one selected after asking, and its foot says what a forget
-// can't reach. It shows in the chief's frame (chiefOpen), so the app and
-// location bars are the chief's; Esc goes back where it came from.
+// its date, scope, writer and line, a page read as the selection nears the
+// end of those read. / searches them through recall, x forgets the one
+// selected after asking, and its foot says what a forget can't reach. It
+// shows in the chief's frame (chiefOpen), so the app and location bars are
+// the chief's; Esc goes back where it came from. It reads memory again
+// only as memory at a glance changes, not at every update.
 
 // memoryRow is the palette's row that opens the chief's memory.
 const memoryRow = "memory"
 
 // memoryView is the chief's memory while open: what it holds, the notes as
-// last fetched for the search kept, the list's selection, the search, a
-// note being asked about forgetting, why the last fetch failed, and whether
-// it was opened over the chief's view.
+// last fetched for the search kept, the before that reads on past them ("" for
+// none left) and whether that page is on its way, the list's selection, the
+// search, a note being asked about forgetting, why the last fetch failed, and
+// whether it was opened over the chief's view.
 type memoryView struct {
 	open      bool
 	fromChief bool
 	info      *model.Memory
 	notes     []model.MemoryNote
+	before    string
+	paging    bool
 	list      listView
 	search    search
 	forgets   *model.MemoryNote
@@ -42,10 +47,19 @@ type memoryView struct {
 
 // memoryMsg is a fetch of the chief's memory for the words q.
 type memoryMsg struct {
-	q     string
-	info  model.Memory
-	notes []model.MemoryNote
-	err   error
+	q      string
+	info   model.Memory
+	notes  []model.MemoryNote
+	before string
+	err    error
+}
+
+// notesPageMsg is the page of notes for the words q read on from before
+// from.
+type notesPageMsg struct {
+	q, from string
+	page    model.MemoryNotes
+	err     error
 }
 
 // forgotMsg is the answer to forgetting a note.
@@ -71,7 +85,7 @@ func (m Model) openMemory() (Model, tea.Cmd) {
 	from := m.chiefOpen
 	m.archived, m.chiefOpen = archivedView{}, true
 	m.mem = memoryView{open: true, fromChief: from, search: search{box: newField("", maxSearchRunes)}}
-	return m, tea.Batch(closed, m.fetchMemory())
+	return m, tea.Batch(closed, m.fetchMemory(0))
 }
 
 // closeMemory goes back where the memory was opened from.
@@ -80,8 +94,9 @@ func (m *Model) closeMemory() {
 	m.mem = memoryView{}
 }
 
-// fetchMemory reads memory and its notes for the search kept.
-func (m Model) fetchMemory() tea.Cmd {
+// fetchMemory reads memory and its notes for the search kept: want of them,
+// a page at least, so reading again keeps the pages read.
+func (m Model) fetchMemory(want int) tea.Cmd {
 	ctx, api, q := m.ctx, m.api, strings.TrimSpace(m.mem.search.words())
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -90,9 +105,86 @@ func (m Model) fetchMemory() tea.Cmd {
 		if err != nil {
 			return memoryMsg{q: q, err: err}
 		}
-		notes, err := api.MemoryNotes(ctx, model.NotesQuery{Q: q})
-		return memoryMsg{q: q, info: info, notes: notes.Notes, err: err}
+		notes, before, err := readNotes(ctx, api, q, want)
+		return memoryMsg{q: q, info: info, notes: notes, before: before, err: err}
 	}
+}
+
+// readNotes reads the notes matching q a page at a time until it has want
+// or none are left, and the before that reads on.
+func readNotes(ctx context.Context, api API, q string, want int) ([]model.MemoryNote, string, error) {
+	var (
+		notes  []model.MemoryNote
+		before string
+	)
+	for {
+		page, err := api.MemoryNotes(ctx, model.NotesQuery{Q: q, Before: before})
+		if err != nil {
+			return nil, "", err
+		}
+		notes, before = append(notes, page.Notes...), page.Before
+		if before == "" || len(notes) >= want {
+			return notes, before, nil
+		}
+	}
+}
+
+// moreNotes reads the next page of notes once the selection is within a
+// screen of the end of those read and more are left.
+func (m *Model) moreNotes() tea.Cmd {
+	if m.mem.before == "" || m.mem.paging || m.mem.list.row < len(m.mem.notes)-m.memoryRoom() {
+		return nil
+	}
+	m.mem.paging = true
+	ctx, api, q, from := m.ctx, m.api, strings.TrimSpace(m.mem.search.words()), m.mem.before
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		page, err := api.MemoryNotes(ctx, model.NotesQuery{Q: q, Before: from})
+		return notesPageMsg{q: q, from: from, page: page, err: err}
+	}
+}
+
+// onNotesPage adds a page of notes after those read, unless they were read
+// again or for other words since it was asked.
+func (m Model) onNotesPage(msg notesPageMsg) (tea.Model, tea.Cmd) {
+	if !m.mem.open || msg.q != strings.TrimSpace(m.mem.search.words()) || msg.from != m.mem.before {
+		return m, nil
+	}
+	m.mem.paging = false
+	if msg.err != nil {
+		m.mem.err = cleanErr(msg.err)
+		return m, nil
+	}
+	m.mem.notes, m.mem.before = append(m.mem.notes, cleanNotes(msg.page.Notes)...), msg.page.Before
+	return m, nil
+}
+
+// cleanNotes is notes with every string the daemon served cleaned.
+func cleanNotes(notes []model.MemoryNote) []model.MemoryNote {
+	out := make([]model.MemoryNote, len(notes))
+	for i, n := range notes {
+		n.Scope, n.Source, n.Text = clean(n.Scope), clean(n.Source), clean(n.Text)
+		out[i] = n
+	}
+	return out
+}
+
+// memoryOf is memory at a glance in l, nil where l serves none.
+func memoryOf(l *model.ChiefLifecycle) *model.ChiefMemory {
+	if l == nil {
+		return nil
+	}
+	return l.Memory
+}
+
+// memoryMoved reports whether memory at a glance changed from was to now,
+// so the Memory view reads its notes again.
+func memoryMoved(was, now *model.ChiefMemory) bool {
+	if was == nil || now == nil {
+		return was != now
+	}
+	return was.Notes != now.Notes || was.Due != now.Due || !was.MergedAt.Equal(now.MergedAt) || was.Waits != now.Waits
 }
 
 // onMemory takes in a fetch, unless it was for words since changed.
@@ -106,12 +198,8 @@ func (m Model) onMemory(msg memoryMsg) (tea.Model, tea.Cmd) {
 	}
 	info := msg.info
 	info.Waits, info.Off, info.Full, info.Unreached = clean(info.Waits), clean(info.Off), clean(info.Full), clean(info.Unreached)
-	notes := make([]model.MemoryNote, len(msg.notes))
-	for i, n := range msg.notes {
-		n.Scope, n.Source, n.Text = clean(n.Scope), clean(n.Source), clean(n.Text)
-		notes[i] = n
-	}
-	m.mem.info, m.mem.notes, m.mem.err = &info, notes, ""
+	notes := cleanNotes(msg.notes)
+	m.mem.info, m.mem.notes, m.mem.before, m.mem.paging, m.mem.err = &info, notes, msg.before, false, ""
 	m.mem.list.row = max(min(m.mem.list.row, len(notes)-1), 0)
 	return m, nil
 }
@@ -134,13 +222,13 @@ func (m Model) onMemoryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mem.search.key(msg)
 		if m.mem.search.words() != was {
 			m.mem.list = listView{}
-			return m, m.fetchMemory()
+			return m, m.fetchMemory(0)
 		}
 		return m, nil
 	case k == keys.Esc && m.mem.search.on():
 		m.mem.search.clear()
 		m.mem.list = listView{}
-		return m, m.fetchMemory()
+		return m, m.fetchMemory(0)
 	case k == keys.Esc:
 		m.closeMemory()
 		return m, nil
@@ -150,6 +238,7 @@ func (m Model) onMemoryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.closeMemory()
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		m.mem.list.row, m.mem.list.start = moved(name, m.mem.list.row, m.mem.list.start, len(m.mem.notes), m.memoryRoom())
+		return m, m.moreNotes()
 	case keys.Search:
 		m.mem.search.start()
 	case keys.ForgetNote:
@@ -188,7 +277,7 @@ func (m Model) onForgot(msg forgotMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.addToast(toastOK, "Forgot the note")
-	return m, m.fetchMemory()
+	return m, m.fetchMemory(len(m.mem.notes))
 }
 
 // memoryRoom is the rows the notes get under the memory view's head: the
@@ -323,6 +412,19 @@ func (m Model) memoryKeys() []string {
 		pairs = append(pairs, m.keys.pair(keys.ForgetNote, "forget")...)
 	}
 	return append(pairs, keys.Esc, "back ←")
+}
+
+// memoryMatches is how many notes match while you type memory's search:
+// "3 notes match", or "50+ notes match" while more are left to read.
+func (m Model) memoryMatches() string {
+	switch n := len(m.mem.notes); {
+	case m.mem.before != "":
+		return fmt.Sprintf("%d+ notes match", n)
+	case n == 1:
+		return "1 note matches"
+	default:
+		return fmt.Sprintf("%d notes match", n)
+	}
 }
 
 // countOf is n and noun, made plural unless n is 1: "1 note", "3 notes".
