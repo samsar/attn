@@ -622,8 +622,8 @@ func (b *box) tmuxAt(t *testing.T, recorded string) {
 }
 
 // The probe counts the sessions of attn's tmux with the tmux that started
-// its server, as tmux/binary records it, not the first on PATH (on the
-// owner's VM, /bin/tmux 3.4 beside a 3.8 that started it); without a
+// its server, as tmux/binary records it, not the first on PATH (on an
+// Ubuntu 24.04 VM, /bin/tmux 3.4 beside a 3.8 that started it); without a
 // record, or one gone, with the first on PATH.
 func TestTheProbeCountsWithTheRecordedTmux(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)

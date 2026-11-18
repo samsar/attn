@@ -14,7 +14,7 @@ import (
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
-// theVM is a Linux VM as its doctor reads it: 2 CPUs and 3.8 GB, bash,
+// theVM is an Ubuntu VM as its doctor reads it: 2 CPUs and 3.8 GB, bash,
 // tmux 3.8 first on the login PATH with 3.4 after, Claude on the login
 // PATH alone and signed in, no hooks, git, room on disk, systemd keeping
 // the node.

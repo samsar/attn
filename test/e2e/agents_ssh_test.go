@@ -77,9 +77,9 @@ func newAgentsBox(t *testing.T, target, arch string) *sshBox {
 	return s
 }
 
-// An agent attn starts on an sshd container as a Linux VM has it
-// (tmux 3.8 first on the login PATH with 3.4 after, claude on the login
-// PATH alone): attn host add --hooks puts attn's hooks in Claude's
+// An agent attn starts on an sshd container set up as an Ubuntu VM for
+// agents often is (tmux 3.8 first on the login PATH with 3.4 after, claude
+// on the login PATH alone): attn host add --hooks puts attn's hooks in Claude's
 // settings and says what the host has; attn new is refused while Claude
 // there is signed out, naming attn host signin, which signs it in over
 // ssh -t, leaving no email on this Mac; the agent then starts on box in

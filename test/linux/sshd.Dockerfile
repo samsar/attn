@@ -3,8 +3,8 @@
 # takes keys alone. The user dev has bash and a home holding folders of
 # its own, which attn must leave as they are. No Go, no attn.
 #
-# plain runs sshd alone, as a container's command. agents is plain as the
-# owner's VM has it for agents: tmux 3.8, built from its release, first on
+# plain runs sshd alone, as a container's command. agents is plain as an
+# Ubuntu VM set up for agents often is: tmux 3.8, built from its release, first on
 # the login PATH in /usr/local/bin, with Ubuntu's /bin/tmux 3.4 kept;
 # claude on the login PATH alone, ~/.local/bin/claude naming the version's
 # file as Claude's native installer does (the test mounts the fake there);
