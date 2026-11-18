@@ -22,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 // A second node on this Mac, in its own home, reached by an exec
@@ -44,6 +45,12 @@ func TestASecondNode(t *testing.T) {
 	stopDaemonAtEnd(t, h)
 	stopNodeAtEnd(t, box)
 	stopNodeAtEnd(t, old)
+	// The box's tmux, where its node starts agents, ends with the test, as it
+	// would not by itself should the test fail with an agent running there.
+	boxTmux := tmux.New(box.Tmux(), tmux.Options{Env: os.Environ()})
+	if installed, err := boxTmux.Find(t.Context()); err == nil {
+		t.Cleanup(func() { killTmux(t, box, boxTmux, installed) })
+	}
 
 	here := session{pid: startHelper(t, self).Process.Pid, cwd: "/tmp/e2e/here", name: "here-name", sessionID: "00000000-0000-4000-8000-0000000000e1", status: "busy"}
 	// The box's session runs its hooks as Claude would, attn on its PATH and

@@ -213,7 +213,8 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 		t.Errorf("a reply: exit %d\n%s", code, out)
 	}
 
-	// 9. u resumes it on box.
+	// 9. u resumes it on box, once the reply's turn ended.
+	awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return a.Because == model.BecauseTurnDone })
 	if out, code := s.attn(t, "reply", agent.ID, "/exit", "--command"); code != 0 && !strings.Contains(out, "doesn't say when it takes a command") {
 		t.Fatalf("/exit: exit %d\n%s", code, out)
 	}
