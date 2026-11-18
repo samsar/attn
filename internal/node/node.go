@@ -45,6 +45,9 @@ var (
 	ErrNotExited = errors.New("it hasn't exited")
 	// ErrNoRun means the runtime holds no such run.
 	ErrNoRun = errors.New("no such run")
+	// ErrNoFolder means a run's folder isn't a folder there. The error
+	// names it.
+	ErrNoFolder = errors.New("its folder isn't there")
 	// ErrNotAnswering means the call names a run on a held host
 	// (Snapshot.Hosts) whose node isn't answering. Either nothing was sent,
 	// or the stream dropped mid-call and the call may have arrived.
@@ -504,6 +507,11 @@ type HarnessHealth struct {
 	// Usage is how the harness account's usage numbers are reaching the
 	// node.
 	Usage model.UsageSource
+	// SignedIn is whether the harness says it is signed in, and Method how
+	// (Claude's claude.ai or console); nil where the node doesn't ask (a
+	// host's node alone does) or couldn't read the answer.
+	SignedIn *bool
+	Method   string
 }
 
 // Snapshot is a node's runs and health at one moment.

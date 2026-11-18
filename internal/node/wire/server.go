@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,67 +44,106 @@ type (
 	endedAnswer struct{ Ended bool }
 )
 
-// Server answers for one node: the handshake, the watch, and every
-// contract call except Ingest (hooks reach a node on its own host) and Run
-// (the node runs itself). For a node.Logged it also serves the log and
-// acks.
+// Server answers for one node: the handshake, the watch, every contract
+// call but Run (the node runs itself), and the hooks of its own host. For
+// a node.Logged it also serves the log and acks.
 type Server struct {
 	n     node.Node
 	hello Hello
 	log   *slog.Logger
 	mux   *http.ServeMux
+	// calls is each call the server answers, with its class.
+	calls []call
 	// logged is n as a node.Logged, or nil.
 	logged node.Logged
-	// installer names the attn that installed the node, asked at each
-	// handshake; nil for none.
+	// installer names the attn that installed the node, survey what its
+	// runtime makes of the tmux there, and signedIn asks the node to look
+	// at its sign-in again; each asked per call, nil for none.
 	installer func() string
+	survey    func(ctx context.Context) model.HostTmux
+	signedIn  func()
 
 	mu       sync.Mutex
 	watchers map[chan struct{}]bool // each open watch, and whether it watches
 	watched  bool                   // as last told to the node
 }
 
+// call is one call the server answers: its method and path, and whether it
+// changes anything on the node, so a viewer that only reads would be one
+// check on writes away.
+type call struct {
+	pattern string
+	write   bool
+	handler http.HandlerFunc
+}
+
 // NewServer returns a Server for n. hello is its handshake; the clock is
 // filled in per answer.
 func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 	s := &Server{n: n, hello: hello, log: log, mux: http.NewServeMux(), watchers: map[chan struct{}]bool{}}
-	s.mux.HandleFunc("GET "+prefix+"hello", s.handshake)
-	s.mux.HandleFunc("GET "+prefix+"snapshot", s.snapshot)
-	s.mux.HandleFunc("GET "+prefix+"watch", s.watch)
-	s.mux.HandleFunc("GET "+prefix+"process", s.process)
-	s.mux.HandleFunc("GET "+prefix+"hosting", s.hosting)
-	s.mux.HandleFunc("GET "+prefix+"server-gone", s.serverGone)
-	s.mux.HandleFunc("POST "+prefix+"refresh", s.refresh)
-	s.mux.HandleFunc("POST "+prefix+"transcript", answer(s, n.Transcript))
-	s.mux.HandleFunc("POST "+prefix+"work", answer(s, n.Work))
-	s.mux.HandleFunc("POST "+prefix+"facts", answer(s, n.Facts))
-	s.mux.HandleFunc("POST "+prefix+"start", answer(s, n.Start))
-	s.mux.HandleFunc("POST "+prefix+"restart", answer(s, n.Restart))
-	s.mux.HandleFunc("POST "+prefix+"end", done(s, func(ctx context.Context, r runRequest) error { return n.End(ctx, r.Run) }))
-	s.mux.HandleFunc("POST "+prefix+"left-behind", answer(s, func(ctx context.Context, r leftBehindRequest) (leftBehindAnswer, error) {
-		names, err := n.LeftBehind(ctx, r.Run, r.Env)
-		return leftBehindAnswer{Names: names}, err
-	}))
-	s.mux.HandleFunc("POST "+prefix+"send", done(s, func(ctx context.Context, r sendRequest) error { return n.Send(ctx, r.Run, r.Text) }))
-	s.mux.HandleFunc("POST "+prefix+"stop", done(s, func(ctx context.Context, r runRequest) error { return n.Stop(ctx, r.Run) }))
-	s.mux.HandleFunc("POST "+prefix+"hint", done(s, func(ctx context.Context, r hintRequest) error { return n.Hint(ctx, r.Hints) }))
-	s.mux.HandleFunc("POST "+prefix+"status-lines", done(s, func(ctx context.Context, r statusLinesRequest) error {
-		return n.StatusLines(ctx, r.Setting, r.View)
-	}))
-	s.mux.HandleFunc("POST "+prefix+"end-idle", answer(s, func(ctx context.Context, _ struct{}) (endedAnswer, error) {
-		ended, err := n.EndIdle(ctx)
-		return endedAnswer{Ended: ended}, err
-	}))
+	s.calls = []call{
+		{"GET hello", false, s.handshake},
+		{"GET snapshot", false, s.snapshot},
+		{"GET watch", false, s.watch},
+		{"GET process", false, s.process},
+		{"GET hosting", false, s.hosting},
+		{"GET server-gone", false, s.serverGone},
+		{"POST refresh", false, s.refresh},
+		{"POST transcript", false, answer(s, n.Transcript)},
+		{"POST work", false, answer(s, n.Work)},
+		{"POST facts", false, answer(s, n.Facts)},
+		{"POST left-behind", false, answer(s, func(ctx context.Context, r leftBehindRequest) (leftBehindAnswer, error) {
+			names, err := n.LeftBehind(ctx, r.Run, r.Env)
+			return leftBehindAnswer{Names: names}, err
+		})},
+		{"POST sign-in", false, s.signIn},
+		{"POST start", true, starting(s, func(spec node.RunSpec) node.RunSpec { return spec }, n.Start)},
+		{"POST restart", true, starting(s, func(spec node.RestartSpec) node.RunSpec { return spec.RunSpec }, n.Restart)},
+		{"POST end", true, done(s, func(ctx context.Context, r runRequest) error { return n.End(ctx, r.Run) })},
+		{"POST send", true, done(s, func(ctx context.Context, r sendRequest) error { return n.Send(ctx, r.Run, r.Text) })},
+		{"POST stop", true, done(s, func(ctx context.Context, r runRequest) error { return n.Stop(ctx, r.Run) })},
+		{"POST hint", true, done(s, func(ctx context.Context, r hintRequest) error { return n.Hint(ctx, r.Hints) })},
+		{"POST status-lines", true, done(s, func(ctx context.Context, r statusLinesRequest) error {
+			return n.StatusLines(ctx, r.Setting, r.View)
+		})},
+		{"POST end-idle", true, answer(s, func(ctx context.Context, _ struct{}) (endedAnswer, error) {
+			ended, err := n.EndIdle(ctx)
+			return endedAnswer{Ended: ended}, err
+		})},
+		{"POST hook", true, s.hook},
+	}
 	if logged, ok := n.(node.Logged); ok {
 		s.logged = logged
-		s.mux.HandleFunc("GET "+prefix+"log", s.readLog)
-		s.mux.HandleFunc("POST "+prefix+"ack", done(s, logged.Ack))
+		s.calls = append(s.calls, call{"GET log", false, s.readLog}, call{"POST ack", true, done(s, logged.Ack)})
+	}
+	for _, c := range s.calls {
+		method, path, _ := strings.Cut(c.pattern, " ")
+		s.mux.HandleFunc(method+" "+prefix+path, c.handler)
 	}
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, problem{Type: problemPrefix + problemNotFound, Title: "no such call", Status: http.StatusNotFound,
 			Detail: r.Method + " " + r.URL.Path + " is no call of /node/v0"})
 	})
 	return s
+}
+
+// starting adapts a start or restart, whose run spec is spec's, to a
+// handler that refuses a spec carrying an environment as a bad request: a
+// host's runs start in its own login shell's, and nothing of the Mac's
+// goes along.
+func starting[Req any](s *Server, spec func(Req) node.RunSpec, call func(context.Context, Req) (node.Started, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req Req
+		if !read(w, r, &req) {
+			return
+		}
+		if len(spec(req).Env) > 0 {
+			badRequest(w, "a run here starts in its login shell's environment, never one sent")
+			return
+		}
+		started, err := call(r.Context(), req)
+		s.reply(w, r, started, err)
+	}
 }
 
 // ServeHTTP answers r, setting the node's clock header.
@@ -232,8 +273,18 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 // Serve.
 func (s *Server) SetInstaller(installer func() string) { s.installer = installer }
 
-// handshake answers hello with the current clock, log position and
-// installer.
+// SetSurvey has each handshake say what the node's runtime makes of the
+// tmux there (Hello.Tmux), asked at each answer, as one may be installed
+// while the node runs. Call it before Serve.
+func (s *Server) SetSurvey(survey func(ctx context.Context) model.HostTmux) { s.survey = survey }
+
+// SetSignedIn has POST sign-in ask the node to look at its sign-in again,
+// as attn node sign-in does once a sign-in there ends. Call it before
+// Serve; without it the call does nothing.
+func (s *Server) SetSignedIn(look func()) { s.signedIn = look }
+
+// handshake answers hello with the current clock, log position, installer
+// and tmux.
 func (s *Server) handshake(w http.ResponseWriter, r *http.Request) {
 	h := s.hello
 	h.Clock = time.Now()
@@ -244,7 +295,44 @@ func (s *Server) handshake(w http.ResponseWriter, r *http.Request) {
 	if s.installer != nil {
 		h.InstalledBy = s.installer()
 	}
+	if s.survey != nil {
+		t := s.survey(r.Context())
+		h.Tmux = &t
+	}
 	s.writeJSON(w, r, h)
+}
+
+// hook takes one hook event of the node's own host from attn hook, which
+// tries the node's socket when no daemon serves the home: decoded as the
+// daemon decodes one, then taken in at once, since the hook may be
+// holding up a Claude session.
+func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
+	var e model.HookEvent
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHook))
+	if err == nil {
+		err = json.Unmarshal(body, &e)
+	}
+	switch {
+	case err != nil:
+		badRequest(w, "the body isn't a hook event: "+err.Error())
+		return
+	case e.V != model.HookEventVersion:
+		badRequest(w, fmt.Sprintf("a hook event of version %d; this node reads version %d", e.V, model.HookEventVersion))
+		return
+	case e.Event == "":
+		badRequest(w, "a hook event names its event")
+		return
+	}
+	s.n.Ingest(e)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// signIn asks the node to look at its sign-in again.
+func (s *Server) signIn(w http.ResponseWriter, _ *http.Request) {
+	if s.signedIn != nil {
+		s.signedIn()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // readLog answers a page of the node's log. Query: epoch, after (a seq),
@@ -365,6 +453,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, p)
 }
 
+// badRequest answers a call the node won't take as asked.
 func badRequest(w http.ResponseWriter, detail string) {
 	writeProblem(w, problem{Type: problemPrefix + problemBadRequest, Title: "bad request", Status: http.StatusBadRequest, Detail: detail})
 }

@@ -39,6 +39,10 @@ type fakeNode struct {
 	changed chan struct{}
 	mu      sync.Mutex
 	watched []bool // each SetWatched call, in order
+	// ingested is each hook event taken in, and started each run id Start
+	// or Restart was asked for.
+	ingested []model.HookEvent
+	started  []string
 }
 
 func newFakeNode() *fakeNode { return &fakeNode{changed: make(chan struct{}, 1)} }
@@ -70,7 +74,11 @@ func (f *fakeNode) watches() []bool {
 	return append([]bool(nil), f.watched...)
 }
 
-func (*fakeNode) Ingest(model.HookEvent)        {}
+func (f *fakeNode) Ingest(e model.HookEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ingested = append(f.ingested, e)
+}
 func (*fakeNode) Refresh(context.Context) error { return nil }
 func (*fakeNode) Process(context.Context, string) (model.Process, error) {
 	return model.Process{}, node.ErrNoProcess
@@ -87,6 +95,9 @@ func (*fakeNode) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
 	return model.Facts{}, nil
 }
 func (f *fakeNode) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
+	f.mu.Lock()
+	f.started = append(f.started, spec.ID)
+	f.mu.Unlock()
 	if f.start == nil {
 		return node.Started{}, node.ErrCantStart
 	}
@@ -261,7 +272,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 		for _, want := range []error{
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
 			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrMaybeTyped, node.ErrNoEnv,
-			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked,
+			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
 		} {
 			answer = fmt.Errorf("the node's words: %w", want)
 			err := l.remote.End(t.Context(), "pid:1:1")
@@ -697,29 +708,8 @@ func TestSkew(t *testing.T) {
 // The node's socket also takes HTTP/1.1, for curl on its host, and each
 // answer carries the clock header.
 func TestHTTP1(t *testing.T) {
-	dir, err := os.MkdirTemp("", "wire")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "node.sock")
-	ln, err := new(net.ListenConfig).Listen(t.Context(), "unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
 	n := newFakeNode()
-	ctx, cancel := context.WithCancel(t.Context())
-	served := make(chan error, 1)
-	go func() { served <- wire.NewServer(n, hello(n), discard).Serve(ctx, ln) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-served; err != nil {
-			t.Error(err)
-		}
-	})
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "unix", sock)
-	}}}
+	client := onSocket(t, wire.NewServer(n, hello(n), discard))
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://node/node/v0/hello", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -735,5 +725,146 @@ func TestHTTP1(t *testing.T) {
 	}
 	if resp.ProtoMajor != 1 || h.Info.ID != servedID || h.Version != version.Version || resp.Header.Get("Attn-Clock") == "" {
 		t.Errorf("over %s: %+v, clock %q", resp.Proto, h, resp.Header.Get("Attn-Clock"))
+	}
+}
+
+// onSocket serves srv on a unix socket until the test ends, returning a
+// client of it that speaks HTTP/1.1, as curl and attn hook do.
+func onSocket(t *testing.T, srv *wire.Server) *http.Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "wire")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "node.sock")
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", sock)
+	}}}
+}
+
+// post posts body to path on client, returning the answer's status and
+// problem type ("" for none).
+func post(t *testing.T, client *http.Client, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://node/node/v0/"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var p struct{ Type string }
+	_ = json.NewDecoder(resp.Body).Decode(&p) // a call answered with no body has no problem
+	return resp.StatusCode, p.Type
+}
+
+// A hook on a host reaches its node by the node's socket: an event the
+// daemon would take is taken in at once (202); one it wouldn't (another
+// version, no event, past 16 KiB, not JSON) is a bad request, taken in
+// nowhere.
+func TestTheHookRoute(t *testing.T) {
+	n := newFakeNode()
+	client := onSocket(t, wire.NewServer(n, hello(n), discard))
+	event := func(v int, name, extra string) string {
+		b, err := json.Marshal(model.HookEvent{V: v, ID: "e-1", Event: name, SessionID: "s-1", Wants: extra})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if code, typ := post(t, client, "hook", event(model.HookEventVersion, "Stop", "")); code != http.StatusAccepted || typ != "" {
+		t.Errorf("an event: %d %s", code, typ)
+	}
+	for name, body := range map[string]string{
+		"another version": event(model.HookEventVersion+1, "Stop", ""),
+		"no event":        event(model.HookEventVersion, "", ""),
+		"past 16 KiB":     event(model.HookEventVersion, "Notification", strings.Repeat("x", 16<<10)),
+		"not JSON":        "Stop",
+	} {
+		if code, typ := post(t, client, "hook", body); code != http.StatusBadRequest || typ != "urn:attn:node:bad-request" {
+			t.Errorf("%s: %d %s", name, code, typ)
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.ingested) != 1 || n.ingested[0].ID != "e-1" || n.ingested[0].Event != "Stop" {
+		t.Errorf("took in %+v", n.ingested)
+	}
+}
+
+// A host's runs start in its own login shell's environment: a start or a
+// restart that carries one (the Mac's) is a bad request, and starts
+// nothing.
+func TestAServedNodeRefusesAnEnvironment(t *testing.T) {
+	n := newFakeNode()
+	n.start = func(_ context.Context, id string) (node.Started, error) { return node.Started{ID: id}, nil }
+	client := onSocket(t, wire.NewServer(n, hello(n), discard))
+	for path, body := range map[string]string{
+		"start":   `{"ID":"r-000000000001","Harness":"claude","Dir":"/home/dev","Env":["MAC_ONLY=1"]}`,
+		"restart": `{"ID":"r-000000000001","Harness":"claude","Dir":"/home/dev","Env":["MAC_ONLY=1"],"Replace":"pid:1:1"}`,
+	} {
+		if code, typ := post(t, client, path, body); code != http.StatusBadRequest || typ != "urn:attn:node:bad-request" {
+			t.Errorf("%s with an environment: %d %s", path, code, typ)
+		}
+	}
+	if code, _ := post(t, client, "start", `{"ID":"r-000000000002","Harness":"claude","Dir":"/home/dev"}`); code != http.StatusOK {
+		t.Errorf("start without one: %d", code)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !slices.Equal(n.started, []string{"r-000000000002"}) {
+		t.Errorf("started %q", n.started)
+	}
+}
+
+// Each handshake says what the node's runtime makes of the tmux there now,
+// read as it answers, not once as the node started; POST sign-in has the
+// node look at its sign-in again.
+func TestTheSurveyAtEachHandshake(t *testing.T) {
+	n := newFakeNode()
+	srv := wire.NewServer(n, hello(n), discard)
+	versions := []string{"3.4", "3.8"}
+	var looked atomic.Int32
+	srv.SetSurvey(func(context.Context) model.HostTmux {
+		v := versions[0]
+		versions = versions[1:]
+		return model.HostTmux{Version: v, Starts: v == "3.8"}
+	})
+	srv.SetSignedIn(func() { looked.Add(1) })
+	client := onSocket(t, srv)
+	for _, want := range []model.HostTmux{{Version: "3.4"}, {Version: "3.8", Starts: true}} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://node/node/v0/hello", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h wire.Hello
+		err = json.NewDecoder(resp.Body).Decode(&h)
+		resp.Body.Close()
+		if err != nil || h.Tmux == nil || *h.Tmux != want {
+			t.Errorf("the handshake's tmux: %+v, %v; want %+v", h.Tmux, err, want)
+		}
+	}
+	if code, _ := post(t, client, "sign-in", ""); code != http.StatusNoContent || looked.Load() != 1 {
+		t.Errorf("sign-in: %d, looked %d times", code, looked.Load())
 	}
 }

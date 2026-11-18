@@ -56,6 +56,9 @@ type Options struct {
 	Processes Processes
 	// Runtime hosts the runs the node starts (attn new); nil starts none.
 	Runtime Runtime
+	// Served, set for the node attn node serve serves, makes it a host's
+	// (served.go); nil for this Mac's.
+	Served *Served
 }
 
 // Node is the local node. Run owns the observation loop; every other
@@ -119,6 +122,10 @@ type Node struct {
 	reads     singleflight.Group
 
 	runtime Runtime
+	// served is Options.Served; signIn asks a served node to read each
+	// harness's sign-in again (cap 1).
+	served *Served
+	signIn chan struct{}
 	// Only the observation loop touches the fields below (host.go).
 	// hosted maps run key to the runtime's run id, "" for runs it doesn't
 	// host; shown maps run id to where a terminal showed it at the last
@@ -145,6 +152,7 @@ type watch struct {
 	reported    harness.Reported
 	served      harness.Served
 	versioned   harness.Versioned
+	authed      harness.Authed
 	transcripts harness.Transcripts
 	rules       harness.Rules
 	log         *slog.Logger
@@ -205,6 +213,7 @@ func newWatch(h harness.Harness, log *slog.Logger) *watch {
 	w.reported, _ = h.(harness.Reported)
 	w.served, _ = h.(harness.Served)
 	w.versioned, _ = h.(harness.Versioned)
+	w.authed, _ = h.(harness.Authed)
 	if w.hooked != nil {
 		w.rules = w.hooked.Rules()
 	}
@@ -251,6 +260,8 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		procs:      opts.Processes,
 		samples:    map[string]sample{},
 		runtime:    opts.Runtime,
+		served:     opts.Served,
+		signIn:     make(chan struct{}, 1),
 		hosted:     map[string]string{},
 		args:       map[string]runArgs{},
 	}
@@ -331,6 +342,11 @@ func (n *Node) Refresh(ctx context.Context) error {
 // began has ended.
 func (n *Node) Run(ctx context.Context) error {
 	defer n.refreshes.Wait()
+	if n.served != nil {
+		var signIns sync.WaitGroup
+		defer signIns.Wait()
+		signIns.Go(func() { n.watchSignIn(ctx) })
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	n.sweepLaunches()

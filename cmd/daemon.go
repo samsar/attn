@@ -16,6 +16,7 @@ import (
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -242,34 +243,57 @@ func runDaemon(cmd *cobra.Command, log *slog.Logger) error {
 }
 
 func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
+	m, err := thisMachine(h, log)
+	if err != nil {
+		return daemon.Options{}, err
+	}
+	return daemon.Options{
+		Home:            h,
+		Version:         version.Version,
+		Executable:      m.exe,
+		Log:             log,
+		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil, nil) },
+		ClaudeConfigDir: m.cfg.Claude(os.Getenv, m.userHome).Home,
+		DefaultHarness:  m.cfg.TheDefault(),
+		UserHome:        m.userHome,
+	}, nil
+}
+
+// machine is what this machine's node is built from: its home, harnesses,
+// user's home folder, host name and attn's own binary.
+type machine struct {
+	h        home.Home
+	cfg      config.Harnesses
+	userHome string
+	host     string
+	exe      model.Executable
+}
+
+// thisMachine reads what this machine's node is built from.
+func thisMachine(h home.Home, log *slog.Logger) (machine, error) {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return daemon.Options{}, fmt.Errorf("find the home directory: %w", err)
+		return machine{}, fmt.Errorf("find the home directory: %w", err)
 	}
 	host, err := os.Hostname()
 	if err != nil {
-		return daemon.Options{}, fmt.Errorf("read the host name: %w", err)
+		return machine{}, fmt.Errorf("read the host name: %w", err)
 	}
-	cfg := harnessesOf(h)
 	// Clients replace a daemon by the file it runs from; a daemon that can't
 	// tell runs on and is never replaced.
 	exe, err := executable.Self()
 	if err != nil {
 		log.Warn("can't identify the daemon's binary; clients won't replace it with a newer build", "err", err)
 	}
-	return daemon.Options{
-		Home:       h,
-		Version:    version.Version,
-		Executable: exe,
-		Log:        log,
-		NewNode: func(log *slog.Logger) node.Node {
-			return local.New(daemonHarnesses(cfg, os.Getenv, h, userHome, log), local.Options{
-				Host: host, Log: log, Spool: h.HookSpool(),
-				Runtime: tmux.New(h.Tmux(), tmux.Options{Env: os.Environ(), Exec: []string{exe.Path, "exec-run"}}),
-			})
-		},
-		ClaudeConfigDir: cfg.Claude(os.Getenv, userHome).Home,
-		DefaultHarness:  cfg.TheDefault(),
-		UserHome:        userHome,
-	}, nil
+	return machine{h: h, cfg: harnessesOf(h), userHome: userHome, host: host, exe: exe}, nil
+}
+
+// node is this machine's node, logging to log: the daemon's own, or, with
+// served set, a host's as attn node serve serves it, its tmux server
+// starting in scope where that is set.
+func (m machine) node(log *slog.Logger, served *local.Served, scope *tmux.Scope) node.Node {
+	return local.New(daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log), local.Options{
+		Host: m.host, Log: log, Spool: m.h.HookSpool(), Served: served,
+		Runtime: tmux.New(m.h.Tmux(), tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}, Scope: scope}),
+	})
 }

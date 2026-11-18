@@ -40,8 +40,10 @@ const (
 	maxSnapshot = 16 << 20
 	maxAnswer   = 64 << 20
 	// maxRequest caps what the node reads of a request; a reply's text and
-	// an environment are the largest.
+	// an environment are the largest. maxHook caps a hook event, as the
+	// daemon caps one.
 	maxRequest = 4 << 20
+	maxHook    = 16 << 10
 	maxProblem = 64 << 10
 	// maxLogPage is the most records a log page holds, and the default
 	// when a read names no limit.
@@ -60,7 +62,8 @@ const (
 // runs: what keeps it running, and the tmux its runtime found.
 // InstalledBy is the attn that put the node there (node/install.json's
 // by), read at each answer; empty for a node no attn installed, and from
-// a build that doesn't say.
+// a build that doesn't say. Tmux is read at each answer too. Home is the
+// node's user's home folder, where a new agent there starts by default.
 type Hello struct {
 	Proto       int             `json:"proto"`
 	MinProto    int             `json:"min_proto"`
@@ -76,6 +79,7 @@ type Hello struct {
 	Kept        *model.HostKept `json:"kept,omitempty"`
 	Tmux        *model.HostTmux `json:"tmux,omitempty"`
 	InstalledBy string          `json:"installed_by,omitempty"`
+	Home        string          `json:"home,omitempty"`
 }
 
 // Owner is the attn whose node h's is: the one its log follows, else,

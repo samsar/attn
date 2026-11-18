@@ -37,6 +37,7 @@ var contractErrors = []struct {
 	{"not-answering", node.ErrNotAnswering, http.StatusServiceUnavailable},
 	{"no-process", node.ErrNoProcess, http.StatusNotFound},
 	{"no-run", node.ErrNoRun, http.StatusNotFound},
+	{"no-folder", node.ErrNoFolder, http.StatusNotFound},
 	{"no-harness", node.ErrNoHarness, http.StatusConflict},
 	{"cant-start", node.ErrCantStart, http.StatusConflict},
 	{"cant-begin", node.ErrCantBegin, http.StatusConflict},

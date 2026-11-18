@@ -52,13 +52,17 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	if n.runtime == nil {
 		return node.Started{}, fmt.Errorf("%w: this node has no runtime", node.ErrCantStart)
 	}
+	spec, err := n.inPlace(ctx, spec)
+	if err != nil {
+		return node.Started{}, err
+	}
 	run, err := n.runSpec(spec)
 	if err != nil {
 		return node.Started{}, err
 	}
 	host, err := n.runtime.Create(ctx, run)
 	switch {
-	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld):
+	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld), errors.Is(err, tmux.ErrNoScope):
 		return node.Started{}, fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	case err != nil:
 		return node.Started{}, err
@@ -92,6 +96,10 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 	pid, start, ok := node.ParseProcessKey(spec.Replace)
 	if !ok {
 		return node.Started{}, fmt.Errorf("%w: %q names no process", node.ErrNoRun, spec.Replace)
+	}
+	var err error
+	if spec.RunSpec, err = n.inPlace(ctx, spec.RunSpec); err != nil {
+		return node.Started{}, err
 	}
 	run, err := n.runSpec(spec.RunSpec)
 	if err != nil {

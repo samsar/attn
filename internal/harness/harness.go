@@ -187,6 +187,20 @@ type Usage struct {
 	SevenDay  *model.UsageWindow
 }
 
+// Authed is a harness that says whether it is signed in.
+type Authed interface {
+	// Auth asks the harness whether it is signed in, and how. An answer it
+	// can't read is an error, which stands for unknown.
+	Auth(ctx context.Context) (Auth, error)
+}
+
+// Auth is a harness's sign-in: whether it is signed in, and how, in its
+// own word (Claude's claude.ai or console). Nothing naming the account.
+type Auth struct {
+	SignedIn bool
+	Method   string
+}
+
 // Versioned is a harness whose installs report their version.
 type Versioned interface {
 	// InstalledVersion is the version of the harness executable at path, or ""

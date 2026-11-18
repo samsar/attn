@@ -47,14 +47,15 @@ type NodeOptions struct {
 	Home home.Home
 	// Log is the node's logger (NewLogger), writing to the home's node.log.
 	Log *slog.Logger
-	// NewNode builds the node to serve, as the daemon builds its own,
-	// logging to log.
-	NewNode func(log *slog.Logger) node.Node
+	// NewNode builds the node to serve, logging to log; kept is how the
+	// node is kept running, which decides where its tmux server starts
+	// (TmuxScope).
+	NewNode func(log *slog.Logger, kept model.HostKept) node.Node
 	// Executable is the file this attn runs, whose SHA-256 the handshake
 	// carries.
 	Executable string
-	// Tmux says what the node's runtime makes of the tmux it found, for
-	// the handshake; nil says nothing.
+	// Tmux says what the node's runtime makes of the tmux it would run,
+	// asked at each handshake; nil says nothing.
 	Tmux func(ctx context.Context) model.HostTmux
 
 	// LockWait is how long to retry a held lock; zero means 2s.
@@ -109,7 +110,8 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 	if err != nil {
 		log.Warn("can't hash the node's binary; its handshake says no hash", "err", err)
 	}
-	n := opts.NewNode(log)
+	kept := keptBy(os.Getenv, ownCgroup())
+	n := opts.NewNode(log, kept)
 	info := n.Info()
 	info.ID = id
 	logged, err := nodelog.Open(n, nodelog.Options{Dir: h.NodeLogDir(), Node: id, Log: log})
@@ -122,16 +124,20 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 		}
 	}()
 	hello := wire.Self(info, hash)
-	kept := keptBy(os.Getenv, ownCgroup())
 	hello.Kept = &kept
-	if opts.Tmux != nil {
-		t := opts.Tmux(ctx)
-		hello.Tmux = &t
+	if hello.Home, err = os.UserHomeDir(); err != nil {
+		log.Warn("can't find the home folder; the handshake names none", "err", err)
 	}
 	srv := wire.NewServer(logged, hello, log)
 	// The handshake names who installed the node, so an attn whose daemon
 	// still dials it after attn host take moved it to another is refused.
 	srv.SetInstaller(func() string { return installedBy(h) })
+	if opts.Tmux != nil {
+		srv.SetSurvey(opts.Tmux)
+	}
+	if s, ok := n.(interface{ LookAtSignIn() }); ok {
+		srv.SetSignedIn(s.LookAtSignIn)
+	}
 	ln, err := listen(ctx, socket)
 	if err != nil {
 		return refusal(err, errNotASocket)

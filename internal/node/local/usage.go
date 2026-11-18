@@ -72,7 +72,7 @@ func (n *Node) refreshUsageIfDue(ctx context.Context) {
 // stale or not the signed-in account's. With no account signed in, or no
 // record read yet, a fetch can't help. Callers hold mu.
 func (n *Node) refreshDue(now time.Time) bool {
-	if n.metered == nil || !n.watched || n.refreshing {
+	if n.metered == nil || !n.watched || n.refreshing || n.served != nil {
 		return false
 	}
 	recent := !n.refreshStarted.IsZero() && now.Sub(n.refreshStarted) < refreshEvery

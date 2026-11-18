@@ -71,7 +71,7 @@ func runFakeNode() int {
 	close(n.gate)
 	err := ServeNode(ctx, NodeOptions{
 		Home: h, Log: slog.New(slog.NewJSONHandler(os.Stderr, nil)), Executable: os.Args[0],
-		NewNode: func(*slog.Logger) node.Node { return n },
+		NewNode: func(*slog.Logger, model.HostKept) node.Node { return n },
 	})
 	switch {
 	case errors.Is(err, ErrNodeRunning):
@@ -100,7 +100,7 @@ func serveNode(t *testing.T, h home.Home) *nodeRun {
 		defer close(r.done)
 		r.err = ServeNode(ctx, NodeOptions{
 			Home: h, Log: testLogger(t, &lockedBuffer{}), Executable: os.Args[0], LockWait: 100 * time.Millisecond,
-			NewNode: func(*slog.Logger) node.Node { return newGatedNode() },
+			NewNode: func(*slog.Logger, model.HostKept) node.Node { return newGatedNode() },
 			Tmux:    func(context.Context) model.HostTmux { return testTmux },
 		})
 	}()
@@ -174,7 +174,7 @@ func TestServeNode(t *testing.T) {
 		t.Errorf("node/log mode %o, want 0700", mode)
 	}
 	err := ServeNode(t.Context(), NodeOptions{Home: h, Log: testLogger(t, &lockedBuffer{}), LockWait: 100 * time.Millisecond,
-		NewNode: func(*slog.Logger) node.Node { return newGatedNode() }})
+		NewNode: func(*slog.Logger, model.HostKept) node.Node { return newGatedNode() }})
 	if !errors.Is(err, ErrNodeRunning) || err.Error() != fmt.Sprintf("attn node already serves this home (pid %d)", os.Getpid()) {
 		t.Errorf("a second node: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestADaemonAndANodeNeverShareAHome(t *testing.T) {
 	other := shortHome(t)
 	d := startDaemon(t, other)
 	d.waitForFirstPoll(t)
-	err = ServeNode(t.Context(), NodeOptions{Home: other, Log: testLogger(t, &lockedBuffer{}), NewNode: func(*slog.Logger) node.Node { return newGatedNode() }})
+	err = ServeNode(t.Context(), NodeOptions{Home: other, Log: testLogger(t, &lockedBuffer{}), NewNode: func(*slog.Logger, model.HostKept) node.Node { return newGatedNode() }})
 	if _, refused := errors.AsType[*Refusal](err); !refused || !errors.Is(err, ErrDaemonServes) || !strings.Contains(err.Error(), "each would take half the hooks its spool holds") {
 		t.Errorf("a node in a daemon's home: %v, want a refusal", err)
 	}

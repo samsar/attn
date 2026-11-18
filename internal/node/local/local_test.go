@@ -42,6 +42,10 @@ type fakeObserver struct {
 	rechecks  []string
 	refresh   func(ctx context.Context) error
 	refreshes int
+	// auths are Auth's answers, one each, the last kept; authErr fails it.
+	auths   []harness.Auth
+	authErr error
+	asked   int
 
 	settings    string
 	usageFile   string
@@ -77,6 +81,17 @@ var idleRun = node.Run{
 }
 
 func (f *fakeObserver) ID() string { return f.claudeAdapter().ID() }
+
+func (f *fakeObserver) Auth(context.Context) (harness.Auth, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	if f.authErr != nil {
+		return harness.Auth{}, f.authErr
+	}
+	auth := f.auths[min(f.asked, len(f.auths))-1]
+	return auth, nil
+}
 
 func (f *fakeObserver) Name() string { return f.claudeAdapter().Name() }
 

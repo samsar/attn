@@ -13,6 +13,8 @@ import (
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -66,13 +68,16 @@ its handshake.`,
 			if err != nil {
 				return err
 			}
-			opts, err := daemonOptions(h, log)
+			m, err := thisMachine(h, log)
 			if err != nil {
 				log.Error("node failed", "err", err)
 				return err
 			}
 			err = daemon.ServeNode(cmd.Context(), daemon.NodeOptions{
-				Home: h, Log: log, NewNode: opts.NewNode, Executable: opts.Executable.Path, Tmux: tmuxSurvey(h),
+				Home: h, Log: log, Executable: m.exe.Path, Tmux: tmuxSurvey(h),
+				NewNode: func(log *slog.Logger, kept model.HostKept) node.Node {
+					return m.node(log, &local.Served{LoginEnv: daemon.HostLoginEnv}, daemon.TmuxScope(h, kept))
+				},
 			})
 			switch {
 			case errors.Is(err, daemon.ErrNodeRunning):
