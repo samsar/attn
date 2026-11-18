@@ -788,8 +788,8 @@ func TestDoctorOnTmux(t *testing.T) {
 }
 
 // attn attach on an agent attn started on a host becomes ssh -t there,
-// running attn attach on its run there (--board from the board, never
-// --synced, and ssh drawing on the terminal), the agent marked read first;
+// running attn attach on its run there (--board from the board, with
+// --synced as given, and ssh drawing on the terminal), the agent marked read first;
 // by its agent's id or its run id named after the host. A host that isn't answering is refused before ssh.
 func TestAttachOnAHost(t *testing.T) {
 	fleet := &vmFleet{vm: model.HostConnected}
@@ -812,7 +812,8 @@ func TestAttachOnAHost(t *testing.T) {
 	}{
 		{[]string{"attach", id}, ssh("r-0123456789ab")},
 		{[]string{"attach", "--board", id}, ssh("--board", "r-0123456789ab")},
-		{[]string{"attach", "--board", "--synced", id}, ssh("--board", "r-0123456789ab")},
+		{[]string{"attach", "--board", "--synced", id}, ssh("--board", "--synced", "r-0123456789ab")},
+		{[]string{"attach", "--board", "--synced", "vm/r-0123456789ab"}, ssh("--board", "--synced", "r-0123456789ab")},
 		{[]string{"attach", "vm/r-0123456789ab"}, ssh("r-0123456789ab")},
 	} {
 		cli := &testCLI{t: t, term: true, side: newFakeSide(), fleet: fleet}

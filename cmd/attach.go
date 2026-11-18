@@ -103,7 +103,7 @@ off.`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if m := hostRunPattern.FindStringSubmatch(args[0]); m != nil {
-				return attachOnHost(cmd.Context(), d, m[1], m[2], board, func() {})
+				return attachOnHost(cmd.Context(), d, m[1], m[2], board, synced, func() {})
 			}
 			if board {
 				return attachInBoard(cmd.Context(), d, args[0], synced)
@@ -158,7 +158,7 @@ func attach(ctx context.Context, d deps, ref, beside string) error {
 			return err
 		}
 		if m := hostRunPattern.FindStringSubmatch(agent.RunID); m != nil {
-			return attachOnHost(ctx, d, m[1], m[2], false, seen)
+			return attachOnHost(ctx, d, m[1], m[2], false, false, seen)
 		}
 		run = agent.RunID
 	}
@@ -212,7 +212,7 @@ func attachInBoard(ctx context.Context, d deps, ref string, synced bool) error {
 			return err
 		}
 		if m := hostRunPattern.FindStringSubmatch(agent.RunID); m != nil {
-			return attachOnHost(ctx, d, m[1], m[2], true, seen)
+			return attachOnHost(ctx, d, m[1], m[2], true, synced, seen)
 		}
 		run = agent.RunID
 	}
@@ -239,12 +239,13 @@ func attachInBoard(ctx context.Context, d deps, ref string, synced bool) error {
 
 // attachOnHost replaces this process with ssh -t to host, running attn
 // attach there on run, its run id: in this terminal, or, with board, in the
-// board's own (--board, never --synced: no frame is held across ssh). The
+// board's own (--board, and --synced with synced: the board's frame is held
+// as it is locally, the update sequences passing through ssh). The
 // argv is built from config.yaml's destination and a checked run id, never
 // from the host's words; seen marks the agent read first. A host that
 // isn't answering is refused at once, before ssh. Another terminal showing
 // the agent there lets go of it, as attn attach there detaches others.
-func attachOnHost(ctx context.Context, d deps, host, run string, board bool, seen func()) error {
+func attachOnHost(ctx context.Context, d deps, host, run string, board, synced bool, seen func()) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
@@ -269,6 +270,9 @@ func attachOnHost(ctx context.Context, d deps, host, run string, board bool, see
 	args := []string{"attach"}
 	if board {
 		args = append(args, "--board")
+		if synced {
+			args = append(args, "--synced")
+		}
 	}
 	argv, err := side.Terminal(append(args, run)...)
 	if err != nil {

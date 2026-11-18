@@ -211,8 +211,9 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 	}
 	// The board's own Enter: attn attach --board there, with no daemon on box
 	// to say its line, which shows the detach key alone. As from the board,
-	// the terminal is stdin alone: stdout is the board's to read.
-	enter := exec.Command(s.bin, "attach", "--board", agent.ID)
+	// the terminal is stdin alone: stdout is the board's to read; and, as
+	// from a board in a terminal with synchronized updates, the frame is held.
+	enter := exec.Command(s.bin, "attach", "--board", "--synced", agent.ID)
 	var boardReads bytes.Buffer
 	enter.Stdout = &boardReads
 	board := runIn(t, enter, withTerm(s.env, "xterm-256color"))
