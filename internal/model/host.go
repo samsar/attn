@@ -63,6 +63,35 @@ type Host struct {
 	// Upgrade is attn putting this Mac's build on the host: under way while
 	// the host is upgrading, else the last that failed.
 	Upgrade *HostUpgrade `json:"upgrade,omitempty"`
+	// Home is the host's user's home folder, as its node's handshake says,
+	// where a new agent there starts by default.
+	Home string `json:"home,omitempty"`
+	// Harnesses is each harness there as its node last said, while it
+	// answers.
+	Harnesses []HostHarness `json:"harnesses,omitempty"`
+}
+
+// HostHarness is a harness on a host as its node says: its id and name,
+// its version, whether it is signed in and how (absent where the node
+// can't tell), and whether attn's hooks run there.
+type HostHarness struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Version  string `json:"version,omitempty"`
+	SignedIn *bool  `json:"signed_in,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Hooks    bool   `json:"hooks"`
+}
+
+// SignedOut reports whether harness id there says it isn't signed in; an
+// answer the node couldn't read, or none, isn't.
+func (h Host) SignedOut(id string) bool {
+	for _, hh := range h.Harnesses {
+		if hh.ID == id {
+			return hh.SignedIn != nil && !*hh.SignedIn
+		}
+	}
+	return false
 }
 
 // Ways a node is kept running.

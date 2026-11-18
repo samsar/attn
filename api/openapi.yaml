@@ -4401,6 +4401,41 @@ components:
           $ref: "#/components/schemas/HostTmux"
         upgrade:
           $ref: "#/components/schemas/HostUpgrade"
+        home:
+          type: string
+          description: The host's user's home folder, as its node's handshake says, where a new agent there starts by default (`~` in the board's folder picker).
+        harnesses:
+          type: array
+          items:
+            $ref: "#/components/schemas/HostHarness"
+          description: Each harness on the host as its node last said, while it is connected.
+    HostHarness:
+      type: object
+      description: A harness on a host, as its node says.
+      required: [id, name, hooks]
+      properties:
+        id:
+          type: string
+          description: The harness's id (`claude`).
+        name:
+          type: string
+          description: Its name (`Claude Code`).
+        version:
+          type: string
+          description: Its installed version, where the node can tell.
+        signed_in:
+          type: boolean
+          description: |
+            Whether it says it is signed in there (Claude's `claude auth
+            status`); absent where the node can't tell. Starting or
+            resuming an agent there is refused while it is false, naming
+            `attn host signin <host>`.
+        method:
+          type: string
+          description: How it is signed in, in its own word (`claude.ai`, `console`).
+        hooks:
+          type: boolean
+          description: Whether attn's hooks run there.
     HostKept:
       type: object
       description: How the node keeps running, as its last handshake said.

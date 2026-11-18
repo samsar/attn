@@ -726,6 +726,9 @@ func (specHosts) Hosts() []model.Host {
 			Kept:    &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
 			Tmux:    &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
 			Upgrade: &model.HostUpgrade{To: "test (abc1234)", Step: "pushing the build", Since: testNow, Failed: "the host took no byte for 1m0s"}},
+		{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@lab.example", Home: "/home/dev",
+			Node:      &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},
+			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai", Hooks: true}}},
 	}
 }
 

@@ -686,6 +686,31 @@ func TestTheHandshakeCarriesTheHarnesses(t *testing.T) {
 	})
 }
 
+// A connected host's status names its home folder, from the handshake, and
+// each harness there as its node's health says: its version, its sign-in
+// (none where the node can't tell) and its hooks, the node's words
+// cleaned.
+func TestAHostsHarnessesAndHome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		signedIn := false
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{
+				Harness: "claude", Version: "2.1.322\x1b[31m", SignedIn: &signedIn, Method: "", Hooks: model.Hooks{Installed: true},
+			}}}}
+		}
+		h := hello(n)
+		h.Home = "/home/dev"
+		l := serve(t, n, h)
+		awaitState(t, l.remote, model.HostConnected)
+		got := l.remote.Status()
+		want := []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322[31m", SignedIn: &signedIn, Hooks: true}}
+		if got.Home != "/home/dev" || !reflect.DeepEqual(got.Harnesses, want) || !got.SignedOut("claude") || got.SignedOut("opencode") {
+			t.Errorf("the host's home %q and harnesses %+v; want %+v", got.Home, got.Harnesses, want)
+		}
+	})
+}
+
 // The skew assumes the node answered halfway through the call.
 func TestSkew(t *testing.T) {
 	sent := time.Unix(1791858000, 0)

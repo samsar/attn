@@ -199,7 +199,10 @@ func (r *Remote) Status() model.Host {
 			ID: r.hello.Info.ID, Machine: r.hello.Info.Host, OS: r.hello.OS, Arch: r.hello.Arch,
 			Version: r.hello.Version, Commit: r.hello.Commit, Hash: r.hello.Hash, SkewMS: r.skew.Milliseconds(),
 		}
-		h.Kept, h.Tmux = r.hello.Kept, r.hello.Tmux
+		h.Kept, h.Tmux, h.Home = r.hello.Kept, r.hello.Tmux, r.hello.Home
+	}
+	if r.state == model.HostConnected {
+		h.Harnesses = r.harnesses()
 	}
 	if r.gap != nil {
 		gap := *r.gap
@@ -210,6 +213,23 @@ func (r *Remote) Status() model.Host {
 		h.Upgrade = &upgrade
 	}
 	return h
+}
+
+// harnesses is each harness the node's handshake names, as its last
+// snapshot's health says, its words cleaned. Callers hold mu.
+func (r *Remote) harnesses() []model.HostHarness {
+	out := make([]model.HostHarness, 0, len(r.hello.Info.Harnesses))
+	for _, hi := range r.hello.Info.Harnesses {
+		health := r.snap.Health.Harness(hi.ID)
+		hh := model.HostHarness{ID: hi.ID, Name: hi.Name, Version: textutil.Clean(health.Version, maxWordRunes),
+			Method: textutil.Clean(health.Method, maxWordRunes), Hooks: health.Hooks.Installed}
+		if health.SignedIn != nil {
+			signedIn := *health.SignedIn
+			hh.SignedIn = &signedIn
+		}
+		out = append(out, hh)
+	}
+	return out
 }
 
 // Run keeps the host connected until ctx ends, redialing after a backoff
@@ -483,6 +503,9 @@ func (r *Remote) upgradeStep(step string) {
 // cuts each short, since they are shown and logged.
 func cleaned(h Hello) Hello {
 	words := []*string{&h.Version, &h.Commit, &h.Date, &h.Hash, &h.OS, &h.Arch, &h.Info.ID, &h.Info.Host, &h.InstalledBy}
+	if h.Home = textutil.Clean(h.Home, maxWhyRunes); !filepath.IsAbs(h.Home) {
+		h.Home = ""
+	}
 	if h.Log != nil {
 		log := *h.Log
 		h.Log = &log

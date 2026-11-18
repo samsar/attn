@@ -42,10 +42,11 @@ func newHostListCmd(d deps) *cobra.Command {
 		Long: `List every host attn holds, this Mac (local) first: how attn reaches it,
 whether its node answers (connecting, connected, offline since when,
 refused), and its node as its handshake says: the machine, its system,
-its build, and how far its clock is from this Mac's; then why each host
-that isn't connected isn't, and the last gap in what attn read of each
-host's log (what its node logged that attn couldn't have, and took the
-view after).
+its build, and how far its clock is from this Mac's; then how each ssh
+host runs, each harness there with its version and whether it is signed
+in, why each host that isn't connected isn't, and the last gap in what
+attn read of each host's log (what its node logged that attn couldn't
+have, and took the view after).
 --json prints them as the API serves them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -92,6 +93,9 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 	for _, h := range hosts {
 		if h.SSH != "" {
 			whys = append(whys, h.Name+": "+sshWords(h))
+		}
+		for _, hh := range h.Harnesses {
+			whys = append(whys, h.Name+": "+harnessWords(h.Name, hh))
 		}
 	}
 	for _, h := range hosts {
@@ -142,6 +146,23 @@ func sshWords(h model.Host) string {
 		words = append(words, tmuxWords(*h.Tmux))
 	}
 	return strings.Join(words, " · ")
+}
+
+// harnessWords says a host's harness's version and sign-in: Claude Code
+// 2.1.322 · signed in (claude.ai), or not, with the command that signs it
+// in. A sign-in the node couldn't read goes unsaid.
+func harnessWords(host string, hh model.HostHarness) string {
+	words := strings.TrimSpace(hh.Name + " " + hh.Version)
+	switch {
+	case hh.SignedIn == nil:
+	case *hh.SignedIn && hh.Method != "":
+		words += " · signed in (" + hh.Method + ")"
+	case *hh.SignedIn:
+		words += " · signed in"
+	default:
+		words += " · not signed in: attn host signin " + host
+	}
+	return words
 }
 
 func keptWords(k model.HostKept) string {
