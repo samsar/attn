@@ -35,7 +35,7 @@ func (s *State) ApplyHost(rec node.HostRecord, now time.Time) (bool, error) {
 		return false, err
 	}
 	at := recordTime(rec.Position.At, was.At, now)
-	s.taking = &node.Host{Name: rec.Host, Answering: true, Harnesses: rec.Harnesses}
+	s.taking = &node.Host{Name: rec.Host, Answering: true, Harnesses: rec.Harnesses, Hooked: rec.Hooked}
 	defer func() { s.taking = nil }()
 	next, b, err := s.observe(node.Snapshot{Runs: s.placed(rec.Runs, rec.Host), Exits: rec.Exits}, rec.Host, at)
 	if err != nil {

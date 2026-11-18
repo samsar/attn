@@ -652,7 +652,7 @@ func (s *State) before(a agent) (doing, bool) {
 func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (agent, error) {
 	restarted, moved := s.restartEnds(a), s.moveEnds(a)
 	exit := snap.Exits[a.run]
-	if exit == "" && s.healthOf(a.rec.Harness).Hooks.Installed && !s.heard[a.run].IsZero() {
+	if exit == "" && s.hooked(a.rec) && !s.heard[a.run].IsZero() {
 		exit = model.ExitVanished
 	}
 	if err := writeRunEnded(b, a, now, runPayload{Exit: exit, Restart: restarted, Move: moved}); err != nil {

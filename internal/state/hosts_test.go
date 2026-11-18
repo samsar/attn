@@ -342,3 +342,34 @@ func TestJudgedPerHost(t *testing.T) {
 		t.Errorf("the box's idle server: %+v", j)
 	}
 }
+
+// A reply to an agent on a host needs attn's hooks there, as that host's
+// node says, not this Mac's: refused, naming attn host add --hooks, while
+// its Claude there runs none, and taken once it does, whatever this Mac's
+// Claude runs.
+func TestARepliesHooksAreItsHosts(t *testing.T) {
+	r := hosted(withSession(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), "session-box"), "box/r-000000000007")
+	r.Host, r.Terminal, r.TTY = "box", "", ""
+	for _, c := range []struct {
+		hooked []string
+		says   string
+	}{
+		{nil, "attn's hooks aren't in Claude's settings on box, and they are how Claude says it took a reply: attn host add box --hooks puts them there"},
+		{[]string{"claude"}, ""},
+	} {
+		f := newFixture(t)
+		box := answering
+		box.Hooked = c.hooked
+		snap := onBox(box, r)
+		snap.Health = withClaude(snap.Health, func(h *node.HarnessHealth) { h.Hooks.Installed = false })
+		f.Apply(snap, t0)
+		a, _ := f.agentByID(boxed("pid:7:7"))
+		_, err := f.BeginReply(a.ID, model.ReplyRequest{Text: "yes", Turn: a.Turn}, "k-1", t0.Add(time.Second))
+		switch {
+		case c.says != "" && (!errors.Is(err, ErrCantReply) || err.Error() != c.says):
+			t.Errorf("hooked %q: %v; want %q", c.hooked, err, c.says)
+		case c.says == "" && err != nil:
+			t.Errorf("hooked %q: %v", c.hooked, err)
+		}
+	}
+}

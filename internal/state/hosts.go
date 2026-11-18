@@ -98,6 +98,16 @@ func (s *State) runsHarness(host, harness string) bool {
 	return false
 }
 
+// hooked reports whether the harness of rec's agent runs attn's hooks on
+// its host: on this Mac as its health says, on a host as its node last
+// said. Callers hold mu.
+func (s *State) hooked(rec store.Agent) bool {
+	if rec.Host == s.opts.NodeID {
+		return s.healthOf(rec.Harness).Hooks.Installed
+	}
+	return slices.Contains(s.reachOf(rec.Host).host.Hooked, rec.Harness)
+}
+
 // asUnknown returns a, an agent its host doesn't show, as shown meanwhile:
 // its run open, its activity unknown with detail saying why, all else as
 // last seen.

@@ -545,7 +545,9 @@ type Snapshot struct {
 // node's harness ids from the handshake while it answers; its runs may name
 // only these. Log is the host's log position its runs are at while it
 // answers, with every earlier record already handed to the control plane
-// (HostLogs); zero for a node without a log.
+// (HostLogs); zero for a node without a log. Hooked lists those of its
+// harnesses that run attn's hooks, as its node last said, while it
+// answers.
 type Host struct {
 	Name      string
 	Answering bool
@@ -553,7 +555,19 @@ type Host struct {
 	Why       string
 	Stale     bool
 	Harnesses []string
+	Hooked    []string
 	Log       Position
+}
+
+// HookedIn lists the ids of h's harnesses that run attn's hooks.
+func (h Health) HookedIn() []string {
+	var ids []string
+	for _, hh := range h.Harnesses {
+		if hh.Hooks.Installed {
+			ids = append(ids, hh.Harness)
+		}
+	}
+	return ids
 }
 
 // Stale reports whether h gives no view fit to judge runs by: too old, or
@@ -715,10 +729,12 @@ type Position struct {
 // writes nothing itself. Rewound says the host's log is behind the committed
 // position in its epoch (it lost records, e.g. a restored disk), so this
 // position replaces the committed one though it lies before it. Harnesses
-// lists the host node's harness ids from its handshake.
+// lists the host node's harness ids from its handshake, Hooked those that
+// run attn's hooks, as its node last said.
 type HostRecord struct {
 	Host      string
 	Harnesses []string
+	Hooked    []string
 	Position  Position
 	Base      bool
 	Rewound   bool

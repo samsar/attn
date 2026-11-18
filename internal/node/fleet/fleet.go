@@ -179,7 +179,7 @@ func shown(m Member) (node.Host, node.Snapshot) {
 		return h, node.Snapshot{}
 	}
 	theirs := m.Snapshot()
-	h.Stale, h.Harnesses = node.Stale(theirs.Health), m.Info().HarnessIDs()
+	h.Stale, h.Harnesses, h.Hooked = node.Stale(theirs.Health), m.Info().HarnessIDs(), theirs.Health.HookedIn()
 	return h, theirs
 }
 
@@ -251,11 +251,11 @@ func (f *Fleet) Pending() []node.HostRecord {
 		if !ok {
 			continue
 		}
-		harnesses := m.Info().HarnessIDs()
+		harnesses, hooked := m.Info().HarnessIDs(), m.Snapshot().Health.HookedIn()
 		for _, rec := range l.Pending() {
 			exits := map[string]model.Exit{}
 			f.exitsOn(m.Name(), rec.Exits, exits)
-			rec.Host, rec.Harnesses, rec.Runs, rec.Exits = m.Name(), harnesses, f.named(m.Name(), rec.Runs), exits
+			rec.Host, rec.Harnesses, rec.Hooked, rec.Runs, rec.Exits = m.Name(), harnesses, hooked, f.named(m.Name(), rec.Runs), exits
 			out = append(out, rec)
 		}
 	}

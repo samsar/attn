@@ -132,7 +132,9 @@ func (s *State) cantReply(a agent) string {
 			where = name
 		}
 		return "it runs in " + where + ", which attn doesn't type into: attn replies only to the agents it started (attn new)"
-	case !s.healthOf(a.rec.Harness).Hooks.Installed:
+	case !s.hooked(a.rec) && s.remote(a):
+		return "attn's hooks aren't in Claude's settings on " + a.rec.Host + ", and they are how Claude says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
+	case !s.hooked(a.rec):
 		return "attn's hooks aren't installed, and they are how Claude says it took a reply: run attn install hooks"
 	case s.inFlight(a.rec.ID):
 		return "a reply to it is on its way already: wait for Claude to take it"
