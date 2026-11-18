@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
@@ -76,6 +78,10 @@ type deps struct {
 	// way); chdir moves it, as attn shell does before exec.
 	exec  func(path string, argv, env []string) error
 	chdir func(dir string) error
+	// drawOnStdin points stdout at the terminal on stdin, which the board
+	// hands attn attach --board while it reads stdout itself: ssh, unlike
+	// tmux, draws on stdout.
+	drawOnStdin func() error
 	// loginShell is SHELL, else the account's shell.
 	loginShell func(ctx context.Context) (string, error)
 	// openCodeTUIs lists the running OpenCode TUIs, which doctor checks for
@@ -145,12 +151,13 @@ func defaultDeps() deps {
 		tmux: func(h home.Home) tmuxServer {
 			return tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 		},
-		where:      func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) },
-		shells:     locate.Shells{Proc: platform.ProcInfo},
-		ghosttyTab: tui.GhosttyTab,
-		rexWindow:  tui.RexWindow,
-		exec:       syscall.Exec,
-		chdir:      os.Chdir,
+		where:       func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) },
+		shells:      locate.Shells{Proc: platform.ProcInfo},
+		ghosttyTab:  tui.GhosttyTab,
+		rexWindow:   tui.RexWindow,
+		exec:        syscall.Exec,
+		chdir:       os.Chdir,
+		drawOnStdin: func() error { return unix.Dup2(0, 1) },
 		loginShell: func(ctx context.Context) (string, error) {
 			return shellenv.Shell(ctx, procutil.Run, os.Environ(), shellenv.UserName())
 		},

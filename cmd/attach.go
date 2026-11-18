@@ -274,6 +274,14 @@ func attachOnHost(ctx context.Context, d deps, host, run string, board bool, see
 	if err != nil {
 		return err
 	}
+	// The board reads what attn attach says on stdout, and the terminal is
+	// stdin, where tmux draws; ssh draws on stdout, so it gets the terminal.
+	// ssh's own words, on stderr, still come to the board.
+	if board {
+		if err := d.drawOnStdin(); err != nil {
+			return fmt.Errorf("can't give ssh the terminal: %w", err)
+		}
+	}
 	seen()
 	if err := d.exec(argv[0], argv, d.environ()); err != nil {
 		return fmt.Errorf("run %s: %w", argv[0], err)

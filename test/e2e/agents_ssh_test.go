@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -209,8 +210,12 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 		t.Errorf("detached: %v", err)
 	}
 	// The board's own Enter: attn attach --board there, with no daemon on box
-	// to say its line, which shows the detach key alone.
-	board := runIn(t, exec.Command(s.bin, "attach", "--board", agent.ID), withTerm(s.env, "xterm-256color"))
+	// to say its line, which shows the detach key alone. As from the board,
+	// the terminal is stdin alone: stdout is the board's to read.
+	enter := exec.Command(s.bin, "attach", "--board", agent.ID)
+	var boardReads bytes.Buffer
+	enter.Stdout = &boardReads
+	board := runIn(t, enter, withTerm(s.env, "xterm-256color"))
 	board.waitFor(t, "the agent's screen in the board's terminal", func(screen string) bool {
 		return strings.Contains(screen, hostedMark) && strings.Contains(screen, tmux.DetachKey)
 	})

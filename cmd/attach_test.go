@@ -789,8 +789,8 @@ func TestDoctorOnTmux(t *testing.T) {
 
 // attn attach on an agent attn started on a host becomes ssh -t there,
 // running attn attach on its run there (--board from the board, never
-// --synced), the agent marked read first; by its agent's id or its run id
-// named after the host. A host that isn't answering is refused before ssh.
+// --synced, and ssh drawing on the terminal), the agent marked read first;
+// by its agent's id or its run id named after the host. A host that isn't answering is refused before ssh.
 func TestAttachOnAHost(t *testing.T) {
 	fleet := &vmFleet{vm: model.HostConnected}
 	r := boardRuns()[1]
@@ -818,6 +818,11 @@ func TestAttachOnAHost(t *testing.T) {
 		cli := &testCLI{t: t, term: true, side: newFakeSide(), fleet: fleet}
 		if code := cli.run(c.args...); code != 0 || len(cli.execs) != 1 || !slices.Equal(cli.execs[0].argv, c.want) {
 			t.Errorf("attn %q: exit %d, ran %+v\n%s", c.args, code, cli.execs, cli.stderr.String())
+		}
+		// From the board, whose stdout is its own pipe, ssh draws on the
+		// terminal it hands over as stdin.
+		if board := slices.Contains(c.args, "--board"); (cli.drawnOnStdin == 1) != board {
+			t.Errorf("attn %q gave ssh the terminal %d times, want it from the board alone", c.args, cli.drawnOnStdin)
 		}
 	}
 	if a, ok := s.State.AgentOfRun(r.Key); !ok || a.Unread {

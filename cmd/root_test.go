@@ -123,7 +123,9 @@ type testCLI struct {
 	execs   []execCall
 	execErr error
 	chdirs  []string
-	place   locate.Place
+	// drawnOnStdin counts attn attach giving ssh the terminal on stdout.
+	drawnOnStdin int
+	place        locate.Place
 	// ghostty fakes Ghostty's answer for the focused terminal and rexWindow
 	// Rex's answer for a pane's window; ghosttyAsked and rexAsked record
 	// what was asked.
@@ -279,6 +281,10 @@ func (c *testCLI) deps() deps {
 		},
 		chdir: func(dir string) error {
 			c.chdirs = append(c.chdirs, dir)
+			return nil
+		},
+		drawOnStdin: func() error {
+			c.drawnOnStdin++
 			return nil
 		},
 		where: func(int) (locate.Place, error) { return c.place, nil },
