@@ -11,7 +11,7 @@ import (
 
 // The command palette with the real binary: : opens it, words find an
 // agent that Enter selects, the words staying on their row through no
-// match and back; ctrl+k opens it too, and ↓ alone reaches the themes. A
+// match and back; 3, 4 and 1 switch views; ctrl+k opens it too, and ↓ alone reaches the themes. A
 // selected theme previews (setting the terminal's background) and Enter
 // saves it in config.yaml, keeping other lines; a theme saved by hand
 // applies to the open board; the background is restored on quit. In the
@@ -72,6 +72,20 @@ func TestPalette(t *testing.T) {
 	b.waitForAgents(t, 2)
 	b.send(t, "d")
 	b.waitFor(t, "── board › agent  "+beta.name)
+	b.send(t, "\x1b")
+	b.waitForAgents(t, 2)
+
+	// 3, 4 and 1 switch to the chief's view, its memory and the board, the
+	// rule naming them; Esc from the chief's view goes to the board.
+	b.waitFor(t, "── board  chief  memory ─")
+	b.send(t, "3")
+	b.waitFor(t, "the chief of staff's desk, beside the board")
+	b.send(t, "4")
+	b.waitFor(t, "the chief's notes, newest first")
+	b.send(t, "1")
+	b.waitForAgents(t, 2)
+	b.send(t, "3")
+	b.waitFor(t, "the chief of staff's desk, beside the board")
 	b.send(t, "\x1b")
 	b.waitForAgents(t, 2)
 
