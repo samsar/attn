@@ -115,7 +115,7 @@ func (s *sshSide) Terminal(args ...string) ([]string, error) { return s.conn.Ter
 func newHostAddCmd(d deps) *cobra.Command {
 	var linger, hooks bool
 	cmd := &cobra.Command{
-		Use:   "add <name> ssh <destination>",
+		Use:   "add <name> [ssh <destination>]",
 		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
 		Long: `Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
 hold it beside this Mac. The destination is as ssh takes it: an alias of
@@ -133,13 +133,18 @@ turn reaches the board at once (--hooks answers yes; with no terminal the
 answer is no); attn host remove takes out exactly what it put in. Last,
 it says what the host has for agents, as attn doctor --host does.
 Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
-if you say so. Run again, it puts right what it finds wrong.`,
-		Args: cobra.ExactArgs(3),
+if you say so. Run again, it puts right what it finds wrong: for a host
+config.yaml names, its name alone will do (attn host add <name> --hooks).`,
+		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if args[1] != "ssh" {
+			p := putting{name: args[0], linger: linger, hooks: hooks}
+			switch {
+			case len(args) == 3 && args[1] == "ssh":
+				p.dest = args[2]
+			case len(args) != 1:
 				return fmt.Errorf("attn host add takes ssh hosts: attn host add %s ssh <destination>; an exec host is written in config.yaml by hand", args[0])
 			}
-			return d.putOn(cmd.Context(), putting{name: args[0], dest: args[2], linger: linger, hooks: hooks})
+			return d.putOn(cmd.Context(), p)
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
@@ -292,7 +297,11 @@ func (p *putting) checkConfig() error {
 		p.repair = true
 	}
 	if p.dest == "" {
-		return fmt.Errorf("config.yaml names no %s: attn host take %s ssh <destination>", p.name, p.name)
+		verb := "add"
+		if p.take {
+			verb = "take"
+		}
+		return fmt.Errorf("config.yaml names no %s: attn host %s %s ssh <destination>", p.name, verb, p.name)
 	}
 	if !config.ValidDestination(p.dest) {
 		return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255", p.dest)

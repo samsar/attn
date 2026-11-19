@@ -209,6 +209,12 @@ func TestHostAdd(t *testing.T) {
 		t.Errorf("a repair: %s; steps %q", c.stdout.String(), side.steps)
 	}
 	side.steps = nil
+	c.run("host", "add", "vm", "--hooks")
+	if !strings.Contains(c.stdout.String(), "vm: in config.yaml already; vm connected\non vm:\n") ||
+		!slices.Equal(side.steps, []string{"probe", "install", "hooks", "hello", "close", "doctor"}) || !slices.Equal(side.hooks, []bool{false, false, true}) {
+		t.Errorf("a repair by the name alone: %s%s; steps %q, hooks %v", c.stdout.String(), c.stderr.String(), side.steps, side.hooks)
+	}
+	side.steps = nil
 	c.fleet.set(model.HostOffline)
 	c.run("host", "add", "vm", "ssh", "dev@vm.example")
 	if !strings.Contains(c.stdout.String(), "vm: in config.yaml already; restarted the daemon; vm connected\non vm:\n") ||
@@ -224,6 +230,8 @@ func TestHostAdd(t *testing.T) {
 		{"another destination", "hosts:\n  vm: {ssh: dev@other}\n", []string{"vm", "ssh", "dev@vm.example"}, "vm is ssh dev@other in config.yaml: attn host remove vm first"},
 		{"an exec host's name", "hosts:\n  vm: {exec: [ssh, vm]}\n", []string{"vm", "ssh", "dev@vm.example"}, "vm is an exec host in config.yaml"},
 		{"an exec host", "", []string{"vm", "exec", "ssh"}, "attn host add takes ssh hosts"},
+		{"a name config.yaml doesn't name", "", []string{"vm"}, "config.yaml names no vm: attn host add vm ssh <destination>"},
+		{"two words", "", []string{"vm", "ssh"}, "attn host add takes ssh hosts"},
 		{"a destination that is an option", "", []string{"vm", "ssh", "--", "-oProxyCommand=x"}, "isn't a destination attn passes to ssh"},
 		{"local", "", []string{"local", "ssh", "dev@vm"}, "isn't a host's name"},
 	} {
