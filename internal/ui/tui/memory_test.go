@@ -18,6 +18,15 @@ import (
 // its fetch taken in.
 func memoryModel(t *testing.T, w, h int) (Model, *fakeAPI) {
 	t.Helper()
+	m, api := memoryServed(t, w, h)
+	m, cmd := m.openMemory()
+	return send(t, m, cmd()), api
+}
+
+// memoryServed is the board with the daemon serving the chief's desk, its
+// memory and four notes, one of them forgotten.
+func memoryServed(t *testing.T, w, h int) (Model, *fakeAPI) {
+	t.Helper()
 	desk := deskAgent(false)
 	m, api, _ := chiefModel(t, chiefOf(&desk, true), w, h)
 	api.memory = model.Memory{
@@ -32,8 +41,7 @@ func memoryModel(t *testing.T, w, h int) (Model, *fakeAPI) {
 		{Scope: "you", Pos: 1, At: testNow.Add(-50 * time.Hour), Forgotten: true},
 		{Scope: "you", Pos: 0, At: testNow.Add(-74 * time.Hour), Source: "you", Text: "the canary lives in us-east"},
 	}
-	m, cmd := m.openMemory()
-	return send(t, m, cmd()), api
+	return m, api
 }
 
 // The chief's memory at each size: what it holds, every note newest first
@@ -48,7 +56,8 @@ func TestMemoryGolden(t *testing.T) {
 	}
 }
 
-// The palette opens the memory; Esc goes back to where it came from.
+// The palette opens the memory; Esc and q go to the board, from the chief's
+// view too.
 func TestMemoryFromThePalette(t *testing.T) {
 	m, _ := memoryModel(t, 120, 32)
 	if m.keyView() != model.KeyViewMemory || !strings.Contains(ansi.Strip(m.View().Content), "prefers squash merges, never rebases") {
@@ -58,9 +67,10 @@ func TestMemoryFromThePalette(t *testing.T) {
 		t.Errorf("Esc from the board's memory: chief %v, memory %v", m.chiefOpen, m.mem.open)
 	}
 	m, _ = memoryModel(t, 120, 32)
-	m.mem.fromChief = true
-	if m = press(t, m, "q"); !m.chiefOpen || m.mem.open {
-		t.Errorf("q from the chief's memory: chief %v, memory %v", m.chiefOpen, m.mem.open)
+	m, _ = m.openChief()
+	m, _ = m.openMemory()
+	if m = press(t, m, "q"); m.chiefOpen || m.mem.open {
+		t.Errorf("q from the memory opened over the chief's view: chief %v, memory %v", m.chiefOpen, m.mem.open)
 	}
 }
 

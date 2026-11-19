@@ -451,12 +451,13 @@ func orName(name, fallback string) string {
 // title to, to fit what goes on its right.
 const minLocationTitle = 24
 
-// agentLevels is the path from the board to the agent view: Archived if
-// opened from there, the agent, then a drilled-in conversation or work item.
+// agentLevels is the path to the agent view from the top-level view it was
+// opened from (the board, or the chief's view): Archived if opened from
+// there, the agent, then a drilled-in conversation or work item.
 func (m Model) agentLevels() []string {
-	levels := []string{"board", "agent"}
+	levels := []string{m.topView(), "agent"}
 	if m.archived.open {
-		levels = []string{"board", "archived", "agent"}
+		levels = []string{viewBoard, viewArchived, "agent"}
 	}
 	switch {
 	case m.open.drilled() && m.open.drill.item != "":
@@ -532,7 +533,7 @@ func (m Model) archivedOrder() []model.Agent {
 // editing, previous and next, then the other actions. Only back until the
 // agent is known (ok).
 func (m Model) agentKeys(a model.Agent, ok bool) []string {
-	back := []string{keys.Esc, "board ←"}
+	back := []string{keys.Esc, m.topView() + " ←"}
 	switch {
 	case m.open.drilled():
 		back[1] = "agent ←"

@@ -1,24 +1,24 @@
  ┌▌                                                                             
  └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
  ─▌                                                                           ─ 
-  ▌ ▲ 24 more lines                                                           s 
-  ▌   D       done                          shift+tab  previous tab           
-  ▌   X       drop (asks first)             1          Overview                 
- ━▌   e       edit card                     2 l        Transcript             ━ 
-  ▌                                         3          Conversations            
- ▕▌ IN A TRANSCRIPT                         4          Events                 ▏ 
- ▕▌   ⏎       whole output                  5          Background             ▏ 
- ▕▌ › F       follow it again                                                 ▏ 
-  ▌   t       timestamps                  ANYWHERE                              
-  ▌   g home  first                         ?          these keys               
- ▕▌   G end   last, following               : ctrl+k   the command palette    ▏ 
- ▕▌                                         ctrl+z     show less              ▏ 
- ▕▌                                         esc        back ←, always         ▏ 
-  ▌                                         ctrl+c     quit, always             
-  ▌                                                                             
-  ▌                                       IN THE KEYS VIEW                      
+  ▌ ▲ 25 more lines                                                           s 
+  ▌   X       drop (asks first)             1          Overview               
+  ▌   e       edit card                     2 l        Transcript               
+ ━▌                                         3          Conversations          ━ 
+  ▌ OUTSIDE AN AGENT'S VIEW                 4          Events                   
+ ▕▌   1       the board                     5          Background             ▏ 
+ ▕▌ › 3       the chief's view                                                ▏ 
+ ▕▌   4       the chief's memory          ANYWHERE                            ▏ 
+  ▌                                         ?          these keys               
+  ▌ IN A TRANSCRIPT                         : ctrl+k   the command palette      
+ ▕▌   ⏎       whole output                  ctrl+z     show less              ▏ 
+ ▕▌   F       follow it again               esc        back ←, always         ▏ 
+ ▕▌   t       timestamps                    ctrl+c     quit, always           ▏ 
+  ▌   g home  first                                                             
+  ▌   G end   last, following             IN THE KEYS VIEW                      
   ▌                                         r          rebind the one selected  
   ▌                                         ⌫          back to default          
   ▌                                                                             
- ─▌ Follow · on a transcript · default                                        ─ 
+  ▌ Chief's view · on the board, in Archived, in the chief's view and in the    
+ ─▌ chief's memory · default                                                  ─ 
   ▌                                                                           s 

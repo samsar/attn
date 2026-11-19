@@ -70,7 +70,7 @@ func TestTerminalTypesIntoTheSearch(t *testing.T) {
 	} {
 		b.typeKeys(t, step.sent, step.want)
 	}
-	if view := b.view.get(); !strings.Contains(view, " ── board ─") || !strings.Contains(view, "\n  /review · 2 of 12 match") {
+	if view := b.view.get(); !strings.Contains(view, " ── board  chief  memory ─") || !strings.Contains(view, "\n  /review · 2 of 12 match") {
 		t.Errorf("the board didn't narrow:\n%s", view)
 	}
 }

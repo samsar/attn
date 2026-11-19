@@ -566,17 +566,20 @@ func whileText(a model.Agent) string {
 }
 
 // viewItems is a row for each view reachable from here, except the current
-// one: the board, Archived, the chief view, the agent's tabs when there is
-// one (a, ok), and the keys (?).
+// one: the board, Archived, the chief view, its memory, the agent's tabs
+// when there is one (a, ok), and the keys (?). A top-level view's row names
+// its key where it acts, or back where back goes there.
 func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	inAgent := m.open.id != "" && !m.open.drilled()
+	// fromTop is the top-level view back goes to from here, if any: the one an
+	// agent's view was opened from, or, from Archived, the board.
+	fromTop, shown := "", m.topViewShown()
+	if m.open.id == "" && m.archived.open || inAgent && !m.archived.open {
+		fromTop = m.topView()
+	}
 	var items []paletteItem
-	if m.open.id != "" || m.archived.open || m.chiefOpen {
-		it := newItem(kindView, viewBoard, "Board", "", viewSynonyms[viewBoard])
-		if oneBack := m.open.id == "" || !m.archived.open && !m.open.drilled(); oneBack {
-			it.key = keys.Back
-		}
-		items = append(items, it)
+	if shown != viewBoard {
+		items = append(items, newItem(kindView, viewBoard, "Board", m.viewRowKey(keys.ViewBoard, fromTop == viewBoard), viewSynonyms[viewBoard]))
 	}
 	if !m.archived.open || m.open.id != "" {
 		it := newItem(kindView, viewArchived, "Archived", keys.Archived, viewSynonyms[viewArchived])
@@ -585,11 +588,11 @@ func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 		}
 		items = append(items, it)
 	}
-	if !m.chiefOpen || m.mem.open {
-		items = append(items, newItem(kindView, viewChief, "Chief", "", viewSynonyms[viewChief]))
+	if shown != viewChief {
+		items = append(items, newItem(kindView, viewChief, "Chief", m.viewRowKey(keys.ViewChief, fromTop == viewChief), viewSynonyms[viewChief]))
 	}
-	if !m.mem.open {
-		items = append(items, m.memoryItem())
+	if shown != memoryRow {
+		items = append(items, m.memoryItem(m.viewRowKey(keys.ViewMemory, fromTop == memoryRow)))
 	}
 	if ok {
 		for i, t := range tabs {
@@ -950,15 +953,8 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 	switch name {
 	case viewBoard:
-		var closed tea.Cmd
-		if m.open.id != "" {
-			closed = m.closeAgent()
-		}
-		m.archived, m.chiefOpen, m.mem = archivedView{}, false, memoryView{}
-		m.track()
-		return m, closed
+		return m.openBoard()
 	case viewChief:
-		m.mem = memoryView{}
 		return m.openChief()
 	case memoryRow:
 		return m.openMemory()
@@ -999,7 +995,8 @@ func (m Model) goToAgent(it paletteItem) (tea.Model, tea.Cmd) {
 	case it.kind == kindArchived:
 		return m.openAgent(it.agent, tabOverview)
 	}
-	m.archived, m.chiefOpen = archivedView{}, false
+	m.archived = archivedView{}
+	m.leaveChief()
 	m.selID = it.agent.ID
 	m.follow()
 	return m, nil

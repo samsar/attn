@@ -56,7 +56,7 @@ func TestBoardSearch(t *testing.T) {
 	if !m.search.typing {
 		t.Fatal("/ didn't start a search")
 	}
-	if got := statusWords(m); got != "/ enter keep · esc clear" || ruleWords(m) != "board" || locationWords(m) != "" {
+	if got := statusWords(m); got != "/ enter keep · esc clear" || ruleWords(m) != boardRule || locationWords(m) != "" {
 		t.Errorf("the box: %q, the rule %q, the location bar %q", got, ruleWords(m), locationWords(m))
 	}
 	m = typeText(t, m, "review")
@@ -93,7 +93,7 @@ func TestBoardSearch(t *testing.T) {
 
 	// Enter keeps it under board, and the keys act on the matches again.
 	m = press(t, m, "enter")
-	if got := statusWords(m); m.search.typing || ruleWords(m) != "board" || !strings.HasPrefix(locationWords(m), "/review · 2 of 12 match ~ chief") || !strings.Contains(got, "d details →") || !strings.Contains(got, "esc clear") {
+	if got := statusWords(m); m.search.typing || ruleWords(m) != boardRule || !strings.HasPrefix(locationWords(m), "/review · 2 of 12 match ~ chief") || !strings.Contains(got, "d details →") || !strings.Contains(got, "esc clear") {
 		t.Errorf("kept: %q, the location bar %q", got, locationWords(m))
 	}
 	if m = press(t, m, "l"); selectedTitle(m) != "SRE review notes" {
@@ -339,7 +339,7 @@ func TestLongSearchFits(t *testing.T) {
 // The staleness notice never hides a search: it replaces the location bar's
 // hints, both while typing and once kept, cut to the room the search (and
 // the crumbs under 24 rows) leave, and hidden when too little. On 24 rows or
-// more the rule says board regardless.
+// more the rule names the views regardless.
 func TestNoticeKeepsTheSearch(t *testing.T) {
 	for _, tt := range []struct {
 		w, h       int
@@ -350,7 +350,7 @@ func TestNoticeKeepsTheSearch(t *testing.T) {
 			bar := ansi.Strip(m.locationBar())
 			if tt.h < roomyHeight {
 				want = append(want, "board")
-			} else if ruleWords(m) != "board" {
+			} else if ruleWords(m) != boardRule {
 				t.Errorf("at %dx%d, %s, the rule %q", tt.w, tt.h, what, ruleWords(m))
 			}
 			for _, s := range want {
@@ -451,7 +451,10 @@ func TestSearchAtTheBottom(t *testing.T) {
 				if !zen {
 					m = switchZen(t, m)
 				}
-				path, words, match := "board", "review", "2 of 12 match"
+				path, words, match := boardRule, "review", "2 of 12 match"
+				if zen {
+					path = "board"
+				}
 				if where == "archived" {
 					var cmd tea.Cmd
 					m, cmd = pressCmd(t, m, "a")

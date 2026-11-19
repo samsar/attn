@@ -143,14 +143,14 @@ func TestPaletteRestarts(t *testing.T) {
 	}
 }
 
-// The board's rule says only board and its location bar only its keys,
+// The board's rule says only the views and its location bar only its keys,
 // however many agents are behind; an agent's view shows its Claude version
 // against the installed one, and its restart while one is open.
 func TestBoardSaysWhoIsBehind(t *testing.T) {
 	for _, f := range []fixture{behindFixture(t), cardFixture(t)} {
 		m := boardModel(t, f, 160, 40)
-		if words := locationWords(m); ruleWords(m) != "board" || !strings.HasPrefix(words, "~ chief") || strings.Contains(words, "Claude") {
-			t.Errorf("the rule %q, the location bar: %q, want board alone, then the keys", ruleWords(m), words)
+		if words := locationWords(m); ruleWords(m) != boardRule || !strings.HasPrefix(words, "~ chief") || strings.Contains(words, "Claude") {
+			t.Errorf("the rule %q, the location bar: %q, want the views alone, then the keys", ruleWords(m), words)
 		}
 	}
 

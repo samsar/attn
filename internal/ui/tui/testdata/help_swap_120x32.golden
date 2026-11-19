@@ -1,29 +1,29 @@
  ┌▌                                                                                                                     
  └▌ Keys                                                            j k  select   r  rebind   ⌫  default   esc  close % 
  ─▌                                                                                                                   ─ 
-  ▌ ON THE BOARD                          IN A TRANSCRIPT                       IN THE AGENT VIEW                     s 
-  ▌   h ←     column left                   ⏎         whole output                q          back ←                   
-  ▌   l →     column right                  F         follow it again             [          previous agent             
- ━▌   j ↓     move down                     t         timestamps                  ]          next agent               ━ 
-  ▌   k ↑     move up                       g home    first                       j ↓        scroll down                
- ▕▌   g home  first                         G end     last, following             k ↑        scroll up                ▏ 
- ▕▌   G end   last                                                                ctrl+f ⇟   page down                ▏ 
- ▕▌   !       next that needs you         IN THE ARCHIVED VIEW                    ctrl+b ⇞   page up                  ▏ 
-  ▌   d       details →                     /         search as you type          tab        next tab                   
-  ▌   t       its transcript →              ctrl+f ⇟  page down                   shift+tab  previous tab               
- ▕▌   a       archived →                    ctrl+b ⇞  page up                     1          Overview                 ▏ 
- ▕▌   /       search as you type            u         bring it back               2 l        Transcript               ▏ 
- ▕▌   N       new agent                     d         details →                   3          Conversations            ▏ 
-  ▌   ~ `     chief of staff                t         its transcript →            4          Events                     
-  ▌   q       quit                          q         back ←                      5          Background                 
- ▕▌                                                                                                                     
- ▕▌ ON THE AGENT, IN ALL THREE VIEWS      ON THE CONVERSATIONS TAB              ANYWHERE                                
- ▕▌   ⏎       open here, zoom, go to ↗      ⏎         its transcript →            ?          these keys                 
-  ▌   o       open in a tab ↗                                                     : ctrl+k   the command palette        
-  ▌   b       open beside the board ↗     ON THE BACKGROUND TAB                   ctrl+z     show less                  
- ▕▌   s       shell beside the board ↗      ⏎         transcript or output →      esc        back ←, always             
- ▕▌ › p       park                                                                ctrl+c     quit, always               
- ▕▌   w       waiting on…                                                                                               
+  ▌ ON THE BOARD                          OUTSIDE AN AGENT'S VIEW               IN THE AGENT VIEW                     s 
+  ▌   h ←     column left                   1         the board                   q          back ←                   
+  ▌   l →     column right                  3         the chief's view            [          previous agent             
+ ━▌   j ↓     move down                     4         the chief's memory          ]          next agent               ━ 
+  ▌   k ↑     move up                                                             j ↓        scroll down                
+ ▕▌   g home  first                       IN A TRANSCRIPT                         k ↑        scroll up                ▏ 
+ ▕▌   G end   last                          ⏎         whole output                ctrl+f ⇟   page down                ▏ 
+ ▕▌   !       next that needs you           F         follow it again             ctrl+b ⇞   page up                  ▏ 
+  ▌   d       details →                     t         timestamps                  tab        next tab                   
+  ▌   t       its transcript →              g home    first                       shift+tab  previous tab               
+ ▕▌   a       archived →                    G end     last, following             1          Overview                 ▏ 
+ ▕▌   /       search as you type                                                  2 l        Transcript               ▏ 
+ ▕▌   N       new agent                   IN THE ARCHIVED VIEW                    3          Conversations            ▏ 
+  ▌   ~ `     chief of staff                /         search as you type          4          Events                     
+  ▌   q       quit                          ctrl+f ⇟  page down                   5          Background                 
+ ▕▌                                         ctrl+b ⇞  page up                                                           
+ ▕▌ ON THE AGENT, IN ALL THREE VIEWS        u         bring it back             ANYWHERE                                
+ ▕▌   ⏎       open here, zoom, go to ↗      d         details →                   ?          these keys                 
+  ▌   o       open in a tab ↗               t         its transcript →            : ctrl+k   the command palette        
+  ▌   b       open beside the board ↗       q         back ←                      ctrl+z     show less                  
+ ▕▌   s       shell beside the board ↗                                            esc        back ←, always             
+ ▕▌ › p       park                        ON THE CONVERSATIONS TAB                ctrl+c     quit, always               
+ ▕▌   w       waiting on…                   ⏎         its transcript →                                                  
   ▌   u       resume                                                            IN THE KEYS VIEW                        
   ▌ ▼ 3 more lines                                                                                                      
   ▌                                                                                                                     

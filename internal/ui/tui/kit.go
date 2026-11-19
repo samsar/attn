@@ -121,6 +121,22 @@ func (p palette) path(room int, levels ...string) string {
 	return here.Render(ansi.Truncate(levels[last], room, "…"))
 }
 
+// views names the top-level views as the rule does at one of them
+// (Model.pathRule): here, the one shown, bold in the accent, as path has it,
+// the others faint, two cells apart.
+func (p palette) views(names []string, here string) string {
+	faint := lipgloss.NewStyle().Foreground(p.faint)
+	lit := lipgloss.NewStyle().Foreground(p.accent).Bold(true)
+	words := make([]string, len(names))
+	for i, name := range names {
+		words[i] = faint.Render(name)
+		if name == here {
+			words[i] = lit.Render(name)
+		}
+	}
+	return strings.Join(words, "  ")
+}
+
 // keyHints renders key/label pairs as key caps, a key with no label alone.
 func (p palette) keyHints(pairs ...string) string {
 	parts := make([]string, 0, len(pairs)/2)

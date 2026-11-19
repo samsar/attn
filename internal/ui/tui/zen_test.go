@@ -280,20 +280,25 @@ func TestZenUsageLine(t *testing.T) {
 	}
 }
 
-// The board's rule says only board; its location bar shows only keys, none
-// while typing a search, and a kept search's /words and count; the app bar's
-// counts appear off the board only, in both views.
+// The board's rule says only board in zen, every view's name in full; its
+// location bar shows only keys, none while typing a search, and a kept
+// search's /words and count; the app bar's counts appear off the board only,
+// in both views.
 func TestZenBoardBars(t *testing.T) {
 	for _, zen := range []bool{true, false} {
 		m, _ := zenModel(t, cardFixture(t), 120, 32)
 		if !zen {
 			m = switchZen(t, m)
 		}
-		if words := locationWords(m); ruleWords(m) != "board" || zen && words != "" || !zen && !strings.HasPrefix(words, "~ chief") {
+		rule := boardRule
+		if zen {
+			rule = "board"
+		}
+		if words := locationWords(m); ruleWords(m) != rule || zen && words != "" || !zen && !strings.HasPrefix(words, "~ chief") {
 			t.Errorf("zen %v: the rule %q, the location bar %q", zen, ruleWords(m), words)
 		}
 		searched := typeText(t, press(t, m, "/"), "review")
-		if words := locationWords(searched); words != "" || ruleWords(searched) != "board" {
+		if words := locationWords(searched); words != "" || ruleWords(searched) != rule {
 			t.Errorf("zen %v, searching: %q", zen, words)
 		}
 		if words := locationWords(press(t, searched, "enter")); !strings.HasPrefix(words, "/review · 2 of 12 match") {

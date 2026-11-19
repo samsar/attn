@@ -15,34 +15,37 @@ import (
 	"github.com/samsar/attn/internal/model"
 )
 
-// The chief's memory, one level in from the board, opened from the palette
-// (Memory): what it holds at a glance, then every note, newest first, with
-// its date, scope, writer and line, a page read as the selection nears the
-// end of those read. / searches them through recall, x forgets the one
-// selected after asking, and its foot says what a forget can't reach. It
-// shows in the chief's frame (chiefOpen), so the app and location bars are
-// the chief's; Esc goes back where it came from. It reads memory again
-// only as memory at a glance changes, not at every update.
+// The chief's memory, a top-level view beside the board and the chief's,
+// opened by its key (4 by default) or the palette (Memory): what it holds
+// at a glance, then every note, newest first, with its date, scope, writer
+// and line, a page read as the selection nears the end of those read. /
+// searches them through recall, x forgets the one selected after asking,
+// and its foot says what a forget can't reach. It shows in the chief's
+// frame (chiefOpen), so the app and location bars are the chief's; Esc goes
+// to the board. Switching away keeps its search, notes and selection for
+// the next switch to it. It reads memory again only as memory at a glance
+// changes, not at every update, and as you switch to it.
 
 // memoryRow is the palette's row that opens the chief's memory.
 const memoryRow = "memory"
 
-// memoryView is the chief's memory while open: what it holds, the notes as
-// last fetched for the search kept, the before that reads on past them ("" for
-// none left) and whether that page is on its way, the list's selection, the
-// search, a note being asked about forgetting, why the last fetch failed, and
-// whether it was opened over the chief's view.
+// memoryView is the chief's memory, kept for the board's run: whether it
+// shows, what it holds, the notes as last fetched for the search kept, the
+// before that reads on past them ("" for none left) and whether that page is
+// on its way, how many reads of it are on their way, the list's selection,
+// the search, a note being asked about forgetting, and why the last fetch
+// failed.
 type memoryView struct {
-	open      bool
-	fromChief bool
-	info      *model.Memory
-	notes     []model.MemoryNote
-	before    string
-	paging    bool
-	list      listView
-	search    search
-	forgets   *model.MemoryNote
-	err       string
+	open    bool
+	info    *model.Memory
+	notes   []model.MemoryNote
+	before  string
+	paging  bool
+	reads   int
+	list    listView
+	search  search
+	forgets *model.MemoryNote
+	err     string
 }
 
 // memoryMsg is a fetch of the chief's memory for the words q.
@@ -69,34 +72,42 @@ type forgotMsg struct {
 	err  error
 }
 
-// memoryItem is the palette's row that opens the chief's memory.
-func (Model) memoryItem() paletteItem {
-	it := newItem(kindView, memoryRow, "Memory", "", viewSynonyms[memoryRow])
+// memoryItem is the palette's row that opens the chief's memory, showing
+// key's key.
+func (Model) memoryItem(key string) paletteItem {
+	it := newItem(kindView, memoryRow, "Memory", key, viewSynonyms[memoryRow])
 	it.detail = "the chief's notes, newest first: / searches, x forgets one"
 	return it
 }
 
-// openMemory opens the chief's memory in the chief's frame.
+// openMemory switches to the chief's memory, in the chief's frame, as you
+// left it: its search, notes and selection. It reads memory again, unless a
+// read is on its way already, keeping the pages read; there already, it
+// does nothing.
 func (m Model) openMemory() (Model, tea.Cmd) {
-	var closed tea.Cmd
+	if m.topViewShown() == memoryRow {
+		return m, nil
+	}
+	var closed, read tea.Cmd
 	if m.open.id != "" {
 		closed = m.closeAgent()
 	}
-	from := m.chiefOpen
-	m.archived, m.chiefOpen = archivedView{}, true
-	m.mem = memoryView{open: true, fromChief: from, search: search{box: newField("", maxSearchRunes)}}
-	return m, tea.Batch(closed, m.fetchMemory(0))
+	m.archived, m.chiefOpen, m.mem.open = archivedView{}, true, true
+	if m.mem.reads == 0 {
+		read = m.fetchMemory(len(m.mem.notes))
+	}
+	return m, tea.Batch(closed, read)
 }
 
-// closeMemory goes back where the memory was opened from.
-func (m *Model) closeMemory() {
-	m.chiefOpen = m.mem.fromChief
-	m.mem = memoryView{}
-}
+// closeMemory goes to the board, the memory keeping its state for the next
+// switch to it.
+func (m *Model) closeMemory() { m.leaveChief() }
 
 // fetchMemory reads memory and its notes for the search kept: want of them,
-// a page at least, so reading again keeps the pages read.
-func (m Model) fetchMemory(want int) tea.Cmd {
+// a page at least, so reading again keeps the pages read. The read counts as
+// on its way until its answer comes (onMemory).
+func (m *Model) fetchMemory(want int) tea.Cmd {
+	m.mem.reads++
 	ctx, api, q := m.ctx, m.api, strings.TrimSpace(m.mem.search.words())
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -146,9 +157,10 @@ func (m *Model) moreNotes() tea.Cmd {
 }
 
 // onNotesPage adds a page of notes after those read, unless they were read
-// again or for other words since it was asked.
+// again or for other words since it was asked; switched away from, the
+// memory keeps it.
 func (m Model) onNotesPage(msg notesPageMsg) (tea.Model, tea.Cmd) {
-	if !m.mem.open || msg.q != strings.TrimSpace(m.mem.search.words()) || msg.from != m.mem.before {
+	if msg.q != strings.TrimSpace(m.mem.search.words()) || msg.from != m.mem.before {
 		return m, nil
 	}
 	m.mem.paging = false
@@ -179,9 +191,11 @@ func memoryMoved(was, now *model.ChiefMemory) bool {
 	return was.Notes != now.Notes || was.Due != now.Due || !was.MergedAt.Equal(now.MergedAt) || was.Waits != now.Waits
 }
 
-// onMemory takes in a fetch, unless it was for words since changed.
+// onMemory takes in a fetch, unless it was for words since changed;
+// switched away from, the memory keeps it.
 func (m Model) onMemory(msg memoryMsg) (tea.Model, tea.Cmd) {
-	if !m.mem.open || msg.q != strings.TrimSpace(m.mem.search.words()) {
+	m.mem.reads = max(m.mem.reads-1, 0)
+	if msg.q != strings.TrimSpace(m.mem.search.words()) {
 		return m, nil
 	}
 	if msg.err != nil {
@@ -214,13 +228,15 @@ func (m Model) onMemoryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mem.search.key(msg)
 		if m.mem.search.words() != was {
 			m.mem.list = listView{}
-			return m, m.fetchMemory(0)
+			read := m.fetchMemory(0)
+			return m, read
 		}
 		return m, nil
 	case k == keys.Esc && m.mem.search.on():
 		m.mem.search.clear()
 		m.mem.list = listView{}
-		return m, m.fetchMemory(0)
+		read := m.fetchMemory(0)
+		return m, read
 	case k == keys.Esc:
 		m.closeMemory()
 		return m, nil
@@ -269,7 +285,8 @@ func (m Model) onForgot(msg forgotMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.addToast(toastOK, "Forgot the note")
-	return m, m.fetchMemory(len(m.mem.notes))
+	read := m.fetchMemory(len(m.mem.notes))
+	return m, read
 }
 
 // memoryRoom is the rows the notes get under the memory view's head: the
@@ -394,16 +411,20 @@ func (m Model) memoryLocation() string {
 	if m.mem.search.on() && !m.mem.search.typing {
 		rest = m.kept(m.mem.search)
 	}
-	return spread(" "+m.barLeft(rest, "board", "memory"), m.navHints()+" ", m.w)
+	return spread(" "+m.barLeft(rest, memoryRow), m.navHints()+" ", m.w)
 }
 
-// memoryKeys are the memory's status-bar keys.
+// memoryKeys are the memory's status-bar keys: its search's (Esc clearing
+// one kept), forgetting, then Esc to the board while no search is kept.
 func (m Model) memoryKeys() []string {
-	pairs := m.keys.pair(keys.Search, "search")
+	pairs := m.searchHints(m.mem.search)
 	if n, ok := m.noteSelected(); ok && !n.Forgotten {
 		pairs = append(pairs, m.keys.pair(keys.ForgetNote, "forget")...)
 	}
-	return append(pairs, keys.Esc, "back ←")
+	if m.mem.search.on() {
+		return pairs
+	}
+	return append(pairs, keys.Esc, "board ←")
 }
 
 // memoryMatches is how many notes match while you type memory's search:

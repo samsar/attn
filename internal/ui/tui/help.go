@@ -74,9 +74,10 @@ type keySection struct {
 }
 
 // keySections are the keys' sections in selection order: board, agent (all
-// three views), transcript, Archived, Conversations tab, agent view,
-// reserved keys and the keys' own. A binding shows in each section whose
-// view it acts in. helpColumns lays them out.
+// three views), switching views (everywhere but an agent's view),
+// transcript, Archived, Conversations tab, agent view, reserved keys and the
+// keys' own. A binding shows in each section whose view it acts in.
+// helpColumns lays them out.
 func (m Model) keySections() []keySection {
 	board := keySection{"ON THE BOARD", []keyRow{
 		{name: keys.MoveLeft, does: "column left"}, {name: keys.MoveRight, does: "column right"},
@@ -86,6 +87,10 @@ func (m Model) keySections() []keySection {
 		{name: keys.Transcript, does: "its transcript →"},
 		{name: keys.Archived, does: "archived →"}, {name: keys.Search, does: "search as you type"},
 		{name: keys.New, does: "new agent"}, {name: keys.Chief, does: "chief of staff"}, {name: keys.Quit, does: "quit"},
+	}}
+	views := keySection{"OUTSIDE AN AGENT'S VIEW", []keyRow{
+		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewChief, does: "the chief's view"},
+		{name: keys.ViewMemory, does: "the chief's memory"},
 	}}
 	shared := keySection{"ON THE AGENT, IN ALL THREE VIEWS", []keyRow{
 		{name: keys.GoToTab, does: "open here, zoom, go to ↗"},
@@ -131,7 +136,7 @@ func (m Model) keySections() []keySection {
 		{reserved: keys.Esc, does: "back ←, always"}, {reserved: keys.CtrlC, does: "quit, always"},
 	}}
 	here := keySection{"IN THE KEYS VIEW", []keyRow{{name: keys.Rebind, does: "rebind the one selected"}, {name: keys.Reset, does: "back to default"}}}
-	return []keySection{board, shared, transcript, archived, conversations, background, agent, anywhere, here}
+	return []keySection{board, shared, views, transcript, archived, conversations, background, agent, anywhere, here}
 }
 
 // helpColumns splits the sections, in order, into n columns of about equal
@@ -139,9 +144,9 @@ func (m Model) keySections() []keySection {
 func helpColumns(sections []keySection, n int) [][]keySection {
 	switch n {
 	case 3:
-		return [][]keySection{sections[:2], sections[2:6], sections[6:]}
+		return [][]keySection{sections[:2], sections[2:7], sections[7:]}
 	case 2:
-		return [][]keySection{sections[:3], sections[3:]}
+		return [][]keySection{sections[:4], sections[4:]}
 	}
 	return [][]keySection{sections}
 }

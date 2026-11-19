@@ -398,13 +398,19 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // onSharedKey handles the bindings shared by the board and views: Enter, a
-// tab, a split, a new agent, the chief's desk, the keys, the palette, the zen
-// view, and the agent's actions; resume also shows the pick-up panel for an
-// agent the daemon can't bring back.
+// tab, a split, a new agent, the chief's desk, switching views, the keys, the
+// palette, the zen view, and the agent's actions; resume also shows the
+// pick-up panel for an agent the daemon can't bring back.
 func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 	switch name {
 	case "":
 		return m, nil
+	case keys.ViewBoard:
+		return m.openBoard()
+	case keys.ViewChief:
+		return m.openChief()
+	case keys.ViewMemory:
+		return m.openMemory()
 	case keys.GoToTab:
 		return m.onEnter()
 	case keys.OpenTab:

@@ -42,8 +42,10 @@ type archivedMsg struct {
 }
 
 func (m Model) openArchived() (Model, tea.Cmd) {
-	m.archived, m.chiefOpen = archivedView{open: true}, false
-	return m, m.fetchArchived()
+	m.archived = archivedView{open: true}
+	m.leaveChief()
+	fetch := m.fetchArchived()
+	return m, fetch
 }
 
 // fetchArchived fetches the Archived view alone for the shown search, or,

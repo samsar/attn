@@ -397,8 +397,8 @@ func TestChiefHintNarrow(t *testing.T) {
 				t.Errorf("the location bar %q, %d cells, want %d", bar, lipgloss.Width(m.locationBar()), tt.w)
 			case tt.h < roomyHeight && !strings.HasPrefix(bar, "board"):
 				t.Errorf("the location bar %q, want the crumbs first", bar)
-			case tt.h >= roomyHeight && (strings.HasPrefix(bar, "board") || ruleWords(m) != "board"):
-				t.Errorf("the location bar %q, the rule %q, want board in the rule alone", bar, ruleWords(m))
+			case tt.h >= roomyHeight && (strings.HasPrefix(bar, "board") || ruleWords(m) != boardRule):
+				t.Errorf("the location bar %q, the rule %q, want the views in the rule alone", bar, ruleWords(m))
 			}
 		})
 	}
@@ -442,7 +442,7 @@ func TestChiefView(t *testing.T) {
 	desk := deskAgent(false)
 	m, api, here := chiefModel(t, chiefOf(&desk, true), 120, 32)
 	m = typePalette(t, press(t, m, ":"), "chief")
-	if got := paletteList(m); len(got) < 3 || got[0] != "action Chief of staff ~" || got[1] != "action New chief desk" || got[2] != "view Chief" {
+	if got := paletteList(m); len(got) < 3 || got[0] != "action Chief of staff ~" || got[1] != "action New chief desk" || got[2] != "view Chief 3" {
 		t.Fatalf("the palette for chief: %q", got)
 	}
 	m = press(t, m, "down", "down", "enter")
@@ -644,6 +644,10 @@ func locationWords(m Model) string {
 func ruleWords(m Model) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.pathRule()), "─", " ")), " ")
 }
+
+// boardRule is the rule's words on the board in full: every top-level view's
+// name, the board's lit.
+const boardRule = "board chief memory"
 
 // chiefWaitingModel is the board at w×h with the desk waiting on you.
 func chiefWaitingModel(t *testing.T, w, h int) Model {

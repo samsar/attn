@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                                                                                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── board › memory ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ── board  chief  memory ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   the chief's notes, newest first                                                                                                                       ?  keys 
 
  MEMORY  3 notes · 2 to merge · merged 11:00 · it merges at 10:42, 10 minutes after the first came due                                                          
@@ -37,4 +37,4 @@
  A forget doesn't reach attn's backups of attn.db until they roll off (7 daily copies, 3 before a change), nor Claude's own transcripts of the desk's           
  conversations, which are yours as any session's are.                                                                                                           
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
-  /  search   x  forget   esc  back ←                                                                                                         ctrl+z  show less 
+  /  search   x  forget   esc  board ←                                                                                                        ctrl+z  show less 

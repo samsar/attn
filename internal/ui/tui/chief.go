@@ -23,7 +23,8 @@ import (
 // ` by default) shows it in the board's place, starting it if needed, as
 // Enter does for an attn-hosted agent; ctrl+\ returns. While it waits on
 // you unseen, its location-bar hint and the tab title say why (title.go).
-// The palette's Chief opens its view: the desk and its life, its errands
+// Its view, a top-level view beside the board, opened by its key (3 by
+// default) or the palette's Chief, shows the desk and its life, its errands
 // (errands.go), and how to start it; n there starts a new desk, as attn
 // chief --new does, after the running one's turn ends.
 
@@ -235,18 +236,25 @@ func (m Model) chiefWaits() string {
 	return chiefWhy(m.chief.Desk.Because)
 }
 
-// openChief opens the chief's view, one level in from the board.
+// openChief switches to the chief's view, its selection as you left it, and
+// fetches, since its errands are read only while it shows; there already,
+// it does nothing.
 func (m Model) openChief() (Model, tea.Cmd) {
+	if m.topViewShown() == viewChief {
+		return m, nil
+	}
 	var closed tea.Cmd
 	if m.open.id != "" {
 		closed = m.closeAgent()
 	}
-	m.archived, m.chiefOpen, m.errand = archivedView{}, true, listView{}
-	return m, tea.Batch(closed, m.requestFetch())
+	m.archived, m.chiefOpen, m.mem.open = archivedView{}, true, false
+	fetch := m.requestFetch()
+	return m, tea.Batch(closed, fetch)
 }
 
-// onChiefKey handles a key in the chief's view: Esc and back return to the
-// board, the chief's key opens the desk, the rest are shared keys.
+// onChiefKey handles a key in the chief's view: Esc and back go to the
+// board, the chief's key opens the desk, the rest are shared keys (the view
+// keys among them).
 func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.mem.open {
 		return m.onMemoryKey(msg)
@@ -261,7 +269,7 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.resumeDesk(d)
 	}
 	if k == keys.Esc {
-		m.chiefOpen = false
+		m.leaveChief()
 		return m, nil
 	}
 	n := len(m.chief.Desks)
@@ -270,7 +278,7 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch name := m.keys.in(model.KeyViewChief, k); name {
 	case keys.Back:
-		m.chiefOpen = false
+		m.leaveChief()
 		return m, nil
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		m.errand.row, m.errand.start = moved(name, m.errand.row, m.errand.start, n, m.errandsRoom())
@@ -592,7 +600,7 @@ func nonEmpty(ss ...string) []string {
 // bar naming the desk's key.
 func (m Model) chiefLocation() string {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	left := m.barLeft(subtle.Render("the chief of staff's desk, beside the board"), "board", "chief")
+	left := m.barLeft(subtle.Render("the chief of staff's desk, beside the board"), viewChief)
 	return spread(" "+left, m.navHints()+" ", m.w)
 }
 

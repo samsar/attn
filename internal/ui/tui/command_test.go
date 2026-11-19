@@ -131,7 +131,7 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 		"action Done D", "action Drop X", "action Edit card e", "action Move into attn", "action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Open it beside the board (only for agents attn started)",
 		"action Resume (not while it needs you)",
 		"VIEWS",
-		"view Archived a", "view Chief", "view Memory", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
+		"view Archived a", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
 		"AGENTS",
 		"agent M5 weekly digest needs you", "agent token refresh, safely needs you", "agent nightly import needs you", "agent design attn needs you",
 		"agent git-repos-q6 needs you", "agent ingest pipeline perf running", "agent bump protos in 4 repos running", "agent ~ running",
@@ -166,14 +166,15 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 	}
 }
 
-// From Archived, the board is offered (with back's key) and Archived isn't;
-// from an agent view, the board, Archived and the agent's other tabs with
-// their keys, and the open agent isn't among the agents. A key that does
-// something else where you are isn't shown.
+// From Archived, the board, the chief's view and memory are offered with
+// their keys, and Archived isn't; from an agent view, the board (with back's
+// key), Archived and the agent's other tabs with their keys, and the open
+// agent isn't among the agents. A key that does something else where you are
+// isn't shown.
 func TestPaletteOffersFromEachView(t *testing.T) {
 	archived, _ := archivedModel(t, 120, 32)
 	got := offered(press(t, archived, ":"))
-	for _, want := range []string{"view Board q", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
+	for _, want := range []string{"view Board 1", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("from Archived: no %q in %q", want, got)
 		}
@@ -268,18 +269,18 @@ func TestPaletteListsEveryKindFromEachView(t *testing.T) {
 			"ACTIONS": {"action Go to its iTerm2 tab ↗ ⏎", "action Shell beside the board s", "action Park p", "action Waiting on… w",
 				"action Resume u", "action Drop X", "action Edit card e", "action New agent", "action Chief of staff", "action New chief desk", "action Show less ctrl+z", "action Open it beside the board (only for agents attn started)",
 				"action Done (not while it is done)", "action Move into attn (you archived it: u brings it back first)"},
-			"VIEWS":  {"view Board q", "view Chief", "view Memory", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS":  {"view Board 1", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 			"THEMES": themes,
 		}},
 		{"the agent's Transcript", press(t, open, "2"), all, map[string][]string{
 			"VIEWS": {"view Board q", "view Archived", "view Chief", "view Memory", "view Overview 1", "view Conversations 3", "view Events 4", "view Background 5", "view Keys ?"},
 		}},
 		{"the keys", press(t, board, "?"), all, map[string][]string{
-			"VIEWS": {"view Archived a", "view Chief", "view Memory", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS": {"view Archived a", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 		}},
 		{"an empty board", boardModel(t, empty(t), 120, 32), all, map[string][]string{
 			"ACTIONS":     {"action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z"},
-			"VIEWS":       {"view Archived a", "view Chief", "view Memory", "view Keys ?"},
+			"VIEWS":       {"view Archived a", "view Chief 3", "view Memory 4", "view Keys ?"},
 			"AGENTS":      {"… type to search Archived"},
 			"MOUSE":       {"setting Mouse: wheel in use", "setting Mouse: on", "setting Mouse: off"},
 			"STATUS LINE": {"setting Status line: on in use", "setting Status line: board", "setting Status line: off"},
@@ -507,7 +508,7 @@ func TestPaletteListsWhatLeftDimmed(t *testing.T) {
 		t.Errorf("actions:\n %q\nwant\n %q", got, want)
 	}
 	want = []string{
-		"view Archived a", "view Chief", "view Memory", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
+		"view Archived a", "view Chief 3", "view Memory 4", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
 		"view Background " + left,
 	}
 	if got := listed(m, "VIEWS"); !slices.Equal(got, want) {

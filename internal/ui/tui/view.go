@@ -148,12 +148,19 @@ const ruleLead, ruleTail = 2, 2
 // pathRule is the rule under the app bar, saying where you are: two dashes,
 // the path in words (palette.path), then, if the view has one, its title in
 // bright text, cut so at least two dashes follow; then dashes to the margin.
-// When the path alone doesn't fit, its earlier levels go.
+// When the path alone doesn't fit, its earlier levels go. At a top-level
+// view, in full, the path is every top-level view's name, the one shown
+// lit (palette.views), where they fit; in zen, the one shown alone.
 func (m Model) pathRule() string {
 	levels, title := m.youAre()
 	line := lipgloss.NewStyle().Foreground(m.pal.outline)
 	room := m.w - 2 - ruleLead - 2 - ruleTail // the margins, the dashes each side, and a cell between them and where you are
 	path := m.pal.path(room, levels...)
+	if len(levels) == 1 && !m.zen() {
+		if names := m.pal.views(topViews, levels[0]); lipgloss.Width(names) <= room {
+			path = names
+		}
+	}
 	if r := room - lipgloss.Width(path) - 2; title != "" && r > 0 {
 		if t := ansi.Truncate(title, r, "…"); t != "…" {
 			path += "  " + lipgloss.NewStyle().Foreground(m.pal.strong).Render(t)
@@ -163,21 +170,18 @@ func (m Model) pathRule() string {
 	return " " + line.Render(strings.Repeat("─", ruleLead)) + " " + path + " " + line.Render(strings.Repeat("─", tail)) + " "
 }
 
-// youAre is the path from the board to the shown view, and the view's title
-// if it has one (an agent's).
+// youAre is the path to the shown view from the top-level view it was
+// opened from, a top-level view's its name alone, and the view's title if it
+// has one (an agent's).
 func (m Model) youAre() (levels []string, title string) {
 	switch {
 	case m.open.id != "":
 		a, _ := m.openAgentNow()
 		return m.agentLevels(), a.Title
-	case m.chiefOpen && m.mem.open:
-		return []string{"board", "memory"}, ""
-	case m.chiefOpen:
-		return []string{"board", "chief"}, ""
 	case m.archived.open:
-		return []string{"board", "archived"}, ""
+		return []string{viewBoard, viewArchived}, ""
 	}
-	return []string{"board"}, ""
+	return []string{m.topView()}, ""
 }
 
 // dim draws a block in the faint color, as the board looks while the daemon
@@ -319,7 +323,7 @@ func (m Model) locationBar() string {
 			rest += lipgloss.NewStyle().Foreground(m.pal.subtle).Render(" · " + n)
 		}
 	}
-	fixed := m.barLeft(rest, "board")
+	fixed := m.barLeft(rest, viewBoard)
 	right := m.locationEnd(m.search, fixed, m.chiefHint(), m.keys.pair(keys.Archived, "archived →"))
 	return spread(" "+fixed, right+" ", m.w)
 }

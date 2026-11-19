@@ -145,7 +145,8 @@ type Model struct {
 	archived archivedView
 	open     agentView
 	// chief is the last fetched chief of staff desk (the zero desk from a daemon
-	// without one); chiefOpen: its view is open (chief.go).
+	// without one); chiefOpen: its view, or its memory (mem.open), shows
+	// (chief.go).
 	chief     model.Chief
 	chiefOpen bool
 	// errands is the chief's errands as last fetched while its view is open, nil
@@ -154,8 +155,9 @@ type Model struct {
 	errands    *model.Errands
 	errandsErr string
 	errand     listView
-	// mem is the chief's memory while open, in the chief's frame (memory.go);
-	// resuming is the earlier desk asked about resuming.
+	// mem is the chief's memory, kept for the board's run and shown in the
+	// chief's frame while mem.open (memory.go); resuming is the earlier desk
+	// asked about resuming.
 	mem      memoryView
 	resuming *model.ChiefDeskPast
 	// timestamps: transcripts show each record's time. transcriptGen numbers

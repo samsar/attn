@@ -319,9 +319,10 @@ func screenLine(screen *vt.Emulator, y int) string {
 // in TestLogoColors): the account subtle, 5h and 7d bright and not bold,
 // empty meter segments faint; in the rule, on the page, dashes in the outline
 // color, earlier levels subtle, the current one bold in the accent,
-// separators faint, the agent title bright. Below 24 rows, without the rule,
-// the location bar has the levels as chips: earlier ones subtle on key caps,
-// the current one bold ink on the accent.
+// separators faint, the agent title bright; at a top-level view, in full, the
+// other views' names faint. Below 24 rows, without the rule, the location bar
+// has the levels as chips: earlier ones subtle on key caps, the current one
+// bold ink on the accent.
 func TestLookColors(t *testing.T) {
 	type want struct {
 		row  int // 0 and 1 the top, 2 the rule, or below 24 rows the location bar
@@ -354,12 +355,24 @@ func TestLookColors(t *testing.T) {
 	short, _ := archivedModel(t, 120, 23)
 	shortOpened, cmd := pressCmd(t, press(t, short, "j", "j"), "d")
 	shortOpened = settle(t, shortOpened, cmd)
+	chief, _ := showing(t, viewChief, 120, 32)
+	fromChief := switchBy(t, chief, "g", "j", "enter")
 	frames := []struct {
 		name  string
 		m     Model
 		wants []want
 	}{
-		{"the board", board, slices.Concat(top, []want{{2, "─", outline, page, false}, {2, "board", accent, page, true}})},
+		{"the board", board, slices.Concat(top, []want{
+			{2, "─", outline, page, false}, {2, "board", accent, page, true}, {2, "chief", faint, page, false}, {2, "memory", faint, page, false},
+		})},
+		{"the chief's view", chief, slices.Concat(top, []want{
+			{2, "board", faint, page, false}, {2, "chief", accent, page, true}, {2, "memory", faint, page, false},
+		})},
+		{"an agent opened from the chief's view", fromChief, slices.Concat(top, []want{
+			{2, "chief", subtle, page, false},
+			{2, "›", faint, page, false},
+			{2, "agent", accent, page, true},
+		})},
 		{"an agent opened from Archived", opened, slices.Concat(top, []want{
 			{2, "─", outline, page, false},
 			{2, "board", subtle, page, false},
