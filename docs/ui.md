@@ -6,7 +6,7 @@ This is how the board looks and what every key does. For what attn is and how to
 
 attn spends your attention only where it's needed.
 
-- **One screen at a time.** The board is the top level. An agent, Archived and the chief of staff each open full screen, one level in. Esc always goes back exactly one step.
+- **One screen at a time.** The board, the chief's view and its memory are the top level, each a key: `1`, `3` and `4`. An agent and Archived each open full screen, one level in. Esc always goes back exactly one step, and from the chief's view or memory to the board.
 - **The board on top.** It is broad and quiet: one card per agent, in a column per state, what needs you first. Detail is a key away.
 - **Nothing interrupts.** Nothing pops up on its own. Toasts only confirm what you just did, or say why it didn't happen. No bell.
 - **Your terminal stays yours.** Enter takes you into the agent, in Claude's own screen, and you answer it there. attn never types into Claude's dialogs.
@@ -27,7 +27,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 ```
  ┌┐┼┼┌┐
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
- ── board ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ── board  chief  memory ──────────────────────────────────────────────────────────────────────────────────────────────
                                                                                    ~  chief    a  archived →    ?  keys
 
   ◆ NEEDS YOU             5     ● RUNNING               3     ◌ WAITING               2     ‖ PARKED                2
@@ -48,7 +48,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 ```
 
 - **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you (`chief replied`, `chief has a question`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%.
-- **Where you are**, in the faint rule under the top: `board`, `board › archived`, `board › agent  fix token refresh race`. The level you're on is lit.
+- **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, `board  chief  memory`, the one you're on lit (in zen, that one alone); one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `chief › agent  …`. The level you're on is lit.
 - **The location bar**, the row under it. On the left, a search you kept (`/atlas · 4 of 12 match`). On the right, in full, the keys that go somewhere (`~ chief`, `a archived →`, `? keys`), or, in an agent's view, where it sits (`agent 2 of 12 on the board`).
 - **The body**: the board, or one screen full width, with a 1-cell margin.
 - **The status bar.** On the left, in full, the keys that matter here, the last to go first when they don't fit; one level in, `esc` (the way back) always stays. On the right, `ctrl+z show more` or `show less`, then a status message when there is one (`⚠ disconnected from the daemon since 14:02:10 · retrying`). All well says nothing.
@@ -160,7 +160,7 @@ Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of
 `:` or `ctrl+k` opens one search over everything you can do from where you are:
 
 - the **actions** on the selected agent, each with its key; one that doesn't apply now is dimmed, saying why;
-- the **views**: the board, Archived, the chief's view, the agent's tabs, the keys;
+- the **views**: the board, Archived, the chief's view, its memory, the agent's tabs, the keys, each with the key that goes there;
 - every **agent** on the board, and, once you type, the archived ones that match;
 - the **themes**, the **mouse** setting and tmux's **status line**.
 
@@ -174,9 +174,9 @@ Some actions live only in the palette: **Move into attn** moves a session you st
 
 While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`.
 
-With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`Chief` in the palette, `board › chief`) shows the desk's state; when it next changes shift (`shift change  daily · once you're away 6 hours`), when the last began and how it handed off (`last shift  9h ago · you were away 6 hours · handoff 5 lines`), and what memory holds (`memory  412 notes · 3 to merge · merged 10:42`); the earlier desks, up to 10; today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter resumes the selected earlier desk (after asking) or opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`). Nothing about memory or shift changes shows on the board.
+With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`3`, or `Chief` in the palette) shows the desk's state; when it next changes shift (`shift change  daily · once you're away 6 hours`), when the last began and how it handed off (`last shift  9h ago · you were away 6 hours · handoff 5 lines`), and what memory holds (`memory  412 notes · 3 to merge · merged 10:42`); the earlier desks, up to 10; today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter resumes the selected earlier desk (after asking) or opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`). Nothing about memory or shift changes shows on the board.
 
-The chief's **Memory** (`Memory` in the palette, `board › memory`) lists every note, newest first: its date, its scope (you, or a project), who wrote it, and its line. `/` searches them; `x` forgets the one selected, after asking; the foot says what a forget can't reach. Esc goes back.
+The chief's **Memory** (`4`, or `Memory` in the palette) lists every note, newest first: its date, its scope (you, or a project), who wrote it, and its line. `/` searches them; `x` forgets the one selected, after asking; the foot says what a forget can't reach. Esc goes to the board. Switching away and back keeps its search and the note selected, and the chief's view its selection.
 
 `chief: {errands: on}` in `config.yaml` turns errands on, every kind; `cards` or `memory` turns on one. They are off by default. `chief: off` turns the desk and errands off.
 
@@ -198,6 +198,7 @@ Every key here is a default. Run `attn keys` to list the keys in use, yours incl
 | `d` | board, Archived | Details: the agent view → |
 | `t` | board, Archived | The agent's transcript → |
 | `a` | board | Archived → |
+| `1` `3` `4` | board, Archived, chief's view, Memory | The board, the chief's view, its memory |
 | `/` | board, Archived, Memory | Search |
 | `N` | board | New agent |
 | `~` `` ` `` | board, chief's view | Chief of staff |
@@ -217,7 +218,7 @@ Every key here is a default. Run `attn keys` to list the keys in use, yours incl
 | `:` `ctrl+k` | everywhere | Command palette |
 | `?` | everywhere | Keys |
 | `ctrl+z` | everywhere | Show more or less (zen, full) |
-| `q` | everywhere | Quit on the board; back elsewhere |
+| `q` | everywhere | Quit on the board; back elsewhere (to the board from the chief's view and Memory) |
 | `esc` | everywhere | Back one step, close, or clear a search |
 | `ctrl+c` | everywhere | Quit |
 
