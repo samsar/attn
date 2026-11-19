@@ -110,7 +110,7 @@ func TestResumeOnAnotherHostBeside(t *testing.T) {
 	if !slices.Equal(here.asked(), []string{"split " + run}) || !slices.Equal(here.hosts, []string{"box"}) {
 		t.Errorf("opened %q on %q, want its run's split on box", here.asked(), here.hosts)
 	}
-	if want := "“" + a.Title + "” is resuming beside the board: Claude is starting"; len(m.toasts) != 1 || m.toasts[0].text != want {
+	if want := "“" + a.Title + "” is resuming on box, beside the board: Claude is starting"; len(m.toasts) != 1 || m.toasts[0].text != want {
 		t.Errorf("toasts %+v, want %q", m.toasts, want)
 	}
 }

@@ -59,7 +59,7 @@ func (m Model) onBringBack(a model.Agent) (tea.Model, tea.Cmd) {
 	}
 	m.withdraw(a)
 	act, ctx, api, here, beside, setting, view := m.actions[i], m.ctx, m.api, m.here, m.resumesBeside(a), m.statusLine, m.lineView()
-	what := "Resuming “" + a.Title + "” in attn's tmux"
+	what := "Resuming “" + a.Title + "” " + runsIn(a)
 	if live(a) {
 		what = "Bringing “" + a.Title + "” back beside the board"
 	}
@@ -121,6 +121,15 @@ func (m Model) onResumed(msg resumedMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// runsIn says where a resumed agent runs: in attn's tmux here, or on its
+// host.
+func runsIn(a model.Agent) string {
+	if a.Remote() {
+		return "on " + a.Host
+	}
+	return "in attn's tmux"
+}
+
 // whyFresh is what a toast says, in place of the agent's state, about an
 // agent started afresh.
 const whyFresh = "it had no conversation yet"
@@ -131,14 +140,18 @@ const whyFresh = "it had no conversation yet"
 // it.
 func (m *Model) sayBeside(a model.Agent, title string, fresh bool) tea.Cmd {
 	starting := a.Activity == model.ActivityEnded
-	back, how, waiting := title+" is back, beside the board", shown(a), "Claude is starting"
+	beside, comma := " beside the board", ","
+	if a.Remote() {
+		beside, comma = " on "+a.Host+","+beside, ""
+	}
+	back, how, waiting := title+" is back"+comma+beside, shown(a), "Claude is starting"
 	switch {
 	case fresh && starting:
-		back, how, waiting = title+" is starting again beside the board", whyFresh, whyFresh
+		back, how, waiting = title+" is starting again"+beside, whyFresh, whyFresh
 	case fresh:
-		back, how = title+" started again beside the board", whyFresh
+		back, how = title+" started again"+beside, whyFresh
 	case starting:
-		back = title + " is resuming beside the board"
+		back = title + " is resuming" + beside
 	}
 	switch {
 	case !a.State.OnBoard():
@@ -168,9 +181,9 @@ func (m *Model) sayResumed(a model.Agent, title string, fresh bool) tea.Cmd {
 		back, how = title+" started again", whyFresh
 	}
 	if m.archived.open && a.State.OnBoard() {
-		return m.broughtBack(a, back+" on the board, in attn's tmux: "+how)
+		return m.broughtBack(a, back+" on the board, "+runsIn(a)+": "+how)
 	}
-	text := back + " in attn's tmux: " + how
+	text := back + " " + runsIn(a) + ": " + how
 	if opens := m.keys.says(keys.GoToTab, "opens it"); opens != "" {
 		text += "; " + opens
 	}
@@ -188,11 +201,11 @@ func (m *Model) sayResuming(a model.Agent, title string, fresh bool) tea.Cmd {
 	}
 	switch {
 	case !a.State.OnBoard():
-		m.addToast(toastInfo, doing+" in attn's tmux: it's on the board once Claude lists it")
+		m.addToast(toastInfo, doing+" "+runsIn(a)+": it's on the board once Claude lists it")
 	case m.archived.open:
-		return m.broughtBack(a, doing+" on the board, in attn's tmux: "+how)
+		return m.broughtBack(a, doing+" on the board, "+runsIn(a)+": "+how)
 	default:
-		m.addToast(toastInfo, doing+" in attn's tmux: "+waiting)
+		m.addToast(toastInfo, doing+" "+runsIn(a)+": "+waiting)
 	}
 	return m.requestFetch()
 }
