@@ -82,6 +82,11 @@ const (
 	// NewChief starts a new chief's desk, like attn chief --new; the current
 	// one ends after its turn.
 	NewChief = "new_chief"
+	// ViewBoard, ViewChief and ViewMemory switch between the top-level
+	// views: the board, the chief's view and the chief's memory.
+	ViewBoard  = "view_board"
+	ViewChief  = "view_chief"
+	ViewMemory = "view_memory"
 )
 
 var (
@@ -91,8 +96,8 @@ var (
 	// from.
 	inChief = []model.KeyView{model.KeyViewChief}
 	toChief = []model.KeyView{model.KeyViewBoard, model.KeyViewChief}
-	// inMemory is the chief's memory, and beside is both views one level in
-	// that are the chief's.
+	// inMemory is the chief's memory, and beside is both views beside the
+	// board that are the chief's.
 	inMemory = []model.KeyView{model.KeyViewMemory}
 	beside   = slices.Concat(inChief, inMemory)
 	// InAgent is an agent's view, on any tab.
@@ -110,6 +115,9 @@ var (
 	// paging is where page keys work: views one level in, whose lists can
 	// outgrow the screen, but not the board, whose columns rarely do.
 	paging = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, beside)
+	// switching is where the view keys act: the top-level views and
+	// Archived, never an agent's view, whose number keys pick its tabs.
+	switching = slices.Concat(inLists, beside)
 )
 
 // board is the board's own bindings, ahead of the registry's actions.
@@ -132,6 +140,9 @@ var (
 //     starts a new desk (n is free since no agent is acted on).
 //   - The chief's memory lists its notes: / searches them, x forgets the
 //     one selected after asking.
+//   - 1, 3 and 4 switch between the board, the chief's view and its
+//     memory, as numbered views do; 2 and 5 wait for the inbox and the
+//     hosts. In an agent's view the numbers pick its tabs instead.
 //   - ctrl+f/ctrl+b and pgdown/pgup page, as in less and vim, wherever a
 //     list can outgrow the screen; a text field keeps them for its cursor.
 var board = []model.Binding{
@@ -147,6 +158,9 @@ var board = []model.Binding{
 	{Name: Details, Label: "Details", Defaults: []string{"d"}, Views: inLists},
 	{Name: Transcript, Label: "Transcript", Defaults: []string{"t"}, Views: inLists},
 	{Name: Archived, Label: "Archived", Defaults: []string{"a"}, Views: onBoard},
+	{Name: ViewBoard, Label: "Board", Defaults: []string{"1"}, Views: switching},
+	{Name: ViewChief, Label: "Chief's view", Defaults: []string{"3"}, Views: switching},
+	{Name: ViewMemory, Label: "Chief's memory", Defaults: []string{"4"}, Views: switching},
 	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: slices.Concat(inLists, inMemory)},
 	{Name: Previous, Label: "Previous agent", Defaults: []string{"["}, Views: InAgent},
 	{Name: Next, Label: "Next agent", Defaults: []string{"]"}, Views: InAgent},

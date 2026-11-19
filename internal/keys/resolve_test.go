@@ -56,6 +56,37 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// 1, 3 and 4 switch views on the board, in Archived, the chief's view and
+// its memory, and nothing is bound to 2 or 5 there; in an agent's view the
+// numbers are its tabs, and nowhere does a view's key act in the keys.
+func TestViewKeys(t *testing.T) {
+	d := Defaults(actions)
+	bound := func(v model.KeyView, key string) string {
+		for _, b := range In(d, v) {
+			if slices.Contains(b.Keys, key) {
+				return b.Name
+			}
+		}
+		return ""
+	}
+	views := map[string]string{"1": ViewBoard, "2": "", "3": ViewChief, "4": ViewMemory, "5": ""}
+	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory} {
+		for key, want := range views {
+			if got := bound(v, key); got != want {
+				t.Errorf("%s %s: %q, want %q", key, ViewWords(v), got, want)
+			}
+		}
+	}
+	tabs := map[string]string{"1": OverviewTab, "2": TranscriptTab, "3": ConversationsTab, "4": EventsTab, "5": BackgroundTab}
+	for _, v := range slices.Concat(InAgent, []model.KeyView{model.KeyViewKeys}) {
+		for key, tab := range tabs {
+			if got := bound(v, key); v == model.KeyViewKeys && got != "" || v != model.KeyViewKeys && got != tab {
+				t.Errorf("%s %s: %q", key, ViewWords(v), got)
+			}
+		}
+	}
+}
+
 // Resolve applies config.yaml's keys over the defaults, or reports every
 // problem with its position.
 func TestResolve(t *testing.T) {
@@ -81,6 +112,10 @@ func TestResolve(t *testing.T) {
 			want: map[string]string{Archived: "ctrl+f", PageDown: "ctrl+f pgdown"}, yours: []string{Archived}},
 		{name: "a page, by keys of yours", entries: []Entry{entry(2, PageDown, "J", "pgdown"), entry(3, PageUp, "K")},
 			want: map[string]string{PageDown: "J pgdown", PageUp: "K"}, yours: []string{PageDown, PageUp}},
+		{name: "a view's key, yours", entries: []Entry{entry(2, ViewChief, "C")},
+			want: map[string]string{ViewChief: "C", ConversationsTab: "3"}, yours: []string{ViewChief}},
+		{name: "a view's number where no view's key acts", entries: []Entry{entry(2, Rebind, "1")},
+			want: map[string]string{Rebind: "1", ViewBoard: "1"}, yours: []string{Rebind}},
 
 		{name: "an unknown name", entries: []Entry{entry(2, "archive", "A")},
 			errs: []string{`2:3: there is no "archive" to give keys to; did you mean archived? (attn keys lists them all)`}},
@@ -112,6 +147,8 @@ func TestResolve(t *testing.T) {
 			errs: []string{"2:10: j is both Move down and Rebind in the keys"}},
 		{name: "a page's key taken where a page moves", entries: []Entry{entry(2, Details, "ctrl+b")},
 			errs: []string{"2:10: ctrl+b is both Page up and Details in Archived"}},
+		{name: "a view's number taken where it switches", entries: []Entry{entry(2, model.ActionPark, "3")},
+			errs: []string{"2:10: 3 is both Chief's view and Park on the board and in Archived", "2:10: 3 is both Conversations tab and Park in an agent's view"}},
 		{name: "every problem, in order", entries: []Entry{entry(4, "nope", "x"), entry(2, Archived, "alt+a")},
 			errs: []string{`2:10: archived: "alt+a" isn't a key attn takes: macOS terminals type a character for Option+x (≈) unless set to send Esc+, so attn takes no alt`,
 				`4:3: there is no "nope" to give keys to (attn keys lists them all)`}},

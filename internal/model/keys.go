@@ -22,11 +22,11 @@ const (
 	KeyViewBackground    KeyView = "background"
 	// KeyViewKeys is the keys screen (?), where you also rebind them.
 	KeyViewKeys KeyView = "keys"
-	// KeyViewChief is the chief of staff's view, one level in from the
-	// board like Archived.
+	// KeyViewChief is the chief of staff's view, a top-level view beside
+	// the board.
 	KeyViewChief KeyView = "chief"
-	// KeyViewMemory is the chief's memory, every note, one level in from the
-	// board.
+	// KeyViewMemory is the chief's memory, every note, a top-level view
+	// beside the board.
 	KeyViewMemory KeyView = "memory"
 )
 
