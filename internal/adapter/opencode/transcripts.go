@@ -106,14 +106,90 @@ const (
 		FROM session_message m, json_each(m.data, '$.content') p
 		WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.type = 'assistant' AND instr(m.data, '"subagent"') > 0
 			AND json_extract(p.value, '$.name') = 'subagent' AND json_extract(p.value, '$.state.metadata.sessionID') IS NOT NULL`
+
+	// The Split twins of the statements above (messages.go says why), each
+	// taking its statement's arguments but queryFilesSplit, which takes the
+	// first three of queryFiles'.
+
+	// queryLastWordsSplit is queryLastWords. A response's inline parts
+	// follow its rows, so its last reply is its inline one, else its rows'.
+	queryLastWordsSplit = `SELECT words, at FROM (
+			SELECT m.time_created AS at, coalesce(
+				(SELECT substr(json_extract(c.value, '$.text'), 1, ?1) FROM json_each(m.data, '$.content') c
+					WHERE json_extract(c.value, '$.type') = 'text' AND trim(coalesce(json_extract(c.value, '$.text'), '')) <> ''
+					ORDER BY c.key DESC LIMIT 1),
+				(SELECT substr(json_extract(p.data, '$.text'), 1, ?1) FROM session_part p
+					WHERE p.message_id = m.id AND p.type = 'text' AND trim(coalesce(json_extract(p.data, '$.text'), '')) <> ''
+					ORDER BY p.ordinal DESC LIMIT 1)) AS words
+			FROM session_message m WHERE m.session_id = ?2 AND m.type = 'assistant' ORDER BY m.seq DESC)
+		WHERE words IS NOT NULL LIMIT 1`
+	// queryCallsSplit is queryCalls. A part row changes no earlier than its
+	// part was made (both are its events' times), so its time_updated
+	// narrows the rows read, as a message's does.
+	queryCallsSplit = `WITH calls(seq, idx, at, body) AS (
+			SELECT m.seq, p.ordinal, coalesce(json_extract(p.data, '$.time.created'), m.time_created), p.data
+			FROM session_message m JOIN session_part p ON p.message_id = m.id
+			WHERE m.session_id = ?2 AND m.type = 'assistant' AND p.type = 'tool' AND p.time_updated >= ?3
+			UNION ALL
+			SELECT m.seq, c.key + coalesce((SELECT max(q.ordinal) + 1 FROM session_part q WHERE q.message_id = m.id), 0),
+				coalesce(json_extract(c.value, '$.time.created'), m.time_created), c.value
+			FROM session_message m, json_each(m.data, '$.content') c
+			WHERE m.session_id = ?2 AND m.type = 'assistant' AND m.time_updated >= ?3 AND json_extract(c.value, '$.type') = 'tool'
+		)
+		SELECT seq, idx, at,
+			CASE WHEN json_extract(body, '$.name') IN ('edit', 'write') THEN
+				coalesce(json_extract(body, '$.state.input.path'), json_extract(body, '$.state.input.filePath')) END,
+			CASE WHEN json_extract(body, '$.name') IN ('shell', 'bash') AND json_extract(body, '$.state.status') = 'completed'
+				AND json_extract(body, '$.state.metadata.exit') = 0
+				AND instr(json_extract(body, '$.state.input.command'), 'commit') > 0
+				THEN substr(json_extract(body, '$.state.input.command'), 1, ?1) END
+		FROM calls WHERE json_extract(body, '$.state.status') <> 'streaming' AND at >= ?4
+		ORDER BY seq, idx`
+	// queryFilesSplit is queryFiles, taking the session, the time that
+	// narrows the rows read, and the time since. NOT MATERIALIZED keeps
+	// SQLite from copying each call whole into a table of its own.
+	queryFilesSplit = `WITH tools(seq, idx, at, name, body) AS NOT MATERIALIZED (
+			SELECT m.seq, p.ordinal, coalesce(json_extract(p.data, '$.time.created'), m.time_created), json_extract(p.data, '$.name'), p.data
+			FROM session_message m JOIN session_part p ON p.message_id = m.id
+			WHERE m.session_id = ?1 AND m.type = 'assistant' AND p.type = 'tool' AND p.time_updated >= ?2
+			UNION ALL
+			SELECT m.seq, c.key + coalesce((SELECT max(q.ordinal) + 1 FROM session_part q WHERE q.message_id = m.id), 0),
+				coalesce(json_extract(c.value, '$.time.created'), m.time_created), json_extract(c.value, '$.name'), c.value
+			FROM session_message m, json_each(m.data, '$.content') c
+			WHERE m.session_id = ?1 AND m.type = 'assistant' AND m.time_updated >= ?2
+		)
+		SELECT t.seq, t.idx, t.at, CASE WHEN f.type = 'object' THEN json_extract(f.value, '$.file') END
+		FROM tools t, json_each(t.body, '$.state.metadata.files') f
+		WHERE t.name = 'patch' AND t.at >= ?3
+		UNION ALL
+		SELECT t.seq, t.idx, t.at, coalesce(json_extract(c.value, '$.input.path'), json_extract(c.value, '$.input.filePath'))
+		FROM tools t, json_each(t.body, '$.state.metadata.toolCalls') c
+		WHERE t.name = 'execute' AND CASE WHEN c.type = 'object' THEN json_extract(c.value, '$.tool') END IN ('edit', 'write') AND t.at >= ?3
+		ORDER BY 1, 2`
+	// queryLabelsSplit is queryLabels, then the subagent calls in part rows.
+	queryLabelsSplit = queryLabels + `
+		UNION ALL
+		SELECT json_extract(p.data, '$.state.metadata.sessionID'), substr(json_extract(p.data, '$.state.input.description'), 1, ?1)
+		FROM session_part p
+		WHERE p.session_id IN (SELECT value FROM json_each(?2)) AND p.type = 'tool' AND instr(p.data, '"subagent"') > 0
+			AND json_extract(p.data, '$.name') = 'subagent' AND json_extract(p.data, '$.state.metadata.sessionID') IS NOT NULL`
 )
 
-// statements is every statement a read may run, for the test that keeps
-// them to OpenCode's session tables.
+// statements is every statement a read may run of a database without
+// session_part (OpenCode before 2.4), for the test that keeps them to
+// OpenCode's session tables.
 var statements = []string{
 	queryColumns, querySessions, queryUnder, queryUsage, queryFailures,
 	queryEnds, queryAfter, queryBefore, queryUpdated, queryParts,
 	queryLastPrompt, queryLastWords, queryCalls, queryFiles, queryLabels,
+}
+
+// splitTwins maps each statement that reads responses' parts to the one a
+// read runs in its place where the database has session_part.
+var splitTwins = map[string]string{
+	queryEnds: queryEndsSplit, queryUpdated: queryUpdatedSplit, queryParts: queryPartsSplit,
+	queryLastWords: queryLastWordsSplit, queryCalls: queryCallsSplit, queryFiles: queryFilesSplit,
+	queryLabels: queryLabelsSplit,
 }
 
 // sessionShape is the shape of OpenCode's session ids; attn reads no other.
@@ -256,7 +332,8 @@ func due(last *atomic.Int64) bool {
 }
 
 // look is one read transaction's view of a session: its folder and its
-// newest seq and change (maxSeq invalid while it has no messages).
+// newest seq and change (maxSeq invalid while it has no messages), and
+// whether the database keeps responses' parts in session_part.
 type look struct {
 	r       reader
 	ctx     context.Context
@@ -264,12 +341,17 @@ type look struct {
 	id, cwd string
 	maxSeq  sql.Null[int64]
 	maxUpd  int64
+	split   bool
 }
 
 // lookAt is the look at session id, or at item under it; false if the
 // session is unknown or item isn't under id.
 func (a *Adapter) lookAt(ctx context.Context, tx *sql.Tx, id, item string) (*look, bool, error) {
-	l := &look{r: a.db, ctx: ctx, tx: tx, id: id}
+	split, err := a.db.splitParts(ctx, tx)
+	if err != nil {
+		return nil, false, err
+	}
+	l := &look{r: a.db, ctx: ctx, tx: tx, id: id, split: split}
 	if item != "" {
 		rows, under := map[string]session{}, map[string]string{}
 		if err := a.db.readUnder(ctx, tx, []string{id}, rows, under); err != nil {
@@ -283,12 +365,25 @@ func (a *Adapter) lookAt(ctx context.Context, tx *sql.Tx, id, item string) (*loo
 	found := false
 	var cwd sql.Null[string]
 	var maxUpd sql.Null[int64]
-	err := a.db.each(ctx, tx, queryEnds, []any{l.id}, func(rows *sql.Rows) error {
+	err = a.db.each(ctx, tx, l.stmt(queryEnds), []any{l.id}, func(rows *sql.Rows) error {
 		found = true
 		return rows.Scan(&cwd, &l.maxSeq, &maxUpd)
 	})
 	l.cwd, l.maxUpd = cwd.V, maxUpd.V
 	return l, found, err
+}
+
+// stmt is q, or its Split twin where the database has session_part.
+func (l *look) stmt(q string) string {
+	return splitStmt(q, l.split)
+}
+
+// splitStmt is q, or if split its Split twin.
+func splitStmt(q string, split bool) string {
+	if twin, ok := splitTwins[q]; ok && split {
+		return twin
+	}
+	return q
 }
 
 // messages is up to n messages from seq on, oldest first, or, if back, up
@@ -305,7 +400,7 @@ func (l *look) messages(seq int64, n int, back bool) ([]message, error) {
 // first, with their parts. It reads up to messageBatch+1, so getting that
 // many means there are more than one read takes.
 func (l *look) updated(seq, since int64) ([]message, error) {
-	return l.read(queryUpdated, []any{l.id, seq, since, messageBatch + 1})
+	return l.read(l.stmt(queryUpdated), []any{l.id, seq, since, messageBatch + 1})
 }
 
 // read runs message statement q, then reads the parts of the responses it
@@ -328,7 +423,7 @@ func (l *look) read(q string, args []any) ([]message, error) {
 	for i, m := range out {
 		at[m.seq] = i
 	}
-	err = l.r.each(l.ctx, l.tx, queryParts, append([]any{l.id, lo, hi}, partArgs()...), func(rows *sql.Rows) error {
+	err = l.r.each(l.ctx, l.tx, l.stmt(queryParts), append([]any{l.id, lo, hi}, partArgs()...), func(rows *sql.Rows) error {
 		seq, p, err := scanPart(rows)
 		if i, ok := at[seq]; ok && err == nil {
 			out[i].parts = append(out[i].parts, p)
@@ -639,7 +734,11 @@ func (a *Adapter) Work(ctx context.Context, q node.WorkQuery) (model.Work, error
 		if len(parents) == 0 {
 			return nil
 		}
-		return a.db.each(ctx, tx, queryLabels, []any{inputChars, jsonList(parents)}, func(res *sql.Rows) error {
+		split, err := a.db.splitParts(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return a.db.each(ctx, tx, splitStmt(queryLabels, split), []any{inputChars, jsonList(parents)}, func(res *sql.Rows) error {
 			var child, label sql.Null[string]
 			if err := res.Scan(&child, &label); err != nil {
 				return err
@@ -823,12 +922,12 @@ func (l *look) facts(since time.Time, out *model.Facts) error {
 	if out.Prompt, err = said(queryLastPrompt); err != nil {
 		return err
 	}
-	if out.Words, err = said(queryLastWords); err != nil {
+	if out.Words, err = said(l.stmt(queryLastWords)); err != nil {
 		return err
 	}
 	ms := since.UnixMilli()
 	var files, commits []dated
-	err = l.r.each(l.ctx, l.tx, queryCalls, []any{commandChars, l.id, ms, ms}, func(rows *sql.Rows) error {
+	err = l.r.each(l.ctx, l.tx, l.stmt(queryCalls), []any{commandChars, l.id, ms, ms}, func(rows *sql.Rows) error {
 		var (
 			d             dated
 			file, command sql.Null[string]
@@ -851,7 +950,11 @@ func (l *look) facts(since time.Time, out *model.Facts) error {
 	if err != nil {
 		return err
 	}
-	err = l.r.each(l.ctx, l.tx, queryFiles, []any{l.id, ms, ms, l.id, ms, ms}, func(rows *sql.Rows) error {
+	filesArgs := []any{l.id, ms, ms, l.id, ms, ms}
+	if l.split {
+		filesArgs = filesArgs[:3]
+	}
+	err = l.r.each(l.ctx, l.tx, l.stmt(queryFiles), filesArgs, func(rows *sql.Rows) error {
 		var (
 			d    dated
 			file sql.Null[string]

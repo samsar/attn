@@ -20,6 +20,16 @@ import (
 // place as the message grows (time_updated). A row can reach hundreds of
 // kilobytes, mostly tool output, so no row leaves SQLite whole: each query
 // extracts only the fields a record shows, cut in SQL.
+//
+// From 2.4 OpenCode writes a response's parts as rows of session_part
+// (packages/core/src/session/sql.ts), keyed by message_id and ordered by
+// ordinal, and leaves its message's content empty; a row written before
+// stays inline until OpenCode writes it again. A part row's time_updated is
+// its event's time, taken before OpenCode's write lock, where a message
+// row's is the time of the write itself. Where the database has the table,
+// each statement that reads parts runs its Split twin instead, which reads
+// a message's rows, then its inline parts, as OpenCode reads them
+// (session/history.ts, withParts).
 
 // Bounds on one record, matching Claude Code's records.
 const (
@@ -88,7 +98,40 @@ const (
 				json_extract(p.value, '$.state.status') AS status, p.value AS body
 			FROM session_message m, json_each(m.data, '$.content') p
 			WHERE m.session_id = ? AND m.type = 'assistant' AND m.seq BETWEEN ? AND ?
-		), shown AS (
+		` + partsShown
+
+	// Each Split twin takes its statement's arguments, numbered where one is
+	// used twice. A message's inline parts follow its rows, at the ordinals
+	// OpenCode gives them when it moves them into rows.
+
+	// queryEndsSplit is queryEnds, the newest change being a message's or a
+	// part's.
+	queryEndsSplit = `SELECT s.directory, (SELECT max(m.seq) FROM session_message m WHERE m.session_id = s.id),
+			max(coalesce((SELECT max(m.time_updated) FROM session_message m WHERE m.session_id = s.id), 0),
+				coalesce((SELECT max(p.time_updated) FROM session_part p WHERE p.session_id = s.id), 0))
+		FROM session_v2 s WHERE s.id = ?`
+	// queryUpdatedSplit is queryUpdated, a message changing when its row or
+	// one of its parts does. A part's time counts 5 s later, since its event
+	// may be timed before a message written ahead of it: a follow that read
+	// that message still finds the part.
+	queryUpdatedSplit = `SELECT ` + messageColumns + ` FROM session_message m WHERE m.session_id = ? AND m.seq <= ?
+		AND max(m.time_updated, coalesce((SELECT max(p.time_updated) FROM session_part p WHERE p.message_id = m.id) + 5000, 0)) >= ?
+		ORDER BY m.seq LIMIT ?`
+	// queryPartsSplit is queryParts over both shapes.
+	queryPartsSplit = `WITH parts AS (
+			SELECT m.seq, p.ordinal AS idx, p.type AS type, json_extract(p.data, '$.name') AS name,
+				json_extract(p.data, '$.state.status') AS status, p.data AS body
+			FROM session_message m JOIN session_part p ON p.message_id = m.id
+			WHERE m.session_id = ?1 AND m.type = 'assistant' AND m.seq BETWEEN ?2 AND ?3
+			UNION ALL
+			SELECT m.seq, c.key + coalesce((SELECT max(q.ordinal) + 1 FROM session_part q WHERE q.message_id = m.id), 0),
+				json_extract(c.value, '$.type'), json_extract(c.value, '$.name'), json_extract(c.value, '$.state.status'), c.value
+			FROM session_message m, json_each(m.data, '$.content') c
+			WHERE m.session_id = ?1 AND m.type = 'assistant' AND m.seq BETWEEN ?2 AND ?3
+		` + partsShown
+
+	// partsShown is what queryParts and its twin show of each part.
+	partsShown = `), shown AS (
 			SELECT seq, idx, type, name, status, body,
 				CASE WHEN type = 'tool' AND status IN ('completed', 'error') THEN trim(coalesce(
 					(SELECT json_extract(c.value, '$.text') FROM json_each(body, '$.state.content') c

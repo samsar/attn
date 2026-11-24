@@ -2,9 +2,9 @@
 
 Every fixture is either recorded from a real OpenCode 2.1.0 as statements
 alone, or synthesized from the shapes OpenCode's own code produces at tag
-`v2.1.0` or `v2.1.2` (each its source tarball, whose sha256 matches
-Homebrew's formula). None holds a real name, folder, session id, title,
-prompt or credential: every value is a fake.
+`v2.1.0`, `v2.1.2` or `v2.4.0` (each its source tarball, whose sha256
+matches Homebrew's formula). None holds a real name, folder, session id,
+title, prompt or credential: every value is a fake.
 
 ## `schema-2.1.0.sql`: the session tables
 
@@ -71,6 +71,42 @@ they must not show.
 | `ses_fakekid00012`, `ses_fakekid00013`, `ses_fakegkid0014` | its subagents: a foreground one finished, which made a grandchild whose turn failed; a background one claimed, OpenCode's stand-in its title |
 | `ses_fakeintr0003` | a response OpenCode was retrying as its next step began, then one aborted, holding a shell call that outran its timeout and one killed by a signal, then plugins' tools (one holding shell's metadata keys in other types, three taking `shell`'s, `patch`'s and `execute`'s names with their keys in types those never write, and a `shell` whose exit code is past int64), before its interrupted turn's end |
 | `ses_fakev1aa0008` | OpenCode 1's migrated session, `seq` dense from 0: `bash`, `read` by `filePath`, an update without a description |
+
+## `schema-2.4.0.sql`: the session tables of OpenCode 2.4
+
+`session_v2`, `session_message` and `session_part` with their indexes, as a
+database OpenCode 2.4.0 creates has them: written by hand from
+`packages/core/src/database/schema.gen.ts` at `v2.4.0`, statements only, no
+database read. `session_part` is also what migration
+`20261029002625_session_part` adds to a database migrated in place. 2.4.0
+has no `session_pending` (migration `20261025154125_drop_session_pending`).
+The rows of `sessions-2.1.0.sql` and `messages-2.1.2.sql` load over it, as
+a database 2.4 migrated in place holds them.
+
+## `messages-2.4.0.sql`: responses whose parts are rows
+
+Synthesized in 2.4.0's shapes (`core/src/session/sql.ts` and `projector.ts`,
+`schema/src/session-message.ts`): a response's parts are rows of
+`session_part`, keyed by `message_id` and ordered by `ordinal`, each row's
+times its events' times; its `session_message` row keeps an empty
+`content`. Ids `ses_fake…`, messages `msg_fake5…`, folders under
+`/Users/test/projects`. Every text a record never shows (reasoning, a
+tool's input but the field its line shows, a patch's body, a subagent's
+prompt, execute's nested input) holds a `PLANTED-split-…` marker.
+
+| Session | What it covers |
+|---|---|
+| `ses_fakeprts0015` | a root a turn claims, continued in 2.4 after a turn written before it (its response inline); a response whose parts are rows, inserted out of order with an ordinal missing: reasoning, replies, shell calls exiting 0 and 1, an edit, a patch, `execute` with a nested write, a 300 KB output, `webfetch` failed, a `subagent` call naming its session, a commit; a response holding both shapes (a row, then inline content), as a build before 2.4 leaves one it wrote to after 2.4 split it; a response running, its row untouched since it began, a call running and one streaming its input |
+| `ses_fakeprtk0016` | its subagent, finished, its words in a part row |
+
+## `split-2.4.0.sql`: every response moved into rows
+
+Not data but two statements: what 2.4.0 does to a response written before
+it when it writes that response again (`core/src/session/projector.ts`,
+`prepareAssistantParts`): each inline part becomes a row, from ordinal 0 in
+content order, and `content` empties. Applied over `sessions-2.1.0.sql` and
+`messages-2.1.2.sql` on `schema-2.4.0.sql`, so the same sessions read from
+rows alone; each row takes its message's times.
 
 ## `events-2.1.0/`: the events attn's server plugin passes on
 

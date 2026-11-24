@@ -23,8 +23,9 @@ import (
 )
 
 // attn reads opencode.db read-only, and only its session tables
-// (session_v2, session_message). The same file holds OpenCode's credentials
-// and accounts, which no query may name; a test checks every statement.
+// (session_v2, session_message and, from OpenCode 2.4, session_part). The
+// same file holds OpenCode's credentials and accounts, which no query may
+// name; a test checks every statement.
 //
 // Each read is one short transaction on its own connection, closed before
 // returning, so attn never holds back OpenCode's checkpoints or grows its
@@ -59,6 +60,10 @@ var tables = []struct {
 	}},
 	{"session_message", []string{"id", "session_id", "type", "seq", "time_created", "time_updated", "data"}},
 }
+
+// partColumns are the columns of session_part a read of what a session says
+// needs. OpenCode 2.4 added the table; only those reads look for it.
+var partColumns = []string{"message_id", "session_id", "ordinal", "type", "time_updated", "data"}
 
 // sessionColumns must stay in step with scanSession.
 const sessionColumns = `s.id, s.parent_id, s.directory, s.title, s.model, s.agent, s.time_created, s.time_compacting,
@@ -274,15 +279,7 @@ func (r reader) idle() bool {
 // column a read needs.
 func (r reader) checkColumns(ctx context.Context, tx *sql.Tx) error {
 	for _, t := range tables {
-		have := map[string]bool{}
-		err := r.each(ctx, tx, queryColumns, []any{t.name}, func(rows *sql.Rows) error {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				return err
-			}
-			have[name] = true
-			return nil
-		})
+		have, err := r.columnsOf(ctx, tx, t.name)
 		if err != nil {
 			return err
 		}
@@ -296,6 +293,36 @@ func (r reader) checkColumns(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// splitParts reports whether the database keeps responses' parts as rows
+// of session_part, as OpenCode does from 2.4 on: false where it has no such
+// table, ErrNotV2 where the table lacks a column a read needs.
+func (r reader) splitParts(ctx context.Context, tx *sql.Tx) (bool, error) {
+	have, err := r.columnsOf(ctx, tx, "session_part")
+	if err != nil || len(have) == 0 {
+		return false, err
+	}
+	for _, c := range partColumns {
+		if !have[c] {
+			return false, fmt.Errorf("%w: its session_part has no %s", ErrNotV2, c)
+		}
+	}
+	return true, nil
+}
+
+// columnsOf is table's columns; none if there is no such table.
+func (r reader) columnsOf(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
+	have := map[string]bool{}
+	err := r.each(ctx, tx, queryColumns, []any{table}, func(rows *sql.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		have[name] = true
+		return nil
+	})
+	return have, err
 }
 
 func (r reader) readRows(ctx context.Context, tx *sql.Tx, ids []string, rows map[string]session) error {
