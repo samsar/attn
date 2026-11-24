@@ -400,13 +400,16 @@ func (m Model) onProcessDue(msg processDueMsg) (Model, tea.Cmd) {
 	return m, m.processCmd()
 }
 
-// closeAgent returns to the board or Archived view it was opened from,
-// selects the agent there, and marks it read if not yet done.
+// closeAgent returns to the view it was opened from, selects the agent
+// there, and marks it read if not yet done.
 func (m *Model) closeAgent() tea.Cmd {
 	id, mark := m.open.id, m.flushMark()
 	m.open = agentView{gen: m.open.gen}
+	if _, s, ok := m.agentList(); ok {
+		s.key = id
+	}
 	if m.archived.open {
-		m.archived.selID = id
+		m.archived.table.key = id
 		m.followArchived()
 		return mark
 	}
@@ -482,13 +485,16 @@ func (m Model) openAgentNow() (model.Agent, bool) {
 	return model.Agent{}, false
 }
 
-// current is the agent keys act on: the open one, or the one selected in
-// Archived or on the board.
+// current is the agent keys act on: the open one, or the one selected in a
+// table of agents, in Archived or on the board.
 func (m Model) current() (model.Agent, bool) {
+	if t, s, ok := m.agentList(); ok && m.open.id == "" {
+		return t.selected(*s)
+	}
 	switch {
 	case m.open.id != "":
 		return m.openAgentNow()
-	case m.chiefOpen:
+	case m.chiefOpen, m.hostView.open:
 		return model.Agent{}, false
 	case m.archived.open:
 		return m.archivedSelected()
@@ -505,10 +511,14 @@ func (m Model) boardOrder() []model.Agent {
 	return out
 }
 
-// viewOrder is the agents of the view the agent view was opened from.
+// viewOrder is the agents of the view the agent view was opened from, as
+// it shows them.
 func (m Model) viewOrder() []model.Agent {
 	if m.archived.open {
 		return m.archived.list.Agents
+	}
+	if t, s, ok := m.agentList(); ok {
+		return t.shownRows(*s)
 	}
 	return m.boardOrder()
 }

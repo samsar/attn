@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                                                                                                                                                                                 
  └┴└└┘└                                                                                                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── board  chief  memory ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
                                                                                                                                                                    ~  chief    a  archived →    ?  keys 
 
   ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
@@ -22,13 +22,13 @@
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Chief of staff                                                     ~                                                            
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
  ▕ ◆ design attn                             5m ▏         ▌   action    Show less  show the least                                     ctrl+z                                                            
- ▕   attn                                       ▏         ▌   action    Open it beside the board                 only for agents attn started                                                           
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Resume                                         not while it needs you                                                           
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   VIEWS                                                                                                                                     
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Archived                                                           a                                                            
- ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Chief                                                              3                                                            
- ▕   git-repos                                  ▏         ▌   view      Memory  the chief's notes, newest first: / searches, x forgets o…  4                                                            
- ▕   turn done                            ctx – ▏         ▌ ▼ 27 more                                                                                                                                   
+ ▕   attn                                       ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Open it beside the board                 only for agents attn started                                                           
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    Resume                                         not while it needs you                                                           
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   VIEWS                                                                                                                                     
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Agents  every agent on every host, in one table                    2                                                            
+ ▕   git-repos                                  ▏         ▌   view      Archived                                                           a                                                            
+ ▕   turn done                            ctx – ▏         ▌ ▼ 30 more                                                                                                                                   
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
                                                           ▌ actions act on “M5 weekly digest”                                                                                                           
                                                           ▌                                                                                                                                             

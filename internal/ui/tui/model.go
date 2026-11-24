@@ -57,6 +57,7 @@ type API interface {
 	CancelMove(ctx context.Context, id string) (model.Operation, error)
 	Operation(ctx context.Context, id string, wait time.Duration) (model.Operation, error)
 	Hosts(ctx context.Context) (model.Hosts, error)
+	AskedStar(ctx context.Context) (model.Ask, error)
 }
 
 // Model is the board's state. Every string in it that came from the API has
@@ -126,12 +127,14 @@ type Model struct {
 	picker  *folderPicker
 	homeDir string
 	// hosts is every host the daemon holds, this Mac first, as last fetched:
-	// where N starts an agent, and how a host's agent is reached.
-	hosts   []model.Host
-	environ func() []string
-	stat    func(string) (fs.FileInfo, error)
-	looks   int
-	toasts  []toast // newest last
+	// where N starts an agent, how a host's agent is reached, and what Hosts
+	// shows; hostsErr is why the last read of them failed, until one works.
+	hosts    []model.Host
+	hostsErr string
+	environ  func() []string
+	stat     func(string) (fs.FileInfo, error)
+	looks    int
+	toasts   []toast // newest last
 	// help is the keys overlay (?), while shown.
 	help keysHelp
 	// command is the command palette, while open; recent is the ids of rows run
@@ -160,6 +163,15 @@ type Model struct {
 	// asked about resuming.
 	mem      memoryView
 	resuming *model.ChiefDeskPast
+	// hostView is Hosts and agentsView Agents, each kept for the board's
+	// run and shown while open (hosts.go, agents.go).
+	hostView   hostsView
+	agentsView agentsView
+
+	// star is where the board's run is with the ask for a star; browse opens
+	// a URL in your browser, which Run sets (star.go).
+	star   starState
+	browse func(ctx context.Context, url string) error
 	// timestamps: transcripts show each record's time. transcriptGen numbers
 	// opened transcripts, so a read for one since closed is dropped.
 	timestamps    bool
@@ -244,8 +256,9 @@ type (
 		chief   *model.Chief
 		errands *errandsMsg
 		// hosts is every host the daemon holds, nil when it couldn't be fetched,
-		// keeping what the board had.
+		// keeping what the board had; hostsErr is why.
 		hosts    []model.Host
+		hostsErr error
 		oldBuild bool
 		err      error
 		at       time.Time
@@ -327,6 +340,8 @@ func (m Model) fetchCmd() tea.Cmd {
 		}
 		if hosts, err := api.Hosts(ctx); err == nil {
 			msg.hosts = cleanHosts(hosts.Hosts)
+		} else {
+			msg.hostsErr = err
 		}
 		if chiefOpen {
 			e, err := api.ChiefErrands(ctx, "", errandsShown)
@@ -510,12 +525,35 @@ func cleanUsage(u model.Usage) model.Usage {
 
 func clean(s string) string { return textutil.Clean(s, 0) }
 
-// cleanHosts is hosts with the words the board shows of each cleaned:
-// its name, why it is down, its destination and home. Never nil.
+// cleanHosts is hosts with every string the board shows of each cleaned:
+// its name, why it is down, its destination and home, its node, how it is
+// kept, its tmux, an upgrade, a gap in its log and its harnesses. Never
+// nil.
 func cleanHosts(hosts []model.Host) []model.Host {
 	out := make([]model.Host, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home)})
+		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home)}
+		if n := h.Node; n != nil {
+			c.Node = &model.HostNode{ID: clean(n.ID), Machine: clean(n.Machine), OS: clean(n.OS), Arch: clean(n.Arch),
+				Version: clean(n.Version), Commit: clean(n.Commit), Hash: clean(n.Hash), SkewMS: n.SkewMS}
+		}
+		if k := h.Kept; k != nil {
+			c.Kept = &model.HostKept{By: clean(k.By), Unit: clean(k.Unit)}
+		}
+		if t := h.Tmux; t != nil {
+			c.Tmux = &model.HostTmux{Version: clean(t.Version), Starts: t.Starts, Why: clean(t.Why)}
+		}
+		if u := h.Upgrade; u != nil {
+			c.Upgrade = &model.HostUpgrade{To: clean(u.To), Step: clean(u.Step), Since: u.Since, Failed: clean(u.Failed)}
+		}
+		if g := h.Gap; g != nil {
+			c.Gap = &model.HostGap{From: g.From, To: g.To, Records: g.Records, Why: clean(g.Why)}
+		}
+		for _, hh := range h.Harnesses {
+			c.Harnesses = append(c.Harnesses, model.HostHarness{ID: clean(hh.ID), Name: clean(hh.Name), Version: clean(hh.Version),
+				SignedIn: hh.SignedIn, Method: clean(hh.Method), Hooks: hh.Hooks})
+		}
+		out = append(out, c)
 	}
 	return out
 }

@@ -22,14 +22,12 @@ import (
 
 const (
 	workEvery = 2 * time.Second
-	// Column widths (status glyph and word, kind, max type, run time), and the
-	// widths below which the table drops the start time, then the type.
-	workStatusWidth = 11
-	workKindWidth   = 8
-	workTypeWidth   = 14
-	workRanWidth    = 4
-	workStartedFrom = 100
-	workTypeFrom    = 70
+	// workTypeWidth is the widest a type grows; minWorkWhat and maxWorkWhat
+	// the narrowest and widest what a piece of work is is drawn, so a long
+	// one doesn't push the other columns away.
+	workTypeWidth = 14
+	minWorkWhat   = 16
+	maxWorkWhat   = 64
 	// workCrumbRunes is how much of a work label the location bar shows.
 	workCrumbRunes = 24
 )
@@ -166,9 +164,8 @@ func (m Model) workOpened() (model.WorkItem, bool) {
 
 // ── Drawing it ──────────────────────────────────────────────────────────
 
-// workBody is the Background tab's table, w by h. A narrow screen drops the
-// start time, then the type. For a harness whose sessions attn doesn't read,
-// it says why there is no work.
+// workBody is the Background tab's table, w by h. For a harness whose
+// sessions attn doesn't read, it says why there is no work.
 func (m Model) workBody(w, h int) []string {
 	wv := m.open.work
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
@@ -182,60 +179,46 @@ func (m Model) workBody(w, h int) []string {
 	if lines, ok := m.listState(wv.have, wv.err, len(wv.work.Items), "background work", "nothing in the background: no subagents, workflows, background commands or jobs in its current conversation"); !ok {
 		return lines
 	}
+	return strings.Split(m.workTable().draw(tableState{listView: wv.listView}, w, h), "\n")
+}
+
+// workTable is the agent's background work, bare in its tab: what each is
+// (its label, a workflow's agents indented under it, faint where attn can't
+// read it, then its detail), its status, kind, type, when it started and
+// how long it ran. A narrow screen drops the start time, then the type,
+// then the kind.
+func (m Model) workTable() table[model.WorkItem] {
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	typeWidth, startedWidth := len("TYPE"), whenWidth
-	for _, it := range wv.work.Items {
-		typeWidth = max(typeWidth, lipgloss.Width(it.Type))
-	}
-	typeWidth = min(typeWidth, workTypeWidth)
-	if w < workStartedFrom {
-		startedWidth = 0
-	}
-	if w < workTypeFrom {
-		typeWidth = 0
-	}
-	gap := strings.Repeat(" ", listGap)
-	optional := func(s string, width int) string {
-		if width == 0 {
-			return ""
-		}
-		return fit(s, width) + gap
-	}
-	whatWidth := w - 1 - workStatusWidth - workKindWidth - workRanWidth - 3*listGap
-	for _, width := range []int{typeWidth, startedWidth} {
-		if width > 0 {
-			whatWidth -= width + listGap
-		}
-	}
-	whatWidth = max(whatWidth, 8)
-	line := func(status, kind, typ, started, ran, what string) string {
-		return " " + fit(status, workStatusWidth) + gap + fit(kind, workKindWidth) + gap + optional(typ, typeWidth) +
-			optional(started, startedWidth) + fitRight(ran, workRanWidth) + gap + fit(what, whatWidth)
-	}
-	out := make([]string, 0, h)
-	out = append(out, faint.Render(line("STATUS", "KIND", "TYPE", "STARTED", "RAN", "WHAT")))
-	rows := make([]string, len(wv.work.Items))
-	for i, it := range wv.work.Items {
-		d := it.Status.Display()
-		status := lipgloss.NewStyle().Foreground(m.pal.token(d.Token)).Render(d.Glyph + " " + d.Label)
-		kind := it.Kind.Words()
-		if it.Parent != "" {
-			kind = "  " + kind
-		}
-		started := "–"
-		if !it.StartedAt.IsZero() {
-			started = when(it.StartedAt, m.now)
-		}
-		what := lipgloss.NewStyle().Foreground(m.pal.text).Render(ansi.Truncate(it.Label, whatWidth, "…"))
-		if !it.Readable {
-			what = subtle.Render(ansi.Truncate(it.Label, whatWidth, "…"))
-		}
-		if it.Detail != "" {
-			what += faint.Render(" · " + it.Detail)
-		}
-		rows[i] = line(status, subtle.Render(kind), subtle.Render(ansi.Truncate(it.Type, typeWidth, "…")), subtle.Render(started), subtle.Render(it.RanWords(m.now)), what)
-	}
-	return append(out, m.listRows(rows, wv.listView, w, h-listHeaderRows)...)
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	return table[model.WorkItem]{bare: true, rows: m.open.work.work.Items, pal: m.pal, cols: []column[model.WorkItem]{
+		{header: "WHAT", width: flexFrom(minWorkWhat), name: true, cell: func(it model.WorkItem) string {
+			what := text.Render(it.Label)
+			if !it.Readable {
+				what = subtle.Render(it.Label)
+			}
+			if it.Parent != "" {
+				what = "  " + what
+			}
+			if it.Detail != "" {
+				what += faint.Render(" · " + it.Detail)
+			}
+			return ansi.Truncate(what, maxWorkWhat, "…")
+		}},
+		{header: "STATUS", width: fitUpTo(0), cell: func(it model.WorkItem) string {
+			d := it.Status.Display()
+			return lipgloss.NewStyle().Foreground(m.pal.token(d.Token)).Render(d.Glyph + " " + d.Label)
+		}},
+		{header: "KIND", width: fitUpTo(0), drop: 3, cell: func(it model.WorkItem) string { return subtle.Render(it.Kind.Words()) }},
+		{header: "TYPE", width: fitUpTo(workTypeWidth), drop: 2, cell: func(it model.WorkItem) string { return subtle.Render(it.Type) }},
+		{header: "STARTED", width: fitUpTo(0), drop: 1, cell: func(it model.WorkItem) string {
+			if it.StartedAt.IsZero() {
+				return subtle.Render("–")
+			}
+			return subtle.Render(when(it.StartedAt, m.now))
+		}},
+		{header: "RAN", width: fitUpTo(0), right: true, cell: func(it model.WorkItem) string { return subtle.Render(it.RanWords(m.now)) }},
+	}}
 }
 
 // workCount is the tabs' line summary: how much work runs, of how much (a

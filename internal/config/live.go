@@ -51,9 +51,9 @@ func (e *ProblemsError) Error() string {
 }
 
 // Settings is what config.yaml gives: keys over the defaults, mouse,
-// theme, status line, view, harnesses and the chief of staff. The daemon
-// reads harnesses at startup (a change needs attn daemon restart) and
-// everything else live.
+// theme, status line, view, harnesses, the chief of staff and whether to
+// ask for a star. The daemon reads harnesses at startup (a change needs
+// attn daemon restart) and everything else live.
 type Settings struct {
 	Bindings   []model.Binding
 	Mouse      model.Mouse
@@ -62,6 +62,7 @@ type Settings struct {
 	View       model.View
 	Harnesses  Harnesses
 	Chief      model.ChiefSetting
+	AskStar    bool
 }
 
 // Keys holds the daemon's keys and settings, the defaults with
@@ -91,7 +92,7 @@ type Keys struct {
 func Load(path string, defaults []model.Binding, log *slog.Logger, now func() time.Time) *Keys {
 	k := &Keys{path: path, defaults: defaults, log: log, now: now, file: model.ConfigFile{Path: path}}
 	k.inUse = Settings{Bindings: keys.With(defaults, nil, nil), Mouse: model.MouseWheel, Theme: model.ThemeAuto, StatusLine: model.StatusLineOn,
-		View: model.ViewZen}
+		View: model.ViewZen, AskStar: true}
 	k.read = stamp{err: "never read"}
 	k.Reload()
 	return k
@@ -125,6 +126,14 @@ func (k *Keys) Chief() model.ChiefSetting {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.inUse.Chief
+}
+
+// AskStar returns the ask_star: setting, which the daemon reads wherever it
+// says whether to ask for a star.
+func (k *Keys) AskStar() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.inUse.AskStar
 }
 
 // keyMap is Map. Callers hold mu.
@@ -215,7 +224,7 @@ func Check(path string, defaults []model.Binding) (exists bool, s Settings, prob
 		return f.Exists, Settings{}, problems
 	}
 	return f.Exists, Settings{Bindings: bindings, Mouse: file.Mouse, Theme: file.Theme, StatusLine: file.StatusLine, View: file.View,
-		Harnesses: file.Harnesses, Chief: file.Chief}, nil
+		Harnesses: file.Harnesses, Chief: file.Chief, AskStar: file.AskStar}, nil
 }
 
 // HarnessesIn returns config.yaml's harnesses: as the daemon takes them at
@@ -252,7 +261,7 @@ func readConfig(path string) (safefile.File, *model.ConfigProblem) {
 // recorded instead, and reports whether either changed. Callers hold mu.
 func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) bool {
 	k.gen++
-	was, wasChief := k.keyMap(), k.inUse.Chief
+	was, wasChief, wasAskStar := k.keyMap(), k.inUse.Chief, k.inUse.AskStar
 	k.file.Exists, k.file.ReadAt = exists, k.now()
 	if len(problems) > 0 {
 		kept := min(len(problems), maxServedProblems)
@@ -268,13 +277,13 @@ func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) boo
 		}
 	}
 	changed := !sameKeys(was.Bindings, k.inUse.Bindings) || was.Mouse != k.inUse.Mouse || was.Theme != k.inUse.Theme ||
-		was.StatusLine != k.inUse.StatusLine || was.View != k.inUse.View || wasChief != k.inUse.Chief ||
+		was.StatusLine != k.inUse.StatusLine || was.View != k.inUse.View || wasChief != k.inUse.Chief || wasAskStar != k.inUse.AskStar ||
 		!slices.Equal(was.Config.Problems, k.file.Problems) || was.Config.MoreProblems != k.file.MoreProblems
 	if changed && len(problems) == 0 {
 		k.log.Info("config.yaml read", "yours", k.file.Yours, "mouse", k.inUse.Mouse, "theme", k.inUse.Theme,
 			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness,
 			"chief_card_errands", k.inUse.Chief.Errands.Cards, "chief_memory_errands", k.inUse.Chief.Errands.Memory,
-			"chief_rotate", k.inUse.Chief.Rotation(), "file", exists)
+			"chief_rotate", k.inUse.Chief.Rotation(), "ask_star", k.inUse.AskStar, "file", exists)
 	}
 	return changed
 }
@@ -367,7 +376,7 @@ func (k *Keys) Change(c model.KeyChange) (model.KeyMap, error) {
 		next = Settings{
 			Bindings: bindings, Mouse: cmp.Or(c.Mouse, file.Mouse), Theme: cmp.Or(c.Theme, file.Theme),
 			StatusLine: cmp.Or(c.StatusLine, file.StatusLine), View: cmp.Or(c.View, file.View), Harnesses: file.Harnesses,
-			Chief: file.Chief,
+			Chief: file.Chief, AskStar: file.AskStar,
 		}
 		written = out
 		return out, nil

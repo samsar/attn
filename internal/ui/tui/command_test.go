@@ -128,10 +128,10 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 	want := []string{
 		"ACTIONS",
 		"action Go to its iTerm2 tab ↗ ⏎", "action Shell beside the board s", "action Park p", "action Waiting on… w",
-		"action Done D", "action Drop X", "action Edit card e", "action Move into attn", "action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Open it beside the board (only for agents attn started)",
+		"action Done D", "action Drop X", "action Edit card e", "action Move into attn", "action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗", "action Open it beside the board (only for agents attn started)",
 		"action Resume (not while it needs you)",
 		"VIEWS",
-		"view Archived a", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
+		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
 		"AGENTS",
 		"agent M5 weekly digest needs you", "agent token refresh, safely needs you", "agent nightly import needs you", "agent design attn needs you",
 		"agent git-repos-q6 needs you", "agent ingest pipeline perf running", "agent bump protos in 4 repos running", "agent ~ running",
@@ -174,7 +174,7 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 func TestPaletteOffersFromEachView(t *testing.T) {
 	archived, _ := archivedModel(t, 120, 32)
 	got := offered(press(t, archived, ":"))
-	for _, want := range []string{"view Board 1", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
+	for _, want := range []string{"view Board 1", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("from Archived: no %q in %q", want, got)
 		}
@@ -267,20 +267,20 @@ func TestPaletteListsEveryKindFromEachView(t *testing.T) {
 	}{
 		{"Archived", archived, all, map[string][]string{
 			"ACTIONS": {"action Go to its iTerm2 tab ↗ ⏎", "action Shell beside the board s", "action Park p", "action Waiting on… w",
-				"action Resume u", "action Drop X", "action Edit card e", "action New agent", "action Chief of staff", "action New chief desk", "action Show less ctrl+z", "action Open it beside the board (only for agents attn started)",
+				"action Resume u", "action Drop X", "action Edit card e", "action New agent", "action Chief of staff", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗", "action Open it beside the board (only for agents attn started)",
 				"action Done (not while it is done)", "action Move into attn (you archived it: u brings it back first)"},
-			"VIEWS":  {"view Board 1", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS":  {"view Board 1", "view Agents 2", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 			"THEMES": themes,
 		}},
 		{"the agent's Transcript", press(t, open, "2"), all, map[string][]string{
-			"VIEWS": {"view Board q", "view Archived", "view Chief", "view Memory", "view Overview 1", "view Conversations 3", "view Events 4", "view Background 5", "view Keys ?"},
+			"VIEWS": {"view Board q", "view Agents", "view Archived", "view Hosts", "view Chief", "view Memory", "view Overview 1", "view Conversations 3", "view Events 4", "view Background 5", "view Keys ?"},
 		}},
 		{"the keys", press(t, board, "?"), all, map[string][]string{
-			"VIEWS": {"view Archived a", "view Chief 3", "view Memory 4", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS": {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 		}},
 		{"an empty board", boardModel(t, empty(t), 120, 32), all, map[string][]string{
-			"ACTIONS":     {"action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z"},
-			"VIEWS":       {"view Archived a", "view Chief 3", "view Memory 4", "view Keys ?"},
+			"ACTIONS":     {"action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗"},
+			"VIEWS":       {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?"},
 			"AGENTS":      {"… type to search Archived"},
 			"MOUSE":       {"setting Mouse: wheel in use", "setting Mouse: on", "setting Mouse: off"},
 			"STATUS LINE": {"setting Status line: on in use", "setting Status line: board", "setting Status line: off"},
@@ -347,7 +347,7 @@ func TestPaletteListIsBounded(t *testing.T) {
 	if len(agents) != maxListedAgents+1 || agents[maxListedAgents] != "… +480 more, type to search them and Archived" {
 		t.Errorf("%d agents' lines, the last %q", len(agents), agents[len(agents)-1])
 	}
-	if n := len(m.command.lines); n > 60 {
+	if n := len(m.command.lines); n > 62 {
 		t.Errorf("%d lines before typing", n)
 	}
 	m = typePalette(t, m, "take")
@@ -500,7 +500,7 @@ func TestPaletteListsWhatLeftDimmed(t *testing.T) {
 	m = run(t, m, m.fetchCmd())
 	left := "(it left the board)"
 	want := []string{
-		"action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Go to its iTerm2 tab ↗ " + left, "action Open it beside the board " + left, "action Shell beside the board " + left,
+		"action New agent N", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗", "action Go to its iTerm2 tab ↗ " + left, "action Open it beside the board " + left, "action Shell beside the board " + left,
 		"action Park " + left, "action Waiting on… " + left,
 		"action Resume " + left, "action Done " + left, "action Drop " + left, "action Edit card " + left, "action Move into attn " + left,
 	}
@@ -508,7 +508,7 @@ func TestPaletteListsWhatLeftDimmed(t *testing.T) {
 		t.Errorf("actions:\n %q\nwant\n %q", got, want)
 	}
 	want = []string{
-		"view Archived a", "view Chief 3", "view Memory 4", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
+		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
 		"view Background " + left,
 	}
 	if got := listed(m, "VIEWS"); !slices.Equal(got, want) {
@@ -967,7 +967,7 @@ func TestPaletteMovesOverHeadings(t *testing.T) {
 		}
 	}
 	box := ansi.Strip(m.paletteBox())
-	if !strings.Contains(box, " THEMES ") || !strings.Contains(box, "▲ 34 more") || !strings.Contains(box, "▼ 5 more") {
+	if !strings.Contains(box, " THEMES ") || !strings.Contains(box, "▲ 37 more") || !strings.Contains(box, "▼ 5 more") {
 		t.Errorf("on the first theme:\n%s", box)
 	}
 
@@ -979,7 +979,7 @@ func TestPaletteMovesOverHeadings(t *testing.T) {
 		t.Fatalf("the last action: %q", selectedText(m))
 	}
 	m = press(t, m, "down")
-	if box := ansi.Strip(m.paletteBox()); selectedText(m) != "view Archived a" || !strings.Contains(box, " VIEWS ") {
+	if box := ansi.Strip(m.paletteBox()); selectedText(m) != "view Agents 2" || !strings.Contains(box, " VIEWS ") {
 		t.Errorf("down from the last action: %q\n%s", selectedText(m), box)
 	}
 	if m = press(t, m, "up"); selectedText(m) != "action Resume (not while it needs you)" {
@@ -1001,11 +1001,11 @@ func TestPalettePages(t *testing.T) {
 	}{
 		{"pgdown", "action Move into attn"},
 		{"pgdown", "action Resume (not while it needs you)"},
-		{"pgdown", "view Conversations"},
-		{"pgdown", "agent nightly import needs you"},
-		{"pgdown", "agent deploy atlas waiting"},
-		{"pgdown", "theme Light"},
-		{"pgdown", "setting Status line: board"},
+		{"pgdown", "view Overview d"},
+		{"pgdown", "agent M5 weekly digest needs you"},
+		{"pgdown", "agent ~ running"},
+		{"pgdown", "theme Auto in use"},
+		{"pgdown", "setting Mouse: off"},
 		{"pgdown", "setting Status line: off"},
 		{"pgup", "setting Mouse: wheel in use"},
 		{"pgup", "agent flaky test hunt paused"},

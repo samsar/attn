@@ -430,8 +430,8 @@ func ranLately(recent []string, id string) []string {
 
 // paletteItems is every row offered from where you are: actions on the
 // current agent, new agent, the chief's desk (go to or start new), the view
-// switch, views, agents (board, then Archived matches), themes, and the
-// mouse and status line settings.
+// switch, starring attn, views, agents (board, then Archived matches),
+// themes, and the mouse and status line settings.
 func (m Model) paletteItems() []paletteItem {
 	a, ok, gone := m.paletteAgent()
 	var items []paletteItem
@@ -442,7 +442,8 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(items, moveItems(a, ok)...)
 	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
-	items = append(items, m.zenItem())
+	items = append(items, m.zenItem(), starItem())
+	items = append(items, m.sortItems()...)
 	items = append(items, m.viewItems(a, ok)...)
 	if gone {
 		why := m.leftWhy()
@@ -477,10 +478,12 @@ var (
 	}
 	viewSynonyms = map[string][]string{
 		viewBoard:    {"home", "columns", "kanban", "main"},
+		viewAgents:   {"inbox", "list", "table", "every agent", "all agents", "sessions"},
 		viewArchived: {"archive", "done", "dropped", "ended", "history", "old"},
 		viewKeys:     {"help", "shortcuts", "bindings", "rebind", "keymap"},
 		viewChief:    {"chief of staff", "staff", "desk", "assistant"},
 		memoryRow:    {"notes", "remember", "forget", "recall", "chief's memory"},
+		viewHosts:    {"machines", "nodes", "servers", "remote", "ssh", "linux"},
 	}
 	tabSynonyms = [...][]string{
 		tabOverview:      {"details", "info", "process", "card", "describe"},
@@ -541,6 +544,38 @@ func (m Model) actionItems(a model.Agent) []paletteItem {
 	return items
 }
 
+// sortItems are a table of agents' sorts, where one shows: a row per
+// column it sorts by, the one sorted by saying again reverses it, then
+// attention order; a column the table doesn't have (HOST, every agent on
+// one host) and attention order while in it say why not.
+func (m Model) sortItems() []paletteItem {
+	t, s, ok := m.agentList()
+	if !ok || m.open.id != "" {
+		return nil
+	}
+	synonyms := []string{"sort", "order", "arrange", "column", "reverse"}
+	var items []paletteItem
+	for _, name := range sorts {
+		b, bound := m.keys.binding(name)
+		if !bound {
+			continue
+		}
+		it := newItem(kindAction, name, b.Label, name, synonyms)
+		_, has := t.sortColumn(tableState{sorted: name})
+		switch {
+		case name == keys.SortOff && s.sorted == "":
+			it.why = "in attention order now"
+		case name == keys.SortOff:
+		case !has:
+			it.why = "every agent here is on one host"
+		case s.sorted == name:
+			it.detail = "sorted so now " + arrow(s.desc) + ": again reverses it"
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
 // zenItem is the row that switches the view, as the zen key does, labeled
 // with what it does (zenLabel) and matching "zen".
 func (m Model) zenItem() paletteItem {
@@ -566,9 +601,9 @@ func whileText(a model.Agent) string {
 }
 
 // viewItems is a row for each view reachable from here, except the current
-// one: the board, Archived, the chief view, its memory, the agent's tabs
-// when there is one (a, ok), and the keys (?). A top-level view's row names
-// its key where it acts, or back where back goes there.
+// one: the board, Agents, Archived, Hosts, the chief view, its memory, the
+// agent's tabs when there is one (a, ok), and the keys (?). A top-level
+// view's row names its key where it acts, or back where back goes there.
 func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	inAgent := m.open.id != "" && !m.open.drilled()
 	// fromTop is the top-level view back goes to from here, if any: the one an
@@ -581,12 +616,18 @@ func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	if shown != viewBoard {
 		items = append(items, newItem(kindView, viewBoard, "Board", m.viewRowKey(keys.ViewBoard, fromTop == viewBoard), viewSynonyms[viewBoard]))
 	}
+	if shown != viewAgents {
+		items = append(items, m.agentsItem(m.viewRowKey(keys.ViewAgents, fromTop == viewAgents)))
+	}
 	if !m.archived.open || m.open.id != "" {
 		it := newItem(kindView, viewArchived, "Archived", keys.Archived, viewSynonyms[viewArchived])
 		if m.archived.open && !m.open.drilled() {
 			it.key = keys.Back
 		}
 		items = append(items, it)
+	}
+	if shown != viewHosts {
+		items = append(items, m.hostsItem(m.viewRowKey(keys.ViewHosts, fromTop == viewHosts)))
 	}
 	if shown != viewChief {
 		items = append(items, newItem(kindView, viewChief, "Chief", m.viewRowKey(keys.ViewChief, fromTop == viewChief), viewSynonyms[viewChief]))
@@ -933,6 +974,13 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 		if it.name == chiefNewRow {
 			return m.askChief(true)
 		}
+		if slices.Contains(sorts, it.name) {
+			m.sortAgents(it.name)
+			return m, nil
+		}
+		if it.name == starRow {
+			return m.starAttn()
+		}
 		return m.onSharedKey(it.name)
 	case kindView:
 		return m.goTo(it.name)
@@ -954,10 +1002,14 @@ func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 	switch name {
 	case viewBoard:
 		return m.openBoard()
+	case viewAgents:
+		return m.openAgents()
 	case viewChief:
 		return m.openChief()
 	case memoryRow:
 		return m.openMemory()
+	case viewHosts:
+		return m.openHosts()
 	case viewArchived:
 		var closed tea.Cmd
 		if m.open.id != "" {
@@ -986,8 +1038,10 @@ func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 }
 
 // goToAgent goes to the agent of row it: from an agent view, its view on the
-// same tab, as ] does; elsewhere, a board agent is selected there with
-// Archived closed, and an archived one opens in its view.
+// same tab, as ] does; in a table of agents that lists it, it is selected
+// there, a search that hides it cleared; elsewhere, a board agent is
+// selected there with Archived closed, and an archived one opens in its
+// view.
 func (m Model) goToAgent(it paletteItem) (tea.Model, tea.Cmd) {
 	switch {
 	case m.open.id != "":
@@ -995,8 +1049,16 @@ func (m Model) goToAgent(it paletteItem) (tea.Model, tea.Cmd) {
 	case it.kind == kindArchived:
 		return m.openAgent(it.agent, tabOverview)
 	}
+	is := func(a model.Agent) bool { return a.ID == it.agent.ID }
+	if t, s, ok := m.agentList(); ok && slices.ContainsFunc(t.rows, is) {
+		if !slices.ContainsFunc(t.shownRows(*s), is) {
+			s.search.clear()
+		}
+		s.key = it.agent.ID
+		return m, nil
+	}
 	m.archived = archivedView{}
-	m.leaveChief()
+	m.leaveViews()
 	m.selID = it.agent.ID
 	m.follow()
 	return m, nil

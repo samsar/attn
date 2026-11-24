@@ -452,12 +452,15 @@ func orName(name, fallback string) string {
 const minLocationTitle = 24
 
 // agentLevels is the path to the agent view from the top-level view it was
-// opened from (the board, or the chief's view): Archived if opened from
-// there, the agent, then a drilled-in conversation or work item.
+// opened from (the board, Agents, the chief's view): Archived or a host if
+// opened from there, the agent, then a drilled-in conversation or work item.
 func (m Model) agentLevels() []string {
 	levels := []string{m.topView(), "agent"}
-	if m.archived.open {
+	switch {
+	case m.archived.open:
 		levels = []string{viewBoard, viewArchived, "agent"}
+	case m.hostView.open && m.hostView.level == hostAgentsLevel:
+		levels = []string{viewHosts, m.hostSelected().Name, "agent"}
 	}
 	switch {
 	case m.open.drilled() && m.open.drill.item != "":
@@ -499,6 +502,20 @@ func (m Model) agentLocation() string {
 // once restored; among search matches while a search narrows it.
 func (m Model) position() (long, short string) {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	if t, s, ok := m.agentList(); ok {
+		where := ""
+		switch {
+		case s.search.on():
+			where = " that match"
+		case m.hostView.open:
+			where = " on " + m.hostWords(m.hostSelected().Name)
+		}
+		rows := t.shownRows(*s)
+		if i := slices.IndexFunc(rows, func(a model.Agent) bool { return a.ID == m.open.id }); i >= 0 {
+			short = fmt.Sprintf("agent %d of %d", i+1, len(rows))
+			return subtle.Render(short + where), subtle.Render(short)
+		}
+	}
 	archived, board := "archived", "on the board"
 	if m.archived.list.Search != "" {
 		archived = "archived that match"
@@ -539,6 +556,8 @@ func (m Model) agentKeys(a model.Agent, ok bool) []string {
 		back[1] = "agent ←"
 	case m.archived.open:
 		back[1] = "archived ←"
+	case m.hostView.open && m.hostView.level == hostAgentsLevel:
+		back[1] = m.hostSelected().Name + " ←"
 	}
 	if !ok {
 		return back
@@ -558,8 +577,8 @@ func (m Model) agentKeys(a model.Agent, ok bool) []string {
 			pairs = m.keys.pair(keys.OpenWork, workOpens(it))
 		}
 		pairs = slices.Concat(pairs, back, tab)
-	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewArchived, model.KeyViewKeys, model.KeyViewChief,
-		model.KeyViewMemory:
+	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewKeys,
+		model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts:
 		pairs = slices.Concat(m.keys.pair(keys.GoToTab, m.enterHint(a)), tab, back)
 	}
 	pairs = append(pairs, m.besideHint(a)...)

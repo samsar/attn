@@ -5,17 +5,17 @@
 
   1   2   3   4   5 Background         2 running · 8 in all 
                                                             
-  STATUS       KIND       RAN  WHAT                         
- ▌◆ needs you  job         5m  write the release notes · a… 
-  ● running    job         3m  triage the flaky test        
-  ✓ finished   monitor    10m  Watch the build log          
-  ✖ failed     shell       2m  make build-all               
-  ● running    shell      12m  Run the tests                
-  · stopped    workflow    1h  review-loop                  
-  ? unknown      agent      –  review the fix               
-  ✓ finished     agent    18m  implement the fix            
-  ✓ finished   subagent   10m  Survey the parser tests      
-  ? unknown    subagent     –  Read every caller of the wi… 
+   WHAT                       STATUS        KIND       RAN  
+ ▌ write the release notes…   ◆ needs you   job         5m  
+   triage the flaky test      ● running     job         3m  
+   Watch the build log        ✓ finished    monitor    10m  
+   make build-all             ✖ failed      shell       2m  
+   Run the tests              ● running     shell      12m  
+   review-loop                · stopped     workflow    1h  
+     review the fix           ? unknown     agent        –  
+     implement the fix        ✓ finished    agent      18m  
+   Survey the parser tests    ✓ finished    subagent   10m  
+   Read every caller of th…   ? unknown     subagent     –  
                                                             
                                                             
                                                             

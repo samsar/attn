@@ -6,56 +6,76 @@ import (
 	"github.com/samsar/attn/internal/keys"
 )
 
-// Switching views (docs/ui.md, Navigation): the board, the chief's view and
-// the chief's memory are the top-level views, each a key (1, 3 and 4 by
-// default) acting on them and in Archived, never in an agent's view, where
-// the numbers pick its tabs, nor while you type, where no binding acts.
-// Switching stacks no history: Esc from the chief's view or memory goes to
-// the board. Each keeps its own state for the board's run (memory's search,
-// notes and selection; the chief view's selection), and the rule under the
-// app bar names them (pathRule).
+// Switching views (docs/ui.md, Navigation): the board, Agents, Hosts, the
+// chief's view and the chief's memory are the top-level views, each a key
+// (1 to 5 by default) acting on them and in Archived, never in an agent's
+// view, where the numbers pick its tabs, nor while you type, where no
+// binding acts. Switching stacks no history: Esc from Agents, Hosts, the
+// chief's view or memory goes to the board. Each keeps its own state for the
+// board's run (memory's search, notes and selection; Agents' search and
+// selection; the chief view's and Hosts' selection), and the rule under the
+// app bar names them, each after its key (pathRule).
 
-// topViews are the top-level views, in the order the rule names them.
-var topViews = []string{viewBoard, viewChief, memoryRow}
+// topViews are the top-level views, in the order the rule names them, each
+// with the binding that switches to it.
+var topViews = []struct{ name, binding string }{
+	{viewBoard, keys.ViewBoard}, {viewAgents, keys.ViewAgents}, {viewHosts, keys.ViewHosts}, {viewChief, keys.ViewChief}, {memoryRow, keys.ViewMemory},
+}
 
 // topView is the top-level view shown, or the one the view shown one level
 // in was opened from: an agent's view from the chief's, Archived from the
 // board.
 func (m Model) topView() string {
 	switch {
+	case m.agentsView.open:
+		return viewAgents
 	case m.chiefOpen && m.mem.open:
 		return memoryRow
 	case m.chiefOpen:
 		return viewChief
+	case m.hostView.open:
+		return viewHosts
 	}
 	return viewBoard
 }
 
 // topViewShown is the top-level view shown, or "" one level in (Archived,
-// an agent's view).
+// an agent's view, a host's agents or details).
 func (m Model) topViewShown() string {
-	if m.open.id != "" || m.archived.open {
+	if m.open.id != "" || m.archived.open || m.hostView.open && m.hostView.level != hostsLevel {
 		return ""
 	}
 	return m.topView()
 }
 
-// openBoard switches to the board, closing whatever is open over it; the
-// chief's view and memory keep their state for the next switch to them.
+// openBoard switches to the board, closing whatever is open over it;
+// Agents, the chief's view, memory and Hosts keep their state for the next
+// switch to them.
 func (m Model) openBoard() (Model, tea.Cmd) {
 	var closed tea.Cmd
 	if m.open.id != "" {
 		closed = m.closeAgent()
 	}
 	m.archived = archivedView{}
-	m.leaveChief()
+	m.leaveViews()
 	m.track()
 	return m, closed
 }
 
-// leaveChief takes the chief's view and memory off the screen, each keeping
-// its state.
-func (m *Model) leaveChief() { m.chiefOpen, m.mem.open = false, false }
+// leaveViews takes the top-level views beside the board off the screen
+// (Agents, the chief's view, memory and Hosts), each keeping its state.
+func (m *Model) leaveViews() {
+	m.agentsView.open, m.chiefOpen, m.mem.open, m.hostView.open = false, false, false, false
+}
+
+// viewNames are the top-level views' names as the rule says them in full,
+// each after its key's cap (none for a view whose key is unbound).
+func (m Model) viewNames() (names, caps []string) {
+	for _, v := range topViews {
+		names, caps = append(names, v.name), append(caps, m.keys.cap(v.binding))
+	}
+	return names, caps
+}
 
 // viewRowKey is the binding a palette row for a view names: name, the
 // view's own key, where it acts; else back, where back goes to that view;

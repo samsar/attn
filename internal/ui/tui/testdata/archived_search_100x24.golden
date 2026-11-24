@@ -2,23 +2,23 @@
  └┴└└┘└                                           claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── board › archived ────────────────────────────────────────────────────────────────────────────── 
                                                                                                     
-
-  LEFT        AGENT                             FOLDER              HOW IT LEFT                     
- ▌14m ago   ✓ fix token refresh race            atlas               you marked it done · session s… 
-  12d ago   · why does the token refresh flak…  atlas-platform-se…  its process ended               
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
- ────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ╭─ archived (2 of 5) ────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                          HOW IT LEFT                                 FOLDER             │ 
+ │▌ fix token refresh race         ✓ you marked it done · session still open   atlas              │ 
+ │  why does the token refresh …   · its process ended                         atlas-platform-se… │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  /tok                                           2 of 5 off the board match   enter keep · esc clear 

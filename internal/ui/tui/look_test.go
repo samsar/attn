@@ -182,23 +182,25 @@ func TestStatusLineNeedsColors(t *testing.T) {
 // key-cap gray) have a background, and from 24 rows, where the rule shows
 // the path, nothing has the accent's. At 24 rows, rules set off the top
 // (with the path), and the status bar, inside the margin, in the card
-// outline color on the page; 23 rows have no rule, nor do 13, where cards
-// are one line.
+// outline color on the page, but where a table's box runs down to the
+// status bar; 23 rows have no rule, nor do 13, where cards are one line;
+// a box's edges are its own.
 func TestFlatChromeAndFaintRules(t *testing.T) {
 	screens := []struct {
-		name string
-		make func(t *testing.T, w, h int) Model
+		name  string
+		boxed bool
+		make  func(t *testing.T, w, h int) Model
 	}{
-		{"the board", func(t *testing.T, w, h int) Model { return boardModel(t, loadFixture(t, "mixed"), w, h) }},
-		{"Archived", func(t *testing.T, w, h int) Model {
+		{"the board", false, func(t *testing.T, w, h int) Model { return boardModel(t, loadFixture(t, "mixed"), w, h) }},
+		{"Archived", true, func(t *testing.T, w, h int) Model {
 			m, _ := archivedModel(t, w, h)
 			return m
 		}},
-		{"an agent's Overview", func(t *testing.T, w, h int) Model {
+		{"an agent's Overview", false, func(t *testing.T, w, h int) Model {
 			m, _ := openModel(t, cardFixture(t), w, h, 0, 1)
 			return m
 		}},
-		{"an agent's Transcript", func(t *testing.T, w, h int) Model {
+		{"an agent's Transcript", false, func(t *testing.T, w, h int) Model {
 			m, _ := tabsModel(t, w, h, "t")
 			return m
 		}},
@@ -217,7 +219,10 @@ func TestFlatChromeAndFaintRules(t *testing.T) {
 		for _, h := range []int{24, 23, 13} {
 			m := s.make(t, w, h)
 			location, rules := appBarRows, []int(nil)
-			if h >= 24 {
+			switch {
+			case h >= 24 && s.boxed:
+				location, rules = appBarRows+1, []int{appBarRows}
+			case h >= 24:
 				location, rules = appBarRows+1, []int{appBarRows, h - 2}
 			}
 			for _, sc := range schemes {
@@ -241,7 +246,7 @@ func TestFlatChromeAndFaintRules(t *testing.T) {
 						t.Errorf("%s: row %d isn't a faint rule saying where you are: %q", where, y+1, text)
 					case rule && y != appBarRows && !ruleOn(screen, y, sc.pal):
 						t.Errorf("%s: row %d isn't a faint rule: %q", where, y+1, text)
-					case !rule && strings.Contains(text, "─"):
+					case !rule && strings.Contains(text, "─") && (!s.boxed || !strings.ContainsAny(text, "╭╰")):
 						t.Errorf("%s: row %d has a rule: %q", where, y+1, text)
 					}
 				}
@@ -320,9 +325,9 @@ func screenLine(screen *vt.Emulator, y int) string {
 // empty meter segments faint; in the rule, on the page, dashes in the outline
 // color, earlier levels subtle, the current one bold in the accent,
 // separators faint, the agent title bright; at a top-level view, in full, the
-// other views' names faint. Below 24 rows, without the rule, the location bar
-// has the levels as chips: earlier ones subtle on key caps, the current one
-// bold ink on the accent.
+// other views' names faint, and each view's key before its name faint too.
+// Below 24 rows, without the rule, the location bar has the levels as chips:
+// earlier ones subtle on key caps, the current one bold ink on the accent.
 func TestLookColors(t *testing.T) {
 	type want struct {
 		row  int // 0 and 1 the top, 2 the rule, or below 24 rows the location bar
@@ -357,13 +362,19 @@ func TestLookColors(t *testing.T) {
 	shortOpened = settle(t, shortOpened, cmd)
 	chief, _ := showing(t, viewChief, 120, 32)
 	fromChief := switchBy(t, chief, "g", "j", "enter")
+	hosts, _ := showing(t, viewHosts, 120, 32)
 	frames := []struct {
 		name  string
 		m     Model
 		wants []want
 	}{
 		{"the board", board, slices.Concat(top, []want{
-			{2, "─", outline, page, false}, {2, "board", accent, page, true}, {2, "chief", faint, page, false}, {2, "memory", faint, page, false},
+			{2, "─", outline, page, false}, {2, "1", faint, page, false}, {2, "board", accent, page, true}, {2, "3", faint, page, false},
+			{2, "hosts", faint, page, false}, {2, "4", faint, page, false}, {2, "chief", faint, page, false}, {2, "5", faint, page, false},
+			{2, "memory", faint, page, false},
+		})},
+		{"Hosts", hosts, slices.Concat(top, []want{
+			{2, "board", faint, page, false}, {2, "3", faint, page, false}, {2, "hosts", accent, page, true},
 		})},
 		{"the chief's view", chief, slices.Concat(top, []want{
 			{2, "board", faint, page, false}, {2, "chief", accent, page, true}, {2, "memory", faint, page, false},

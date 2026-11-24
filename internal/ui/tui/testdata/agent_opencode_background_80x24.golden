@@ -5,10 +5,10 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
                                                                                 
-  STATUS       KIND      TYPE      RAN  WHAT                                    
- ▌✖ failed       subag…  general    1m  fake grandchild task                    
-  ● running    subagent  explore   10m  fake background task                    
-  ✓ finished   subagent  general    4m  fake foreground task                    
+   WHAT                    STATUS       KIND       TYPE      STARTED       RAN  
+ ▌   fake grandchild ta…   ✖ failed     subagent   general   today 11:48    1m  
+   fake background task    ● running    subagent   explore   today 11:50   10m  
+   fake foreground task    ✓ finished   subagent   general   today 11:45    4m  
                                                                                 
                                                                                 
                                                                                 

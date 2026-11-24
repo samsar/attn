@@ -170,7 +170,7 @@ func TestReadHosts(t *testing.T) {
 	write("keys:\n  no_such_binding: A\ncolors: dark\nhosts:\n  box:\n    exec: [ssh, box]\n")
 	hosts, unread, problems := ReadHosts(path)
 	if len(hosts) != 1 || hosts[0].Name != "box" || unread != nil || len(problems) != 1 || problems[0] != (model.ConfigProblem{Line: 3, Column: 1,
-		Message: `there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief: and hosts:`}) {
+		Message: `there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:`}) {
 		t.Errorf("a problem elsewhere: %+v, unread %v, %v", hosts, unread, problems)
 	}
 	if err := os.Chmod(path, 0); err != nil {

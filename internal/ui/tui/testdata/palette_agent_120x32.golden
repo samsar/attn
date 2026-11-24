@@ -17,8 +17,8 @@
  goal            R▌   action    Chief of staff                                                        script · 40m ago  
                  t▌   action    New chief desk  a new conversation, as attn chief --new               script · 15m ago  
                  y▌   action    Show less  show the least                                     ctrl+z                    
- done when       C▌   action    Open it beside the board                 only for agents attn started .…  · transcript  
-                 p▌ ▼ 30 more                                                                         d…  · transcript  
+ done when       C▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   .…  · transcript  
+                 p▌ ▼ 33 more                                                                         d…  · transcript  
  where it stands –▌                                                                                   ink               
  next step       –▌ actions act on “token refresh, safely”                                                              
  needs from you  –▌                                                                                                     

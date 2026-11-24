@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
@@ -81,6 +80,15 @@ func labelWide() []model.Agent {
 	return agents
 }
 
+// lastColumnAt is the cell where label last starts in a frame's line.
+func lastColumnAt(line, label string) int {
+	before, _, ok := strings.CutLast(line, label)
+	if !ok {
+		return -1
+	}
+	return ansi.StringWidth(before)
+}
+
 // columnAt is the cell where label starts in a frame's line.
 func columnAt(line, label string) int {
 	before, _, ok := strings.Cut(line, label)
@@ -143,7 +151,7 @@ func TestArchivedOpensAndCloses(t *testing.T) {
 		t.Errorf("searches %q", api.searches)
 	}
 	plain := ansi.Strip(m.View().Content)
-	for _, want := range []string{" ── board › archived ─", "\n  5 off the board · the most recent first", "/  search", "LEFT", "HOW IT LEFT",
+	for _, want := range []string{" ── board › archived ─", "╭─ archived (5) ─", "/  search", "LEFT", "HOW IT LEFT",
 		"14m ago", "you marked it done · session still open", "you ended its session", "you dropped it", "its process ended",
 		"u  back to the board", "esc  board ←"} {
 		if !strings.Contains(plain, want) {
@@ -201,7 +209,7 @@ func TestArchivedSearch(t *testing.T) {
 	if m.archived.search.typing || m.archived.search.words() != "toke" {
 		t.Fatalf("enter: typing %v, search %q", m.archived.search.typing, m.archived.search.words())
 	}
-	if ruleWords(m) != "board › archived" || !strings.HasPrefix(locationWords(m), "/toke · 2 of 5 off the board match") || !strings.Contains(statusWords(m), "/ edit esc clear") {
+	if ruleWords(m) != "board › archived" || locationWords(m) != "/toke" || !strings.Contains(ansi.Strip(m.View().Content), "╭─ archived (2 of 5) ─") || !strings.Contains(statusWords(m), "/ edit esc clear") {
 		t.Errorf("a kept search: %q, the status bar %q", locationWords(m), statusWords(m))
 	}
 	// u, j and the other keys act on the list again.
@@ -310,7 +318,7 @@ func TestArchivedBringsBack(t *testing.T) {
 
 	// A failed refresh says so, over the list it had.
 	m.onArchived(archivedMsg{err: errors.New("database is locked")})
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "can't refresh: database is locked") || !strings.Contains(plain, "you dropped it") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "attn couldn't refresh the archived agents: database is locked; they show as last read") || !strings.Contains(plain, "you dropped it") {
 		t.Errorf("a failed refresh:\n%s", plain)
 	}
 
@@ -510,7 +518,7 @@ func TestPickUpNeverWrapsACommand(t *testing.T) {
 	m, _ = archivedModel(t, 60, 24)
 	a.Cwd, a.SessionID = "/Users/you/projects/"+strings.Repeat("deeply-nested/", 6)+"curio", ""
 	m.pickUp = &a
-	plain = strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.View().Content), "▌", "")), " ")
+	plain = strings.Join(strings.Fields(strings.NewReplacer("▌", "", "│", "").Replace(ansi.Strip(m.View().Content))), " ")
 	if !strings.Contains(plain, "attn agent show a-00000000000d has its folder whole.") || strings.Contains(plain, "and session") ||
 		strings.Contains(plain, "claude --resume") || strings.Contains(plain, "&& claude") {
 		t.Errorf("cut short without a session:\n%s", ansi.Strip(m.View().Content))
@@ -583,36 +591,30 @@ func TestArchivedScrolls(t *testing.T) {
 	}
 }
 
-// Each column is as wide as its content, so folder and how-it-left sit by
-// the title at any width; spare room goes after the last. When they don't
-// fit, the title is cut first, then how-it-left, then folder, and no line is
-// wider than the window. Rows align in cells, wide runes included.
+// The table's columns are the component's: the title first, how it left
+// second (its glyph in its state's color), then the folder and how long
+// ago; each as wide as what it holds, the title up to 48 cells; on a narrow
+// screen how long ago goes first, then the folder, how it left staying
+// whole and the title cut with … to fit. Every line is as wide as the
+// window, and rows align in cells, wide runes included.
 func TestArchivedColumnsSitByTheTitle(t *testing.T) {
 	const h = 24
-	tests := []struct {
-		name   string
-		agents []model.Agent
-		w      int
-		// folder is where FOLDER starts, past AGENT; how is where HOW IT LEFT
-		// starts, past FOLDER.
-		folder, how int
+	for _, tt := range []struct {
+		name         string
+		agents       []model.Agent
+		w            int
+		left, folder bool
 	}{
-		{"long titles at 200", archivedAgents(), 200, 38 + 2, 18 + 2},
-		{"long titles at 160", archivedAgents(), 160, 38 + 2, 18 + 2},
-		{"long titles at 120", archivedAgents(), 120, 38 + 2, 18 + 2},
-		{"long titles at 100", archivedAgents(), 100, 32 + 2, 18 + 2},
-		{"long titles at 80", archivedAgents(), 80, 26 + 2, 14 + 2},
-		{"long titles at 60", archivedAgents(), 60, 12 + 2, 8 + 2},
-		{"short titles at 200", shortTitled(), 200, 12 + 2, 18 + 2},
-		{"short titles at 160", shortTitled(), 160, 12 + 2, 18 + 2},
-		{"short titles at 120", shortTitled(), 120, 12 + 2, 18 + 2},
-		{"short titles at 100", shortTitled(), 100, 12 + 2, 18 + 2},
-		{"short titles at 80", shortTitled(), 80, 12 + 2, 18 + 2},
-		{"short titles at 60", shortTitled(), 60, 12 + 2, 8 + 2},
-		{"labels the widest at 120", labelWide(), 120, len(titleLabel) + 2, len(folderLabel) + 2},
-		{"labels the widest at 60", labelWide(), 60, len(titleLabel) + 2, len(folderLabel) + 2},
-	}
-	for _, tt := range tests {
+		{"long titles at 200", archivedAgents(), 200, true, true},
+		{"long titles at 120", archivedAgents(), 120, true, true},
+		{"long titles at 100", archivedAgents(), 100, false, true},
+		{"long titles at 80", archivedAgents(), 80, false, false},
+		{"long titles at 60", archivedAgents(), 60, false, false},
+		{"short titles at 120", shortTitled(), 120, true, true},
+		{"short titles at 60", shortTitled(), 60, false, false},
+		{"labels the widest at 120", labelWide(), 120, true, true},
+		{"labels the widest at 60", labelWide(), 60, true, true},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := archivedModelOf(t, tt.agents, tt.w, h)
 			lines := strings.Split(ansi.Strip(m.View().Content), "\n")
@@ -620,29 +622,25 @@ func TestArchivedColumnsSitByTheTitle(t *testing.T) {
 				t.Errorf("%d lines, want %d", len(lines), h)
 			}
 			for i, l := range lines {
-				if n := ansi.StringWidth(l); n > tt.w {
-					t.Errorf("line %d is %d cells, wider than %d", i+1, n, tt.w)
+				if n := ansi.StringWidth(l); n != tt.w {
+					t.Errorf("line %d is %d cells, want %d", i+1, n, tt.w)
 				}
 			}
 			header := archivedHeader(t, m)
-			if !strings.HasSuffix(strings.TrimRight(header, " "), howLabel) {
-				t.Errorf("the header's last label isn't whole:\n%s", header)
-			}
-			agentAt := columnAt(header, titleLabel)
-			folderAt, howAt := columnAt(header, folderLabel), columnAt(header, howLabel)
-			if folderAt-agentAt != tt.folder || howAt-folderAt != tt.how {
-				t.Fatalf("FOLDER %d cells past AGENT and HOW IT LEFT %d past FOLDER, want %d and %d:\n%s",
-					folderAt-agentAt, howAt-folderAt, tt.folder, tt.how, header)
+			titleAt, howAt := columnAt(header, titleLabel), columnAt(header, howLabel)
+			folderAt, leftAt := columnAt(header, folderLabel), lastColumnAt(header, "   "+leftLabel)
+			if titleAt != 4 || howAt <= titleAt || (folderAt >= 0) != tt.folder || (leftAt >= 0) != tt.left {
+				t.Fatalf("TITLE at %d, HOW IT LEFT at %d, FOLDER at %d, LEFT at %d:\n%s", titleAt, howAt, folderAt, leftAt, header)
 			}
 			row := slices.Index(lines, header) + 1
 			for i, a := range tt.agents {
 				line := lines[row+i]
-				if got, want := ansi.Cut(line, folderAt, howAt), fit(a.Folder, howAt-folderAt-archivedGap); strings.TrimSpace(got) != strings.TrimSpace(want) {
-					t.Errorf("row %d's folder cells hold %q, want %q:\n%s", i+1, got, want, line)
+				title := strings.TrimSpace(strings.TrimPrefix(ansi.Cut(line, titleAt, howAt), "▌"))
+				if !cellShows(title, ansi.Truncate(a.Title, maxTitleWidth, "…"), howAt-titleAt-tableGap) {
+					t.Errorf("row %d's title is %q, want %q in %d cells:\n%s", i+1, title, a.Title, howAt-titleAt-tableGap, line)
 				}
-				cut := lipgloss.Width(a.Title) > folderAt-agentAt-archivedGap
-				if title := strings.TrimSpace(ansi.Cut(line, agentAt, folderAt)); strings.HasSuffix(title, "…") != cut {
-					t.Errorf("row %d's title is %q, want it cut short: %v", i+1, title, cut)
+				if how := ansi.Cut(line, howAt, howAt+2); strings.TrimSpace(how) != a.Display.Glyph {
+					t.Errorf("row %d's how it left begins %q, want its glyph %q:\n%s", i+1, how, a.Display.Glyph, line)
 				}
 			}
 		})
@@ -662,15 +660,20 @@ func TestArchivedColumnsStayPutAsYouSearch(t *testing.T) {
 			t.Errorf("searching %q moved the columns:\n%s\nwant\n%s", text, got, before)
 		}
 	}
-	if !slices.Equal(archivedTitles(m), []string{"bump protos in every downstream repo"}) || archivedColumnsOf(m.archived.list.Agents) == m.archived.cols {
-		t.Fatalf("found %q, sized %+v: the matches alone would size the columns the same", archivedTitles(m), m.archived.cols)
+	if !slices.Equal(archivedTitles(m), []string{"bump protos in every downstream repo"}) {
+		t.Fatalf("found %q", archivedTitles(m))
+	}
+	alone := m
+	alone.archived.all = nil
+	if archivedHeader(t, alone) == before {
+		t.Fatalf("the matches alone would size the columns the same:\n%s", before)
 	}
 
 	long := archivedAgents()[2]
 	long.Title = strings.Repeat("a long title ", 4)
 	m = send(t, m, archivedMsg{search: "bump protos", list: model.Archived{View: "archived", Search: "bump protos", Total: 6, Matching: 1, Agents: []model.Agent{long}}})
-	if want := min(lipgloss.Width(long.Title), maxTitleWidth); m.archived.cols.title != want {
-		t.Errorf("a match the view didn't hold: the title %d cells wide, want %d", m.archived.cols.title, want)
+	if header := archivedHeader(t, m); columnAt(header, howLabel)-columnAt(header, titleLabel) != maxTitleWidth+tableGap {
+		t.Errorf("a match the view didn't hold: the title not %d cells wide:\n%s", maxTitleWidth, header)
 	}
 	m, cmd := pressCmd(t, press(t, m, "enter"), "esc")
 	if m = settle(t, m, cmd); archivedHeader(t, m) != before {
@@ -712,7 +715,7 @@ func TestArchivedColumnsFromAFetchThatLandsMidSearch(t *testing.T) {
 // window, so they don't move as you scroll.
 func TestArchivedColumnsFitRowsOutOfView(t *testing.T) {
 	tall, _ := archivedModel(t, 120, 32)
-	m, _ := archivedModel(t, 120, 8)
+	m, _ := archivedModel(t, 120, 10)
 	if plain := ansi.Strip(m.View().Content); strings.Contains(plain, "atlas-platform") || !strings.Contains(plain, "more") {
 		t.Fatalf("the widest folder's row is in view:\n%s", plain)
 	}
@@ -748,102 +751,74 @@ func withCards(agents []model.Agent) []model.Agent {
 // goal from about 100 columns.
 func carded() []model.Agent { return withCards(shortTitled()) }
 
-// Goal and done-when are labeled columns after how-it-left, in the leftover
-// room: each as wide as its longest, up to 40 cells, longer ones cut (…);
-// empty cells stay blank. When room runs short the done-when goes first,
-// then the goal is cut down to 12 cells, then hidden, and other columns stay
-// where they'd be without them. Line breaks read as one space; wide runes
-// align.
+// Goal and done-when are labeled columns after the folder, each only while
+// some agent the view holds has one: each as wide as its longest, up to 40
+// cells, longer ones cut (…); empty cells stay blank. On a narrower screen
+// the done-when goes first, then the goal, before any other column; line
+// breaks read as one space, and wide runes align.
 func TestArchivedCardColumns(t *testing.T) {
 	const h = 24
-	tests := []struct {
-		name   string
-		agents []model.Agent
-		w      int
-		// goal and done are the column widths, 0 when hidden.
-		goal, done int
+	for _, tt := range []struct {
+		name       string
+		agents     []model.Agent
+		w          int
+		goal, done bool
 		// cells, when given, are each row's goal and done-when as shown.
 		cells [][2]string
 	}{
-		{"short titles at 200", carded(), 200, 40, 29, [][2]string{
+		{"short titles at 200", carded(), 200, true, true, [][2]string{
 			{"stop the 401s an hour into a session", "a day of CI without a 401"},
 			{"show each card's context window as a ga…", ""},
 			{"", "每个下游仓库都用上新的 protos"},
 			{"", ""},
 			{"find the flake and fix it", ""},
 		}},
-		{"short titles at 160", carded(), 160, 40, 28, nil},
-		{"short titles at 120", carded(), 120, 30, 0, [][2]string{
-			{"stop the 401s an hour into a …", ""},
-			{"show each card's context wind…", ""},
-			{"", ""},
-			{"", ""},
-			{"find the flake and fix it", ""},
-		}},
-		{"short titles at 102", carded(), 102, 12, 0, nil},
-		{"short titles at 100", carded(), 100, 0, 0, nil},
-		{"short titles at 80", carded(), 80, 0, 0, nil},
-		{"short titles at 60", carded(), 60, 0, 0, nil},
-		{"long titles at 200", withCards(archivedAgents()), 200, 40, 29, nil},
-		{"long titles at 160", withCards(archivedAgents()), 160, 40, 0, nil},
-		{"long titles at 120", withCards(archivedAgents()), 120, 0, 0, nil},
-	}
-	for _, tt := range tests {
+		{"short titles at 160", carded(), 160, true, false, nil},
+		{"short titles at 140", carded(), 140, false, false, nil},
+		{"short titles at 120", carded(), 120, false, false, nil},
+		{"short titles at 80", carded(), 80, false, false, nil},
+		{"long titles at 200", withCards(archivedAgents()), 200, true, true, nil},
+		{"long titles at 120", withCards(archivedAgents()), 120, false, false, nil},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := archivedModelOf(t, tt.agents, tt.w, h)
 			lines := strings.Split(ansi.Strip(m.View().Content), "\n")
-			if len(lines) != h {
-				t.Errorf("%d lines, want %d", len(lines), h)
-			}
 			for i, l := range lines {
-				if n := ansi.StringWidth(l); n > tt.w {
-					t.Errorf("line %d is %d cells, wider than %d", i+1, n, tt.w)
+				if n := ansi.StringWidth(l); n != tt.w {
+					t.Errorf("line %d is %d cells, want %d", i+1, n, tt.w)
 				}
 			}
-			bare := make([]model.Agent, len(tt.agents))
-			for i, a := range tt.agents {
-				a.Goal, a.DoneWhen = "", ""
-				bare[i] = a
-			}
-			without, _ := archivedModelOf(t, bare, tt.w, h)
 			header := archivedHeader(t, m)
-			if before := strings.TrimRight(archivedHeader(t, without), " "); !strings.HasPrefix(header, before) {
-				t.Errorf("the other columns moved:\n%s\nwant it to begin\n%s", header, before)
+			goalAt, doneAt := columnAt(header, goalLabel), columnAt(header, doneLabel)
+			if (goalAt >= 0) != tt.goal || (doneAt >= 0) != tt.done {
+				t.Fatalf("GOAL at %d and DONE WHEN at %d, want them shown: %v, %v\n%s", goalAt, doneAt, tt.goal, tt.done, header)
 			}
-			howAt, goalAt, doneAt := columnAt(header, howLabel), columnAt(header, goalLabel), columnAt(header, doneLabel)
-			if (goalAt >= 0) != (tt.goal > 0) || (doneAt >= 0) != (tt.done > 0) {
-				t.Fatalf("GOAL at %d and DONE WHEN at %d, want them shown: %v, %v\n%s", goalAt, doneAt, tt.goal > 0, tt.done > 0, header)
+			if !tt.goal {
+				return
 			}
-			how := 0
-			for _, a := range tt.agents {
-				how = max(how, lipgloss.Width(howLeft(a)))
+			// width is a card column's: its widest text, at least its label, at
+			// most 40 cells.
+			width := func(label string, of func(model.Agent) string) int {
+				w := len(label)
+				for _, a := range tt.agents {
+					w = max(w, ansi.StringWidth(collapseSpaces(of(a))))
+				}
+				return min(w, maxCardTextWidth)
 			}
-			if tt.goal > 0 && goalAt != howAt+how+archivedGap {
-				t.Errorf("GOAL %d cells past HOW IT LEFT, want %d:\n%s", goalAt-howAt, how+archivedGap, header)
-			}
-			if tt.done > 0 && doneAt != goalAt+tt.goal+archivedGap {
-				t.Errorf("DONE WHEN %d cells past GOAL, want %d:\n%s", doneAt-goalAt, tt.goal+archivedGap, header)
-			}
+			goalW := width(goalLabel, func(a model.Agent) string { return a.Goal })
+			doneW := width(doneLabel, func(a model.Agent) string { return a.DoneWhen })
 			row := slices.Index(lines, header) + 1
 			for i, a := range tt.agents {
 				line := lines[row+i]
-				cell := func(at, w int) string {
-					if w == 0 {
-						return ""
-					}
-					return strings.TrimSpace(ansi.Cut(line, at, at+w))
+				got := [2]string{strings.TrimSpace(ansi.Cut(line, goalAt, goalAt+goalW)), ""}
+				if tt.done {
+					got[1] = strings.TrimSpace(ansi.Cut(line, doneAt, doneAt+doneW))
 				}
-				got := [2]string{cell(goalAt, tt.goal), cell(doneAt, tt.done)}
 				if tt.cells != nil && got != tt.cells[i] {
 					t.Errorf("row %d's goal and done-when are %q, want %q:\n%s", i+1, got, tt.cells[i], line)
 				}
-				for j, col := range []struct {
-					w    int
-					text string
-				}{{tt.goal, a.Goal}, {tt.done, a.DoneWhen}} {
-					if col.w > 0 && !cellShows(got[j], strings.Join(strings.Fields(col.text), " "), col.w) {
-						t.Errorf("row %d's cell holds %q, want %q in %d cells:\n%s", i+1, got[j], col.text, col.w, line)
-					}
+				if !cellShows(got[0], collapseSpaces(a.Goal), goalW) {
+					t.Errorf("row %d's goal holds %q, want %q:\n%s", i+1, got[0], a.Goal, line)
 				}
 			}
 		})
@@ -862,7 +837,7 @@ func cellShows(cell, text string, w int) bool {
 
 // Each column shows only when a row has content in it: without goals or
 // done-whens the table is unchanged; either alone adds its own column after
-// how-it-left, at least as wide as its label. Whitespace counts as nothing.
+// the folder, at least as wide as its label. Whitespace counts as nothing.
 func TestArchivedCardColumnsOnlyWithText(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -882,8 +857,8 @@ func TestArchivedCardColumnsOnlyWithText(t *testing.T) {
 			agents[3].Goal, agents[3].DoneWhen = tt.goal, tt.done
 			m, _ := archivedModelOf(t, agents, 200, 24)
 			header := archivedHeader(t, m)
-			if _, after, _ := strings.Cut(header, howLabel); collapseSpaces(after) != tt.after {
-				t.Errorf("after %s, the header has %q, want %q:\n%s", howLabel, collapseSpaces(after), tt.after, header)
+			if _, after, _ := strings.Cut(strings.TrimRight(header, " │"), folderLabel); collapseSpaces(after) != strings.TrimSpace(tt.after+" "+leftLabel) {
+				t.Errorf("after %s, the header has %q, want %q:\n%s", folderLabel, collapseSpaces(after), tt.after, header)
 			}
 			plain := ansi.Strip(m.View().Content)
 			for _, text := range []string{tt.goal, tt.done} {
@@ -894,8 +869,8 @@ func TestArchivedCardColumnsOnlyWithText(t *testing.T) {
 		})
 	}
 	m, _ := archivedModel(t, 200, 50)
-	if !strings.HasSuffix(strings.TrimRight(archivedHeader(t, m), " "), howLabel) {
-		t.Errorf("without cards, the header doesn't end with %s:\n%s", howLabel, archivedHeader(t, m))
+	if !strings.HasSuffix(collapseSpaces(strings.TrimRight(archivedHeader(t, m), " │")), folderLabel+" "+leftLabel) {
+		t.Errorf("without cards, the header doesn't end with %s and %s:\n%s", folderLabel, leftLabel, archivedHeader(t, m))
 	}
 }
 
@@ -949,78 +924,6 @@ func TestArchivedCardColumnsGiveWayInOrder(t *testing.T) {
 				t.Errorf("at 240, GOAL shown: %v, DONE WHEN shown: %v", goalWas, doneWas)
 			}
 		})
-	}
-}
-
-// fitTo gives goal and done-when the room the other columns leave: the
-// goal first, cut down to 12 cells; the done-when only beside a whole goal,
-// or when no row has a goal, also down to 12; a column narrower than that is
-// whole or hidden. The other columns here take 122 cells.
-func TestFitToCardColumns(t *testing.T) {
-	cols := func(goal, done int) archivedColumns {
-		return archivedColumns{title: maxTitleWidth, folder: maxFolderWidth, how: 39, goal: goal, done: done}
-	}
-	tests := []struct {
-		name       string
-		c          archivedColumns
-		w          int
-		goal, done int
-	}{
-		{"no room", cols(40, 9), 122, 0, 0},
-		{"room for the done-when alone", cols(40, 9), 133, 0, 0},
-		{"the goal cut", cols(40, 9), 136, 12, 0},
-		{"the goal cut more", cols(40, 9), 163, 39, 0},
-		{"the goal whole", cols(40, 9), 164, 40, 0},
-		{"short of the done-when", cols(40, 9), 174, 40, 0},
-		{"both", cols(40, 9), 175, 40, 9},
-		{"the done-when cut", cols(40, 30), 178, 40, 12},
-		{"the done-when cut too far", cols(40, 30), 177, 40, 0},
-		{"no goal, short of the done-when", cols(0, 9), 132, 0, 0},
-		{"no goal, the done-when", cols(0, 9), 133, 0, 9},
-		{"a narrow window", cols(40, 9), 60, 0, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := tt.c.fitTo(tt.w)
-			if got.goal != tt.goal || got.done != tt.done {
-				t.Errorf("goal %d and done-when %d, want %d and %d", got.goal, got.done, tt.goal, tt.done)
-			}
-			if got.width() > tt.w {
-				t.Errorf("%d cells wide, wider than %d", got.width(), tt.w)
-			}
-		})
-	}
-}
-
-// Goals and done-whens read on one line: whitespace runs become one space,
-// trimmed, wide runes two cells. The column is as wide as its widest, at
-// least its label, at most 40 cells, and hidden for whitespace only.
-func TestCardTextWidth(t *testing.T) {
-	tests := []struct {
-		text, label string
-		line        string
-		w           int
-	}{
-		{"", goalLabel, "", 0},
-		{" \n\t ", goalLabel, "", 0},
-		{"ok", goalLabel, "ok", len(goalLabel)},
-		{"ok", doneLabel, "ok", len(doneLabel)},
-		{"  ship   the\n\nfix ", goalLabel, "ship the fix", 12},
-		{"每个下游仓库都用上", goalLabel, "每个下游仓库都用上", 18},
-		{strings.Repeat("x", 41), doneLabel, strings.Repeat("x", 41), maxCardTextWidth},
-		{strings.Repeat("仓", 21), goalLabel, strings.Repeat("仓", 21), maxCardTextWidth},
-	}
-	for _, tt := range tests {
-		if got := collapseSpaces(tt.text); got != tt.line {
-			t.Errorf("%q reads %q, want %q", tt.text, got, tt.line)
-		}
-		if got := cardTextWidth(tt.text, tt.label); got != tt.w {
-			t.Errorf("%q under %s is %d cells, want %d", tt.text, tt.label, got, tt.w)
-		}
-	}
-	c := archivedColumnsOf([]model.Agent{{Goal: " \n\t ", DoneWhen: "a  b"}, {DoneWhen: "每个下游仓库都用上"}})
-	if c.goal != 0 || c.done != 18 {
-		t.Errorf("goal %d and done-when %d, want 0 and 18", c.goal, c.done)
 	}
 }
 

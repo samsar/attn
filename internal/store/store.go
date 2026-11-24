@@ -434,6 +434,7 @@ type Store interface {
 	HostLogs(ctx context.Context) ([]HostLog, error)
 	// Looks returns your looks as last kept, zero before any.
 	Looks(ctx context.Context) (Looks, error)
+	Asks
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
 	// irreversible change, and returns the copy's path.

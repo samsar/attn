@@ -44,6 +44,8 @@ type Keys interface {
 	// StatusLine and View are parts of Map, which RunHints reads at every change.
 	StatusLine() model.StatusLine
 	View() model.View
+	// AskStar is config.yaml's ask_star:, which every board reads.
+	AskStar() bool
 	Change(model.KeyChange) (model.KeyMap, error)
 }
 

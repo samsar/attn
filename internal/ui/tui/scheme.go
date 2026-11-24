@@ -98,11 +98,12 @@ func (b background) off() string {
 	return ansi.ResetModeLightDark
 }
 
-// Update handles msg (update), then, if the board switched from dark or
-// light to auto and owes a query, schedules it.
+// Update handles msg (update, with the ask for a star around it), then, if
+// the board switched from dark or light to auto and owes a query, schedules
+// it.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	canvas := m.onCanvas()
-	next, cmd := m.update(msg)
+	next, cmd := m.updateStar(msg)
 	n, ok := next.(Model)
 	if !ok || !canvas || n.onCanvas() {
 		return next, cmd

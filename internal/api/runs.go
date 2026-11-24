@@ -31,10 +31,11 @@ const (
 // startRun starts a harness (the one asked for, else the default) in the
 // runtime of the host asked for (this Mac where none is) as a run attn
 // hosts, and answers once the node sees its process, with the agent, or
-// after startWait without it. A harness the host doesn't run is refused
-// (409 no-harness), as is one attn only observes (503 can't-start: OpenCode),
-// and, on a host, one that says it isn't signed in (409 signed-out) or a
-// host that isn't answering (503 host-not-answering), with nothing recorded.
+// after startWait without it, and whether to ask for a star, as the board
+// says it. A harness the host doesn't run is refused (409 no-harness), as is
+// one attn only observes (503 can't-start: OpenCode), and, on a host, one
+// that says it isn't signed in (409 signed-out) or a host that isn't
+// answering (503 host-not-answering), with nothing recorded.
 // A run on a host starts in its own login shell's environment: a request
 // carrying one is refused, and its folder is the host's to check. The
 // Idempotency-Key header is required so a client can always retry: a start
@@ -100,7 +101,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Sync()
-	res := model.RunResult{Run: model.HostedRun{ID: id, Runtime: model.RuntimeTmux, Dir: req.Dir}}
+	res := model.RunResult{Run: model.HostedRun{ID: id, Runtime: model.RuntimeTmux, Dir: req.Dir}, AskStar: s.askStar(r.Context())}
 	if started.Key != "" {
 		if a, ok := s.opts.State.AgentOfRun(started.Key); ok {
 			res.Agent = &a

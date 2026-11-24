@@ -12,8 +12,8 @@ import (
 
 // Views lists every view a key acts in, in attn's display order.
 var Views = []model.KeyView{
-	model.KeyViewBoard, model.KeyViewArchived, model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents,
-	model.KeyViewBackground, model.KeyViewKeys, model.KeyViewChief, model.KeyViewMemory,
+	model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents,
+	model.KeyViewBackground, model.KeyViewKeys, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts,
 }
 
 // Pos is a 1-based line and column in config.yaml; zero means nowhere in
@@ -269,6 +269,8 @@ func ViewWords(v model.KeyView) string {
 		return "on the board"
 	case model.KeyViewArchived:
 		return "in Archived"
+	case model.KeyViewAgents:
+		return "in Agents"
 	case model.KeyViewAgent:
 		return "on an agent's Overview"
 	case model.KeyViewTranscript:
@@ -285,6 +287,8 @@ func ViewWords(v model.KeyView) string {
 		return "in the chief's view"
 	case model.KeyViewMemory:
 		return "in the chief's memory"
+	case model.KeyViewHosts:
+		return "in Hosts"
 	}
 	return "in " + string(v)
 }

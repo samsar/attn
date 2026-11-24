@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── hosts › box › details ───────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ box ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │                                                                                                                    │ 
+ │  state     connected                                                                                               │ 
+ │  location  ssh dev@box.example · kept by systemd (attn-node.service)                                               │ 
+ │  machine   box · linux/amd64                                                                                       │ 
+ │  tmux      3.5a                                                                                                    │ 
+ │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock in step                                                     │ 
+ │  claude    2.1.328 · signed in (claude.ai) · hooks in                                                              │ 
+ │  home      /home/dev                                                                                               │ 
+ │  gap       a gap from 10:30:00 to 10:32:00, 12 records: its log passed its cap                                     │ 
+ │  agents    2 (◆ 1  ● 1)                                                                                            │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   N  new agent on box   esc  hosts ←                                     ?  keys    ctrl+z  show less 

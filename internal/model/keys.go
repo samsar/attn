@@ -10,7 +10,10 @@ import (
 type KeyView string
 
 const (
-	KeyViewBoard    KeyView = "board"
+	KeyViewBoard KeyView = "board"
+	// KeyViewAgents is every agent on every host in one table, a top-level
+	// view beside the board; a host's agents, in Hosts, take its keys too.
+	KeyViewAgents   KeyView = "agents"
 	KeyViewArchived KeyView = "archived"
 	// KeyViewAgent is an agent view's Overview tab; each other tab has
 	// its own keys. A conversation or piece of work opened from a tab is a
@@ -28,6 +31,9 @@ const (
 	// KeyViewMemory is the chief's memory, every note, a top-level view
 	// beside the board.
 	KeyViewMemory KeyView = "memory"
+	// KeyViewHosts is every host attn holds, a top-level view beside the
+	// board.
+	KeyViewHosts KeyView = "hosts"
 )
 
 // Binding is one thing a key does: a registry action or one of the board's

@@ -172,6 +172,7 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | `GET /v1/changes` | what changed on every agent since an event or a time |
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
 | `GET`, `PATCH /v1/keys` | key bindings and settings from `config.yaml` |
+| `POST /v1/asks/star` | records that attn asked once for a star, which the board's `ask_star` says when to do |
 | `GET /v1/stats/{name}`, `/v1/sql` | stats, and one read-only query over a copy of attn.db's views |
 | `GET /v1/mcp/tools`, `POST /v1/mcp/tools/{name}` | attn mcp's tools for an actor, held until they change; a call of one |
 | `POST /v1/hooks` | hook intake |

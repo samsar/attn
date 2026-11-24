@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ agents (12) ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                  STATE         FOLDER      NOW                   HARNESS   MODEL      CONTEXT   SINCE   AGE │ 
+ │▌ M5 weekly digest       ◆ needs you   curio       input needed          claude    opus 5.5       63%     14m    2d │ 
+ │  token refresh, safe…   ◆ needs you   atlas       approve Bash: git …   claude    opus 5.5       41%     32m    2d │ 
+ │  nightly import         ✖ needs you   curio       failed                claude    opus 5.5        3%      3h    2d │ 
+ │  design attn            ◆ needs you   attn        turn done             claude    opus 5.5       61%      5m    2d │ 
+ │  git-repos-q6           ◆ needs you   git-repos   turn done             claude    opus 5.5         –      2h    2d │ 
+ │  ingest pipeline perf   ● running     curio       busy                  claude    opus 5.5       88%      4h    2d │ 
+ │  bump protos in 4 re…   ● running     atlas       busy                  claude    opus 5.5       88%     12m    2d │ 
+ │  ~                      ● running     ~           busy                  claude    opus 5.5         –     45s    2d │ 
+ │  curio M5 review        ◌ waiting     curio       waiting: review       claude    opus 5.5       38%      2h    2d │ 
+ │  deploy atlas           ◌ waiting     atlas       waiting until 15:00   claude    opus 5.5        5%     20m    2d │ 
+ │  SRE review notes       ‖ paused      attn        paused until Mon 0…   claude    opus 5.5       54%      3d    2d │ 
+ │  flaky test hunt        ‖ paused      atlas       paused · ended        claude    opus 5.5         –      2d    2d │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  go to its iTerm2 tab ↗   d  details →   /  search   esc  board ←   p  park            ?  keys    ctrl+z  show less 

@@ -30,7 +30,8 @@ var update = flag.Bool("update", false, "rewrite the recorded responses in testd
 // fake Claude with recorded ones in testdata/responses: board, agents,
 // status, usage and one agent's events, byte for byte except times and
 // per-run values (pids, ids, temporary paths). The board and status minus
-// their harnesses fields must also match the older shape recorded in
+// their harnesses fields (and the board's ask for a star, which a fresh home
+// with five agents makes) must also match the older shape recorded in
 // testdata/responses/step1, so older clients see no change. The token
 // reader's status is excluded, since it moves as it reads. The scenario
 // has a Claude newer than two sessions, hooks installed, usage cached,
@@ -138,7 +139,7 @@ func TestResponses(t *testing.T) {
 		}
 		checkResponse(t, name, got)
 		if name == "board" || name == "status" {
-			compareResponse(t, filepath.Join("testdata", "responses", "step1", name+".json"), without(t, got, "harnesses"))
+			compareResponse(t, filepath.Join("testdata", "responses", "step1", name+".json"), without(t, without(t, got, "harnesses"), "ask_star"))
 		}
 	}
 }

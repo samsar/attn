@@ -21,6 +21,8 @@ const (
 	toastOK toastKind = iota
 	toastErr
 	toastInfo
+	// toastStar thanks you for starring attn, under the ask's ★.
+	toastStar
 )
 
 // toast confirms something you just did, or says why it didn't happen; it

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -155,12 +154,12 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 		machine, system, build, clock := "–", "–", "–", "–"
 		if n := h.Node; n != nil {
 			machine, system = n.Machine, n.OS+"/"+n.Arch
-			build = fmt.Sprintf("%s (%s)", n.Version, shortCommit(n.Commit))
+			build = n.Build()
 			if h.Kind != model.HostKindLocal {
-				clock = skewWords(time.Duration(n.SkewMS) * time.Millisecond)
+				clock = model.SkewWords(n.Skew())
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Kind, hostStateWords(h), machine, system, build, clock)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Kind, h.StateWords(), machine, system, build, clock)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -184,7 +183,7 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 	}
 	for _, h := range hosts {
 		if h.Gap != nil {
-			whys = append(whys, h.Name+": "+gapWords(*h.Gap))
+			whys = append(whys, h.Name+": "+h.Gap.Words())
 		}
 	}
 	if len(whys) == 0 {
@@ -194,29 +193,13 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 	return err
 }
 
-func hostStateWords(h model.Host) string {
-	switch h.State {
-	case model.HostConnected:
-		return "connected"
-	case model.HostConnecting:
-		return "connecting"
-	case model.HostOffline:
-		return "offline since " + h.Since.Local().Format(time.TimeOnly)
-	case model.HostRefused:
-		return "refused"
-	case model.HostUpgrading:
-		return "upgrading"
-	}
-	return string(h.State)
-}
-
 // sshWords says how an ssh host is reached and its node runs: ssh
 // dev@box · kept by systemd (attn-node.service) · tmux 3.4 there is too
 // old for attn to start agents (3.5 or later).
 func sshWords(h model.Host) string {
 	words := []string{"ssh " + h.SSH}
 	if h.Kept != nil {
-		words = append(words, keptWords(*h.Kept))
+		words = append(words, h.Kept.Words())
 	}
 	if h.Tmux != nil {
 		words = append(words, tmuxWords(*h.Tmux))
@@ -244,7 +227,7 @@ func harnessWords(host string, hh model.HostHarness) string {
 // reachFindings is how attn reaches host from this Mac: its connection,
 // its node's build, how it is kept, and the last gap in its log.
 func reachFindings(host model.Host) []finding {
-	reach := finding{fail, "connection", fmt.Sprintf("%s %s%s: %s", host.Name, hostStateWords(host), reachedBy(host), host.Why)}
+	reach := finding{fail, "connection", fmt.Sprintf("%s %s%s: %s", host.Name, host.StateWords(), reachedBy(host), host.Why)}
 	switch host.State {
 	case model.HostConnected:
 		reach = finding{pass, "connection", host.Name + " connected" + reachedBy(host)}
@@ -262,10 +245,10 @@ func reachFindings(host model.Host) []finding {
 		}
 	}
 	if host.Kept != nil {
-		out = append(out, finding{pass, "kept", keptWords(*host.Kept)})
+		out = append(out, finding{pass, "kept", host.Kept.Words()})
 	}
 	if host.Gap != nil {
-		out = append(out, finding{warn, "gap", gapWords(*host.Gap)})
+		out = append(out, finding{warn, "gap", host.Gap.Words()})
 	}
 	return out
 }
@@ -278,13 +261,6 @@ func reachedBy(host model.Host) string {
 	return " (" + string(host.Kind) + ")"
 }
 
-func keptWords(k model.HostKept) string {
-	if k.By == model.KeptBySystemd {
-		return "kept by systemd (" + k.Unit + ")"
-	}
-	return "kept " + k.By
-}
-
 // tmuxWords says what the node makes of the tmux there.
 func tmuxWords(t model.HostTmux) string {
 	switch {
@@ -294,32 +270,6 @@ func tmuxWords(t model.HostTmux) string {
 		return "tmux " + t.Version + " there is " + t.Why
 	}
 	return "tmux there: " + t.Why
-}
-
-// gapWords describes a gap in what attn read of a host's log.
-func gapWords(g model.HostGap) string {
-	words := "a gap"
-	switch {
-	case !g.From.IsZero() && !g.To.IsZero():
-		words += " from " + g.From.Local().Format(time.TimeOnly) + " to " + g.To.Local().Format(time.TimeOnly)
-	case !g.To.IsZero():
-		words += " until " + g.To.Local().Format(time.TimeOnly)
-	}
-	if g.Records > 0 {
-		words += fmt.Sprintf(", %d records", g.Records)
-	}
-	return words + ": " + g.Why
-}
-
-func skewWords(skew time.Duration) string {
-	if skew.Abs() < 100*time.Millisecond {
-		return "in step"
-	}
-	words := skew.Abs().Round(100 * time.Millisecond).String()
-	if skew > 0 {
-		return words + " ahead"
-	}
-	return words + " behind"
 }
 
 func shortCommit(c string) string {

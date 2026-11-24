@@ -510,7 +510,7 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		return err
 	}
 	if host.State != model.HostConnected {
-		p.say("%s; %s isn't connected after %s: %s", strings.Join(did, "; "), p.name, connectWait, cmp.Or(host.Why, hostStateWords(host)))
+		p.say("%s; %s isn't connected after %s: %s", strings.Join(did, "; "), p.name, connectWait, cmp.Or(host.Why, host.StateWords()))
 		return exitCode(1)
 	}
 	p.say("%s; %s connected", strings.Join(did, "; "), p.name)
@@ -564,7 +564,7 @@ func keptLine(in hostinstall.Installed, probe hostinstall.Probe) string {
 	}
 	switch {
 	case in.Kept.By == model.KeptBySystemd:
-		return keptWords(in.Kept) + "; " + lingering
+		return in.Kept.Words() + "; " + lingering
 	case !probe.SystemdRun:
 		return "kept detached: no systemd there"
 	case in.Linger == hostinstall.LingerOff:

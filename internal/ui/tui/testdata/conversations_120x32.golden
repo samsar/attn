@@ -5,10 +5,10 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         3 conversations · the most recent first 
                                                                                                                         
-  #    STARTED          ENDED            HOW IT ENDED                            SESSION                                
- ▌3    today 10:00      –                current · its process runs              9b07d3f1                               
-  2    yesterday 10:00  today 10:00      /clear or /resume began the next        4c1e2f3a                               
-  1    Sep 30 10:00     yesterday 09:00  its terminal closed, or it was stopped  0a1b2c3d                               
+   #   HOW IT ENDED                             STARTED           ENDED             SESSION                             
+ ▌ 3   current · its process runs               today 10:00       –                 9b07d3f1                            
+   2   /clear or /resume began the next         yesterday 10:00   today 10:00       4c1e2f3a                            
+   1   its terminal closed, or it was stopped   Sep 30 10:00      yesterday 09:00   0a1b2c3d                            
                                                                                                                         
                                                                                                                         
                                                                                                                         

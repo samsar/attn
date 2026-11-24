@@ -254,3 +254,25 @@ func TestPickUp(t *testing.T) {
 		}
 	}
 }
+
+// A host's words, as attn host list and the Hosts view say them.
+func TestHostWords(t *testing.T) {
+	at := time.Date(2026, 11, 18, 10, 42, 7, 0, time.Local)
+	for _, c := range []struct{ got, want string }{
+		{Host{State: HostConnected}.StateWords(), "connected"},
+		{Host{State: HostOffline, Since: at}.StateWords(), "offline since 10:42:07"},
+		{Host{State: HostRefused}.StateWords(), "refused"},
+		{HostKept{By: KeptBySystemd, Unit: "attn-node.service"}.Words(), "kept by systemd (attn-node.service)"},
+		{HostKept{By: KeptDetached}.Words(), "kept detached"},
+		{HostGap{From: at, To: at.Add(time.Minute), Records: 12, Why: "the log passed its cap"}.Words(), "a gap from 10:42:07 to 10:43:07, 12 records: the log passed its cap"},
+		{HostGap{Why: "the node restarted"}.Words(), "a gap: the node restarted"},
+		{HostNode{Version: "v0.9.0", Commit: "d2d4c1f0123456789"}.Build(), "v0.9.0 (d2d4c1f)"},
+		{SkewWords(40 * time.Millisecond), "in step"},
+		{SkewWords(1234 * time.Millisecond), "1.2s ahead"},
+		{SkewWords(-2 * time.Second), "2s behind"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%q, want %q", c.got, c.want)
+		}
+	}
+}

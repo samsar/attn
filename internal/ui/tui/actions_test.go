@@ -224,7 +224,9 @@ func TestUnreadCardsAreNotBold(t *testing.T) {
 		"card": func(a model.Agent) string { return m.card(a, 30, framedCards, false) },
 		"line": func(a model.Agent) string { return m.lineCard(a, 30, false) },
 		"archived row": func(a model.Agent) string {
-			return m.archivedRow(a, archivedColumnsOf([]model.Agent{a}).fitTo(120), 120, false)
+			mm := m
+			mm.archived = archivedView{open: true, have: true, list: model.Archived{Total: 2, Matching: 2, Agents: []model.Agent{{ID: "other"}, a}}}
+			return mm.archivedTable().draw(mm.archived.table, 120, 8)
 		},
 	} {
 		a := m.board.Columns[1].Rows[0]

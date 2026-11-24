@@ -11,7 +11,8 @@ import (
 
 // The command palette with the real binary: : opens it, words find an
 // agent that Enter selects, the words staying on their row through no
-// match and back; 3, 4 and 1 switch views; ctrl+k opens it too, and ↓ alone reaches the themes. A
+// match and back; 2 to 5 and 1 switch views, Hosts' d going one level in;
+// ctrl+k opens it too, and ↓ alone reaches the themes. A
 // selected theme previews (setting the terminal's background) and Enter
 // saves it in config.yaml, keeping other lines; a theme saved by hand
 // applies to the open board; the background is restored on quit. In the
@@ -75,16 +76,29 @@ func TestPalette(t *testing.T) {
 	b.send(t, "\x1b")
 	b.waitForAgents(t, 2)
 
-	// 3, 4 and 1 switch to the chief's view, its memory and the board, the
-	// rule naming them; Esc from the chief's view goes to the board.
-	b.waitFor(t, "── board  chief  memory ─")
+	// 2, 3, 4, 5 and 1 switch to Agents, Hosts, the chief's view, its memory
+	// and the board, the rule naming them after their keys; in Hosts, d
+	// shows a host's details and Esc goes back to the hosts; Esc from the
+	// chief's view goes to the board.
+	b.waitFor(t, "── 1 board  2 agents  3 hosts  4 chief  5 memory ─")
+	b.send(t, "2")
+	b.waitFor(t, "╭─ agents (2) ─")
+	b.waitFor(t, beta.name)
 	b.send(t, "3")
-	b.waitFor(t, "the chief of staff's desk, beside the board")
+	b.waitFor(t, "╭─ hosts (1) ─")
+	b.waitFor(t, "this Mac")
+	b.send(t, "d")
+	b.waitFor(t, "── hosts › local › details ─")
+	b.waitFor(t, "location  this Mac")
+	b.send(t, "\x1b")
+	b.waitFor(t, "╭─ hosts (1) ─")
 	b.send(t, "4")
-	b.waitFor(t, "the chief's notes, newest first")
+	b.waitFor(t, "the chief of staff's desk, beside the board")
+	b.send(t, "5")
+	b.waitFor(t, "╭─ memory (")
 	b.send(t, "1")
 	b.waitForAgents(t, 2)
-	b.send(t, "3")
+	b.send(t, "4")
 	b.waitFor(t, "the chief of staff's desk, beside the board")
 	b.send(t, "\x1b")
 	b.waitForAgents(t, 2)

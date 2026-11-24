@@ -41,9 +41,11 @@ type deps struct {
 	stdout        io.Writer
 	stderr        io.Writer
 	// isTerminal reports whether stdin and stdout are terminals; inTerminal
-	// whether stdin is, which tmux draws on.
+	// whether stdin is, which tmux draws on; toTerminal whether stdout and
+	// stderr are, so a line meant for you reaches you and not a script.
 	isTerminal func() bool
 	inTerminal func() bool
+	toTerminal func() bool
 	// runTUI runs the board. outdated reports whether the daemon runs a newer
 	// build than the board; here opens hosted agents in the board's terminal;
 	// focus brings agents' tabs to the front.
@@ -117,6 +119,7 @@ func defaultDeps() deps {
 			return platform.IsTerminal(os.Stdin.Fd()) && platform.IsTerminal(os.Stdout.Fd())
 		},
 		inTerminal: func() bool { return platform.IsTerminal(os.Stdin.Fd()) },
+		toTerminal: func() bool { return platform.IsTerminal(os.Stdout.Fd()) && platform.IsTerminal(os.Stderr.Fd()) },
 		runTUI:     tui.Run,
 		self:       executable.Self,
 		install: func(ctx context.Context, h home.Home, spec launchd.Spec) (string, int, error) {

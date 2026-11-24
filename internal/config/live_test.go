@@ -87,7 +87,7 @@ func TestLoad(t *testing.T) {
 
 	k, _ = load(t, "keys:\n  archived: A\n  park: X\n")
 	m = k.Map()
-	if keyOf(m, keys.Archived) != "a" || len(m.Config.Problems) != 1 || m.Config.Problems[0].String() != "line 3, column 9: X is both Park and Drop on the board, in Archived and in an agent's view" {
+	if keyOf(m, keys.Archived) != "a" || len(m.Config.Problems) != 1 || m.Config.Problems[0].String() != "line 3, column 9: X is both Park and Drop on the board, in Agents, in Archived and in an agent's view" {
 		t.Errorf("bad file: keys %q, problems %+v", keyOf(m, keys.Archived), m.Config.Problems)
 	}
 }

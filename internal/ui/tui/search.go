@@ -11,11 +11,12 @@ import (
 	"github.com/samsar/attn/internal/keys"
 )
 
-// Search as you type, on the board and in Archived (docs/ui.md): / opens a
-// box in the status bar, as in vim and less, and each key re-runs the search
-// on the daemon, selecting the first match. ↑ and ↓ move through matches
-// meanwhile, since ← and → edit the words. Enter keeps the search, shown as
-// /words in the location bar, and returns keys to the view; Esc clears it.
+// Search as you type, on the board, in Archived and on a table of agents
+// (docs/ui.md): / opens a box in the status bar, as in vim and less, and
+// each key re-runs the search, selecting the first match: on the daemon, or
+// over a table's own rows. ↑ and ↓ move through matches meanwhile, since ←
+// and → edit the words. Enter keeps the search, shown as /words in the
+// location bar, and returns keys to the view; Esc clears it.
 
 // maxSearchRunes caps a search box: the daemon reads at most 200.
 const maxSearchRunes = 200
@@ -135,18 +136,23 @@ func (m Model) kept(s search) string {
 // many as fit, none in zen or while typing. A notice of how stale the screen
 // is replaces the hints, cut to the room left, or hidden when too little.
 func (m Model) locationEnd(s search, fixed, chief string, hints ...[]string) string {
-	notice := m.notice()
 	switch {
-	case notice != "":
-		room := m.w - lipgloss.Width(fixed) - 5 // the margins, the gap, and the … that cuts what follows fixed
-		if room < minNotice {
-			return ""
-		}
-		return ansi.Truncate(notice, room, "…")
+	case m.notice() != "":
+		return m.noticeAfter(fixed)
 	case s.typing:
 		return ""
 	}
 	return m.navFit(m.navRoom(fixed), chief, hints...)
+}
+
+// noticeAfter is how old the screen's content is (notice), cut to the room
+// the location bar leaves after fixed, or "" where that is too little.
+func (m Model) noticeAfter(fixed string) string {
+	room := m.w - lipgloss.Width(fixed) - 5 // the margins, the gap, and the … that cuts what follows fixed
+	if room < minNotice {
+		return ""
+	}
+	return ansi.Truncate(m.notice(), room, "…")
 }
 
 // searchHints are a view's search keys in the status bar, in full: how to
@@ -175,6 +181,10 @@ func (m Model) typing() (s search, count string, keeps, ok bool) {
 	case m.chiefOpen && m.mem.open && m.mem.search.typing:
 		return m.mem.search, m.memoryMatches(), true, true
 	case m.open.id != "" || m.chiefOpen:
+	case m.agentsView.open || m.hostView.open:
+		if _, s, ok := m.agentList(); ok && s.search.typing {
+			return s.search, m.listMatches(), true, true
+		}
 	case m.archived.open:
 		if m.archived.search.typing {
 			return m.archived.search, m.archivedTypingCount(), true, true

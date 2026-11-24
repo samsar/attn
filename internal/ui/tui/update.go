@@ -36,7 +36,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.open.scroll = min(m.open.scroll, m.maxScroll())
 		m.placeTabs()
 		if m.archived.open {
-			m.trackArchived()
+			m.followArchived()
 		}
 	case tea.BackgroundColorMsg:
 		return m.onBackground(msg.Color)
@@ -202,6 +202,8 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		f.paste(text)
 		m.form = &f
 	case m.overlaid(), m.open.id != "":
+	case m.agentsView.open || m.hostView.open:
+		m.pasteInList(text)
 	case m.archived.open:
 		if m.archived.search.typing && m.archived.search.paste(text) {
 			return m.searchArchived()
@@ -242,8 +244,11 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		if msg.errands != nil {
 			m.onErrands(*msg.errands)
 		}
-		if msg.hosts != nil {
-			m.hosts = msg.hosts
+		switch {
+		case msg.hosts != nil:
+			m.hosts, m.hostsErr = msg.hosts, ""
+		case msg.hostsErr != nil:
+			m.hostsErr = cleanErr(msg.hostsErr)
 		}
 		m.setData(m.boardFor(msg), msg.status, msg.usage, msg.at)
 		if msg.archived != nil {
@@ -348,8 +353,12 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onHelpKey(msg)
 	case m.open.id != "":
 		return m.onAgentKey(msg)
+	case m.agentsView.open:
+		return m.onAgentsKey(msg)
 	case m.chiefOpen:
 		return m.onChiefKey(msg)
+	case m.hostView.open:
+		return m.onHostsKey(msg)
 	case m.archived.open:
 		return m.onArchivedKey(msg)
 	case m.search.typing:
@@ -407,10 +416,14 @@ func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keys.ViewBoard:
 		return m.openBoard()
+	case keys.ViewAgents:
+		return m.openAgents()
 	case keys.ViewChief:
 		return m.openChief()
 	case keys.ViewMemory:
 		return m.openMemory()
+	case keys.ViewHosts:
+		return m.openHosts()
 	case keys.GoToTab:
 		return m.onEnter()
 	case keys.OpenTab:

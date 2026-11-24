@@ -78,10 +78,10 @@ func TestParse(t *testing.T) {
 		{name: "the status line twice", file: "status_line: off\nstatus_line: on\n", statusLine: model.StatusLineOff,
 			errs: []string{"2:1: status_line: is given twice"}},
 		{name: "the status line by another name", file: "statusline: off\n",
-			errs: []string{`1:1: there is no setting "statusline": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief: and hosts:`}},
+			errs: []string{`1:1: there is no setting "statusline": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:`}},
 
 		{name: "a setting attn doesn't have", file: "colors: dark\nkeys:\n  archived: A\n",
-			entries: []string{"archived@3:3 = A@3:13"}, errs: []string{`1:1: there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief: and hosts:`}},
+			entries: []string{"archived@3:3 = A@3:13"}, errs: []string{`1:1: there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:`}},
 		{name: "keys twice", file: "keys:\n  archived: A\nkeys:\n  done: D\n",
 			entries: []string{"archived@2:3 = A@2:13"}, errs: []string{"3:1: keys: is given twice"}},
 		{name: "not settings", file: "- archived\n", errs: []string{"1:1: config.yaml holds settings by name, such as keys:"}},

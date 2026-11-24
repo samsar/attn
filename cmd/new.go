@@ -100,7 +100,7 @@ func startAgent(ctx context.Context, d deps, dir string, args []string, asJSON b
 		// Only a daemon from another build lacks the route; attn leaves it running.
 		return errors.New("this daemon is an attn from before attn new; attn daemon restart runs this one")
 	}
-	return started(d, res, err, asJSON)
+	return started(ctx, d, c, res, err, asJSON)
 }
 
 // startAgentOn has the daemon start Claude on host in dir, a folder there,
@@ -126,11 +126,12 @@ func startAgentOn(ctx context.Context, d deps, host, dir string, args []string, 
 		return fmt.Errorf("attn new --host %s takes the folder there as an absolute path, or from ~, not %q", host, dir)
 	}
 	res, err := c.StartRun(ctx, model.RunRequest{Host: host, Dir: filepath.Clean(dir), Args: args}, client.NewIdempotencyKey())
-	return started(d, res, err, asJSON)
+	return started(ctx, d, c, res, err, asJSON)
 }
 
-// started says what the daemon started (res), or why not (err).
-func started(d deps, res model.RunResult, err error, asJSON bool) error {
+// started says what the daemon started (res), or why not (err), then asks
+// for a star if the daemon says it's time.
+func started(ctx context.Context, d deps, c *client.Client, res model.RunResult, err error, asJSON bool) error {
 	if err != nil {
 		return err
 	}
@@ -138,6 +139,7 @@ func started(d deps, res model.RunResult, err error, asJSON bool) error {
 		return printJSON(d.stdout, res)
 	}
 	printStarted(d.stdout, res)
+	askForStar(ctx, d, c, res)
 	return nil
 }
 

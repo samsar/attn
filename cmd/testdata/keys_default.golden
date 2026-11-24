@@ -10,8 +10,10 @@ ON THE BOARD
   t         transcript      Transcript
   A         archived        Archived                  yours; a by default
   1         view_board      Board
-  3         view_chief      Chief's view
-  4         view_memory     Chief's memory
+  2         view_agents     Agents
+  3         view_hosts      Hosts
+  4         view_chief      Chief's view
+  5         view_memory     Chief's memory
   /         search          Search
   enter     go_to_tab       Open it
   o         open_tab        Open it in a tab
@@ -32,6 +34,46 @@ ON THE BOARD
   ctrl+c                    Quit                      always
   esc                       Back                      always
 
+IN AGENTS
+  j down         move_down     Move down
+  k up           move_up       Move up
+  g home         first         First
+  G end          last          Last
+  ctrl+f pgdown  page_down     Page down
+  ctrl+b pgup    page_up       Page up
+  d              details       Details
+  t              transcript    Transcript
+  1              view_board    Board
+  2              view_agents   Agents
+  3              view_hosts    Hosts
+  4              view_chief    Chief's view
+  5              view_memory   Chief's memory
+  /              search        Search
+  enter          go_to_tab     Open it
+  o              open_tab      Open it in a tab
+  b              split         Open it beside the board
+  s              shell         Shell beside the board
+  N              new           New agent
+  T              sort_title    Sort by title
+  W              sort_folder   Sort by folder
+  H              sort_host     Sort by host
+  S              sort_since    Sort by time in state
+  A              sort_age      Sort by age
+  C              sort_context  Sort by context
+  0              sort_off      Attention order
+  q              back          Back
+  ?              help          Keys
+  : ctrl+k       palette       Command palette
+  ctrl+z         zen           Show more or less
+  p              park          Park
+  w              wait          Waiting on…
+  u              resume        Resume
+  D ctrl+d       done          Done                      yours; D by default
+  X              drop          Drop
+  e              edit          Edit card
+  ctrl+c                       Quit                      always
+  esc                          Back                      always
+
 IN ARCHIVED
   j down         move_down    Move down
   k up           move_up      Move up
@@ -42,8 +84,10 @@ IN ARCHIVED
   d              details      Details
   t              transcript   Transcript
   1              view_board   Board
-  3              view_chief   Chief's view
-  4              view_memory  Chief's memory
+  2              view_agents  Agents
+  3              view_hosts   Hosts
+  4              view_chief   Chief's view
+  5              view_memory  Chief's memory
   /              search       Search
   enter          go_to_tab    Open it
   o              open_tab     Open it in a tab
@@ -249,8 +293,10 @@ IN THE CHIEF'S VIEW
   ctrl+f pgdown  page_down          Page down
   ctrl+b pgup    page_up            Page up
   1              view_board         Board
-  3              view_chief         Chief's view
-  4              view_memory        Chief's memory
+  2              view_agents        Agents
+  3              view_hosts         Hosts
+  4              view_chief         Chief's view
+  5              view_memory        Chief's memory
   ~ `            chief              Chief of staff
   enter          open_errand_agent  Open the errand's agent, or resume the desk
   n              new_chief          New chief desk
@@ -269,10 +315,34 @@ IN THE CHIEF'S MEMORY
   ctrl+f pgdown  page_down    Page down
   ctrl+b pgup    page_up      Page up
   1              view_board   Board
-  3              view_chief   Chief's view
-  4              view_memory  Chief's memory
+  2              view_agents  Agents
+  3              view_hosts   Hosts
+  4              view_chief   Chief's view
+  5              view_memory  Chief's memory
   /              search       Search
   x              forget_note  Forget the note
+  q              back         Back
+  ?              help         Keys
+  : ctrl+k       palette      Command palette
+  ctrl+z         zen          Show more or less
+  ctrl+c                      Quit               always
+  esc                         Back               always
+
+IN HOSTS
+  j down         move_down    Move down
+  k up           move_up      Move up
+  g home         first        First
+  G end          last         Last
+  ctrl+f pgdown  page_down    Page down
+  ctrl+b pgup    page_up      Page up
+  d              details      Details
+  1              view_board   Board
+  2              view_agents  Agents
+  3              view_hosts   Hosts
+  4              view_chief   Chief's view
+  5              view_memory  Chief's memory
+  N              new          New agent
+  enter          host_agents  The host's agents
   q              back         Back
   ?              help         Keys
   : ctrl+k       palette      Command palette

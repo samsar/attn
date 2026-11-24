@@ -235,5 +235,6 @@
       "installed": "2.1.302",
       "behind": 2
     }
-  ]
+  ],
+  "ask_star": true
 }

@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────── 
+                                                                                
+ ╭─ hosts (8) ────────────────────────────────────────────────────────────────╮ 
+ │  NAME    STATE        AGENTS                   STATUS                      │ 
+ │  local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   ok                          │ 
+ │  box     connected    2 (◆ 1  ● 1)             a gap in its log            │ 
+ │▌ lab     offline 1h   1 (◌ 1)                  ssh: connect to host lab.e… │ 
+ │  gpu     refused      0                        upgrade failed: the node e… │ 
+ │  edge    upgrading    0                        pushing the build           │ 
+ │  fresh   connected    0                        claude not signed in · tmu… │ 
+ │  ci      connected    0                        no hooks                    │ 
+ │  vm      connected    0                        ok                          │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   esc  board ←    ?  keys    ctrl+z  show less 

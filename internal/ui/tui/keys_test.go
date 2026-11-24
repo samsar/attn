@@ -59,7 +59,7 @@ func TestHelp(t *testing.T) {
 		t.Fatal("? showed nothing")
 	}
 	got := words(m)
-	for _, want := range []string{"ON THE BOARD", "IN THE ARCHIVED VIEW", "IN THE AGENT VIEW", "ON THE AGENT, IN ALL THREE VIEWS", "ANYWHERE", "IN THE KEYS VIEW",
+	for _, want := range []string{"ON THE BOARD", "IN THE ARCHIVED VIEW", "IN THE AGENT VIEW", "ON THE AGENT, IN ALL FOUR VIEWS", "ANYWHERE", "IN THE KEYS VIEW",
 		"h ← column left", "j ↓ move down", "g home first", "d details →", "a archived →", "/ search as you type", "u bring it back",
 		"[ previous agent", "] next agent", "j ↓ scroll down", "ctrl+f ⇟ page down", "ctrl+b ⇞ page up", "N new agent", "⏎ open here, zoom, go to ↗",
 		"o open in a tab ↗", "? these keys", "esc back ←, always", "ctrl+c quit, always", "r rebind the one selected",
@@ -152,7 +152,7 @@ func TestHelpScrollsWithTheSelection(t *testing.T) {
 	if m = press(t, m, "esc", "?"); m.help.row != 0 || m.help.start != 0 {
 		t.Errorf("reopened at row %d, from line %d", m.help.row, m.help.start)
 	}
-	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 40}), "j"); strings.Contains(text(), "more lines") {
+	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 44}), "j"); strings.Contains(text(), "more lines") {
 		t.Errorf("keys that fit scroll:\n%s", text())
 	}
 }
@@ -330,7 +330,7 @@ func TestRebindToATakenKeySwaps(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = selectRow(t, press(t, m, "?"), model.ActionPark)
 	m = press(t, m, "r", "d")
-	if m.help.stage != asking || !strings.Contains(words(m), "d is already Details on the board and in Archived: swap them?") || !strings.Contains(words(m), "y swap n keep them") {
+	if m.help.stage != asking || !strings.Contains(words(m), "d is already Details on the board, in Agents and in Archived: swap them?") || !strings.Contains(words(m), "y swap n keep them") {
 		t.Fatalf("stage %d:\n%s", m.help.stage, words(m))
 	}
 	golden(t, "help_swap_120x32", m)
@@ -419,9 +419,9 @@ func TestRecordingDoesntTakeTheKey(t *testing.T) {
 		want stage
 		note string
 	}{
-		{"?", asking, "? is already Keys on the board and in Archived: swap them?"},
+		{"?", asking, "? is already Keys on the board, in Agents, in Archived and in Hosts: swap them?"},
 		{"a", asking, "a is already Archived on the board: swap them?"},
-		{"q", recording, "q is already Back in Archived and Quit on the board: pick another key"},
+		{"q", recording, "q is already Back in Agents, in Archived and in Hosts and Quit on the board: pick another key"},
 	} {
 		next, cmd := pressCmd(t, press(t, m, "r"), tt.key)
 		if cmd != nil || !next.help.open || next.archived.open || len(api.acts) != 0 || len(api.changes) != 0 {

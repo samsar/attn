@@ -1,9 +1,10 @@
 // Package config reads and writes config.yaml, attn's settings in its
 // home: keys, mouse handling, theme, where tmux's status line shows, how
-// much the board shows, harnesses, the chief of staff, and the hosts whose
-// nodes attn connects to. Reading is strict, reporting every problem with
-// its line and column; writing changes only the lines of the changed keys
-// and settings, so the user's comments and layout stay.
+// much the board shows, harnesses, the chief of staff, the hosts whose
+// nodes attn connects to, and whether attn asks once for a star. Reading
+// is strict, reporting every problem with its line and column; writing
+// changes only the lines of the changed keys and settings, so the user's
+// comments and layout stay.
 package config
 
 import (
@@ -32,7 +33,8 @@ const (
 	viewSetting       = "view"
 	harnessesSetting  = "harnesses"
 	chiefSetting      = "chief"
-	settingNames      = "keys:, mouse:, theme:, status_line:, view:, harnesses:, chief: and hosts:"
+	askStarSetting    = "ask_star"
+	settingNames      = "keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:"
 
 	mouseWords      = "wheel, on or off (wheel by default)"
 	themeWords      = "auto, dark or light (auto by default)"
@@ -41,7 +43,8 @@ const (
 )
 
 var (
-	settings = []string{keysSetting, mouseSetting, themeSetting, statusLineSetting, viewSetting, harnessesSetting, chiefSetting, hostsSetting}
+	settings = []string{keysSetting, mouseSetting, themeSetting, statusLineSetting, viewSetting, harnessesSetting, chiefSetting, hostsSetting,
+		askStarSetting}
 	// wordSettings are the settings whose value is one of a few words.
 	wordSettings = []string{mouseSetting, themeSetting, statusLineSetting, viewSetting}
 )
@@ -51,7 +54,7 @@ var syntaxLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
 
 // File is what config.yaml says: its keys: entries, mouse: (MouseWheel by
 // default), theme: (ThemeAuto), status_line: (StatusLineOn), view:
-// (ViewZen), harnesses:, chief: and hosts:.
+// (ViewZen), harnesses:, chief:, hosts: and ask_star: (true).
 type File struct {
 	Keys       []keys.Entry
 	Mouse      model.Mouse
@@ -61,6 +64,9 @@ type File struct {
 	Harnesses  Harnesses
 	Chief      model.ChiefSetting
 	Hosts      []Host
+	// AskStar is false when ask_star: false turns off the ask for a star,
+	// for those who script or package attn.
+	AskStar bool
 }
 
 // setting returns the file's value of setting name, one of wordSettings.
@@ -77,13 +83,14 @@ func (f File) setting(name string) string {
 }
 
 // Parse parses config.yaml: the keys: bindings, mouse:, theme:,
-// status_line:, view:, harnesses:, chief: and hosts:, and every problem
-// that resolving the keys wouldn't find: unparseable YAML, a second
+// status_line:, view:, harnesses:, chief:, hosts: and ask_star:, and every
+// problem that resolving the keys wouldn't find: unparseable YAML, a second
 // document, an unknown or repeated setting, values that aren't keys, a
 // mouse, theme or status line not one of its three or a view not one of
 // its two, a harness attn doesn't run, a non-absolute path, an
-// unacceptable key, an unreadable chief: or host. An empty or
-// comments-only file gives no keys and the default settings.
+// unacceptable key, an unreadable chief: or host, an ask_star: neither
+// true nor false. An empty or comments-only file gives no keys and the
+// default settings.
 func Parse(data []byte) (File, []model.ConfigProblem) {
 	p := parse(data)
 	return p.file, p.problems
@@ -95,7 +102,7 @@ func Parse(data []byte) (File, []model.ConfigProblem) {
 // a section given twice or with its own problem spoils itself. A missing
 // section reads well.
 func parse(data []byte) *parser {
-	p := &parser{file: File{Mouse: model.MouseWheel, Theme: model.ThemeAuto, StatusLine: model.StatusLineOn, View: model.ViewZen}}
+	p := &parser{file: File{Mouse: model.MouseWheel, Theme: model.ThemeAuto, StatusLine: model.StatusLineOn, View: model.ViewZen, AskStar: true}}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	switch err := dec.Decode(&doc); {
@@ -159,6 +166,10 @@ func parse(data []byte) *parser {
 			p.unread(&p.harnessesBad, before)
 		case name.Value == chiefSetting:
 			p.chief(value)
+		case name.Value == askStarSetting:
+			if on, ok := p.boolean(value, "ask_star:"); ok {
+				p.file.AskStar = on
+			}
 		default:
 			if p.oneOf(value, themeSetting, themeWords, model.Theme(value.Value).Known()) {
 				p.file.Theme = model.Theme(value.Value)

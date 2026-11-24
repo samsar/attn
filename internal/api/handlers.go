@@ -29,14 +29,17 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, st)
 }
 
-// view serves a view by name: the board, or the agents off it (most recently
-// archived first), each narrowed by the search parameter. Both refresh first:
-// whether an archived agent's process lives decides what restoring it does.
+// view serves a view by name: the board, with whether to ask for a star,
+// or the agents off it (most recently archived first), each narrowed by the
+// search parameter. Both refresh first: whether an archived agent's process
+// lives decides what restoring it does.
 func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	switch name := r.PathValue("name"); name {
 	case "board":
 		s.refresh(r)
-		s.writeJSON(w, r, s.opts.State.Board(r.URL.Query().Get("search")))
+		b := s.opts.State.Board(r.URL.Query().Get("search"))
+		b.AskStar = s.askStar(r.Context())
+		s.writeJSON(w, r, b)
 	case "archived":
 		s.refresh(r)
 		v, err := s.opts.State.Archived(r.URL.Query().Get("search"))

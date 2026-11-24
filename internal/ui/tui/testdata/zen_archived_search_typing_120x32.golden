@@ -2,31 +2,31 @@
  └┴└└┘└                                                                                                                 
  ── board › archived ────────────────────────────────────────────────────────────────────────────────────────────────── 
                                                                                                                         
-
-  LEFT        AGENT                                   FOLDER              HOW IT LEFT                                   
- ▌14m ago   ✓ fix token refresh race                  atlas               you marked it done · session still open       
-  12d ago   · why does the token refresh flake on CI  atlas-platform-se…  its process ended                             
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
- ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ╭─ archived (2 of 5) ────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                                    HOW IT LEFT                                 FOLDER                  LEFT │ 
+ │▌ fix token refresh race                   ✓ you marked it done · session still open   atlas                14m ago │ 
+ │  why does the token refresh flake on CI   · its process ended                         atlas-platform-se…   12d ago │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  /token                                                                                      2 of 5 off the board match 

@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ agents (12) ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                 STATE         HOST    FOLDER      NOW                  HARNESS   MODEL      CONTEXT   SINCE │ 
+ │▌ M5 weekly digest      ◆ needs you   box     curio       input needed         claude    opus 5.5       63%     14m │ 
+ │  token refresh, saf…   ◆ needs you   local   atlas       approve Bash: git…   claude    opus 5.5       41%     32m │ 
+ │  nightly import        ✖ needs you   local   curio       failed               claude    opus 5.5        3%      3h │ 
+ │  design attn           ◆ needs you   local   attn        turn done            claude    opus 5.5       61%      5m │ 
+ │  git-repos-q6          ◆ needs you   local   git-repos   turn done            claude    opus 5.5         –      2h │ 
+ │  ingest pipeline pe…   ● running     box     curio       busy                 claude    opus 5.5       88%      4h │ 
+ │  bump protos in 4 r…   ● running     local   atlas       busy                 claude    opus 5.5       88%     12m │ 
+ │  ~                     ● running     local   ~           busy                 claude    opus 5.5         –     45s │ 
+ │  curio M5 review       ◌ waiting     lab     curio       waiting: review      claude    opus 5.5       38%      2h │ 
+ │  deploy atlas          ◌ waiting     local   atlas       waiting until 15:…   claude    opus 5.5        5%     20m │ 
+ │  SRE review notes      ‖ paused      local   attn        paused until Mon …   claude    opus 5.5       54%      3d │ 
+ │  flaky test hunt       ‖ paused      local   atlas       paused · ended       claude    opus 5.5         –      2d │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  go to its iTerm2 tab ↗   d  details →   /  search   esc  board ←   p  park            ?  keys    ctrl+z  show less 

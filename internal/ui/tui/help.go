@@ -74,9 +74,11 @@ type keySection struct {
 }
 
 // keySections are the keys' sections in selection order: board, agent (all
-// three views), switching views (everywhere but an agent's view),
-// transcript, Archived, Conversations tab, agent view, reserved keys and the
-// keys' own. A binding shows in each section whose view it acts in.
+// four views: the board, Agents, Archived and the agent view), Agents' own
+// (its sorting), switching views (everywhere but an agent's view),
+// transcript, Archived, Hosts, Conversations tab, Background tab, agent
+// view, reserved keys and the keys' own. A binding shows in each section whose view it acts in;
+// Agents takes the board's keys, so its section has only its sorting.
 // helpColumns lays them out.
 func (m Model) keySections() []keySection {
 	board := keySection{"ON THE BOARD", []keyRow{
@@ -89,10 +91,10 @@ func (m Model) keySections() []keySection {
 		{name: keys.New, does: "new agent"}, {name: keys.Chief, does: "chief of staff"}, {name: keys.Quit, does: "quit"},
 	}}
 	views := keySection{"OUTSIDE AN AGENT'S VIEW", []keyRow{
-		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewChief, does: "the chief's view"},
-		{name: keys.ViewMemory, does: "the chief's memory"},
+		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewAgents, does: "every agent"}, {name: keys.ViewHosts, does: "the hosts"},
+		{name: keys.ViewChief, does: "the chief's view"}, {name: keys.ViewMemory, does: "the chief's memory"},
 	}}
-	shared := keySection{"ON THE AGENT, IN ALL THREE VIEWS", []keyRow{
+	shared := keySection{"ON THE AGENT, IN ALL FOUR VIEWS", []keyRow{
 		{name: keys.GoToTab, does: "open here, zoom, go to ↗"},
 		{name: keys.OpenTab, does: "open in a tab ↗"},
 		{name: keys.Split, does: "open beside the board ↗"}, {name: keys.Shell, does: "shell beside the board ↗"},
@@ -115,6 +117,13 @@ func (m Model) keySections() []keySection {
 	}
 	archived.rows = append(archived.rows, keyRow{name: keys.Details, does: "details →"}, keyRow{name: keys.Transcript, does: "its transcript →"},
 		keyRow{name: keys.Back, does: "back ←"})
+	hosts := keySection{"IN HOSTS", []keyRow{{name: keys.HostAgents, does: "its agents →"}, {name: keys.Details, does: "its details →"}}}
+	agents := keySection{"IN AGENTS", []keyRow{
+		{name: keys.SortTitle, does: "sort by title ↑↓"}, {name: keys.SortFolder, does: "by folder ↑↓"},
+		{name: keys.SortHost, does: "by host ↑↓"}, {name: keys.SortSince, does: "by time in state ↑↓"},
+		{name: keys.SortAge, does: "by age ↑↓"}, {name: keys.SortContext, does: "by context ↑↓"},
+		{name: keys.SortOff, does: "attention order"},
+	}}
 	agent := keySection{"IN THE AGENT VIEW", []keyRow{
 		{name: keys.Back, does: "back ←"}, {name: keys.Previous, does: "previous agent"}, {name: keys.Next, does: "next agent"},
 		{name: keys.MoveDown, does: "scroll down"}, {name: keys.MoveUp, does: "scroll up"},
@@ -136,7 +145,7 @@ func (m Model) keySections() []keySection {
 		{reserved: keys.Esc, does: "back ←, always"}, {reserved: keys.CtrlC, does: "quit, always"},
 	}}
 	here := keySection{"IN THE KEYS VIEW", []keyRow{{name: keys.Rebind, does: "rebind the one selected"}, {name: keys.Reset, does: "back to default"}}}
-	return []keySection{board, shared, views, transcript, archived, conversations, background, agent, anywhere, here}
+	return []keySection{board, shared, agents, views, transcript, archived, hosts, conversations, background, agent, anywhere, here}
 }
 
 // helpColumns splits the sections, in order, into n columns of about equal
@@ -144,7 +153,7 @@ func (m Model) keySections() []keySection {
 func helpColumns(sections []keySection, n int) [][]keySection {
 	switch n {
 	case 3:
-		return [][]keySection{sections[:2], sections[2:7], sections[7:]}
+		return [][]keySection{sections[:3], sections[3:9], sections[9:]}
 	case 2:
 		return [][]keySection{sections[:4], sections[4:]}
 	}

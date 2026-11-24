@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                                 
+ ── agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ agents (12) ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                    STATE         NOW                                       SINCE                            │ 
+ │▌ M5 weekly digest         ◆ needs you   input needed                                14m                            │ 
+ │  token refresh, safely    ◆ needs you   approve Bash: git push origin feat/auth     32m                            │ 
+ │  nightly import           ✖ needs you   failed                                       3h                            │ 
+ │  design attn              ◆ needs you   turn done                                    5m                            │ 
+ │  git-repos-q6             ◆ needs you   turn done                                    2h                            │ 
+ │  ingest pipeline perf     ● running     busy                                         4h                            │ 
+ │  bump protos in 4 repos   ● running     busy                                        12m                            │ 
+ │  ~                        ● running     busy                                        45s                            │ 
+ │  curio M5 review          ◌ waiting     waiting: review                              2h                            │ 
+ │  deploy atlas             ◌ waiting     waiting until 15:00                         20m                            │ 
+ │  SRE review notes         ‖ paused      paused until Mon 09:00                       3d                            │ 
+ │  flaky test hunt          ‖ paused      paused · ended                               2d                            │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+                                                                                                      ctrl+z  show more 

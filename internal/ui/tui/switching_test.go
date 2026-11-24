@@ -52,10 +52,14 @@ func showing(t *testing.T, view string, w, h int) (Model, *fakeAPI) {
 	switch view {
 	case viewArchived:
 		m = switchBy(t, m, "a")
-	case viewChief:
+	case viewHosts:
 		m = switchBy(t, m, "3")
-	case memoryRow:
+	case viewChief:
 		m = switchBy(t, m, "4")
+	case memoryRow:
+		m = switchBy(t, m, "5")
+	case viewAgents:
+		m = switchBy(t, m, "2")
 	}
 	if shownView(m) != view {
 		t.Fatalf("at %s: %s shows", view, shownView(m))
@@ -63,13 +67,13 @@ func showing(t *testing.T, view string, w, h int) (Model, *fakeAPI) {
 	return m, api
 }
 
-// 1, 3 and 4 switch to the board, the chief's view and its memory from
-// each of them and from Archived; the rule names the views, and the keys act
-// in the view switched to.
+// 1, 3, 4 and 5 switch to the board, Hosts, the chief's view and its
+// memory from each of them and from Archived; the rule names the views, and
+// the keys act in the view switched to.
 func TestViewKeysSwitch(t *testing.T) {
-	keyViews := map[string]model.KeyView{viewBoard: model.KeyViewBoard, viewChief: model.KeyViewChief, memoryRow: model.KeyViewMemory}
-	for _, from := range []string{viewBoard, viewArchived, viewChief, memoryRow} {
-		for _, to := range []struct{ key, view string }{{"1", viewBoard}, {"3", viewChief}, {"4", memoryRow}} {
+	keyViews := map[string]model.KeyView{viewBoard: model.KeyViewBoard, viewChief: model.KeyViewChief, memoryRow: model.KeyViewMemory, viewHosts: model.KeyViewHosts}
+	for _, from := range []string{viewBoard, viewArchived, viewHosts, viewChief, memoryRow} {
+		for _, to := range []struct{ key, view string }{{"1", viewBoard}, {"3", viewHosts}, {"4", viewChief}, {"5", memoryRow}} {
 			t.Run(fmt.Sprintf("%s from %s", to.view, from), func(t *testing.T) {
 				m, _ := showing(t, from, 120, 32)
 				m = switchBy(t, m, to.key)
@@ -94,7 +98,7 @@ func TestViewKeysPickAnAgentsTabs(t *testing.T) {
 	for _, k := range []struct {
 		key string
 		tab agentTab
-	}{{"3", tabConversations}, {"4", tabEvents}, {"1", tabOverview}} {
+	}{{"3", tabConversations}, {"4", tabEvents}, {"5", tabBackground}, {"1", tabOverview}} {
 		if open = switchBy(t, open, k.key); shownView(open) != "agent" || open.open.tab != k.tab || open.chiefOpen {
 			t.Errorf("%s in an agent's view: %s on %v, chief's frame %v", k.key, shownView(open), open.open.tab, open.chiefOpen)
 		}
@@ -140,10 +144,10 @@ func TestViewKeysTypeWhileYouType(t *testing.T) {
 	}
 }
 
-// Esc and q go to the board from the chief's view and its memory, however
-// you came; a search kept in memory is cleared first.
+// Esc and q go to the board from the chief's view, its memory and Hosts,
+// however you came; a search kept in memory is cleared first.
 func TestEscGoesToTheBoard(t *testing.T) {
-	for _, path := range [][]string{{"3"}, {"4"}, {"3", "4"}, {"4", "3"}, {"a", "3"}, {"a", "4"}} {
+	for _, path := range [][]string{{"4"}, {"5"}, {"3"}, {"4", "5"}, {"5", "4"}, {"4", "3"}, {"a", "4"}, {"a", "5"}, {"a", "3"}} {
 		for _, back := range []string{"esc", "q"} {
 			m, _ := viewsModel(t, 120, 32)
 			m = switchBy(t, m, path...)
@@ -167,12 +171,12 @@ func TestEscGoesToTheBoard(t *testing.T) {
 // the chief view's selection, for the board's run.
 func TestViewsKeepTheirState(t *testing.T) {
 	m, api := showing(t, memoryRow, 120, 32)
-	m = switchBy(t, m, "j", "j", "1", "3", "4")
+	m = switchBy(t, m, "j", "j", "1", "4", "5")
 	if n, _ := m.noteSelected(); m.mem.list.row != 2 || n.Pos != 1 {
 		t.Errorf("memory's selection after switching: row %d", m.mem.list.row)
 	}
 	m = typeText(t, press(t, m, "/"), "canary")
-	m = switchBy(t, m, "enter", "1", "4")
+	m = switchBy(t, m, "enter", "1", "5")
 	if !m.mem.search.on() || m.mem.search.words() != "canary" || len(m.mem.notes) != 1 || !strings.Contains(locationWords(m), "/canary") {
 		t.Errorf("memory's search after switching: %q, %d notes, the location bar %q", m.mem.search.words(), len(m.mem.notes), locationWords(m))
 	}
@@ -180,40 +184,40 @@ func TestViewsKeepTheirState(t *testing.T) {
 		t.Errorf("memory read again for %q, want the search kept", got)
 	}
 
-	m = switchBy(t, m, "3", "j", "j")
+	m = switchBy(t, m, "4", "j", "j")
 	e, _ := m.errandSelected()
-	m = switchBy(t, m, "1", "4", "3")
+	m = switchBy(t, m, "1", "5", "4")
 	if again, ok := m.errandSelected(); !ok || again.ID != e.ID {
 		t.Errorf("the chief's selection after switching: %+v, want %s", again, e.ID)
 	}
 }
 
-// Switching starts no read of a kind while one is on its way: 4, 1 and 4
-// again read memory once; 3, 1 and 3 again fetch once.
+// Switching starts no read of a kind while one is on its way: 5, 1 and 5
+// again read memory once; 4, 1 and 4 again fetch once.
 func TestSwitchingReadsOnce(t *testing.T) {
 	m, _ := viewsModel(t, 120, 32)
-	m, read := pressCmd(t, m, "4")
+	m, read := pressCmd(t, m, "5")
 	m = press(t, m, "1")
-	m, again := pressCmd(t, m, "4")
+	m, again := pressCmd(t, m, "5")
 	if read == nil || again != nil || m.mem.reads != 1 {
-		t.Fatalf("4, 1, 4: first read %v, second %v, %d on their way", read != nil, again != nil, m.mem.reads)
+		t.Fatalf("5, 1, 5: first read %v, second %v, %d on their way", read != nil, again != nil, m.mem.reads)
 	}
 	m = settle(t, m, read)
 	if m.mem.reads != 0 || len(m.mem.notes) != 4 {
 		t.Errorf("the read in: %d on their way, %d notes", m.mem.reads, len(m.mem.notes))
 	}
-	if _, cmd := pressCmd(t, m, "4"); cmd != nil {
-		t.Error("4 in memory read it again")
+	if _, cmd := pressCmd(t, m, "5"); cmd != nil {
+		t.Error("5 in memory read it again")
 	}
 
-	m, fetch := pressCmd(t, press(t, m, "1"), "3")
+	m, fetch := pressCmd(t, press(t, m, "1"), "4")
 	m = press(t, m, "1")
-	m, refetch := pressCmd(t, m, "3")
+	m, refetch := pressCmd(t, m, "4")
 	if fetch == nil || refetch != nil || !m.fetching {
-		t.Errorf("3, 1, 3: first fetch %v, second %v", fetch != nil, refetch != nil)
+		t.Errorf("4, 1, 4: first fetch %v, second %v", fetch != nil, refetch != nil)
 	}
-	if _, cmd := pressCmd(t, settle(t, m, fetch), "3"); cmd != nil {
-		t.Error("3 in the chief's view fetched again")
+	if _, cmd := pressCmd(t, settle(t, m, fetch), "4"); cmd != nil {
+		t.Error("4 in the chief's view fetched again")
 	}
 }
 
@@ -231,12 +235,12 @@ func TestViewKeysListed(t *testing.T) {
 	for _, r := range rows {
 		names = append(names, r.name+" "+r.does)
 	}
-	if want := []string{keys.ViewBoard + " the board", keys.ViewChief + " the chief's view", keys.ViewMemory + " the chief's memory"}; !slices.Equal(names, want) {
+	if want := []string{keys.ViewBoard + " the board", keys.ViewAgents + " every agent", keys.ViewHosts + " the hosts", keys.ViewChief + " the chief's view", keys.ViewMemory + " the chief's memory"}; !slices.Equal(names, want) {
 		t.Errorf("the section %q, want %q", names, want)
 	}
 	help := press(t, m, "?")
 	screen := ansi.Strip(help.View().Content)
-	for _, want := range []string{"1         the board", "3         the chief's view", "4         the chief's memory"} {
+	for _, want := range []string{"1         the board", "2         every agent", "3         the hosts", "4         the chief's view", "5         the chief's memory"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the keys lack %q:\n%s", want, screen)
 		}
@@ -258,9 +262,11 @@ func TestViewKeysListed(t *testing.T) {
 		from string
 		want []string
 	}{
-		{viewBoard, []string{"view Archived a", "view Chief 3", "view Memory 4", "view Keys ?"}},
-		{viewChief, []string{"view Board 1", "view Archived", "view Memory 4", "view Keys ?"}},
-		{memoryRow, []string{"view Board 1", "view Archived", "view Chief 3", "view Keys ?"}},
+		{viewBoard, []string{"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?"}},
+		{viewAgents, []string{"view Board 1", "view Archived", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?"}},
+		{viewHosts, []string{"view Board 1", "view Agents 2", "view Archived", "view Chief 4", "view Memory 5", "view Keys ?"}},
+		{viewChief, []string{"view Board 1", "view Agents 2", "view Archived", "view Hosts 3", "view Memory 5", "view Keys ?"}},
+		{memoryRow, []string{"view Board 1", "view Agents 2", "view Archived", "view Hosts 3", "view Chief 4", "view Keys ?"}},
 	} {
 		m, _ := showing(t, c.from, 120, 32)
 		if got := views(m); !slices.Equal(got, c.want) {
@@ -269,7 +275,7 @@ func TestViewKeysListed(t *testing.T) {
 	}
 	m, _ = errandsModel(t, someErrands(), 120, 32)
 	m = switchBy(t, m, "g", "j", "enter")
-	if got, want := views(m), []string{"view Board", "view Archived", "view Chief q", "view Memory", "view Keys ?"}; !slices.Equal(got, want) {
+	if got, want := views(m), []string{"view Board", "view Agents", "view Archived", "view Hosts", "view Chief q", "view Memory", "view Keys ?"}; !slices.Equal(got, want) {
 		t.Errorf("from an agent opened from the chief's view: %q, want %q", got, want)
 	}
 }
@@ -280,18 +286,18 @@ func TestViewKeysRebound(t *testing.T) {
 	m, api := viewsModel(t, 120, 32)
 	km := api.keyMap()
 	i := slices.IndexFunc(km.Bindings, func(b model.Binding) bool { return b.Name == keys.ViewChief })
-	km.Bindings[i].Keys, km.Bindings[i].Yours = []string{"C"}, true
+	km.Bindings[i].Keys, km.Bindings[i].Yours = []string{"K"}, true
 	api.keys = &km
 	m = refetched(t, m, api)
-	if m = switchBy(t, m, "3"); shownView(m) != viewBoard {
-		t.Errorf("3 rebound away: %s", shownView(m))
+	if m = switchBy(t, m, "4"); shownView(m) != viewBoard {
+		t.Errorf("4 rebound away: %s", shownView(m))
 	}
 	palette := press(t, m, ":")
-	if i := slices.IndexFunc(palette.command.items, func(it paletteItem) bool { return it.kind == kindView && it.name == viewChief }); i < 0 || rowText(palette, palette.command.items[i]) != "view Chief C" {
+	if i := slices.IndexFunc(palette.command.items, func(it paletteItem) bool { return it.kind == kindView && it.name == viewChief }); i < 0 || rowText(palette, palette.command.items[i]) != "view Chief K" {
 		t.Errorf("the palette's Chief row, %d: %q", i, offered(palette))
 	}
-	if m = switchBy(t, m, "C"); shownView(m) != viewChief {
-		t.Errorf("C, yours: %s", shownView(m))
+	if m = switchBy(t, m, "K"); shownView(m) != viewChief {
+		t.Errorf("K, yours: %s", shownView(m))
 	}
 }
 
@@ -300,7 +306,7 @@ func TestViewKeysRebound(t *testing.T) {
 // rows, the location bar's crumbs.
 func TestViewsRuleGolden(t *testing.T) {
 	for _, zen := range []bool{false, true} {
-		for _, view := range []string{viewBoard, viewChief, memoryRow, "agent"} {
+		for _, view := range []string{viewBoard, viewAgents, viewHosts, viewChief, memoryRow, "agent"} {
 			look := "full"
 			if zen {
 				look = "zen"
@@ -312,7 +318,7 @@ func TestViewsRuleGolden(t *testing.T) {
 			})
 		}
 	}
-	for _, view := range []string{viewChief, memoryRow} {
+	for _, view := range []string{viewAgents, viewHosts, viewChief, memoryRow} {
 		name := fmt.Sprintf("views_%s_full_100x23", view)
 		t.Run(name, func(t *testing.T) {
 			checkGolden(t, name, topLines(viewAt(t, view, false, 100, 23), 3))
@@ -330,12 +336,16 @@ func viewAt(t *testing.T, view string, zen bool, w, h int) Model {
 		m = refetched(t, m, api)
 	}
 	switch view {
-	case viewChief:
+	case viewHosts:
 		m = switchBy(t, m, "3")
-	case memoryRow:
+	case viewChief:
 		m = switchBy(t, m, "4")
+	case memoryRow:
+		m = switchBy(t, m, "5")
+	case viewAgents:
+		m = switchBy(t, m, "2")
 	case "agent":
-		m = switchBy(t, m, "3", "g", "j", "enter")
+		m = switchBy(t, m, "4", "g", "j", "enter")
 	}
 	return m
 }

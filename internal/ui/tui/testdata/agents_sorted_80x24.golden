@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────── 
+                                                                                
+ ╭─ agents (12) ──────────────────────────────────────────────────────────────╮ 
+ │  TITLE                 STATE         NOW                  CONTEXT↑   SINCE │ 
+ │  nightly import        ✖ needs you   failed                     3%      3h │ 
+ │  deploy atlas          ◌ waiting     waiting until 15:…         5%     20m │ 
+ │  curio M5 review       ◌ waiting     waiting: review           38%      2h │ 
+ │  token refresh, saf…   ◆ needs you   approve Bash: git…        41%     32m │ 
+ │  SRE review notes      ‖ paused      paused until Mon …        54%      3d │ 
+ │  design attn           ◆ needs you   turn done                 61%      5m │ 
+ │▌ M5 weekly digest      ◆ needs you   input needed              63%     14m │ 
+ │  ingest pipeline pe…   ● running     busy                      88%      4h │ 
+ │  bump protos in 4 r…   ● running     busy                      88%     12m │ 
+ │  git-repos-q6          ◆ needs you   turn done                   –      2h │ 
+ │  ~                     ● running     busy                        –     45s │ 
+ │  flaky test hunt       ‖ paused      paused · ended              –      2d │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  go to its iTerm2 tab ↗   esc  board ←         ?  keys    ctrl+z  show less 

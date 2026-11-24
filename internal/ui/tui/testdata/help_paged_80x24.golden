@@ -1,24 +1,24 @@
  ┌▌                                                                             
  └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
  ─▌                                                                           ─ 
-  ▌ ▲ 25 more lines                                                           s 
-  ▌   X       drop (asks first)             1          Overview               
-  ▌   e       edit card                     2 l        Transcript               
- ━▌                                         3          Conversations          ━ 
-  ▌ OUTSIDE AN AGENT'S VIEW                 4          Events                   
- ▕▌   1       the board                     5          Background             ▏ 
- ▕▌ › 3       the chief's view                                                ▏ 
- ▕▌   4       the chief's memory          ANYWHERE                            ▏ 
+  ▌ ▲ 30 more lines                                                           s 
+  ▌ › W       by folder ↑↓                  j ↓        scroll down            
+  ▌   H       by host ↑↓                    k ↑        scroll up                
+ ━▌   S       by time in state ↑↓           ctrl+f ⇟   page down              ━ 
+  ▌   A       by age ↑↓                     ctrl+b ⇞   page up                  
+ ▕▌   C       by context ↑↓                 tab        next tab               ▏ 
+ ▕▌   0       attention order               shift+tab  previous tab           ▏ 
+ ▕▌                                         1          Overview               ▏ 
+  ▌ OUTSIDE AN AGENT'S VIEW                 2 l        Transcript               
+  ▌   1       the board                     3          Conversations            
+ ▕▌   2       every agent                   4          Events                 ▏ 
+ ▕▌   3       the hosts                     5          Background             ▏ 
+ ▕▌   4       the chief's view                                                ▏ 
+  ▌   5       the chief's memory          ANYWHERE                              
   ▌                                         ?          these keys               
-  ▌ IN A TRANSCRIPT                         : ctrl+k   the command palette      
- ▕▌   ⏎       whole output                  ctrl+z     show less              ▏ 
- ▕▌   F       follow it again               esc        back ←, always         ▏ 
- ▕▌   t       timestamps                    ctrl+c     quit, always           ▏ 
-  ▌   g home  first                                                             
-  ▌   G end   last, following             IN THE KEYS VIEW                      
-  ▌                                         r          rebind the one selected  
-  ▌                                         ⌫          back to default          
+  ▌                                         : ctrl+k   the command palette      
+  ▌                                         ctrl+z     show less                
+  ▌ ▼ 6 more lines                                                              
   ▌                                                                             
-  ▌ Chief's view · on the board, in Archived, in the chief's view and in the    
- ─▌ chief's memory · default                                                  ─ 
+ ─▌ Sort by folder · in Agents · default                                      ─ 
   ▌                                                                           s 

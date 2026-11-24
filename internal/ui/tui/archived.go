@@ -24,14 +24,13 @@ type archivedView struct {
 	list model.Archived
 	have bool
 	err  string
-	// cols are the column widths, sized to the unsearched view and only
-	// widened during a search, so they stay put as you type.
-	cols   archivedColumns
+	// all is the agents of the last fetch without a search, which size the
+	// columns beside those shown, so they stay put as you type a search.
+	all    []model.Agent
 	search search
-	// row is the selected row and start the first shown; selID is the selected
-	// agent, which the selection follows across fetches.
-	row, start int
-	selID      string
+	// table is the selection, which follows the agent selected (its key)
+	// across fetches, and scrolling.
+	table tableState
 }
 
 // archivedMsg is a fetch of the Archived view for search.
@@ -43,7 +42,7 @@ type archivedMsg struct {
 
 func (m Model) openArchived() (Model, tea.Cmd) {
 	m.archived = archivedView{open: true}
-	m.leaveChief()
+	m.leaveViews()
 	fetch := m.fetchArchived()
 	return m, fetch
 }
@@ -90,6 +89,9 @@ func (m *Model) onArchived(msg archivedMsg) {
 		return
 	}
 	shown := msg.search == m.archived.search.words()
+	if msg.err == nil && msg.search == "" {
+		m.archived.all = cleanArchived(msg.list).Agents
+	}
 	switch {
 	case msg.err != nil:
 		if shown {
@@ -97,51 +99,20 @@ func (m *Model) onArchived(msg archivedMsg) {
 		}
 	case shown:
 		m.archived.list, m.archived.have, m.archived.err = cleanArchived(msg.list), true, ""
-		m.sizeArchived(m.archived.list.Agents)
 		m.followArchived()
-	case msg.search == "":
-		// The unsearched view, landing after a search began.
-		m.sizeArchived(cleanArchived(msg.list).Agents)
 	}
-}
-
-// sizeArchived sizes the columns to rows. During a search they only widen,
-// so they never narrow or jump as you type.
-func (m *Model) sizeArchived(rows []model.Agent) {
-	cols := archivedColumnsOf(rows)
-	if m.archived.search.on() {
-		cols = cols.widest(m.archived.cols)
-	}
-	m.archived.cols = cols
 }
 
 // followArchived keeps the selection on the selected agent wherever the
-// list moved it, or on its row once that agent is gone.
+// list moved it, or on its row once that agent is gone, and records the
+// agent it is on.
 func (m *Model) followArchived() {
-	rows := m.archived.list.Agents
-	if i := slices.IndexFunc(rows, func(a model.Agent) bool { return a.ID == m.archived.selID }); m.archived.selID != "" && i >= 0 {
-		m.archived.row = i
-	}
-	m.archived.row = max(min(m.archived.row, len(rows)-1), 0)
-	m.trackArchived()
-}
-
-// trackArchived records the agent under the cursor and scrolls it into view.
-func (m *Model) trackArchived() {
-	m.archived.selID = ""
-	if a, ok := m.archivedSelected(); ok {
-		m.archived.selID = a.ID
-	}
-	_, h := m.bodySize()
-	m.archived.start, _ = rowStack.window(len(m.archived.list.Agents), h-archivedHeaderRows, m.archived.row, m.archived.start)
+	t, s := m.archivedTable(), &m.archived.table
+	t.pick(s, t.at(*s, t.shown(*s)))
 }
 
 func (m Model) archivedSelected() (model.Agent, bool) {
-	rows := m.archived.list.Agents
-	if m.archived.row < len(rows) {
-		return rows[m.archived.row], true
-	}
-	return model.Agent{}, false
+	return m.archivedTable().selected(m.archived.table)
 }
 
 // onArchivedKey handles a key in the Archived view: the search box while
@@ -173,8 +144,7 @@ func (m Model) onArchivedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		_, h := m.bodySize()
-		m.archived.row, m.archived.start = moved(name, m.archived.row, m.archived.start, len(m.archived.list.Agents), h-archivedHeaderRows)
-		m.trackArchived()
+		m.archivedTable().move(&m.archived.table, name, h)
 		return m, nil
 	default:
 		return m.onSharedKey(name)
@@ -184,25 +154,23 @@ func (m Model) onArchivedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // onArchivedSearchKey handles a key while typing a search; the list
 // follows with its first match selected, and ↑ and ↓ still move.
 func (m Model) onArchivedSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	_, h := m.bodySize()
 	switch m.archived.search.key(msg) {
 	case typedWords:
 		return m.searchArchived()
 	case typedUp:
-		m.archived.row--
+		m.archivedTable().move(&m.archived.table, keys.MoveUp, h)
 	case typedDown:
-		m.archived.row++
+		m.archivedTable().move(&m.archived.table, keys.MoveDown, h)
 	case typedNothing:
-		return m, nil
 	}
-	m.archived.row = max(min(m.archived.row, len(m.archived.list.Agents)-1), 0)
-	m.trackArchived()
 	return m, nil
 }
 
 // searchArchived searches for the typed words, selecting the first match
 // when the list arrives.
 func (m Model) searchArchived() (Model, tea.Cmd) {
-	m.archived.row, m.archived.start, m.archived.selID = 0, 0, ""
+	m.archived.table = tableState{}
 	return m, m.fetchArchived()
 }
 

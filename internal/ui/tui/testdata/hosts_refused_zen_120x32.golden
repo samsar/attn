@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                                 
+ ── hosts ───────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ hosts (8) ────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  NAME    STATE        AGENTS                   STATUS                                                              │ 
+ │  local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   ok                                                                  │ 
+ │  box     connected    2 (◆ 1  ● 1)             a gap in its log                                                    │ 
+ │  lab     offline 1h   1 (◌ 1)                  ssh: connect to host lab.example port 22: Operation timed out       │ 
+ │▌ gpu     refused      0                        upgrade failed: the node exited at once (exit status 1)             │ 
+ │  edge    upgrading    0                        pushing the build                                                   │ 
+ │  fresh   connected    0                        claude not signed in · tmux 3.4 too old for attn to start agents (… │ 
+ │  ci      connected    0                        no hooks                                                            │ 
+ │  vm      connected    0                        ok                                                                  │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+                                                                                                      ctrl+z  show more 

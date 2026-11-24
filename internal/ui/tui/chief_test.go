@@ -397,7 +397,7 @@ func TestChiefHintNarrow(t *testing.T) {
 				t.Errorf("the location bar %q, %d cells, want %d", bar, lipgloss.Width(m.locationBar()), tt.w)
 			case tt.h < roomyHeight && !strings.HasPrefix(bar, "board"):
 				t.Errorf("the location bar %q, want the crumbs first", bar)
-			case tt.h >= roomyHeight && (strings.HasPrefix(bar, "board") || ruleWords(m) != boardRule):
+			case tt.h >= roomyHeight && (strings.HasPrefix(bar, "board") || ruleWords(m) != narrowRule(tt.w)):
 				t.Errorf("the location bar %q, the rule %q, want the views in the rule alone", bar, ruleWords(m))
 			}
 		})
@@ -442,7 +442,7 @@ func TestChiefView(t *testing.T) {
 	desk := deskAgent(false)
 	m, api, here := chiefModel(t, chiefOf(&desk, true), 120, 32)
 	m = typePalette(t, press(t, m, ":"), "chief")
-	if got := paletteList(m); len(got) < 3 || got[0] != "action Chief of staff ~" || got[1] != "action New chief desk" || got[2] != "view Chief 3" {
+	if got := paletteList(m); len(got) < 3 || got[0] != "action Chief of staff ~" || got[1] != "action New chief desk" || got[2] != "view Chief 4" {
 		t.Fatalf("the palette for chief: %q", got)
 	}
 	m = press(t, m, "down", "down", "enter")
@@ -628,7 +628,7 @@ func footWords(m Model) string {
 // pause and word.
 func news(m Model) string {
 	words := strings.TrimPrefix(topWords(m), logoRows[0])
-	if m.open.id != "" || m.chiefOpen || m.archived.open {
+	if m.open.id != "" || m.chiefOpen || m.hostView.open || m.archived.open {
 		words = strings.TrimSuffix(words, strings.Join(strings.Fields(ansi.Strip(m.counts())), " "))
 	}
 	return strings.TrimSpace(words)
@@ -646,8 +646,21 @@ func ruleWords(m Model) string {
 }
 
 // boardRule is the rule's words on the board in full: every top-level view's
-// name, the board's lit.
-const boardRule = "board chief memory"
+// name after its key, the board's lit.
+const boardRule = "1 board 2 agents 3 hosts 4 chief 5 memory"
+
+// narrowRule is the rule's words on the board in full, w wide: the views
+// after their keys; under 53 cells, where they don't fit, their names
+// alone; under 43, the board's alone.
+func narrowRule(w int) string {
+	switch {
+	case w < 43:
+		return "board"
+	case w < 53:
+		return "board agents hosts chief memory"
+	}
+	return boardRule
+}
 
 // chiefWaitingModel is the board at w×h with the desk waiting on you.
 func chiefWaitingModel(t *testing.T, w, h int) Model {

@@ -46,7 +46,7 @@ func TestMigrateToMemory(t *testing.T) {
 		('e-000000000001', 'a-000000000001', 'turn', 1, 5, 'sonnet', 'done', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	db, err := d.reopen(t, migrations.FS, t0)
+	db, err := d.reopen(t, upTo(t, 20), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestMigrateToMemory(t *testing.T) {
 		t.Errorf("the errands after the migration: %+v, %v; want the one kept, a card's", kept, err)
 	}
 	addNotes(t, db, memory.You, "kept through a migration down")
-	p, err := goose.NewProvider(goose.DialectSQLite3, db.db, migrations.FS)
+	p, err := goose.NewProvider(goose.DialectSQLite3, db.db, upTo(t, 20))
 	if err != nil {
 		t.Fatal(err)
 	}

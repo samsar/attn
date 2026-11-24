@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ agents (4 of 12) ─────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                 STATE         HOST    FOLDER      NOW                  HARNESS   MODEL      CONTEXT   SINCE │ 
+ │▌ token refresh, saf…   ◆ needs you   local   atlas       approve Bash: git…   claude    opus 5.5       41%     32m │ 
+ │  bump protos in 4 r…   ● running     local   atlas       busy                 claude    opus 5.5       88%     12m │ 
+ │  deploy atlas          ◌ waiting     local   atlas       waiting until 15:…   claude    opus 5.5        5%     20m │ 
+ │  flaky test hunt       ‖ paused      local   atlas       paused · ended       claude    opus 5.5         –      2d │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ /atla                                                                           4 of 12 match   enter keep · esc clear 

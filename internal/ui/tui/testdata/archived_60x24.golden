@@ -1,24 +1,24 @@
  ┌┐┼┼┌┐                                  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── board › archived ────────────────────────────────────── 
-  5 off the board · the most recent first           ?  keys 
-
-  LEFT        AGENT         FOLDER    HOW IT LEFT           
-  14m ago   ✓ fix token r…  atlas     you marked it done ·… 
-  2h ago    ✓ meters: eac…  attn      you ended its session 
- ▌3d ago    · bump protos…  protos    you dropped it        
-  6d ago    · nightly imp…  curio     its process ended     
-  12d ago   · why does th…  atlas-p…  its process ended     
                                                             
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
-                                                            
- ────────────────────────────────────────────────────────── 
-  u  how to pick it up   esc  board ←     ctrl+z  show less 
+ ╭─ archived (5) ─────────────────────────────────────────╮ 
+ │  TITLE            HOW IT LEFT                          │ 
+ │  fix token ref…   ✓ you marked it done · session stil… │ 
+ │  meters: each …   ✓ you ended its session              │ 
+ │▌ bump protos i…   · you dropped it                     │ 
+ │  nightly impor…   · its process ended                  │ 
+ │  why does the …   · its process ended                  │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ ╰────────────────────────────────────────────────────────╯ 
+  esc  board ←                 ?  keys    ctrl+z  show less 

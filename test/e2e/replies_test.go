@@ -142,7 +142,7 @@ func TestReplies(t *testing.T) {
 	b.waitFor(t, "⏎  open here   d  details →")
 	b.send(t, "c")
 	b.send(t, "?")
-	b.waitFor(t, "ON THE AGENT, IN ALL THREE VIEWS")
+	b.waitFor(t, "ON THE AGENT, IN ALL FOUR VIEWS")
 	if screen := b.screen(); strings.Contains(screen, "Reply  ") || strings.Contains(screen, "reply") || strings.Contains(screen, "where it's open") {
 		t.Errorf("c on the board, then ?: a box, a toast or a row of a reply:\n%s", screen)
 	}

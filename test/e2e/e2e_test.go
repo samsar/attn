@@ -425,11 +425,11 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}
 	out, code = attn(t, bin, env, "--snapshot", "120x30", "--snapshot-archived")
-	if code != 0 || !strings.Contains(out, " ── board › archived ─") || !strings.Contains(out, "\n  2 off the board") || !strings.Contains(out, idleTitle) || !strings.Contains(out, "you marked it done · session still open") {
+	if code != 0 || !strings.Contains(out, " ── board › archived ─") || !strings.Contains(out, "╭─ archived (2) ─") || !strings.Contains(out, idleTitle) || !strings.Contains(out, "you marked it done · session still open") {
 		t.Errorf("the Archived view: exit %d\n%s", code, out)
 	}
 	out, code = attn(t, bin, env, "--snapshot", "200x30", "--snapshot-archived")
-	if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), "HOW IT LEFT GOAL DONE WHEN") || !strings.Contains(out, betaGoal) || !strings.Contains(out, betaDone) {
+	if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), "HOW IT LEFT FOLDER GOAL DONE WHEN LEFT") || !strings.Contains(out, betaGoal) || !strings.Contains(out, betaDone) {
 		t.Errorf("the Archived view at 200 columns: exit %d\n%s", code, out)
 	}
 	if out, code := attn(t, bin, env, "agent", "resume", alpha); code != 0 || !strings.Contains(out, "needs_you") {
@@ -612,8 +612,9 @@ func shortHome(t *testing.T) home.Home {
 }
 
 // fullView is in every test's config.yaml: tests that drive the board read
-// its hints and cards whole, while a fresh attn opens in zen.
-const fullView = "view: full\n"
+// its hints and cards whole, while a fresh attn opens in zen; and no board
+// asks for a star, which would take the status bar in place of its hints.
+const fullView = "view: full\nask_star: false\n"
 
 // headerCount matches a column header's label and count, with "of N" while
 // a search narrows the board.

@@ -53,6 +53,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/memory/notes", s.addNote},
 		{http.MethodGet, "/v1/memory/zoom", s.memoryZoom},
 		{http.MethodPost, "/v1/memory/forget", s.forget},
+		{http.MethodPost, "/v1/asks/star", s.askedStar},
 		{http.MethodGet, "/v1/actions", s.actions},
 		{http.MethodGet, "/v1/keys", s.keys},
 		{http.MethodPatch, "/v1/keys", s.changeKeys},

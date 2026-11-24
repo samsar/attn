@@ -239,6 +239,7 @@ func (c *testCLI) deps() deps {
 		stderr:     &c.stderr,
 		isTerminal: func() bool { return c.term },
 		inTerminal: func() bool { return c.term || c.stdinTerm },
+		toTerminal: func() bool { return c.term },
 		runTUI: func(_ context.Context, _ *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, _ tui.Focuser) error {
 			c.tuiRan, c.outdated, c.here = true, outdated, here
 			return nil

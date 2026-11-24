@@ -112,8 +112,11 @@ func TestZenSwitchesEveryScreen(t *testing.T) {
 			if got := statusWords(m); !strings.Contains(got, screen.hint) || !strings.HasSuffix(got, "ctrl+z show less") {
 				t.Errorf("full: the status bar %q, want %s, and ctrl+z show less at the right", got, screen.hint)
 			}
-			if bar := ansi.Strip(m.locationBar()); !strings.Contains(bar, "?  keys") {
+			if bar := ansi.Strip(m.locationBar()); !strings.Contains(bar, "?  keys") && !m.boxed() {
 				t.Errorf("full: the location bar %q, want ?  keys", bar)
+			}
+			if bar := statusWords(m); m.boxed() && !strings.Contains(bar, "? keys") {
+				t.Errorf("full, a table in a box: the status bar %q, want ? keys", bar)
 			}
 			if len(m.toasts) != 0 {
 				t.Errorf("a view saved toasts %+v", m.toasts)

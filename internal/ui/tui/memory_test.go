@@ -122,6 +122,46 @@ func TestMemorySearch(t *testing.T) {
 	}
 }
 
+// The memory is a table in a box: memory and how many notes it holds in
+// its top edge, of which a search matched those read; the location bar has
+// what waits to be merged; under the rows, a forget's question in place of
+// what a forget can't reach; none read, how notes come.
+func TestMemoryInABox(t *testing.T) {
+	m, _ := memoryModel(t, 120, 32)
+	screen := ansi.Strip(m.View().Content)
+	for _, want := range []string{"╭─ memory (3) ─", "│  DATE         SCOPE   BY        NOTE", "│▌ 2026-10-02   attn    handoff   its CI needs docker", "A forget doesn't reach"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the memory lacks %q:\n%s", want, screen)
+		}
+	}
+	if words := locationWords(m); !strings.HasPrefix(words, "2 to merge · merged") {
+		t.Errorf("the location bar %q", words)
+	}
+	if s := statusWords(m); !strings.HasSuffix(s, "? keys ctrl+z show less") {
+		t.Errorf("the status bar %q, want ? keys at its right", s)
+	}
+	asked := ansi.Strip(press(t, m, "j", "x").View().Content)
+	if !strings.Contains(asked, "y forgets it, any other key keeps it") || strings.Contains(asked, "A forget doesn't reach") {
+		t.Errorf("x's question:\n%s", asked)
+	}
+	m = press(t, m, "/")
+	for _, r := range "canary" {
+		var cmd tea.Cmd
+		m, cmd = pressCmd(t, m, string(r))
+		m = runAll(t, m, cmd)
+	}
+	if screen := ansi.Strip(press(t, m, "enter").View().Content); !strings.Contains(screen, "╭─ memory (1 of 3) ─") {
+		t.Errorf("a search kept:\n%s", screen)
+	}
+	none, served := memoryServed(t, 120, 32)
+	served.notes = nil
+	none, cmd := none.openMemory()
+	none = send(t, none, cmd())
+	if screen := ansi.Strip(none.View().Content); !strings.Contains(screen, "│  no notes yet") || !strings.Contains(screen, "the chief keeps a line when you say remember") {
+		t.Errorf("no notes:\n%s", screen)
+	}
+}
+
 // The chief's view says when the desk next changes shift, how the last
 // went and what memory holds; earlier desks are listed, Enter asking
 // before it resumes one.

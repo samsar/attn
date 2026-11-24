@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // HostLocal names the daemon's own machine; every other host is named in
 // config.yaml's hosts:.
@@ -155,4 +158,76 @@ type HostNode struct {
 // Hosts is GET /v1/hosts, local first.
 type Hosts struct {
 	Hosts []Host `json:"hosts"`
+}
+
+// The words a host's state, node and log say, the same in attn host list
+// and the board's Hosts view.
+
+// StateWords is how h's node is answering: connected, connecting, offline
+// since 15:04:05, refused or upgrading.
+func (h Host) StateWords() string {
+	switch h.State {
+	case HostConnected:
+		return "connected"
+	case HostConnecting:
+		return "connecting"
+	case HostOffline:
+		return "offline since " + h.Since.Local().Format(time.TimeOnly)
+	case HostRefused:
+		return "refused"
+	case HostUpgrading:
+		return "upgrading"
+	}
+	return string(h.State)
+}
+
+// Words says how a node is kept running: kept by systemd
+// (attn-node.service), or kept detached.
+func (k HostKept) Words() string {
+	if k.By == KeptBySystemd {
+		return "kept by systemd (" + k.Unit + ")"
+	}
+	return "kept " + k.By
+}
+
+// Words describes a gap in what attn read of a host's log: a gap from
+// 10:01:02 to 10:03:04, 12 records: why.
+func (g HostGap) Words() string {
+	words := "a gap"
+	switch {
+	case !g.From.IsZero() && !g.To.IsZero():
+		words += " from " + g.From.Local().Format(time.TimeOnly) + " to " + g.To.Local().Format(time.TimeOnly)
+	case !g.To.IsZero():
+		words += " until " + g.To.Local().Format(time.TimeOnly)
+	}
+	if g.Records > 0 {
+		words += fmt.Sprintf(", %d records", g.Records)
+	}
+	return words + ": " + g.Why
+}
+
+// Build is the node's build as attn names one: its version and short
+// commit, v0.9.0 (d2d4c1f).
+func (n HostNode) Build() string {
+	commit := n.Commit
+	if len(commit) > 7 {
+		commit = commit[:7]
+	}
+	return n.Version + " (" + commit + ")"
+}
+
+// Skew is the node's clock against this Mac's.
+func (n HostNode) Skew() time.Duration { return time.Duration(n.SkewMS) * time.Millisecond }
+
+// SkewWords says how far a clock is from this Mac's: in step (within a
+// tenth of a second), or 1.2s ahead or behind.
+func SkewWords(skew time.Duration) string {
+	if skew.Abs() < 100*time.Millisecond {
+		return "in step"
+	}
+	words := skew.Abs().Round(100 * time.Millisecond).String()
+	if skew > 0 {
+		return words + " ahead"
+	}
+	return words + " behind"
 }

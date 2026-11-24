@@ -22,10 +22,12 @@ type HostedRun struct {
 }
 
 // RunResult is POST /v1/runs's answer. Agent is absent when Claude hadn't
-// listed its session by the time the daemon stopped waiting.
+// listed its session by the time the daemon stopped waiting. AskStar says,
+// as the board's does, that attn should ask for a star now.
 type RunResult struct {
-	Run   HostedRun `json:"run"`
-	Agent *Agent    `json:"agent,omitempty"`
+	Run     HostedRun `json:"run"`
+	Agent   *Agent    `json:"agent,omitempty"`
+	AskStar bool      `json:"ask_star,omitempty"`
 }
 
 // Command is the shell command that does r by hand in a terminal.

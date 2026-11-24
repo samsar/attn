@@ -20,10 +20,14 @@ import (
 const wheelLines = 3
 
 // bodyTop is the screen row the body starts on: below the app bar, the
-// location bar, and on a roomy screen the rule and the blank rows around it.
+// location bar, and on a roomy screen the rule and the blank row under the
+// location bar (but over a table in a box).
 func (m Model) bodyTop() int {
 	top := appBarRows + 1
-	if m.roomy() {
+	switch {
+	case m.roomy() && m.boxed():
+		top++
+	case m.roomy():
 		top += 2
 	}
 	return top
@@ -42,6 +46,8 @@ func (m Model) onClick(at tea.Mouse) (tea.Model, tea.Cmd) {
 	switch {
 	case m.open.id != "":
 		return m.clickAgent(x, y)
+	case m.agentsView.open, m.hostView.open:
+		return m.clickTable(y)
 	case m.chiefOpen:
 		return m, nil
 	case m.archived.open:
@@ -75,12 +81,13 @@ func (m Model) onWheel(at tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	case m.open.id != "":
 		return m.wheelAgent(name)
+	case m.agentsView.open, m.hostView.open:
+		return m.wheelTable(name)
 	case m.chiefOpen:
 		return m, nil
 	case m.archived.open:
-		m.archived.row += step(name)
-		m.archived.row = max(min(m.archived.row, len(m.archived.list.Agents)-1), 0)
-		m.trackArchived()
+		_, h := m.bodySize()
+		m.archivedTable().move(&m.archived.table, name, h)
 		return m, nil
 	}
 	if col, ok := m.columnAt(at.X - 1); ok {
@@ -167,21 +174,20 @@ func stackItemAt(s stack, y, start, end int) (int, bool) {
 	return i, i < end
 }
 
-// clickArchived selects the row at body row y, or opens its agent if already
-// selected.
+// clickArchived selects the row at line y of Archived's box, or opens its
+// agent if already selected.
 func (m Model) clickArchived(y int) (tea.Model, tea.Cmd) {
-	rows := m.archived.list.Agents
+	t, s := m.archivedTable(), &m.archived.table
 	_, h := m.bodySize()
-	start, end := rowStack.window(len(rows), h-archivedHeaderRows, m.archived.row, m.archived.start)
-	i, ok := stackItemAt(rowStack, y-archivedHeaderRows, start, end)
+	i, ok := t.rowAt(*s, y, h)
 	switch {
 	case !ok || !m.archived.have:
 		return m, nil
-	case i == m.archived.row:
-		return m.openAgent(rows[i], tabOverview)
+	case i == t.at(*s, t.shown(*s)):
+		a, _ := t.selected(*s)
+		return m.openAgent(a, tabOverview)
 	}
-	m.archived.row = i
-	m.trackArchived()
+	t.pick(s, i)
 	return m, nil
 }
 
@@ -212,8 +218,7 @@ func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
 	switch m.open.tab {
 	case tabConversations:
 		c := &m.open.conversations
-		start, end := rowStack.window(len(c.list), h-listHeaderRows, c.row, c.start)
-		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+		if i, ok := m.conversationsTable().rowAt(tableState{listView: c.listView}, y, h); ok {
 			if i == c.row {
 				return m.openConversation()
 			}
@@ -222,16 +227,14 @@ func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
 		}
 	case tabEvents:
 		e := &m.open.events
-		start, end := rowStack.window(len(e.list), h-listHeaderRows, e.row, e.start)
-		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+		if i, ok := m.eventsTable().rowAt(tableState{listView: e.listView}, y, h); ok {
 			e.row = i
 			m.trackEvents()
 			return m, m.fetchEvents(true)
 		}
 	case tabBackground:
 		wv := &m.open.work
-		start, end := rowStack.window(len(wv.work.Items), h-listHeaderRows, wv.row, wv.start)
-		if i, ok := stackItemAt(rowStack, y-listHeaderRows, start, end); ok {
+		if i, ok := m.workTable().rowAt(tableState{listView: wv.listView}, y, h); ok {
 			if i == wv.row {
 				return m.openWork()
 			}

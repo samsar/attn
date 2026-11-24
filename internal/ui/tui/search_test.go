@@ -350,7 +350,7 @@ func TestNoticeKeepsTheSearch(t *testing.T) {
 			bar := ansi.Strip(m.locationBar())
 			if tt.h < roomyHeight {
 				want = append(want, "board")
-			} else if ruleWords(m) != boardRule {
+			} else if ruleWords(m) != narrowRule(tt.w) {
 				t.Errorf("at %dx%d, %s, the rule %q", tt.w, tt.h, what, ruleWords(m))
 			}
 			for _, s := range want {
@@ -475,7 +475,12 @@ func TestSearchAtTheBottom(t *testing.T) {
 				}
 
 				m = press(t, m, "enter")
-				if got := locationWords(m); !strings.HasPrefix(got, "/"+words+" · "+match) || zen && got != "/"+words+" · "+match || ruleWords(m) != path {
+				kept := "/" + words + " · " + match
+				if where == "archived" {
+					// The count is the box's: archived (2 of 5).
+					kept = "/" + words
+				}
+				if got := locationWords(m); !strings.HasPrefix(got, kept) || zen && got != kept || ruleWords(m) != path {
 					t.Errorf("%s, kept: the location bar %q, the rule %q", name, got, ruleWords(m))
 				}
 				got := statusWords(m)

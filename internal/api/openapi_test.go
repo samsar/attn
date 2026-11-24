@@ -432,6 +432,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		"/v1/agents/" + state.AgentID("local", "pid:2:2") + "/process", "/v1/agents/" + state.AgentID("local", "opencode:ses_fake0001") + "/process"} {
 		record(http.MethodGet, path)
 	}
+	// The board above asked for a star, its agents past five; then it is asked.
+	record(http.MethodPost, "/v1/asks/star")
 	// The agent view's tabs: a transcript's end, what came after it, a
 	// conversation without one; its conversations once a /clear began a second;
 	// a page of its events with more left.

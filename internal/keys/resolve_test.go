@@ -56,9 +56,11 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-// 1, 3 and 4 switch views on the board, in Archived, the chief's view and
-// its memory, and nothing is bound to 2 or 5 there; in an agent's view the
-// numbers are its tabs, and nowhere does a view's key act in the keys.
+// 1 to 5 switch views on the board, in Agents, Archived, Hosts, the
+// chief's view and its memory; in an agent's view the numbers are its tabs,
+// and nowhere does a view's key act in the keys. In Hosts, Enter and d go
+// one level in; in Agents a row takes the board's keys, with search, paging
+// and q back, and its capitals and 0 sort it, nowhere else.
 func TestViewKeys(t *testing.T) {
 	d := Defaults(actions)
 	bound := func(v model.KeyView, key string) string {
@@ -69,11 +71,32 @@ func TestViewKeys(t *testing.T) {
 		}
 		return ""
 	}
-	views := map[string]string{"1": ViewBoard, "2": "", "3": ViewChief, "4": ViewMemory, "5": ""}
-	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory} {
+	views := map[string]string{"1": ViewBoard, "2": ViewAgents, "3": ViewHosts, "4": ViewChief, "5": ViewMemory}
+	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts} {
 		for key, want := range views {
 			if got := bound(v, key); got != want {
 				t.Errorf("%s %s: %q, want %q", key, ViewWords(v), got, want)
+			}
+		}
+	}
+	for _, c := range []struct {
+		view      model.KeyView
+		key, want string
+	}{
+		{model.KeyViewHosts, "enter", HostAgents}, {model.KeyViewHosts, "d", Details}, {model.KeyViewHosts, "N", New},
+		{model.KeyViewAgents, "enter", GoToTab}, {model.KeyViewAgents, "d", Details}, {model.KeyViewAgents, "t", Transcript},
+		{model.KeyViewAgents, "/", Search}, {model.KeyViewAgents, "N", New}, {model.KeyViewAgents, "q", Back},
+		{model.KeyViewAgents, "ctrl+f", PageDown}, {model.KeyViewAgents, "p", model.ActionPark},
+	} {
+		if got := bound(c.view, c.key); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.key, ViewWords(c.view), got, c.want)
+		}
+	}
+	sorts := map[string]string{"T": SortTitle, "W": SortFolder, "H": SortHost, "S": SortSince, "A": SortAge, "C": SortContext, "0": SortOff}
+	for key, want := range sorts {
+		for _, v := range Views {
+			if got := bound(v, key); v == model.KeyViewAgents && got != want || v != model.KeyViewAgents && got != "" {
+				t.Errorf("%s %s: %q", key, ViewWords(v), got)
 			}
 		}
 	}
@@ -112,8 +135,8 @@ func TestResolve(t *testing.T) {
 			want: map[string]string{Archived: "ctrl+f", PageDown: "ctrl+f pgdown"}, yours: []string{Archived}},
 		{name: "a page, by keys of yours", entries: []Entry{entry(2, PageDown, "J", "pgdown"), entry(3, PageUp, "K")},
 			want: map[string]string{PageDown: "J pgdown", PageUp: "K"}, yours: []string{PageDown, PageUp}},
-		{name: "a view's key, yours", entries: []Entry{entry(2, ViewChief, "C")},
-			want: map[string]string{ViewChief: "C", ConversationsTab: "3"}, yours: []string{ViewChief}},
+		{name: "a view's key, yours", entries: []Entry{entry(2, ViewChief, "K")},
+			want: map[string]string{ViewChief: "K", EventsTab: "4"}, yours: []string{ViewChief}},
 		{name: "a view's number where no view's key acts", entries: []Entry{entry(2, Rebind, "1")},
 			want: map[string]string{Rebind: "1", ViewBoard: "1"}, yours: []string{Rebind}},
 
@@ -140,15 +163,15 @@ func TestResolve(t *testing.T) {
 			errs: []string{"2:11: details: esc always goes back, so nothing else takes it", "3:10: archived: ctrl+c always quits, so nothing else takes it"}},
 		{name: "a key given twice", entries: []Entry{entry(2, MoveDown, "Y", "Y")}, errs: []string{"2:11: move_down: Y is given twice"}},
 		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "x"), entry(4, model.ActionDrop, "x")},
-			errs: []string{"4:10: x is both Park and Drop on the board, in Archived and in an agent's view"}},
+			errs: []string{"4:10: x is both Park and Drop on the board, in Agents, in Archived and in an agent's view"}},
 		{name: "a key a default has", entries: []Entry{entry(3, Archived, "d")},
 			errs: []string{"3:10: d is both Details and Archived on the board"}},
 		{name: "a default's key taken elsewhere", entries: []Entry{entry(2, Rebind, "j")},
 			errs: []string{"2:10: j is both Move down and Rebind in the keys"}},
 		{name: "a page's key taken where a page moves", entries: []Entry{entry(2, Details, "ctrl+b")},
-			errs: []string{"2:10: ctrl+b is both Page up and Details in Archived"}},
+			errs: []string{"2:10: ctrl+b is both Page up and Details in Agents, in Archived and in Hosts"}},
 		{name: "a view's number taken where it switches", entries: []Entry{entry(2, model.ActionPark, "3")},
-			errs: []string{"2:10: 3 is both Chief's view and Park on the board and in Archived", "2:10: 3 is both Conversations tab and Park in an agent's view"}},
+			errs: []string{"2:10: 3 is both Hosts and Park on the board, in Agents and in Archived", "2:10: 3 is both Conversations tab and Park in an agent's view"}},
 		{name: "every problem, in order", entries: []Entry{entry(4, "nope", "x"), entry(2, Archived, "alt+a")},
 			errs: []string{`2:10: archived: "alt+a" isn't a key attn takes: macOS terminals type a character for Option+x (≈) unless set to send Esc+, so attn takes no alt`,
 				`4:3: there is no "nope" to give keys to (attn keys lists them all)`}},
@@ -223,7 +246,7 @@ func TestRebinding(t *testing.T) {
 		{name: "the chief's own", binding: Chief, key: "~", err: "~ is already Chief of staff's key"},
 		{name: "its own", binding: Archived, key: "a", err: "a is already Archived's key"},
 		{name: "reserved", binding: Archived, key: "esc", err: "esc always goes back, so nothing else takes it"},
-		{name: "two others'", binding: Details, key: "q", err: "q is already Back in Archived and Quit on the board: pick another key"},
+		{name: "two others'", binding: Details, key: "q", err: "q is already Back in Agents, in Archived and in Hosts and Quit on the board: pick another key"},
 		{name: "a swap that binds another twice", binding: Search, key: "d",
 			bindings: With(d, map[string][]string{Details: {"d"}, Search: {"a"}}, nil),
 			err:      "that would leave a bound to both Details and Archived on the board"},
@@ -289,7 +312,7 @@ func TestResetting(t *testing.T) {
 		{name: "the other's free default", binding: Details, set: map[string][]string{Details: {"x"}, Archived: {"d"}},
 			reset: []string{Details, Archived}, key: "d"},
 		{name: "two others", binding: model.ActionPark, set: map[string][]string{model.ActionPark: {"x"}, Details: {"p"}, Previous: {"p"}},
-			err: "default would leave p bound to both Details and Park on the board and in Archived: rebind the other first"},
+			err: "default would leave p bound to both Details and Park on the board, in Agents and in Archived: rebind the other first"},
 		{name: "unknown", binding: "nope", err: `there is no "nope"`},
 	}
 	for _, tt := range tests {
@@ -320,7 +343,7 @@ func TestResetting(t *testing.T) {
 func TestTaken(t *testing.T) {
 	d := Defaults(actions)
 	uses := Taken(d, model.ActionPark, "d")
-	if len(uses) != 1 || uses[0].String() != "Details on the board and in Archived" {
+	if len(uses) != 1 || uses[0].String() != "Details on the board, in Agents and in Archived" {
 		t.Errorf("d for park: %v", uses)
 	}
 	if uses := Taken(d, Previous, "d"); len(uses) != 0 {
@@ -362,7 +385,7 @@ func TestConflictsAcrossViews(t *testing.T) {
 	for _, x := range c {
 		said = append(said, x.String())
 	}
-	want := []string{"x is Details, Search and Drop on the board and in Archived", "x is both Next agent and Drop in an agent's view",
+	want := []string{"x is Details, Search and Drop on the board, in Agents and in Archived", "x is both Next agent and Drop in an agent's view",
 		"x is both Search and Forget the note in the chief's memory"}
 	if !slices.Equal(said, want) {
 		t.Errorf("conflicts %q, want %q", said, want)

@@ -5,10 +5,10 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                    1 running · 3 in all 
                                                                                                                                                                 
-  STATUS       KIND      TYPE     STARTED           RAN  WHAT                                                                                                   
- ▌✖ failed       subag…  general  today 11:48        1m  fake grandchild task                                                                                   
-  ● running    subagent  explore  today 11:50       10m  fake background task                                                                                   
-  ✓ finished   subagent  general  today 11:45        4m  fake foreground task                                                                                   
+   WHAT                     STATUS       KIND       TYPE      STARTED       RAN                                                                                 
+ ▌   fake grandchild task   ✖ failed     subagent   general   today 11:48    1m                                                                                 
+   fake background task     ● running    subagent   explore   today 11:50   10m                                                                                 
+   fake foreground task     ✓ finished   subagent   general   today 11:45    4m                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 

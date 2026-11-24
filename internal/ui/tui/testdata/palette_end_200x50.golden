@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                                                                                                                                                                                 
  └┴└└┘└                                                                                                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── board  chief  memory ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
                                                                                                                                                                    ~  chief    a  archived →    ?  keys 
 
   ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
@@ -9,7 +9,7 @@
  ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● ing▌                                                                                      2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
  ▕   curio                                      ▏  ▕   cur▌ :   views, actions, agents, themes, settings      ↑ ↓  move   ⏎  run   esc  close       ▏  ▕   attn                                       ▏ 
  ▕   input needed                  ctx ━━━━ 63% ▏  ▕   bus▌                                                                                   ━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌ ▲ 29 more                                                                         ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌ ▲ 32 more                                                                         ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌   agent     ● bump protos in 4 repos  atlas                               running ▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
  ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bum▌   agent     ● ~  ~                                                        running   20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
  ▕   atlas                                      ▏  ▕   atl▌   agent     ◌ curio M5 review  curio                                      waiting       ▏  ▕   atlas                                      ▏ 

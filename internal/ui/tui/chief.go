@@ -23,7 +23,7 @@ import (
 // ` by default) shows it in the board's place, starting it if needed, as
 // Enter does for an attn-hosted agent; ctrl+\ returns. While it waits on
 // you unseen, its location-bar hint and the tab title say why (title.go).
-// Its view, a top-level view beside the board, opened by its key (3 by
+// Its view, a top-level view beside the board, opened by its key (4 by
 // default) or the palette's Chief, shows the desk and its life, its errands
 // (errands.go), and how to start it; n there starts a new desk, as attn
 // chief --new does, after the running one's turn ends.
@@ -247,7 +247,9 @@ func (m Model) openChief() (Model, tea.Cmd) {
 	if m.open.id != "" {
 		closed = m.closeAgent()
 	}
-	m.archived, m.chiefOpen, m.mem.open = archivedView{}, true, false
+	m.archived = archivedView{}
+	m.leaveViews()
+	m.chiefOpen = true
 	fetch := m.requestFetch()
 	return m, tea.Batch(closed, fetch)
 }
@@ -269,7 +271,7 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.resumeDesk(d)
 	}
 	if k == keys.Esc {
-		m.leaveChief()
+		m.leaveViews()
 		return m, nil
 	}
 	n := len(m.chief.Desks)
@@ -278,7 +280,7 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch name := m.keys.in(model.KeyViewChief, k); name {
 	case keys.Back:
-		m.leaveChief()
+		m.leaveViews()
 		return m, nil
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		m.errand.row, m.errand.start = moved(name, m.errand.row, m.errand.start, n, m.errandsRoom())

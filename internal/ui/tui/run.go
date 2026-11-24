@@ -36,7 +36,7 @@ func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newModel(ctx, c, focus, here, time.Now)
-	m.outdated = outdated
+	m.outdated, m.browse = outdated, openURL
 	// Without a home dir, the new agent folder picker shows full paths and
 	// doesn't accept ~.
 	m.homeDir, _ = os.UserHomeDir()

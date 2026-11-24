@@ -1827,6 +1827,27 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/asks/star:
+    post:
+      operationId: askedStar
+      summary: Record that attn asked for a star
+      description: |
+        attn asks for a star for its repository once, ever: the board's
+        `ask_star` says when (five agents or more, hosted or adopted, the
+        chief's desks not counted; not asked before; `ask_star: false` not
+        in config.yaml). A client posts here as it first shows the ask, and
+        as it opens the repository for you; then `ask_star` stays false.
+        Posting again changes nothing and answers the first ask. attn never
+        reaches the network, and never checks whether you starred.
+      responses:
+        "200":
+          description: The ask, as first made.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ask"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/actions:
     get:
       operationId: actions
@@ -3185,6 +3206,9 @@ components:
           $ref: "#/components/schemas/HostedRun"
         agent:
           $ref: "#/components/schemas/Agent"
+        ask_star:
+          type: boolean
+          description: As the board's `ask_star`, so `attn new` can ask from a shell; absent when it shouldn't.
     HostedRun:
       type: object
       required: [id, runtime, dir]
@@ -3392,6 +3416,17 @@ components:
           minimum: 0
         all:
           type: boolean
+    Ask:
+      type: object
+      required: [name, asked_at]
+      properties:
+        name:
+          type: string
+          enum: [star]
+        asked_at:
+          type: string
+          format: date-time
+          description: When attn first made the ask.
     Forgotten:
       type: object
       required: [notes, unreached]
@@ -4876,6 +4911,14 @@ components:
           description: Of each harness whose install names its version, in the node's order, the version installed and how many agents run an older one.
           items:
             $ref: "#/components/schemas/HarnessVersions"
+        ask_star:
+          type: boolean
+          description: |
+            The board should ask for a star for attn's repository now, once
+            (`POST /v1/asks/star` records it): five agents or more, hosted or
+            adopted, the chief's desks not counted; not asked before; not
+            turned off by config.yaml's `ask_star: false`. Absent when it
+            shouldn't, as from a daemon that predates the ask.
     HarnessVersions:
       type: object
       required: [id, installed, behind]
@@ -5013,8 +5056,8 @@ components:
             $ref: "#/components/schemas/Action"
     KeyView:
       type: string
-      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too.
-      enum: [board, archived, agent, transcript, conversations, events, background, keys, chief, memory]
+      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too; `agents`, `chief`, `memory` and `hosts` are every agent's table (a host's agents in Hosts too), the chief's view, its memory and Hosts, top-level views beside the board.
+      enum: [board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts]
     Binding:
       type: object
       required: [name, label, keys, defaults, views, yours]

@@ -56,12 +56,23 @@ func (m Model) View() tea.View {
 func (m Model) roomy() bool { return m.h >= roomyHeight }
 
 // bodySize is the screen less the chrome and a 1-cell margin on each side.
+// A table in a box (boxed) takes the blank row over it and the rule under
+// it, its edges standing in for them.
 func (m Model) bodySize() (w, h int) {
 	h = m.h - chromeRows
 	if m.roomy() {
 		h -= roomyRows
+		if m.boxed() {
+			h += 2
+		}
 	}
 	return m.w - 2, h
+}
+
+// boxed reports whether the body is a table in a box: Agents, Hosts (at
+// any level), Archived or the chief's memory, with no agent's view over it.
+func (m Model) boxed() bool {
+	return m.open.id == "" && (m.agentsView.open || m.hostView.open || m.archived.open || m.chiefOpen && m.mem.open)
 }
 
 // density is how agents are drawn, and columnH the rows under a column's
@@ -92,21 +103,26 @@ func (m Model) render() string {
 	return m.compose(screen)
 }
 
-// screen is the four bands without overlays, for the board, Archived, the
-// chief's view, or the agent view. Fixed chrome has no background of its
-// own, so it sits on the page in every theme; a roomy screen rules off the
-// top (pathRule, which says where you are) and the status bar, with the body
-// scrolling between.
+// screen is the four bands without overlays, for the board, Archived,
+// Agents, the chief's view, memory, Hosts, or the agent view. Fixed chrome
+// has no background of its own, so it sits on the page in every theme; a
+// roomy screen rules off the top (pathRule, which says where you are) and
+// the status bar, with the body scrolling between, or a table's box down to
+// the status bar.
 func (m Model) screen() string {
 	bodyW, bodyH := m.bodySize()
 	var content string
 	switch {
 	case m.open.id != "":
 		content = m.agentBody(bodyW, bodyH)
+	case m.agentsView.open:
+		content = m.agentsBody(bodyW, bodyH)
 	case m.chiefOpen && m.mem.open:
 		content = m.memoryBody(bodyW, bodyH)
 	case m.chiefOpen:
 		content = m.chiefBody(bodyW, bodyH)
+	case m.hostView.open:
+		content = m.hostsBody(bodyW, bodyH)
 	case m.archived.open:
 		content = m.archivedBody(bodyW, bodyH)
 	default:
@@ -122,13 +138,13 @@ func (m Model) screen() string {
 		lines = append(lines, m.pathRule())
 	}
 	lines = append(lines, m.locationBar())
-	if m.roomy() {
+	if m.roomy() && !m.boxed() {
 		lines = append(lines, "")
 	}
 	for l := range strings.SplitSeq(body, "\n") {
 		lines = append(lines, " "+l+" ")
 	}
-	if m.roomy() {
+	if m.roomy() && !m.boxed() {
 		lines = append(lines, m.rule())
 	}
 	lines = append(lines, m.statusBar())
@@ -149,16 +165,21 @@ const ruleLead, ruleTail = 2, 2
 // the path in words (palette.path), then, if the view has one, its title in
 // bright text, cut so at least two dashes follow; then dashes to the margin.
 // When the path alone doesn't fit, its earlier levels go. At a top-level
-// view, in full, the path is every top-level view's name, the one shown
-// lit (palette.views), where they fit; in zen, the one shown alone.
+// view, in full, the path is every top-level view's name after its key, the
+// one shown lit (palette.views), where they fit, else their names alone,
+// else the one shown alone; in zen, the one shown alone.
 func (m Model) pathRule() string {
 	levels, title := m.youAre()
 	line := lipgloss.NewStyle().Foreground(m.pal.outline)
 	room := m.w - 2 - ruleLead - 2 - ruleTail // the margins, the dashes each side, and a cell between them and where you are
 	path := m.pal.path(room, levels...)
 	if len(levels) == 1 && !m.zen() {
-		if names := m.pal.views(topViews, levels[0]); lipgloss.Width(names) <= room {
-			path = names
+		names, caps := m.viewNames()
+		for _, views := range []string{m.pal.views(levels[0], names, caps), m.pal.views(levels[0], names, make([]string, len(names)))} {
+			if lipgloss.Width(views) <= room {
+				path = views
+				break
+			}
 		}
 	}
 	if r := room - lipgloss.Width(path) - 2; title != "" && r > 0 {
@@ -180,6 +201,8 @@ func (m Model) youAre() (levels []string, title string) {
 		return m.agentLevels(), a.Title
 	case m.archived.open:
 		return []string{viewBoard, viewArchived}, ""
+	case m.hostView.open:
+		return m.hostsLevels(), ""
 	}
 	return []string{m.topView()}, ""
 }
@@ -212,7 +235,7 @@ const appBarRows = 2
 func (m Model) appBar() []string {
 	logo := m.logo()
 	var counts string
-	if m.open.id != "" || m.chiefOpen || m.archived.open {
+	if m.open.id != "" || m.agentsView.open || m.chiefOpen || m.hostView.open || m.archived.open {
 		counts = m.counts()
 	}
 	why, pause := m.chiefWaits(), m.chiefPause()
@@ -274,10 +297,12 @@ func (m Model) logo() [appBarRows]string {
 	return rows
 }
 
-// counts is how many agents are in each state, as glyph and number in the
-// state's color, omitting states with none.
-func (m Model) counts() string {
-	c := m.board.Counts
+// counts is how many agents are in each state (countsOf).
+func (m Model) counts() string { return m.countsOf(m.board.Counts) }
+
+// countsOf is how many agents c counts in each state, as glyph and number
+// in the state's color, omitting states with none.
+func (m Model) countsOf(c model.Counts) string {
 	var counts []string
 	for _, x := range []struct {
 		glyph string
@@ -309,10 +334,14 @@ func (m Model) locationBar() string {
 	switch {
 	case m.open.id != "":
 		return m.agentLocation()
+	case m.agentsView.open:
+		return m.agentsLocation()
 	case m.chiefOpen && m.mem.open:
 		return m.memoryLocation()
 	case m.chiefOpen:
 		return m.chiefLocation()
+	case m.hostView.open:
+		return m.hostsLocation()
 	case m.archived.open:
 		return m.archivedLocation()
 	}
@@ -410,17 +439,26 @@ func (m Model) notice() string {
 // ── Status bar: the keys, and whether attn can trust what it shows ──────────
 
 // statusBar shows on the right the zen key's hint (zenHint) and, if any, what
-// keeps attn from trusting the screen (trust); in full, on the left, as many
-// of the most relevant keys as fit (fitHints), since the location bar says ?
-// shows them all. On the board those are, in order: Enter (saying where it
+// keeps attn from trusting the screen (trust), and over a table in a box, in
+// full, ? keys before them, its location bar naming no keys; in full, on the
+// left, as many of the most relevant keys as fit (fitHints), since ? shows
+// them all. On the board those are, in order: Enter (saying where it
 // goes), opening beside or in a tab, the agent view, the registry's actions,
 // search, new agent, moving, and quitting. In zen the zen key is the only
-// one. While you type a search the bar is the search (typingBar).
+// one. While you type a search the bar is the search (typingBar); while
+// the board asks for a star, the ask (starBar).
 func (m Model) statusBar() string {
 	if s, count, keeps, ok := m.typing(); ok {
 		return m.typingBar(s, count, keeps)
 	}
-	right := strings.Join(nonEmpty(m.zenHint(), m.trust()), "   ") + " "
+	if m.asksStar() {
+		return m.starBar()
+	}
+	var help string
+	if m.boxed() && !m.zen() {
+		help = m.pal.keyHints(m.keys.pair(keys.Help, "keys")...)
+	}
+	right := strings.Join(nonEmpty(help, m.zenHint(), m.trust()), "   ") + " "
 	if m.zen() {
 		return fit(spread("", right, m.w), m.w)
 	}
@@ -428,10 +466,14 @@ func (m Model) statusBar() string {
 	switch a, ok := m.current(); {
 	case m.open.id != "":
 		pairs = m.agentKeys(a, ok)
+	case m.agentsView.open:
+		pairs = m.agentListKeys(a, ok, m.agentsView.table, m.keys.pair(keys.New, "new agent"), viewBoard)
 	case m.chiefOpen && m.mem.open:
 		pairs = m.memoryKeys()
 	case m.chiefOpen:
 		pairs = m.chiefKeys()
+	case m.hostView.open:
+		pairs = m.hostsKeys(a, ok)
 	case m.archived.open:
 		pairs = m.archivedKeys(a, ok)
 	case ok:
@@ -441,7 +483,7 @@ func (m Model) statusBar() string {
 		pairs = append(pairs, m.keys.pair(keys.Details, "details →")...)
 		pairs = append(pairs, m.actionHints(a)...)
 	}
-	if m.open.id == "" && !m.archived.open && !m.chiefOpen {
+	if m.open.id == "" && !m.archived.open && !m.agentsView.open && !m.chiefOpen && !m.hostView.open {
 		pairs = append(pairs, m.searchHints(m.search)...)
 		pairs = append(pairs, m.keys.pair(keys.New, "new agent")...)
 		pairs = append(pairs, m.keys.moves(keys.MoveLeft, keys.MoveRight)...)

@@ -17,18 +17,21 @@ import (
 )
 
 // The agent view's Conversations and Events tabs: tables, most recent
-// first, with one selected row that scrolling follows. Enter on a
-// conversation opens its transcript, one level further in.
+// first, with one selected row that scrolling follows, drawn by the table
+// component without its box. Enter on a conversation opens its transcript,
+// one level further in.
 
 const (
 	// eventsPage is how many events one read asks for.
 	eventsPage = 200
-	// listHeaderRows is a table's header height.
+	// listHeaderRows is a tab table's header height.
 	listHeaderRows = 1
-	whenWidth      = 15 // yesterday 15:04
-	numberWidth    = 3
-	sessionWidth   = 8
-	listGap        = 2
+	// minHowEnded is the narrowest how a conversation ended is cut to;
+	// maxEventType the widest an event's type grows, and minEventWhat the
+	// narrowest what happened is cut to.
+	minHowEnded  = 12
+	maxEventType = 20
+	minEventWhat = 12
 )
 
 // listView is a table's selection (a tab's or the chief's errands): the
@@ -272,63 +275,66 @@ func (m *Model) trackEvents() {
 
 // ── Drawing them ────────────────────────────────────────────────────────
 
+// The tabs' tables are the table component's, bare: the tab line frames
+// them, as a box frames the full-screen tables, so they have no box of
+// their own; the tab line's right end says how many there are.
+
 // conversationsBody is the Conversations table, w by h.
 func (m Model) conversationsBody(w, h int) []string {
 	c := m.open.conversations
 	if lines, ok := m.listState(c.have, c.err, len(c.list), "conversations", "no conversation yet"); !ok {
 		return lines
 	}
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	// HOW IT ENDED is as wide as its widest so the session sits next to it.
-	howWidth := len("HOW IT ENDED")
-	for _, cv := range c.list {
-		howWidth = max(howWidth, lipgloss.Width(cv.End.Words()))
-	}
-	howWidth = max(min(howWidth, w-1-numberWidth-2*whenWidth-sessionWidth-4*listGap), 8)
-	line := func(n, started, ended, how, session string) string {
-		gap := strings.Repeat(" ", listGap)
-		return " " + fit(n, numberWidth) + gap + fit(started, whenWidth) + gap + fit(ended, whenWidth) + gap + fit(how, howWidth) + gap + fit(session, sessionWidth)
-	}
-	out := make([]string, 0, h)
-	out = append(out, faint.Render(line("#", "STARTED", "ENDED", "HOW IT ENDED", "SESSION")))
-	rows := make([]string, len(c.list))
-	for i, cv := range c.list {
-		ended := "–"
-		if !cv.EndedAt.IsZero() {
-			ended = when(cv.EndedAt, m.now)
-		}
-		how := subtle.Render(cv.End.Words())
-		if cv.End == model.EndCurrent {
-			how = lipgloss.NewStyle().Foreground(m.pal.running).Render(cv.End.Words())
-		}
-		rows[i] = line(strconv.Itoa(cv.Number), subtle.Render(when(cv.StartedAt, m.now)), subtle.Render(ended), how, subtle.Render(shortID(cv.SessionID)))
-	}
-	return append(out, m.listRows(rows, c.listView, w, h-listHeaderRows)...)
+	return strings.Split(m.conversationsTable().draw(tableState{listView: c.listView}, w, h), "\n")
 }
 
-// eventsBody is the Events table, w by h: time, source as a tag chip, type,
-// and message.
+// conversationsTable is the open agent's conversations, the most recent
+// first: its number, how it ended (current, in the running color), when it
+// started and ended, and its session; on a narrow screen the session goes
+// first, then when it ended.
+func (m Model) conversationsTable() table[model.Conversation] {
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	return table[model.Conversation]{bare: true, rows: m.open.conversations.list, pal: m.pal, cols: []column[model.Conversation]{
+		{header: "#", width: fitUpTo(0), right: true, name: true, cell: func(cv model.Conversation) string { return text.Render(strconv.Itoa(cv.Number)) }},
+		{header: "HOW IT ENDED", width: flexFrom(minHowEnded), cell: func(cv model.Conversation) string {
+			if cv.End == model.EndCurrent {
+				return lipgloss.NewStyle().Foreground(m.pal.running).Render(cv.End.Words())
+			}
+			return subtle.Render(cv.End.Words())
+		}},
+		{header: "STARTED", width: fitUpTo(0), cell: func(cv model.Conversation) string { return subtle.Render(when(cv.StartedAt, m.now)) }},
+		{header: "ENDED", width: fitUpTo(0), drop: 2, cell: func(cv model.Conversation) string {
+			if cv.EndedAt.IsZero() {
+				return subtle.Render("–")
+			}
+			return subtle.Render(when(cv.EndedAt, m.now))
+		}},
+		{header: "SESSION", width: fitUpTo(0), drop: 1, cell: func(cv model.Conversation) string { return subtle.Render(shortID(cv.SessionID)) }},
+	}}
+}
+
+// eventsBody is the Events table, w by h.
 func (m Model) eventsBody(w, h int) []string {
 	e := m.open.events
 	if lines, ok := m.listState(e.have, e.err, len(e.list), "events", "no events in the log, which keeps 30 days"); !ok {
 		return lines
 	}
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	return strings.Split(m.eventsTable().draw(tableState{listView: e.listView}, w, h), "\n")
+}
+
+// eventsTable is the open agent's events, the most recent first, as a log
+// has them: when, the source as a tag chip, the type and what happened,
+// which takes the room the others leave.
+func (m Model) eventsTable() table[model.AgentEvent] {
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	const sourceWidth, typeWidth = 7, 20
-	whatWidth := max(w-1-whenWidth-sourceWidth-typeWidth-3*listGap, 8)
-	line := func(at, source, typ, what string) string {
-		gap := strings.Repeat(" ", listGap)
-		return " " + fit(at, whenWidth) + gap + fit(source, sourceWidth) + gap + fit(typ, typeWidth) + gap + fit(what, whatWidth)
-	}
-	out := make([]string, 0, h)
-	out = append(out, faint.Render(line("WHEN", "SOURCE", "TYPE", "WHAT")))
-	rows := make([]string, len(e.list))
-	for i, ev := range e.list {
-		rows[i] = line(subtle.Render(when(ev.At, m.now)), m.sourceChip(ev.Source), subtle.Render(ev.Type), lipgloss.NewStyle().Foreground(m.pal.text).Render(ev.Summary))
-	}
-	return append(out, m.listRows(rows, e.listView, w, h-listHeaderRows)...)
+	return table[model.AgentEvent]{bare: true, rows: m.open.events.list, pal: m.pal, cols: []column[model.AgentEvent]{
+		{header: "WHEN", width: fitUpTo(0), cell: func(ev model.AgentEvent) string { return subtle.Render(when(ev.At, m.now)) }},
+		{header: "SOURCE", width: fitUpTo(0), cell: func(ev model.AgentEvent) string { return m.sourceChip(ev.Source) }},
+		{header: "TYPE", width: fitUpTo(maxEventType), drop: 1, cell: func(ev model.AgentEvent) string { return subtle.Render(ev.Type) }},
+		{header: "WHAT", width: flexFrom(minEventWhat), cell: func(ev model.AgentEvent) string { return text.Render(ev.Summary) }},
+	}}
 }
 
 // listState is what a tab's table shows before it has rows: loading, why it
@@ -344,30 +350,6 @@ func (m Model) listState(have bool, err string, n int, what, none string) ([]str
 		return []string{faint.Render(none)}, false
 	}
 	return nil, true
-}
-
-// listRows is h of a table's rows around the selected one, which is bright
-// behind an accent bar, with counts of those above and below.
-func (m Model) listRows(rows []string, l listView, w, h int) []string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	center := func(s string) string { return lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render(s)) }
-	start, end := rowStack.window(len(rows), h, l.row, l.start)
-	var out []string
-	if start > 0 {
-		out = append(out, center(fmt.Sprintf("▲ %d more", start)))
-	}
-	for i := start; i < end; i++ {
-		row := rows[i]
-		if i == l.row {
-			bar := lipgloss.NewStyle().Foreground(m.pal.accent).Render("▌")
-			row = bar + withBg(strings.TrimPrefix(row, " "), w-1, m.pal.selected)
-		}
-		out = append(out, row)
-	}
-	if end < len(rows) {
-		out = append(out, center(fmt.Sprintf("▼ %d more", len(rows)-end)))
-	}
-	return out
 }
 
 // sourceChip is an event source as a tag chip: each of the four in its own

@@ -136,10 +136,9 @@ func (m Model) cardBody(a model.Agent, w, lines int, selected bool) []string {
 	case 1:
 		return []string{m.lineBody(a, glyph, title, since, w)}
 	case zenCardLines:
-		detail := lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(a.Detail)
 		return []string{
 			fit(glyph+title.Render(a.Title), w-len(cardMargin)) + cardMargin,
-			fit(strings.Repeat(" ", cardIndent)+detail, w-len(cardMargin)) + cardMargin,
+			fit(strings.Repeat(" ", cardIndent)+m.detailText(a), w-len(cardMargin)) + cardMargin,
 		}
 	}
 	tail := since + cardMargin
@@ -229,8 +228,13 @@ func (m Model) manyHarnesses() bool {
 // stateLine is a card's last line, w cells: activity in its state's color,
 // then context fill at the right.
 func (m Model) stateLine(a model.Agent, w int) string {
-	detail := lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(a.Detail)
-	return m.withContext(a.Context, strings.Repeat(" ", cardIndent)+detail, cardMargin, contextForms(a, cardMetersAt(w)), w)
+	return m.withContext(a.Context, strings.Repeat(" ", cardIndent)+m.detailText(a), cardMargin, contextForms(a, cardMetersAt(w)), w)
+}
+
+// detailText is what is going on with a, in its state's color: a card's
+// line of it, and Agents' NOW.
+func (m Model) detailText(a model.Agent) string {
+	return lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(a.Detail)
 }
 
 // lineBody is a's one-line card, w cells: glyph and title, its place in the

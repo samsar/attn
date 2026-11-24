@@ -5,14 +5,14 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                7 events · the most recent first 
                                                                                                                         
-  WHEN             SOURCE   TYPE                  WHAT                                                                  
- ▌today 12:00       you     intent                active → waiting on ci                                                
-  today 11:53       hook    activity              needs you · approval                                                  
-  today 11:46       poll    activity              running                                                               
-  today 11:39       you     card                  you edited its card: goal                                             
-  today 11:32       timer   intent                paused → active · its time came                                       
-  today 11:25       poll    conversation.started  a new conversation in its process: /clear or /resume                  
-  today 11:18       poll    agent.adopted         attn found it: needs you · turn done                                  
+   WHEN          SOURCE    TYPE                   WHAT                                                                  
+ ▌ today 12:00    you      intent                 active → waiting on ci                                                
+   today 11:53    hook     activity               needs you · approval                                                  
+   today 11:46    poll     activity               running                                                               
+   today 11:39    you      card                   you edited its card: goal                                             
+   today 11:32    timer    intent                 paused → active · its time came                                       
+   today 11:25    poll     conversation.started   a new conversation in its process: /clear or /resume                  
+   today 11:18    poll     agent.adopted          attn found it: needs you · turn done                                  
                                                                                                                         
                                                                                                                         
                                                                                                                         

@@ -1,24 +1,24 @@
  ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── board › archived ────────────────────────────────────────────────────────── 
-  5 off the board · the most recent first                               ?  keys 
-
-  LEFT        AGENT         FOLDER              HOW IT LEFT                     
- ▌14m ago   ✓ fix login     atlas               you marked it done · session s… 
-  2h ago    ✓ meters        attn                you ended its session           
-  3d ago    · bump protos   protos              you dropped it                  
-  6d ago    · nightly 导入  curio               its process ended               
-  12d ago   · flaky CI      atlas-platform-se…  its process ended               
                                                                                 
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
- ────────────────────────────────────────────────────────────────────────────── 
-  u  back to the board   esc  board ←                         ctrl+z  show less 
+ ╭─ archived (5) ─────────────────────────────────────────────────────────────╮ 
+ │  TITLE                  HOW IT LEFT                                        │ 
+ │▌ fix login              ✓ you marked it done · session still open          │ 
+ │  meters                 ✓ you ended its session                            │ 
+ │  bump protos            · you dropped it                                   │ 
+ │  nightly 导入           · its process ended                                │ 
+ │  flaky CI               · its process ended                                │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  u  back to the board   esc  board ←              ?  keys    ctrl+z  show less 

@@ -122,9 +122,11 @@ func (p palette) path(room int, levels ...string) string {
 }
 
 // views names the top-level views as the rule does at one of them
-// (Model.pathRule): here, the one shown, bold in the accent, as path has it,
-// the others faint, two cells apart.
-func (p palette) views(names []string, here string) string {
+// (Model.pathRule), each after its key's cap, faint, as the agent view's
+// tabs are named after theirs (none where caps has none): here, the one
+// shown, bold in the accent, as path has it, the others faint, two cells
+// apart.
+func (p palette) views(here string, names, caps []string) string {
 	faint := lipgloss.NewStyle().Foreground(p.faint)
 	lit := lipgloss.NewStyle().Foreground(p.accent).Bold(true)
 	words := make([]string, len(names))
@@ -132,6 +134,9 @@ func (p palette) views(names []string, here string) string {
 		words[i] = faint.Render(name)
 		if name == here {
 			words[i] = lit.Render(name)
+		}
+		if caps[i] != "" {
+			words[i] = faint.Render(caps[i]) + " " + words[i]
 		}
 	}
 	return strings.Join(words, "  ")

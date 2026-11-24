@@ -78,8 +78,12 @@ type fakeAPI struct {
 	acts          []act
 	result        model.ActionResult
 	err           error
-	// hosts is the hosts served beside this Mac, none unless set.
+	// hosts is the hosts served beside this Mac, none unless set; local is
+	// this Mac's, a host connected with no node unless set; hostsErr fails
+	// the read of them.
 	hosts      []model.Host
+	local      *model.Host
+	hostsErr   error
 	noRegistry bool // answer GET /v1/actions as a daemon without the registry would
 	noUsage    bool // answer GET /v1/usage as a daemon without usage would
 	noKeys     bool // answer GET /v1/keys as a daemon without keys would
@@ -163,6 +167,10 @@ type fakeAPI struct {
 	chiefStarts  []model.ChiefRequest
 	startedChief model.Chief
 	chiefErr     error
+	// stars counts the asks for a star recorded, each failing with starErr
+	// when set.
+	stars   int
+	starErr error
 }
 
 // cardRead is a read of an agent's card, since a version or none.
@@ -512,11 +520,17 @@ func (f *fakeAPI) Act(_ context.Context, id, action string, req model.ActionRequ
 	return f.result, f.err
 }
 
-// Hosts is this Mac, then the hosts set.
+// Hosts is this Mac, then the hosts set, or hostsErr.
 func (f *fakeAPI) Hosts(context.Context) (model.Hosts, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.hostsErr != nil {
+		return model.Hosts{}, f.hostsErr
+	}
 	local := model.Host{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected}
+	if f.local != nil {
+		local = *f.local
+	}
 	return model.Hosts{Hosts: append([]model.Host{local}, f.hosts...)}, nil
 }
 

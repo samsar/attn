@@ -138,8 +138,8 @@ func TestClickUnderTheKeysAndInArchived(t *testing.T) {
 	a = withMouse(a, model.MouseOn)
 	second := a.archived.list.Agents[1]
 	a = click(t, a, second.Title)
-	if a.archived.row != 1 || a.open.id != "" {
-		t.Fatalf("a click on a row: row %d, open %q", a.archived.row, a.open.id)
+	if a.archived.table.row != 1 || a.open.id != "" {
+		t.Fatalf("a click on a row: row %d, open %q", a.archived.table.row, a.open.id)
 	}
 	if a = click(t, a, second.Title); a.open.id != second.ID {
 		t.Errorf("a second click: open %q", a.open.id)

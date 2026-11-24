@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                                 
+ ── agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ agents (12) · by folder ↑ ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                    STATE         NOW                                       SINCE                            │ 
+ │  token refresh, safely    ◆ needs you   approve Bash: git push origin feat/auth     32m                            │ 
+ │  bump protos in 4 repos   ● running     busy                                        12m                            │ 
+ │  deploy atlas             ◌ waiting     waiting until 15:00                         20m                            │ 
+ │  flaky test hunt          ‖ paused      paused · ended                               2d                            │ 
+ │  design attn              ◆ needs you   turn done                                    5m                            │ 
+ │  SRE review notes         ‖ paused      paused until Mon 09:00                       3d                            │ 
+ │▌ M5 weekly digest         ◆ needs you   input needed                                14m                            │ 
+ │  nightly import           ✖ needs you   failed                                       3h                            │ 
+ │  ingest pipeline perf     ● running     busy                                         4h                            │ 
+ │  curio M5 review          ◌ waiting     waiting: review                              2h                            │ 
+ │  git-repos-q6             ◆ needs you   turn done                                    2h                            │ 
+ │  ~                        ● running     busy                                        45s                            │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+                                                                                                      ctrl+z  show more 

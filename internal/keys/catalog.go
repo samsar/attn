@@ -82,16 +82,35 @@ const (
 	// NewChief starts a new chief's desk, like attn chief --new; the current
 	// one ends after its turn.
 	NewChief = "new_chief"
-	// ViewBoard, ViewChief and ViewMemory switch between the top-level
-	// views: the board, the chief's view and the chief's memory.
+	// ViewBoard, ViewAgents, ViewHosts, ViewChief and ViewMemory switch
+	// between the top-level views: the board, every agent, the hosts, the
+	// chief's view and the chief's memory.
 	ViewBoard  = "view_board"
+	ViewAgents = "view_agents"
+	ViewHosts  = "view_hosts"
 	ViewChief  = "view_chief"
 	ViewMemory = "view_memory"
+	// HostAgents shows the agents of the host selected in Hosts, one level
+	// in.
+	HostAgents = "host_agents"
+	// SortTitle, SortFolder, SortHost, SortSince, SortAge and SortContext
+	// sort a table of agents by that column, again the other way; SortOff
+	// puts it back in attention order.
+	SortTitle   = "sort_title"
+	SortFolder  = "sort_folder"
+	SortHost    = "sort_host"
+	SortSince   = "sort_since"
+	SortAge     = "sort_age"
+	SortContext = "sort_context"
+	SortOff     = "sort_off"
 )
 
 var (
 	onBoard = []model.KeyView{model.KeyViewBoard}
-	inLists = []model.KeyView{model.KeyViewBoard, model.KeyViewArchived}
+	// inLists is where agents are listed to act on: the board, Archived and
+	// every agent's table; inAgents is that table, and a host's agents.
+	inLists  = []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived}
+	inAgents = []model.KeyView{model.KeyViewAgents}
 	// inChief is the chief of staff's view; toChief is where its desk opens
 	// from.
 	inChief = []model.KeyView{model.KeyViewChief}
@@ -100,24 +119,28 @@ var (
 	// board that are the chief's.
 	inMemory = []model.KeyView{model.KeyViewMemory}
 	beside   = slices.Concat(inChief, inMemory)
+	// inHosts is every host attn holds, a top-level view beside the board;
+	// aside is every top-level view but the board.
+	inHosts = []model.KeyView{model.KeyViewHosts}
+	aside   = slices.Concat(beside, inHosts)
 	// InAgent is an agent's view, on any tab.
 	InAgent    = []model.KeyView{model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents, model.KeyViewBackground}
 	scrolling  = slices.Concat(inLists, InAgent, inKeys)
 	onAgents   = slices.Concat(inLists, InAgent)
-	goingBack  = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, beside)
+	goingBack  = slices.Concat([]model.KeyView{model.KeyViewArchived}, inAgents, InAgent, inKeys, aside)
 	inKeys     = []model.KeyView{model.KeyViewKeys}
 	inRecords  = []model.KeyView{model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents, model.KeyViewBackground}
 	toFirst    = slices.Concat(inLists, inRecords)
-	toTab      = []model.KeyView{model.KeyViewBoard, model.KeyViewArchived, model.KeyViewAgent, model.KeyViewEvents}
+	toTab      = []model.KeyView{model.KeyViewBoard, model.KeyViewArchived, model.KeyViewAgents, model.KeyViewAgent, model.KeyViewEvents}
 	inReading  = []model.KeyView{model.KeyViewTranscript}
 	inChoosing = []model.KeyView{model.KeyViewConversations}
 	inWork     = []model.KeyView{model.KeyViewBackground}
 	// paging is where page keys work: views one level in, whose lists can
 	// outgrow the screen, but not the board, whose columns rarely do.
-	paging = slices.Concat([]model.KeyView{model.KeyViewArchived}, InAgent, inKeys, beside)
+	paging = slices.Concat([]model.KeyView{model.KeyViewArchived}, inAgents, InAgent, inKeys, aside)
 	// switching is where the view keys act: the top-level views and
 	// Archived, never an agent's view, whose number keys pick its tabs.
-	switching = slices.Concat(inLists, beside)
+	switching = slices.Concat(inLists, aside)
 )
 
 // board is the board's own bindings, ahead of the registry's actions.
@@ -140,27 +163,36 @@ var (
 //     starts a new desk (n is free since no agent is acted on).
 //   - The chief's memory lists its notes: / searches them, x forgets the
 //     one selected after asking.
-//   - 1, 3 and 4 switch between the board, the chief's view and its
-//     memory, as numbered views do; 2 and 5 wait for the inbox and the
-//     hosts. In an agent's view the numbers pick its tabs instead.
+//   - 1 to 5 switch between the board, every agent, the hosts, the
+//     chief's view and its memory, as numbered views do. In an agent's view
+//     the numbers pick its tabs instead.
+//   - Every agent's table takes a row's keys from the board, with search,
+//     paging and q back.
+//   - In Hosts, Enter shows the host's agents and d its details, one level
+//     in; N starts a new agent on the host selected.
+//   - A table of agents sorts by a column on its capital (T title, W where
+//     its folder is, H host, S since, A age, C context), the same key again
+//     reversing it, and 0 puts it back in attention order.
 //   - ctrl+f/ctrl+b and pgdown/pgup page, as in less and vim, wherever a
 //     list can outgrow the screen; a text field keeps them for its cursor.
 var board = []model.Binding{
 	{Name: MoveLeft, Label: "Column left", Defaults: []string{"h", "left"}, Views: onBoard},
 	{Name: MoveRight, Label: "Column right", Defaults: []string{"l", "right"}, Views: onBoard},
-	{Name: MoveDown, Label: "Move down", Defaults: []string{"j", "down"}, Views: slices.Concat(scrolling, beside)},
-	{Name: MoveUp, Label: "Move up", Defaults: []string{"k", "up"}, Views: slices.Concat(scrolling, beside)},
-	{Name: First, Label: "First", Defaults: []string{"g", "home"}, Views: slices.Concat(toFirst, beside)},
-	{Name: Last, Label: "Last", Defaults: []string{"G", "end"}, Views: slices.Concat(toFirst, beside)},
+	{Name: MoveDown, Label: "Move down", Defaults: []string{"j", "down"}, Views: slices.Concat(scrolling, aside)},
+	{Name: MoveUp, Label: "Move up", Defaults: []string{"k", "up"}, Views: slices.Concat(scrolling, aside)},
+	{Name: First, Label: "First", Defaults: []string{"g", "home"}, Views: slices.Concat(toFirst, aside)},
+	{Name: Last, Label: "Last", Defaults: []string{"G", "end"}, Views: slices.Concat(toFirst, aside)},
 	{Name: PageDown, Label: "Page down", Defaults: []string{"ctrl+f", "pgdown"}, Views: paging},
 	{Name: PageUp, Label: "Page up", Defaults: []string{"ctrl+b", "pgup"}, Views: paging},
 	{Name: NextNeedsYou, Label: "Next that needs you", Defaults: []string{"!"}, Views: onBoard},
-	{Name: Details, Label: "Details", Defaults: []string{"d"}, Views: inLists},
+	{Name: Details, Label: "Details", Defaults: []string{"d"}, Views: slices.Concat(inLists, inHosts)},
 	{Name: Transcript, Label: "Transcript", Defaults: []string{"t"}, Views: inLists},
 	{Name: Archived, Label: "Archived", Defaults: []string{"a"}, Views: onBoard},
 	{Name: ViewBoard, Label: "Board", Defaults: []string{"1"}, Views: switching},
-	{Name: ViewChief, Label: "Chief's view", Defaults: []string{"3"}, Views: switching},
-	{Name: ViewMemory, Label: "Chief's memory", Defaults: []string{"4"}, Views: switching},
+	{Name: ViewAgents, Label: "Agents", Defaults: []string{"2"}, Views: switching},
+	{Name: ViewHosts, Label: "Hosts", Defaults: []string{"3"}, Views: switching},
+	{Name: ViewChief, Label: "Chief's view", Defaults: []string{"4"}, Views: switching},
+	{Name: ViewMemory, Label: "Chief's memory", Defaults: []string{"5"}, Views: switching},
 	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: slices.Concat(inLists, inMemory)},
 	{Name: Previous, Label: "Previous agent", Defaults: []string{"["}, Views: InAgent},
 	{Name: Next, Label: "Next agent", Defaults: []string{"]"}, Views: InAgent},
@@ -180,15 +212,23 @@ var board = []model.Binding{
 	{Name: OpenTab, Label: "Open it in a tab", Defaults: []string{"o"}, Views: onAgents},
 	{Name: Split, Label: "Open it beside the board", Defaults: []string{"b"}, Views: onAgents},
 	{Name: Shell, Label: "Shell beside the board", Defaults: []string{"s"}, Views: onAgents},
-	{Name: New, Label: "New agent", Defaults: []string{"N"}, Views: onBoard},
+	{Name: New, Label: "New agent", Defaults: []string{"N"}, Views: slices.Concat(onBoard, inAgents, inHosts)},
+	{Name: HostAgents, Label: "The host's agents", Defaults: []string{"enter"}, Views: inHosts},
+	{Name: SortTitle, Label: "Sort by title", Defaults: []string{"T"}, Views: inAgents},
+	{Name: SortFolder, Label: "Sort by folder", Defaults: []string{"W"}, Views: inAgents},
+	{Name: SortHost, Label: "Sort by host", Defaults: []string{"H"}, Views: inAgents},
+	{Name: SortSince, Label: "Sort by time in state", Defaults: []string{"S"}, Views: inAgents},
+	{Name: SortAge, Label: "Sort by age", Defaults: []string{"A"}, Views: inAgents},
+	{Name: SortContext, Label: "Sort by context", Defaults: []string{"C"}, Views: inAgents},
+	{Name: SortOff, Label: "Attention order", Defaults: []string{"0"}, Views: inAgents},
 	{Name: Chief, Label: "Chief of staff", Defaults: []string{"~", "`"}, Views: toChief},
 	{Name: OpenErrandAgent, Label: "Open the errand's agent, or resume the desk", Defaults: []string{"enter"}, Views: inChief},
 	{Name: NewChief, Label: "New chief desk", Defaults: []string{"n"}, Views: inChief},
 	{Name: ForgetNote, Label: "Forget the note", Defaults: []string{"x"}, Views: inMemory},
 	{Name: Back, Label: "Back", Defaults: []string{"q"}, Views: goingBack},
-	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, beside)},
-	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, beside)},
-	{Name: Zen, Label: "Show more or less", Defaults: []string{"ctrl+z"}, Views: slices.Concat(scrolling, beside)},
+	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, aside)},
+	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, aside)},
+	{Name: Zen, Label: "Show more or less", Defaults: []string{"ctrl+z"}, Views: slices.Concat(scrolling, aside)},
 	{Name: Quit, Label: "Quit", Defaults: []string{"q"}, Views: onBoard},
 	{Name: Rebind, Label: "Rebind", Defaults: []string{"r"}, Views: inKeys},
 	{Name: Reset, Label: "Reset to default", Defaults: []string{"backspace"}, Views: inKeys},

@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── hosts › gpu › details ───────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ gpu ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │                                                                                                                    │ 
+ │  why       upgrading to v0.9.0 (d2d4c1f) failed starting the new node: the node exited at once (exit status 1)     │ 
+ │  fix       attn doctor --host gpu                                                                                  │ 
+ │  state     refused since 11:02:00                                                                                  │ 
+ │  location  ssh ml@gpu.example · kept by systemd (attn-node.service)                                                │ 
+ │  machine   gpu · linux/amd64                                                                                       │ 
+ │  tmux      3.5a                                                                                                    │ 
+ │  attn      v0.8.0 (a1b2c3d) · not this Mac's v0.9.0 (d2d4c1f) · clock in step                                      │ 
+ │  claude    –                                                                                                       │ 
+ │  home      /home/ml                                                                                                │ 
+ │  agents    0                                                                                                       │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   N  new agent on gpu   esc  hosts ←                                     ?  keys    ctrl+z  show less 

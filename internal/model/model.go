@@ -304,6 +304,9 @@ type Board struct {
 	// Harnesses lists each harness whose install names its version, in the
 	// node's order.
 	Harnesses []HarnessVersions `json:"harnesses"`
+	// AskStar says the board should ask for a star now, the one time attn
+	// asks; absent otherwise, as from a daemon that predates the ask.
+	AskStar bool `json:"ask_star,omitempty"`
 }
 
 // HarnessVersions is a harness's installed version and how many board

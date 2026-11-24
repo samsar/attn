@@ -5,17 +5,17 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                                            2 running · 8 in all 
                                                                                                                                                                                                         
-  STATUS       KIND      TYPE            STARTED           RAN  WHAT                                                                                                                                    
- ▌◆ needs you  job                       today 11:55        5m  write the release notes · approve Bash: git push                                                                                        
-  ● running    job                       today 11:57        3m  triage the flaky test                                                                                                                   
-  ✓ finished   monitor                   today 11:10       10m  Watch the build log                                                                                                                     
-  ✖ failed     shell                     today 10:50        2m  make build-all                                                                                                                          
-  ● running    shell                     today 11:48       12m  Run the tests                                                                                                                           
-  · stopped    workflow                  today 10:00        1h  review-loop                                                                                                                             
-  ? unknown      agent   review          today 10:20         –  review the fix                                                                                                                          
-  ✓ finished     agent   build           today 10:01       18m  implement the fix                                                                                                                       
-  ✓ finished   subagent  Explore         today 09:00       10m  Survey the parser tests                                                                                                                 
-  ? unknown    subagent  general-purpo…  –                   –  Read every caller of the widget parser and say which still expect the old error 文字化け 🎉 · its session ended before it said          
+   WHAT                                                               STATUS        KIND       TYPE             STARTED       RAN                                                                       
+ ▌ write the release notes · approve Bash: git push                   ◆ needs you   job                         today 11:55    5m                                                                       
+   triage the flaky test                                              ● running     job                         today 11:57    3m                                                                       
+   Watch the build log                                                ✓ finished    monitor                     today 11:10   10m                                                                       
+   make build-all                                                     ✖ failed      shell                       today 10:50    2m                                                                       
+   Run the tests                                                      ● running     shell                       today 11:48   12m                                                                       
+   review-loop                                                        · stopped     workflow                    today 10:00    1h                                                                       
+     review the fix                                                   ? unknown     agent      review           today 10:20     –                                                                       
+     implement the fix                                                ✓ finished    agent      build            today 10:01   18m                                                                       
+   Survey the parser tests                                            ✓ finished    subagent   Explore          today 09:00   10m                                                                       
+   Read every caller of the widget parser and say which still expe…   ? unknown     subagent   general-purpo…   –               –                                                                       
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         

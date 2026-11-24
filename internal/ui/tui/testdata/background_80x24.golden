@@ -5,17 +5,17 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
                                                                                 
-  STATUS       KIND      TYPE             RAN  WHAT                             
- ▌◆ needs you  job                         5m  write the release notes · appro… 
-  ● running    job                         3m  triage the flaky test            
-  ✓ finished   monitor                    10m  Watch the build log              
-  ✖ failed     shell                       2m  make build-all                   
-  ● running    shell                      12m  Run the tests                    
-  · stopped    workflow                    1h  review-loop                      
-  ? unknown      agent   review             –  review the fix                   
-  ✓ finished     agent   build            18m  implement the fix                
-  ✓ finished   subagent  Explore          10m  Survey the parser tests          
-  ? unknown    subagent  general-purpo…     –  Read every caller of the widget… 
+   WHAT                          STATUS        KIND       TYPE             RAN  
+ ▌ write the release notes · …   ◆ needs you   job                          5m  
+   triage the flaky test         ● running     job                          3m  
+   Watch the build log           ✓ finished    monitor                     10m  
+   make build-all                ✖ failed      shell                        2m  
+   Run the tests                 ● running     shell                       12m  
+   review-loop                   · stopped     workflow                     1h  
+     review the fix              ? unknown     agent      review             –  
+     implement the fix           ✓ finished    agent      build            18m  
+   Survey the parser tests       ✓ finished    subagent   Explore          10m  
+   Read every caller of the w…   ? unknown     subagent   general-purpo…     –  
                                                                                 
                                                                                 
                                                                                 

@@ -181,7 +181,7 @@ func pagedAgents(n int) []model.Agent {
 
 func archivedShown(m Model) listShown {
 	_, h := m.bodySize()
-	return shownOf(len(m.archived.list.Agents), h-archivedHeaderRows, m.archived.row, m.archived.start)
+	return shownOf(len(m.archived.list.Agents), m.archivedTable().room(h), m.archived.table.row, m.archived.table.start)
 }
 
 // In Archived, at every height, ctrl+f and pgdown page from the first row to
@@ -191,11 +191,11 @@ func TestArchivedPages(t *testing.T) {
 		m, _ := archivedModelOf(t, pagedAgents(60), 80, h)
 		for _, way := range [][2]string{{"ctrl+f", "ctrl+b"}, {"pgdown", "pgup"}} {
 			what := fmt.Sprintf("80x%d", h)
-			if m = pageThrough(t, what, m, way[0], archivedShown); m.archived.row != 59 {
-				t.Fatalf("%s: %s stopped at row %d", what, way[0], m.archived.row)
+			if m = pageThrough(t, what, m, way[0], archivedShown); m.archived.table.row != 59 {
+				t.Fatalf("%s: %s stopped at row %d", what, way[0], m.archived.table.row)
 			}
-			if m = pageThrough(t, what, m, way[1], archivedShown); m.archived.row != 0 {
-				t.Fatalf("%s: %s stopped at row %d", what, way[1], m.archived.row)
+			if m = pageThrough(t, what, m, way[1], archivedShown); m.archived.table.row != 0 {
+				t.Fatalf("%s: %s stopped at row %d", what, way[1], m.archived.table.row)
 			}
 		}
 	}
@@ -206,13 +206,13 @@ func TestArchivedPages(t *testing.T) {
 func TestArchivedPageFollowsTheWindow(t *testing.T) {
 	m, _ := archivedModelOf(t, pagedAgents(60), 80, 16)
 	was := archivedShown(m)
-	if m = press(t, m, "ctrl+f"); m.archived.row != was.end-1 || archivedShown(m).start != was.end-1 {
-		t.Fatalf("a page at 80x16 from rows %d–%d: row %d", was.start, was.end-1, m.archived.row)
+	if m = press(t, m, "ctrl+f"); m.archived.table.row != was.end-1 || archivedShown(m).start != was.end-1 {
+		t.Fatalf("a page at 80x16 from rows %d–%d: row %d", was.start, was.end-1, m.archived.table.row)
 	}
 	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 40})
 	was = archivedShown(m)
-	if m = press(t, m, "ctrl+f"); m.archived.row != was.end-1 || was.end-was.start <= 16 {
-		t.Errorf("a page at 80x40 from rows %d–%d: row %d", was.start, was.end-1, m.archived.row)
+	if m = press(t, m, "ctrl+f"); m.archived.table.row != was.end-1 || was.end-was.start <= 16 {
+		t.Errorf("a page at 80x40 from rows %d–%d: row %d", was.start, was.end-1, m.archived.table.row)
 	}
 }
 
@@ -223,11 +223,11 @@ func TestPagesOnShortLists(t *testing.T) {
 		for _, k := range []string{"ctrl+f", "pgdown", "ctrl+b", "pgup"} {
 			m = press(t, m, k)
 		}
-		if m.archived.row != 0 {
-			t.Errorf("%d agents: row %d after a page each way", n, m.archived.row)
+		if m.archived.table.row != 0 {
+			t.Errorf("%d agents: row %d after a page each way", n, m.archived.table.row)
 		}
-		if m = press(t, m, "ctrl+f"); m.archived.row != max(n-1, 0) {
-			t.Errorf("%d agents: a page down to row %d", n, m.archived.row)
+		if m = press(t, m, "ctrl+f"); m.archived.table.row != max(n-1, 0) {
+			t.Errorf("%d agents: a page down to row %d", n, m.archived.table.row)
 		}
 	}
 }
@@ -945,8 +945,8 @@ func TestPageKeysAsTerminalsSendThem(t *testing.T) {
 // where pgdown and pgup still page.
 func TestFieldsKeepCtrlFAndCtrlB(t *testing.T) {
 	m, _ := archivedModelOf(t, pagedAgents(60), 80, 24)
-	if m = press(t, m, "/", "ctrl+f", "pgdown"); m.archived.row != 0 || !m.archived.search.typing {
-		t.Errorf("ctrl+f and pgdown in Archived's search, empty: row %d, typing %v", m.archived.row, m.archived.search.typing)
+	if m = press(t, m, "/", "ctrl+f", "pgdown"); m.archived.table.row != 0 || !m.archived.search.typing {
+		t.Errorf("ctrl+f and pgdown in Archived's search, empty: row %d, typing %v", m.archived.table.row, m.archived.search.typing)
 	}
 	m = typeText(t, m, "agent")
 	m = typeText(t, press(t, m, "ctrl+b", "ctrl+b"), "x")
@@ -973,14 +973,14 @@ func TestPageKeysOfYours(t *testing.T) {
 	m, _ := archivedModelOf(t, pagedAgents(60), 80, 24)
 	m = withKeys(t, m, yourKeys(map[string][]string{keys.PageDown: {"J"}, keys.PageUp: {"K"}}))
 	page := archivedShown(m).end - 1
-	if m = press(t, m, "J"); m.archived.row != page {
-		t.Errorf("J, yours: row %d", m.archived.row)
+	if m = press(t, m, "J"); m.archived.table.row != page {
+		t.Errorf("J, yours: row %d", m.archived.table.row)
 	}
-	if m = press(t, m, "ctrl+f", "pgdown"); m.archived.row != page {
-		t.Errorf("ctrl+f and pgdown, no longer the keys: row %d", m.archived.row)
+	if m = press(t, m, "ctrl+f", "pgdown"); m.archived.table.row != page {
+		t.Errorf("ctrl+f and pgdown, no longer the keys: row %d", m.archived.table.row)
 	}
-	if m = press(t, m, "K"); m.archived.row != page || archivedShown(m).start != 0 {
-		t.Errorf("K, yours: row %d, from %d", m.archived.row, archivedShown(m).start)
+	if m = press(t, m, "K"); m.archived.table.row != page || archivedShown(m).start != 0 {
+		t.Errorf("K, yours: row %d, from %d", m.archived.table.row, archivedShown(m).start)
 	}
 
 	m = withKeys(t, boardModel(t, cardFixture(t), 80, 24), yourKeys(map[string][]string{keys.Archived: {"ctrl+f"}}))

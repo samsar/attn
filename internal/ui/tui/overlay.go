@@ -142,6 +142,8 @@ func (m Model) toastBox(t toast, room int) string {
 		glyph, col = "✓", m.pal.running
 	case toastErr:
 		glyph, col = "✖", m.pal.errored
+	case toastStar:
+		glyph, col = "★", m.pal.accent
 	case toastInfo:
 	}
 	text := lipgloss.NewStyle().Foreground(m.pal.text)

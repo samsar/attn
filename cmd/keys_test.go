@@ -69,7 +69,7 @@ func TestKeysListingWithProblems(t *testing.T) {
 	got := c.stdout.String()
 	for _, want := range []string{
 		"⚠ " + path + ", as saved, has 2 problems, so the keys and settings above are the ones attn last read well:\n",
-		"  line 3, column 9: X is both Park and Drop on the board, in Archived and in an agent's view\n",
+		"  line 3, column 9: X is both Park and Drop on the board, in Agents, in Archived and in an agent's view\n",
 		"  line 4, column 3: there is no \"nope\" to give keys to (attn keys lists them all)\n",
 		"  A         archived",
 	} {
@@ -250,7 +250,7 @@ func TestKeysCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bad + ":2:13: ctrl+k is both Archived and Command palette on the board\n" +
-		bad + ":3:11: : is both Search and Command palette on the board, in Archived and in the chief's memory\n"
+		bad + ":3:11: : is both Search and Command palette on the board, in Agents, in Archived and in the chief's memory\n"
 	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != want {
 		t.Errorf("the palette's keys taken: exit %d:\n%s\nwant\n%s", code, c.stdout.String(), want)
 	}
@@ -258,7 +258,7 @@ func TestKeysCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = bad + `:2:13: archived: "alt+a" isn't a key attn takes: macOS terminals type a character for Option+x (≈) unless set to send Esc+, so attn takes no alt` + "\n" +
-		bad + ":3:9: X is both Park and Drop on the board, in Archived and in an agent's view\n" +
+		bad + ":3:9: X is both Park and Drop on the board, in Agents, in Archived and in an agent's view\n" +
 		bad + ":4:3: seen takes no key: going to an agent, or opening it, marks it read\n"
 	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != want {
 		t.Errorf("a bad file: exit %d:\n%s\nwant\n%s", code, c.stdout.String(), want)
@@ -284,7 +284,7 @@ func TestKeysCheck(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("keys:\n  park: X\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != bad+":2:9: X is both Park and Drop on the board, in Archived and in an agent's view\n" {
+	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != bad+":2:9: X is both Park and Drop on the board, in Agents, in Archived and in an agent's view\n" {
 		t.Errorf("a conflict: exit %d, %q", code, c.stdout.String())
 	}
 	if code := c.run("keys", "check", filepath.Join(dir, "nope.yaml")); code != exitFailure || !strings.Contains(c.stderr.String(), "there is no ") {
@@ -310,7 +310,7 @@ func TestStatusKeysLine(t *testing.T) {
 	}
 	save(t, s, path, "keys:\n  park: X\n")
 	c.run("status")
-	if want := "\nkeys    ⚠ " + path + " has problems, so attn keeps the keys and settings it last read well: line 2, column 9: X is both Park and Drop on the board, in Archived and in an agent's view; attn keys check lists them\n"; !strings.Contains(c.stdout.String(), want) {
+	if want := "\nkeys    ⚠ " + path + " has problems, so attn keeps the keys and settings it last read well: line 2, column 9: X is both Park and Drop on the board, in Agents, in Archived and in an agent's view; attn keys check lists them\n"; !strings.Contains(c.stdout.String(), want) {
 		t.Errorf("no %q in:\n%s", want, c.stdout.String())
 	}
 }

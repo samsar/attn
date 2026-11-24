@@ -94,7 +94,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 |---|---|
 | `.attn-home` | The marker that makes the directory attn's |
 | `config.yaml` | Your settings (see config.yaml). Optional; a symlink is followed |
-| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, and daily stats |
+| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, and whether attn asked for a star |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
 | `backups/` | Copies of `attn.db`, and of Claude's `settings.json` before each hook install or uninstall |
@@ -135,6 +135,7 @@ harnesses:
 chief:
   errands: on            # or cards, memory, [cards, memory]; off by default
   rotate: daily          # or context, never: when the desk changes shift
+ask_star: false          # true by default
 hosts:
   vm:
     ssh: dev@vm.example.com
@@ -156,6 +157,7 @@ hosts:
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
+| `ask_star:` | `true`, `false` | `true` | Once attn keeps five agents, it asks you once, ever, for a star, in the board's status bar (or after `attn new`, at a terminal). `false` turns the ask off before it shows, for those who script or package attn |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
@@ -474,6 +476,8 @@ It reads a process's environment only when you ask to move a session, compares i
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled.
 - On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
+
+**It opens your browser** only when you press `*` on the ask for a star, or run the palette's `Star attn on GitHub ↗`: the board runs `open` (`xdg-open` on Linux) on attn's repository's address. It never checks whether you starred.
 
 **It runs `ssh`:** `/usr/bin/ssh`, in batch mode, to the ssh hosts you add, and nothing else over it but attn's own scripts and its node.
 

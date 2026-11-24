@@ -26,7 +26,8 @@ import (
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
 // Where the daemon holds hosts, tab picks the host it starts on, listing
-// the folders agents ran in there, ~ its home.
+// the folders agents ran in there, ~ its home. N in Hosts opens the picker
+// on the host selected, or says why no agent can start there now.
 
 const (
 	maxPickerWidth = 76
@@ -85,12 +86,18 @@ func newFolderPicker(board model.Board, hosts []model.Host, home string) *folder
 	return p
 }
 
-// switchHost moves the picker to the next host, wrapping around, with that
-// host's folders from board and the archived agents it has, nothing typed
-// changed; homeDir is this Mac's home.
+// switchHost moves the picker to the next host, wrapping around, as
+// pickHost does; homeDir is this Mac's home.
 func (p *folderPicker) switchHost(board model.Board, homeDir string) {
 	i := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host })
-	next := p.hosts[(i+1)%len(p.hosts)]
+	p.pickHost(p.hosts[(i+1)%len(p.hosts)].Name, board, homeDir)
+}
+
+// pickHost moves the picker to host, one of its hosts (this Mac where it
+// isn't), with that host's folders from board and the archived agents it
+// has, nothing typed changed; homeDir is this Mac's home.
+func (p *folderPicker) pickHost(host string, board model.Board, homeDir string) {
+	next := p.hosts[max(slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == host }), 0)]
 	p.host, p.home = next.Name, next.Home
 	if next.Name == model.HostLocal {
 		p.home = homeDir
@@ -253,14 +260,28 @@ type startedMsg struct {
 }
 
 // onNew opens the folder picker over the screen with the board's folders and
-// reads the archived agents' folders. While an Enter, b or s is in flight it
-// opens nothing and says so, since the new agent opens one at a time with
-// them.
+// reads the archived agents' folders: on this Mac, or, in Hosts (at any
+// level), on the host selected, as tab would pick it; a host no agent can
+// start on now opens nothing, a toast saying why. While an Enter, b or s is
+// in flight it opens nothing and says so, since the new agent opens one at a
+// time with them.
 func (m Model) onNew() (tea.Model, tea.Cmd) {
 	if m.opening != nil {
 		return m.stillOpening()
 	}
+	host := model.HostLocal
+	if m.onHosts() {
+		h := m.hostSelected()
+		if why := cantStartOn(h); why != "" {
+			m.addToast(toastErr, "No agent can start on "+h.Name+": "+why)
+			return m, nil
+		}
+		host = h.Name
+	}
 	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
+	if host != model.HostLocal {
+		m.picker.pickHost(host, m.board, m.homeDir)
+	}
 	ctx, api := m.ctx, m.api
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
