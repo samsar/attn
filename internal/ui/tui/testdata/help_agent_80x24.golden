@@ -1,24 +1,24 @@
  ┌▌                                                                           2 
- └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
- ─▌                                                                           ─ 
-  ▌ ON THE BOARD                          IN A TRANSCRIPT                     s 
-  ▌ › h ←     column left                   ⏎          whole output           
+ └▌ Keys        j k  select   /  search   r  rebind   ⌫  default   esc  close % 
+ ─▌ / search keys, what they do, where they act                               ─ 
+  ▌                                                                           s 
+  ▌ ON THE BOARD                          IN A TRANSCRIPT                     
+  ▌ › h ←     column left                   ⏎          whole output             
   ▌   l →     column right                  F          follow it again          
-  ▌   j ↓     move down                     t          timestamps               
- ◆▌   k ↑     move up                       g home     first                  d 
- M▌   g home  first                         G end      last, following          
- c▌   G end   last                                                              
-  ▌   !       next that needs you         IN THE ARCHIVED VIEW                  
- N▌   d       details →                     /          search as you type       
+ ◆▌   j ↓     move down                     t          timestamps             d 
+ M▌   k ↑     move up                       g home     first                    
+ c▌   g home  first                         G end      last, following          
+  ▌   G end   last                                                              
+ N▌   !       next that needs you         IN THE ARCHIVED VIEW                  
+ ▌▌   d       details →                     /          search as you type       
  ▌▌   t       its transcript →              ctrl+f ⇟   page down                
- ▌▌   a       archived →                    ctrl+b ⇞   page up                  
-  ▌   /       search as you type            u          bring it back            
- C▌   N       new agent                     d          details →                
- r▌   ~ `     chief of staff                t          its transcript →         
-  ▌   q       quit                          q          back ←                   
- S▌                                                                             
- r▌ ON THE AGENT, IN ALL FOUR VIEWS       IN HOSTS                              
-  ▌ ▼ 35 more lines                                                             
+  ▌   a       archived →                    ctrl+b ⇞   page up                  
+ C▌   /       search as you type            u          bring it back            
+ r▌   N       new agent                     d          details →                
+  ▌   ~ `     chief of staff                t          its transcript →         
+ S▌ ▼ 38 more lines                                                             
+ r▌                                                                             
+  ▌ Column left · on the board · default                                        
  ▼▌                                                                             
- ─▌ Column left · on the board · default                                      ─ 
+ ─▌                                                                           ─ 
   ▌                                                                           s 

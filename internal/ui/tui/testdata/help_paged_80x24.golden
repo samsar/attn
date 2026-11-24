@@ -1,24 +1,24 @@
  ┌▌                                                                             
- └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
- ─▌                                                                           ─ 
-  ▌ ▲ 30 more lines                                                           s 
-  ▌ › W       by folder ↑↓                  j ↓        scroll down            
+ └▌ Keys        j k  select   /  search   r  rebind   ⌫  default   esc  close % 
+ ─▌ / search keys, what they do, where they act                               ─ 
+  ▌                                                                           s 
+  ▌ ▲ 25 more lines                                                           
+  ▌ › X       drop (asks first)                                                 
+ ━▌   e       edit card                   IN THE AGENT VIEW                   ━ 
+  ▌                                         q          back ←                   
+ ▕▌ IN AGENTS                               [          previous agent         ▏ 
+ ▕▌   T       sort by title ↑↓              ]          next agent             ▏ 
+ ▕▌   W       by folder ↑↓                  j ↓        scroll down            ▏ 
   ▌   H       by host ↑↓                    k ↑        scroll up                
- ━▌   S       by time in state ↑↓           ctrl+f ⇟   page down              ━ 
-  ▌   A       by age ↑↓                     ctrl+b ⇞   page up                  
+  ▌   S       by time in state ↑↓           ctrl+f ⇟   page down                
+ ▕▌   A       by age ↑↓                     ctrl+b ⇞   page up                ▏ 
  ▕▌   C       by context ↑↓                 tab        next tab               ▏ 
  ▕▌   0       attention order               shift+tab  previous tab           ▏ 
- ▕▌                                         1          Overview               ▏ 
+  ▌                                         1          Overview                 
   ▌ OUTSIDE AN AGENT'S VIEW                 2 l        Transcript               
-  ▌   1       the board                     3          Conversations            
- ▕▌   2       every agent                   4          Events                 ▏ 
- ▕▌   3       the hosts                     5          Background             ▏ 
- ▕▌   4       the chief's view                                                ▏ 
-  ▌   5       the chief's memory          ANYWHERE                              
-  ▌                                         ?          these keys               
-  ▌                                         : ctrl+k   the command palette      
-  ▌                                         ctrl+z     show less                
-  ▌ ▼ 6 more lines                                                              
+  ▌ ▼ 14 more lines                                                             
   ▌                                                                             
- ─▌ Sort by folder · in Agents · default                                      ─ 
+  ▌ Drop · on the board, in Agents, in Archived and in an agent's view ·        
+  ▌ default                                                                     
+ ─▌                                                                           ─ 
   ▌                                                                           s 

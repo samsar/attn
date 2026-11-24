@@ -1,22 +1,22 @@
  ┌▌                                                                             
- └▌ Keys                    j k  select   r  rebind   ⌫  default   esc  close % 
- ─▌                                                                           ─ 
-  ▌ ON THE BOARD                          IN A TRANSCRIPT                     s 
-  ▌   h ←     column left                   ⏎          whole output           
-  ▌   l →     column right                  F          follow it again          
- ━▌   j ↓     move down                     t          timestamps             ━ 
-  ▌   k ↑     move up                       g home     first                    
+ └▌ Keys        j k  select   /  search   r  rebind   ⌫  default   esc  close % 
+ ─▌ / search keys, what they do, where they act                               ─ 
+  ▌                                                                           s 
+  ▌ ON THE BOARD                          IN A TRANSCRIPT                     
+  ▌   h ←     column left                   ⏎          whole output             
+ ━▌   l →     column right                  F          follow it again        ━ 
+  ▌   j ↓     move down                     t          timestamps               
+ ▕▌   k ↑     move up                       g home     first                  ▏ 
  ▕▌   g home  first                         G end      last, following        ▏ 
  ▕▌   G end   last                                                            ▏ 
- ▕▌   !       next that needs you         IN THE ARCHIVED VIEW                ▏ 
+  ▌   !       next that needs you         IN THE ARCHIVED VIEW                  
   ▌ › d       details →                     /          search as you type       
-  ▌   t       its transcript →              ctrl+f ⇟   page down                
+ ▕▌   t       its transcript →              ctrl+f ⇟   page down              ▏ 
  ▕▌   a       archived →                    ctrl+b ⇞   page up                ▏ 
  ▕▌   /       search as you type            u          bring it back          ▏ 
- ▕▌   N       new agent                     d          details →              ▏ 
+  ▌   N       new agent                     d          details →                
   ▌   ~ `     chief of staff                t          its transcript →         
-  ▌   q       quit                          q          back ←                   
-  ▌ ▼ 37 more lines                                                             
+  ▌ ▼ 38 more lines                                                             
   ▌                                                                             
   ▌ "alt+x" isn't a key attn takes: macOS terminals type a character for        
   ▌ Option+x (≈) unless set to send Esc+, so attn takes no alt; press another   

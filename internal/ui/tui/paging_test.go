@@ -419,26 +419,39 @@ func TestChiefErrandsPage(t *testing.T) {
 // first row. Every row shows on the way down and back, and back at the first
 // row the window starts at the section titles. Down to 10 rows, every page
 // moves: the title of a section's first row doesn't pull the window back.
+// The rows a search keeps page alike.
 func TestKeysPage(t *testing.T) {
 	for _, size := range [][2]int{{200, 50}, {120, 32}, {120, 24}, {100, 16}, {80, 24}, {80, 16}, {60, 20}, {60, 12}, {40, 10}, {124, 10}, {200, 10}, {80, 11}, {40, 11}, {40, 12}, {80, 10}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			keysPageThrough(t, size[0], size[1])
 		})
 	}
+	for _, size := range [][2]int{{120, 24}, {80, 24}, {60, 20}, {40, 12}} {
+		t.Run(fmt.Sprintf("searched %dx%d", size[0], size[1]), func(t *testing.T) {
+			keysPageThrough(t, size[0], size[1], "/", "a", "g", "e", "n", "t", "enter")
+		})
+	}
 }
 
 // keysPageThrough pages the keys (?) on a w×h screen with each of the four
-// page keys, as TestKeysPage describes.
-func keysPageThrough(t *testing.T, w, h int) {
+// page keys, as TestKeysPage describes, after pressing pressed.
+func keysPageThrough(t *testing.T, w, h int, pressed ...string) {
 	t.Helper()
-	m, _ := tabsModel(t, w, h, "?")
+	m, _ := tabsModel(t, w, h, append([]string{"?"}, pressed...)...)
+	if len(pressed) > 0 {
+		if all, _ := tabsModel(t, w, h, "?"); len(m.selectable()) >= len(all.selectable()) {
+			t.Fatalf("%q kept every row", pressed)
+		}
+		if lines, _ := m.keyLines(m.helpWidth() - 3); len(lines) <= m.helpRoom() {
+			t.Fatalf("%q kept %d lines, which fit the room of %d", pressed, len(lines), m.helpRoom())
+		}
+	}
 	lines, at := m.keyLines(m.helpWidth() - 3)
-	// When two lines or fewer show between ▲ and ▼ under the longest note, a run
-	// of row-less lines (a section's blank line and title, the reserved keys) can
-	// be taller than the window, so a page skips some of them, as j and k do.
-	// With one line, it is the selected row's alone, and a page can't keep its
-	// edge line.
-	least := m.helpRoomOver(maxNoteLines)
+	// When two lines or fewer show between ▲ and ▼, a run of row-less lines (a
+	// section's blank line and title, the reserved keys) can be taller than the
+	// window, so a page skips some of them, as j and k do. With one line, it is
+	// the selected row's alone, and a page can't keep its edge line.
+	least := m.helpRoom()
 	small, one := least <= 4, least <= 3
 	for _, k := range []string{"ctrl+f", "ctrl+b", "pgdown", "pgup"} {
 		d := 1
@@ -476,9 +489,7 @@ func keysPageThrough(t *testing.T, w, h int) {
 					}
 				}
 			case d*(nowStart-start) <= 0 && d*(nowEnd-end) <= 0:
-				// The window moves at least at one end: the selected row's note under it can
-				// change the room, which the window reclaims at the list's end
-				// (stack.window).
+				// Short of that end, the window moves.
 				t.Fatalf("%s from lines %d–%d to %d–%d didn't scroll", k, start, end-1, nowStart, nowEnd-1)
 			case d > 0 && nowStart > end && (!small || rowsIn(end, nowStart-1)), d < 0 && nowEnd < start && (!small || rowsIn(nowEnd, start-1)):
 				t.Errorf("%s from lines %d–%d to %d–%d passed a line unseen", k, start, end-1, nowStart, nowEnd-1)

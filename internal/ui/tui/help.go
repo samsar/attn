@@ -20,7 +20,8 @@ import (
 // held by another binding there is offered as a swap, and a reserved key
 // (ctrl+c included) is refused with why; esc gives up. The reset key
 // restores a binding's defaults, asking to undo a swap if one is involved.
-// The key pressed as the new key is never acted on.
+// The key pressed as the new key is never acted on. / searches the rows as
+// you type, as the board's search does; the box keeps one size meanwhile.
 
 const (
 	// maxHelpWidth is the keys panel's widest in two columns, wideHelpWidth in
@@ -33,6 +34,9 @@ const (
 	// row plus key-cap padding and a gap.
 	minKeyWidth = 8
 	maxKeyWidth = 16
+	// helpSearchKey focuses the keys' search where no binding of the keys
+	// view has it, as / searches the board.
+	helpSearchKey = "/"
 )
 
 // stage is where a rebinding stands.
@@ -45,11 +49,12 @@ const (
 	saving          // the change is on its way to the daemon
 )
 
-// keysHelp is the open keys view: the selected and first shown rows, and
-// the rebinding's stage.
+// keysHelp is the open keys view: the selected row among those the search
+// keeps, the first line shown, the search, and the rebinding's stage.
 type keysHelp struct {
 	open       bool
 	row, start int
+	search     search
 	stage      stage
 	// change is what the rebinding saves (asked about while asking, sent while
 	// saving); rebound is the binding being changed, other the binding a swap
@@ -72,6 +77,10 @@ type keySection struct {
 	title string
 	rows  []keyRow
 }
+
+// keyRef is a binding row by its section and binding, which stay the same
+// as the search narrows and widens the rows.
+type keyRef struct{ section, name string }
 
 // keySections are the keys' sections in selection order: board, agent (all
 // four views: the board, Agents, Archived and the agent view), Agents' own
@@ -160,40 +169,135 @@ func helpColumns(sections []keySection, n int) [][]keySection {
 	return [][]keySection{sections}
 }
 
-// selectable is every binding row in selection order: down the left
-// column, then the right.
-func (m Model) selectable() []keyRow {
-	var out []keyRow
+// selectable is every binding row the search keeps, in selection order:
+// down the left column, then the right.
+func (m Model) selectable() []keyRef {
+	var out []keyRef
 	for _, s := range m.keySections() {
 		for _, r := range s.rows {
-			if r.reserved == "" {
-				out = append(out, r)
+			if r.reserved == "" && m.keeps(s, r) {
+				out = append(out, keyRef{s.title, r.name})
 			}
 		}
 	}
 	return out
 }
 
+// selectedRef is the selected row, or none while no row is kept.
+func (m Model) selectedRef() keyRef {
+	if rows := m.selectable(); m.help.row < len(rows) {
+		return rows[m.help.row]
+	}
+	return keyRef{}
+}
+
 // selectedBinding is the selected row's binding.
 func (m Model) selectedBinding() (model.Binding, bool) {
-	rows := m.selectable()
-	if m.help.row >= len(rows) {
-		return model.Binding{}, false
+	return m.keys.binding(m.selectedRef().name)
+}
+
+// keeps reports whether the search keeps row r of section s: whether its
+// text (keyText) holds each of the words, whatever the case, as a table's
+// search matches its rows.
+func (m Model) keeps(s keySection, r keyRow) bool {
+	return holdsEach(m.keyText(s, r), strings.Fields(strings.ToLower(m.help.search.words())))
+}
+
+// keyText is what the search reads of row r in section s, in lower case:
+// its keys as shown and as typed, what it does, the section's title, and
+// its binding's name, label and synonyms.
+func (m Model) keyText(s keySection, r keyRow) string {
+	b, _ := m.keys.binding(r.name)
+	text := slices.Concat([]string{m.rowCaps(r), r.does, s.title, b.Name, b.Label}, b.Keys, synonymsOf(r.name))
+	return strings.ToLower(strings.Join(text, " "))
+}
+
+// synonymsOf is the other words the palette finds binding name's row by:
+// its action's, or those of the tab or view it goes to.
+func synonymsOf(name string) []string {
+	if s, ok := actionSynonyms[name]; ok {
+		return s
 	}
-	return m.keys.binding(rows[m.help.row].name)
+	if i := slices.IndexFunc(tabs, func(t tabSpec) bool { return t.binding == name }); i >= 0 {
+		return tabSynonyms[i]
+	}
+	return viewSynonyms[bindingViews[name]]
+}
+
+// bindingViews is the palette's view row for each binding that goes to a
+// view.
+var bindingViews = map[string]string{
+	keys.ViewBoard: viewBoard, keys.ViewAgents: viewAgents, keys.ViewHosts: viewHosts, keys.ViewChief: viewChief,
+	keys.ViewMemory: memoryRow, keys.Archived: viewArchived, keys.Help: viewKeys,
 }
 
 // openHelp opens the keys with the first row selected.
 func (m *Model) openHelp() { m.help = keysHelp{open: true} }
+
+// stepHelp moves the selection d rows among those the search keeps.
+func (m *Model) stepHelp(d int) {
+	m.help.row, m.help.note = max(min(m.help.row+d, len(m.selectable())-1), 0), ""
+	m.trackHelp()
+}
+
+// keepHelpRow selects ref's row where the search keeps it, else the first,
+// and scrolls to it.
+func (m *Model) keepHelpRow(ref keyRef) {
+	m.help.row = max(slices.Index(m.selectable(), ref), 0)
+	m.trackHelp()
+}
+
+// searchedHelp follows a change of the search's words: the note goes, and
+// the list shows from its top with the selection on ref's row while the
+// search keeps it, else on the first match.
+func (m *Model) searchedHelp(ref keyRef) {
+	m.help.note, m.help.start = "", 0
+	m.keepHelpRow(ref)
+}
+
+// onHelpSearchKey handles a key while you type the search: each change of
+// the words narrows the rows (searchedHelp); ↑ and ↓, and ctrl+p and ctrl+n
+// as in the palette, move among them; Enter keeps the search and Esc
+// clears it, both returning the keys to the list (search.key).
+func (m Model) onHelpSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	ref := m.selectedRef()
+	switch msg.String() {
+	case "ctrl+p":
+		m.stepHelp(-1)
+		return m, nil
+	case "ctrl+n":
+		m.stepHelp(1)
+		return m, nil
+	}
+	switch m.help.search.key(msg) {
+	case typedWords:
+		m.searchedHelp(ref)
+	case typedUp:
+		m.stepHelp(-1)
+	case typedDown:
+		m.stepHelp(1)
+	case typedNothing:
+	}
+	return m, nil
+}
+
+// pasteInHelp pastes into the search while you type it.
+func (m *Model) pasteInHelp(text string) {
+	ref := m.selectedRef()
+	if m.help.search.paste(text) {
+		m.searchedHelp(ref)
+	}
+}
 
 // recording reports whether the keys wait for a new key, which then
 // receives every key press, ctrl+c included.
 func (m Model) recording() bool { return m.help.open && m.help.stage == recording }
 
 // onHelpKey handles a key in the keys view: the new key while recording, y
-// or n while asking about a swap or two-binding reset; otherwise moving,
-// rebinding, resetting, closing, the palette, or switching the view beneath.
-// Nothing else acts.
+// or n while asking about a swap or two-binding reset, the search's while
+// you type it; otherwise moving, searching, rebinding, resetting, closing,
+// the palette, or switching the view beneath. Esc clears a kept search
+// before it closes the keys. Nothing else acts.
 func (m Model) onHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	switch m.help.stage {
@@ -209,11 +313,25 @@ func (m Model) onHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case browsing, saving:
 	}
+	if m.help.search.typing {
+		return m.onHelpSearchKey(msg)
+	}
 	if k == keys.Esc {
+		if m.help.search.on() {
+			ref := m.selectedRef()
+			m.help.search.clear()
+			m.searchedHelp(ref)
+			return m, nil
+		}
 		m.help = keysHelp{}
 		return m, nil
 	}
 	switch m.keys.in(model.KeyViewKeys, k) {
+	case "":
+		if k == helpSearchKey {
+			m.help.search.start()
+			m.help.note = ""
+		}
 	case keys.Back, keys.Help:
 		m.help = keysHelp{}
 	case keys.Palette:
@@ -222,9 +340,9 @@ func (m Model) onHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keys.Zen:
 		return m.switchView()
 	case keys.MoveDown:
-		m.help.row, m.help.note = min(m.help.row+1, len(m.selectable())-1), ""
+		m.stepHelp(1)
 	case keys.MoveUp:
-		m.help.row, m.help.note = max(m.help.row-1, 0), ""
+		m.stepHelp(-1)
 	case keys.PageDown:
 		m.pageHelp(1)
 		return m, nil
@@ -338,7 +456,9 @@ func (m Model) saveChange() (tea.Model, tea.Cmd) {
 }
 
 // onKeysSaved takes in the keys a change returned and toasts it; a failed
-// change is reported in the keys view while open, else in a toast.
+// change is reported in the keys view while open, else in a toast. The
+// selection stays on its row while the search, which reads the keys, keeps
+// it.
 func (m Model) onKeysSaved(msg keysSavedMsg) (tea.Model, tea.Cmd) {
 	if m.help.stage == saving {
 		m.help.stage = browsing
@@ -356,7 +476,11 @@ func (m Model) onKeysSaved(msg keysSavedMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	ref := m.selectedRef()
 	m.keys = servedKeymap(msg.keys, m.actions)
+	if m.help.open {
+		m.keepHelpRow(ref)
+	}
 	m.addToast(toastOK, m.savedText(msg))
 	return m, nil
 }
@@ -400,35 +524,29 @@ func (m Model) titledHelp(n int, at []keyAt, start int) (int, int) {
 	return rowStack.window(n, room, m.helpLine(at), start)
 }
 
-// pageHelp turns the keys a page in direction d (1 down, -1 up) by lines,
-// as a list turns its rows (stack.turn). The row it selects (pagedRow) is
-// visible whatever note shows under the keys, assuming the longest; going
-// up, the window then turns within the room the row's own note leaves, so
-// the kept line shows last. Selecting a section's first row brings its title
-// into view (titledHelp), but going down only if the window still shows a
-// new line: in a one- or two-line window, the title sits just above the
-// kept row and showing it would undo the page on every press. If the window
-// already shows that end, it stays and the selection goes to the furthest
-// row shown (furthestRow).
+// pageHelp turns the keys the search keeps a page in direction d (1 down,
+// -1 up) by lines, as a list turns its rows (stack.turn), selecting a row
+// the page shows (pagedRow). Selecting a section's first row brings its
+// title into view (titledHelp), but going down only if the window still
+// shows a new line: in a one- or two-line window, the title sits just above
+// the kept row and showing it would undo the page on every press. If the
+// window already shows that end, it stays and the selection goes to the
+// furthest row shown (furthestRow).
 func (m *Model) pageHelp(d int) {
 	lines, at := m.keyLines(m.helpWidth() - 3)
 	if len(at) == 0 {
 		return
 	}
-	n := len(lines)
-	shown, end := rowStack.window(n, m.helpRoom(), m.helpLine(at), m.help.start)
+	n, room := len(lines), m.helpRoom()
+	shown, end := rowStack.window(n, room, m.helpLine(at), m.help.start)
 	m.help.note = ""
-	least := m.helpRoomOver(maxNoteLines)
-	start, line, ok := rowStack.turn(n, least, shown, end, d)
+	start, line, ok := rowStack.turn(n, room, shown, end, d)
 	if !ok {
 		m.help.row = furthestRow(at, d, shown, end)
 		return
 	}
-	start, last := rowStack.window(n, least, line, start)
+	start, last := rowStack.window(n, room, line, start)
 	m.help.row = pagedRow(at, m.help.row, d, line, start, last)
-	if d < 0 {
-		start, _, _ = rowStack.turn(n, m.helpRoom(), shown, end, d)
-	}
 	m.help.start = start
 	if titled, last := m.titledHelp(n, at, start); d < 0 || last > end {
 		m.help.start = titled
@@ -497,44 +615,90 @@ func (m Model) helpLine(at []keyAt) int {
 	return 0
 }
 
-// helpBox is the keys, in two columns when they fit, under a fixed title,
-// with a line about the selected binding or the rebinding in progress. Keys
-// taller than the screen scroll with the selection, the first and last rows
-// counting those above and below.
+// helpBox is the keys, in two columns when they fit, under a fixed title and
+// the search, with a line about the selected binding or the rebinding in
+// progress. Keys taller than the screen scroll with the selection, the first
+// and last rows counting those above and below. The list and the note each
+// keep their height for the screen's size (helpHeight, noteRoom), so nothing
+// moves as the selection, the search or the rebinding changes them.
 func (m Model) helpBox() string {
 	w := m.helpWidth()
 	inner := w - 3
 	lines, at := m.keyLines(inner)
-	room := m.helpRoom()
-	start, end := rowStack.window(len(lines), room, m.helpLine(at), m.help.start)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	shown := slices.Clone(lines[start:end])
-	if start > 0 {
-		shown = append([]string{faint.Render(fmt.Sprintf("▲ %d more lines", start))}, shown...)
+	var shown []string
+	if len(lines) == 0 {
+		shown = append(shown, faint.Render(ansi.Truncate("no key matches “"+strings.TrimSpace(m.help.search.words())+"”", inner, "…")))
+	} else {
+		start, end := rowStack.window(len(lines), m.helpRoom(), m.helpLine(at), m.help.start)
+		shown = slices.Clone(lines[start:end])
+		if start > 0 {
+			shown = append([]string{faint.Render(fmt.Sprintf("▲ %d more lines", start))}, shown...)
+		}
+		if end < len(lines) {
+			shown = append(shown, faint.Render(fmt.Sprintf("▼ %d more lines", len(lines)-end)))
+		}
 	}
-	if end < len(lines) {
-		shown = append(shown, faint.Render(fmt.Sprintf("▼ %d more lines", len(lines)-end)))
+	for len(shown) < m.helpHeight(inner) {
+		shown = append(shown, "")
+	}
+	note := m.helpNote(inner)
+	for len(note) < m.noteRoom() {
+		note = append(note, "")
 	}
 	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Keys")
-	out := append([]string{spread(title, m.helpHints(inner-lipgloss.Width(title)-2), inner), ""}, shown...)
+	out := append([]string{spread(title, m.helpHints(inner-lipgloss.Width(title)-2), inner), m.helpSearch(inner), ""}, shown...)
 	out = append(out, "")
-	out = append(out, m.helpNote(inner)...)
+	out = append(out, note...)
 	return m.panel(out, w, m.pal.accent)
 }
 
-// helpHints are the keys view's own hints, as many as fit in w: select and
-// reset drop first, then rebind; close stays.
+// helpSearch is the line under the title: / and the words searched for,
+// with the cursor while you type them; without words, faintly, what the
+// search reads.
+func (m Model) helpSearch(w int) string {
+	const reads = "keys, what they do, where they act"
+	s := m.help.search
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	if !s.typing && s.box.empty() {
+		return faint.Render(ansi.Truncate(helpSearchKey+" search "+reads, w, "…"))
+	}
+	line := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render(helpSearchKey) + " "
+	switch {
+	case !s.typing:
+		return line + lipgloss.NewStyle().Foreground(m.pal.strong).Render(ansi.Truncate(strings.TrimSpace(s.words()), w-2, "…"))
+	case s.box.empty():
+		return line + s.box.line(w-2, m.pal.fieldStyle(m.pal.strong)) + faint.Render(ansi.Truncate(" "+reads, w-3, "…"))
+	}
+	return line + s.box.line(w-2, m.pal.fieldStyle(m.pal.strong))
+}
+
+// helpHints are the keys view's own hints, as many as fit in w: search
+// drops first (the line under them shows it), then reset and select, then
+// rebind; close stays, or clear while a search is kept. While you type the
+// search, its own keys.
 func (m Model) helpHints(w int) string {
-	selecting := m.keys.pairOf(keys.MoveDown, keys.MoveUp, " ", "select")
-	rebinding, resetting := m.keys.pair(keys.Rebind, "rebind"), m.keys.pair(keys.Reset, "default")
-	closing := []string{keys.Esc, "close"}
+	forms := [][]string{{"↑ ↓", "select", "⏎", "keep", keys.Esc, "clear"}, {"⏎", "keep", keys.Esc, "clear"}, {keys.Esc, "clear"}}
+	if !m.help.search.typing {
+		selecting := m.keys.pairOf(keys.MoveDown, keys.MoveUp, " ", "select")
+		rebinding, resetting := m.keys.pair(keys.Rebind, "rebind"), m.keys.pair(keys.Reset, "default")
+		searching, closing := []string{helpSearchKey, "search"}, []string{keys.Esc, "close"}
+		if m.help.search.on() {
+			searching[1], closing[1] = "edit", "clear"
+		}
+		if m.keys.in(model.KeyViewKeys, helpSearchKey) != "" {
+			searching = nil
+		}
+		forms = [][]string{
+			slices.Concat(selecting, searching, rebinding, resetting, closing),
+			slices.Concat(selecting, rebinding, resetting, closing),
+			slices.Concat(selecting, rebinding, closing),
+			slices.Concat(rebinding, closing),
+			closing,
+		}
+	}
 	var hints string
-	for _, form := range [][]string{
-		slices.Concat(selecting, rebinding, resetting, closing),
-		slices.Concat(selecting, rebinding, closing),
-		slices.Concat(rebinding, closing),
-		closing,
-	} {
+	for _, form := range forms {
 		if hints = m.pal.keyHints(form...); lipgloss.Width(hints) <= w {
 			break
 		}
@@ -550,21 +714,44 @@ func (m Model) helpWidth() int {
 	return min(maxHelpWidth, m.w-4)
 }
 
-// maxNoteLines is the most lines the note under the keys wraps to.
-const maxNoteLines = 3
+const (
+	// maxNoteLines is the most lines the note under the keys wraps to, which
+	// it always has room for where the screen allows (noteRoom).
+	maxNoteLines = 3
+	// helpChrome is the keys box's lines besides the list and the note: the
+	// padding above and below, the title, the search, and the blank lines over
+	// and under the list.
+	helpChrome = 6
+	// minHelpRoom is the least room the list keeps before the note gives up a
+	// line: a row and the counts above and below it.
+	minHelpRoom = 3
+)
 
-// helpRoom is the rows of keys that fit below the panel's padding and title
-// and above the note.
-func (m Model) helpRoom() int { return m.helpRoomOver(len(m.helpNote(m.helpWidth() - 3))) }
+// noteRoom is the lines the note under the keys takes whatever it says, so
+// a refusal or a question never moves the list: maxNoteLines, fewer only on
+// a screen too short to leave the list minHelpRoom.
+func (m Model) noteRoom() int { return min(maxNoteLines, max(m.h-helpChrome-minHelpRoom, 1)) }
 
-// helpRoomOver is helpRoom above a note of lines lines.
-func (m Model) helpRoomOver(lines int) int { return max(m.h-5-lines, 1) }
+// helpRoom is the lines of keys that fit between the search and the note.
+func (m Model) helpRoom() int { return max(m.h-helpChrome-m.noteRoom(), 1) }
 
-// helpNote is the text under the keys, wrapped to w: the pending question or
-// refusal; otherwise the selected binding, where it acts, and whether its
-// keys are yours.
+// helpHeight is the list's height in the box: its room, or the whole list's
+// lines where fewer, as if unsearched, so a search that narrows the list
+// leaves blank lines under it rather than shrink the box.
+func (m Model) helpHeight(inner int) int {
+	whole := m
+	whole.help.search = search{}
+	lines, _ := whole.keyLines(inner)
+	return min(len(lines), m.helpRoom())
+}
+
+// helpNote is the text under the keys, wrapped to w and cut to its room
+// (noteRoom): the pending question or refusal; otherwise the selected
+// binding, where it acts, and whether its keys are yours; nothing while the
+// search keeps no binding.
 func (m Model) helpNote(w int) []string {
-	b, _ := m.selectedBinding()
+	b, ok := m.selectedBinding()
+	n := m.noteRoom()
 	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
 	warn := lipgloss.NewStyle().Foreground(m.pal.stuck)
 	errored := lipgloss.NewStyle().Foreground(m.pal.errored)
@@ -575,7 +762,8 @@ func (m Model) helpNote(w int) []string {
 		if len(m.help.change.Reset) > 0 {
 			yes = "put both back"
 		}
-		return append(wrapNote(warn.Render(m.help.note), w), m.pal.keyHints("y", yes, "n", "keep them"))
+		lines := append(wrapNote(warn.Render(m.help.note), w, max(n-1, 1)), m.pal.keyHints("y", yes, "n", "keep them"))
+		return lines[:min(len(lines), n)]
 	case m.help.stage == recording && m.help.note != "":
 		line = errored.Render(m.help.note + "; press another key, or esc")
 	case m.help.stage == recording:
@@ -584,18 +772,20 @@ func (m Model) helpNote(w int) []string {
 		line = lipgloss.NewStyle().Foreground(m.pal.faint).Render("saving in config.yaml…")
 	case m.help.note != "":
 		line = errored.Render(m.help.note)
+	case !ok:
+		return nil
 	default:
 		line = m.aboutBinding(b)
 	}
-	return wrapNote(line, w)
+	return wrapNote(line, w, n)
 }
 
-// wrapNote wraps line to w and cuts it to maxNoteLines.
-func wrapNote(line string, w int) []string {
+// wrapNote wraps line to w and cuts it to n lines.
+func wrapNote(line string, w, n int) []string {
 	lines := strings.Split(ansi.Wrap(line, w, ""), "\n")
-	if len(lines) > maxNoteLines {
-		lines = lines[:maxNoteLines]
-		lines[maxNoteLines-1] = ansi.Truncate(lines[maxNoteLines-1]+" …", w, "…")
+	if len(lines) > n {
+		lines = lines[:n]
+		lines[n-1] = ansi.Truncate(lines[n-1]+" …", w, "…")
 	}
 	return lines
 }
@@ -630,23 +820,30 @@ type keyAt struct{ line, head int }
 
 // keyLines is every key section, inner cells wide, in three or two columns
 // when they fit, else stacked, plus each binding row's position, in
-// selection order (selectable).
+// selection order (selectable): the rows the search keeps, each section in
+// its own column, those it keeps none of left out, as are columns left
+// empty.
 func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
 	sections := m.keySections()
 	row := 0
-	// Each column's keys are as wide as its own widest.
+	// Each column's keys are as wide as its own widest, searched or not, so
+	// they keep their place as you type.
 	render := func(sections []keySection, w int) ([]string, []keyAt) {
 		kw := m.keyWidth(sections)
 		var out []string
 		var rows []keyAt
-		for i, s := range sections {
-			if i > 0 {
+		for _, s := range sections {
+			kept := slices.DeleteFunc(slices.Clone(s.rows), func(r keyRow) bool { return !m.keeps(s, r) })
+			if len(kept) == 0 {
+				continue
+			}
+			if len(out) > 0 {
 				out = append(out, "")
 			}
 			title := len(out)
 			out = append(out, m.sectionTitle(s.title))
 			first := true
-			for _, r := range s.rows {
+			for _, r := range kept {
 				selected := r.reserved == "" && row == m.help.row
 				if r.reserved == "" {
 					at := keyAt{line: len(out), head: len(out)}
@@ -667,14 +864,18 @@ func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
 			continue
 		}
 		width := 0
-		for i, col := range helpColumns(sections, n) {
+		for _, col := range helpColumns(sections, n) {
 			l, rows := render(col, w)
 			at = append(at, rows...)
-			if i == 0 {
+			switch {
+			case len(l) == 0:
+				// A column the search empties gives its place to the next, so the
+				// matches start at the left.
+			case width == 0:
 				lines, width = l, w
-				continue
+			default:
+				lines, width = beside(lines, l, width), width+sectionGap+w
 			}
-			lines, width = beside(lines, l, width), width+sectionGap+w
 		}
 		return lines, at
 	}

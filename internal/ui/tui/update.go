@@ -185,8 +185,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // onPaste puts a paste wherever you are typing: the palette, the focused card
-// field, the folder picker, the form, or a search box. Elsewhere it is
-// dropped: a paste never runs keys.
+// field, the folder picker, the form, or a search box, the keys' (?) among
+// them. Elsewhere it is dropped: a paste never runs keys.
 func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 	switch {
 	case m.command.open:
@@ -201,6 +201,8 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		f := *m.form
 		f.paste(text)
 		m.form = &f
+	case m.help.open && m.help.search.typing:
+		m.pasteInHelp(text)
 	case m.overlaid(), m.open.id != "":
 	case m.agentsView.open || m.hostView.open:
 		m.pasteInList(text)

@@ -70,7 +70,7 @@ func TestYourKeys(t *testing.T) {
 	b.waitFor(t, "┌┐┼┼┌┐")
 	b.checkCardEdges(t)
 	b.send(t, "?")
-	b.waitFor(t, "IN THE KEYS VIEW")
+	b.waitFor(t, "/ search keys, what they do, where they act")
 	b.send(t, strings.Repeat("\x1b[B", 9))
 	b.waitFor(t, "Archived · on the board · yours; a by default")
 	b.send(t, "r")

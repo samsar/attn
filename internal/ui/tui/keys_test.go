@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
@@ -59,19 +61,20 @@ func TestHelp(t *testing.T) {
 		t.Fatal("? showed nothing")
 	}
 	got := words(m)
-	for _, want := range []string{"ON THE BOARD", "IN THE ARCHIVED VIEW", "IN THE AGENT VIEW", "ON THE AGENT, IN ALL FOUR VIEWS", "ANYWHERE", "IN THE KEYS VIEW",
+	for _, want := range []string{"ON THE BOARD", "IN THE ARCHIVED VIEW", "IN THE AGENT VIEW", "ON THE AGENT, IN ALL FOUR VIEWS", "ANYWHERE",
 		"h ← column left", "j ↓ move down", "g home first", "d details →", "a archived →", "/ search as you type", "u bring it back",
 		"[ previous agent", "] next agent", "j ↓ scroll down", "ctrl+f ⇟ page down", "ctrl+b ⇞ page up", "N new agent", "⏎ open here, zoom, go to ↗",
-		"o open in a tab ↗", "? these keys", "esc back ←, always", "ctrl+c quit, always", "r rebind the one selected",
-		"j k select", "r rebind", "⌫ default", "esc close", "Column left · on the board · default"} {
+		"o open in a tab ↗", "? these keys", "esc back ←, always", "ctrl+c quit, always",
+		"j k select", "/ search", "r rebind", "⌫ default", "esc close", "/ search keys, what they do, where they act",
+		"Column left · on the board · default"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the keys lack %q:\n%s", want, got)
 		}
 	}
-	// The registry's last row, and the keys view's own last, scrolled to at
+	// The registry's last row, and the keys view's own, scrolled to at
 	// 120×32.
 	if got := words(selectRow(t, m, model.ActionEdit)); !strings.Contains(got, "X drop (asks first)") || !strings.Contains(got, "e edit card") ||
-		!strings.Contains(got, "⌫ back to default") {
+		!strings.Contains(got, "IN THE KEYS VIEW") || !strings.Contains(got, "r rebind the one selected") || !strings.Contains(got, "⌫ back to default") {
 		t.Errorf("the keys, scrolled to the end, lack the registry's last or their own:\n%s", got)
 	}
 	golden(t, "help_120x32", m)
@@ -152,8 +155,252 @@ func TestHelpScrollsWithTheSelection(t *testing.T) {
 	if m = press(t, m, "esc", "?"); m.help.row != 0 || m.help.start != 0 {
 		t.Errorf("reopened at row %d, from line %d", m.help.row, m.help.start)
 	}
-	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 44}), "j"); strings.Contains(text(), "more lines") {
+	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 46}), "j"); strings.Contains(text(), "more lines") {
 		t.Errorf("keys that fit scroll:\n%s", text())
+	}
+}
+
+// The keys keep one size for a screen's size: the box's height and the
+// list's room stay as the selection moves over bindings whose notes wrap to
+// one, two or three lines, while a key is recorded, refused or asked about,
+// and while a search narrows the rows or keeps none.
+func TestKeysKeepOneSize(t *testing.T) {
+	for _, size := range [][2]int{{120, 32}, {80, 24}, {60, 20}, {40, 10}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			m, _ := apiModel(t, cardFixture(t), size[0], size[1])
+			base := press(t, m, "?")
+			height, room := lipgloss.Height(base.helpBox()), base.helpRoom()
+			if height > size[1] {
+				t.Fatalf("the box is %d lines on a screen of %d", height, size[1])
+			}
+			same := func(what string, m Model) {
+				t.Helper()
+				if h, r := lipgloss.Height(m.helpBox()), m.helpRoom(); h != height || r != room {
+					t.Errorf("%s: the box %d lines with room %d, want %d with %d", what, h, r, height, room)
+				}
+			}
+			wraps := map[int]bool{}
+			m = base
+			for _, r := range m.selectable() {
+				wraps[len(m.helpNote(m.helpWidth()-3))] = true
+				same(r.section+" "+r.name, m)
+				m = press(t, m, "j")
+			}
+			if size[1] > 10 && len(wraps) < 2 {
+				t.Errorf("every note wraps to as many lines: %v", wraps)
+			}
+			recording := press(t, selectRow(t, base, keys.Details), "r")
+			same("recording", recording)
+			same("a refusal", send(t, recording, tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt}))
+			same("asking", press(t, selectRow(t, base, model.ActionPark), "r", "d"))
+			same("typing", press(t, base, "/"))
+			same("searched", keysSearched(t, base, "page"))
+			same("kept", press(t, keysSearched(t, base, "page"), "enter"))
+			same("no match", keysSearched(t, base, "zzz"))
+		})
+	}
+}
+
+// keysSearched is m's keys (?) with words typed into their search.
+func keysSearched(t *testing.T, m Model, words string) Model {
+	t.Helper()
+	return typeText(t, press(t, m, "/"), words)
+}
+
+// shownBindings is the bindings of the rows the keys' search keeps, in
+// order.
+func shownBindings(m Model) []string {
+	rows := m.selectable()
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.name
+	}
+	return out
+}
+
+// / searches the keys as you type: a row stays if each word, whatever its
+// case, is in its keys (as shown or typed), what it does, its section's
+// title, or its binding's name, label or synonyms; a section left without
+// rows goes.
+func TestKeysSearch(t *testing.T) {
+	base := press(t, boardModel(t, cardFixture(t), 120, 32), "?")
+	for _, tt := range []struct {
+		name, words string
+		want        []string
+		shows, not  []string
+	}{
+		{name: "a key", words: "ctrl+k", want: []string{keys.Palette}, shows: []string{"ANYWHERE", ": ctrl+k the command palette"}, not: []string{"ON THE BOARD"}},
+		{name: "a key as typed", words: "backspace", want: []string{keys.Reset}, shows: []string{"IN THE KEYS VIEW", "⌫ back to default"}},
+		{name: "its words, in any case", words: "PAGE Down", want: []string{keys.PageDown, keys.PageDown},
+			shows: []string{"IN THE ARCHIVED VIEW", "IN THE AGENT VIEW"}, not: []string{"page up", "move down"}},
+		{name: "its section's title", words: "outside", want: []string{keys.ViewBoard, keys.ViewAgents, keys.ViewHosts, keys.ViewChief, keys.ViewMemory},
+			shows: []string{"OUTSIDE AN AGENT'S VIEW", "1 the board"}, not: []string{"ON THE BOARD", "column left"}},
+		{name: "words and the section", words: "archived view details", want: []string{keys.Details}, shows: []string{"IN THE ARCHIVED VIEW"},
+			not: []string{"ON THE BOARD", "IN HOSTS"}},
+		{name: "an action's synonym", words: "snooze", want: []string{model.ActionPark, model.ActionWait}},
+		{name: "a view's synonym", words: "shortcuts", want: []string{keys.Help}},
+		{name: "its binding's name", words: "next_needs", want: []string{keys.NextNeedsYou}},
+		{name: "reserved keys alone", words: "always", shows: []string{"esc back ←, always", "ctrl+c quit, always"}, not: []string{"these keys", "default"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := keysSearched(t, base, tt.words)
+			if got := shownBindings(m); !slices.Equal(got, tt.want) {
+				t.Errorf("%q keeps %q, want %q", tt.words, got, tt.want)
+			}
+			got := words(m)
+			for _, want := range tt.shows {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q: the keys lack %q:\n%s", tt.words, want, got)
+				}
+			}
+			for _, gone := range tt.not {
+				if strings.Contains(got, gone) {
+					t.Errorf("%q: the keys still show %q:\n%s", tt.words, gone, got)
+				}
+			}
+		})
+	}
+	golden(t, "help_searched_120x32", keysSearched(t, base, "page"))
+	golden(t, "help_searched_80x24", press(t, keysSearched(t, press(t, boardModel(t, cardFixture(t), 80, 24), "?"), "transcript"), "enter"))
+}
+
+// A search that keeps no row says so where the rows were, and the note is
+// blank; nothing selects, rebinds or resets until Esc clears it.
+func TestKeysSearchKeepsNone(t *testing.T) {
+	m, api := apiModel(t, cardFixture(t), 80, 24)
+	m = keysSearched(t, press(t, m, "?"), "zzz")
+	if got := words(m); !strings.Contains(got, "no key matches “zzz”") || strings.Contains(got, "ON THE BOARD") {
+		t.Errorf("no match:\n%s", got)
+	}
+	if note := m.helpNote(m.helpWidth() - 3); len(m.selectable()) != 0 || len(note) != 0 {
+		t.Errorf("rows %v, note %q", m.selectable(), note)
+	}
+	golden(t, "help_no_match_80x24", m)
+	m = press(t, m, "enter", "j", "k", "ctrl+f", "ctrl+b", "r", "backspace", "A")
+	if m.help.stage != browsing || !m.help.open || len(api.changes) != 0 || m.help.row != 0 {
+		t.Errorf("keys over no match: stage %d, open %v, changes %+v, row %d", m.help.stage, m.help.open, api.changes, m.help.row)
+	}
+	if m = press(t, m, "esc"); m.help.search.on() || !m.help.open || m.selectedRef() != (keyRef{"ON THE BOARD", keys.MoveLeft}) {
+		t.Errorf("esc: search %q, open %v, selected %+v", m.help.search.words(), m.help.open, m.selectedRef())
+	}
+}
+
+// The selection stays on its row while the search keeps it, else goes to
+// the first match; while you type, ↑ and ↓ (ctrl+p and ctrl+n) move among
+// the matches, and j, k, q and ? are words.
+func TestKeysSearchSelection(t *testing.T) {
+	base := press(t, boardModel(t, cardFixture(t), 120, 32), "?")
+	archivedDetails := keyRef{"IN THE ARCHIVED VIEW", keys.Details}
+	m := base
+	for m.selectedRef() != archivedDetails {
+		m = press(t, m, "j")
+	}
+	if m = keysSearched(t, m, "details"); m.selectedRef() != archivedDetails {
+		t.Errorf("details: selected %+v, want it kept on %+v", m.selectedRef(), archivedDetails)
+	}
+	if m = typeText(t, m, " board"); m.selectedRef() != (keyRef{"ON THE BOARD", keys.Details}) || m.help.row != 0 {
+		t.Errorf("details board: selected %+v (row %d), want the first match", m.selectedRef(), m.help.row)
+	}
+	m = keysSearched(t, base, "page")
+	for _, step := range []struct {
+		key  string
+		want keyRef
+	}{
+		{"down", keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}},
+		{"ctrl+n", keyRef{"IN THE AGENT VIEW", keys.PageDown}},
+		{"ctrl+p", keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}},
+		{"up", keyRef{"IN THE ARCHIVED VIEW", keys.PageDown}},
+		{"up", keyRef{"IN THE ARCHIVED VIEW", keys.PageDown}},
+	} {
+		if m = press(t, m, step.key); m.selectedRef() != step.want || !m.help.search.typing {
+			t.Errorf("%s while typing: selected %+v, typing %v; want %+v", step.key, m.selectedRef(), m.help.search.typing, step.want)
+		}
+	}
+	if m = press(t, m, "j", "k", "q", "?"); !m.help.open || m.help.search.words() != "pagejkq?" {
+		t.Errorf("j k q ? while typing: open %v, words %q", m.help.open, m.help.search.words())
+	}
+}
+
+// Esc while you type clears the search, keeping the selected row; Enter
+// keeps it, and Esc then clears it, then closes the keys. The hints say
+// what each key does meanwhile.
+func TestKeysSearchEsc(t *testing.T) {
+	base := press(t, boardModel(t, cardFixture(t), 120, 32), "?")
+	if got := words(base); !strings.Contains(got, "/ search r rebind") || !strings.Contains(got, "esc close") {
+		t.Errorf("the hints before a search:\n%s", got)
+	}
+	m := press(t, keysSearched(t, base, "page"), "down")
+	if got := words(m); !strings.Contains(got, "↑ ↓ select ⏎ keep esc clear") || !strings.Contains(got, "/ page") {
+		t.Errorf("the hints while typing:\n%s", got)
+	}
+	if m = press(t, m, "esc"); m.help.search.typing || m.help.search.on() || !m.help.open ||
+		m.selectedRef() != (keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}) || len(m.selectable()) != len(base.selectable()) {
+		t.Errorf("esc while typing: typing %v, search %q, open %v, selected %+v", m.help.search.typing, m.help.search.words(), m.help.open, m.selectedRef())
+	}
+	m = press(t, keysSearched(t, base, "page"), "enter")
+	if !m.help.open || m.help.search.typing || m.help.search.words() != "page" || len(m.selectable()) != 4 {
+		t.Fatalf("enter: open %v, typing %v, search %q, rows %d", m.help.open, m.help.search.typing, m.help.search.words(), len(m.selectable()))
+	}
+	if got := words(m); !strings.Contains(got, "/ edit") || !strings.Contains(got, "esc clear") || strings.Contains(got, "esc close") {
+		t.Errorf("the hints with a search kept:\n%s", got)
+	}
+	if m = press(t, m, "j", "esc"); !m.help.open || m.help.search.on() || m.selectedRef() != (keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}) {
+		t.Errorf("esc with a search kept: open %v, search %q, selected %+v", m.help.open, m.help.search.words(), m.selectedRef())
+	}
+	if m = press(t, m, "esc"); m.help.open {
+		t.Error("esc without a search left the keys open")
+	}
+	if m = press(t, keysSearched(t, base, "page"), "enter", "/"); !m.help.search.typing || m.help.search.words() != "page" {
+		t.Errorf("/ on a kept search: typing %v, words %q", m.help.search.typing, m.help.search.words())
+	}
+}
+
+// A row found by search rebinds and resets as from the whole list, the
+// search and the selection kept.
+func TestKeysSearchRebind(t *testing.T) {
+	m, api := apiModel(t, cardFixture(t), 120, 32)
+	m = press(t, keysSearched(t, press(t, m, "?"), "page"), "enter", "j", "r")
+	if !strings.Contains(words(m), "press the new key for Page up") {
+		t.Fatalf("r on a found row:\n%s", words(m))
+	}
+	m, cmd := pressCmd(t, m, "K")
+	m = run(t, m, cmd)
+	if len(api.changes) != 1 || len(api.changes[0].Set[keys.PageUp]) == 0 || api.changes[0].Set[keys.PageUp][0] != "K" {
+		t.Fatalf("changes %+v", api.changes)
+	}
+	found := keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}
+	if m.help.search.words() != "page" || m.selectedRef() != found || len(m.toasts) != 1 || !strings.HasPrefix(m.toasts[0].text, "Page up is K") {
+		t.Errorf("after the save: search %q, selected %+v, toasts %+v", m.help.search.words(), m.selectedRef(), m.toasts)
+	}
+	m = run(t, m, cmdOf(t, m, "backspace"))
+	if len(api.changes) != 2 || strings.Join(api.changes[1].Reset, " ") != keys.PageUp || m.selectedRef() != found {
+		t.Errorf("⌫ on a found row: changes %+v, selected %+v", api.changes, m.selectedRef())
+	}
+}
+
+// A paste goes into the search while you type it, and nowhere otherwise.
+func TestKeysSearchPaste(t *testing.T) {
+	base := press(t, boardModel(t, cardFixture(t), 120, 32), "?")
+	if m := send(t, press(t, base, "/"), tea.PasteMsg{Content: "snooze"}); !slices.Equal(shownBindings(m), []string{model.ActionPark, model.ActionWait}) {
+		t.Errorf("a paste while typing keeps %q", shownBindings(m))
+	}
+	if m := send(t, base, tea.PasteMsg{Content: "snooze"}); m.help.search.words() != "" || len(m.selectable()) != len(base.selectable()) {
+		t.Errorf("a paste while browsing searched %q", m.help.search.words())
+	}
+}
+
+// The wheel moves the selection among the rows a search keeps, stopping at
+// either end.
+func TestKeysWheelOverASearch(t *testing.T) {
+	m, _ := tabsModel(t, 120, 32, "?")
+	m = press(t, keysSearched(t, withMouse(m, model.MouseOn), "page"), "enter")
+	for _, want := range []keyRef{{"IN THE ARCHIVED VIEW", keys.PageUp}, {"IN THE AGENT VIEW", keys.PageDown}, {"IN THE AGENT VIEW", keys.PageUp}, {"IN THE AGENT VIEW", keys.PageUp}} {
+		if m = wheel(t, m, 60, 10, tea.MouseWheelDown); m.selectedRef() != want {
+			t.Errorf("the wheel down: selected %+v, want %+v", m.selectedRef(), want)
+		}
+	}
+	if m = wheel(t, m, 60, 10, tea.MouseWheelUp); m.selectedRef() != (keyRef{"IN THE AGENT VIEW", keys.PageDown}) {
+		t.Errorf("the wheel up: selected %+v", m.selectedRef())
 	}
 }
 
@@ -275,6 +522,7 @@ func TestCtrlCQuitsFromAnywhere(t *testing.T) {
 		"a form":              press(t, base, "X"),
 		"the editor":          press(t, base, "e"),
 		"the keys":            press(t, base, "?"),
+		"the keys' search":    press(t, base, "?", "/", "x"),
 		"asking about a swap": press(t, base, "?", "r", "a"),
 		"the archived search": press(t, base, "a", "/"),
 		"the board's search":  press(t, base, "/", "x"),

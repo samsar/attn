@@ -74,8 +74,7 @@ func (m Model) onWheel(at tea.Mouse) (tea.Model, tea.Cmd) {
 		m.movePalette(step(name))
 		return m, nil
 	case m.help.open && m.help.stage == browsing:
-		m.help.row = max(min(m.help.row+step(name), len(m.selectable())-1), 0)
-		m.trackHelp()
+		m.stepHelp(step(name))
 		return m, nil
 	case m.overlaid():
 		return m, nil
