@@ -73,7 +73,7 @@ func TestParseHosts(t *testing.T) {
 }
 
 // A host's ssh: is a destination as ssh takes it, which attn passes on
-// whole: never an option, nor anything but letters, digits and ._-@:[]/;
+// whole: never an option, nor anything but letters, digits and ._-+@:[]/;
 // a host has it or exec:, never both. Each problem at its line and column.
 func TestParseSSHHosts(t *testing.T) {
 	long := strings.Repeat("a", 256)
@@ -88,14 +88,14 @@ func TestParseSSHHosts(t *testing.T) {
 		{name: "beside an exec host", file: "hosts:\n  box: {ssh: box}\n  dev: {exec: [ssh, dev]}\n",
 			hosts: []Host{{Name: "box", SSH: "box"}, {Name: "dev", Exec: []string{"ssh", "dev"}}}},
 		{name: "an option", file: "hosts:\n  box: {ssh: -oProxyCommand=evil}\n",
-			errs: []string{`2:14: box: ssh: "-oProxyCommand=evil" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+			errs: []string{`2:14: box: ssh: "-oProxyCommand=evil" isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255`}},
 		{name: "spaces", file: "hosts:\n  box: {ssh: dev box}\n",
-			errs: []string{`2:14: box: ssh: "dev box" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+			errs: []string{`2:14: box: ssh: "dev box" isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255`}},
 		{name: "empty", file: "hosts:\n  box: {ssh: ''}\n", errs: []string{"2:14: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
 		{name: "nothing", file: "hosts:\n  box:\n    ssh:\n", errs: []string{"3:9: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
 		{name: "a list", file: "hosts:\n  box: {ssh: [dev, box]}\n", errs: []string{"2:14: box: ssh: give it a destination as ssh takes it, such as dev@box"}},
 		{name: "too long", file: "hosts:\n  box: {ssh: " + long + "}\n",
-			errs: []string{`2:14: box: ssh: "` + long + `" isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255`}},
+			errs: []string{`2:14: box: ssh: "` + long + `" isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255`}},
 		{name: "both", file: "hosts:\n  box:\n    ssh: box\n    exec: [ssh, box]\n", errs: []string{"4:5: box: give it ssh: or exec:, not both"}},
 		{name: "ssh twice", file: "hosts:\n  box:\n    ssh: box\n    ssh: box2\n", errs: []string{"4:5: box: ssh: is given twice"}},
 		{name: "an unknown key", file: "hosts:\n  box:\n    ssh: box\n    port: 22\n", errs: []string{`4:5: box: there is no "port"; a host has ssh: or exec:`}},
@@ -117,14 +117,18 @@ func TestParseSSHHosts(t *testing.T) {
 	}
 }
 
-// ReadHosts at daemon start: no file or no hosts: gives none, read; a
-// valid hosts: is read, with problems elsewhere reported alongside;
-// unreadable YAML, a problem in hosts:, hosts: given twice, or an
-// unreadable file give none, unread, naming the problem.
+// ReadStartup's hosts at daemon start: no file or no hosts: gives none,
+// read; a valid hosts: is read, with problems elsewhere reported
+// alongside; unreadable YAML, a problem in hosts:, hosts: given twice, or
+// an unreadable file give none, unread, naming the problem.
 func TestReadHosts(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if hosts, unread, problems := ReadHosts(path); hosts != nil || unread != nil || problems != nil {
+	readHosts := func(path string) ([]Host, *model.ConfigProblem, []model.ConfigProblem) {
+		s := ReadStartup(path)
+		return s.Hosts, s.Unread, s.Problems
+	}
+	if hosts, unread, problems := readHosts(path); hosts != nil || unread != nil || problems != nil {
 		t.Errorf("no file: %+v, unread %v, %v", hosts, unread, problems)
 	}
 	write := func(s string) {
@@ -158,7 +162,7 @@ func TestReadHosts(t *testing.T) {
 			"4:1: hosts: is given twice", 2},
 	} {
 		write(c.file)
-		hosts, unread, problems := ReadHosts(path)
+		hosts, unread, problems := readHosts(path)
 		got := ""
 		if unread != nil {
 			got = fmt.Sprintf("%d:%d: %s", unread.Line, unread.Column, unread.Message)
@@ -168,7 +172,7 @@ func TestReadHosts(t *testing.T) {
 		}
 	}
 	write("keys:\n  no_such_binding: A\ncolors: dark\nhosts:\n  box:\n    exec: [ssh, box]\n")
-	hosts, unread, problems := ReadHosts(path)
+	hosts, unread, problems := readHosts(path)
 	if len(hosts) != 1 || hosts[0].Name != "box" || unread != nil || len(problems) != 1 || problems[0] != (model.ConfigProblem{Line: 3, Column: 1,
 		Message: `there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:`}) {
 		t.Errorf("a problem elsewhere: %+v, unread %v, %v", hosts, unread, problems)
@@ -176,7 +180,7 @@ func TestReadHosts(t *testing.T) {
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
-	if hosts, unread, problems := ReadHosts(path); hosts != nil || unread == nil || !strings.HasPrefix(unread.Message, "attn can't read it: ") ||
+	if hosts, unread, problems := readHosts(path); hosts != nil || unread == nil || !strings.HasPrefix(unread.Message, "attn can't read it: ") ||
 		len(problems) != 1 {
 		t.Errorf("a file it can't read: %+v, unread %v, %v", hosts, unread, problems)
 	}

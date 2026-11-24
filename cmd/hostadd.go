@@ -218,7 +218,7 @@ func (d deps) putOn(ctx context.Context, p putting) error {
 		return err
 	}
 	p.h, p.out = h, d.stdout
-	if err := p.checkConfig(); err != nil {
+	if err := p.checkConfig(ctx); err != nil {
 		return err
 	}
 	// The home is made, and its daemon running, before the host's lock or
@@ -272,27 +272,35 @@ func (d deps) lockHost(ctx context.Context, h home.Home, name string) (*hostinst
 // checkConfig checks, touching nothing, the name, the destination and
 // config.yaml: a host there by that name must be this one (which is put
 // right), and config.yaml one attn can add it to.
-func (p *putting) checkConfig() error {
+func (p *putting) checkConfig(ctx context.Context) error {
 	if !config.ValidHostName(p.name) {
 		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
 	}
-	f, err := safefile.Read(p.h.Config(), 0o600)
+	data, file, err := configIn(p.h)
 	if err != nil {
-		return fmt.Errorf("read config.yaml: %w", err)
+		return err
 	}
-	file, problems := config.Parse(f.Data)
-	if len(problems) > 0 {
-		return fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
-	}
-	if i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == p.name }); i >= 0 {
-		there := file.Hosts[i]
+	there, err := reachIn(ctx, p.h, file, p.name)
+	_, gone := errors.AsType[*noHostError](err)
+	lacking, lacks := errors.AsType[*lackingError](err)
+	switch {
+	case gone:
+		// A new host, which add puts in config.yaml.
+	case lacks:
+		return fmt.Errorf("%s is %s's machine %s in config.yaml: attn host remove %s --forget first", p.name, lacking.host.Provider, lacking.host.Machine, p.name)
+	case errors.Is(err, errExecHost):
+		return fmt.Errorf("%s is an exec host in config.yaml, which attn doesn't put itself on", p.name)
+	case err != nil:
+		return err
+	default:
+		dest, err := there.destination()
 		switch {
-		case there.SSH == "":
-			return fmt.Errorf("%s is an exec host in config.yaml, which attn doesn't put itself on", p.name)
+		case err != nil:
+			return err
 		case p.dest == "":
-			p.dest = there.SSH
-		case there.SSH != p.dest:
-			return fmt.Errorf("%s is ssh %s in config.yaml: attn host remove %s first", p.name, there.SSH, p.name)
+			p.dest = dest
+		case dest != p.dest:
+			return fmt.Errorf("%s is ssh %s in config.yaml: attn host remove %s first", p.name, dest, p.name)
 		}
 		p.repair = true
 	}
@@ -304,10 +312,10 @@ func (p *putting) checkConfig() error {
 		return fmt.Errorf("config.yaml names no %s: attn host %s %s ssh <destination>", p.name, verb, p.name)
 	}
 	if !config.ValidDestination(p.dest) {
-		return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255", p.dest)
+		return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255", p.dest)
 	}
 	if !p.repair {
-		if _, err := config.EditHosts(f.Data, p.name, &config.Host{Name: p.name, SSH: p.dest}); err != nil {
+		if _, err := config.EditHosts(data, p.name, &config.Host{Name: p.name, SSH: p.dest}); err != nil {
 			return err
 		}
 	}

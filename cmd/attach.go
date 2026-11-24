@@ -241,19 +241,27 @@ func attachInBoard(ctx context.Context, d deps, ref string, synced bool) error {
 // attach there on run, its run id: in this terminal, or, with board, in the
 // board's own (--board, and --synced with synced: the board's frame is held
 // as it is locally, the update sequences passing through ssh). The
-// argv is built from config.yaml's destination and a checked run id, never
-// from the host's words; seen marks the agent read first. A host that
-// isn't answering is refused at once, before ssh. Another terminal showing
+// argv is built from the host's reach, config.yaml's destination for an
+// ssh host, and a checked run id, never from the host's words; seen marks
+// the agent read first. A host that isn't answering, or of a provider this
+// build lacks, is refused at once, before ssh. Another terminal showing
 // the agent there lets go of it, as attn attach there detaches others.
 func attachOnHost(ctx context.Context, d deps, host, run string, board, synced bool, seen func()) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
-	dest, err := sshHost(h, host)
+	r, err := hostReach(ctx, h, host)
 	if errors.Is(err, errExecHost) {
 		return fmt.Errorf("%s runs on %s, an exec host, which has no terminal attn can open: attn attach %s in its home opens it", run, host, run)
 	}
+	if lacking, ok := errors.AsType[*lackingError](err); ok {
+		return fmt.Errorf("%s runs on %s: %s", run, host, lacking.why())
+	}
+	if err != nil {
+		return fmt.Errorf("%s runs on %s: %w", run, host, err)
+	}
+	dest, err := r.destination()
 	if err != nil {
 		return fmt.Errorf("%s runs on %s: %w", run, host, err)
 	}

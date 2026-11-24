@@ -43,8 +43,10 @@ const (
 )
 
 var (
+	// settings are the settings config.yaml takes. providers: isn't named in
+	// settingNames while no provider is built in.
 	settings = []string{keysSetting, mouseSetting, themeSetting, statusLineSetting, viewSetting, harnessesSetting, chiefSetting, hostsSetting,
-		askStarSetting}
+		askStarSetting, providersSetting}
 	// wordSettings are the settings whose value is one of a few words.
 	wordSettings = []string{mouseSetting, themeSetting, statusLineSetting, viewSetting}
 )
@@ -54,7 +56,8 @@ var syntaxLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
 
 // File is what config.yaml says: its keys: entries, mouse: (MouseWheel by
 // default), theme: (ThemeAuto), status_line: (StatusLineOn), view:
-// (ViewZen), harnesses:, chief:, hosts: and ask_star: (true).
+// (ViewZen), harnesses:, chief:, hosts:, ask_star: (true) and providers:
+// (hands-off by default).
 type File struct {
 	Keys       []keys.Entry
 	Mouse      model.Mouse
@@ -66,7 +69,8 @@ type File struct {
 	Hosts      []Host
 	// AskStar is false when ask_star: false turns off the ask for a star,
 	// for those who script or package attn.
-	AskStar bool
+	AskStar   bool
+	Providers Providers
 }
 
 // setting returns the file's value of setting name, one of wordSettings.
@@ -83,26 +87,27 @@ func (f File) setting(name string) string {
 }
 
 // Parse parses config.yaml: the keys: bindings, mouse:, theme:,
-// status_line:, view:, harnesses:, chief:, hosts: and ask_star:, and every
-// problem that resolving the keys wouldn't find: unparseable YAML, a second
-// document, an unknown or repeated setting, values that aren't keys, a
-// mouse, theme or status line not one of its three or a view not one of
-// its two, a harness attn doesn't run, a non-absolute path, an
-// unacceptable key, an unreadable chief: or host, an ask_star: neither
-// true nor false. An empty or comments-only file gives no keys and the
-// default settings.
+// status_line:, view:, harnesses:, chief:, hosts:, ask_star: and
+// providers:, and every problem that resolving the keys wouldn't find:
+// unparseable YAML, a second document, an unknown or repeated setting,
+// values that aren't keys, a mouse, theme or status line not one of its
+// three or a view not one of its two, a harness attn doesn't run, a
+// non-absolute path, an unacceptable key, an unreadable chief:, host or
+// providers:, an ask_star: neither true nor false. An empty or
+// comments-only file gives no keys and the default settings.
 func Parse(data []byte) (File, []model.ConfigProblem) {
 	p := parse(data)
 	return p.file, p.problems
 }
 
-// parse parses data, recording the problem that kept harnesses: or hosts:
-// from being read, if any (harnessesBad, hostsBad). Unparseable YAML
-// spoils both, a top level that isn't settings by name spoils hosts:, and
-// a section given twice or with its own problem spoils itself. A missing
-// section reads well.
+// parse parses data, recording the problem that kept harnesses:, hosts:
+// or providers: from being read, if any (harnessesBad, hostsBad,
+// providersBad). Unparseable YAML spoils all three, a top level that isn't
+// settings by name spoils hosts:, and a section given twice or with its own
+// problem spoils itself. A missing section reads well.
 func parse(data []byte) *parser {
-	p := &parser{file: File{Mouse: model.MouseWheel, Theme: model.ThemeAuto, StatusLine: model.StatusLineOn, View: model.ViewZen, AskStar: true}}
+	p := &parser{file: File{Mouse: model.MouseWheel, Theme: model.ThemeAuto, StatusLine: model.StatusLineOn, View: model.ViewZen, AskStar: true,
+		Providers: Providers{HandsOff: true}}}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	switch err := dec.Decode(&doc); {
@@ -110,7 +115,7 @@ func parse(data []byte) *parser {
 		return p
 	case err != nil:
 		bad := syntaxProblem(err, data)
-		p.problems, p.harnessesBad, p.hostsBad = []model.ConfigProblem{bad}, &bad, &bad
+		p.problems, p.harnessesBad, p.hostsBad, p.providersBad = []model.ConfigProblem{bad}, &bad, &bad, &bad
 		return p
 	}
 	var second yaml.Node
@@ -143,6 +148,8 @@ func parse(data []byte) *parser {
 				p.unread(&p.harnessesBad, len(p.problems)-1)
 			case hostsSetting:
 				p.unread(&p.hostsBad, len(p.problems)-1)
+			case providersSetting:
+				p.unread(&p.providersBad, len(p.problems)-1)
 			}
 		case name.Value == keysSetting:
 			p.keys(value)
@@ -166,6 +173,10 @@ func parse(data []byte) *parser {
 			p.unread(&p.harnessesBad, before)
 		case name.Value == chiefSetting:
 			p.chief(value)
+		case name.Value == providersSetting:
+			before := len(p.problems)
+			p.providers(value)
+			p.unread(&p.providersBad, before)
 		case name.Value == askStarSetting:
 			if on, ok := p.boolean(value, "ask_star:"); ok {
 				p.file.AskStar = on
@@ -184,9 +195,10 @@ func parse(data []byte) *parser {
 type parser struct {
 	file     File
 	problems []model.ConfigProblem
-	// harnessesBad and hostsBad are the problems that kept harnesses: and
-	// hosts: from being read; nil while they read well.
-	harnessesBad, hostsBad *model.ConfigProblem
+	// harnessesBad, hostsBad and providersBad are the problems that kept
+	// harnesses:, hosts: and providers: from being read; nil while they
+	// read well.
+	harnessesBad, hostsBad, providersBad *model.ConfigProblem
 }
 
 // unread records in *bad the first problem from index from on as the one

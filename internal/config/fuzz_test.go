@@ -22,6 +22,8 @@ var seeds = []string{
 	"theme: dark\n", "keys:\n  done: D\ntheme: light   # day\nmouse: on\n", "theme:\n  dark\n", "  theme: dark\n  mouse: on\n",
 	"mouse: on\n...\n", "theme: 'light'\n",
 	"status_line: board\n", "keys:\n  done: D\nstatus_line: off   # none\ntheme: dark\n", "status_line:\n  on\n",
+	"providers:\n  hands_off: false\n  exe: {}\nhosts:\n  sb: {provider: exe, machine: box, ssh: \"vm+box@vm.exe.xyz\"}\n  vm:\n    ssh: dev@vm\n",
+	"hosts:\n  sb:\n    provider: exe\n    machine: box\n    idle: {pause: 30m}\nkeys:\n  done: D\n",
 }
 
 // Reading any config.yaml never panics, and an edit of a valid file either

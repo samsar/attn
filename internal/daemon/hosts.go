@@ -22,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/version"
 )
@@ -35,16 +36,28 @@ type heldHosts interface {
 }
 
 // withHosts returns the node the daemon serves: n alone, or n in a fleet
-// with each host config.yaml names (read at startup), plus the fleet the
-// API lists hosts from. Each host's log is read from the position attn.db
-// records, acknowledged as this attn (attnID). While hosts: can't be read,
-// the hosts db already knows are held as placeholders that never answer,
-// so their agents stay unknown instead of ending as they would for a host
-// config.yaml no longer names. An ssh host's node is kept at this Mac's
+// with each host config.yaml names (read once at startup, hosts: and
+// providers: together), plus the fleet the API lists hosts from. Each
+// host's log is read from the position attn.db records, acknowledged as
+// this attn (attnID). While hosts: can't be read, the hosts db already
+// knows are held as placeholders that never answer, so their agents stay
+// unknown instead of ending as they would for a host config.yaml no longer
+// names. A host of a provider this build lacks is held the same way,
+// alone, and so is any other provider's host: no provider is asked
+// anything as the daemon starts. An ssh host's node is kept at this Mac's
 // Linux build, found beside the daemon's file as it starts.
 func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger) (node.Node, *fleet.Fleet, error) {
+	return withProviders(ctx, n, opts, db, started, log, provider.Builtins())
+}
+
+// withProviders is withHosts with the providers built in.
+func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger,
+	builtins provider.Registry) (node.Node, *fleet.Fleet, error) {
 	f := fleet.New(n, localHost(n.Info(), opts.Executable.Path, started, log), log)
-	hosts, unread, _ := config.ReadHosts(opts.Home.Config())
+	read := config.ReadStartup(opts.Home.Config())
+	hosts, unread := read.Hosts, read.Unread
+	set := provider.ForHosts(hosts, read.Providers, builtins, log)
+	log.Info("providers read", "hands_off", set.HandsOff(), "blocks", read.Providers.Blocks, "lacking", lacking(set, hosts))
 	if unread != nil {
 		names, err := heldBy(ctx, db)
 		if err != nil {
@@ -69,17 +82,25 @@ func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, sta
 	}
 	r := remotes{opts: opts, attn: id, env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
 	for _, h := range hosts {
-		switch {
-		case unread != nil:
-			f.Hold(r.unread(h.Name, fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)))
-		case h.SSH != "":
-			f.Hold(r.ssh(h))
-		default:
-			f.Hold(r.exec(h))
+		if unread != nil {
+			f.Hold(r.offline(h, model.HostKindExec, fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)))
+			continue
 		}
+		f.Hold(r.held(set, h))
 	}
 	log.Info("holding hosts beside this Mac's node", "hosts", len(hosts), "attn", id)
 	return f, f, nil
+}
+
+// lacking is the providers hosts name that set lacks, each once.
+func lacking(set *provider.Set, hosts []config.Host) []string {
+	var names []string
+	for _, h := range hosts {
+		if name, lacks := set.Lacking(h.Name); lacks && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // remotes builds the daemon's hosts.
@@ -95,26 +116,66 @@ type remotes struct {
 	builds *hostinstall.Builds
 }
 
-func (r *remotes) base(name string, kind model.HostKind, conn wire.Connection) wire.RemoteOptions {
-	return wire.RemoteOptions{
-		Name: name, Kind: kind, Conn: conn,
+// base is h's options, reached by kind through conn. A provider host shows
+// its provider and machine, the machine's state unknown until its provider
+// says.
+func (r *remotes) base(h config.Host, kind model.HostKind, conn wire.Connection) wire.RemoteOptions {
+	o := wire.RemoteOptions{
+		Name: h.Name, Kind: kind, Conn: conn,
 		Version: version.Version, Commit: version.Commit, Claims: r.claims, Attn: r.attn, Positions: r.positions, Log: r.log,
 	}
+	if h.Provider != "" {
+		o.Provider, o.Machine, o.MachineState = h.Provider, h.Machine, model.MachineUnknown
+	}
+	return o
 }
 
-func (r *remotes) exec(h config.Host) *wire.Remote {
-	return wire.NewRemote(r.base(h.Name, model.HostKindExec, execConn{argv: h.Exec, env: r.env}))
+// held is h as the daemon holds it as it starts, from what set resolved
+// as it was built, never a call: a static host by its reach; a host of a
+// provider this build lacks, or of any other provider, offline as kind
+// none, never dialed, saying why. So no provider sits on the start path.
+func (r *remotes) held(set *provider.Set, h config.Host) *wire.Remote {
+	name, lacks := set.Lacking(h.Name)
+	reach, known, err := set.Known(h.Name)
+	switch {
+	case lacks:
+		return r.offline(h, model.HostKindNone, fmt.Errorf("no provider %s in this build", name))
+	case !known:
+		return r.offline(h, model.HostKindNone, fmt.Errorf("waiting for %s to say how attn reaches it", name))
+	case err != nil:
+		return r.offline(h, model.HostKindNone, err)
+	}
+	return r.reached(h, reach)
 }
 
-func (r *remotes) unread(name string, why error) *wire.Remote {
-	return wire.NewRemote(r.base(name, model.HostKindExec, unreadConn{why: why}))
+// reached is h reached by reach.
+func (r *remotes) reached(h config.Host, reach provider.Reach) *wire.Remote {
+	if reach.Exec != nil {
+		return r.exec(h, *reach.Exec)
+	}
+	dest, err := reach.SSH.Plain()
+	if err != nil {
+		return r.offline(h, model.HostKindNone, err)
+	}
+	return r.ssh(h, dest)
 }
 
-// ssh is an ssh host, upgraded to this Mac's Linux build for its node's
-// architecture whenever its node is of another, under the host's lock.
-func (r *remotes) ssh(h config.Host) *wire.Remote {
+func (r *remotes) exec(h config.Host, reach provider.ExecReach) *wire.Remote {
+	return wire.NewRemote(r.base(h, model.HostKindExec, execConn{argv: reach.Dial, env: r.env}))
+}
+
+// offline is h held offline, never dialed, saying why, as kind.
+func (r *remotes) offline(h config.Host, kind model.HostKind, why error) *wire.Remote {
+	return wire.NewRemote(r.base(h, kind, unreadConn{why: why}))
+}
+
+// ssh is an ssh host reached at dest, upgraded to this Mac's Linux build
+// for its node's architecture whenever its node is of another, under the
+// host's lock. Only an ssh: host's destination is shown: a provider's may
+// hold a credential.
+func (r *remotes) ssh(h config.Host, dest string) *wire.Remote {
 	conn := sshconn.New(sshconn.Options{
-		Destination: h.SSH, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
+		Destination: dest, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
 		Log: r.log.With("host", h.Name),
 	})
 	if ok, why := conn.Multiplexed(); !ok {
@@ -125,8 +186,10 @@ func (r *remotes) ssh(h config.Host) *wire.Remote {
 		Name: h.Name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(),
 		Attn: r.attn, Version: version.Version, Commit: version.Commit, Log: r.log,
 	}
-	o := r.base(h.Name, model.HostKindSSH, conn)
-	o.SSH = h.SSH
+	o := r.base(h, model.HostKindSSH, conn)
+	if h.Provider == "" {
+		o.SSH = dest
+	}
 	o.Upgrade = func(ctx context.Context, step func(string)) error {
 		lockCtx, cancel := context.WithTimeout(ctx, time.Second)
 		lock, err := hostinstall.Lock(lockCtx, r.opts.Home.SSHDir(), h.Name)
@@ -220,8 +283,10 @@ func (p positions) Position(ctx context.Context, host string) (node.Position, bo
 	return node.Position{}, false, nil
 }
 
-// unreadConn stands in for a host while config.yaml's hosts: can't be
-// read: it never connects, and says why.
+// unreadConn stands in for a host attn can't reach: while config.yaml's
+// hosts: can't be read, of a provider this build lacks, or whose reach
+// its provider hasn't said. It never connects, and says why; its redial
+// costs nothing.
 type unreadConn struct{ why error }
 
 func (c unreadConn) Dial(context.Context) (io.ReadWriteCloser, error) { return nil, c.why }

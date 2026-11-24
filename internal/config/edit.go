@@ -386,14 +386,15 @@ func (l layout) settingEdit(doc *yaml.Node, name, value string) (lineEdit, error
 }
 
 // sameSettings reports whether a and b agree on every wordSettings value
-// but skip, and on harnesses and hosts.
+// but skip, and on harnesses, hosts and providers.
 func sameSettings(a, b File, skip string) bool {
 	for _, name := range wordSettings {
 		if name != skip && a.setting(name) != b.setting(name) {
 			return false
 		}
 	}
-	return a.Harnesses == b.Harnesses && slices.EqualFunc(a.Hosts, b.Hosts, Host.same)
+	return a.Harnesses == b.Harnesses && slices.EqualFunc(a.Hosts, b.Hosts, Host.same) && a.Providers.HandsOff == b.Providers.HandsOff &&
+		slices.Equal(a.Providers.Blocks, b.Providers.Blocks)
 }
 
 // entryKeys maps each entry's name to its keys.

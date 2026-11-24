@@ -27,7 +27,6 @@ import (
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
-	"github.com/samsar/attn/internal/safefile"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -98,23 +97,18 @@ login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
 // how it reaches the host, its node's build and how it is kept, and its
 // log's last gap; then what the host has for agents, as its doctor says
 // there through attn's ssh connection, for an ssh host. An exec host has
-// no such connection: its doctor is attn node doctor, run in its home.
+// no such connection: its doctor is attn node doctor, run in its home. A
+// host of a provider this build lacks is reached by no side at all.
 func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	h, err := home.Resolve()
 	if err != nil {
 		return nil, err
 	}
-	f, err := safefile.Read(h.Config(), 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("read config.yaml: %w", err)
-	}
-	file, problems := config.Parse(f.Data)
-	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == name })
-	switch {
-	case len(problems) > 0:
-		return nil, fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
-	case i < 0:
-		return nil, fmt.Errorf("config.yaml names no host %s: attn host list lists them", name)
+	r, err := hostReach(ctx, h, name)
+	lacking, lacks := errors.AsType[*lackingError](err)
+	exec := errors.Is(err, errExecHost)
+	if err != nil && !lacks && !exec {
+		return nil, err
 	}
 	_, c, err := d.connect(ctx)
 	if err != nil {
@@ -129,11 +123,20 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 		return nil, fmt.Errorf("the daemon doesn't hold %s yet: attn daemon restart reads config.yaml again", name)
 	}
 	mac := reachFindings(held.Hosts[j])
-	if file.Hosts[i].SSH == "" {
+	switch {
+	case lacks:
+		mac = append(mac, finding{fail, "provider", fmt.Sprintf("%s is %s's machine %s; this build has no provider %s",
+			name, lacking.host.Provider, lacking.host.Machine, lacking.host.Provider)})
+		return mac, printFindings(d.stdout, mac)
+	case exec:
 		mac = append(mac, finding{warn, "doctor", "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"})
 		return mac, printFindings(d.stdout, mac)
 	}
-	side, err := d.host(h, name, file.Hosts[i].SSH)
+	dest, err := r.destination()
+	if err != nil {
+		return nil, err
+	}
+	side, err := d.host(h, name, dest)
 	if err != nil {
 		if perr := printFindings(d.stdout, mac); perr != nil {
 			return nil, perr

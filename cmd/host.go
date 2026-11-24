@@ -1,19 +1,16 @@
 package cmd
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
-	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
-	"github.com/samsar/attn/internal/safefile"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -50,20 +47,24 @@ link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once. attn
 never reads or copies a credential. ctrl+c leaves it.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			return signIn(d, args[0])
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return signIn(cmd.Context(), d, args[0])
 		},
 	}
 }
 
 // signIn replaces this process with ssh -t to host name, running attn node
 // sign-in claude there.
-func signIn(d deps, name string) error {
+func signIn(ctx context.Context, d deps, name string) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
-	dest, err := sshHost(h, name)
+	r, err := hostReach(ctx, h, name)
+	if err != nil {
+		return err
+	}
+	dest, err := r.destination()
 	if err != nil {
 		return err
 	}
@@ -82,31 +83,6 @@ func signIn(d deps, name string) error {
 		return fmt.Errorf("run %s: %w", argv[0], err)
 	}
 	return nil
-}
-
-// errExecHost means a host config.yaml names is an exec host, reached by
-// its command alone.
-var errExecHost = errors.New("an exec host, which attn reaches by its command alone")
-
-// sshHost is host name's ssh destination in h's config.yaml; an error for
-// a host it doesn't name, or an exec host (errExecHost).
-func sshHost(h home.Home, name string) (string, error) {
-	f, err := safefile.Read(h.Config(), 0o600)
-	if err != nil {
-		return "", fmt.Errorf("read config.yaml: %w", err)
-	}
-	file, problems := config.Parse(f.Data)
-	if len(problems) > 0 {
-		return "", fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
-	}
-	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == name })
-	switch {
-	case i < 0:
-		return "", fmt.Errorf("config.yaml names no host %s: attn host list lists them", name)
-	case file.Hosts[i].SSH == "":
-		return "", fmt.Errorf("%s is %w: run what you need in its home", name, errExecHost)
-	}
-	return file.Hosts[i].SSH, nil
 }
 
 func newHostListCmd(d deps) *cobra.Command {

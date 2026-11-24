@@ -84,11 +84,15 @@ type Positions interface {
 
 type RemoteOptions struct {
 	// Name is the host's name, Kind how it is reached, Conn its way in, and
-	// SSH an ssh host's destination, shown in Status.
-	Name string
-	Kind model.HostKind
-	Conn Connection
-	SSH  string
+	// SSH an ssh host's destination, shown in Status, as are a provider
+	// host's Provider and Machine, and MachineState, the machine's.
+	Name         string
+	Kind         model.HostKind
+	Conn         Connection
+	SSH          string
+	Provider     string
+	Machine      string
+	MachineState model.MachineState
 	// Version and Commit are this Mac's build, which the node's must match.
 	Version, Commit string
 	// Claims may be nil, to claim nothing.
@@ -190,7 +194,8 @@ func (r *Remote) Name() string { return r.opts.Name }
 func (r *Remote) Status() model.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := model.Host{Name: r.opts.Name, Kind: r.opts.Kind, State: r.state, Since: r.since, SSH: r.opts.SSH}
+	h := model.Host{Name: r.opts.Name, Kind: r.opts.Kind, State: r.state, Since: r.since, SSH: r.opts.SSH, Provider: r.opts.Provider,
+		Machine: r.opts.Machine, MachineState: r.opts.MachineState}
 	if r.state != model.HostConnected {
 		h.Why = r.why
 	}

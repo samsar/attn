@@ -17,27 +17,40 @@ const hostsSetting = "hosts"
 
 // A host's way in: execKey gives the command whose stdin and stdout reach
 // attn node dial-stdio on the host; sshKey, the destination ssh reaches it
-// at, where attn puts itself.
+// at, where attn puts itself; providerKey and machineKey, a provider and its
+// name for the machine, beside which ssh: may stand to override the
+// provider's destination. idleKey is a provider host's idle policy.
 const (
-	execKey = "exec"
-	sshKey  = "ssh"
+	execKey     = "exec"
+	sshKey      = "ssh"
+	providerKey = "provider"
+	machineKey  = "machine"
+	idleKey     = "idle"
 )
+
+// hostKeys are the keys a host takes.
+var hostKeys = []string{execKey, sshKey, providerKey, machineKey, idleKey}
 
 // hostName is the shape of a host name, and destination of an ssh
 // destination attn passes to ssh: an alias, user@host, or
 // ssh://user@host:port, never an option.
 var (
 	hostName    = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
-	destination = regexp.MustCompile(`^[A-Za-z0-9._@:\[\]/-]{1,255}$`)
+	destination = regexp.MustCompile(`^[A-Za-z0-9._+@:\[\]/-]{1,255}$`)
 )
 
-// Host is a host config.yaml names, reached either by running Exec exactly
-// as given, which must run attn node dial-stdio at the far end, or by ssh
-// at SSH, where attn puts itself.
+// Host is a host config.yaml names, reached by running Exec exactly as
+// given, which must run attn node dial-stdio at the far end, by ssh at SSH,
+// where attn puts itself, or as Provider says it reaches its machine
+// Machine. On a provider host, SSH overrides the provider's destination,
+// and Idle is what attn may do with the machine once nothing runs there.
 type Host struct {
-	Name string
-	Exec []string
-	SSH  string
+	Name     string
+	Exec     []string
+	SSH      string
+	Provider string
+	Machine  string
+	Idle     Idle
 }
 
 // ValidHostName reports whether name is one hosts: takes: lower-case
@@ -45,32 +58,49 @@ type Host struct {
 func ValidHostName(name string) bool { return hostName.MatchString(name) && name != model.HostLocal }
 
 // ValidDestination reports whether dest is an ssh destination attn takes:
-// letters, digits and ._-@:[]/, not beginning with -, at most 255.
+// letters, digits and ._-+@:[]/, not beginning with -, at most 255.
 func ValidDestination(dest string) bool {
 	return destination.MatchString(dest) && !strings.HasPrefix(dest, "-")
 }
 
 // same reports whether a and b are the same host, reached the same way.
 func (a Host) same(b Host) bool {
-	return a.Name == b.Name && a.SSH == b.SSH && slices.Equal(a.Exec, b.Exec)
+	return a.Name == b.Name && a.SSH == b.SSH && slices.Equal(a.Exec, b.Exec) && a.Provider == b.Provider && a.Machine == b.Machine &&
+		a.Idle == b.Idle
 }
 
-// ReadHosts returns the hosts config.yaml at path names, as the daemon
-// reads them at startup, plus every problem with the file. unread is set
-// to the first problem inside hosts: when that section can't be read (bad
-// YAML, a non-mapping top level, a problem in hosts:), in which case no
-// hosts are returned; problems elsewhere leave hosts read, since a
-// mistyped key mustn't end every host's agents.
-func ReadHosts(path string) (hosts []Host, unread *model.ConfigProblem, problems []model.ConfigProblem) {
+// Startup is config.yaml as the daemon takes it as it starts, its hosts:
+// and its providers: from one read of the file, so the two can't come
+// from two versions of it.
+type Startup struct {
+	// Hosts are the hosts it names, none where Unread is set: the first
+	// problem inside hosts: when that section can't be read (bad YAML, a
+	// non-mapping top level, a problem in hosts:). Problems elsewhere leave
+	// hosts read, since a mistyped key mustn't end every host's agents.
+	Hosts  []Host
+	Unread *model.ConfigProblem
+	// Problems are every problem with the file.
+	Problems []model.ConfigProblem
+	// Providers is providers:, failing safe: HandsOff is true unless the
+	// file reads and providers: says false with no problem of its own.
+	Providers Providers
+}
+
+// ReadStartup reads config.yaml at path once, as the daemon starts.
+func ReadStartup(path string) Startup {
 	f, problem := readConfig(path)
 	if problem != nil {
-		return nil, problem, []model.ConfigProblem{*problem}
+		return Startup{Unread: problem, Problems: []model.ConfigProblem{*problem}, Providers: Providers{HandsOff: true}}
 	}
 	p := parse(f.Data)
+	s := Startup{Hosts: p.file.Hosts, Problems: p.problems, Providers: p.file.Providers}
 	if p.hostsBad != nil {
-		return nil, p.hostsBad, p.problems
+		s.Hosts, s.Unread = nil, p.hostsBad
 	}
-	return p.file.Hosts, nil, p.problems
+	if p.providersBad != nil {
+		s.Providers = Providers{HandsOff: true}
+	}
+	return s
 }
 
 // hosts parses the hosts: mapping of host names to how attn reaches them.
@@ -88,12 +118,13 @@ func (p *parser) hosts(n *yaml.Node) {
 	before := len(p.problems)
 	var hosts []Host
 	seen := map[string]bool{}
+	machines := map[providerMachine]string{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		name, value := n.Content[i], n.Content[i+1]
 		if !p.hostName(name, seen) {
 			continue
 		}
-		if h, ok := p.host(name.Value, name, value); ok {
+		if h, ok := p.host(name.Value, name, value, machines); ok {
 			hosts = append(hosts, h)
 		}
 	}
@@ -125,42 +156,110 @@ func (p *parser) hostName(n *yaml.Node, seen map[string]bool) bool {
 // giveIt says what a host needs: one way in.
 const giveIt = ": give it ssh:, where ssh reaches it, or exec:, the command that reaches attn node dial-stdio there"
 
-// host returns host's way in, its exec: or its ssh:, exactly one; name is
-// the host's name node.
-func (p *parser) host(host string, name, value *yaml.Node) (Host, bool) {
+// providerMachine is a machine as hosts: names it: by its provider, and
+// the provider's name for it.
+type providerMachine struct{ provider, machine string }
+
+// host returns host's way in: its exec:, its ssh:, or its provider: and
+// machine:, beside which ssh: may stand; and a provider host's idle:, keep
+// unless given. name is the host's name node; machines holds the host that
+// names each machine so far, as a machine is one host's.
+func (p *parser) host(host string, name, value *yaml.Node, machines map[providerMachine]string) (Host, bool) {
 	if value.Kind != yaml.MappingNode {
 		p.problem(value, host+giveIt)
 		return Host{}, false
 	}
 	h := Host{Name: host}
-	seen := map[string]bool{}
+	given := map[string]*yaml.Node{} // each host key given, by name: its first value
 	ok := true
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		key, v := value.Content[i], value.Content[i+1]
-		switch {
-		case key.Value != execKey && key.Value != sshKey:
-			p.problem(key, fmt.Sprintf("%s: there is no %q; a host has ssh: or exec:", host, key.Value))
+		took := p.hostKey(host, key, given)
+		if slices.Contains(hostKeys, key.Value) && given[key.Value] == nil {
+			given[key.Value] = v
+		}
+		if !took {
 			ok = false
-		case seen[key.Value]:
-			p.problem(key, host+": "+key.Value+": is given twice")
-			ok = false
-		case seen[execKey] || seen[sshKey]:
-			p.problem(key, host+": give it ssh: or exec:, not both")
-			ok = false
-		case key.Value == execKey:
+			continue
+		}
+		switch key.Value {
+		case execKey:
 			h.Exec = p.argv(host, v)
 			ok = ok && h.Exec != nil
-		default:
+		case sshKey:
 			h.SSH = p.destination(host, v)
 			ok = ok && h.SSH != ""
+		case providerKey:
+			h.Provider = p.provider(host, v)
+			ok = ok && h.Provider != ""
+		case machineKey:
+			h.Machine = p.machine(host, v)
+			ok = ok && h.Machine != ""
+		case idleKey:
+			// Read once the host is known to be a provider's.
 		}
-		seen[key.Value] = true
 	}
-	if !seen[execKey] && !seen[sshKey] {
+	if given[execKey] == nil && given[sshKey] == nil && given[providerKey] == nil && given[machineKey] == nil {
 		p.problem(name, host+giveIt)
 		return Host{}, false
 	}
-	return h, ok
+	return h, p.providerHost(&h, given, machines) && ok
+}
+
+// hostKey reports whether key is one host takes, once, and with the keys
+// given before it, recording a problem otherwise.
+func (p *parser) hostKey(host string, key *yaml.Node, given map[string]*yaml.Node) bool {
+	switch k := key.Value; {
+	case !slices.Contains(hostKeys, k):
+		p.problem(key, fmt.Sprintf("%s: there is no %q; a host has ssh: or exec:", host, k))
+	case given[k] != nil:
+		p.problem(key, host+": "+k+": is given twice")
+	case (k == execKey && given[sshKey] != nil) || (k == sshKey && given[execKey] != nil):
+		p.problem(key, host+": give it ssh: or exec:, not both")
+	case (k == execKey && given[providerKey] != nil) || (k == providerKey && given[execKey] != nil):
+		p.problem(key, host+": give it exec: or provider:, not both")
+	default:
+		return true
+	}
+	return false
+}
+
+// providerHost checks what h, its keys given, needs as a provider's host:
+// provider: and machine: together, idle: on none but such a host, and a
+// machine no other host names. It reads idle:, keep by default, and
+// reports whether all is well.
+func (p *parser) providerHost(h *Host, given map[string]*yaml.Node, machines map[providerMachine]string) bool {
+	switch {
+	case given[providerKey] != nil && given[machineKey] == nil:
+		if h.Provider != "" {
+			p.problem(given[providerKey], h.Name+": provider: give it machine: too, the provider's name for the machine")
+		}
+		return false
+	case given[machineKey] != nil && given[providerKey] == nil:
+		p.problem(given[machineKey], h.Name+": machine: names a provider's machine; give it provider: too")
+		return false
+	case given[providerKey] == nil:
+		if given[idleKey] != nil {
+			p.problem(given[idleKey], h.Name+": idle: is for a provider's machine, given with provider: and machine:")
+			return false
+		}
+		return true
+	}
+	ok := true
+	h.Idle = Idle{Policy: IdleKeep}
+	if n := given[idleKey]; n != nil {
+		h.Idle, ok = p.idle(h.Name, n)
+	}
+	if h.Provider == "" || h.Machine == "" {
+		return false
+	}
+	m := providerMachine{h.Provider, h.Machine}
+	if other, taken := machines[m]; taken {
+		p.problem(given[machineKey], fmt.Sprintf("%s: machine: %s's machine %s is %s's already; a machine is one host's", h.Name, h.Provider, h.Machine, other))
+		return false
+	}
+	machines[m] = h.Name
+	return ok
 }
 
 // destination parses a host's ssh:.
@@ -169,7 +268,7 @@ func (p *parser) destination(host string, n *yaml.Node) string {
 	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n) || n.Value == "":
 		p.problem(n, host+": ssh: give it a destination as ssh takes it, such as dev@box")
 	case !ValidDestination(n.Value):
-		p.problem(n, fmt.Sprintf("%s: ssh: %q isn't a destination attn passes to ssh: letters, digits and ._-@:[]/, not beginning with -, at most 255", host, n.Value))
+		p.problem(n, fmt.Sprintf("%s: ssh: %q isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255", host, n.Value))
 	default:
 		return n.Value
 	}

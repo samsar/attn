@@ -24,7 +24,45 @@ const (
 	// HostKindSSH is a node attn put on a host it reaches by ssh, as
 	// config.yaml's ssh: names it, and keeps at this Mac's build.
 	HostKindSSH HostKind = "ssh"
+	// HostKindNone is a host attn has no way into yet: one of a provider
+	// this build lacks.
+	HostKindNone HostKind = "none"
 )
+
+// MachineState is a provider's machine as its provider last said.
+type MachineState string
+
+const (
+	MachineRunning  MachineState = "running"
+	MachineStarting MachineState = "starting"
+	MachineAsleep   MachineState = "asleep"
+	MachineStopped  MachineState = "stopped"
+	// MachineMissing: its provider lists it no more.
+	MachineMissing MachineState = "missing"
+	MachineError   MachineState = "error"
+	// MachineUnknown: its provider hasn't said, or said a state attn
+	// doesn't know.
+	MachineUnknown MachineState = "unknown"
+)
+
+// Known reports whether s is one of the states attn knows.
+func (s MachineState) Known() bool {
+	switch s {
+	case MachineRunning, MachineStarting, MachineAsleep, MachineStopped, MachineMissing, MachineError, MachineUnknown:
+		return true
+	}
+	return false
+}
+
+// UnmarshalText reads a state attn doesn't know, from a newer provider or
+// daemon, as unknown.
+func (s *MachineState) UnmarshalText(text []byte) error {
+	*s = MachineState(text)
+	if !s.Known() {
+		*s = MachineUnknown
+	}
+	return nil
+}
 
 // HostState is how a host's node is answering.
 type HostState string
@@ -58,8 +96,18 @@ type Host struct {
 	// Gap is the last gap in what attn read of the node's log, kept until
 	// the next gap or a daemon restart.
 	Gap *HostGap `json:"gap,omitempty"`
-	// SSH is an ssh host's destination, as config.yaml gives it.
+	// SSH is an ssh host's destination, as config.yaml gives it. A provider
+	// host's is never shown: a reach may hold a credential.
 	SSH string `json:"ssh,omitempty"`
+	// Provider and Machine are a provider host's provider and its name for
+	// the machine, and MachineState the machine's state as it last said;
+	// all three are empty for every other host.
+	Provider     string       `json:"provider,omitempty"`
+	Machine      string       `json:"machine,omitempty"`
+	MachineState MachineState `json:"machine_state,omitempty"`
+	// LeftS is the seconds until the provider pauses, stops or ends the
+	// machine by itself, absent where it names no such time.
+	LeftS int64 `json:"left_s,omitempty"`
 	// Kept and Tmux are what the node's last handshake said of how it runs.
 	Kept *HostKept `json:"kept,omitempty"`
 	Tmux *HostTmux `json:"tmux,omitempty"`

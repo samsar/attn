@@ -2053,7 +2053,10 @@ paths:
         config.yaml's `hosts:` names, as the daemon read it as it started
         (`attn daemon restart` reads it again). A host is reached by ssh,
         where `attn host add` put attn, or by running its `exec:` command;
-        either reaches `attn node dial-stdio` there. Its node answers
+        either reaches `attn node dial-stdio` there. A host may instead be a
+        provider's machine (`provider`, `machine`), reached as its provider
+        says; one of a provider this build lacks is held offline, alone,
+        saying so. Its node answers
         `/node/v0`, of this Mac's own build alone: an ssh host's node of
         another build is upgraded by the daemon, judged by its hash. A host offline ends none of its agents:
         they stay on the board as unknown, saying since when. Its node
@@ -4580,8 +4583,8 @@ components:
           description: The host's name in config.yaml, or `local` for this Mac.
         kind:
           type: string
-          enum: [local, exec, ssh]
-          description: How attn reaches its node, in the daemon's own process (`local`), by running its `exec:` command, or by ssh to the host attn put itself on (`ssh`).
+          enum: [local, exec, ssh, none]
+          description: How attn reaches its node, in the daemon's own process (`local`), by running its `exec:` command, by ssh to the host attn put itself on (`ssh`), or not at all yet (`none`, a host of a provider this build lacks). Clients read a kind they don't know as `none`.
         state:
           type: string
           enum: [connecting, connected, offline, refused, upgrading]
@@ -4608,7 +4611,21 @@ components:
           $ref: "#/components/schemas/HostGap"
         ssh:
           type: string
-          description: An ssh host's destination, as config.yaml's `ssh:` gives it.
+          description: An ssh host's destination, as config.yaml's `ssh:` gives it. Never a provider host's, which may hold a credential.
+        provider:
+          type: string
+          description: A provider host's provider, as config.yaml's `provider:` names it; absent for every other host.
+        machine:
+          type: string
+          description: A provider host's machine, by its provider's name for it (config.yaml's `machine:`).
+        machine_state:
+          type: string
+          enum: [running, starting, asleep, stopped, missing, error, unknown]
+          description: A provider host's machine as its provider last said; `unknown` until it says, and for a provider this build lacks. Clients read a state they don't know as `unknown`.
+        left_s:
+          type: integer
+          format: int64
+          description: Seconds until the provider pauses, stops or ends the machine by itself, as of its last answer, less the time since; absent where it names no such time.
         kept:
           $ref: "#/components/schemas/HostKept"
         tmux:

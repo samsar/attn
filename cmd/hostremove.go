@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -48,20 +49,23 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if err != nil {
 		return err
 	}
-	f, err := safefile.Read(h.Config(), 0o600)
+	data, file, err := configIn(h)
 	if err != nil {
-		return fmt.Errorf("read config.yaml: %w", err)
+		return err
 	}
-	file, problems := config.Parse(f.Data)
-	if len(problems) > 0 {
-		return fmt.Errorf("config.yaml: line %d: %s", problems[0].Line, problems[0].Message)
-	}
-	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == name })
-	if i < 0 {
+	at, err := reachIn(ctx, h, file, name)
+	_, gone := errors.AsType[*noHostError](err)
+	lacking, lacks := errors.AsType[*lackingError](err)
+	exec := errors.Is(err, errExecHost)
+	switch {
+	case gone:
 		return d.finishRemove(ctx, h, name)
+	case lacks && !forget:
+		return fmt.Errorf("%w: attn host remove %s --forget takes it out of config.yaml alone", lacking, name)
+	case err != nil && !lacks && !exec:
+		return err
 	}
-	host := file.Hosts[i]
-	if _, err := config.EditHosts(f.Data, name, nil); err != nil {
+	if _, err := config.EditHosts(data, name, nil); err != nil {
 		return err
 	}
 	// The home is made, and its daemon running, before the host's lock or
@@ -71,11 +75,18 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 		return err
 	}
 	switch {
-	case host.SSH == "":
+	case exec:
 		if err := d.confirm(fmt.Sprintf("%s is an exec host: attn takes it out of config.yaml alone, as it put nothing there. Remove %s?", name, name), yes, "attn host remove"); err != nil {
 			return err
 		}
 		return d.unhold(ctx, h, name, nil, nil, "")
+	case lacks:
+		host := lacking.host
+		if err := d.confirm(fmt.Sprintf("%s is %s's machine %s, and this build has no provider %s: attn takes it out of config.yaml alone, and whatever attn put on that machine stays. Forget %s?",
+			name, host.Provider, host.Machine, host.Provider, name), yes, "attn host remove"); err != nil {
+			return err
+		}
+		return d.unhold(ctx, h, name, nil, nil, "; whatever attn put on "+host.Provider+"'s machine "+host.Machine+" stays")
 	case forget:
 		if err := d.confirm(fmt.Sprintf("attn host remove %s --forget takes %s off this Mac alone: what attn put there stays (~/.attn, its node, lingering if attn turned it on). Forget %s?",
 			name, name, name), yes, "attn host remove"); err != nil {
@@ -87,12 +98,16 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 		return err
 	}
 	defer lock.Release()
-	side, err := d.host(h, name, host.SSH)
+	dest, err := at.destination()
+	if err != nil {
+		return err
+	}
+	side, err := d.host(h, name, dest)
 	if err != nil {
 		return err
 	}
 	if forget {
-		return d.unhold(ctx, h, name, side, lock, "; anything of attn's there stays (~/.attn, its node): attn host add "+name+" ssh "+host.SSH+" puts this Mac back")
+		return d.unhold(ctx, h, name, side, lock, "; anything of attn's there stays (~/.attn, its node): attn host add "+name+" ssh "+dest+" puts this Mac back")
 	}
 	probe, err := side.Probe(ctx)
 	if err != nil {

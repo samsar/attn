@@ -78,6 +78,7 @@ linters:
             - "!**/internal/store/sqlite/sqlitetest/**"
             - "!**/internal/termtest/**"
             - "!**/internal/node/nodetest/**"
+            - "!**/internal/provider/providertest/**"
           deny:
             - pkg: testing
               desc: production code must not link the testing package
@@ -95,6 +96,8 @@ linters:
               desc: termtest is test support; it replays what a terminal was sent
             - pkg: github.com/samsar/attn/internal/node/nodetest
               desc: nodetest is the node contract's test; production code reaches nodes through internal/node
+            - pkg: github.com/samsar/attn/internal/provider/providertest
+              desc: providertest is the provider contract's test and its fake; production code calls providers through internal/provider
         # The state keeps its records through the store interface
         # (internal/store); only the daemon, which opens attn.db, and test
         # support know it is SQLite, and only the store speaks SQL.
