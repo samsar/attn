@@ -7,10 +7,11 @@ import (
 
 // An errand's packet goes to the chief's account, so secrets in agents'
 // text are removed first, each replaced by removed: private keys, tokens
-// identified by their issuers' prefixes, authorization values (Bearer,
-// Basic, Token and the like), the credentials in a URL, API key headers,
-// and the values of .env-style lines whose names or shapes mark them
-// secret. This is a best effort: a secret written another way can pass.
+// identified by their issuers' prefixes, authorization values (whatever
+// scheme they name), cookies, the credentials in a URL, API key headers,
+// and the values of secret-named keys as .env lines, JSON, YAML, a query
+// or a flag give them. This is a best effort: a secret written another way
+// can pass.
 // Only the count is recorded (on the errand and its card's event), never
 // the values, and nothing is logged. Tool output, where secrets land most,
 // never enters a packet.
@@ -66,10 +67,62 @@ var (
 	authSetting = regexp.MustCompile(`(?mi)((?:^|\s)(?:export\s+)?[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PASS|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?|COOKIE|SESSION|JWT|BEARER)[A-Za-z0-9_]*[ \t]*[=:][ \t]*)(?:Bearer|Basic|Token|Bot|Digest)[ \t]+("[^"\n]*"|'[^'\n]*'|[^\s"']+)`)
 	// keyAuthHeader is an API key or auth token header whose value names an
 	// auth scheme: X-API-Key: Bearer .... Its whole value goes.
-	keyAuthHeader = regexp.MustCompile(`(?i)\b((?:(?:x-)?api[-_]?key|x-auth-token)[ \t]*:[ \t]*)(?:Bearer|Basic|Token|Bot|Digest)[ \t]+[^\n]+`)
+	keyAuthHeader = regexp.MustCompile(`(?i)\b((?:(?:x-)?api[-_]?key|x-auth-token)["']?[ \t]*:[ \t]*)(?:Bearer|Basic|Token|Bot|Digest)[ \t]+[^\n]+`)
 	// keyHeader is an API key or auth token header: its value, quoted or
-	// bare. It covers X-API-Key: ..., apiKey: ... and X-Auth-Token: ....
-	keyHeader = regexp.MustCompile(`(?i)\b((?:(?:x-)?api[-_]?key|x-auth-token)[ \t]*:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s"']+)`)
+	// bare. It covers X-API-Key: ..., "X-API-Key": ... and X-Auth-Token: ....
+	keyHeader = regexp.MustCompile(`(?i)\b((?:(?:x-)?api[-_]?key|x-auth-token)["']?[ \t]*:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s"']+)`)
+	// secretName is a key or header whose name ends in a word that names a
+	// secret, after any words joined by . _ or -: db_password,
+	// client-secret, api-key, X-Amz-Security-Token, db.password.
+	secretName = `(?:[A-Za-z0-9]+[._-])*(?:secret|token|password|passwd|pass|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|signature)` //nolint:gosec // G101: key names, not credentials
+	// keyStart is what may come before such a name: the start, whitespace,
+	// or what opens or separates JSON, YAML, a list, a query or a flag.
+	// Never / or ., so a file named token in a path is no key.
+	keyStart = `(?:^|[\s{,;(\[?&=-])`
+	// quotedValue is a quoted string, backslash escapes and all, as JSON,
+	// a tool line or a shell writes one.
+	quotedValue = `"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`
+	// authName is any authorization header's name, with an identifier
+	// prefix: Authorization, PROXY_AUTHORIZATION, HTTP_AUTHORIZATION,
+	// MY_AUTHORIZATION.
+	authName = `(?:[A-Za-z0-9]+[_-])*authorization`
+	// authColon is an authorization header's value after a colon, whatever
+	// scheme it names (ApiKey, SSWS, OAuth2.0, AWS4-HMAC-SHA256), to the
+	// line's end, as a Digest's is. A value that starts with "=" is code
+	// (authorization := ...), not a header.
+	authColon = regexp.MustCompile(`(?i)\b(` + authName + `["']?[ \t]*:[ \t]*)(` + quotedValue + `|"[^\n]*|[^=\n][^\n]*)`)
+	// authAssign is an authorization setting assigned with =, whose value
+	// names an auth scheme and its token (ApiKey abc, Bearer abc). The
+	// scheme is required, so code such as authorization = "" or
+	// authorization = nil survives.
+	authAssign = regexp.MustCompile(`(?i)\b(` + authName + `["']?[ \t]*=[ \t]*)([A-Za-z][A-Za-z0-9._~-]*[ \t]+[^\n]+|"(?:[A-Za-z][A-Za-z0-9._~-]*[ \t]+[^"\s][^"]*)")`)
+	// cookieValue is a Cookie or Set-Cookie header's whole value, which is a
+	// credential whether or not its names say so. A value that starts with
+	// "=" is code (cookie := ...), not a header.
+	cookieValue = regexp.MustCompile(`(?i)\b((?:set-)?cookie["']?[ \t]*:[ \t]*)(` + quotedValue + `|[^=\n][^\n]*)`)
+	// keyAssign is a secret-named key assigned with =, as .env, JSON, a
+	// query or a flag gives it: db_password=..., "api_key": ..., ?token=...,
+	// --password=.... A bare value may not start with "=", so code such as
+	// signature == want survives.
+	keyAssign = regexp.MustCompile(`(?i)(` + keyStart + `["']?` + secretName + `["']?[ \t]*=[ \t]*)(` + quotedValue + `|"[^\n]*|[^\s"'=][^\s"']*)`)
+	// keyColon is a secret-named key and a value after a colon: JSON, YAML or
+	// a header. A bare value must run to the line's end, so prose such as
+	// "password: is asked" is left alone, and may not start with "=", so
+	// password := x survives.
+	keyColon = regexp.MustCompile(`(?mi)(` + keyStart + `["']?` + secretName + `["']?[ \t]*:[ \t]*)(` + quotedValue + `|"[^\n]*|[^\s"'\n=][^\s"'\n]*[ \t]*$)`)
+	// camelName is a camelCase secret name, where the capital is what marks
+	// the word: clientSecret, dbPassword, accessToken, apiKey. Case matters,
+	// so unlike secretName this rule is not folded; it keeps bypass and
+	// monkey from reading as pass, and only a key that is a secret by its
+	// name (apiKey, signingKey) is a key, not sortKey or publicKey.
+	camelName = `[A-Za-z0-9._-]*(?:(?:Secret|Token|Password|Passwd|Pass|Credentials?|Signature)|(?:Api|API|Access|Private|Secret|Signing|Encryption|Master|Client|Deploy|Ssh|api|access|private|secret|signing|encryption|master|client|deploy|ssh)Key)`
+	// keyCamelStart is keyStart, and a dot or underscore, which a camelCase
+	// name may follow: auth.clientSecret, my_clientSecret.
+	keyCamelStart = `(?:^|[\s{,;(\[?&=-_.])`
+	// keyCamelAssign is keyAssign for a camelCase name.
+	keyCamelAssign = regexp.MustCompile(`(` + keyCamelStart + `["']?` + camelName + `["']?[ \t]*=[ \t]*)(` + quotedValue + `|"[^\n]*|[^\s"'=][^\s"']*)`)
+	// keyCamelColon is keyColon for a camelCase name.
+	keyCamelColon = regexp.MustCompile(`(?m)(` + keyCamelStart + `["']?` + camelName + `["']?[ \t]*:[ \t]*)(` + quotedValue + `|"[^\n]*|[^=\n][^\n]*)`)
 	// bearer is a bare Bearer token, with no header or setting around it.
 	// The 16-rune minimum keeps prose such as "Bearer authentication" out.
 	bearer = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]{16,}`)
@@ -100,8 +153,8 @@ var (
 
 // Scrub returns s with every secret it recognizes replaced by removed,
 // and how many it replaced. Authorization headers and settings run before
-// the bare issuer tokens, so a token in one is counted once; the .env
-// rules then see removed and leave it.
+// the bare issuer tokens, so a token in one is counted once; the key and
+// .env rules then see removed and leave it.
 func Scrub(s string) (string, int) {
 	n := 0
 	s = privateKey.ReplaceAllStringFunc(s, func(string) string {
@@ -115,6 +168,22 @@ func Scrub(s string) (string, int) {
 	})
 	s = authHeader.ReplaceAllStringFunc(s, func(header string) string {
 		m := authHeader.FindStringSubmatch(header)
+		n++
+		return m[1] + removed
+	})
+	s = authColon.ReplaceAllStringFunc(s, func(header string) string {
+		m := authColon.FindStringSubmatch(header)
+		if strings.Contains(m[2], removed) {
+			return header // authHeader or digestHeader already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = authAssign.ReplaceAllStringFunc(s, func(header string) string {
+		m := authAssign.FindStringSubmatch(header)
+		if strings.Contains(m[2], removed) {
+			return header // an earlier rule already took it
+		}
 		n++
 		return m[1] + removed
 	})
@@ -132,6 +201,46 @@ func Scrub(s string) (string, int) {
 		m := keyHeader.FindStringSubmatch(header)
 		if strings.Contains(m[2], removed) {
 			return header // a keyAuthHeader already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = cookieValue.ReplaceAllStringFunc(s, func(header string) string {
+		m := cookieValue.FindStringSubmatch(header)
+		if strings.Contains(m[2], removed) {
+			return header // an authorization header already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = keyAssign.ReplaceAllStringFunc(s, func(setting string) string {
+		m := keyAssign.FindStringSubmatch(setting)
+		if strings.Contains(m[2], removed) {
+			return setting // an earlier rule already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = keyColon.ReplaceAllStringFunc(s, func(setting string) string {
+		m := keyColon.FindStringSubmatch(setting)
+		if strings.Contains(m[2], removed) {
+			return setting // an earlier rule already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = keyCamelAssign.ReplaceAllStringFunc(s, func(setting string) string {
+		m := keyCamelAssign.FindStringSubmatch(setting)
+		if strings.Contains(m[2], removed) {
+			return setting // an earlier rule already took it
+		}
+		n++
+		return m[1] + removed
+	})
+	s = keyCamelColon.ReplaceAllStringFunc(s, func(setting string) string {
+		m := keyCamelColon.FindStringSubmatch(setting)
+		if strings.Contains(m[2], removed) {
+			return setting // an earlier rule already took it
 		}
 		n++
 		return m[1] + removed

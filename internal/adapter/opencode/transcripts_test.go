@@ -97,7 +97,7 @@ var msgsRecords = []string{
 	"12.12 tool skill fake-skill → 1 lines",
 	"12.13 tool patch *** Begin Patch … → 1 lines",
 	`12.14 tool execute const a = await tools.edit({ path: "internal/ast.go" }) … · 2 calls → 1 lines`,
-	"12.15 tool fake_mcp_tool fake target → 1 lines",
+	"12.15 tool fake_mcp_tool target=\"fake target\" → 1 lines",
 	"13.0 tool read big.log → 100000 lines",
 	"14.0 text: fake reply two",
 	"14.1 tool subagent fake foreground task → 3 lines",
@@ -144,8 +144,8 @@ func TestTranscriptRecords(t *testing.T) {
 		want    []string
 	}{
 		{"ses_fakeintr0003", []string{"16.0 prompt: fake prompt three", "17.0 text: fake first try", "18.0 tool shell make fake-slow-test → failed, 3 lines",
-			"18.1 tool shell make fake-hung-test → failed, 1 lines", "18.2 tool fake_plugin_tool fake plugin target → 1 lines",
-			"18.3 tool shell fake plugin shell → 1 lines", "18.4 tool patch fake plugin patch → 1 lines",
+			"18.1 tool shell make fake-hung-test → failed, 1 lines", "18.2 tool fake_plugin_tool target=\"fake plugin target\" → 1 lines",
+			"18.3 tool shell fake plugin shell → 1 lines", "18.4 tool patch target=\"fake plugin patch\" → 1 lines",
 			"18.5 tool execute fake plugin code · 2 calls → 1 lines", "18.6 tool shell fake plugin shell past int64 → failed, 1 lines",
 			"18.7 notice error: error: aborted", "19.0 notice interrupted: interrupted by you"}},
 		{"ses_fakev1aa0008", []string{"0.0 prompt: fake v1 prompt", "1.0 tool bash make build → 1 lines", "1.1 tool read main.go → 1 lines"}},

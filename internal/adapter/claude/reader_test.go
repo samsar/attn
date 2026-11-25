@@ -37,7 +37,7 @@ var conversationRecords = []string{
 	"tool: Bash(git status --short …) → 3 lines [ M parser.go| M parser_test.go|?? notes.md]",
 	"tool: Read(internal/widget/parser.go) → 60 lines",
 	"tool: Grep(trailing) → No matches found",
-	"tool: notes-server - search_notes (MCP)(comma rules) → 2 lines [two notes found|[image]]",
+	"tool: notes-server - search_notes (MCP)(query=\"comma rules\") → 2 lines [two notes found|[image]]",
 	"tool: Edit(internal/widget/parser.go) → error: File has not been read yet. Read it first before writing to it.",
 	"prompt: also run the tests when you're done",
 	"tool: Agent(Review the parser change) → The review found nothing to change.",
@@ -510,7 +510,7 @@ func TestCallInput(t *testing.T) {
 		{"Read", `{"file_path":"/Users/test/projects/alpha/internal/x.go"}`, "internal/x.go"},
 		{"Read", `{"file_path":"/Users/test/elsewhere/x.go"}`, "/Users/test/elsewhere/x.go"},
 		{"Workflow", `{"scriptPath":"/Users/test/projects/alpha/run.js"}`, "run.js"},
-		{"mcp__notes__find", `{"limit":3,"query":"   ","topic":"comma rules"}`, "comma rules"},
+		{"mcp__notes__find", `{"limit":3,"query":"   ","topic":"comma rules"}`, `topic="comma rules"`},
 		{"Write", `{"file_path":"/Users/test/projects/alpha/big.json","content":"{\"widget`, "big.json"},
 		{"Bash", `{"command":"`, ""},
 		{"Bash", `not json`, ""},
@@ -518,6 +518,21 @@ func TestCallInput(t *testing.T) {
 		if got := callInput(tt.name, []byte(tt.input), testCwd); got != tt.want {
 			t.Errorf("%s %s: %q, want %q", tt.name, tt.input, got, tt.want)
 		}
+	}
+}
+
+// A long unknown tool's value is cut inside its quotes, so the errand's
+// scrubber still sees a closing quote to take it whole.
+func TestCallInputKeepsALongQuotedValueClosed(t *testing.T) {
+	long := strings.Repeat("a", 300)
+	got := callInput("mcp__x__login", []byte(`{"api_key":"`+long+`"}`), "")
+	switch {
+	case !strings.HasPrefix(got, `api_key="`):
+		t.Errorf("callInput = %q, want api_key quoted", got)
+	case !strings.HasSuffix(got, `"`):
+		t.Errorf("callInput = %q, want a closing quote", got)
+	case len([]rune(got)) > inputRunes:
+		t.Errorf("callInput = %d runes, over %d", len([]rune(got)), inputRunes)
 	}
 }
 

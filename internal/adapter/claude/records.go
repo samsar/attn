@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -394,6 +395,7 @@ var inputFields = map[string][]string{
 	"Agent": {"description"}, "Task": {"description"},
 	"Skill": {"skill"}, "ToolSearch": {"query"}, "Workflow": {"name", "scriptPath"},
 	"TaskOutput": {"task_id"}, "TaskStop": {"task_id"},
+	"BashOutput": {"bash_id"}, "KillShell": {"shell_id"}, "SlashCommand": {"command"},
 }
 
 // pathFields are the fields that name a file, shown relative to the
@@ -406,7 +408,9 @@ var pathFields = map[string]bool{"file_path": true, "notebook_path": true, "scri
 func callInput(name string, input []byte, cwd string) string {
 	fields := textFields(input)
 	field, value := "", ""
+	known := false
 	if want, ok := inputFields[name]; ok {
+		known = true
 		for _, f := range want {
 			if i := slices.IndexFunc(fields, func(kv [2]string) bool { return kv[0] == f }); i >= 0 {
 				field, value = fields[i][0], fields[i][1]
@@ -425,6 +429,25 @@ func callInput(name string, input []byte, cwd string) string {
 	first, rest, more := strings.Cut(strings.TrimSpace(value), "\n")
 	if more && strings.TrimSpace(rest) != "" {
 		first += " …"
+	}
+	// An unknown tool's field names its value; without it the chief sees a
+	// bare value it has no name to recognize. Known tools' fields are their
+	// own context and stay off the line.
+	if !known && field != "" && first != "" {
+		// Quote the value so a secret with spaces is one value the errand's
+		// scrubber can take whole, not its first word. Cut inside the quotes
+		// if it would not fit, so the closing quote the scrubber needs is
+		// never the part that falls off.
+		room := inputRunes - utf8.RuneCountInString(field) - 1
+		q := strconv.Quote(first)
+		if n := utf8.RuneCountInString(q); n > room {
+			if room <= 2 {
+				q = `""`
+			} else {
+				q = string([]rune(q)[:room-2]) + `…"`
+			}
+		}
+		first = field + "=" + q
 	}
 	return textutil.Clean(first, inputRunes)
 }

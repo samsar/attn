@@ -155,7 +155,13 @@ const (
 				WHEN 'subagent' THEN json_extract(body, '$.state.input.description')
 				WHEN 'skill' THEN json_extract(body, '$.state.input.id')
 				WHEN 'execute' THEN json_extract(body, '$.state.input.code')
-				ELSE (SELECT i.value FROM json_each(body, '$.state.input') i WHERE i.type = 'text' AND trim(i.value) <> '' LIMIT 1)
+				WHEN 'patch' THEN coalesce(json_extract(body, '$.state.input.patchText'),
+					(SELECT CASE WHEN json_type(body, '$.state.input') = 'object'
+						THEN i.key || '=' || json_quote(i.value) ELSE json_quote(i.value) END
+					FROM json_each(body, '$.state.input') i WHERE i.type = 'text' AND trim(i.value) <> '' LIMIT 1))
+				ELSE (SELECT CASE WHEN json_type(body, '$.state.input') = 'object'
+						THEN i.key || '=' || json_quote(i.value) ELSE json_quote(i.value) END
+					FROM json_each(body, '$.state.input') i WHERE i.type = 'text' AND trim(i.value) <> '' LIMIT 1)
 			END, 1, ?) END,
 			substr(output, 1, ?), length(output) - length(replace(output, char(10), '')),
 			json_extract(body, '$.state.error.type'),
