@@ -247,7 +247,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `t` | board, Agents, Archived | The agent's transcript → |
 | `a` | board | Archived → |
 | `1`–`5` | board, Agents, Archived, Hosts, chief's view, Memory | The board, Agents, Hosts, the chief's view, its memory |
-| `/` | board, Agents, Archived, Memory | Search |
+| `/` | board, Agents, Archived, Memory, keys | Search |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected |
 | `T` `W` `H` `S` `A` `C` | Agents | Sort by title, folder, host, time in its state, age, context; again, the other way |
 | `0` | Agents | Back to the board's order |
@@ -277,6 +277,8 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 ### Rebinding
 
 From the board, `?` lists every key. Select one with `j`/`k`, press `r`, then the new key. A key another binding already has is offered as a swap. `⌫` puts a binding back to its default. Each change is saved in `~/.attn/config.yaml` at once.
+
+To find a key without reading them all, press `/` and type: the keys narrow as you type to the rows whose key, words, section or binding name hold each word (`page`, `ctrl+k`, `archived details`). `↑`/`↓` move among the matches; Enter keeps the search, so `j`/`k`, `r` and `⌫` work on what it found; Esc clears it, and Esc again closes the keys. The pane keeps one size whatever you select, search or rebind.
 
 Or write them yourself, by binding name (the names `attn keys` prints):
 
