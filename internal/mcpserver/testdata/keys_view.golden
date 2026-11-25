@@ -12,11 +12,13 @@ view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, m
 chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
 open_errand_agent (Open the errand's agent, or resume the desk): enter; default enter; in chief
 new_chief (New chief desk): n; default n; in chief
+accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
+decline_proposal (Decline the chief's proposal): x; default x; in agent, chief
 back (Back): q; default q; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts
 help (Keys): ?; default ?; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
 palette (Command palette): : ctrl+k; default : ctrl+k; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
 zen (Show more or less): ctrl+z; default ctrl+z; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
-free there: a b c d e f h i l m o p r s t u v w x y z A B C D E F H I J L M N O P Q R S T U V W X Y Z 0 6 7 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y
+free there: a b c d e f h i l m o p r s t u v w z A B C D E F H I J L M N O P Q R S T U V W X Y Z 0 6 7 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y
 reserved: ctrl+c Quit, esc Back
 mouse wheel, theme auto, status_line on, view zen
 config.yaml: ~/.attn/config.yaml, which sets 1 binding
@@ -315,6 +317,34 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     },
     {
       "defaults": [
+        "y"
+      ],
+      "keys": [
+        "y"
+      ],
+      "label": "Accept the chief's proposal",
+      "name": "accept_proposal",
+      "views": [
+        "agent",
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "x"
+      ],
+      "keys": [
+        "x"
+      ],
+      "label": "Decline the chief's proposal",
+      "name": "decline_proposal",
+      "views": [
+        "agent",
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
         "q"
       ],
       "keys": [
@@ -443,8 +473,6 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "u",
     "v",
     "w",
-    "x",
-    "y",
     "z",
     "A",
     "B",

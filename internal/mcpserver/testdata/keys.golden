@@ -47,6 +47,8 @@ chief (Chief of staff): ~ K, yours
 open_errand_agent (Open the errand's agent, or resume the desk): enter
 new_chief (New chief desk): n
 forget_note (Forget the note): x
+accept_proposal (Accept the chief's proposal): y
+decline_proposal (Decline the chief's proposal): x
 back (Back): q
 help (Keys): ?
 palette (Command palette): : ctrl+k
@@ -426,6 +428,20 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "Forget the note",
       "name": "forget_note"
+    },
+    {
+      "keys": [
+        "y"
+      ],
+      "label": "Accept the chief's proposal",
+      "name": "accept_proposal"
+    },
+    {
+      "keys": [
+        "x"
+      ],
+      "label": "Decline the chief's proposal",
+      "name": "decline_proposal"
     },
     {
       "keys": [

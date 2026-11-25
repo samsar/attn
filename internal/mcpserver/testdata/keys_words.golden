@@ -2,6 +2,8 @@ view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memo
 view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts
 chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
 new_chief (New chief desk): n; default n; in chief
+accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
+decline_proposal (Decline the chief's proposal): x; default x; in agent, chief
 reserved: ctrl+c Quit, esc Back
 mouse wheel, theme auto, status_line on, view zen
 config.yaml: ~/.attn/config.yaml, which sets 1 binding
@@ -78,6 +80,34 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       "label": "New chief desk",
       "name": "new_chief",
       "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "y"
+      ],
+      "keys": [
+        "y"
+      ],
+      "label": "Accept the chief's proposal",
+      "name": "accept_proposal",
+      "views": [
+        "agent",
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "x"
+      ],
+      "keys": [
+        "x"
+      ],
+      "label": "Decline the chief's proposal",
+      "name": "decline_proposal",
+      "views": [
+        "agent",
         "chief"
       ]
     }

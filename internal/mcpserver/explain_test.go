@@ -188,7 +188,7 @@ func TestKeysNarrows(t *testing.T) {
 	if p := all.Config.Problems; len(p) != maxProblems || strings.ContainsRune(p[0], 0x1b) || !strings.Contains(p[1], "~/x") || all.Config.MoreProblems != 5 {
 		t.Errorf("problems %q, %d more", p, all.Config.MoreProblems)
 	}
-	if got := names(get(map[string]any{"words": "chief"})); !slices.Equal(got, []string{"view_chief", "view_memory", "chief", "new_chief"}) {
+	if got := names(get(map[string]any{"words": "chief"})); !slices.Equal(got, []string{"view_chief", "view_memory", "chief", "new_chief", "accept_proposal", "decline_proposal"}) {
 		t.Errorf("chief: %q", got)
 	}
 	chief := get(map[string]any{"words": "chief staff"})

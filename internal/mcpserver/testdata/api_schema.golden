@@ -57,6 +57,14 @@ Problem:
         "urn:attn:problem:no-tool",
         "urn:attn:problem:no-actor",
         "urn:attn:problem:relay-version",
+        "urn:attn:problem:chief-only",
+        "urn:attn:problem:bad-proposal",
+        "urn:attn:problem:declined-recently",
+        "urn:attn:problem:not-yours",
+        "urn:attn:problem:proposal-cap",
+        "urn:attn:problem:proposal-ended",
+        "urn:attn:problem:proposal-stale",
+        "urn:attn:problem:answer-is-yours",
         "urn:attn:problem:internal"
       ],
       "type": "string"
@@ -136,6 +144,14 @@ attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls n
             "urn:attn:problem:no-tool",
             "urn:attn:problem:no-actor",
             "urn:attn:problem:relay-version",
+            "urn:attn:problem:chief-only",
+            "urn:attn:problem:bad-proposal",
+            "urn:attn:problem:declined-recently",
+            "urn:attn:problem:not-yours",
+            "urn:attn:problem:proposal-cap",
+            "urn:attn:problem:proposal-ended",
+            "urn:attn:problem:proposal-stale",
+            "urn:attn:problem:answer-is-yours",
             "urn:attn:problem:internal"
           ],
           "type": "string"
