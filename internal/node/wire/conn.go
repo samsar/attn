@@ -96,7 +96,22 @@ func (c *Conn) Hello(ctx context.Context) (Hello, error) {
 func (c *Conn) Snapshot(ctx context.Context) (node.Snapshot, Timing, error) {
 	var snap node.Snapshot
 	t, err := c.call(ctx, http.MethodGet, "snapshot", nil, nil, &snap, maxSnapshot)
-	return snap, t, err
+	if err != nil {
+		return snap, t, err
+	}
+	if err := checkSnapshot(snap); err != nil {
+		return node.Snapshot{}, t, err
+	}
+	return snap, t, nil
+}
+
+// checkSnapshot refuses an answer that names more runs than a node may,
+// before the daemon copies it into the board.
+func checkSnapshot(snap node.Snapshot) error {
+	if len(snap.Runs) > maxRuns {
+		return fmt.Errorf("%w: its snapshot names %d runs, over %d", ErrTooLarge, len(snap.Runs), maxRuns)
+	}
+	return nil
 }
 
 func (c *Conn) Refresh(ctx context.Context) error {

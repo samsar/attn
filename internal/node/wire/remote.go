@@ -525,6 +525,11 @@ func cleaned(h Hello) Hello {
 	if h.Tmux != nil {
 		h.Tmux = &model.HostTmux{Version: textutil.Clean(h.Tmux.Version, maxWordRunes), Starts: h.Tmux.Starts, Why: textutil.Clean(h.Tmux.Why, maxWhyRunes)}
 	}
+	if len(h.Info.Harnesses) > maxHarnesses {
+		// A node names the harnesses it runs, a handful; the rest is not a
+		// handshake attn copies and reallocates on every status.
+		h.Info.Harnesses = h.Info.Harnesses[:maxHarnesses]
+	}
 	if len(h.Info.Harnesses) > 0 {
 		harnesses := make([]node.HarnessInfo, len(h.Info.Harnesses))
 		for i, hh := range h.Info.Harnesses {

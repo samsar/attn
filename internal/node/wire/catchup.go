@@ -158,7 +158,10 @@ func (r *Remote) catchUp(ctx context.Context, conn *Conn) error {
 		r.mu.Unlock()
 		return nil
 	}
-	r.takePage(page)
+	if err := r.takePage(page, q.Limit); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	r.updateShown()
 	r.mu.Unlock()
 	signal(r.changed)
@@ -169,8 +172,19 @@ func (r *Remote) catchUp(ctx context.Context, conn *Conn) error {
 // the page's view when that must be handed over: as the base at the
 // committed position, past that position, after a rewind, or after an
 // unreadable record. An unreadable record is passed over at once as a gap,
-// and the next page asks for the view after it. Callers hold mu.
-func (r *Remote) takePage(page node.Page) {
+// and the next page asks for the view after it. A page that names more
+// than limit records, or more than maxRuns runs or exits in a view or
+// record, is refused with ErrTooLarge before its runs are folded; one whose
+// queued run and exit copies would pass maxQueuedRuns stops after the
+// records that fit, and the next read resumes after the last one taken.
+// Callers hold mu.
+func (r *Remote) takePage(page node.Page, limit int) error {
+	if len(page.Records) > limit {
+		return fmt.Errorf("%w: its log page holds %d records, more than the %d asked for", ErrTooLarge, len(page.Records), limit)
+	}
+	if page.View != nil && (len(page.View.Runs) > maxRuns || len(page.View.Exits) > maxRuns) {
+		return fmt.Errorf("%w: its log view names %d runs and %d exits, over %d", ErrTooLarge, len(page.View.Runs), len(page.View.Exits), maxRuns)
+	}
 	ls := &r.logs
 	if page.Epoch != ls.epoch {
 		ls.epoch, ls.view, ls.folded, ls.handled, ls.base = page.Epoch, node.View{}, 0, 0, false
@@ -179,14 +193,21 @@ func (r *Remote) takePage(page node.Page) {
 	if page.Gap != nil {
 		r.noteGap(*page.Gap)
 	}
+	queued := 0
 	if v := page.View; v != nil {
+		held := false
 		switch {
 		case ls.base && v.Seq == ls.folded:
 			r.hold(r.hostRecord(*v, nil, true))
+			held = true
 		case ls.handView || ls.rewound || (v.Seq > ls.folded && !ls.fresh):
 			r.hold(r.hostRecord(*v, nil, false))
+			held = true
 		case ls.fresh:
 			ls.handled = v.Seq
+		}
+		if held {
+			queued += len(v.Runs) + len(v.Exits)
 		}
 		ls.view, ls.folded = *v, v.Seq
 	}
@@ -197,14 +218,30 @@ func (r *Remote) takePage(page node.Page) {
 		if err := json.Unmarshal(raw, &rec); err != nil || rec.Seq != want {
 			r.noteGap(node.Gap{Records: 1, Why: fmt.Sprintf("record %d of its log couldn't be read", want)})
 			ls.folded, ls.needView, ls.handView = want, true, true
-			return
+			return nil //nolint:nilerr // an unreadable record is a gap the next page asks past, not a failed call
+		}
+		if len(rec.Runs) > maxRuns || len(rec.Exits) > maxRuns {
+			return fmt.Errorf("%w: a log record names %d runs and %d exits, over %d", ErrTooLarge, len(rec.Runs), len(rec.Exits), maxRuns)
 		}
 		if rec.Gap != nil {
 			r.noteGap(*rec.Gap)
 		}
-		ls.view, ls.folded = ls.view.Fold(rec), rec.Seq
-		r.hold(r.hostRecord(ls.view, rec.Exits, false))
+		next := ls.view.Fold(rec)
+		if len(next.Runs) > maxRuns || len(next.Exits) > maxRuns {
+			return fmt.Errorf("%w: its log view names %d runs and %d exits, over %d", ErrTooLarge, len(next.Runs), len(next.Exits), maxRuns)
+		}
+		// Each queued record carries the whole view, so the page's memory is
+		// its records times the view each one holds. A legitimate page that
+		// would pass the cap stops here; the next read resumes after the last
+		// record taken, rather than refusing the host for good.
+		if queued+len(next.Runs)+len(next.Exits)+len(rec.Exits) > maxQueuedRuns {
+			return nil
+		}
+		ls.view, ls.folded = next, rec.Seq
+		queued += len(next.Runs) + len(next.Exits) + len(rec.Exits)
+		r.hold(r.hostRecord(next, rec.Exits, false))
 	}
+	return nil
 }
 
 // hold queues rec; the first record after a rewind is marked to replace

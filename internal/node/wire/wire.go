@@ -48,6 +48,15 @@ const (
 	// maxLogPage is the most records a log page holds, and the default
 	// when a read names no limit.
 	maxLogPage = 500
+	// maxRuns, maxQueuedRuns and maxHarnesses bound what a host's answer may
+	// name, so an answer of many tiny entries can't make the daemon allocate
+	// past these however few bytes it takes: a view holds maxRuns runs and
+	// exits, the runs and exits a page queues (its records times the view
+	// each carries) at most maxQueuedRuns, and a handshake maxHarnesses
+	// harnesses.
+	maxRuns       = 50_000
+	maxQueuedRuns = 200_000
+	maxHarnesses  = 64
 	// pingAfter is how long either end lets a connection go silent before
 	// pinging, and pingWait how long it waits for the answer, so a dead
 	// stream drops within 30 s even when the transport under it hasn't

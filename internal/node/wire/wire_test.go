@@ -464,6 +464,40 @@ func TestADroppedStreamIsDialedAgain(t *testing.T) {
 	})
 }
 
+// A snapshot naming more runs than attn takes is refused at the connection,
+// so a hostile node can't make the daemon copy an unbounded board.
+func TestASnapshotOverItsRunsDropsTheHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		wrap := func(h http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/node/v0/snapshot" {
+					// Compact runs: the struct's marshal is over the byte cap
+					// before the run cap can be seen.
+					var b strings.Builder
+					b.WriteString(`{"Runs":[`)
+					for i := range 60_000 {
+						if i > 0 {
+							b.WriteByte(',')
+						}
+						b.WriteString(`{"Key":"pid:1:1"}`)
+					}
+					b.WriteString(`]}`)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, b.String())
+					return
+				}
+				h.ServeHTTP(w, r)
+			})
+		}
+		l := serveWith(t, n, hello(n), linkOptions{wrap: wrap})
+		off := awaitState(t, l.remote, model.HostOffline)
+		if !strings.Contains(off.Why, "snapshot names") {
+			t.Errorf("why = %q, want the run cap", off.Why)
+		}
+	})
+}
+
 // A host that doesn't answer is redialed after 1 s, doubling to 60 s; a
 // successful connection resets it to 1 s.
 func TestTheBackoff(t *testing.T) {
