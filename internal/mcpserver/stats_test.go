@@ -70,7 +70,7 @@ func statsFixture() map[string]any {
 				TokensIn: 120_000, TokensOut: 9_000, TokensCached: 80_000, CostUSD: 1.25, FieldsWritten: 30, FieldsYours: 2,
 			}},
 			Desk:      []model.DeskDay{{Day: "2026-10-16", Responses: 8, CacheRead: 300_000, Output: 4_000}},
-			Proposals: []string{},
+			Proposals: []model.ProposalRow{{Kind: model.ProposalField, Made: 5, Accepted: 2, Declined: 1, Expired: 1, Open: 1}},
 		},
 	}
 }

@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -35,6 +36,32 @@ type recorder struct {
 	// versionsRead, when set, is called when a card's versions are read, and
 	// fails the read with what it returns.
 	versionsRead func() error
+	// proposalsFail, when set, fails each proposal's write within its
+	// transaction, after what was written before it.
+	proposalsFail error
+	// lost are the agents whose reads find nothing, as if attn.db had
+	// dropped their rows.
+	lost map[string]bool
+}
+
+func (r *recorder) Agent(ctx context.Context, id string) (store.Agent, error) {
+	r.mu.Lock()
+	lost := r.lost[id]
+	r.mu.Unlock()
+	if lost {
+		return store.Agent{}, fmt.Errorf("agent %s: %w", id, store.ErrNotFound)
+	}
+	return r.Store.Agent(ctx, id)
+}
+
+// lose makes agent id's reads find nothing.
+func (r *recorder) lose(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lost == nil {
+		r.lost = map[string]bool{}
+	}
+	r.lost[id] = true
 }
 
 func (r *recorder) CardVersions(ctx context.Context, agentID string, limit int) ([]store.CardVersion, error) {
@@ -95,13 +122,15 @@ func (r *recorder) archivedReadCount() int {
 
 func (r *recorder) Write(ctx context.Context, fn func(store.Tx) error) error {
 	r.mu.Lock()
-	failing := r.failing
+	failing, proposals := r.failing, r.proposalsFail
 	r.mu.Unlock()
 	if failing != nil {
 		return failing
 	}
 	var appended []store.Event
-	err := r.Store.Write(ctx, func(tx store.Tx) error { return fn(recordingTx{Tx: tx, appended: &appended}) })
+	err := r.Store.Write(ctx, func(tx store.Tx) error {
+		return fn(recordingTx{Tx: tx, appended: &appended, proposalsFail: proposals})
+	})
 	if err == nil {
 		r.mu.Lock()
 		r.events = append(r.events, appended...)
@@ -132,7 +161,21 @@ func (r *recorder) eventsOf(id string, types ...string) []store.Event {
 
 type recordingTx struct {
 	store.Tx
-	appended *[]store.Event
+	appended      *[]store.Event
+	proposalsFail error
+}
+
+func (t recordingTx) PutProposal(p store.Proposal) error {
+	if t.proposalsFail != nil {
+		return t.proposalsFail
+	}
+	return t.Tx.PutProposal(p)
+}
+
+func (r *recorder) failProposals(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.proposalsFail = err
 }
 
 func (t recordingTx) Append(e store.Event) (int64, error) {
@@ -194,6 +237,7 @@ func (f *fixture) restart() {
 		Harnesses:       harnesses,
 		DefaultHarness:  "claude",
 		ChiefHome:       f.chiefHome,
+		Scrub:           scrubSecret,
 		Store:           f.rec,
 		Log:             slog.New(slog.NewJSONHandler(&f.logs, nil)),
 	})
@@ -201,6 +245,11 @@ func (f *fixture) restart() {
 		f.t.Fatal(err)
 	}
 	f.State = st
+}
+
+// scrubSecret is the tests' scrubber: it knows one secret, sk-secret.
+func scrubSecret(s string) (string, int) {
+	return strings.ReplaceAll(s, "sk-secret", "[removed]"), strings.Count(s, "sk-secret")
 }
 
 func run(key string, a model.Activity, b model.Because) node.Run {

@@ -86,7 +86,8 @@ type keyRef struct{ section, name string }
 // four views: the board, Agents, Archived and the agent view), Agents' own
 // (its sorting), switching views (everywhere but an agent's view),
 // transcript, Archived, Hosts, Conversations tab, Background tab, agent
-// view, reserved keys and the keys' own. A binding shows in each section whose view it acts in;
+// view, reserved keys, the keys' own, and the chief's proposals' (on an
+// agent's Overview and in the chief's view). A binding shows in each section whose view it acts in;
 // Agents takes the board's keys, so its section has only its sorting.
 // helpColumns lays them out.
 func (m Model) keySections() []keySection {
@@ -154,7 +155,8 @@ func (m Model) keySections() []keySection {
 		{reserved: keys.Esc, does: "back ←, always"}, {reserved: keys.CtrlC, does: "quit, always"},
 	}}
 	here := keySection{"IN THE KEYS VIEW", []keyRow{{name: keys.Rebind, does: "rebind the one selected"}, {name: keys.Reset, does: "back to default"}}}
-	return []keySection{board, shared, agents, views, transcript, archived, hosts, conversations, background, agent, anywhere, here}
+	proposal := keySection{"ON THE CHIEF'S PROPOSALS", []keyRow{{name: keys.AcceptProposal, does: "accept it"}, {name: keys.DeclineProposal, does: "decline it"}}}
+	return []keySection{board, shared, agents, views, transcript, archived, hosts, conversations, background, agent, anywhere, here, proposal}
 }
 
 // helpColumns splits the sections, in order, into n columns of about equal

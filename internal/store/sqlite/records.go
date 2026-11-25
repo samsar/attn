@@ -599,6 +599,9 @@ func (d *DB) Prune(ctx context.Context, now time.Time, keep string) error {
 		if _, err := t.exec("prune errands", `DELETE FROM errands WHERE started_at < ?`, ms(now.Add(-errandRetention))); err != nil {
 			return err
 		}
+		if _, err := t.exec("prune proposals", `DELETE FROM proposals WHERE ended_at < ?`, ms(now.Add(-store.ProposalRetention))); err != nil {
+			return err
+		}
 		if _, err := t.exec("prune the arguments of runs", `UPDATE runs SET args = NULL WHERE args IS NOT NULL AND ended_at < ?`,
 			ms(now.Add(-eventRetention))); err != nil {
 			return err
@@ -711,6 +714,7 @@ func (t txn) MergeAgent(from, into string) error {
 		`UPDATE hosted SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE errands SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE chief_desks SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE proposals SET agent_id = ? WHERE agent_id = ?`,
 	} {
 		if _, err := t.exec(what, move, into, from); err != nil {
 			return err

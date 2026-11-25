@@ -334,6 +334,7 @@ func newState(opts Options, db *sqlite.DB, started time.Time, n node.Node, chief
 		DefaultHarness:  opts.DefaultHarness,
 		Carried:         carried,
 		ChiefHome:       chiefHome,
+		Scrub:           chief.Scrub,
 		Store:           db,
 		Log:             log,
 	})

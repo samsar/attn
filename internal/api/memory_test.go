@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/samsar/attn/internal/memory"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
 )
 
@@ -96,14 +98,7 @@ func TestMemoryNotes(t *testing.T) {
 // against it.
 func TestMemoryNotesATurn(t *testing.T) {
 	c := memoryFixture(t)
-	c.node.mu.Lock()
-	for i, r := range c.node.snap.Runs {
-		if r.Cwd == c.desk.Home() {
-			c.node.snap.Runs[i].Activity, c.node.snap.Runs[i].Because = model.ActivityRunning, ""
-		}
-	}
-	c.node.mu.Unlock()
-	c.srv.Sync()
+	c.deskRunning()
 	for i := range 3 {
 		if code, _, why := c.note(t, chiefActor, jsonOf(model.NoteRequest{Text: fmt.Sprintf("decision %d", i)})); code != http.StatusCreated {
 			t.Fatalf("note %d of the turn: %d %s", i, code, why)
@@ -114,6 +109,55 @@ func TestMemoryNotesATurn(t *testing.T) {
 	}
 	if code, _, _ := c.note(t, "", `{"text":"yours aren't counted against the chief's turn"}`); code != http.StatusCreated {
 		t.Errorf("your note past the chief's cap: %d", code)
+	}
+}
+
+// deskRunning has the desk run a turn.
+func (c *chiefFixture) deskRunning() {
+	c.node.mu.Lock()
+	for i, r := range c.node.snap.Runs {
+		if r.Cwd == c.desk.Home() {
+			c.node.snap.Runs[i].Activity, c.node.snap.Runs[i].Because = model.ActivityRunning, ""
+		}
+	}
+	c.node.mu.Unlock()
+	c.srv.Sync()
+}
+
+// promptedAt is a desk's transcript whose newest prompt came at at.
+type promptedAt struct{ at time.Time }
+
+func (p promptedAt) Read(_ context.Context, q node.TranscriptQuery) (model.Transcript, error) {
+	return model.Transcript{SessionID: q.SessionID, Records: []model.Record{{ID: "u1", At: p.at, Kind: model.RecordPrompt, Text: "tidy the cards"}}}, nil
+}
+
+// The desk's turn, which its caps count from, begins at its prompt, which a
+// dialog mid-turn doesn't move, or when it began running where that is
+// earlier.
+func TestDeskTurnFromItsPrompt(t *testing.T) {
+	c := memoryFixture(t)
+	c.deskRunning()
+	desk, ok := c.srv.opts.State.RunningDesk()
+	if !ok || desk.Agent.Activity != model.ActivityRunning {
+		t.Fatalf("the desk %+v, %v", desk.Agent, ok)
+	}
+	since := desk.Agent.Since
+	for _, tt := range []struct {
+		name         string
+		prompt, want time.Time
+	}{
+		{"a dialog since its prompt", since.Add(-time.Hour), since.Add(-time.Hour)},
+		{"a prompt queued since it began", since.Add(time.Minute), since},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c.node.mu.Lock()
+			c.node.transcripts = promptedAt{tt.prompt}
+			c.node.mu.Unlock()
+			ref, turn := c.srv.deskRef(t.Context())
+			if !turn.Equal(tt.want) || !strings.HasSuffix(ref, "#u1") {
+				t.Errorf("deskRef = %q, %v; want its prompt's ref, from %v", ref, turn, tt.want)
+			}
+		})
 	}
 }
 

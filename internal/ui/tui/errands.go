@@ -37,7 +37,7 @@ func (m *Model) onErrands(msg errandsMsg) {
 	}
 	e := cleanErrands(msg.errands)
 	m.errands, m.errandsErr = &e, ""
-	m.errand.row = max(min(m.errand.row, len(m.chief.Desks)+len(e.Errands)-1), 0)
+	m.errand.row = max(min(m.errand.row, m.chiefRows()-1), 0)
 }
 
 // cleanErrands cleans every daemon-supplied string in e.
@@ -67,9 +67,9 @@ func cleanAll(ss []string) []string {
 }
 
 // errandSelected is the errand the chief view's cursor is on: its list runs
-// through the earlier desks, then the errands.
+// through the proposals, the earlier desks, then the errands.
 func (m Model) errandSelected() (model.Errand, bool) {
-	i := m.errand.row - len(m.chief.Desks)
+	i := m.errand.row - m.beforeErrands()
 	if m.errands == nil || i < 0 || i >= len(m.errands.Errands) {
 		return model.Errand{}, false
 	}
@@ -102,8 +102,8 @@ func (m Model) errandsLines(w, rows int) []string {
 		return append(lines, faint.Render("none yet: an agent's card is kept after its turn ends"))
 	}
 	room := max(rows-len(lines), 1)
-	row := m.errand.row - len(m.chief.Desks)
-	start, end := rowStack.window(len(e.Errands), room, max(row, 0), max(m.errand.start-len(m.chief.Desks), 0))
+	row := m.errand.row - m.beforeErrands()
+	start, end := rowStack.window(len(e.Errands), room, max(row, 0), max(m.errand.start-m.beforeErrands(), 0))
 	for i := start; i < end; i++ {
 		lines = append(lines, m.errandRow(e.Errands[i], w, i == row))
 	}
@@ -141,8 +141,12 @@ func (m Model) errandsRoom() int {
 		return 1
 	}
 	w, h := m.bodySize()
-	return max(h-len(m.deskSection(w))-len(m.desksSection(w))-len(m.errandsHead(w)), 1)
+	return max(h-len(m.proposalsSection(w))-len(m.deskSection(w))-len(m.desksSection(w))-len(m.errandsHead(w)), 1)
 }
+
+// beforeErrands is how many rows the chief view's selection runs through
+// before the errands: the proposals and the earlier desks.
+func (m Model) beforeErrands() int { return len(m.proposals.list) + len(m.chief.Desks) }
 
 // errandRow is one errand, w cells wide: start time, agent, reason, duration
 // (or running), tokens on wide rows, and what it wrote or why not; bright

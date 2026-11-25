@@ -56,6 +56,8 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Paused: s.errands.Paused(), Lifecycle: s.deskLifecycle(desk),
 		Memory: s.memoryNow(ctx), Desks: s.pastDesksNow(ctx, running),
 	}
+	proposals := s.opts.State.ProposalsNow(s.opts.Now())
+	c.Proposals = &proposals
 	if c.Lifecycle != nil {
 		c.Lifecycle.Shift = s.shiftNow(ctx, desk)
 	}

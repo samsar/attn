@@ -53,6 +53,10 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/memory/notes", s.addNote},
 		{http.MethodGet, "/v1/memory/zoom", s.memoryZoom},
 		{http.MethodPost, "/v1/memory/forget", s.forget},
+		{http.MethodGet, "/v1/proposals", s.proposals},
+		{http.MethodPost, "/v1/proposals", s.propose},
+		{http.MethodPost, "/v1/proposals/{id}/accept", s.acceptProposal},
+		{http.MethodPost, "/v1/proposals/{id}/decline", s.declineProposal},
 		{http.MethodPost, "/v1/asks/star", s.askedStar},
 		{http.MethodGet, "/v1/actions", s.actions},
 		{http.MethodGet, "/v1/keys", s.keys},
@@ -104,7 +108,8 @@ func (s *Server) newMux() *http.ServeMux {
 
 // logged wraps rt's handler to first log the request at debug: its method,
 // route, client and actor (X-Attn-Actor, e.g. chief for the chief of staff's
-// attn mcp), and, for a call of attn mcp's tools, the tool where it is one.
+// attn mcp), for a call of attn mcp's tools the tool where it is one, and for
+// an answer to a proposal its id.
 // It never logs the path, whose ids and query name agents and sessions, nor
 // a call's arguments. The log thus shows a client's requests, e.g. that attn
 // mcp's tools send only reads. A client build other than the daemon's
@@ -120,6 +125,9 @@ func (s *Server) logged(rt route) http.HandlerFunc {
 		}
 		if name := r.PathValue("name"); rt.pattern == mcpCallRoute && s.knownTool(name) {
 			attrs = append(attrs, "tool", name)
+		}
+		if strings.HasPrefix(rt.pattern, "/v1/proposals/") {
+			attrs = append(attrs, "proposal", textutil.Clean(r.PathValue("id"), maxProductRunes))
 		}
 		s.log.Debug("request", append(attrs, "request_id", requestID(r.Context()))...)
 		if !servesRelay(relayOf(r)) {

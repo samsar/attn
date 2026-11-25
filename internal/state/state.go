@@ -64,8 +64,12 @@ type Options struct {
 	// ChiefHome is the chief of staff's home: the agent attn hosts there is the
 	// chief's desk, on no column (chief.go). Empty for none.
 	ChiefHome string
-	Store     store.Store
-	Log       *slog.Logger
+	// Scrub removes the secrets it knows from the chief's words before they
+	// are kept, returning how many it took (chief.Scrub); nil keeps them as
+	// given.
+	Scrub func(string) (string, int)
+	Store store.Store
+	Log   *slog.Logger
 }
 
 // State is safe for concurrent use. Reads return copies.
@@ -181,6 +185,12 @@ type State struct {
 	// one answering with a view that stands (hostlog.go).
 	positions map[string]node.Position
 	taking    *node.Host
+	// proposals are the chief's open proposals by id (proposals.go); capped
+	// is the last refusal past a cap, and capLogged when each cap was last
+	// logged, so a refusal is logged once a day.
+	proposals map[string]store.Proposal
+	capped    model.ProposalsCapped
+	capLogged map[string]time.Time
 }
 
 // agent is what the state holds about one agent: its row and what its live run
@@ -304,6 +314,8 @@ func New(opts Options) (*State, error) {
 		chiefs:      map[string]time.Time{},
 		positions:   map[string]node.Position{},
 		promptSeen:  map[string]time.Time{},
+		proposals:   map[string]store.Proposal{},
+		capLogged:   map[string]time.Time{},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
@@ -336,6 +348,9 @@ func New(opts Options) (*State, error) {
 		return nil, err
 	}
 	if err := s.loadLooks(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadProposals(ctx); err != nil {
 		return nil, err
 	}
 	logs, err := s.store.HostLogs(ctx)

@@ -205,10 +205,11 @@ func fetchAgent(ctx context.Context, api API, id string) agentMsg {
 // openAgent opens a full screen on tab and marks it read, as Enter does.
 // The card (and on the Overview, the facts) is read first, so changes are
 // judged from before this look. The view it replaces marks its own agent
-// if it hadn't yet.
+// if it hadn't yet. y and x answer its proposals as it shows them.
 func (m Model) openAgent(a model.Agent, tab agentTab) (Model, tea.Cmd) {
 	gaveWay := m.flushMark()
 	m.open = agentView{id: a.ID, gen: m.open.gen + 1, tab: tab, transcript: m.newTranscript(a.ID, ""), mark: &a}
+	m.proposals.moved = ""
 	ctx, api := m.ctx, m.api
 	cmds := []tea.Cmd{gaveWay, m.tabCmd(), func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)

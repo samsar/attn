@@ -243,7 +243,8 @@ func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
 
 // deskRef is where a note of the chief's came from: the running desk's
 // conversation and its newest record of your prompt, read from its end;
-// and when its turn began, which its caps count from.
+// and when its turn began, which its caps count from: that prompt, or when
+// it began running where that is earlier.
 func (s *Server) deskRef(ctx context.Context) (string, time.Time) {
 	desk, ok := s.opts.State.RunningDesk()
 	if !ok {
@@ -262,6 +263,10 @@ func (s *Server) deskRef(ctx context.Context) (string, time.Time) {
 	}
 	for _, rec := range slices.Backward(tr.Records) {
 		if rec.Kind == model.RecordPrompt {
+			// A dialog mid-turn starts its running again, never its prompt.
+			if !turn.IsZero() && !rec.At.IsZero() && rec.At.Before(turn) {
+				turn = rec.At
+			}
 			return ref + "#" + rec.ID, turn
 		}
 	}

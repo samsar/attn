@@ -162,8 +162,8 @@ func TestResolve(t *testing.T) {
 		{name: "a reserved key", entries: []Entry{entry(2, Details, "x", "esc"), entry(3, Archived, "ctrl+c")},
 			errs: []string{"2:11: details: esc always goes back, so nothing else takes it", "3:10: archived: ctrl+c always quits, so nothing else takes it"}},
 		{name: "a key given twice", entries: []Entry{entry(2, MoveDown, "Y", "Y")}, errs: []string{"2:11: move_down: Y is given twice"}},
-		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "x"), entry(4, model.ActionDrop, "x")},
-			errs: []string{"4:10: x is both Park and Drop on the board, in Agents, in Archived and in an agent's view"}},
+		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "z"), entry(4, model.ActionDrop, "z")},
+			errs: []string{"4:10: z is both Park and Drop on the board, in Agents, in Archived and in an agent's view"}},
 		{name: "a key a default has", entries: []Entry{entry(3, Archived, "d")},
 			errs: []string{"3:10: d is both Details and Archived on the board"}},
 		{name: "a default's key taken elsewhere", entries: []Entry{entry(2, Rebind, "j")},
@@ -385,7 +385,9 @@ func TestConflictsAcrossViews(t *testing.T) {
 	for _, x := range c {
 		said = append(said, x.String())
 	}
-	want := []string{"x is Details, Search and Drop on the board, in Agents and in Archived", "x is both Next agent and Drop in an agent's view",
+	want := []string{"x is Details, Search and Drop on the board, in Agents and in Archived",
+		"x is Next agent, Decline the chief's proposal and Drop on an agent's Overview",
+		"x is both Next agent and Drop on a transcript, on an agent's Conversations, on an agent's Events and on an agent's Background",
 		"x is both Search and Forget the note in the chief's memory"}
 	if !slices.Equal(said, want) {
 		t.Errorf("conflicts %q, want %q", said, want)

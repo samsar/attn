@@ -19,6 +19,7 @@ import (
 type chiefOf struct {
 	*fakeReader
 	*fakeMemory
+	*fakeProposals
 }
 
 // newCatalog is a catalog over r and the chief's c, closed as the test
@@ -52,12 +53,12 @@ func decoded(t *testing.T, l List) []*mcp.Tool {
 }
 
 // Each actor's list is attn mcp's as its own server lists it (the golden
-// files): yours the reads, the chief's those and memory's 5, with each
-// one's instructions. Its fingerprint is the same for another catalog of
+// files): yours the reads, the chief's those, memory's 5 and its 3 change
+// tools, with each one's instructions. Its fingerprint is the same for another catalog of
 // the same tools, and differs for a description changed, or a tool left
 // out.
 func TestCatalogLists(t *testing.T) {
-	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 	yours, ok := cat.List("")
 	if !ok {
 		t.Fatal("no list for you")
@@ -71,24 +72,31 @@ func TestCatalogLists(t *testing.T) {
 	if !ok {
 		t.Fatal("no list for the chief")
 	}
-	var mem []*mcp.Tool
+	var mem, changes []*mcp.Tool
 	for _, tool := range decoded(t, chiefs) {
-		if strings.HasPrefix(tool.Name, "memory_") {
+		switch {
+		case strings.HasPrefix(tool.Name, "memory_"):
 			mem = append(mem, tool)
+		case slices.Contains([]string{"proposals", "propose", "write_card"}, tool.Name):
+			changes = append(changes, tool)
 		}
 	}
 	if b, err = json.MarshalIndent(mem, "", "  "); err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "memory_tools.golden", string(b)+"\n")
-	if len(chiefs.Tools) != len(yourTools)+5 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
+	if b, err = json.MarshalIndent(changes, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "proposal_tools.golden", string(b)+"\n")
+	if len(chiefs.Tools) != len(yourTools)+8 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
 		t.Errorf("the chief's %d tools, your instructions %q, the chief's %q", len(chiefs.Tools), yours.Instructions, chiefs.Instructions)
 	}
 	if _, ok := cat.List("helper"); ok {
 		t.Error("a list for an actor attn serves none")
 	}
 
-	again, _ := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}).List("")
+	again, _ := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}).List("")
 	if again.Fingerprint != yours.Fingerprint || yours.Fingerprint == chiefs.Fingerprint {
 		t.Errorf("fingerprints: yours %s, another catalog's %s, the chief's %s", yours.Fingerprint, again.Fingerprint, chiefs.Fingerprint)
 	}
@@ -99,7 +107,7 @@ func TestCatalogLists(t *testing.T) {
 		t.Error("a description changed, the fingerprint didn't")
 	}
 	without, _ := cat.List(Chief, "memory_forget")
-	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != len(yourTools)+4 || without.Fingerprint == chiefs.Fingerprint {
+	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != len(yourTools)+7 || without.Fingerprint == chiefs.Fingerprint {
 		t.Errorf("the chief's list without memory_forget: %d tools, fingerprint %s", len(without.Tools), without.Fingerprint)
 	}
 	if same, _ := cat.List(Chief, "act"); same.Fingerprint != chiefs.Fingerprint {
@@ -110,7 +118,7 @@ func TestCatalogLists(t *testing.T) {
 // The tools marked destructive are those the desk's settings ask about
 // (Asked): memory_forget alone, the chief's.
 func TestCatalogDestructive(t *testing.T) {
-	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 	if got := cat.Destructive(Chief); !slices.Equal(got, Asked()) || !slices.Equal(got, []string{"memory_forget"}) {
 		t.Errorf("the chief's destructive tools %q, asked %q", got, Asked())
 	}
@@ -127,7 +135,7 @@ func TestCatalogCalls(t *testing.T) {
 	for _, tt := range toolCases {
 		t.Run(tt.name, func(t *testing.T) {
 			r := fixture()
-			cat := newCatalog(t, r, chiefOf{fixture(), &fakeMemory{}})
+			cat := newCatalog(t, r, chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 			args, err := json.Marshal(tt.args)
 			if err != nil {
 				t.Fatal(err)
@@ -142,7 +150,7 @@ func TestCatalogCalls(t *testing.T) {
 		})
 	}
 	m := &fakeMemory{}
-	cat := newCatalog(t, fixture(), chiefOf{fixture(), m})
+	cat := newCatalog(t, fixture(), chiefOf{fixture(), m, &fakeProposals{}})
 	if res := callOf(t, cat, "", "board", `{"limit":3}`); !res.IsError || !strings.Contains(textOfResult(t, res), "limit") {
 		t.Errorf("an argument board doesn't take: %+v", res)
 	}
@@ -185,7 +193,7 @@ func (stuckReader) Status(ctx context.Context) (model.Status, error) {
 // in time, its reads cancelled.
 func TestCatalogCallCut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cat := newCatalog(t, stuckReader{fixture()}, chiefOf{fixture(), &fakeMemory{}})
+		cat := newCatalog(t, stuckReader{fixture()}, chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		start := time.Now()
 		res := callOf(t, cat, "", "status", "{}")
 		if !res.IsError || !strings.Contains(textOfResult(t, res), "didn't answer in time") || time.Since(start) != callTimeout {
@@ -198,7 +206,7 @@ func TestCatalogCallCut(t *testing.T) {
 func TestCatalogProbe(t *testing.T) {
 	defer func(was string) { probeTool = was }(probeTool)
 	probeTool = "relay_probe"
-	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+	cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 	for _, actor := range []string{"", Chief} {
 		if l, _ := cat.List(actor); !l.Has("relay_probe") {
 			t.Errorf("%q's list has no probe", actor)
@@ -215,7 +223,7 @@ func TestCatalogBuildFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := NewCatalog(ctx, fixture(), chiefOf{fixture(), &fakeMemory{}}, Options{Version: "v0.4.0-test", Now: func() time.Time { return now }}); err == nil {
+		if _, err := NewCatalog(ctx, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}, Options{Version: "v0.4.0-test", Now: func() time.Time { return now }}); err == nil {
 			t.Fatal("a catalog built with its context ended")
 		}
 	})

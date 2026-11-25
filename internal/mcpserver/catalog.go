@@ -38,11 +38,12 @@ const requestMeta = "attn/request_id"
 // ErrNoTool is a call of a tool the actor's list doesn't have.
 var ErrNoTool = errors.New("no such tool in its list")
 
-// ChiefReader is how the chief's tools reach attn: the reads, and its
-// memory's calls.
+// ChiefReader is how the chief's tools reach attn: the reads, its memory's
+// calls, and its proposals'.
 type ChiefReader interface {
 	Reader
 	Memory
+	Proposals
 }
 
 // Catalog is attn mcp's tools for each actor as the daemon runs them. It
@@ -76,12 +77,13 @@ type List struct {
 func (l List) Has(name string) bool { return l.names[name] }
 
 // NewCatalog builds each actor's server: yours ("") reading through r, the
-// chief's through chief, with its memory's tools. o's Log is unused: a
+// chief's through chief, with its memory's and change tools. o's Log is unused: a
 // failure reaches the relay in its answer.
 func NewCatalog(ctx context.Context, r Reader, chief ChiefReader, o Options) (*Catalog, error) {
 	o.Log = nil
 	yours, chiefs := o, o
 	yours.Memory, chiefs.Memory = nil, chief
+	yours.Proposals, chiefs.Proposals = nil, chief
 	c := &Catalog{actors: map[string]*actorTools{}}
 	for actor, s := range map[string]*mcp.Server{"": New(r, yours), Chief: New(chief, chiefs)} {
 		s.AddReceivingMiddleware(carryRequestID)

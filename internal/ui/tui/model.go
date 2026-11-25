@@ -58,6 +58,9 @@ type API interface {
 	Operation(ctx context.Context, id string, wait time.Duration) (model.Operation, error)
 	Hosts(ctx context.Context) (model.Hosts, error)
 	AskedStar(ctx context.Context) (model.Ask, error)
+	Proposals(ctx context.Context, q model.ProposalsQuery) (model.Proposals, error)
+	AcceptProposal(ctx context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error)
+	DeclineProposal(ctx context.Context, id string) (model.ProposalAnswer, error)
 }
 
 // Model is the board's state. Every string in it that came from the API has
@@ -158,6 +161,9 @@ type Model struct {
 	errands    *model.Errands
 	errandsErr string
 	errand     listView
+	// proposals are the chief's open proposals as last read (proposals.go),
+	// which the chief view's selection runs through first.
+	proposals proposalsView
 	// mem is the chief's memory, kept for the board's run and shown in the
 	// chief's frame while mem.open (memory.go); resuming is the earlier desk
 	// asked about resuming.
@@ -255,6 +261,9 @@ type (
 		// open.
 		chief   *model.Chief
 		errands *errandsMsg
+		// proposals are the open proposals, read while the chief counts any
+		// (readsProposals).
+		proposals *proposalsMsg
 		// hosts is every host the daemon holds, nil when it couldn't be fetched,
 		// keeping what the board had; hostsErr is why.
 		hosts    []model.Host
@@ -337,6 +346,9 @@ func (m Model) fetchCmd() tea.Cmd {
 		}
 		if ch, err := api.Chief(ctx); err == nil {
 			msg.chief = &ch
+		}
+		if readsProposals(msg.chief) {
+			msg.proposals = fetchProposals(ctx, api)
 		}
 		if hosts, err := api.Hosts(ctx); err == nil {
 			msg.hosts = cleanHosts(hosts.Hosts)

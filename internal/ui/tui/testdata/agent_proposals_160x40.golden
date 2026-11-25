@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                                                       ◇ 3 proposals  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                          agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                         
+                                                                                                                                                                
+ ◆ needs you · approval                                                                                                              in this state 32m · age 2d 
+ token refresh, safely  yours · 2h ago, in place of Claude's “fix token refresh race”                                                                           
+ atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41%                                                                                                       
+                                                                                                                                                                
+ NEEDS YOU                                                                                                                                                      
+ ▌ approve Bash: git push origin feat/auth                                                                                                                      
+ ▌ answer it in its session: ⏎ goes to its Ghostty tab ↗                                                                                                        
+                                                                                                                                                                
+ PROPOSALS                                                                                                                                                      
+ status          waiting on the design review                                                                                                                   
+                 it asked for a design review and stopped                                                                                                       
+                 made 2h ago · y accept · x decline                                                                                                             
+ goal            yours “Refresh tokens without the race.”                                                                                                       
+                 → “Refresh tokens without the race between two tabs that both see an expired one, and keep the old token valid for thirty seconds so a request 
+                 in flight never fails.”                                                                                                                        
+                 the soak test failed twice since                                                                                                               
+                 made 40m ago                                                                                                                                   
+ where it stands yours “pushed; the soak test runs”                                                                                                             
+                 → “the soak test fails the same way twice”                                                                                                     
+                 the soak test failed twice since                                                                                                               
+                 · its process ended: it exited                                                                                                                 
+                 · a new process: its conversation resumed                                                                                                      
+                 made 5m ago                                                                                                                                    
+                                                                                                                                                                
+ CARD  version 1                                                                 SINCE YOU LOOKED  you haven't looked yet                                       
+ goal            Refresh tokens without the race between two tabs that both      your prompt     the race test still flakes: run it 1…  · transcript · 40m ago  
+                 see an expired one.  you · 2h ago                               its words       It passes 100 times now; pushing nee…  · transcript · 15m ago  
+ done when       CI green on feat/auth, and the race test passes 100 times in    tool calls      23  · transcript                                               
+                 a row.  you · 2h ago                                            files edited    2 · internal/auth/refresh.go, internal/auth/re…  · transcript  
+ where it stands –                                                               commits         1 · fix(auth): refresh under a lock  · transcript              
+ ▼ 14 more lines · j or ↓ scrolls down                                                                                                                          
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop              ctrl+z  show less 

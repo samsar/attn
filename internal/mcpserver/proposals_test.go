@@ -1,0 +1,148 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/model"
+)
+
+// fakeProposals answers the change tools as the daemon would, keeping what
+// they asked.
+type fakeProposals struct {
+	mu       sync.Mutex
+	queries  []model.ProposalsQuery
+	proposed []model.ProposeRequest
+	writes   []model.CardPatch
+	refuse   bool
+}
+
+// planted is a value with an escape and an invisible character, which no
+// answer may carry.
+const planted = "tests \x1b[31mfail\u200b"
+
+func (f *fakeProposals) Proposals(_ context.Context, q model.ProposalsQuery) (model.Proposals, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries = append(f.queries, q)
+	return model.Proposals{Proposals: []model.Proposal{{
+		ID: "p-000000000001", Agent: "a-000000000001", Title: "fix " + planted, Kind: model.ProposalField, Target: model.FieldStands,
+		Does: "a new line on where it stands", Field: &model.FieldChange{Name: model.FieldStands, To: model.FieldValue{Text: planted}, Now: model.FieldValue{Text: "tests pass"}},
+		Why: "CI went red", State: model.ProposalDeclined, MadeAt: testTime, ExpiresAt: testTime.Add(24 * time.Hour), EndedAt: testTime.Add(time.Hour),
+	}}}, nil
+}
+
+func (f *fakeProposals) Propose(_ context.Context, req model.ProposeRequest) (model.Proposed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refuse {
+		return model.Proposed{}, &client.APIError{Status: http.StatusConflict, Problem: model.Problem{
+			Type: model.ProblemDeclinedRecently, Detail: "the person declined this on Oct 2 12:00: don't propose it again before Oct 9 12:00"}}
+	}
+	f.proposed = append(f.proposed, req)
+	return model.Proposed{Proposal: model.Proposal{ID: "p-000000000002", Target: req.Field, State: model.ProposalOpen, ExpiresAt: testTime.Add(24 * time.Hour)},
+		Superseded: "p-000000000001"}, nil
+}
+
+func (f *fakeProposals) WriteCard(_ context.Context, id string, p model.CardPatch) (model.Card, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes = append(f.writes, p)
+	return model.Card{Agent: id, Version: *p.Version + 1, Versions: []model.CardVersion{{Version: *p.Version + 1, By: model.AuthorChief, Fields: []string{model.FieldNextStep}}},
+		Proposals: []model.Proposed{{Proposal: model.Proposal{ID: "p-000000000003", Target: model.FieldStands, State: model.ProposalOpen, ExpiresAt: testTime}}}}, nil
+}
+
+// testTime is the change tools' answers' time.
+var testTime = time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+
+// The change tools reach attn through Proposals: proposals lists every
+// state unless asked, propose sends its status, write_card its version and
+// lines; each answer is cleaned and in words; a refusal is the tool's error
+// in the daemon's words.
+func TestProposalTools(t *testing.T) {
+	p := &fakeProposals{}
+	cs := connectWith(t, fixture(), "", Options{Memory: &fakeMemory{}, Proposals: p})
+	got := textOfResult(t, call(t, cs, "proposals", map[string]any{}))
+	if !strings.Contains(got, "p-000000000001 · declined · fix tests fail: a new line on where it stands · CI went red") || strings.ContainsAny(got, "\x1b\u200b") {
+		t.Errorf("proposals:\n%q", got)
+	}
+	res := call(t, cs, "propose", map[string]any{"agent": "a-000000000001", "kind": "status", "why": "merged",
+		"status": map[string]any{"action": "wait", "on": "other", "note": "the review"}, "events": []int64{4}})
+	if got := textOfResult(t, res); !strings.Contains(got, "Proposed, as p-000000000002, in place of p-000000000001") {
+		t.Errorf("propose: %q", got)
+	}
+	var made proposalMade
+	if b, err := json.Marshal(res.StructuredContent); err != nil || json.Unmarshal(b, &made) != nil || made.ID != "p-000000000002" || made.Superseded != "p-000000000001" {
+		t.Errorf("propose's content %+v, %v", res.StructuredContent, err)
+	}
+	res = call(t, cs, "write_card", map[string]any{"agent": "a-000000000001", "version": 4, "next_step": "fix it", "stands": "tests fail", "why": "CI went red"})
+	if got := textOfResult(t, res); got != "Wrote next_step; the card is at version 5.\nThe person wrote its stands: proposed, as p-000000000003.\n" {
+		t.Errorf("write_card: %q", got)
+	}
+	p.mu.Lock()
+	q, proposed, write := p.queries[0], p.proposed[0], p.writes[0]
+	p.refuse = true
+	p.mu.Unlock()
+	if q.State != model.ProposalsAll || q.Limit != 200 || proposed.Kind != model.ProposalStatus || proposed.Status.On != model.WaitingOnOther ||
+		proposed.Status.Note != "the review" || !slices.Equal(proposed.Events, []int64{4}) || *write.Version != 4 || *write.NextStep != "fix it" ||
+		write.Why != "CI went red" || write.Title != nil {
+		t.Errorf("asked %+v, %+v, %+v", q, proposed, write)
+	}
+	res = call(t, cs, "propose", map[string]any{"agent": "a-000000000001", "kind": "field", "field": "stands", "value": "x", "why": "y"})
+	if !res.IsError || !strings.Contains(textOfResult(t, res), "declined this on") {
+		t.Errorf("a refused proposal: %+v", res)
+	}
+	if res := call(t, cs, "propose", map[string]any{"agent": "a-000000000001", "kind": "message", "why": "y"}); !res.IsError {
+		t.Error("a kind the tool doesn't take")
+	}
+}
+
+// The change tools are the chief's alone, each with an output schema and
+// the data note; neither write is destructive, propose is idempotent and
+// write_card isn't; proposals reads alone.
+func TestProposalToolsAnnotations(t *testing.T) {
+	cs := connectWith(t, fixture(), "", Options{Memory: &fakeMemory{}, Proposals: &fakeProposals{}})
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]*mcp.Tool{}
+	for _, tool := range list.Tools {
+		byName[tool.Name] = tool
+	}
+	if len(list.Tools) != 24 {
+		t.Errorf("the chief's %d tools, want 24", len(list.Tools))
+	}
+	for name, want := range map[string]struct{ readOnly, idempotent bool }{
+		"proposals": {true, false}, "propose": {false, true}, "write_card": {false, false},
+	} {
+		tool := byName[name]
+		if tool == nil {
+			t.Fatalf("no %s", name)
+		}
+		a := tool.Annotations
+		destructive := a.DestructiveHint != nil && *a.DestructiveHint
+		if a.ReadOnlyHint != want.readOnly || (!want.readOnly && (a.IdempotentHint != want.idempotent || destructive)) ||
+			tool.OutputSchema == nil || !strings.HasSuffix(tool.Description, dataNote) {
+			t.Errorf("%s: %+v", name, a)
+		}
+	}
+	plain, err := connect(t, fixture(), "").ListTools(t.Context(), nil)
+	if err != nil || slices.ContainsFunc(plain.Tools, func(tool *mcp.Tool) bool {
+		return slices.Contains([]string{"proposals", "propose", "write_card"}, tool.Name)
+	}) {
+		t.Errorf("an attn mcp not the chief's has a change tool: %v", err)
+	}
+	if init := cs.InitializeResult(); !strings.Contains(init.Instructions, "write_card writes your own lines") {
+		t.Errorf("instructions %q", init.Instructions)
+	}
+}

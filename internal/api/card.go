@@ -49,7 +49,9 @@ func (s *Server) card(w http.ResponseWriter, r *http.Request) {
 
 // writeCard writes the body's fields to an agent's card, as you; nil fields
 // are left alone. The write names the version it read, in If-Match or the
-// body: a different current version is 412, naming it; none is 428.
+// body: a different current version is 412, naming it; none is 428. The
+// chief's attn mcp (X-Attn-Actor: chief) writes as the chief: its own fields
+// alone, each one you wrote proposed instead, past its caps 429.
 func (s *Server) writeCard(w http.ResponseWriter, r *http.Request) {
 	body, err := readBody(w, r, maxCardBody)
 	var p model.CardPatch
@@ -69,10 +71,17 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	c, err := s.opts.State.WriteCard(r.PathValue("id"), model.AuthorYou, version, p, s.opts.Now())
+	var c model.Card
+	if actorOf(r) == chiefActor {
+		c, err = s.opts.State.WriteChiefCard(r.PathValue("id"), version, p, s.deskFrom(r.Context()), s.opts.Now())
+	} else {
+		c, err = s.opts.State.WriteCard(r.PathValue("id"), model.AuthorYou, version, p, s.opts.Now())
+	}
 	s.hub.publish(s.opts.State.Seq())
-	if err != nil {
+	if err != nil && !chiefsRefused(w, r, err) {
 		s.cardRefused(w, r, err)
+	}
+	if err != nil {
 		return
 	}
 	w.Header().Set("ETag", etag(c.Version))

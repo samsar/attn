@@ -146,11 +146,11 @@ func TestHelpScrollsWithTheSelection(t *testing.T) {
 	for range len(m.selectable()) + 3 {
 		m = press(t, m, "j")
 	}
-	if got := text(); !strings.Contains(got, "back to default") || !strings.Contains(got, "▲") || strings.Contains(got, "▼") {
+	if got := text(); !strings.Contains(got, "decline it") || !strings.Contains(got, "▲") || strings.Contains(got, "▼") {
 		t.Errorf("at the end:\n%s", got)
 	}
-	if r := m.selectable()[m.help.row]; r.name != keys.Reset {
-		t.Errorf("selected %s at the end, want reset", r.name)
+	if r := m.selectable()[m.help.row]; r.name != keys.DeclineProposal {
+		t.Errorf("selected %s at the end, want decline_proposal", r.name)
 	}
 	if m = press(t, m, "esc", "?"); m.help.row != 0 || m.help.start != 0 {
 		t.Errorf("reopened at row %d, from line %d", m.help.row, m.help.start)

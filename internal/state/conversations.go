@@ -225,6 +225,9 @@ func summary(e store.Event) string {
 		return "marked unread"
 	case store.EventCard:
 		return cardWords(e)
+	case store.EventProposalMade, store.EventProposalSuperseded, store.EventProposalAccepted, store.EventProposalDeclined,
+		store.EventProposalExpired:
+		return proposalWords(e)
 	case store.EventReplySent, store.EventReplyDelivered, store.EventReplyUnconfirmed, store.EventReplyFailed:
 		var p replyPayload
 		if json.Unmarshal(e.Payload, &p) == nil {

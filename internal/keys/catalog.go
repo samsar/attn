@@ -82,6 +82,11 @@ const (
 	// NewChief starts a new chief's desk, like attn chief --new; the current
 	// one ends after its turn.
 	NewChief = "new_chief"
+	// AcceptProposal does what the chief's proposal shows, as you: the first
+	// on an agent's Overview, or the one selected in the chief's view;
+	// DeclineProposal declines it.
+	AcceptProposal  = "accept_proposal"
+	DeclineProposal = "decline_proposal"
 	// ViewBoard, ViewAgents, ViewHosts, ViewChief and ViewMemory switch
 	// between the top-level views: the board, every agent, the hosts, the
 	// chief's view and the chief's memory.
@@ -115,6 +120,9 @@ var (
 	// from.
 	inChief = []model.KeyView{model.KeyViewChief}
 	toChief = []model.KeyView{model.KeyViewBoard, model.KeyViewChief}
+	// answering is where the chief's proposals are answered: an agent's
+	// Overview, and the chief's view.
+	answering = []model.KeyView{model.KeyViewAgent, model.KeyViewChief}
 	// inMemory is the chief's memory, and beside is both views beside the
 	// board that are the chief's.
 	inMemory = []model.KeyView{model.KeyViewMemory}
@@ -163,6 +171,9 @@ var (
 //     starts a new desk (n is free since no agent is acted on).
 //   - The chief's memory lists its notes: / searches them, x forgets the
 //     one selected after asking.
+//   - y accepts the chief's proposal and x declines it, on an agent's
+//     Overview (its first) and in the chief's view (the one selected); x
+//     is memory's forget only in memory, a view of its own.
 //   - 1 to 5 switch between the board, every agent, the hosts, the
 //     chief's view and its memory, as numbered views do. In an agent's view
 //     the numbers pick its tabs instead.
@@ -225,6 +236,8 @@ var board = []model.Binding{
 	{Name: OpenErrandAgent, Label: "Open the errand's agent, or resume the desk", Defaults: []string{"enter"}, Views: inChief},
 	{Name: NewChief, Label: "New chief desk", Defaults: []string{"n"}, Views: inChief},
 	{Name: ForgetNote, Label: "Forget the note", Defaults: []string{"x"}, Views: inMemory},
+	{Name: AcceptProposal, Label: "Accept the chief's proposal", Defaults: []string{"y"}, Views: answering},
+	{Name: DeclineProposal, Label: "Decline the chief's proposal", Defaults: []string{"x"}, Views: answering},
 	{Name: Back, Label: "Back", Defaults: []string{"q"}, Views: goingBack},
 	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, aside)},
 	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, aside)},

@@ -61,6 +61,13 @@ func loadFixture(t *testing.T, name string) fixture {
 type fakeAPI struct {
 	mu sync.Mutex
 	f  fixture
+	// proposals are the chief's open proposals served; answers are the answers
+	// asked ("accept p-… end", "decline p-…"), answerErr fails each, and
+	// noProposals answers as a daemon that serves none.
+	proposals   []model.Proposal
+	answers     []string
+	answerErr   error
+	noProposals bool
 	// memory and notes are the chief's memory served, notePage notes at a
 	// time when set; recalls are the words asked of it, and forgets the
 	// forgets.

@@ -124,6 +124,8 @@ ON AN AGENT'S OVERVIEW
   o              open_tab           Open it in a tab
   b              split              Open it beside the board
   s              shell              Shell beside the board
+  y              accept_proposal    Accept the chief's proposal
+  x              decline_proposal   Decline the chief's proposal
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
@@ -131,11 +133,11 @@ ON AN AGENT'S OVERVIEW
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
-  D ctrl+d       done               Done                      yours; D by default
+  D ctrl+d       done               Done                          yours; D by default
   X              drop               Drop
   e              edit               Edit card
-  ctrl+c                            Quit                      always
-  esc                               Back                      always
+  ctrl+c                            Quit                          always
+  esc                               Back                          always
 
 ON A TRANSCRIPT
   j down         move_down          Move down
@@ -300,6 +302,8 @@ IN THE CHIEF'S VIEW
   ~ `            chief              Chief of staff
   enter          open_errand_agent  Open the errand's agent, or resume the desk
   n              new_chief          New chief desk
+  y              accept_proposal    Accept the chief's proposal
+  x              decline_proposal   Decline the chief's proposal
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette

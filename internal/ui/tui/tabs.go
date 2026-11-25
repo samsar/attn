@@ -276,6 +276,8 @@ func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.openConversation()
 	case keys.OpenWork:
 		return m.openWork()
+	case keys.AcceptProposal, keys.DeclineProposal:
+		return m.answer(name == keys.AcceptProposal)
 	}
 	return m.onSharedKey(name)
 }

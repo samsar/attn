@@ -37,6 +37,9 @@ type form struct {
 	// its Claude, which the confirmation says.
 	busy string
 	ends bool
+	// proposal, when set, is the chief's proposal the action carries out: a
+	// yes accepts it rather than taking the action.
+	proposal *model.Proposal
 }
 
 // Keys for the end-or-leave confirmation: each answer has its own key and
@@ -59,13 +62,7 @@ type option struct {
 // newForm is the form for action on a, or nil when the action needs nothing
 // asked or confirmed. The action must be usable.
 func newForm(action model.Action, a model.Agent, now time.Time) *form {
-	f := &form{action: action, agent: a}
-	if archives(action.Name) && a.Hosted() {
-		f.ends = a.Busy == ""
-		if !f.ends {
-			f.busy = "“" + a.Title + "” " + a.Busy
-		}
-	}
+	f := confirming(action, a)
 	for _, p := range action.Params {
 		if p.Required {
 			f.queue = append(f.queue, p)
@@ -73,6 +70,20 @@ func newForm(action model.Action, a model.Agent, now time.Time) *form {
 	}
 	if !f.advance(now) {
 		return nil
+	}
+	return f
+}
+
+// confirming is the form for action on a with its params given: it asks
+// only what the action's confirmation asks, ending a hosted agent's Claude
+// among it.
+func confirming(action model.Action, a model.Agent) *form {
+	f := &form{action: action, agent: a}
+	if archives(action.Name) && a.Hosted() {
+		f.ends = a.Busy == ""
+		if !f.ends {
+			f.busy = "“" + a.Title + "” " + a.Busy
+		}
 	}
 	return f
 }

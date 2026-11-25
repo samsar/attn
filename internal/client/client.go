@@ -852,3 +852,40 @@ func withQuery(path string, v url.Values) string {
 	}
 	return path + "?" + v.Encode()
 }
+
+// Proposals is a page of the chief's proposals, newest first.
+func (c *Client) Proposals(ctx context.Context, q model.ProposalsQuery) (model.Proposals, error) {
+	v := url.Values{}
+	for name, value := range map[string]string{"state": q.State, "agent": q.Agent, "before": q.Before} {
+		if value != "" {
+			v.Set(name, value)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var p model.Proposals
+	err := c.get(ctx, requestTimeout, withQuery("/v1/proposals", v), &p)
+	return p, err
+}
+
+// Propose makes a proposal, which the daemon takes from the chief alone.
+func (c *Client) Propose(ctx context.Context, req model.ProposeRequest) (model.Proposed, error) {
+	var p model.Proposed
+	err := c.postJSON(ctx, "/v1/proposals", req, &p)
+	return p, err
+}
+
+// AcceptProposal does what proposal id shows, as you.
+func (c *Client) AcceptProposal(ctx context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error) {
+	var a model.ProposalAnswer
+	err := c.postJSON(ctx, "/v1/proposals/"+url.PathEscape(id)+"/accept", req, &a)
+	return a, err
+}
+
+// DeclineProposal declines proposal id.
+func (c *Client) DeclineProposal(ctx context.Context, id string) (model.ProposalAnswer, error) {
+	var a model.ProposalAnswer
+	err := c.call(ctx, c.http, requestTimeout, http.MethodPost, "/v1/proposals/"+url.PathEscape(id)+"/decline", nil, nil, &a)
+	return a, err
+}

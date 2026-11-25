@@ -253,10 +253,23 @@ type UsageSample struct {
 // its desk's own tokens.
 type ChiefStats struct {
 	StatsHead
-	Rows      []ErrandRow `json:"rows" jsonschema:"the card errands, by day unless asked"`
-	Memory    []MemoryDay `json:"memory" jsonschema:"memory's errands, booked to the desk, by day"`
-	Desk      []DeskDay   `json:"desk" jsonschema:"the desk's own tokens, its conversations', by day"`
-	Proposals []string    `json:"proposals" jsonschema:"proposals and the user's answers: none until attn has proposals"`
+	Rows      []ErrandRow   `json:"rows" jsonschema:"the card errands, by day unless asked"`
+	Memory    []MemoryDay   `json:"memory" jsonschema:"memory's errands, booked to the desk, by day"`
+	Desk      []DeskDay     `json:"desk" jsonschema:"the desk's own tokens, its conversations', by day"`
+	Proposals []ProposalRow `json:"proposals" jsonschema:"the chief's proposals made in the range, by kind, and how each was answered"`
+}
+
+// ProposalRow is the chief's proposals of one kind made in a range: made,
+// and how many of those were accepted, declined, expired, superseded, or
+// are open still.
+type ProposalRow struct {
+	Kind       ProposalKind `json:"kind" jsonschema:"field (a card's field) or status"`
+	Made       int64        `json:"made"`
+	Accepted   int64        `json:"accepted"`
+	Declined   int64        `json:"declined"`
+	Expired    int64        `json:"expired"`
+	Superseded int64        `json:"superseded" jsonschema:"replaced by a later proposal for the same agent and field"`
+	Open       int64        `json:"open" jsonschema:"waiting on the user still"`
 }
 
 // ErrandRow is one row of ChiefStats.

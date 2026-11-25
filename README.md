@@ -16,7 +16,7 @@ attn started with running too many agents at once and losing track of which one 
 - **Detail when you ask for it.** `d` opens what attn knows about an agent: its card, its transcript as it works, its subagents and background jobs, and its history.
 - **Search.** `/` narrows the board as you type. `:` or `ctrl+k` finds any action or agent, archived ones too.
 - **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage.
-- **A chief of staff.** `~` opens a Claude session that reads the board and can't change anything. Ask it what happened while you were away. It keeps a memory you can read and forget; with errands on, it also keeps each agent's card current, and changes shift by itself once you've been away, handing what it knew to the next desk.
+- **A chief of staff.** `~` opens a Claude session that reads the board. Ask it what happened while you were away. It writes its own lines on cards and proposes the rest, a title, a status, a line you wrote, which you accept with `y` or decline with `x`. It keeps a memory you can read and forget; with errands on, it also keeps each agent's card current, and changes shift by itself once you've been away, handing what it knew to the next desk.
 - **Your keys.** Every key can be rebound in `~/.attn/config.yaml`, or from `?` on the board.
 
 ## Requirements

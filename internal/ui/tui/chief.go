@@ -24,7 +24,8 @@ import (
 // Enter does for an attn-hosted agent; ctrl+\ returns. While it waits on
 // you unseen, its location-bar hint and the tab title say why (title.go).
 // Its view, a top-level view beside the board, opened by its key (4 by
-// default) or the palette's Chief, shows the desk and its life, its errands
+// default) or the palette's Chief, shows its proposals first while any wait
+// on you (proposals.go), then the desk and its life, its errands
 // (errands.go), and how to start it; n there starts a new desk, as attn
 // chief --new does, after the running one's turn ends.
 
@@ -236,9 +237,9 @@ func (m Model) chiefWaits() string {
 	return chiefWhy(m.chief.Desk.Because)
 }
 
-// openChief switches to the chief's view, its selection as you left it, and
-// fetches, since its errands are read only while it shows; there already,
-// it does nothing.
+// openChief switches to the chief's view, its selection as you left it (y
+// and x answering it as it shows), and fetches, since its errands are read
+// only while it shows; there already, it does nothing.
 func (m Model) openChief() (Model, tea.Cmd) {
 	if m.topViewShown() == viewChief {
 		return m, nil
@@ -249,7 +250,7 @@ func (m Model) openChief() (Model, tea.Cmd) {
 	}
 	m.archived = archivedView{}
 	m.leaveViews()
-	m.chiefOpen = true
+	m.chiefOpen, m.proposals.moved = true, ""
 	fetch := m.requestFetch()
 	return m, tea.Batch(closed, fetch)
 }
@@ -274,17 +275,20 @@ func (m Model) onChiefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.leaveViews()
 		return m, nil
 	}
-	n := len(m.chief.Desks)
-	if m.errands != nil {
-		n += len(m.errands.Errands)
-	}
+	n := m.chiefRows()
 	switch name := m.keys.in(model.KeyViewChief, k); name {
 	case keys.Back:
 		m.leaveViews()
 		return m, nil
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		m.errand.row, m.errand.start = moved(name, m.errand.row, m.errand.start, n, m.errandsRoom())
+		m.proposals.moved = ""
+	case keys.AcceptProposal, keys.DeclineProposal:
+		return m.answer(name == keys.AcceptProposal)
 	case keys.OpenErrandAgent:
+		if p, ok := m.proposalSelected(); ok {
+			return m.openAgent(model.Agent{ID: p.Agent, Title: p.Title}, tabOverview)
+		}
 		if d, ok := m.deskSelected(); ok && d.Resumable {
 			m.resuming = &d
 			return m, nil
@@ -309,7 +313,7 @@ func (m Model) chiefBody(w, h int) string {
 		faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 		return "\n" + lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render("loading the chief's desk…"))
 	}
-	lines := append(m.deskSection(w), m.desksSection(w)...)
+	lines := slices.Concat(m.proposalsSection(w), m.deskSection(w), m.desksSection(w))
 	lines = append(lines, m.errandsLines(w, max(h-len(lines), 1))...)
 	if start := append([]string{"", m.sectionTitle("HOW TO START IT")}, m.startLines(m.chief, w)...); len(lines)+len(start) <= h {
 		lines = append(lines, start...)
@@ -613,6 +617,10 @@ func (m Model) chiefKeys() []string {
 		label = "open the desk"
 	}
 	pairs := append(m.keys.pair(keys.Chief, label), m.keys.pair(keys.NewChief, "new desk")...)
+	if _, ok := m.proposalSelected(); ok {
+		pairs = slices.Concat(pairs, m.keys.pair(keys.AcceptProposal, "accept"), m.keys.pair(keys.DeclineProposal, "decline"),
+			m.keys.pair(keys.OpenErrandAgent, "its agent"))
+	}
 	if d, ok := m.deskSelected(); ok && d.Resumable {
 		pairs = append(pairs, m.keys.pair(keys.OpenErrandAgent, "resume it")...)
 	}
@@ -624,10 +632,11 @@ func (m Model) chiefKeys() []string {
 
 // deskSelected is the earlier desk the chief view's cursor is on.
 func (m Model) deskSelected() (model.ChiefDeskPast, bool) {
-	if m.errand.row >= len(m.chief.Desks) {
+	i := m.errand.row - len(m.proposals.list)
+	if i < 0 || i >= len(m.chief.Desks) {
 		return model.ChiefDeskPast{}, false
 	}
-	return m.chief.Desks[m.errand.row], true
+	return m.chief.Desks[i], true
 }
 
 // desksSection is the earlier desks, w cells wide, newest first, each with
@@ -639,7 +648,7 @@ func (m Model) desksSection(w int) []string {
 	}
 	lines := []string{m.sectionTitle("EARLIER DESKS")}
 	for i, d := range m.chief.Desks {
-		lines = append(lines, m.pastDeskRow(d, w, i == m.errand.row))
+		lines = append(lines, m.pastDeskRow(d, w, i+len(m.proposals.list) == m.errand.row))
 	}
 	if d := m.resuming; d != nil {
 		ask := lipgloss.NewStyle().Foreground(m.pal.stuck)

@@ -95,6 +95,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.followMove(msg.follow)
 	case reattachedMsg:
 		return m.onReattached(msg)
+	case proposalAnsweredMsg:
+		return m.onProposalAnswered(msg)
 	case actedMsg:
 		return m.onActed(msg)
 	case resumedMsg:
@@ -246,6 +248,7 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		if msg.errands != nil {
 			m.onErrands(*msg.errands)
 		}
+		m.takeProposals(msg.proposals)
 		switch {
 		case msg.hosts != nil:
 			m.hosts, m.hostsErr = msg.hosts, ""
@@ -536,8 +539,11 @@ func (m Model) onFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.form = nil
-	if !submit {
+	switch {
+	case !submit:
 		return m, nil
+	case f.proposal != nil:
+		return m, m.acceptCmd(*f.proposal, f.req.Process)
 	}
 	return m, m.actCmd(f.action, f.agent, f.req)
 }

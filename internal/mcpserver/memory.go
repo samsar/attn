@@ -29,8 +29,8 @@ type Memory interface {
 }
 
 // ChiefInstructions is what the chief's client tells its model about attn
-// mcp: the reads', then its memory's.
-const ChiefInstructions = instructions + memoryInstructions
+// mcp: the reads', its memory's, then its change tools'.
+const ChiefInstructions = instructions + memoryInstructions + proposalInstructions
 
 // memoryInstructions is what the chief's client tells its model about its
 // memory, beside the reads.

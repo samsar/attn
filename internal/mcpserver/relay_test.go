@@ -254,7 +254,7 @@ var protocols = []string{"2025-06-18", ""}
 func TestRelayServes(t *testing.T) {
 	for _, version := range protocols {
 		synctest.Test(t, func(t *testing.T) {
-			d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+			d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 			r := startRelay(t, d, version)
 			res, err := r.cs.ListTools(t.Context(), nil)
 			if err != nil {
@@ -298,9 +298,9 @@ func TestRelayReplaces(t *testing.T) {
 	for _, version := range protocols {
 		synctest.Test(t, func(t *testing.T) {
 			probeTool = ""
-			before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+			before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 			probeTool = "relay_probe"
-			probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+			probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 			d := newFakeDaemon(before)
 			r := startRelay(t, d, version)
 			pass(time.Second)
@@ -367,7 +367,7 @@ func changedList(t *testing.T, l model.MCPTools, name, description string) model
 // turn; a tool changed counts as changed.
 func TestRelayReplacesOnceInTenSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+		cat := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		d := newFakeDaemon(cat)
 		r := startRelay(t, d, "")
 		pass(time.Second)
@@ -423,7 +423,7 @@ func TestRelayRefusesABadList(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+				d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 				r := startRelay(t, d, "")
 				pass(time.Second)
 				d.set(model.MCPTools{Relay: 1, Fingerprint: "fp-bad", Tools: c.tools})
@@ -446,9 +446,9 @@ func TestRelayStaleCall(t *testing.T) {
 	defer func(was string) { probeTool = was }(probeTool)
 	synctest.Test(t, func(t *testing.T) {
 		probeTool = ""
-		before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+		before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		probeTool = "relay_probe"
-		probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+		probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		d := newFakeDaemon(probed)
 		r := startRelay(t, d, "")
 		pass(time.Second)
@@ -491,7 +491,7 @@ func TestRelayStaleCall(t *testing.T) {
 // most, none left over to ask later.
 func TestRelayAsksAgainWhileHeld(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 		r := startRelay(t, d, "")
 		pass(time.Second)
 		holding := func() int {
@@ -532,7 +532,7 @@ func TestRelayAsksAgainWhileHeld(t *testing.T) {
 // there ends, and the client's call returns.
 func TestRelayCallCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 		d.stalled = make(chan error, 1)
 		r := startRelay(t, d, "")
 		ctx, cancel := context.WithCancel(t.Context())
@@ -575,9 +575,9 @@ func TestRelayFollowsTheDaemon(t *testing.T) {
 	defer func(was string) { probeTool = was }(probeTool)
 	synctest.Test(t, func(t *testing.T) {
 		probeTool = ""
-		before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+		before := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		probeTool = "relay_probe"
-		probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}})
+		probed := newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
 		d := newFakeDaemon(before)
 		r := startRelay(t, d, "")
 		pass(time.Second)
@@ -644,7 +644,7 @@ func TestRelayFallsBack(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+				d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 				d.fail(c.err)
 				if c.stuck {
 					d.set(model.MCPTools{}) // its fingerprint the relay's none: held
@@ -685,7 +685,7 @@ func TestRelayFallsBack(t *testing.T) {
 // saying its tools change, with nothing on stderr.
 func TestRelayFirstListAskedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 		d.listErrs = []error{fmt.Errorf("get /v1/mcp/tools: %w", client.ErrDaemonUnreachable)}
 		start := time.Now()
 		r := startRelay(t, d, "")
@@ -706,7 +706,7 @@ func TestRelayFirstListAskedAgain(t *testing.T) {
 // request with it.
 func TestRelayEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}}))
+		d := newFakeDaemon(newCatalog(t, fixture(), chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}}))
 		r := startRelay(t, d, "")
 		pass(time.Second)
 		holding := func() int {

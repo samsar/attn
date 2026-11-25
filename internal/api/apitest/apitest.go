@@ -118,6 +118,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 		Harnesses:       n.Info().Harnesses,
 		DefaultHarness:  state.HarnessClaude,
 		ChiefHome:       chiefHome(desk),
+		Scrub:           chief.Scrub,
 		Store:           db,
 		Log:             slog.New(slog.DiscardHandler),
 	})

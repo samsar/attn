@@ -2,6 +2,8 @@
 2026-10-16: errands 14, done 12, failed 1, stale 1, for_turn 13, for_tripwire 1, tokens_in 120000, tokens_out 9000, tokens_cached 80000, fields_written 30, fields_yours 2, cost_usd 1.25
 the desk's own tokens:
 - 2026-10-16: responses 8, cache_read 300000, output 4000
+proposals:
+- field: made 5, accepted 2, declined 1, expired 1, open 1
 attn holds nothing for 2026-10-10
 note: attn counts only while its daemon runs.
 ---
@@ -28,7 +30,17 @@ note: attn counts only while its daemon runs.
   "notes": [
     "attn counts only while its daemon runs."
   ],
-  "proposals": [],
+  "proposals": [
+    {
+      "accepted": 2,
+      "declined": 1,
+      "expired": 1,
+      "kind": "field",
+      "made": 5,
+      "open": 1,
+      "superseded": 0
+    }
+  ],
   "rows": [
     {
       "cost_usd": 1.25,

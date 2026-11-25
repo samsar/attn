@@ -180,17 +180,21 @@ func (s *Service) Chief(ctx context.Context, sq model.StatsQuery) (model.ChiefSt
 	if err != nil {
 		return model.ChiefStats{}, err
 	}
+	proposals, err := s.proposals(ctx, q)
+	if err != nil {
+		return model.ChiefStats{}, err
+	}
 	out := model.ChiefStats{
 		StatsHead: s.head(q, more, coveredBy(c), []string{
 			"There are no card errands from before the chief's first one; after 30 days, attn keeps only their daily roll-up.",
 			"cost_usd is Claude's own estimate at API prices, not what a plan charges.",
-			"attn makes no proposals yet, so there are no answers to them.",
+			"proposals counts those made in the range by kind, from attn's records of the last 30 days; older ones aren't kept.",
 			"desk is the tokens of the desk's own conversations, as their responses' records give them.",
 		}),
 		Rows:      make([]model.ErrandRow, 0, len(rs)),
 		Memory:    memoryDays(c, chief),
 		Desk:      desk,
-		Proposals: []string{},
+		Proposals: proposals,
 	}
 	for _, r := range rs {
 		n := r.numbers
@@ -202,6 +206,26 @@ func (s *Service) Chief(ctx context.Context, sq model.StatsQuery) (model.ChiefSt
 			CostUSD:       float64(n[MetricErrandCostMicroUSD]) / 1e6,
 			FieldsWritten: n[MetricErrandFieldsWritten], FieldsYours: n[MetricErrandFieldsYours],
 		})
+	}
+	return out, nil
+}
+
+// proposals is the chief's proposals made in q's range, by kind and how each
+// was answered.
+func (s *Service) proposals(ctx context.Context, q query) ([]model.ProposalRow, error) {
+	tallies, err := s.o.Store.ProposalTallies(ctx, q.start, q.end)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.ProposalRow, 0, len(tallies))
+	for _, t := range tallies {
+		n := func(st model.ProposalState) int64 { return int64(t.ByState[st]) }
+		r := model.ProposalRow{
+			Kind: t.Kind, Accepted: n(model.ProposalAccepted), Declined: n(model.ProposalDeclined), Expired: n(model.ProposalExpired),
+			Superseded: n(model.ProposalSuperseded), Open: n(model.ProposalOpen),
+		}
+		r.Made = r.Accepted + r.Declined + r.Expired + r.Superseded + r.Open
+		out = append(out, r)
 	}
 	return out, nil
 }

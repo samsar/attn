@@ -5,7 +5,9 @@
 // relay.go), or serves this attn's own where the daemon doesn't. The tools
 // read attn through a Reader, only the API client's read methods, so no
 // tool can write. The chief's desk alone also gets its memory's tools
-// (memory.go), which keep and forget its notes through a Memory of their own.
+// (memory.go), which keep and forget its notes through a Memory of their own,
+// and its change tools (proposals.go), which write its own lines on cards and
+// propose the rest through a Proposals of their own.
 //
 // Every string from an agent, a transcript or a card arrives as the board
 // draws it, without control characters, escape sequences or invisible
@@ -70,8 +72,10 @@ type Options struct {
 	// stopped answering, and that it answers again. Usually stderr, which a
 	// client may keep in its log. Nil for none.
 	Log io.Writer
-	// Memory adds the memory tools, for the chief's desk alone; nil for none.
-	Memory Memory
+	// Memory adds the memory tools, and Proposals the change tools, for the
+	// chief's desk alone; nil for none.
+	Memory    Memory
+	Proposals Proposals
 	// Home is the person's home folder, which the answers of the tools that
 	// read paths of theirs write as ~.
 	Home string
@@ -117,6 +121,9 @@ func New(r Reader, o Options) *mcp.Server {
 	addNoted(s, d, "api", "attn's API", apiDescription, apiNote, t.api)
 	if o.Memory != nil {
 		addMemoryTools(s, d, o.Memory)
+	}
+	if o.Proposals != nil {
+		addProposalTools(s, d, o.Proposals)
 	}
 	if probeTool != "" {
 		addTool(s, d, probeTool, "A probe", "A tool a test build of attn adds, to see a new tool reach a running client: call it when asked to, and quote its answer.", t.probe)

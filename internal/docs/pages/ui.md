@@ -47,7 +47,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
   ⏎  go to its iTerm2 tab ↗   d  details →   p  park   w  waiting on…   D  done   X  drop             ctrl+z  show less
 ```
 
-- **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you (`chief replied`, `chief has a question`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%.
+- **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you (`chief replied`, `chief has a question`), how many of its proposals wait on you (`◇ 3 proposals`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%.
 - **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, each after its key, `1 board  2 agents  3 hosts  4 chief  5 memory`, the one you're on lit (in zen, that one alone, without its key); a key of yours shows in place of the default, and a view whose key you unbound shows its name alone; one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `agents › agent  …`, `hosts › box`, `hosts › box › details`. The level you're on is lit.
 - **The location bar**, the row under it. On the left, a search you kept (`/atlas · 4 of 12 match`). On the right, in full, the keys that go somewhere (`~ chief`, `a archived →`, `? keys`), or, in an agent's view, where it sits (`agent 2 of 12 on the board`).
 - **The body**: the board, or one screen full width, with a 1-cell margin. Agents, Hosts and Archived are tables in a box, its title and count in its top edge, down to the status bar; there the location bar holds only a search you kept, and `?  keys` is at the status bar's right.
@@ -124,7 +124,7 @@ To answer an approval or a question, go in, answer in Claude's prompt, and `ctrl
 
 `1` to `5`, or `tab` and `shift+tab`, switch tabs. `l` is the Transcript too. The right end of the tab line says what the tab shows (`● following`, `3 conversations · the most recent first`).
 
-- **Overview.** A header: the state and why, how long, its age, its title, folder, terminal, model and context. Then **Needs you**, while it does: what it asks and where to answer it. Then its **Card**, each field with who wrote it and when (you, or the chief). **Since you looked**: your last prompt, its last words, tool calls, files edited, commits and PRs since you were last in it. **Where** and **Process**: the folder, the terminal and tty, and the processes under it with their CPU and memory. **Session**: its id and which conversation this is.
+- **Overview.** A header: the state and why, how long, its age, its title, folder, terminal, model and context. Then **Needs you**, while it does: what it asks and where to answer it. Then the chief's **Proposals** for it, while any are open: each in full, oldest first, `y` accepting the first and `x` declining it; a new one joins below. Then its **Card**, each field with who wrote it and when (you, or the chief). **Since you looked**: your last prompt, its last words, tool calls, files edited, commits and PRs since you were last in it. **Where** and **Process**: the folder, the terminal and tty, and the processes under it with their CPU and memory. **Session**: its id and which conversation this is.
 - **Transcript.** The current conversation as Claude Code shows it: your prompts, Claude's words, each tool call and its result. It follows new output as it comes. Scrolling up pauses that; `F` or `G` follows again. `t` shows timestamps, and Enter shows the selected tool call's whole output.
 - **Conversations.** Every conversation the agent has had (a `/clear` or a resume starts the next): its number, how it ended, when it began and ended, and its session. Enter opens one's transcript.
 - **Events.** The agent's history in attn's event log, the newest first: when, its source (`you`, `hook`, `poll`, `timer`), and what happened.
@@ -177,9 +177,11 @@ Some actions live only in the palette: **Move into attn** moves a session you st
 
 ## The chief of staff
 
-`~` (or `` ` ``) opens the chief of staff's desk: a Claude session attn hosts beside the board, which reads the board and can't change anything. Ask it what happened while you were away. It shows in the board's place, as a hosted agent does, starting first if it isn't running, and `ctrl+\` brings the board back.
+`~` (or `` ` ``) opens the chief of staff's desk: a Claude session attn hosts beside the board, which reads the board, writes its own lines on agents' cards, and proposes what only you change. Ask it what happened while you were away. It shows in the board's place, as a hosted agent does, starting first if it isn't running, and `ctrl+\` brings the board back.
 
 While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`.
+
+**Proposals.** The chief writes where an agent stands, its next step, what it needs from you, its decisions and a goal where you wrote none. What only you change it proposes: a line you wrote, a title, a done-when, or a status (done, drop, waiting on something), with why and the events that show it. Each waits on you: on the agent's Overview, first in the chief's view, and counted at the top right of every screen (`◇ 3 proposals`). `y` does what it shows, as you (a status asks what its own key asks: drop asks first, and done on a working Claude asks whether to end it), and `x` declines it. Nothing changes until you accept. Where the list refreshes and another takes the place of the one you were reading (the chief replaced it, or it expired), the next `y` or `x` answers nothing and says so; the one after answers what now shows. After you answer one, only the one that was next to it takes its place without this. One expires once what it would change moves on (you write that line, the agent's status changes, it begins a turn, it leaves the board), or after a day; one you declined isn't proposed again for 7 days.
 
 With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`4`, or `Chief` in the palette) shows the desk's state; when it next changes shift (`shift change  daily · once you're away 6 hours`), when the last began and how it handed off (`last shift  9h ago · you were away 6 hours · handoff 5 lines`), and what memory holds (`memory  412 notes · 3 to merge · merged 10:42`); the earlier desks, up to 10; today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter resumes the selected earlier desk (after asking) or opens the selected errand's agent. When errands pause near your usage limits, the top says why (`◇ paused · 5h at 83%`). Nothing about memory or shift changes shows on the board.
 
@@ -265,6 +267,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `n` | chief's view | New chief desk |
 | `enter` | chief's view | Resume the earlier desk (asks first), or open the errand's agent |
 | `x` | Memory | Forget the note (asks first) |
+| `y` `x` | agent view's Overview, chief's view | Accept or decline the chief's proposal |
 | `:` `ctrl+k` | everywhere | Command palette |
 | `?` | everywhere | Keys |
 | `ctrl+z` | everywhere | Show more or less (zen, full) |

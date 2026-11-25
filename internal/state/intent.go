@@ -60,7 +60,13 @@ func (s *State) Act(id, action string, req model.ActionRequest, key string, now 
 func (s *State) ActAs(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time) (model.ActionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now = stamp(now)
+	return s.act(source, id, action, req, key, stamp(now), nil)
+}
+
+// act is ActAs under mu. With accepting, it is that proposal's effect: its
+// intent event names the proposal, and the proposal is accepted in the same
+// write.
+func (s *State) act(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time, accepting *store.Proposal) (model.ActionResult, error) {
 	hash, err := requestHash(req)
 	if err != nil {
 		return model.ActionResult{}, err
@@ -90,7 +96,11 @@ func (s *State) ActAs(source store.Source, id, action string, req model.ActionRe
 		}
 	}
 	b := newBatch()
-	rec, err := s.apply(b, a.rec, action, req, fate.claude, source, now)
+	var proposal string
+	if accepting != nil {
+		proposal = accepting.ID
+	}
+	rec, err := s.apply(b, a.rec, action, req, intentPayload{Claude: fate.claude, Proposal: proposal}, source, now)
 	if err != nil {
 		return model.ActionResult{}, err
 	}
@@ -120,6 +130,14 @@ func (s *State) ActAs(source store.Source, id, action string, req model.ActionRe
 	}
 	if fate.ends {
 		s.endHosted(b, a.rec, fate.ending, now)
+	}
+	if accepting != nil {
+		if err := accept(b, *accepting, a.rec, now); err != nil {
+			resumeEnded(false)
+			restartEnded(false)
+			moveEnded(false)
+			return model.ActionResult{}, err
+		}
 	}
 	b.request = &store.Request{Key: key, AgentID: id, Action: action, Hash: hash, At: now}
 	var res model.ActionResult
@@ -252,9 +270,10 @@ func checkProcess(action string, p model.ProcessChoice) error {
 }
 
 // apply works out what action, source's, does to rec and writes it to b;
-// claude is what an intent's event says became of its Claude when an agent attn
-// hosts is archived. Callers hold mu.
-func (s *State) apply(b *batch, rec store.Agent, action string, req model.ActionRequest, claude string, source store.Source, now time.Time) (store.Agent, error) {
+// said is what an intent's event says beside the change: what became of its
+// Claude when an agent attn hosts is archived, and the proposal it carries
+// out. Callers hold mu.
+func (s *State) apply(b *batch, rec store.Agent, action string, req model.ActionRequest, said intentPayload, source store.Source, now time.Time) (store.Agent, error) {
 	switch action {
 	case model.ActionEdit:
 		return s.editCard(b, rec, req, now)
@@ -271,7 +290,7 @@ func (s *State) apply(b *batch, rec store.Agent, action string, req model.Action
 	case req.Edits():
 		return store.Agent{}, refuse(ErrInvalid, "%s takes no title, goal or done_when", action)
 	}
-	return changeIntent(b, rec, to, now, source, intentPayload{Claude: claude})
+	return changeIntent(b, rec, to, now, source, said)
 }
 
 // intentFor returns the intent action sets, with its params checked.
@@ -353,6 +372,7 @@ func changeIntent(b *batch, rec store.Agent, to store.Intent, now time.Time, sou
 	}
 	p.From, p.To = rec.Intent, to
 	rec.Intent, rec.Due, rec.Exit, rec.ResumeFailed = to, false, "", ""
+	b.intents = append(b.intents, rec.ID)
 	return rec, b.event(rec, now, source, store.EventIntent, p)
 }
 
@@ -393,11 +413,12 @@ func (s *State) editCard(b *batch, rec store.Agent, req model.ActionRequest, now
 	if err != nil {
 		return store.Agent{}, err
 	}
-	return writeCard(b, rec, was, model.AuthorYou, errandNote{}, model.CardPatch{Title: req.Title, Goal: req.Goal, DoneWhen: req.DoneWhen}, now)
+	return writeCard(b, rec, was, model.AuthorYou, writeNote{}, model.CardPatch{Title: req.Title, Goal: req.Goal, DoneWhen: req.DoneWhen}, now)
 }
 
 // NextTimer returns when the next intent ends by itself, the next reply stops
-// waiting for Claude, or the next restart's save times out; zero for none.
+// waiting for Claude, the next restart's save times out, or the next proposal
+// expires; zero for none.
 func (s *State) NextTimer() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -412,12 +433,15 @@ func (s *State) NextTimer() time.Time {
 			next = u
 		}
 	}
+	if p := s.nextProposalExpiry(); !p.IsZero() && (next.IsZero() || p.Before(next)) {
+		next = p
+	}
 	return next
 }
 
 // Expire ends the intents whose time has come and reports whether anything a
 // client shows changed. An agent with no live run in sight becomes due, as the
-// reminder you asked for; it also expires replies and restarts.
+// reminder you asked for; it also expires replies, restarts and proposals.
 func (s *State) Expire(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -425,10 +449,11 @@ func (s *State) Expire(now time.Time) bool {
 	intents := s.expireIntents(now)
 	replies := s.expireReplies(now)
 	restarts := s.advanceRestarts(now)
-	if replies || restarts {
+	proposals := s.expireProposals(now)
+	if replies || restarts || proposals {
 		s.settle(true, now)
 	}
-	return intents || replies || restarts
+	return intents || replies || restarts || proposals
 }
 
 // expireIntents ends the intents whose time has come, as Expire describes.

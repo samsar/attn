@@ -2444,9 +2444,45 @@
           ]
         },
         "proposals": {
-          "description": "proposals and the user's answers: none until attn has proposals",
+          "description": "the chief's proposals made in the range, by kind, and how each was answered",
           "items": {
-            "type": "string"
+            "additionalProperties": false,
+            "properties": {
+              "accepted": {
+                "type": "integer"
+              },
+              "declined": {
+                "type": "integer"
+              },
+              "expired": {
+                "type": "integer"
+              },
+              "kind": {
+                "description": "field (a card's field) or status",
+                "type": "string"
+              },
+              "made": {
+                "type": "integer"
+              },
+              "open": {
+                "description": "waiting on the user still",
+                "type": "integer"
+              },
+              "superseded": {
+                "description": "replaced by a later proposal for the same agent and field",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "made",
+              "accepted",
+              "declined",
+              "expired",
+              "superseded",
+              "open"
+            ],
+            "type": "object"
           },
           "type": [
             "null",

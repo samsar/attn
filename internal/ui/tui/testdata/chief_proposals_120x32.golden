@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               ◇ 3 proposals  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+  the chief of staff's desk, beside the board                                                                   ?  keys 
+
+ PROPOSALS  3 wait on you                                                                                               
+ ▌token refresh, safe… where it stands → “the soak test …   5m  the soak test failed twice since                        
+  token refresh, safe… goal → “Refresh tokens without th…  40m  the soak test failed twice since                        
+  token refresh, safe… waiting on the design review         2h  it asked for a design review and stopped                
+                                                                                                                        
+ THE DESK                                                                                                               
+ state        ◆ needs you · turn done                                                                                   
+ since        1h ago                                                                                                    
+ harness      claude                                                                                                    
+ claude       2.1.304 · claude-opus-5-5                                                                                 
+ home         /Users/test/.attn/chief                                                                                   
+ config       /Users/test/.attn/chief-config/claude                                                                     
+ attach       attn attach chief                                                                                         
+                                                                                                                        
+ ERRANDS  0 of 0 today · 0 in · 0 out · 0 cached · $0.00                                                                
+ none yet: an agent's card is kept after its turn ends                                                                  
+                                                                                                                        
+ HOW TO START IT                                                                                                        
+ ~ shows the desk in the board's place, starting it first if none runs; ctrl+\ brings the board back                    
+ attn chief opens it in any terminal, resuming its last conversation; n, attn chief --new or the palette's New chief    
+ desk begins another, the one running ending once its turn does                                                         
+ attn restarts the desk by itself when attn's build, its prompt or the Claude installed changes, at its next safe       
+ point, its conversation going on                                                                                       
+ its words are prompt.md in its home, written again at each start; yours, prompt.local.md beside it, come after them    
+                                                                                                                        
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ~  open the desk   n  new desk   y  accept   x  decline   ⏎  its agent   esc  board ←               ctrl+z  show less 

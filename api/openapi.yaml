@@ -513,8 +513,18 @@ paths:
         at most, given as it is but for spaces around it, and a link
         with neither a URL nor a label is left out. Yours always win: a
         write by anyone but you to a field you wrote is refused (409
-        `yours`), until you clear it; this API writes as you, so only the
-        chief of staff's writes will meet it.
+        `yours`), until you clear it.
+
+        The chief's attn mcp (`X-Attn-Actor: chief`) writes as the chief:
+        where it stands, next step, what it needs from you (only while the
+        agent needs you), decisions and the goal, scrubbed of the secrets
+        attn knows, its event marked the desk's (`desk`). A title,
+        done-when, links or how it's going is refused (400). Each field you
+        wrote that it would change becomes a proposal instead, with the
+        body's `why`, in the same write, listed in the answer's
+        `proposals`. Its writes stop at 40 a desk turn and 300 a day, and
+        its proposals at 40 a turn, 100 a day and 50 open (429
+        `proposal-cap`).
       parameters:
         - name: id
           in: path
@@ -558,7 +568,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A write by someone other than you to a field you wrote (`yours`): yours always win, until you clear it. Nothing was written. The API writes as you, so none meets it until the chief of staff writes."
+          description: "A field the chief proposes was declined lately (`declined-recently`). Nothing was written."
           content:
             application/problem+json:
               schema:
@@ -571,6 +581,12 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "428":
           description: "The write names no version (`no-version`): If-Match, or `version` in the body."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: "The chief's write past a cap (`proposal-cap`); the detail says which."
           content:
             application/problem+json:
               schema:
@@ -1827,6 +1843,226 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/proposals:
+    get:
+      operationId: proposals
+      summary: The chief's proposals
+      description: |
+        The chief's proposals, newest first: open ones (`state=open`, the
+        default), those ended (`ended`: accepted, declined, expired or
+        superseded) or both (`all`); of one `agent` where asked; `limit`
+        at most (50, 200 at most), `before` reading on. Each gives its
+        agent and title, what it would do (a field's value beside the
+        value now, or a status), the chief's why and the events it names
+        in words, when it was made and expires, and where it stands.
+        Ended ones are kept 30 days.
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [open, ended, all]
+        - name: agent
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          description: The `before` an earlier answer gave.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The proposals.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposals"
+        "400":
+          description: A state or limit it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The `before` names no proposal.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: propose
+      summary: Propose a change, the chief's alone
+      description: |
+        The chief's attn mcp (`X-Attn-Actor: chief`) proposes what it may
+        not change itself, on an agent on the board: a field you wrote
+        (where it stands, next step, what it needs from you, decisions,
+        the goal), or the title or done-when whoever wrote them, as a
+        card's write would clean it and its secrets scrubbed; or a status,
+        done, drop or wait, checked as its action checks it. `why` is a
+        line (300 characters), `events` up to 5 of the agent's. One per
+        agent and target: the same one again is answered as kept (200), a
+        different one supersedes it. It expires 24 hours after it is made,
+        and sooner once its field is written, the agent's status set, the
+        agent begins a turn of its own or leaves the board. A proposal's
+        events are no news.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposeRequest"
+      responses:
+        "200":
+          description: The same one was open already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposed"
+        "201":
+          description: The proposal, kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposed"
+        "400":
+          description: "One attn won't keep (`bad-proposal`): the desk, an agent off the board, the health line or links, a status its action refuses, no why, events not the agent's; the detail says why."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such agent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "A field the chief writes itself (`not-yours`), or one you declined in the last 7 days (`declined-recently`), the detail saying when."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: "Past a cap (`proposal-cap`): 40 a desk turn, 100 a day, 50 open; the detail says which."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/proposals/{id}/accept:
+    post:
+      operationId: acceptProposal
+      summary: Accept a proposal, as you
+      description: |
+        Does what the proposal shows, once, as you, in one write with its
+        acceptance: a field written as yours at the card's version now,
+        its event naming the proposal; or a status through its action
+        under the idempotency key `proposal:<id>`, done or drop of an agent
+        attn hosts taking `process` as the action does. One accepted
+        already is answered as it is. One whose field or agent moved on is
+        expired as it is refused. The action's own refusals leave it open.
+        The chief's actor is refused.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptRequest"
+      responses:
+        "200":
+          description: What it did.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalAnswer"
+        "400":
+          description: A process for a field, or one done and drop don't know.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From the chief (`answer-is-yours`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such proposal.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Declined, expired or superseded (`proposal-ended`); its field or agent moved on (`proposal-stale`), expired now; or its action's refusal (`working`, `cant-end`, `ending`), which leaves it open."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/proposals/{id}/decline:
+    post:
+      operationId: declineProposal
+      summary: Decline a proposal
+      description: |
+        Declines it, changing nothing on its agent; the same one isn't
+        proposed again for 7 days. One declined already is answered as it
+        is. The chief's actor is refused.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The proposal, declined.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalAnswer"
+        "403":
+          description: "From the chief (`answer-is-yours`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such proposal.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Accepted, expired or superseded (`proposal-ended`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/asks/star:
     post:
       operationId: askedStar
@@ -2724,6 +2960,14 @@ components:
             - urn:attn:problem:no-tool
             - urn:attn:problem:no-actor
             - urn:attn:problem:relay-version
+            - urn:attn:problem:chief-only
+            - urn:attn:problem:bad-proposal
+            - urn:attn:problem:declined-recently
+            - urn:attn:problem:not-yours
+            - urn:attn:problem:proposal-cap
+            - urn:attn:problem:proposal-ended
+            - urn:attn:problem:proposal-stale
+            - urn:attn:problem:answer-is-yours
             - urn:attn:problem:internal
         title:
           type: string
@@ -3298,6 +3542,190 @@ components:
           description: The earlier desks' conversations, the newest first, 10 at most, the running one left out; empty, never absent.
           items:
             $ref: "#/components/schemas/ChiefDeskPast"
+        proposals:
+          $ref: "#/components/schemas/ChiefProposals"
+    Proposals:
+      type: object
+      required: [seq, proposals]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        proposals:
+          type: array
+          description: Newest first.
+          items:
+            $ref: "#/components/schemas/Proposal"
+        before:
+          type: string
+          description: Older ones match too; pass this as before to read them.
+    Proposal:
+      type: object
+      description: "A change the chief proposed, which waits on you: a field's (`field`) or a status (`status`)."
+      required: [id, agent, title, kind, target, does, why, evidence, by, made_at, expires_at, state]
+      properties:
+        id:
+          type: string
+        agent:
+          type: string
+        title:
+          type: string
+          description: The agent's title.
+        kind:
+          type: string
+          enum: [field, status]
+        target:
+          type: string
+          description: The field's name, or empty for a status.
+        does:
+          type: string
+          description: What it would do, in words.
+        field:
+          $ref: "#/components/schemas/FieldChange"
+        status:
+          $ref: "#/components/schemas/StatusChange"
+        why:
+          type: string
+        evidence:
+          type: array
+          items:
+            type: object
+            required: [seq, words]
+            properties:
+              seq:
+                type: integer
+                format: int64
+              words:
+                type: string
+        by:
+          $ref: "#/components/schemas/Author"
+        made_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [open, accepted, declined, expired, superseded]
+        detail:
+          type: string
+          description: attn's words for why it ended.
+        ended_at:
+          type: string
+          format: date-time
+    FieldValue:
+      type: object
+      description: A card field's value as a proposal carries it, text or a list's items.
+      properties:
+        text:
+          type: string
+        items:
+          type: array
+          items:
+            type: string
+    FieldChange:
+      type: object
+      required: [name, to, now]
+      properties:
+        name:
+          type: string
+        to:
+          $ref: "#/components/schemas/FieldValue"
+        now:
+          $ref: "#/components/schemas/FieldValue"
+        now_by:
+          $ref: "#/components/schemas/Author"
+    StatusChange:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [done, drop, wait]
+        "on":
+          type: string
+          enum: [ci, review, agent, quota, time, other]
+        until:
+          type: string
+          format: date-time
+        note:
+          type: string
+    ProposeRequest:
+      type: object
+      additionalProperties: false
+      required: [agent, kind, why]
+      properties:
+        agent:
+          type: string
+        kind:
+          type: string
+          description: "`field` or `status`."
+        field:
+          type: string
+        value:
+          type: string
+        items:
+          type: array
+          description: For `decisions`, every decision it would hold; required there, and an empty list clears them.
+          items:
+            type: string
+        status:
+          $ref: "#/components/schemas/StatusChange"
+        why:
+          type: string
+        events:
+          type: array
+          maxItems: 5
+          items:
+            type: integer
+            format: int64
+    Proposed:
+      type: object
+      required: [proposal]
+      properties:
+        proposal:
+          $ref: "#/components/schemas/Proposal"
+        repeat:
+          type: boolean
+          description: The same one was open already.
+        superseded:
+          type: string
+          description: The proposal it took the place of.
+    AcceptRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        process:
+          type: string
+          enum: [end, keep]
+    ProposalAnswer:
+      type: object
+      required: [proposal]
+      properties:
+        proposal:
+          $ref: "#/components/schemas/Proposal"
+        card:
+          $ref: "#/components/schemas/Card"
+        action:
+          $ref: "#/components/schemas/ActionResult"
+    ChiefProposals:
+      type: object
+      description: The chief's proposals that wait on you, and the last of its proposals or writes refused past a cap today.
+      required: [open]
+      properties:
+        open:
+          type: integer
+        capped:
+          type: object
+          required: [at, why]
+          properties:
+            at:
+              type: string
+              format: date-time
+            why:
+              type: string
+              description: attn's words for the cap.
     Memory:
       type: object
       required: [seq, scopes, notes, due, unreached]
@@ -4177,6 +4605,11 @@ components:
           description: Its latest writes, the newest first, 10 at most; empty, never absent, when there are none.
           items:
             $ref: "#/components/schemas/CardVersion"
+        proposals:
+          type: array
+          description: What a write by the chief made of the fields you wrote, which wait on you; only a write answers it.
+          items:
+            $ref: "#/components/schemas/Proposed"
     TextField:
       type: object
       description: "A text field of a card: where it stands is a line; next_step and needs (what it needs from you) say a few sentences. by, at and version are absent for a field nothing wrote; at and version for Claude's own title."
@@ -4339,6 +4772,9 @@ components:
               type: string
             why:
               type: string
+        why:
+          type: string
+          description: "The chief's alone: why it would change each field you wrote, which its write proposes instead. Refused from you, 400."
     Facts:
       type: object
       description: What an agent's current conversation says since you last looked, read with no model. `prs` is the pull requests it linked first since, as Claude Code's own records say, absent for a harness that records none (OpenCode).

@@ -114,6 +114,7 @@ func (s *State) commitMerging(b *batch, now time.Time) error {
 	for _, m := range b.merges {
 		s.log.Info("merged agent", "from", m.from, "into", m.into, "run", m.run)
 		s.moveReplies(m.from, m.into)
+		s.moveProposals(m.from, m.into)
 		s.moveHosted(m.from, m.into)
 		s.moveRestarts(m.from, m.into)
 		s.mergeMoves(m.from, m.into)
@@ -246,6 +247,9 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 		if _, err := s.clearHealth(b, a.rec, now); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := s.observedProposals(b, next, now); err != nil {
+		return nil, nil, err
 	}
 	return next, b, nil
 }
@@ -622,10 +626,14 @@ func (s *State) runRules(b *batch, a agent, found how, back bool, now time.Time)
 // startedRunning reports whether a's run started a turn of its own since its
 // last observation and after you set its intent. A turn already running, or
 // begun before you set it, doesn't count.
-func (s *State) startedRunning(a agent) bool {
+func (s *State) startedRunning(a agent) bool { return s.beganTurn(a, a.rec.Intent.At) }
+
+// beganTurn reports whether a's run started a turn of its own since its last
+// observation and after after. Callers hold mu.
+func (s *State) beganTurn(a agent, after time.Time) bool {
 	from, ok := s.before(a)
 	ownTurn := a.activity == model.ActivityRunning && !a.background
-	return ok && (from.activity != model.ActivityRunning || from.background) && ownTurn && a.since.After(a.rec.Intent.At)
+	return ok && (from.activity != model.ActivityRunning || from.background) && ownTurn && a.since.After(after)
 }
 
 // needsYouAgain reports whether a's run came to need you since its last

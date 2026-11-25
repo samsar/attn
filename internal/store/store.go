@@ -435,6 +435,7 @@ type Store interface {
 	// Looks returns your looks as last kept, zero before any.
 	Looks(ctx context.Context) (Looks, error)
 	Asks
+	Proposals
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
 	// irreversible change, and returns the copy's path.
@@ -521,6 +522,10 @@ type Tx interface {
 	// agent, once PutHosted names it, becomes its desk row's.
 	PutChiefDesk(d ChiefDesk) error
 	PutLooks(l Looks) error
+	// PutProposal stores p's current state, by id; its agent, kind, target,
+	// payload, hash, why, evidence, maker and what it was made against
+	// come from its first write.
+	PutProposal(p Proposal) error
 }
 
 // Usage window names, as usage_samples stores them.

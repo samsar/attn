@@ -104,6 +104,10 @@ func (m Model) agentLines(a model.Agent, w int) []string {
 		lines = append(lines, "")
 		lines = append(lines, m.needsYou(a, w)...)
 	}
+	if proposals := m.proposalLines(a.ID, w); len(proposals) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, proposals...)
+	}
 	if w >= twoColumns {
 		cw := (w - sectionGap) / 2
 		lines = append(lines, "")

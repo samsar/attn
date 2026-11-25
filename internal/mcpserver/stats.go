@@ -237,8 +237,14 @@ func (t tools) statsChief(ctx context.Context, in statsIn) (string, model.ChiefS
 			num{"responses", d.Responses}, num{"input", d.Input}, num{"cache_write", d.CacheWrite}, num{"cache_read", d.CacheRead},
 			num{"output", d.Output}))
 	}
+	if len(out.Proposals) > 0 {
+		lines = append(lines, "proposals:")
+	}
 	for i := range out.Proposals {
-		out.Proposals[i] = clean(out.Proposals[i])
+		p := &out.Proposals[i]
+		p.Kind = model.ProposalKind(clean(string(p.Kind)))
+		lines = append(lines, "- "+string(p.Kind)+rowText(model.StatsKeys{}, num{"made", p.Made}, num{"accepted", p.Accepted},
+			num{"declined", p.Declined}, num{"expired", p.Expired}, num{"superseded", p.Superseded}, num{"open", p.Open}))
 	}
 	return statsText(out.StatsHead, lines), out, nil
 }

@@ -84,6 +84,17 @@ type Chief struct {
 	// Desks are the earlier desks' conversations, the newest first, 10 at
 	// most, each resumable unless its transcript is gone.
 	Desks []ChiefDeskPast `json:"desks"`
+	// Proposals counts the chief's proposals that wait on you.
+	Proposals *ChiefProposals `json:"proposals,omitempty"`
+}
+
+// ProposalsOpen is how many of the chief's proposals wait on you: none
+// where the daemon keeps none.
+func (c Chief) ProposalsOpen() int {
+	if c.Proposals == nil {
+		return 0
+	}
+	return c.Proposals.Open
 }
 
 // ChiefLifecycle is the running desk's life: when it last started (a

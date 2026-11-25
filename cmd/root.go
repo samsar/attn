@@ -203,6 +203,16 @@ func printSnapshot(ctx context.Context, d deps, size, agent, tab string, archive
 	} else {
 		f.Keys = &km
 	}
+	if ch, err := c.Chief(ctx); err == nil {
+		f.Chief = &ch
+		if ch.ProposalsOpen() > 0 {
+			p, err := c.Proposals(ctx, model.ProposalsQuery{State: model.ProposalsOpen})
+			if err != nil {
+				fmt.Fprintf(d.stderr, "attn: no proposals: %v\n", err)
+			}
+			f.Proposals = p.Proposals
+		}
+	}
 	if archived {
 		v, err := c.Archived(ctx, "")
 		if err != nil {

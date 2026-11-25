@@ -467,6 +467,27 @@ func TestChief(t *testing.T) {
 				return err
 			}
 		}
+		// Proposals: two of a field's, one of them answered, and a status
+		// one; one made before the range is left out.
+		for i, p := range []struct {
+			kind  model.ProposalKind
+			state model.ProposalState
+			at    time.Time
+		}{
+			{model.ProposalField, model.ProposalAccepted, at(1, 10, 0)},
+			{model.ProposalField, model.ProposalOpen, at(2, 10, 0)},
+			{model.ProposalStatus, model.ProposalDeclined, at(2, 11, 0)},
+			{model.ProposalStatus, model.ProposalExpired, at(-5, 11, 0)},
+		} {
+			row := store.Proposal{ID: fmt.Sprintf("p-%012d", i), AgentID: "a-api", Kind: p.kind, Payload: "{}", Hash: "h", Why: "y", By: model.AuthorChief,
+				Against: "x", State: p.state, MadeAt: p.at, ExpiresAt: p.at.Add(24 * time.Hour)}
+			if p.state != model.ProposalOpen {
+				row.EndedAt = p.at.Add(time.Hour)
+			}
+			if err := tx.PutProposal(row); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -482,6 +503,13 @@ func TestChief(t *testing.T) {
 	}
 	if fmt.Sprint(got.Rows) != fmt.Sprint(want) {
 		t.Errorf("errands %+v\nwant %+v", got.Rows, want)
+	}
+	proposals := []model.ProposalRow{
+		{Kind: model.ProposalField, Made: 2, Accepted: 1, Open: 1},
+		{Kind: model.ProposalStatus, Made: 1, Declined: 1},
+	}
+	if fmt.Sprint(got.Proposals) != fmt.Sprint(proposals) {
+		t.Errorf("proposals %+v\nwant %+v", got.Proposals, proposals)
 	}
 }
 

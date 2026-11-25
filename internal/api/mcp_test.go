@@ -69,8 +69,8 @@ func TestMCPToolsList(t *testing.T) {
 	if len(yourNames) != yourTools || slices.ContainsFunc(yourNames, func(n string) bool { return strings.HasPrefix(n, "memory_") }) {
 		t.Errorf("your tools %q, want the reads", yourNames)
 	}
-	if len(chiefNames) != yourTools+5 || !slices.Contains(chiefNames, "memory_forget") || !slices.IsSorted(chiefNames) {
-		t.Errorf("the chief's tools %q, want the reads and memory's, in name order", chiefNames)
+	if len(chiefNames) != yourTools+8 || !slices.Contains(chiefNames, "memory_forget") || !slices.Contains(chiefNames, "propose") || !slices.IsSorted(chiefNames) {
+		t.Errorf("the chief's tools %q, want the reads, memory's and its change tools, in name order", chiefNames)
 	}
 	if yours.Relay != model.Relay || yours.Fingerprint == "" || yours.Fingerprint == chiefs.Fingerprint ||
 		!strings.Contains(chiefs.Instructions, "memory_") || strings.Contains(yours.Instructions, "memory_") {
@@ -290,7 +290,7 @@ func TestMCPChiefsUnasked(t *testing.T) {
 
 	c.startedBeforeRelay(t)
 	c.rebuilt(deskBuild)
-	if names := served(); slices.Contains(names, "memory_forget") || len(names) != yourTools+4 {
+	if names := served(); slices.Contains(names, "memory_forget") || len(names) != yourTools+7 {
 		t.Errorf("the chief's tools %q, its desk asking nothing: want memory_forget left out", names)
 	}
 	if rec := c.callOf(t, "chief", "memory_forget", `{"scope":"you","pos":0}`); rec.Code != http.StatusNotFound {

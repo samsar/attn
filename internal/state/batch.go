@@ -44,6 +44,12 @@ type batch struct {
 	// desks are the desk conversations begun, and looks your looks to keep.
 	desks []store.ChiefDesk
 	looks *store.Looks
+	// proposals are the chief's proposals to store as they are now; intents
+	// the agents whose intent the batch changes, and accepting the proposal
+	// whose effect it writes, which what that effect moves leaves alone.
+	proposals []store.Proposal
+	intents   []string
+	accepting string
 	// respond, when set, builds the response stored with the idempotency key,
 	// once the events have their seqs; request is filled in with it.
 	respond func(b *batch) ([]byte, error)
@@ -84,7 +90,7 @@ func (b *batch) empty() bool {
 	return len(b.events) == 0 && len(b.agents) == 0 && len(b.cardFields) == 0 && len(b.cardVersions) == 0 && len(b.runs) == 0 &&
 		len(b.ended) == 0 && len(b.convs) == 0 && len(b.merges) == 0 && len(b.ops) == 0 && len(b.hosted) == 0 &&
 		len(b.args) == 0 && len(b.errands) == 0 && len(b.samples) == 0 && len(b.hostLogs) == 0 && len(b.forget) == 0 &&
-		len(b.desks) == 0 && b.looks == nil && b.request == nil
+		len(b.desks) == 0 && b.looks == nil && len(b.proposals) == 0 && b.request == nil
 }
 
 // save writes rec, except its card.
@@ -201,6 +207,11 @@ func (b *batch) write(tx store.Tx) error {
 			return err
 		}
 	}
+	for _, p := range b.proposals {
+		if err := tx.PutProposal(p); err != nil {
+			return err
+		}
+	}
 	if b.respond == nil {
 		return nil
 	}
@@ -224,6 +235,9 @@ func news(source store.Source) bool {
 // Callers hold mu.
 func (s *State) commit(b *batch, now time.Time) error {
 	s.looked(b, now)
+	if err := s.proposalsMoved(b, now); err != nil {
+		return err
+	}
 	if b.empty() {
 		return nil
 	}
@@ -238,6 +252,7 @@ func (s *State) commit(b *batch, now time.Time) error {
 	if b.looks != nil {
 		s.looksKept = *b.looks
 	}
+	s.keepProposals(b)
 	for _, h := range b.hosted {
 		if h.State == store.HostedLive {
 			s.hosted[h.RunID] = h
@@ -319,21 +334,27 @@ type (
 		From store.Intent `json:"from"`
 		To   store.Intent `json:"to"`
 		// Why says what changed it when you didn't; Claude says what became of
-		// a hosted agent's Claude when you archived it.
-		Why    string `json:"why,omitempty"`
-		Claude string `json:"claude,omitempty"`
+		// a hosted agent's Claude when you archived it; Proposal names the
+		// proposal of the chief's you accepted to set it.
+		Why      string `json:"why,omitempty"`
+		Claude   string `json:"claude,omitempty"`
+		Proposal string `json:"proposal,omitempty"`
 	}
 	seenPayload struct {
 		Through int64 `json:"through"`
 	}
 	// cardPayload is a card write: the version and fields; the event's source
 	// is the author. A chief errand's write names the errand and how many
-	// secrets were scrubbed (never what they were).
+	// secrets were scrubbed (never what they were); Desk marks a write of the
+	// chief's desk, and Proposal names the proposal of the chief's whose
+	// words you accepted.
 	cardPayload struct {
 		Version  int64    `json:"version"`
 		Fields   []string `json:"fields"`
 		Errand   string   `json:"errand,omitempty"`
 		Scrubbed int      `json:"scrubbed,omitempty"`
+		Desk     bool     `json:"desk,omitempty"`
+		Proposal string   `json:"proposal,omitempty"`
 	}
 	// editedPayload is a card edit from before cards had versions, which kept
 	// the title, goal and done-when, from and to.

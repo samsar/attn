@@ -671,6 +671,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	exchanges = append(exchanges, statsExchanges(t)...)
 	// The chief's memory, and a shift change.
 	exchanges = append(exchanges, memoryExchanges(t)...)
+	// The chief's proposals.
+	exchanges = append(exchanges, proposalExchanges(t)...)
 	// attn mcp's tools, as a relay is served them.
 	exchanges = append(exchanges, mcpExchanges(t)...)
 
@@ -833,6 +835,8 @@ func responseSchema(t *testing.T, doc *openapi3.T, ex exchange) *openapi3.Schema
 		path = "/v1/agents/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
 	case strings.HasPrefix(path, "/v1/agents/"):
 		path = "/v1/agents/{id}"
+	case strings.HasPrefix(path, "/v1/proposals/"):
+		path = "/v1/proposals/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
 	}
 	item := doc.Paths.Find(path)
 	if item == nil {

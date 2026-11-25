@@ -52,6 +52,14 @@ const (
 	problemNoTool           = model.ProblemNoTool
 	problemNoActor          = model.ProblemNoActor
 	problemRelayVersion     = model.ProblemRelayVersion
+	problemChiefOnly        = model.ProblemChiefOnly
+	problemBadProposal      = model.ProblemBadProposal
+	problemDeclinedRecently = model.ProblemDeclinedRecently
+	problemNotYours         = model.ProblemNotYours
+	problemProposalCap      = model.ProblemProposalCap
+	problemProposalEnded    = model.ProblemProposalEnded
+	problemProposalStale    = model.ProblemProposalStale
+	problemAnswerIsYours    = model.ProblemAnswerIsYours
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -93,6 +101,14 @@ var problemTitles = map[string]string{
 	problemNoTool:           "attn mcp's tools have no such tool",
 	problemNoActor:          "the daemon serves that actor no tools",
 	problemRelayVersion:     "the daemon doesn't serve that relay",
+	problemChiefOnly:        "only the chief proposes",
+	problemBadProposal:      "attn won't keep that proposal",
+	problemDeclinedRecently: "the person declined that lately",
+	problemNotYours:         "the person didn't write that field",
+	problemProposalCap:      "past a cap on the chief's proposals or writes",
+	problemProposalEnded:    "the proposal has ended",
+	problemProposalStale:    "what the proposal was made against moved on",
+	problemAnswerIsYours:    "the person answers proposals",
 	problemInternal:         "internal error",
 }
 

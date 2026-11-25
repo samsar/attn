@@ -120,6 +120,9 @@ type Card struct {
 	Links     Field[[]Link]     `json:"links"`
 	Health    Field[HealthLine] `json:"health"`
 	Versions  []CardVersion     `json:"versions"`
+	// Proposals are what a write by the chief made of the fields you
+	// wrote, which wait on you; only a write answers them.
+	Proposals []Proposed `json:"proposals,omitempty"`
 }
 
 // TextField is c's text field called name, nil for a non-text or unknown
@@ -175,7 +178,9 @@ type CardVersion struct {
 // CardPatch is the body of PATCH /v1/agents/{id}/card. A nil field is
 // left alone and an empty one cleared. Version (or If-Match) is the version
 // the card was read at. Writing Claude's own title makes the card follow
-// Claude's again. You can clear the health line, not write it.
+// Claude's again. You can clear the health line, not write it. Why is the
+// chief's alone: why it would change each field you wrote, which its write
+// proposes instead.
 type CardPatch struct {
 	Version   *int64      `json:"version,omitempty"`
 	Title     *string     `json:"title,omitempty"`
@@ -187,6 +192,7 @@ type CardPatch struct {
 	Decisions *[]string   `json:"decisions,omitempty"`
 	Links     *[]Link     `json:"links,omitempty"`
 	Health    *HealthLine `json:"health,omitempty"`
+	Why       string      `json:"why,omitempty"`
 }
 
 // Writes reports whether p writes any field.

@@ -52,9 +52,9 @@ OpenCode's "environment"). attn writes no client's config.
 The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
 which says so with every request: the daemon serves it the chief's
 tools, and its log names the chief beside attn-mcp. It gets the same
-reads, and its memory's tools beside them (memory_wake, memory_recall,
-memory_zoom, memory_note and memory_forget), which no other attn mcp
-serves.`,
+reads, its memory's tools beside them (memory_wake, memory_recall,
+memory_zoom, memory_note and memory_forget), and its change tools
+(write_card, propose and proposals), which no other attn mcp serves.`,
 		Args: func(_ *cobra.Command, _ []string) error {
 			if as != "" && as != chiefRef {
 				return fmt.Errorf("attn mcp --as takes chief, not %q", as)
@@ -73,7 +73,7 @@ serves.`,
 			}
 			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr, Home: d.getenv("HOME")}
 			if as == chiefRef {
-				o.Memory = c
+				o.Memory, o.Proposals = c, c
 			}
 			return mcpserver.Relay(ctx, c, c, o, d.stdin, d.stdout)
 		},

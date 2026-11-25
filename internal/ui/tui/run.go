@@ -231,6 +231,10 @@ type Frame struct {
 	Conversations *model.Conversations
 	Events        *model.AgentEvents
 	Work          *model.Work
+	// Chief is the chief's desk, nil for a daemon that hosts none, with its
+	// open Proposals.
+	Chief     *model.Chief
+	Proposals []model.Proposal
 }
 
 // Snapshot renders one frame at w×h as of now, without ANSI styling, for
@@ -240,6 +244,10 @@ func Snapshot(f Frame, w, h int, now time.Time) string {
 	m.takeKeys(f.Keys)
 	if f.Keys != nil {
 		m.takeView(f.Keys.View)
+	}
+	if f.Chief != nil {
+		m.chief = cleanChief(*f.Chief)
+		m.takeProposals(&proposalsMsg{proposals: model.Proposals{Proposals: f.Proposals}})
 	}
 	m.setData(&f.Board, f.Status, &f.Usage, now)
 	if f.Archived != nil {
