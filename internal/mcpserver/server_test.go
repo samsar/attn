@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,9 @@ type fakeReader struct {
 	// statement.
 	stats map[string]any
 	sql   model.SQLResult
+	keys  model.KeyMap
+	hosts model.Hosts
+	diag  model.Diagnosis
 	err   error
 
 	mu    sync.Mutex
@@ -157,6 +161,14 @@ func (f *fakeReader) SQL(_ context.Context, statement string) (model.SQLResult, 
 	}
 	var out model.SQLResult
 	return out, json.Unmarshal(b, &out)
+}
+
+func (f *fakeReader) Keys(context.Context) (model.KeyMap, error) { return f.keys, f.read("keys") }
+
+func (f *fakeReader) Hosts(context.Context) (model.Hosts, error) { return f.hosts, f.read("hosts") }
+
+func (f *fakeReader) Doctor(context.Context) (model.Diagnosis, error) {
+	return f.diag, f.read("doctor")
 }
 
 // notFound is the daemon's answer for an agent it doesn't know.
@@ -280,6 +292,9 @@ func fixture() *fakeReader {
 		}}},
 		stats: statsFixture(),
 		sql:   sqlFixture(),
+		keys:  keysFixture(),
+		hosts: hostsFixture(),
+		diag:  diagnosisFixture(),
 		status: model.Status{
 			Trust:  model.Trust{Level: model.TrustOK, Summary: "all 3 agents reporting"},
 			Agents: model.AgentCounts{Total: 3, Reporting: 3},
@@ -347,10 +362,22 @@ func textOfResult(t *testing.T, res *mcp.CallToolResult) string {
 	return tc.Text
 }
 
+// yourTools are the tools of every attn mcp, by name; the chief's adds
+// memory's five.
+var yourTools = []string{
+	"agent", "agent_events", "agent_text", "agent_work", "api", "archived", "board", "changes_since", "docs", "doctor", "keys", "sql",
+	"stats_agents", "stats_chief", "stats_time", "stats_tokens", "stats_usage", "stats_waits", "status", "usage",
+}
+
+// notes are the tools whose answers aren't agents' words, and the note
+// each description ends in instead of dataNote.
+var notes = map[string]string{"docs": docsNote, "api": apiNote, "keys": configNote, "doctor": configNote}
+
 // The tools a client lists, with names, schemas and descriptions as
 // testdata/tools.golden has them (the end-to-end test reads it too); each is
-// read-only and closed-world, and says its agents' text is data. The server
-// advertises only tools, on every protocol revision.
+// read-only and closed-world, and says its agents' text is data, or the
+// note of what it reads. The server advertises only tools, on every
+// protocol revision.
 func TestToolList(t *testing.T) {
 	for _, version := range []string{"", "2025-06-18"} {
 		cs := connect(t, fixture(), version)
@@ -361,18 +388,15 @@ func TestToolList(t *testing.T) {
 		names := make([]string, 0, len(res.Tools))
 		for _, tool := range res.Tools {
 			names = append(names, tool.Name)
-			if a := tool.Annotations; a == nil || !a.ReadOnlyHint || a.OpenWorldHint == nil || *a.OpenWorldHint || !strings.HasSuffix(tool.Description, dataNote) {
+			if a := tool.Annotations; a == nil || !a.ReadOnlyHint || a.OpenWorldHint == nil || *a.OpenWorldHint || !strings.HasSuffix(tool.Description, cmp.Or(notes[tool.Name], dataNote)) {
 				t.Errorf("%s: annotations %+v, description %q", tool.Name, a, tool.Description)
 			}
 			if tool.OutputSchema == nil {
 				t.Errorf("%s has no output schema", tool.Name)
 			}
 		}
-		if want := []string{
-			"agent", "agent_events", "agent_text", "agent_work", "archived", "board", "changes_since", "sql",
-			"stats_agents", "stats_chief", "stats_time", "stats_tokens", "stats_usage", "stats_waits", "status", "usage",
-		}; !slices.Equal(names, want) {
-			t.Errorf("tools %q, want %q", names, want)
+		if !slices.Equal(names, yourTools) {
+			t.Errorf("tools %q, want %q", names, yourTools)
 		}
 		b, err := json.MarshalIndent(res.Tools, "", "  ")
 		if err != nil {

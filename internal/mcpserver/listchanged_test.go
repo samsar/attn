@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Hosts' states say clock times, which are local: pin the zone so the
+	// answers match anywhere.
+	time.Local = time.UTC
 	os.Exit(m.Run())
 }
 

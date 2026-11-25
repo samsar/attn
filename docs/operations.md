@@ -20,7 +20,7 @@ attn doctor                                 # checks all of the above
 
 - **Put attn on your PATH first.** `attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, so no session's PATH can choose another attn. A link in a directory already on your PATH (`~/.local/bin`, `~/bin`) is where to put it; if you move attn later, run `attn install hooks` again. Avoid directories another tool regenerates, such as asdf's shims.
 - **`attn install hooks`** refuses unless the `attn` on your PATH is the one you run it with.
-- **`attn doctor`** checks that attn on your PATH is this one, that every hook is installed and not turned off, that `claude` and tmux are found, whether the daemon runs, and how hook events reach it. It changes nothing, never starts the daemon, and exits 1 when something is broken.
+- **`attn doctor`** checks that attn on your PATH is this one, that every hook is installed and not turned off, that `claude` and tmux are found and Claude is signed in, whether the daemon runs, and how hook events reach it; with the daemon running, also the chief of staff, its errands and each host. It changes nothing, never starts the daemon, and exits 1 when something is broken. "What `attn doctor` says", under Troubleshooting, says what each line means. `attn doctor --json` answers the same in JSON, within 9 s (a check still waiting by then says so), and exits 0 once it has.
 - **Without hooks** attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
 
 ## The daemon
@@ -285,7 +285,7 @@ vm: added to config.yaml; restarted the daemon; vm connected
 - **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
 - **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
 - **One change at a time:** `add`, `take`, `remove` and the daemon's upgrades of a host wait for each other; a command that waits says so, and ctrl+c stops it.
-- **Not yet:** a Hosts view on the board; a host's agents resumed by attn by itself after its tmux was lost (`u` resumes each); a pasted sign-in token.
+- **Not yet:** a host's agents resumed by attn by itself after its tmux was lost (`u` resumes each); a pasted sign-in token.
 
 - **The name:** lower-case letters, digits and `-`, at most 32, never `local`. It is part of the host's agents' ids, so renaming a host makes new agents.
 - **An exec host's command** runs as given, its first word an absolute path or a command on the daemon's PATH. It runs without the daemon's `ATTN_HOME`: give the node's in the command.
@@ -419,13 +419,15 @@ claude mcp add attn -- "$(command -v attn)" mcp            # --scope user for ev
 
 For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`. With `ATTN_HOME` set, pass it to the client too. attn writes no client's config.
 
-- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`. The chief's own `attn mcp --as chief` adds its memory's five tools, which no other serves: `memory_wake`, `memory_recall`, `memory_zoom`, `memory_note` and `memory_forget`.
+- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`; and `docs`, `keys`, `doctor` and `api`, which explain attn (below). The chief's own `attn mcp --as chief` adds its memory's five tools, which no other serves: `memory_wake`, `memory_recall`, `memory_zoom`, `memory_note` and `memory_forget`.
 - **`sql`:** one read-only `SELECT` or `WITH`, 16 KiB at most, over views of a copy of `attn.db` (`stats/stats.db`, at most a minute old). 5 s, 1,000 rows and 256 KB at most.
 - **No writes by construction:** it holds the API client through an interface of reads only; the chief's memory tools reach attn through an interface of their own, given to `--as chief` alone. Nothing it reads marks anything seen.
 - **Agents' words are data:** control characters, escape sequences and invisible characters are stripped from every string agents wrote.
 - **The daemon:** it starts one if none answers, then never again; while the daemon is down each call is an error, and once one answers it serves its tools again.
 - **Its tools are the daemon's:** `attn mcp` relays each call to the daemon. After an upgrade, the next `attn` command starts the new build's daemon, and within seconds `attn mcp` takes its tools and tells its client (`notifications/tools/list_changed`); Claude Code lists them again in the same conversation. A build that changes no tool tells nothing. Its stderr says each change (`attn: attn's tools changed: 1 added, 0 changed, 0 removed`).
 - **Its build:** where the daemon doesn't serve the relay (another attn's left running), or doesn't answer within 10 s as it starts, `attn mcp` serves its own build's tools, says so on stderr, and keeps them until its session restarts; `attn status` names such an `attn mcp` once a daemon of another build hears it; restart that session (the chief's desk reloads itself).
+- **attn explains itself:** four more tools answer how attn works, from attn itself. `docs` is these docs and a page of every command's help, as the running attn has them: no arguments lists their sections, `words` finds the sections holding them, `section` reads one. `keys` is your keys as they are now, from `config.yaml` and the defaults, and how to rebind one. `doctor` is what `attn doctor` finds, run by the daemon in its own environment at most 10 s before (`attn doctor` in a terminal also checks that terminal's PATH), or, for a host, what the daemon holds of it, asking it nothing. `api` is the API's operations, from the running attn's `api/openapi.yaml`. Paths in your home read from `~`, and no host's ssh destination is said, nor the host, address or login ssh's own errors name.
+- **Ask your agent:** a session given `attn mcp` can tell you how to do something in attn, which key does what, or why something didn't happen ("why didn't an errand run?", "why can't attn reach my host?"), from these tools. The commands they name are yours to run.
 
 ## The API
 
@@ -445,6 +447,7 @@ curl -sN --unix-socket $S http://attn/v1/watch      # change notices, until ctrl
 - **Actions** need an `Idempotency-Key` header. A retry under the same key within a day gets the first answer and changes nothing. `GET /v1/actions` lists them with their parameters.
 - **Card writes** name the version they read, in `If-Match` or the body's `version`; a stale one gets 412. The API writes as you, and a field you wrote can't be overwritten by anyone else (409).
 - **`PATCH /v1/keys`** writes `config.yaml`'s keys and settings.
+- **`GET /v1/doctor`** runs `attn doctor --json` as the daemon's child, in its environment, 12 s at most, one at a time; a request within 10 s of a run's end gets that run's findings. A run that fails says so as a `doctor` finding. `attn doctor --json` answers the same from a terminal.
 - **Errors** are `application/problem+json` with a `request_id`, the same id as the `X-Request-Id` header and the daemon's log line.
 - **At debug,** each request is logged by method, route and client (the User-Agent's name), never its path or query.
 
@@ -572,6 +575,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `✖ not confirmed` from `attn reply` | Claude's hook didn't report the prompt in 15 s, or something left typed at the prompt went with it. Look in the session; attn never sends it again |
 | A card says `… · will restart on <version>` (or `will move into attn`) for a long while | It waits for its safe point. Its view's `restart` or `move` row says what for; call it off from the palette |
 | `attn couldn't read the arguments its Claude was started with` | npm's install of Claude writes its title over them. Start Claude with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set, or use the native installer |
+| A host `offline since …` (`attn host list`, Hosts, doctor's `hosts` line) | attn can't reach it, and its why says how: `ssh couldn't reach …`, or an exec host's command that exited. Check that `ssh <destination>` works, or run an exec host's command by hand. attn redials by itself, after 1 s, backing off to a minute |
+| A host that `needs you` | ssh can't log in by itself (a key it can't use, a host key it doesn't know or that changed). Run `ssh <destination>` by hand once, or add your key to your agent (`ssh-add`); attn asks again every 15 minutes |
+| An upgrade of a host that failed | `attn host list` says why (no room in its home, say). Fix it; attn tries again 10 minutes later |
 | `refused: box runs attn …, this Mac …` | Put this Mac's build on the host, then `kill $(cat ~/.attn/node.pid)` there |
 | `refused: box's node follows another attn` | On the host: `kill $(cat ~/.attn/node.pid)` and `rm -r ~/.attn/node/log` |
 | `an attn node serves this home` | A daemon and a node never share a home. Give the daemon its own `ATTN_HOME`, or stop the node |
@@ -592,3 +598,28 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | The tab keeps attn's colors after the board was killed | `printf '\e]111\a\e]110\a'` in that tab |
 | Dragging selects nothing on the board | `mouse: on` is set. Hold ⌥ in iTerm2 (shift in Ghostty), or remove the setting |
 | `sql`: `attn couldn't build the copy of attn.db` | Delete `stats/stats.db` and ask again |
+| A tool of `attn mcp` says `the attn daemon isn't answering` | Any attn command starts the daemon; `attn doctor` in a terminal says why it won't |
+
+### What `attn doctor` says
+
+`✓` is fine; `!` means attn works, with less than it could; `✗` means something attn needs is broken, and `attn doctor` exits 1. Each line's words say how to fix it.
+
+| Line | What a `!` or `✗` means, and the fix |
+|---|---|
+| `attn` | attn isn't on your PATH, or another attn comes first there, and Claude's hooks run the one on PATH: link this one there (doctor gives the command) |
+| `hooks` | `✗`: `settings.json` can't be read, or turns every hook off (`disableAllHooks`). `!`: not installed, or some events missing: `attn install hooks` |
+| `harnesses` | The daemon runs other harnesses than `config.yaml` says: `attn daemon restart` (`attn daemon install` under launchd) |
+| `claude` | `✗`: claude isn't on your PATH: set `harnesses: claude: path:` or `ATTN_CLAUDE_BIN`. `!`: the path set isn't there, isn't a file or isn't executable: fix it where the line says |
+| `signin` | `✗`: Claude isn't signed in: `claude auth login`. `!`: `claude auth status` failed, didn't answer within 5 s, or said nothing attn reads: run it in a terminal. attn reads only whether Claude is signed in and how |
+| `opencode` | Where OpenCode is on: it isn't on your PATH, isn't OpenCode 2, or has no database of OpenCode 2's yet: upgrade it, or run it once |
+| `plugin` | attn's plugin isn't in OpenCode's config (`attn install hooks`), is another attn's, or a TUI started before it (restart the TUI). `✗`: files there attn didn't write |
+| `daemon` | Not running (any attn command starts it), or attn can't trust what it shows: `attn status` says why |
+| `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |
+| `events` | `✗`: an agent's hooks went quiet: attn isn't on that session's PATH, or its project sets `disableAllHooks`. `!`: none heard since the daemon started, or spooled lines it couldn't read |
+| `keys` | `config.yaml` has a problem, and attn keeps what it last read well: `attn keys check` lists every one |
+| `tmux` | tmux isn't installed, or is older than 3.5: `brew install tmux` or `brew upgrade tmux`. Agents you start yourself still show |
+| `hosted` | attn's tmux server can't be listed, or the tmux that started it is gone: once its agents have ended, the next `attn new` starts it with the tmux installed now |
+| `chief` | attn can't start the desk, the line saying why (a Claude too old, a harness that can't keep its rules). `off` is `chief: off` in `config.yaml`. It also says when the desk next changes shift, and why it won't by itself |
+| `errands` | Off while the desk runs (`chief: {errands: on}` turns them on), or paused near your usage limits or at the day's cap, the line saying which. With `chief: off`, off with it |
+| `hosts` | A host isn't connected: its state and why (the rows for a host above), four named at most and the rest counted; `attn doctor --host <name>` says more |
+| `doctor` | `attn mcp`'s `doctor` alone: the daemon's run of `attn doctor` failed, or ran out of time. Run `attn doctor` in a terminal |

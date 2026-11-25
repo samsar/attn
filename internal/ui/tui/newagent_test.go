@@ -18,6 +18,7 @@ import (
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // pickerHome is the home the picker tests show as ~; the fixtures' folders
@@ -55,7 +56,7 @@ func pickerModel(t *testing.T, w, h int) (Model, *fakeAPI) {
 func shownFolders(m Model) []string {
 	out := make([]string, len(m.picker.rows))
 	for i, f := range m.picker.rows {
-		out[i] = tilde(f.path, m.homeDir) + " (" + m.folderNote(f) + ")"
+		out[i] = textutil.Tilde(f.path, m.homeDir) + " (" + m.folderNote(f) + ")"
 	}
 	return out
 }
@@ -131,11 +132,11 @@ func TestNewAgentPickerTakesArchivedAsTheyCome(t *testing.T) {
 	api.archived = leftFolders()
 	m, cmd := pressCmd(t, m, "N")
 	m = press(t, m, "down", "down", "down")
-	if f := m.picker.rows[m.picker.row]; tilde(f.path, pickerHome) != "~/projects/curio" {
+	if f := m.picker.rows[m.picker.row]; textutil.Tilde(f.path, pickerHome) != "~/projects/curio" {
 		t.Fatalf("selected %q", f.path)
 	}
 	m = run(t, m, cmd)
-	if f := m.picker.rows[m.picker.row]; tilde(f.path, pickerHome) != "~/projects/curio" || len(m.picker.rows) != 7 {
+	if f := m.picker.rows[m.picker.row]; textutil.Tilde(f.path, pickerHome) != "~/projects/curio" || len(m.picker.rows) != 7 {
 		t.Errorf("selected %q of %d once Archived's came; want curio still, of 7", f.path, len(m.picker.rows))
 	}
 	m = send(t, m, pickerFoldersMsg{err: errors.New("connection refused")})
@@ -338,8 +339,8 @@ func TestRecentFolders(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{"/Users/test": "~", "/Users/test/x": "~/x", "/Users/tester": "/Users/tester", "/tmp": "/tmp"} {
-		if got := tilde(path, "/Users/test"); got != want {
-			t.Errorf("tilde(%q) = %q, want %q", path, got, want)
+		if got := textutil.Tilde(path, "/Users/test"); got != want {
+			t.Errorf("textutil.Tilde(%q) = %q, want %q", path, got, want)
 		}
 	}
 	if got := cutStart("~/work/a-very-long-folder", 12); got != "…long-folder" {

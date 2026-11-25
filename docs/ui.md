@@ -228,7 +228,7 @@ AGENTS is the board's agents on the host, the total and each state's count. STAT
 
 ## Keys
 
-Every key here is a default. Run `attn keys` to list the keys in use, yours included.
+Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the keys in use, yours included.
 
 | Key | Where | Does |
 |---|---|---|

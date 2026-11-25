@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
 	"github.com/samsar/attn/internal/model"
@@ -137,6 +138,16 @@ type testCLI struct {
 	// the daemon's hosts, which a restart connects.
 	side  *fakeSide
 	fleet *vmFleet
+	// Doctor asks claude whether it is signed in, which the test answers
+	// with signedOut or authErr, as procutil.Run does once its time runs
+	// out with authTimesOut, signed in with claude.ai otherwise; authAsked
+	// records each claude asked, never run, and authLeft the time the last
+	// ask had left.
+	signedOut    bool
+	authErr      error
+	authTimesOut bool
+	authAsked    []string
+	authLeft     time.Duration
 }
 
 type execCall struct {
@@ -145,6 +156,8 @@ type execCall struct {
 }
 
 type fakeTmux struct {
+	// findLeft is the time Find's context had left.
+	findLeft  time.Duration
 	binary    tmux.Binary
 	findErr   error
 	listing   tmux.Listing
@@ -181,7 +194,19 @@ func (f *fakeTmux) SetViewer(_ context.Context, id string, v tmux.Viewer) error 
 	return f.noteErr
 }
 
-func (f *fakeTmux) Find(context.Context) (tmux.Binary, error)  { return f.binary, f.findErr }
+func (f *fakeTmux) Find(ctx context.Context) (tmux.Binary, error) {
+	f.findLeft = timeLeft(ctx)
+	return f.binary, f.findErr
+}
+
+// timeLeft is the time ctx has left; 0 for no deadline.
+func timeLeft(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return time.Until(deadline)
+	}
+	return 0
+}
+
 func (f *fakeTmux) List(context.Context) (tmux.Listing, error) { return f.listing, f.listErr }
 func (f *fakeTmux) Owns(tmuxEnv string) bool                   { return tmuxEnv != "" && tmuxEnv == f.owns }
 
@@ -309,6 +334,18 @@ func (c *testCLI) deps() deps {
 				return "", errors.New("no Rex in this test")
 			}
 			return c.rexWindow(ctx, pane)
+		},
+		// Never a claude: the sign-in the test sets.
+		auth: func(ctx context.Context, path string, _ []string, _ string) (harness.Auth, error) {
+			c.authAsked = append(c.authAsked, path)
+			c.authLeft = timeLeft(ctx)
+			switch {
+			case c.authTimesOut:
+				return harness.Auth{}, fmt.Errorf("claude auth status: interrupted: %w", context.DeadlineExceeded)
+			case c.authErr != nil:
+				return harness.Auth{}, c.authErr
+			}
+			return harness.Auth{SignedIn: !c.signedOut, Method: "claude.ai"}, nil
 		},
 		// Only the host the test sets; never ssh.
 		host: func(_ home.Home, name, dest string) (hostSide, error) {

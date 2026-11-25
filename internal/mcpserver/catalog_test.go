@@ -52,7 +52,7 @@ func decoded(t *testing.T, l List) []*mcp.Tool {
 }
 
 // Each actor's list is attn mcp's as its own server lists it (the golden
-// files): yours the 16 reads, the chief's those and memory's 5, with each
+// files): yours the reads, the chief's those and memory's 5, with each
 // one's instructions. Its fingerprint is the same for another catalog of
 // the same tools, and differs for a description changed, or a tool left
 // out.
@@ -81,7 +81,7 @@ func TestCatalogLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "memory_tools.golden", string(b)+"\n")
-	if len(chiefs.Tools) != 21 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
+	if len(chiefs.Tools) != len(yourTools)+5 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
 		t.Errorf("the chief's %d tools, your instructions %q, the chief's %q", len(chiefs.Tools), yours.Instructions, chiefs.Instructions)
 	}
 	if _, ok := cat.List("helper"); ok {
@@ -99,7 +99,7 @@ func TestCatalogLists(t *testing.T) {
 		t.Error("a description changed, the fingerprint didn't")
 	}
 	without, _ := cat.List(Chief, "memory_forget")
-	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != 20 || without.Fingerprint == chiefs.Fingerprint {
+	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != len(yourTools)+4 || without.Fingerprint == chiefs.Fingerprint {
 		t.Errorf("the chief's list without memory_forget: %d tools, fingerprint %s", len(without.Tools), without.Fingerprint)
 	}
 	if same, _ := cat.List(Chief, "act"); same.Fingerprint != chiefs.Fingerprint {

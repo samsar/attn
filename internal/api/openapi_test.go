@@ -656,6 +656,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	// The hosts: just this Mac's node, then a fleet's with one host not
 	// answering.
 	record(http.MethodGet, "/v1/hosts")
+	// attn doctor as the daemon runs it, here none: its finding says so.
+	record(http.MethodGet, "/v1/doctor")
 	fleet := newFixture(t, func(o *Options) { o.Hosts = specHosts{} })
 	recordRec(http.MethodGet, "/v1/hosts", fleet.do(t, http.MethodGet, "/v1/hosts", nil))
 	// A host not answering: a read of its agent is a 503.

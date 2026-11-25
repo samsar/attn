@@ -76,7 +76,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 - **It reads** Claude Code's own files: its list of sessions, their records and their transcripts.
 - **It writes** one file of Claude's: your `settings.json`, when you run `attn install hooks`. It backs the file up first, and `attn uninstall hooks` puts it back byte for byte and removes attn's settings backups. With OpenCode turned on, the same command adds attn's plugin to OpenCode.
 - **It asks once for a star,** after five agents, in the board's status bar, and opens your browser on its GitHub page only if you press `*` (or run the palette's `Star attn on GitHub ↗`). It never checks whether you starred. `ask_star: false` in `~/.attn/config.yaml` turns the ask off.
-- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off.
+- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff; and `attn doctor` runs `claude auth status`, reading only whether Claude is signed in and how, never the account. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off.
 
 ### What leaves your machine
 
@@ -93,6 +93,8 @@ Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and
 - [Interface](docs/ui.md): every screen and key.
 - [Architecture](docs/architecture.md): how the daemon, the board and the hosts fit together.
 - [Operations](docs/operations.md): every setting and file, what attn reads, and what to do when something looks wrong.
+
+An agent given `attn mcp` reads these docs, as your attn has them, your keys and what `attn doctor` finds, so you can ask it how to do something in attn, or why something didn't happen.
 
 ## Status
 

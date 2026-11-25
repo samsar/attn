@@ -18,7 +18,12 @@ func newMCPCmd(d deps) *cobra.Command {
 and stdout, for the client to start: tools that read the board, the
 archived agents, an agent, its events, its background work and its
 transcript (prompts and replies, and a line per tool call, never a tool's
-output), your usage and attn's status. None of them changes anything.
+output), your usage and attn's status; and tools that explain attn: docs
+(attn's own docs, of this build, by section, searched by words), keys
+(your keys as they are now, and how to rebind one), doctor (what attn
+doctor finds as the daemon runs it, and each host as attn holds it) and
+api (the API's operations, from this build's spec). None of them changes
+anything.
 It starts the attn daemon if none is running as it starts, as every
 command does; if the daemon stops later, each tool call is an error
 until it answers again. It writes nothing on stdout but the protocol.
@@ -66,7 +71,7 @@ serves.`,
 			if as != "" {
 				c = c.Acting(as)
 			}
-			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr}
+			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr, Home: d.getenv("HOME")}
 			if as == chiefRef {
 				o.Memory = c
 			}

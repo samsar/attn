@@ -1,0 +1,211 @@
+keys: GET /v1/keys, Your keys and settings
+{
+  "description": "Every binding clients take keys for: the registry's actions that\nhave a key, and the board's own (moving, going in and back,\nquitting, the command palette, the keys' own), each with the keys\nit takes now, yours from `$ATTN_HOME/config.yaml` or its defaults,\nand the views it acts in; the reserved keys, which no binding\ntakes; how the board takes the mouse (config.yaml's `mouse:`), its\ntheme (`theme:`), where tmux's status line shows in the\nterminals showing the agents attn hosts (`status_line:`), and how\nmuch the board's screens show (`view:`); and config.yaml as the\ndaemon last read it.\nA key means one thing at most in each view.\nThe daemon reads config.yaml as it starts and again once a save\nhas held still for half a second; a file with problems leaves the\nkeys and settings it last read well in use (the defaults, at\nfirst), and `config.problems` says why, each with its line.\nEvery change to them is a change notice on the watch stream.\nAnswered from memory.\n",
+  "operationId": "keys",
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/KeyMap"
+          }
+        }
+      },
+      "description": "The keys."
+    },
+    "default": {
+      "$ref": "#/components/responses/Problem"
+    }
+  },
+  "summary": "Your keys and settings"
+}
+
+schema KeyMap:
+{
+  "properties": {
+    "bindings": {
+      "items": {
+        "$ref": "#/components/schemas/Binding"
+      },
+      "type": "array"
+    },
+    "config": {
+      "$ref": "#/components/schemas/ConfigFile"
+    },
+    "mouse": {
+      "description": "How the board takes the mouse: config.yaml's `mouse:`, or the last one read well; `wheel` by default. `wheel`: the terminal keeps the mouse (a drag selects text), and the board asks for its alternate scroll mode, in which the wheel comes as up and down keys; `on`: the board reports the mouse, a click selecting and opening, the wheel scrolling; `off`: the board asks for neither. A daemon from before the setting serves none: clients take `wheel`.",
+      "enum": [
+        "wheel",
+        "on",
+        "off"
+      ],
+      "type": "string"
+    },
+    "reserved": {
+      "description": "Keys no binding takes: ctrl+c always quits, esc always goes back.",
+      "items": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "status_line": {
+      "description": "Where tmux's status line shows in the terminals showing an agent attn hosts: config.yaml's `status_line:`, or the last one read well; `on` by default. `on`: in every place, a board's own tab (how many others need you, and the way back), the board's split and any other terminal (that it is attn's tmux, and the way out); `board`: in a board's own tab alone; `off`: nowhere. A daemon from before the setting serves none: clients take `on`, and send it none.",
+      "enum": [
+        "on",
+        "board",
+        "off"
+      ],
+      "type": "string"
+    },
+    "theme": {
+      "description": "The board's color scheme: config.yaml's `theme:`, or the last one read well; `auto` by default. `auto`: the board reads the terminal's background and derives its surfaces from it, never repainting the terminal; `dark` and `light`: the board sets the terminal's background and default text to its own while it runs. A daemon from before the setting serves none: clients take `auto`, and send it no settings.",
+      "enum": [
+        "auto",
+        "dark",
+        "light"
+      ],
+      "type": "string"
+    },
+    "view": {
+      "description": "How much the board's screens show: config.yaml's `view:`, or the last one read well; `zen` by default. `zen`: no key hints but the one that shows them, two-line cards (an agent's title and what it is doing), and the usage line only while a window is at 80% or more; `full`: every hint, three-line cards (their folder, age and context too), and the usage always. A daemon from before the setting serves none: clients take `zen`, and send it none.",
+      "enum": [
+        "zen",
+        "full"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "bindings",
+    "reserved",
+    "mouse",
+    "theme",
+    "status_line",
+    "view",
+    "config"
+  ],
+  "type": "object"
+}
+
+attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls nothing.
+---
+{
+  "note": "attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls nothing.",
+  "operation": {
+    "id": "keys",
+    "method": "GET",
+    "path": "/v1/keys",
+    "schemas": {
+      "KeyMap": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConfigFile"
+          },
+          "mouse": {
+            "description": "How the board takes the mouse: config.yaml's `mouse:`, or the last one read well; `wheel` by default. `wheel`: the terminal keeps the mouse (a drag selects text), and the board asks for its alternate scroll mode, in which the wheel comes as up and down keys; `on`: the board reports the mouse, a click selecting and opening, the wheel scrolling; `off`: the board asks for neither. A daemon from before the setting serves none: clients take `wheel`.",
+            "enum": [
+              "wheel",
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
+          "reserved": {
+            "description": "Keys no binding takes: ctrl+c always quits, esc always goes back.",
+            "items": {
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "status_line": {
+            "description": "Where tmux's status line shows in the terminals showing an agent attn hosts: config.yaml's `status_line:`, or the last one read well; `on` by default. `on`: in every place, a board's own tab (how many others need you, and the way back), the board's split and any other terminal (that it is attn's tmux, and the way out); `board`: in a board's own tab alone; `off`: nowhere. A daemon from before the setting serves none: clients take `on`, and send it none.",
+            "enum": [
+              "on",
+              "board",
+              "off"
+            ],
+            "type": "string"
+          },
+          "theme": {
+            "description": "The board's color scheme: config.yaml's `theme:`, or the last one read well; `auto` by default. `auto`: the board reads the terminal's background and derives its surfaces from it, never repainting the terminal; `dark` and `light`: the board sets the terminal's background and default text to its own while it runs. A daemon from before the setting serves none: clients take `auto`, and send it no settings.",
+            "enum": [
+              "auto",
+              "dark",
+              "light"
+            ],
+            "type": "string"
+          },
+          "view": {
+            "description": "How much the board's screens show: config.yaml's `view:`, or the last one read well; `zen` by default. `zen`: no key hints but the one that shows them, two-line cards (an agent's title and what it is doing), and the usage line only while a window is at 80% or more; `full`: every hint, three-line cards (their folder, age and context too), and the usage always. A daemon from before the setting serves none: clients take `zen`, and send it none.",
+            "enum": [
+              "zen",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "bindings",
+          "reserved",
+          "mouse",
+          "theme",
+          "status_line",
+          "view",
+          "config"
+        ],
+        "type": "object"
+      }
+    },
+    "spec": {
+      "description": "Every binding clients take keys for: the registry's actions that\nhave a key, and the board's own (moving, going in and back,\nquitting, the command palette, the keys' own), each with the keys\nit takes now, yours from `$ATTN_HOME/config.yaml` or its defaults,\nand the views it acts in; the reserved keys, which no binding\ntakes; how the board takes the mouse (config.yaml's `mouse:`), its\ntheme (`theme:`), where tmux's status line shows in the\nterminals showing the agents attn hosts (`status_line:`), and how\nmuch the board's screens show (`view:`); and config.yaml as the\ndaemon last read it.\nA key means one thing at most in each view.\nThe daemon reads config.yaml as it starts and again once a save\nhas held still for half a second; a file with problems leaves the\nkeys and settings it last read well in use (the defaults, at\nfirst), and `config.problems` says why, each with its line.\nEvery change to them is a change notice on the watch stream.\nAnswered from memory.\n",
+      "operationId": "keys",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyMap"
+              }
+            }
+          },
+          "description": "The keys."
+        },
+        "default": {
+          "$ref": "#/components/responses/Problem"
+        }
+      },
+      "summary": "Your keys and settings"
+    },
+    "summary": "Your keys and settings"
+  }
+}

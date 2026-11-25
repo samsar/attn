@@ -2072,6 +2072,38 @@ paths:
                 $ref: "#/components/schemas/Hosts"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/doctor:
+    get:
+      operationId: doctor
+      summary: What attn doctor finds, as the daemon runs it
+      description: |
+        Runs `attn doctor --json` as the daemon's child, the daemon's own
+        executable in its environment and home, so it checks what the
+        daemon uses (its claude, its Claude home, its PATH): attn on PATH,
+        Claude's hooks, the harnesses, claude and its sign-in (`claude auth
+        status`, of which only whether and how), OpenCode and attn's plugin
+        where enabled, the daemon and the hook events reaching it, clients of
+        another build, config.yaml, tmux and attn's tmux server, the chief
+        of staff and its errands, and each host. The child writes nothing
+        and starts nothing; its reads of the daemon come back through this
+        socket. It runs 12 s at most, its process group killed past that,
+        and one at a time: a request while one runs waits for it, and one
+        within 10 s of a run's end takes that run's answer. A run that
+        fails, runs out of time or answers what the daemon doesn't read
+        (anything but its JSON, more than 32 findings, a verdict other than
+        pass, warn or fail, a topic other than 1 to 16 lower-case letters,
+        a finding with no words) is answered as one `doctor` finding,
+        `warn`, saying which, never as a server error. Each finding's words
+        are cleaned and cut to 600 characters.
+      responses:
+        "200":
+          description: The findings of the last run, at most 10 s old.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Diagnosis"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/stats/time:
     get:
       operationId: statsTime
@@ -4566,6 +4598,44 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AccountUsage"
+    Diagnosis:
+      type: object
+      required: [findings, ran_at, took_ms]
+      properties:
+        findings:
+          type: array
+          maxItems: 32
+          description: In the order attn doctor says them.
+          items:
+            $ref: "#/components/schemas/Finding"
+        ran_at:
+          type: string
+          format: date-time
+          description: When the run these findings are from began.
+        took_ms:
+          type: integer
+          description: How long it took.
+    Finding:
+      type: object
+      required: [verdict, topic, text]
+      properties:
+        verdict:
+          type: string
+          enum: [pass, warn, fail]
+          description: "`warn`: attn works, with less than it could; `fail`: something attn needs is broken."
+        topic:
+          type: string
+          pattern: "^[a-z]{1,16}$"
+          description: |
+            What it is about: `attn`, `hooks`, `harnesses`, `claude`,
+            `signin`, `opencode`, `plugin`, `daemon`, `clients`, `events`,
+            `keys`, `tmux`, `hosted`, `chief`, `errands` or `hosts`, and
+            `doctor` for a run that didn't answer. A newer attn may add
+            others.
+        text:
+          type: string
+          minLength: 1
+          description: What it found, and how to fix what isn't right, as `attn doctor` prints it.
     Hosts:
       type: object
       required: [hosts]

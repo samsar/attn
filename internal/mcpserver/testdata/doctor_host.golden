@@ -1,0 +1,51 @@
+vm, as attn holds it:
+✗ connection  vm offline since 11:40:00 (ssh): ssh couldn't reach <vm's ssh destination>: ssh: connect to host <vm's ssh destination> port 22: Connection refused
+! build       attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this Mac's dev (none)
+✓ kept        kept by systemd (attn-node.service)
+! gap         a gap from 11:00:00 to 11:10:00, 12 records: its log passed its cap
+! tmux        tmux 3.4 there is too old for attn to start agents (3.5 or later)
+✗ claude      Claude Code 2.1.322 · not signed in: attn host signin vm · attn's hooks there
+! upgrade     upgrading attn there to v0.4.0 (55cfe8f) failed (pushing): no room left in ~/.attn; attn tries again 10 minutes later
+What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh.
+---
+{
+  "findings": [
+    {
+      "text": "vm offline since 11:40:00 (ssh): ssh couldn't reach \u003cvm's ssh destination\u003e: ssh: connect to host \u003cvm's ssh destination\u003e port 22: Connection refused",
+      "topic": "connection",
+      "verdict": "fail"
+    },
+    {
+      "text": "attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this Mac's dev (none)",
+      "topic": "build",
+      "verdict": "warn"
+    },
+    {
+      "text": "kept by systemd (attn-node.service)",
+      "topic": "kept",
+      "verdict": "pass"
+    },
+    {
+      "text": "a gap from 11:00:00 to 11:10:00, 12 records: its log passed its cap",
+      "topic": "gap",
+      "verdict": "warn"
+    },
+    {
+      "text": "tmux 3.4 there is too old for attn to start agents (3.5 or later)",
+      "topic": "tmux",
+      "verdict": "warn"
+    },
+    {
+      "text": "Claude Code 2.1.322 · not signed in: attn host signin vm · attn's hooks there",
+      "topic": "claude",
+      "verdict": "fail"
+    },
+    {
+      "text": "upgrading attn there to v0.4.0 (55cfe8f) failed (pushing): no room left in ~/.attn; attn tries again 10 minutes later",
+      "topic": "upgrade",
+      "verdict": "warn"
+    }
+  ],
+  "host": "vm",
+  "note": "What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh."
+}

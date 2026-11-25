@@ -1,0 +1,562 @@
+move_down (Move down): j down; default j down; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+move_up (Move up): k up; default k up; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+first (First): g home; default g home; in board, agents, archived, transcript, conversations, events, background, chief, memory, hosts
+last (Last): G end; default G end; in board, agents, archived, transcript, conversations, events, background, chief, memory, hosts
+page_down (Page down): ctrl+f pgdown; default ctrl+f pgdown; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+page_up (Page up): ctrl+b pgup; default ctrl+b pgup; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+view_board (Board): 1; default 1; in board, agents, archived, chief, memory, hosts
+view_agents (Agents): 2; default 2; in board, agents, archived, chief, memory, hosts
+view_hosts (Hosts): 3; default 3; in board, agents, archived, chief, memory, hosts
+view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts
+view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts
+chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
+open_errand_agent (Open the errand's agent, or resume the desk): enter; default enter; in chief
+new_chief (New chief desk): n; default n; in chief
+back (Back): q; default q; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+help (Keys): ?; default ?; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+palette (Command palette): : ctrl+k; default : ctrl+k; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+zen (Show more or less): ctrl+z; default ctrl+z; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts
+free there: a b c d e f h i l m o p r s t u v w x y z A B C D E F H I J L M N O P Q R S T U V W X Y Z 0 6 7 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y
+reserved: ctrl+c Quit, esc Back
+mouse wheel, theme auto, status_line on, view zen
+config.yaml: ~/.attn/config.yaml, which sets 1 binding
+- line 3, column 3: there is no "archivd" (did you mean archived?)
+- line 4: theme takes auto, dark or light, not ~/x
+- line 5: theme takes auto, dark or light, not ~/x
+- line 6: theme takes auto, dark or light, not ~/x
+- line 7: theme takes auto, dark or light, not ~/x
+- 5 more problems: attn keys check lists them
+To rebind: On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.
+---
+{
+  "bindings": [
+    {
+      "defaults": [
+        "j",
+        "down"
+      ],
+      "keys": [
+        "j",
+        "down"
+      ],
+      "label": "Move down",
+      "name": "move_down",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "k",
+        "up"
+      ],
+      "keys": [
+        "k",
+        "up"
+      ],
+      "label": "Move up",
+      "name": "move_up",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "g",
+        "home"
+      ],
+      "keys": [
+        "g",
+        "home"
+      ],
+      "label": "First",
+      "name": "first",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "G",
+        "end"
+      ],
+      "keys": [
+        "G",
+        "end"
+      ],
+      "label": "Last",
+      "name": "last",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "ctrl+f",
+        "pgdown"
+      ],
+      "keys": [
+        "ctrl+f",
+        "pgdown"
+      ],
+      "label": "Page down",
+      "name": "page_down",
+      "views": [
+        "archived",
+        "agents",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "ctrl+b",
+        "pgup"
+      ],
+      "keys": [
+        "ctrl+b",
+        "pgup"
+      ],
+      "label": "Page up",
+      "name": "page_up",
+      "views": [
+        "archived",
+        "agents",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "1"
+      ],
+      "keys": [
+        "1"
+      ],
+      "label": "Board",
+      "name": "view_board",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "2"
+      ],
+      "keys": [
+        "2"
+      ],
+      "label": "Agents",
+      "name": "view_agents",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "3"
+      ],
+      "keys": [
+        "3"
+      ],
+      "label": "Hosts",
+      "name": "view_hosts",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "4"
+      ],
+      "keys": [
+        "4"
+      ],
+      "label": "Chief's view",
+      "name": "view_chief",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "5"
+      ],
+      "keys": [
+        "5"
+      ],
+      "label": "Chief's memory",
+      "name": "view_memory",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "~",
+        "`"
+      ],
+      "keys": [
+        "~",
+        "K"
+      ],
+      "label": "Chief of staff",
+      "name": "chief",
+      "views": [
+        "board",
+        "chief"
+      ],
+      "yours": true
+    },
+    {
+      "defaults": [
+        "enter"
+      ],
+      "keys": [
+        "enter"
+      ],
+      "label": "Open the errand's agent, or resume the desk",
+      "name": "open_errand_agent",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "n"
+      ],
+      "keys": [
+        "n"
+      ],
+      "label": "New chief desk",
+      "name": "new_chief",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "q"
+      ],
+      "keys": [
+        "q"
+      ],
+      "label": "Back",
+      "name": "back",
+      "views": [
+        "archived",
+        "agents",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "?"
+      ],
+      "keys": [
+        "?"
+      ],
+      "label": "Keys",
+      "name": "help",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        ":",
+        "ctrl+k"
+      ],
+      "keys": [
+        ":",
+        "ctrl+k"
+      ],
+      "label": "Command palette",
+      "name": "palette",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "ctrl+z"
+      ],
+      "keys": [
+        "ctrl+z"
+      ],
+      "label": "Show more or less",
+      "name": "zen",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "agent",
+        "transcript",
+        "conversations",
+        "events",
+        "background",
+        "keys",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    }
+  ],
+  "config": {
+    "exists": true,
+    "more_problems": 5,
+    "path": "~/.attn/config.yaml",
+    "problems": [
+      "line 3, column 3: there is no \"archivd\" (did you mean archived?)",
+      "line 4: theme takes auto, dark or light, not ~/x",
+      "line 5: theme takes auto, dark or light, not ~/x",
+      "line 6: theme takes auto, dark or light, not ~/x",
+      "line 7: theme takes auto, dark or light, not ~/x"
+    ],
+    "yours": 1
+  },
+  "free": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "h",
+    "i",
+    "l",
+    "m",
+    "o",
+    "p",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "H",
+    "I",
+    "J",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "0",
+    "6",
+    "7",
+    "8",
+    "9",
+    "!",
+    "\"",
+    "#",
+    "$",
+    "%",
+    "\u0026",
+    "'",
+    "(",
+    ")",
+    "*",
+    "+",
+    ",",
+    "-",
+    ".",
+    "/",
+    ";",
+    "\u003c",
+    "=",
+    "\u003e",
+    "@",
+    "[",
+    "\\",
+    "]",
+    "^",
+    "_",
+    "`",
+    "{",
+    "|",
+    "}",
+    "tab",
+    "shift+tab",
+    "backspace",
+    "space",
+    "delete",
+    "insert",
+    "left",
+    "right",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+    "ctrl+a",
+    "ctrl+d",
+    "ctrl+e",
+    "ctrl+g",
+    "ctrl+h",
+    "ctrl+j",
+    "ctrl+l",
+    "ctrl+n",
+    "ctrl+o",
+    "ctrl+p",
+    "ctrl+q",
+    "ctrl+r",
+    "ctrl+s",
+    "ctrl+t",
+    "ctrl+u",
+    "ctrl+v",
+    "ctrl+w",
+    "ctrl+x",
+    "ctrl+y"
+  ],
+  "mouse": "wheel",
+  "rebind": "On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.",
+  "reserved": [
+    {
+      "key": "ctrl+c",
+      "label": "Quit"
+    },
+    {
+      "key": "esc",
+      "label": "Back"
+    }
+  ],
+  "status_line": "on",
+  "theme": "auto",
+  "view": "zen"
+}

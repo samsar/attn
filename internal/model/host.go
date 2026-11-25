@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -278,4 +279,71 @@ func SkewWords(skew time.Duration) string {
 		return words + " ahead"
 	}
 	return words + " behind"
+}
+
+// Words says a host's harness: its name and version, and whether it is
+// signed in, Claude Code 2.1.322 · signed in (claude.ai), or not, with the
+// command that signs it in on host. A sign-in the node couldn't read goes
+// unsaid.
+func (hh HostHarness) Words(host string) string {
+	words := strings.TrimSpace(hh.Name + " " + hh.Version)
+	switch {
+	case hh.SignedIn == nil:
+	case *hh.SignedIn && hh.Method != "":
+		words += " · signed in (" + hh.Method + ")"
+	case *hh.SignedIn:
+		words += " · signed in"
+	default:
+		words += " · not signed in: attn host signin " + host
+	}
+	return words
+}
+
+// Words says what the node makes of the tmux there.
+func (t HostTmux) Words() string {
+	switch {
+	case t.Starts:
+		return "tmux " + t.Version + " there"
+	case t.Version != "":
+		return "tmux " + t.Version + " there is " + t.Why
+	}
+	return "tmux there: " + t.Why
+}
+
+// ReachFindings is how attn reaches h from this Mac, as attn doctor --host
+// says it: its connection, its node's build against this Mac's (version and
+// commit), how it is kept, and the last gap in its log.
+func (h Host) ReachFindings(version, commit string) []Finding {
+	reach := Finding{VerdictFail, "connection", fmt.Sprintf("%s %s%s: %s", h.Name, h.StateWords(), h.reachedBy(), h.Why)}
+	switch h.State {
+	case HostConnected:
+		reach = Finding{VerdictPass, "connection", h.Name + " connected" + h.reachedBy()}
+	case HostConnecting, HostUpgrading:
+		reach.Verdict = VerdictWarn
+	case HostOffline, HostRefused:
+	}
+	out := []Finding{reach}
+	if n := h.Node; n != nil {
+		build := fmt.Sprintf("attn %s there, sha256 %.16s", n.Build(), n.Hash)
+		if n.Version == version && n.Commit == commit {
+			out = append(out, Finding{VerdictPass, "build", build + ", this Mac's build"})
+		} else {
+			out = append(out, Finding{VerdictWarn, "build", build + ", not this Mac's " + HostNode{Version: version, Commit: commit}.Build()})
+		}
+	}
+	if h.Kept != nil {
+		out = append(out, Finding{VerdictPass, "kept", h.Kept.Words()})
+	}
+	if h.Gap != nil {
+		out = append(out, Finding{VerdictWarn, "gap", h.Gap.Words()})
+	}
+	return out
+}
+
+// reachedBy says how attn reaches h: (ssh dev@box), or its kind.
+func (h Host) reachedBy() string {
+	if h.SSH != "" {
+		return " (ssh " + h.SSH + ")"
+	}
+	return " (" + string(h.Kind) + ")"
 }

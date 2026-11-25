@@ -1,0 +1,154 @@
+Problem:
+{
+  "properties": {
+    "detail": {
+      "type": "string"
+    },
+    "instance": {
+      "description": "The request path.",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "The response's X-Request-Id, also on the daemon's log line for a server error.",
+      "type": "string"
+    },
+    "status": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "urn:attn:problem:not-found",
+        "urn:attn:problem:method-not-allowed",
+        "urn:attn:problem:bad-request",
+        "urn:attn:problem:idempotency-key-reused",
+        "urn:attn:problem:process-ended",
+        "urn:attn:problem:config-blocked",
+        "urn:attn:problem:too-many-watchers",
+        "urn:attn:problem:too-many-waiting",
+        "urn:attn:problem:locked",
+        "urn:attn:problem:shutting-down",
+        "urn:attn:problem:cant-start",
+        "urn:attn:problem:exited",
+        "urn:attn:problem:cant-reply",
+        "urn:attn:problem:moved-on",
+        "urn:attn:problem:cant-resume",
+        "urn:attn:problem:cant-restart",
+        "urn:attn:problem:cant-move",
+        "urn:attn:problem:working",
+        "urn:attn:problem:cant-end",
+        "urn:attn:problem:ending",
+        "urn:attn:problem:stale-card",
+        "urn:attn:problem:yours",
+        "urn:attn:problem:no-version",
+        "urn:attn:problem:no-harness",
+        "urn:attn:problem:chief-home",
+        "urn:attn:problem:cant-start-chief",
+        "urn:attn:problem:host-not-answering",
+        "urn:attn:problem:signed-out",
+        "urn:attn:problem:bad-stats",
+        "urn:attn:problem:sql-refused",
+        "urn:attn:problem:sql-error",
+        "urn:attn:problem:memory-full",
+        "urn:attn:problem:forbidden",
+        "urn:attn:problem:too-large",
+        "urn:attn:problem:no-tool",
+        "urn:attn:problem:no-actor",
+        "urn:attn:problem:relay-version",
+        "urn:attn:problem:internal"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "type",
+    "title",
+    "status",
+    "instance",
+    "request_id"
+  ],
+  "type": "object"
+}
+
+attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls nothing.
+---
+{
+  "note": "attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls nothing.",
+  "schema": {
+    "name": "Problem",
+    "schema": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "instance": {
+          "description": "The request path.",
+          "type": "string"
+        },
+        "request_id": {
+          "description": "The response's X-Request-Id, also on the daemon's log line for a server error.",
+          "type": "string"
+        },
+        "status": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "urn:attn:problem:not-found",
+            "urn:attn:problem:method-not-allowed",
+            "urn:attn:problem:bad-request",
+            "urn:attn:problem:idempotency-key-reused",
+            "urn:attn:problem:process-ended",
+            "urn:attn:problem:config-blocked",
+            "urn:attn:problem:too-many-watchers",
+            "urn:attn:problem:too-many-waiting",
+            "urn:attn:problem:locked",
+            "urn:attn:problem:shutting-down",
+            "urn:attn:problem:cant-start",
+            "urn:attn:problem:exited",
+            "urn:attn:problem:cant-reply",
+            "urn:attn:problem:moved-on",
+            "urn:attn:problem:cant-resume",
+            "urn:attn:problem:cant-restart",
+            "urn:attn:problem:cant-move",
+            "urn:attn:problem:working",
+            "urn:attn:problem:cant-end",
+            "urn:attn:problem:ending",
+            "urn:attn:problem:stale-card",
+            "urn:attn:problem:yours",
+            "urn:attn:problem:no-version",
+            "urn:attn:problem:no-harness",
+            "urn:attn:problem:chief-home",
+            "urn:attn:problem:cant-start-chief",
+            "urn:attn:problem:host-not-answering",
+            "urn:attn:problem:signed-out",
+            "urn:attn:problem:bad-stats",
+            "urn:attn:problem:sql-refused",
+            "urn:attn:problem:sql-error",
+            "urn:attn:problem:memory-full",
+            "urn:attn:problem:forbidden",
+            "urn:attn:problem:too-large",
+            "urn:attn:problem:no-tool",
+            "urn:attn:problem:no-actor",
+            "urn:attn:problem:relay-version",
+            "urn:attn:problem:internal"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "status",
+        "instance",
+        "request_id"
+      ],
+      "type": "object"
+    }
+  }
+}

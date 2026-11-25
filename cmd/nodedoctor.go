@@ -300,11 +300,14 @@ func (l hostLook) nodeFinding() finding {
 	return finding{pass, "node", "systemd keeps the node (lingering on); the Mac's next dial starts it as " + daemon.NodeUnit}
 }
 
-// diagnosisOf is findings as attn node doctor --json answers them.
+// diagnosisOf is findings as attn node doctor --json and attn doctor
+// --json answer them: those with words, as printing them prints.
 func diagnosisOf(findings []finding) hostinstall.Diagnosis {
 	d := hostinstall.Diagnosis{Findings: make([]hostinstall.Finding, 0, len(findings))}
 	for _, f := range findings {
-		d.Findings = append(d.Findings, hostinstall.Finding{Verdict: verdictWords[f.verdict], Topic: f.topic, Text: f.text})
+		if f.text != "" {
+			d.Findings = append(d.Findings, hostinstall.Finding{Verdict: verdictWords[f.verdict], Topic: f.topic, Text: f.text})
+		}
 	}
 	return d
 }

@@ -1,0 +1,410 @@
+readme: attn
+- readme#attn attn
+- readme#what-it-does What it does
+- readme#requirements Requirements
+- readme#install Install
+- readme#use Use
+- readme#what-it-touches What it touches
+- readme#docs Docs
+- readme#status Status
+- readme#license License
+security: Security
+- security#security Security
+- security#reporting-a-vulnerability Reporting a vulnerability
+- security#what-attn-trusts What attn trusts
+- security#what-leaves-your-machine What leaves your machine
+- security#secrets-in-the-repository Secrets in the repository
+- security#out-of-scope Out of scope
+operations: Operations
+- operations#operations Operations
+- operations#install-and-first-run Install and first run
+- operations#the-daemon The daemon
+- operations#what-lives-in-attn_home What lives in `ATTN_HOME`
+- operations#configyaml config.yaml
+- operations#hooks Hooks
+- operations#hosted-agents Hosted agents
+- operations#terminals Terminals
+- operations#hosts-and-linux-nodes Hosts and Linux nodes
+- operations#opencode OpenCode
+- operations#the-chief-of-staff The chief of staff
+- operations#attn-mcp attn mcp
+- operations#the-api The API
+- operations#what-attn-reads-and-writes What attn reads and writes
+- operations#environment-variables Environment variables
+- operations#backups-and-resetting Backups and resetting
+- operations#troubleshooting Troubleshooting
+ui: Interface
+- ui#interface Interface
+- ui#the-idea The idea
+- ui#layout Layout
+- ui#the-board The board
+- ui#going-into-an-agent Going into an agent
+- ui#the-agent-view The agent view
+- ui#archived Archived
+- ui#search Search
+- ui#the-command-palette The command palette
+- ui#the-chief-of-staff The chief of staff
+- ui#agents Agents
+- ui#hosts Hosts
+- ui#keys Keys
+- ui#the-mouse The mouse
+- ui#the-theme The theme
+- ui#outside-the-board Outside the board
+architecture: Architecture
+- architecture#architecture Architecture
+- architecture#the-pieces The pieces
+- architecture#concepts Concepts
+- architecture#the-daemon The daemon
+- architecture#clients Clients
+- architecture#the-store The store
+- architecture#the-node The node
+- architecture#harnesses Harnesses
+- architecture#how-attn-observes-sessions How attn observes sessions
+- architecture#hosting-agents Hosting agents
+- architecture#entering-an-agent Entering an agent
+- architecture#the-chief-of-staff The chief of staff
+- architecture#the-api The API
+- architecture#ground-rules-in-the-code Ground rules in the code
+- architecture#source-tree Source tree
+- architecture#not-built-yet Not built yet
+commands: Commands
+- commands, each at commands#<its name, - for spaces>: attn, attn agent, attn agents, attn attach, attn chief, attn chief forget, attn daemon, attn daemon install, attn daemon restart, attn daemon stop, attn daemon uninstall, attn doctor, attn host, attn host add, attn host list, attn host remove, attn host signin, attn host take, attn install, attn install hooks, attn keys, attn keys check, attn mcp, attn new, attn node, attn node dial-stdio, attn node doctor, attn node hooks, attn node hooks install, attn node hooks uninstall, attn node install, attn node serve, attn node sign-in, attn reply, attn shell, attn status, attn uninstall, attn uninstall hooks, attn usage
+
+attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
+---
+{
+  "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
+  "pages": [
+    {
+      "page": "readme",
+      "sections": [
+        {
+          "id": "readme#attn",
+          "title": "attn"
+        },
+        {
+          "id": "readme#what-it-does",
+          "title": "What it does"
+        },
+        {
+          "id": "readme#requirements",
+          "title": "Requirements"
+        },
+        {
+          "id": "readme#install",
+          "title": "Install"
+        },
+        {
+          "id": "readme#use",
+          "title": "Use"
+        },
+        {
+          "id": "readme#what-it-touches",
+          "title": "What it touches"
+        },
+        {
+          "id": "readme#docs",
+          "title": "Docs"
+        },
+        {
+          "id": "readme#status",
+          "title": "Status"
+        },
+        {
+          "id": "readme#license",
+          "title": "License"
+        }
+      ],
+      "title": "attn"
+    },
+    {
+      "page": "security",
+      "sections": [
+        {
+          "id": "security#security",
+          "title": "Security"
+        },
+        {
+          "id": "security#reporting-a-vulnerability",
+          "title": "Reporting a vulnerability"
+        },
+        {
+          "id": "security#what-attn-trusts",
+          "title": "What attn trusts"
+        },
+        {
+          "id": "security#what-leaves-your-machine",
+          "title": "What leaves your machine"
+        },
+        {
+          "id": "security#secrets-in-the-repository",
+          "title": "Secrets in the repository"
+        },
+        {
+          "id": "security#out-of-scope",
+          "title": "Out of scope"
+        }
+      ],
+      "title": "Security"
+    },
+    {
+      "page": "operations",
+      "sections": [
+        {
+          "id": "operations#operations",
+          "title": "Operations"
+        },
+        {
+          "id": "operations#install-and-first-run",
+          "title": "Install and first run"
+        },
+        {
+          "id": "operations#the-daemon",
+          "title": "The daemon"
+        },
+        {
+          "id": "operations#what-lives-in-attn_home",
+          "title": "What lives in `ATTN_HOME`"
+        },
+        {
+          "id": "operations#configyaml",
+          "title": "config.yaml"
+        },
+        {
+          "id": "operations#hooks",
+          "title": "Hooks"
+        },
+        {
+          "id": "operations#hosted-agents",
+          "title": "Hosted agents"
+        },
+        {
+          "id": "operations#terminals",
+          "title": "Terminals"
+        },
+        {
+          "id": "operations#hosts-and-linux-nodes",
+          "title": "Hosts and Linux nodes"
+        },
+        {
+          "id": "operations#opencode",
+          "title": "OpenCode"
+        },
+        {
+          "id": "operations#the-chief-of-staff",
+          "title": "The chief of staff"
+        },
+        {
+          "id": "operations#attn-mcp",
+          "title": "attn mcp"
+        },
+        {
+          "id": "operations#the-api",
+          "title": "The API"
+        },
+        {
+          "id": "operations#what-attn-reads-and-writes",
+          "title": "What attn reads and writes"
+        },
+        {
+          "id": "operations#environment-variables",
+          "title": "Environment variables"
+        },
+        {
+          "id": "operations#backups-and-resetting",
+          "title": "Backups and resetting"
+        },
+        {
+          "id": "operations#troubleshooting",
+          "title": "Troubleshooting"
+        }
+      ],
+      "title": "Operations"
+    },
+    {
+      "page": "ui",
+      "sections": [
+        {
+          "id": "ui#interface",
+          "title": "Interface"
+        },
+        {
+          "id": "ui#the-idea",
+          "title": "The idea"
+        },
+        {
+          "id": "ui#layout",
+          "title": "Layout"
+        },
+        {
+          "id": "ui#the-board",
+          "title": "The board"
+        },
+        {
+          "id": "ui#going-into-an-agent",
+          "title": "Going into an agent"
+        },
+        {
+          "id": "ui#the-agent-view",
+          "title": "The agent view"
+        },
+        {
+          "id": "ui#archived",
+          "title": "Archived"
+        },
+        {
+          "id": "ui#search",
+          "title": "Search"
+        },
+        {
+          "id": "ui#the-command-palette",
+          "title": "The command palette"
+        },
+        {
+          "id": "ui#the-chief-of-staff",
+          "title": "The chief of staff"
+        },
+        {
+          "id": "ui#agents",
+          "title": "Agents"
+        },
+        {
+          "id": "ui#hosts",
+          "title": "Hosts"
+        },
+        {
+          "id": "ui#keys",
+          "title": "Keys"
+        },
+        {
+          "id": "ui#the-mouse",
+          "title": "The mouse"
+        },
+        {
+          "id": "ui#the-theme",
+          "title": "The theme"
+        },
+        {
+          "id": "ui#outside-the-board",
+          "title": "Outside the board"
+        }
+      ],
+      "title": "Interface"
+    },
+    {
+      "page": "architecture",
+      "sections": [
+        {
+          "id": "architecture#architecture",
+          "title": "Architecture"
+        },
+        {
+          "id": "architecture#the-pieces",
+          "title": "The pieces"
+        },
+        {
+          "id": "architecture#concepts",
+          "title": "Concepts"
+        },
+        {
+          "id": "architecture#the-daemon",
+          "title": "The daemon"
+        },
+        {
+          "id": "architecture#clients",
+          "title": "Clients"
+        },
+        {
+          "id": "architecture#the-store",
+          "title": "The store"
+        },
+        {
+          "id": "architecture#the-node",
+          "title": "The node"
+        },
+        {
+          "id": "architecture#harnesses",
+          "title": "Harnesses"
+        },
+        {
+          "id": "architecture#how-attn-observes-sessions",
+          "title": "How attn observes sessions"
+        },
+        {
+          "id": "architecture#hosting-agents",
+          "title": "Hosting agents"
+        },
+        {
+          "id": "architecture#entering-an-agent",
+          "title": "Entering an agent"
+        },
+        {
+          "id": "architecture#the-chief-of-staff",
+          "title": "The chief of staff"
+        },
+        {
+          "id": "architecture#the-api",
+          "title": "The API"
+        },
+        {
+          "id": "architecture#ground-rules-in-the-code",
+          "title": "Ground rules in the code"
+        },
+        {
+          "id": "architecture#source-tree",
+          "title": "Source tree"
+        },
+        {
+          "id": "architecture#not-built-yet",
+          "title": "Not built yet"
+        }
+      ],
+      "title": "Architecture"
+    },
+    {
+      "commands": [
+        "attn",
+        "attn agent",
+        "attn agents",
+        "attn attach",
+        "attn chief",
+        "attn chief forget",
+        "attn daemon",
+        "attn daemon install",
+        "attn daemon restart",
+        "attn daemon stop",
+        "attn daemon uninstall",
+        "attn doctor",
+        "attn host",
+        "attn host add",
+        "attn host list",
+        "attn host remove",
+        "attn host signin",
+        "attn host take",
+        "attn install",
+        "attn install hooks",
+        "attn keys",
+        "attn keys check",
+        "attn mcp",
+        "attn new",
+        "attn node",
+        "attn node dial-stdio",
+        "attn node doctor",
+        "attn node hooks",
+        "attn node hooks install",
+        "attn node hooks uninstall",
+        "attn node install",
+        "attn node serve",
+        "attn node sign-in",
+        "attn reply",
+        "attn shell",
+        "attn status",
+        "attn uninstall",
+        "attn uninstall hooks",
+        "attn usage"
+      ],
+      "page": "commands",
+      "title": "Commands"
+    }
+  ]
+}

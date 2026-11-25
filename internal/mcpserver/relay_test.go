@@ -310,7 +310,7 @@ func TestRelayReplaces(t *testing.T) {
 			if n := r.heard(); n != 1 {
 				t.Fatalf("%d notices for a new tool, want one", n)
 			}
-			if names := r.names(t); !slices.Contains(names, "relay_probe") || len(names) != 17 {
+			if names := r.names(t); !slices.Contains(names, "relay_probe") || len(names) != len(yourTools)+1 {
 				t.Errorf("the tools after the notice: %q", names)
 			}
 			if got := textOfResult(t, call(t, r.cs, "relay_probe", nil)); got != probeAnswer+"\n" {
@@ -428,7 +428,7 @@ func TestRelayRefusesABadList(t *testing.T) {
 				pass(time.Second)
 				d.set(model.MCPTools{Relay: 1, Fingerprint: "fp-bad", Tools: c.tools})
 				pass(20 * time.Second)
-				if n, names := r.heard(), r.names(t); n != 0 || len(names) != 16 {
+				if n, names := r.heard(), r.names(t); n != 0 || len(names) != len(yourTools) {
 					t.Errorf("%d notices, the tools %q; want the ones before, nothing told", n, names)
 				}
 				if got := r.stderr.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "fail attn mcp's checks") || !strings.Contains(got, c.says) {
@@ -662,7 +662,7 @@ func TestRelayFallsBack(t *testing.T) {
 					t.Errorf("asked %d times in %v, want again while it doesn't answer", asked, firstListWait)
 				}
 				caps, err := json.Marshal(r.cs.InitializeResult().Capabilities)
-				if err != nil || string(caps) != `{"tools":{}}` || len(r.names(t)) != 16 {
+				if err != nil || string(caps) != `{"tools":{}}` || len(r.names(t)) != len(yourTools) {
 					t.Errorf("capabilities %s, %d tools", caps, len(r.names(t)))
 				}
 				if res := call(t, r.cs, "status", nil); res.IsError {
@@ -693,7 +693,7 @@ func TestRelayFirstListAskedAgain(t *testing.T) {
 			t.Errorf("served after %v, want one retry's %v", waited, firstListRetry)
 		}
 		caps, err := json.Marshal(r.cs.InitializeResult().Capabilities)
-		if err != nil || string(caps) != `{"tools":{"listChanged":true}}` || len(r.names(t)) != 16 {
+		if err != nil || string(caps) != `{"tools":{"listChanged":true}}` || len(r.names(t)) != len(yourTools) {
 			t.Errorf("capabilities %s, %d tools; want the daemon's, changing", caps, len(r.names(t)))
 		}
 		if got := r.stderr.String(); got != "" {

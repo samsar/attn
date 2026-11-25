@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/textutil"
 )
@@ -22,11 +23,12 @@ const (
 	maxFindingRunes = 300
 )
 
-// Verdicts and topics of a host's doctor's findings.
+// Verdicts of a host's doctor's findings, as every doctor of attn's says
+// them.
 const (
-	VerdictPass = "pass"
-	VerdictWarn = "warn"
-	VerdictFail = "fail"
+	VerdictPass = model.VerdictPass
+	VerdictWarn = model.VerdictWarn
+	VerdictFail = model.VerdictFail
 )
 
 // Topics are the topics a host's doctor's findings may have, in the order
@@ -35,11 +37,7 @@ var Topics = []string{"system", "machine", "shell", "tmux", "claude", "hooks", "
 
 // Finding is one of a host's doctor's findings: its verdict (VerdictPass,
 // VerdictWarn or VerdictFail), its topic (one of Topics), and its words.
-type Finding struct {
-	Verdict string `json:"verdict"`
-	Topic   string `json:"topic"`
-	Text    string `json:"text"`
-}
+type Finding = model.Finding
 
 // Diagnosis is attn node doctor --json's answer.
 type Diagnosis struct {

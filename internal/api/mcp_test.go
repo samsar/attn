@@ -54,7 +54,11 @@ func (f *fixture) callOf(t *testing.T, actor, name, body string) *httptest.Respo
 	return f.send(t, http.MethodPost, "/v1/mcp/tools/"+name, h, body)
 }
 
-// Each actor is served its list: yours the 16 reads, the chief's those and
+// yourTools counts the tools of every attn mcp; the chief's adds memory's
+// five.
+const yourTools = 20
+
+// Each actor is served its list: yours the reads, the chief's those and
 // memory's 5, each with its instructions; the ETag is the fingerprint, which
 // tells the lists apart.
 func TestMCPToolsList(t *testing.T) {
@@ -62,10 +66,10 @@ func TestMCPToolsList(t *testing.T) {
 	yours, yourNames := toolsOf(t, f.do(t, http.MethodGet, "/v1/mcp/tools", relayAs("")))
 	rec := f.do(t, http.MethodGet, "/v1/mcp/tools", relayAs("chief"))
 	chiefs, chiefNames := toolsOf(t, rec)
-	if len(yourNames) != 16 || slices.ContainsFunc(yourNames, func(n string) bool { return strings.HasPrefix(n, "memory_") }) {
-		t.Errorf("your tools %q, want the 16 reads", yourNames)
+	if len(yourNames) != yourTools || slices.ContainsFunc(yourNames, func(n string) bool { return strings.HasPrefix(n, "memory_") }) {
+		t.Errorf("your tools %q, want the reads", yourNames)
 	}
-	if len(chiefNames) != 21 || !slices.Contains(chiefNames, "memory_forget") || !slices.IsSorted(chiefNames) {
+	if len(chiefNames) != yourTools+5 || !slices.Contains(chiefNames, "memory_forget") || !slices.IsSorted(chiefNames) {
 		t.Errorf("the chief's tools %q, want the reads and memory's, in name order", chiefNames)
 	}
 	if yours.Relay != model.Relay || yours.Fingerprint == "" || yours.Fingerprint == chiefs.Fingerprint ||
@@ -286,14 +290,14 @@ func TestMCPChiefsUnasked(t *testing.T) {
 
 	c.startedBeforeRelay(t)
 	c.rebuilt(deskBuild)
-	if names := served(); slices.Contains(names, "memory_forget") || len(names) != 20 {
+	if names := served(); slices.Contains(names, "memory_forget") || len(names) != yourTools+4 {
 		t.Errorf("the chief's tools %q, its desk asking nothing: want memory_forget left out", names)
 	}
 	if rec := c.callOf(t, "chief", "memory_forget", `{"scope":"you","pos":0}`); rec.Code != http.StatusNotFound {
 		t.Errorf("a call of memory_forget its desk doesn't ask about: %d %s", rec.Code, rec.Body)
 	}
-	if _, names := toolsOf(t, c.do(t, http.MethodGet, "/v1/mcp/tools", relayAs(""))); len(names) != 16 {
-		t.Errorf("your tools %q, want the 16 reads whatever the desk asks", names)
+	if _, names := toolsOf(t, c.do(t, http.MethodGet, "/v1/mcp/tools", relayAs(""))); len(names) != yourTools {
+		t.Errorf("your tools %q, want the reads whatever the desk asks", names)
 	}
 }
 

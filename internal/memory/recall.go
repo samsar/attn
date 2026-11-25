@@ -12,15 +12,14 @@ const (
 	maxWordRunes = 64
 )
 
-// Match is q as an FTS5 query attn writes itself: each word quoted, its
-// quotes doubled, matched as a prefix, every word required. No FTS5 syntax
-// in q (quotes, *, NEAR, -, ^, a column's name) reaches SQLite as syntax:
-// it is a word like any other, or, holding no letter or digit, none. ""
-// when q has no word.
-func Match(q string) string {
-	var terms []string
+// Words is q's words as a recall takes them: split at spaces, control
+// characters dropped, each cut to 64 runes, a word holding no letter or
+// digit left out, 16 at most. attn's other searches by words take a query
+// the same way.
+func Words(q string) []string {
+	var words []string
 	for w := range strings.FieldsSeq(q) {
-		if len(terms) == maxWords {
+		if len(words) == maxWords {
 			break
 		}
 		w = strings.Map(func(r rune) rune {
@@ -35,7 +34,21 @@ func Match(q string) string {
 		if r := []rune(w); len(r) > maxWordRunes {
 			w = string(r[:maxWordRunes])
 		}
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
+		words = append(words, w)
+	}
+	return words
+}
+
+// Match is q as an FTS5 query attn writes itself: each of its Words
+// quoted, its quotes doubled, matched as a prefix, every word required. No
+// FTS5 syntax in q (quotes, *, NEAR, -, ^, a column's name) reaches SQLite
+// as syntax: it is a word like any other, or, holding no letter or digit,
+// none. "" when q has no word.
+func Match(q string) string {
+	words := Words(q)
+	terms := make([]string, len(words))
+	for i, w := range words {
+		terms[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"*`
 	}
 	return strings.Join(terms, " ")
 }

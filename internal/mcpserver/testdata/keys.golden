@@ -1,0 +1,551 @@
+move_left (Column left): h left
+move_right (Column right): l right
+move_down (Move down): j down
+move_up (Move up): k up
+first (First): g home
+last (Last): G end
+page_down (Page down): ctrl+f pgdown
+page_up (Page up): ctrl+b pgup
+next_needs_you (Next that needs you): !
+details (Details): d
+transcript (Transcript): t
+archived (Archived): a
+view_board (Board): 1
+view_agents (Agents): 2
+view_hosts (Hosts): 3
+view_chief (Chief's view): 4
+view_memory (Chief's memory): 5
+search (Search): /
+previous_agent (Previous agent): [
+next_agent (Next agent): ]
+next_tab (Next tab): tab
+previous_tab (Previous tab): shift+tab
+overview_tab (Overview tab): 1
+transcript_tab (Transcript tab): 2 l
+conversations_tab (Conversations tab): 3
+events_tab (Events tab): 4
+background_tab (Background tab): 5
+timestamps (Timestamps): t
+follow (Follow): F
+expand (Whole output): enter
+open_conversation (Open the conversation): enter
+open_work (Open its transcript or output): enter
+go_to_tab (Open it): enter
+open_tab (Open it in a tab): o
+split (Open it beside the board): b
+shell (Shell beside the board): s
+new (New agent): N
+host_agents (The host's agents): enter
+sort_title (Sort by title): T
+sort_folder (Sort by folder): W
+sort_host (Sort by host): H
+sort_since (Sort by time in state): S
+sort_age (Sort by age): A
+sort_context (Sort by context): C
+sort_off (Attention order): 0
+chief (Chief of staff): ~ K, yours
+open_errand_agent (Open the errand's agent, or resume the desk): enter
+new_chief (New chief desk): n
+forget_note (Forget the note): x
+back (Back): q
+help (Keys): ?
+palette (Command palette): : ctrl+k
+zen (Show more or less): ctrl+z
+quit (Quit): q
+rebind (Rebind): r
+reset (Reset to default): backspace
+park (Park): p
+wait (Waiting on…): w
+resume (Resume): u
+done (Done): D
+drop (Drop): X
+edit (Edit card): e
+reserved: ctrl+c Quit, esc Back
+mouse wheel, theme auto, status_line on, view zen
+config.yaml: ~/.attn/config.yaml, which sets 1 binding
+- line 3, column 3: there is no "archivd" (did you mean archived?)
+- line 4: theme takes auto, dark or light, not ~/x
+- line 5: theme takes auto, dark or light, not ~/x
+- line 6: theme takes auto, dark or light, not ~/x
+- line 7: theme takes auto, dark or light, not ~/x
+- 5 more problems: attn keys check lists them
+To rebind: On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.
+---
+{
+  "bindings": [
+    {
+      "keys": [
+        "h",
+        "left"
+      ],
+      "label": "Column left",
+      "name": "move_left"
+    },
+    {
+      "keys": [
+        "l",
+        "right"
+      ],
+      "label": "Column right",
+      "name": "move_right"
+    },
+    {
+      "keys": [
+        "j",
+        "down"
+      ],
+      "label": "Move down",
+      "name": "move_down"
+    },
+    {
+      "keys": [
+        "k",
+        "up"
+      ],
+      "label": "Move up",
+      "name": "move_up"
+    },
+    {
+      "keys": [
+        "g",
+        "home"
+      ],
+      "label": "First",
+      "name": "first"
+    },
+    {
+      "keys": [
+        "G",
+        "end"
+      ],
+      "label": "Last",
+      "name": "last"
+    },
+    {
+      "keys": [
+        "ctrl+f",
+        "pgdown"
+      ],
+      "label": "Page down",
+      "name": "page_down"
+    },
+    {
+      "keys": [
+        "ctrl+b",
+        "pgup"
+      ],
+      "label": "Page up",
+      "name": "page_up"
+    },
+    {
+      "keys": [
+        "!"
+      ],
+      "label": "Next that needs you",
+      "name": "next_needs_you"
+    },
+    {
+      "keys": [
+        "d"
+      ],
+      "label": "Details",
+      "name": "details"
+    },
+    {
+      "keys": [
+        "t"
+      ],
+      "label": "Transcript",
+      "name": "transcript"
+    },
+    {
+      "keys": [
+        "a"
+      ],
+      "label": "Archived",
+      "name": "archived"
+    },
+    {
+      "keys": [
+        "1"
+      ],
+      "label": "Board",
+      "name": "view_board"
+    },
+    {
+      "keys": [
+        "2"
+      ],
+      "label": "Agents",
+      "name": "view_agents"
+    },
+    {
+      "keys": [
+        "3"
+      ],
+      "label": "Hosts",
+      "name": "view_hosts"
+    },
+    {
+      "keys": [
+        "4"
+      ],
+      "label": "Chief's view",
+      "name": "view_chief"
+    },
+    {
+      "keys": [
+        "5"
+      ],
+      "label": "Chief's memory",
+      "name": "view_memory"
+    },
+    {
+      "keys": [
+        "/"
+      ],
+      "label": "Search",
+      "name": "search"
+    },
+    {
+      "keys": [
+        "["
+      ],
+      "label": "Previous agent",
+      "name": "previous_agent"
+    },
+    {
+      "keys": [
+        "]"
+      ],
+      "label": "Next agent",
+      "name": "next_agent"
+    },
+    {
+      "keys": [
+        "tab"
+      ],
+      "label": "Next tab",
+      "name": "next_tab"
+    },
+    {
+      "keys": [
+        "shift+tab"
+      ],
+      "label": "Previous tab",
+      "name": "previous_tab"
+    },
+    {
+      "keys": [
+        "1"
+      ],
+      "label": "Overview tab",
+      "name": "overview_tab"
+    },
+    {
+      "keys": [
+        "2",
+        "l"
+      ],
+      "label": "Transcript tab",
+      "name": "transcript_tab"
+    },
+    {
+      "keys": [
+        "3"
+      ],
+      "label": "Conversations tab",
+      "name": "conversations_tab"
+    },
+    {
+      "keys": [
+        "4"
+      ],
+      "label": "Events tab",
+      "name": "events_tab"
+    },
+    {
+      "keys": [
+        "5"
+      ],
+      "label": "Background tab",
+      "name": "background_tab"
+    },
+    {
+      "keys": [
+        "t"
+      ],
+      "label": "Timestamps",
+      "name": "timestamps"
+    },
+    {
+      "keys": [
+        "F"
+      ],
+      "label": "Follow",
+      "name": "follow"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Whole output",
+      "name": "expand"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Open the conversation",
+      "name": "open_conversation"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Open its transcript or output",
+      "name": "open_work"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Open it",
+      "name": "go_to_tab"
+    },
+    {
+      "keys": [
+        "o"
+      ],
+      "label": "Open it in a tab",
+      "name": "open_tab"
+    },
+    {
+      "keys": [
+        "b"
+      ],
+      "label": "Open it beside the board",
+      "name": "split"
+    },
+    {
+      "keys": [
+        "s"
+      ],
+      "label": "Shell beside the board",
+      "name": "shell"
+    },
+    {
+      "keys": [
+        "N"
+      ],
+      "label": "New agent",
+      "name": "new"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "The host's agents",
+      "name": "host_agents"
+    },
+    {
+      "keys": [
+        "T"
+      ],
+      "label": "Sort by title",
+      "name": "sort_title"
+    },
+    {
+      "keys": [
+        "W"
+      ],
+      "label": "Sort by folder",
+      "name": "sort_folder"
+    },
+    {
+      "keys": [
+        "H"
+      ],
+      "label": "Sort by host",
+      "name": "sort_host"
+    },
+    {
+      "keys": [
+        "S"
+      ],
+      "label": "Sort by time in state",
+      "name": "sort_since"
+    },
+    {
+      "keys": [
+        "A"
+      ],
+      "label": "Sort by age",
+      "name": "sort_age"
+    },
+    {
+      "keys": [
+        "C"
+      ],
+      "label": "Sort by context",
+      "name": "sort_context"
+    },
+    {
+      "keys": [
+        "0"
+      ],
+      "label": "Attention order",
+      "name": "sort_off"
+    },
+    {
+      "keys": [
+        "~",
+        "K"
+      ],
+      "label": "Chief of staff",
+      "name": "chief",
+      "yours": true
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Open the errand's agent, or resume the desk",
+      "name": "open_errand_agent"
+    },
+    {
+      "keys": [
+        "n"
+      ],
+      "label": "New chief desk",
+      "name": "new_chief"
+    },
+    {
+      "keys": [
+        "x"
+      ],
+      "label": "Forget the note",
+      "name": "forget_note"
+    },
+    {
+      "keys": [
+        "q"
+      ],
+      "label": "Back",
+      "name": "back"
+    },
+    {
+      "keys": [
+        "?"
+      ],
+      "label": "Keys",
+      "name": "help"
+    },
+    {
+      "keys": [
+        ":",
+        "ctrl+k"
+      ],
+      "label": "Command palette",
+      "name": "palette"
+    },
+    {
+      "keys": [
+        "ctrl+z"
+      ],
+      "label": "Show more or less",
+      "name": "zen"
+    },
+    {
+      "keys": [
+        "q"
+      ],
+      "label": "Quit",
+      "name": "quit"
+    },
+    {
+      "keys": [
+        "r"
+      ],
+      "label": "Rebind",
+      "name": "rebind"
+    },
+    {
+      "keys": [
+        "backspace"
+      ],
+      "label": "Reset to default",
+      "name": "reset"
+    },
+    {
+      "keys": [
+        "p"
+      ],
+      "label": "Park",
+      "name": "park"
+    },
+    {
+      "keys": [
+        "w"
+      ],
+      "label": "Waiting on…",
+      "name": "wait"
+    },
+    {
+      "keys": [
+        "u"
+      ],
+      "label": "Resume",
+      "name": "resume"
+    },
+    {
+      "keys": [
+        "D"
+      ],
+      "label": "Done",
+      "name": "done"
+    },
+    {
+      "keys": [
+        "X"
+      ],
+      "label": "Drop",
+      "name": "drop"
+    },
+    {
+      "keys": [
+        "e"
+      ],
+      "label": "Edit card",
+      "name": "edit"
+    }
+  ],
+  "config": {
+    "exists": true,
+    "more_problems": 5,
+    "path": "~/.attn/config.yaml",
+    "problems": [
+      "line 3, column 3: there is no \"archivd\" (did you mean archived?)",
+      "line 4: theme takes auto, dark or light, not ~/x",
+      "line 5: theme takes auto, dark or light, not ~/x",
+      "line 6: theme takes auto, dark or light, not ~/x",
+      "line 7: theme takes auto, dark or light, not ~/x"
+    ],
+    "yours": 1
+  },
+  "mouse": "wheel",
+  "rebind": "On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.",
+  "reserved": [
+    {
+      "key": "ctrl+c",
+      "label": "Quit"
+    },
+    {
+      "key": "esc",
+      "label": "Back"
+    }
+  ],
+  "status_line": "on",
+  "theme": "auto",
+  "view": "zen"
+}

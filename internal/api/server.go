@@ -80,6 +80,11 @@ type Options struct {
 	Tokens Tokens
 	// Memory keeps the chief's memory and desks; nil keeps none.
 	Memory store.Memory
+	// UserHome is the person's home folder, which attn mcp's tools write as
+	// ~ in what they answer.
+	UserHome string
+	// Doctor runs attn doctor for /v1/doctor; its zero value runs none.
+	Doctor Doctor
 
 	// Limits; zero takes the default.
 	MaxWatchers    int           // concurrent watch streams (64)
@@ -121,6 +126,8 @@ type Server struct {
 	keeper   deskKeeper
 	// builds is the clients heard on a build other than the daemon's (builds.go).
 	builds *clientBuilds
+	// doctorRuns runs attn doctor for /v1/doctor (doctor.go).
+	doctorRuns doctorRuns
 	// mcp is attn mcp's tools, which the daemon runs for the relays (mcp.go).
 	mcp mcpTools
 	// errands runs the chief's errands; nil without a chief (errands.go).

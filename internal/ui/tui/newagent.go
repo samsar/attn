@@ -18,6 +18,7 @@ import (
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Starting an agent from the board (docs/ui.md): N opens a picker over the
@@ -184,7 +185,7 @@ func (p *folderPicker) narrow() {
 	}
 	words := strings.Fields(strings.ToLower(text))
 	for _, f := range p.recent {
-		shown := strings.ToLower(tilde(f.path, home))
+		shown := strings.ToLower(textutil.Tilde(f.path, home))
 		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(shown, w) }) {
 			rows = append(rows, f)
 		}
@@ -202,19 +203,6 @@ func expandPath(text, home string) (string, bool) {
 		return filepath.Join(home, text[1:]), true
 	}
 	return "", false
-}
-
-// tilde is path as the picker shows it, with home as ~.
-func tilde(path, home string) string {
-	switch {
-	case home == "" || home == "/":
-		return path
-	case path == home:
-		return "~"
-	case strings.HasPrefix(path, home+"/"):
-		return "~" + path[len(home):]
-	}
-	return path
 }
 
 // move moves the selection d rows, wrapping around, scrolling the list to
@@ -376,7 +364,7 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	case p.row < len(p.rows) && p.host != model.HostLocal:
 		m.picker = nil
 		dir := p.rows[p.row].path
-		return m.begin("Starting an agent in "+tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir))
+		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir))
 	case p.row < len(p.rows):
 	case strings.HasPrefix(typed, "~") && p.home == "":
 		p.note = "attn doesn't know " + p.host + "'s home yet: type the whole path"
@@ -441,12 +429,12 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 	p := *m.picker
 	p.looking = false
 	if msg.err != nil {
-		p.note = tilde(msg.dir, m.homeDir) + ": " + cleanErr(msg.err)
+		p.note = textutil.Tilde(msg.dir, m.homeDir) + ": " + cleanErr(msg.err)
 		m.picker = &p
 		return m, nil
 	}
 	m.picker = nil
-	return m.begin("Starting an agent in "+tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir))
+	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir))
 }
 
 // startCmd has the daemon start Claude on host in dir, as attn new does:
@@ -481,7 +469,7 @@ func startedID(res model.RunResult) string {
 // the daemon started nothing, it says why in its words.
 func (m Model) onStarted(msg startedMsg) (tea.Model, tea.Cmd) {
 	m.endOpening()
-	where := tilde(msg.dir, m.homeDir)
+	where := textutil.Tilde(msg.dir, m.homeDir)
 	if msg.host != model.HostLocal {
 		where = msg.dir + " on " + msg.host
 	}
@@ -573,7 +561,7 @@ func (m Model) folderLines(p folderPicker, w int) []string {
 	for i := p.start; i < min(p.start+rows, len(p.rows)); i++ {
 		f := p.rows[i]
 		note := m.folderNote(f)
-		path := cutStart(tilde(f.path, p.home), max(w-4-lipgloss.Width(note)-2, 8))
+		path := cutStart(textutil.Tilde(f.path, p.home), max(w-4-lipgloss.Width(note)-2, 8))
 		line := " " + path
 		gap := max(w-lipgloss.Width(line)-lipgloss.Width(note)-1, 1)
 		if i == p.row {

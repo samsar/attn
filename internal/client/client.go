@@ -62,6 +62,9 @@ const (
 	// and rebuilding the attn.db copy it reads when that is over a minute old
 	// (5s more at most).
 	sqlTimeout = 20 * time.Second
+	// doctorTimeout bounds Doctor: the daemon runs attn doctor for 12s at
+	// most before it answers.
+	doctorTimeout = 15 * time.Second
 	// responseHeaderTimeout bounds the wait for an answer to begin, including
 	// the watch stream, which has no overall timeout. A starting daemon holds
 	// requests until its first poll (6s at most), so longer silence means a
@@ -176,6 +179,14 @@ func (c *Client) Hosts(ctx context.Context) (model.Hosts, error) {
 	var h model.Hosts
 	err := c.get(ctx, requestTimeout, "/v1/hosts", &h)
 	return h, err
+}
+
+// Doctor is what attn doctor finds as the daemon runs it, at most 10s
+// old; the daemon may hold it while attn doctor runs.
+func (c *Client) Doctor(ctx context.Context) (model.Diagnosis, error) {
+	var d model.Diagnosis
+	err := c.call(ctx, c.held, doctorTimeout, http.MethodGet, "/v1/doctor", nil, nil, &d)
+	return d, err
 }
 
 func (c *Client) Healthz(ctx context.Context) (model.Health, error) {

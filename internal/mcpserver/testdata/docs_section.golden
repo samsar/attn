@@ -1,0 +1,28 @@
+readme#what-it-touches (attn › What it touches)
+
+attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; what can leave your machine is listed below.
+
+- **It reads** Claude Code's own files: its list of sessions, their records and their transcripts.
+- **It writes** one file of Claude's: your `settings.json`, when you run `attn install hooks`. It backs the file up first, and `attn uninstall hooks` puts it back byte for byte and removes attn's settings backups. With OpenCode turned on, the same command adds attn's plugin to OpenCode.
+- **It asks once for a star,** after five agents, in the board's status bar, and opens your browser on its GitHub page only if you press `*` (or run the palette's `Star attn on GitHub ↗`). It never checks whether you starred. `ask_star: false` in `~/.attn/config.yaml` turns the ask off.
+- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff; and `attn doctor` runs `claude auth status`, reading only whether Claude is signed in and how, never the account. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off.
+
+under it:
+- readme#what-leaves-your-machine What leaves your machine
+
+attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
+---
+{
+  "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
+  "section": {
+    "id": "readme#what-it-touches",
+    "path": "attn › What it touches",
+    "subsections": [
+      {
+        "id": "readme#what-leaves-your-machine",
+        "title": "What leaves your machine"
+      }
+    ],
+    "text": "attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; what can leave your machine is listed below.\n\n- **It reads** Claude Code's own files: its list of sessions, their records and their transcripts.\n- **It writes** one file of Claude's: your `settings.json`, when you run `attn install hooks`. It backs the file up first, and `attn uninstall hooks` puts it back byte for byte and removes attn's settings backups. With OpenCode turned on, the same command adds attn's plugin to OpenCode.\n- **It asks once for a star,** after five agents, in the board's status bar, and opens your browser on its GitHub page only if you press `*` (or run the palette's `Star attn on GitHub ↗`). It never checks whether you starred. `ask_star: false` in `~/.attn/config.yaml` turns the ask off.\n- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p \"/usage\"`, which makes no model call); and for the chief of staff; and `attn doctor` runs `claude auth status`, reading only whether Claude is signed in and how, never the account. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off."
+  }
+}

@@ -1,0 +1,1028 @@
+# Commands
+
+Every command attn has, as its --help says it: a section each, named as you type it.
+
+## attn
+
+A control plane for your coding agents
+
+```text
+attn
+```
+
+```text
+attn shows every Claude agent on this Mac on one board: which need you, and
+for how long. With no arguments it opens the board; it starts the attn
+daemon if none is running.
+```
+
+## attn agent
+
+Show an agent, set its status, or edit its card
+
+```text
+attn agent <action> <id> [flags]
+```
+
+```text
+Show the agent with the id attn agents prints, or take an action on it:
+
+  show <id>                          what its view on the board shows
+  log <id> [--follow] [--session S]  its conversation, as Claude Code
+                                     shows it: the current one, or S
+  log <id> --item I [--follow]       a piece of its background work: a
+                                     subagent's or workflow agent's
+                                     transcript, a command's output, a
+                                     job's conversation
+  work <id>                          its current conversation's background
+                                     work: subagents, workflows, shell
+                                     commands, monitors and jobs
+  conversations <id>                 every conversation it has had
+  events <id> [--limit N]            its newest events in attn's log
+  park <id>                          park it ("not now")
+  wait <id> --on ci|review|agent|quota
+  wait <id> --on time --until T      waiting on a time, back at it
+  wait <id> --on other --note TEXT   waiting on something else
+  resume <id>                        back to active, while its process
+                                     lives; once it has ended, resumes
+                                     its conversation in attn's tmux
+                                     (claude --resume), starts it again
+                                     there if its conversation never
+                                     began, or, where attn can't, says
+                                     how to pick it up
+  done <id>, drop <id>               it leaves the board; for one attn
+                                     started (attn new), attn ends its
+                                     Claude, which resume picks up later:
+                                     at once while it waits at its
+                                     prompt; while it works, only with
+                                     --end, or --keep-running to leave it
+                                     running; the same again on one
+                                     archived with its Claude left
+                                     running (--keep-running changes
+                                     nothing then)
+  restart <id> [--no-save]           for one attn started, end its Claude
+                                     and resume its conversation in the
+                                     same run on the Claude installed, once
+                                     its turn is done and nothing runs
+                                     behind it or asks you anything; it
+                                     first asks it to save what it would
+                                     keep, unless --no-save
+  restart all [--no-save]            the same for every agent attn started
+                                     that runs an older Claude
+  restart <id> --cancel              call its restart off, until attn ends
+                                     its Claude
+  move <id>                          for one you started in a terminal of
+                                     yours, end its Claude there and resume
+                                     its conversation in attn's tmux, with
+                                     its arguments, as the same agent, once
+                                     its turn is done and nothing runs
+                                     behind it or asks you anything; its
+                                     tab gets its shell back
+  move <id> --cancel                 call its move off, until attn ends its
+                                     Claude
+  seen <id>, unread <id>             mark it read or unread
+  edit <id> [--title T] [--goal G] [--done-when D] [--stands S]
+       [--next-step N] [--needs W] [--decision D]... [--link L]...
+                                     write its card, as you, at the
+                                     version it reads it at: only what
+                                     you name changes, an empty value
+                                     clears it, and a list given
+                                     replaces the card's
+
+T is a duration from now (90m, 2h) or an RFC 3339 time. --note adds your
+words to any wait. A title you give replaces Claude's on the board, until
+you clear it. A link is "URL" or "URL its label". show reads its
+processes' use, which takes a second, its card with who wrote each
+field, and what its conversation says since you last looked. The daemon
+lists every action, with its params, at GET /v1/actions.
+```
+
+Flags:
+
+```text
+      --cancel                 restart, move: call its restart, or its move, off
+      --decision stringArray   edit: a decision, again for each; the list replaces its decisions, and --decision "" clears them
+      --done-when string       edit: how you'll know it's done; empty clears it
+      --end                    done, drop: end the Claude of an agent attn started, also while it works
+      --follow                 log: go on printing what is written, until ctrl-c
+      --goal string            edit: what it is for; empty clears it
+      --item string            log: a piece of its background work, by the id attn agent work prints
+      --json                   print the result as JSON
+      --keep-running           done, drop: leave the Claude of an agent attn started running
+      --limit int              log, events: how many records or events to print (1 to 500; 100 by default)
+      --link stringArray       edit: a link, "URL" or "URL its label", again for each; the list replaces its links, and --link "" clears them
+      --needs string           edit: what it needs from you; empty clears it
+      --next-step string       edit: its next step; empty clears it
+      --no-save                restart: without asking it to save what it would keep first
+      --note string            your words for what it waits on
+      --on string              what it waits on: ci, review, agent, quota, time or other
+      --session string         log: the conversation (a session id from attn agent conversations); its current one by default
+      --stands string          edit: where it stands, in a line; empty clears it
+      --title string           edit: your title for it, in place of Claude's; empty follows Claude's again
+      --until string           when it ends by itself: a duration (2h) or an RFC 3339 time
+```
+
+## attn agents
+
+List the agents on the board, or the archived ones
+
+```text
+attn agents [flags]
+```
+
+```text
+List the agents on the board, column by column, in attention order.
+--plain prints one tab-separated line per agent for scripts: column, glyph,
+id, activity, reason (- for none), since, folder, title, detail.
+--json prints the board as the API serves it.
+
+--archived lists the agents off the board instead, the most recent to
+leave first: those you marked done or dropped, and those whose process
+ended. --search narrows them to those whose title, folder, goal or
+done-when holds each of its words. --plain prints one tab-separated line
+each: state, glyph, id, how it left, how long ago, its process (live or
+ended), its session (- for none), its folder in full, title. --json prints
+the view as the API serves it, goals and done-whens included.
+
+When attn can't trust what it lists, it still lists it, then exits 3;
+--plain and --json also say why on stderr.
+```
+
+Flags:
+
+```text
+      --archived        list the agents off the board: done, dropped, or ended
+      --json            print the board, or the archived agents, as JSON
+      --plain           print one tab-separated line per agent
+      --search string   with --archived: only those whose title, folder, goal or done-when holds each of these words
+```
+
+## attn attach
+
+Open an agent attn started in this terminal
+
+```text
+attn attach <id> [flags]
+```
+
+```text
+Open an agent attn started (attn new) in this terminal, its screen as it is:
+attn's tmux shows it, and ctrl+\ gives the terminal back, the agent running on.
+An agent is open in one place: a terminal that showed it lets go of it.
+In a split of a tab that shows it, or of one opened with this same command
+(iTerm2's ⌘D in a tab or split attn opened runs it again), it opens your
+shell instead, in the folder of the agent that tab shows.
+<id> is the agent's, as attn agents prints it, or the run id attn new
+prints when Claude hadn't listed the run yet; chief opens the chief of
+staff's desk, while it runs (attn chief starts it). A session Claude runs in
+the background opens in the pane of attn's tmux that shows it, the
+session that handed it over; one no such pane shows, claude attach opens
+(attn attach says the command). Run from inside attn's own
+tmux, it switches to the agent; from inside another tmux, it opens attn's
+inside that one. tmux's status line, at the bottom, says it is attn's
+tmux, and ctrl+\ to detach (or to close the split, beside a board).
+The board's Enter runs it with --board, in the board's own terminal: the
+line then says what else needs you, and that ctrl+\ brings the
+board back; with --synced, where that terminal draws in synchronized
+updates, it holds the board's frame until the agent's, and the agent's
+until the board's. config.yaml's status_line says where the line shows:
+on (everywhere, the default), board (the board's own terminal alone) or
+off.
+```
+
+Flags:
+
+```text
+      --beside string   the terminal of the board this is the split of, which the board's b opens and switches
+      --board           run by the board in its own terminal, which Enter hands over until the agent detaches: a status line says what else needs you
+      --synced          with --board, the board's terminal draws in synchronized updates, which hold the board's last frame until the agent's first, and the agent's last until the board's
+```
+
+## attn chief
+
+Open the chief of staff's desk in this terminal, starting it first
+
+```text
+attn chief [flags]
+```
+
+```text
+Open the chief of staff's desk in this terminal, as attn attach opens an
+agent attn started, starting it first if none runs: a Claude session attn
+hosts in its tmux, in its own home ($ATTN_HOME/chief), that reads attn
+through attn mcp and can't act. It can't run a command, fetch a page or
+search the web, reads and writes files in its home alone, and loads none
+of your instruction files, hooks, plugins, skills, MCP servers, claude.ai
+connectors or auto memory. It is on no column of the board: the board's
+top right says when it waits on you, and its key (~ by default, and `
+too) shows it in the board's place. ctrl+\ gives the terminal back,
+the desk running on.
+
+The desk resumes its last conversation; --new begins another, ending the
+one running once its turn ends (never cutting one, nor leaving a question
+or an approval open), its conversation kept. attn keeps the desk current
+by itself: when attn's build, its prompt or the Claude installed changes,
+it restarts the desk at its next safe point, resuming the same
+conversation in the same tmux session, the chief's view saying so. attn
+writes its prompt, prompt.md, in its home at each start; yours,
+prompt.local.md beside it, comes after it, and attn never writes it; then
+the view of its memory, the notes it keeps across conversations (attn
+chief forget forgets them). With memory's errands on (chief: {errands:
+[memory]}), attn changes the desk's shift by itself once you have been
+away 6 hours (chief: rotate:), handing the conversation into memory and
+beginning a new desk on it. The first time, Claude asks whether to trust the
+desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
+later, and config.yaml's chief: off stops it starting (one running runs
+on until you end it, /exit in the desk). attn attach chief opens the one
+running.
+```
+
+Flags:
+
+```text
+      --new   begin a new conversation, once the desk running ends its turn, where the desk resumes its last one otherwise
+```
+
+## attn chief forget
+
+Forget the chief's notes: yours, a project's, or all of them
+
+```text
+attn chief forget you|<folder>|--all [flags]
+```
+
+```text
+Forget the chief of staff's notes whole: yours (you), a project's (its
+folder), or every note (--all). Their words leave attn.db, its index and
+every summary over them, and the scope's log begins again; the desk's
+prompt is written again without them, and the desk reloads at its next
+safe point. One note at a time is the Memory view's x, or the chief's
+own memory_forget, which Claude asks you about each time.
+
+A forget doesn't reach attn's backups of attn.db until they roll off (7
+daily copies, 3 before a change), nor Claude's own transcripts of the
+desk's conversations, which are yours as any session's are.
+```
+
+Flags:
+
+```text
+      --all   forget every note, yours and every project's
+```
+
+## attn daemon
+
+Run the attn daemon in the foreground
+
+```text
+attn daemon
+```
+
+```text
+Run the attn daemon in the foreground, logging JSON lines to stderr. Any other
+command starts it in the background when none is running, and replaces
+one that runs an older build of attn, so you rarely need this. Stop it
+with ctrl-c, or attn daemon stop.
+```
+
+## attn daemon install
+
+Run the daemon under launchd, which starts it at login
+
+```text
+attn daemon install
+```
+
+```text
+Install a per-user launchd agent for this home's daemon: launchd starts it
+at every login, and again if it crashes. A daemon already running is
+stopped and handed over to launchd. The agent polls the claude config.yaml
+names (harnesses: claude: path:), which it reads as it starts, or else the
+one this shell finds on its PATH (or ATTN_CLAUDE_BIN), and Claude's config
+directory (CLAUDE_CONFIG_DIR, when set). Run it again after moving either.
+```
+
+## attn daemon restart
+
+Restart the daemon as this attn
+
+```text
+attn daemon restart
+```
+
+```text
+Stop this home's daemon, if one runs, and start this attn's in its place.
+With the launchd agent installed, launchd starts it instead, running the
+attn it was installed with (attn daemon install changes that), even after
+attn daemon stop. It refuses, stopping nothing, when attn.db is from a
+newer attn than this one.
+```
+
+## attn daemon stop
+
+Stop the daemon
+
+```text
+attn daemon stop
+```
+
+```text
+Stop this home's daemon gracefully, and wait for it to exit. The next attn
+command starts one again. Under launchd, the daemon stays down until then,
+or until the next login; attn daemon restart has launchd start it again.
+```
+
+## attn daemon uninstall
+
+Stop running the daemon under launchd
+
+```text
+attn daemon uninstall
+```
+
+```text
+Remove this home's launchd agent, which stops the daemon it runs. The next
+attn command starts the daemon itself, as before the install.
+```
+
+## attn doctor
+
+Check that attn can see your Claude sessions, and that their hooks reach it
+
+```text
+attn doctor [flags]
+```
+
+```text
+Check what attn depends on, and say how to fix what isn't right: that attn on
+your PATH is this one (Claude's hooks run it from there), that its hooks
+are installed in Claude's settings, the harnesses attn runs and which is
+the default, that claude is found and where from, and, where config.yaml
+enables OpenCode, its version, its database, and attn's plugin in it with
+the servers and TUIs it hears from; how the daemon and the hook events
+reaching it are doing, and the tmux attn new starts agents in, with
+attn's own tmux server; whether Claude is signed in (it runs claude auth
+status, reading only whether and how); and, where the daemon runs, the
+chief of staff (running, off, or why it can't start, and its shift
+change), its errands (off, on, paused and why, and today's count against
+the cap), and each host in config.yaml (connected, or its state and
+why). It changes nothing and never starts the daemon, a tmux server or
+OpenCode. It exits 1 when something is broken.
+
+--json answers in JSON instead, {"findings": [{"verdict", "topic",
+"text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
+still waiting by then saying so; it exits 0 once it has answered. The
+daemon runs it so for attn mcp's doctor.
+
+--host <name> checks a host instead: how attn reaches it, its node's
+build and how it is kept, and the last gap in its log, then, for an ssh
+host, what the host has for agents, as attn node doctor says there (its
+login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).
+```
+
+Flags:
+
+```text
+      --host string   check this host, by its name in config.yaml, instead of this Mac
+      --json          answer in JSON, exiting 0 once answered, as the daemon reads it
+```
+
+## attn host
+
+The hosts attn holds beside this Mac
+
+```text
+attn host
+```
+
+```text
+The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
+either with where ssh reaches it, for a Linux host attn puts itself on
+(attn host add writes it), or with the command whose stdin and stdout
+reach attn node dial-stdio there, written by hand:
+
+  hosts:
+    box:
+      ssh: dev@box.exe.xyz
+    lab:
+      exec: [/usr/local/bin/docker, exec, -i, attn-lab, /opt/attn/attn, node, dial-stdio]
+
+The daemon reads hosts: as it starts: attn daemon restart reads it again.
+```
+
+## attn host add
+
+Put attn on a Linux host over ssh, and hold it beside this Mac
+
+```text
+attn host add <name> [ssh <destination>] [flags]
+```
+
+```text
+Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
+hold it beside this Mac. The destination is as ssh takes it: an alias of
+your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
+mode: it never asks for a password or passphrase, nor accepts a host key
+for you, so run ssh <destination> once by hand first if it would.
+
+attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
+<arch>, beside this attn) into ~/.attn there, checks it, and starts its
+node: kept by a systemd user unit where lingering is on, else detached.
+Lingering off, it asks to turn it on (--linger answers yes). Once the
+node answers, it adds the host to config.yaml and restarts the daemon.
+It asks to put attn's hooks in Claude's settings there, so each agent's
+turn reaches the board at once (--hooks answers yes; with no terminal the
+answer is no); attn host remove takes out exactly what it put in. Last,
+it says what the host has for agents, as attn doctor --host does.
+Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
+if you say so. Run again, it puts right what it finds wrong: for a host
+config.yaml names, its name alone will do (attn host add <name> --hooks).
+```
+
+Flags:
+
+```text
+      --hooks    put attn's hooks in Claude's settings there without asking
+      --linger   turn lingering on there without asking
+```
+
+## attn host list
+
+List the hosts attn holds, and how each is answering
+
+```text
+attn host list [flags]
+```
+
+```text
+List every host attn holds, this Mac (local) first: how attn reaches it,
+whether its node answers (connecting, connected, offline since when,
+refused), and its node as its handshake says: the machine, its system,
+its build, and how far its clock is from this Mac's; then how each ssh
+host runs, each harness there with its version and whether it is signed
+in, why each host that isn't connected isn't, and the last gap in what
+attn read of each host's log (what its node logged that attn couldn't
+have, and took the view after).
+--json prints them as the API serves them.
+```
+
+Flags:
+
+```text
+      --json   print the hosts as JSON
+```
+
+## attn host remove
+
+Take attn off a host, and the host out of config.yaml
+
+```text
+attn host remove <name> [flags]
+```
+
+```text
+Take attn off an ssh host and the host off this Mac: its node stops,
+lingering goes off if attn turned it on, the hooks attn put in Claude's
+settings there come out, ~/.attn there is removed, and
+the host leaves config.yaml, attn's ssh master for it closed and the
+daemon restarted. Claude's files there stay, and so do the sessions of
+the agents that leave the board. It refuses while attn's tmux there holds
+a session. It asks first (--yes answers yes). --forget takes the host
+off this Mac alone, for one attn can't reach, saying what stays there.
+An exec host only leaves config.yaml, as attn put nothing there. Run
+again, it finishes a removal cut off.
+```
+
+Flags:
+
+```text
+      --forget   take it off this Mac alone, leaving what attn put there
+      --yes      remove it without asking
+```
+
+## attn host signin
+
+Sign Claude in on an ssh host, in this terminal
+
+```text
+attn host signin <name>
+```
+
+```text
+Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
+Claude's own sign-in (claude auth login), the claude attn starts agents
+with there, in your login shell's environment; your browser opens the
+link it prints, and you paste the code back. Once it exits, the host's
+node asks Claude again, so attn host list says signed in at once. attn
+never reads or copies a credential. ctrl+c leaves it.
+```
+
+## attn host take
+
+Follow a host's node another attn follows, from this Mac
+
+```text
+attn host take <name> [ssh <destination>] [flags]
+```
+
+```text
+Follow a host's node that another attn (another Mac's, or another home's)
+follows: attn stops that node and removes its log, so the other attn
+loses what it hadn't read, then goes on as attn host add does. The host
+is the one config.yaml names, or a new one given as add takes it. It asks
+first (--yes answers yes).
+```
+
+Flags:
+
+```text
+      --hooks    put attn's hooks in Claude's settings there without asking
+      --linger   turn lingering on there without asking
+      --yes      take it without asking
+```
+
+## attn install
+
+Install attn into Claude Code, and OpenCode where config.yaml enables it
+
+```text
+attn install
+```
+
+## attn install hooks
+
+Have Claude Code, and OpenCode, tell attn what each session does
+
+```text
+attn install hooks
+```
+
+```text
+Add attn's hooks to Claude Code's user settings (settings.json, in
+CLAUDE_CONFIG_DIR or ~/.claude): each runs this attn by the absolute path it
+has on your PATH, so no session's PATH can choose another attn. Every other
+key and hook in the file stays as it was, the file is backed up into the
+attn home first, and it is replaced whole, only if Claude hasn't rewritten
+it meanwhile. Running sessions pick the hooks up by themselves.
+attn uninstall hooks takes them out exactly.
+
+Where config.yaml enables OpenCode (harnesses: opencode: enabled: true),
+also write attn's plugin into OpenCode's config folder (plugins/attn, in
+OPENCODE_CONFIG_DIR or ~/.config/opencode): a folder of attn's alone,
+whose two files run attn hook opencode by this attn's path. OpenCode's
+server loads it at once; each TUI at its next start.
+```
+
+## attn keys
+
+List the board's keys, view by view, yours from config.yaml marked
+
+```text
+attn keys [flags]
+```
+
+```text
+List every key the board takes, view by view: the board, Archived, an agent's
+view, and the keys (?). Each binding is named as config.yaml's keys: names it,
+and keys of yours are marked, with their defaults. A key bound twice in one
+view is marked; then the mouse (config.yaml's mouse:, wheel by default), the
+theme (theme:, auto by default), where tmux's status line shows in the
+terminals showing the agents attn hosts (status_line:, on by default) and how
+much the board's screens show (view:, zen by default); and
+when config.yaml, as saved, has problems, they are listed: the keys and
+settings shown are then the ones attn last read well. --free lists, instead, the keys still free in each view.
+--plain prints one tab-separated line per key: view, key, name, and yours,
+default or always (a reserved key); with --free, view and key. --json prints
+them as the API serves them.
+
+Change them in config.yaml, in the attn home:
+
+  keys:
+    archived: A
+    done: ctrl+d
+    move_down: [j, down]
+  mouse: wheel       # or on, or off
+  theme: auto        # or dark, or light
+  status_line: on    # or board (the board's own terminal alone), or off
+  view: zen          # or full (every hint, three-line cards, the usage always)
+
+or from the board: its keys (?), select one, press r, then the new key; its
+command palette (: or ctrl+k) for the mouse, the theme and the status line;
+its zen key (ctrl+z) for the view.
+attn keys check checks a file without loading it.
+```
+
+Flags:
+
+```text
+      --free    list the keys still free in each view
+      --json    print the keys as JSON
+      --plain   print one tab-separated line per key
+```
+
+## attn keys check
+
+Check a config.yaml without loading it: every problem, with its line
+
+```text
+attn keys check [file]
+```
+
+```text
+Check a config.yaml's keys and settings without loading them: file, or the attn
+home's config.yaml. Every problem is printed as file:line:column: problem, the
+way compilers say them, so an editor can go to it: YAML attn can't read, a
+name attn doesn't have, a key it doesn't take, a reserved key (ctrl+c always
+quits, esc always goes back), a key bound twice in one view, a mouse other
+than wheel, on or off, a theme other than auto, dark or light, a
+status_line other than on, board or off, a view other than zen or full, and
+a harnesses: that names a harness attn doesn't run, or a path that isn't
+absolute. It exits 1 on any. It never starts the daemon, which reloads the
+home's file itself as you save it (and takes harnesses: at attn daemon
+restart).
+```
+
+## attn mcp
+
+Serve attn's read tools to an MCP client, on stdin and stdout
+
+```text
+attn mcp [flags]
+```
+
+```text
+Serve attn to an MCP client (Claude Code, OpenCode, any other) on stdin
+and stdout, for the client to start: tools that read the board, the
+archived agents, an agent, its events, its background work and its
+transcript (prompts and replies, and a line per tool call, never a tool's
+output), your usage and attn's status; and tools that explain attn: docs
+(attn's own docs, of this build, by section, searched by words), keys
+(your keys as they are now, and how to rebind one), doctor (what attn
+doctor finds as the daemon runs it, and each host as attn holds it) and
+api (the API's operations, from this build's spec). None of them changes
+anything.
+It starts the attn daemon if none is running as it starts, as every
+command does; if the daemon stops later, each tool call is an error
+until it answers again. It writes nothing on stdout but the protocol.
+
+The tools are the daemon's: attn mcp relays each call to it, and when a
+new build of attn brings other tools, the daemon the next attn command
+starts serves them, and attn mcp tells its client within seconds
+(notifications/tools/list_changed), the session going on. A daemon that
+doesn't serve them, another attn's left running, gets this attn's own
+tools served instead, which change only when the session restarts; so
+does one that doesn't answer within 10 s as it starts. attn mcp says so
+on stderr, and attn status names it once a daemon of another build
+hears it.
+
+Give the client attn's absolute path (command -v attn) as the command,
+mcp as its argument. Claude Code, for this project or, with --scope user,
+for all of them:
+  claude mcp add attn -- /path/to/attn mcp
+or for one session:
+  claude --mcp-config '{"mcpServers":{"attn":{"command":"/path/to/attn","args":["mcp"]}}}'
+OpenCode, an entry under "mcp" in its config (~/.config/opencode/opencode.jsonc):
+  "attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}
+With ATTN_HOME set, give the client it too (claude mcp add -e ATTN_HOME=…;
+OpenCode's "environment"). attn writes no client's config.
+
+The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
+which says so with every request: the daemon serves it the chief's
+tools, and its log names the chief beside attn-mcp. It gets the same
+reads, and its memory's tools beside them (memory_wake, memory_recall,
+memory_zoom, memory_note and memory_forget), which no other attn mcp
+serves.
+```
+
+Flags:
+
+```text
+      --as string   whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, its memory's tools beside the reads
+```
+
+## attn new
+
+Start Claude in attn's own tmux, as an agent attn hosts
+
+```text
+attn new [dir] [-- claude args] [flags]
+```
+
+```text
+Start Claude in dir (this directory by default), with the arguments after --,
+in attn's own tmux, as an agent attn hosts: it shows on the board within a
+second or two, and runs on when you quit attn or restart the daemon; should
+attn's tmux stop (your Mac restarts), attn resumes its conversation there.
+attn attach <id> opens it in a terminal, and ctrl+\ gives the terminal
+back. Claude gets this shell's environment, less what names this terminal,
+and is the claude the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
+harnesses: claude: path:, or claude on its PATH).
+It needs tmux 3.5 or later (brew install tmux).
+
+--host <name> starts it on that host instead, in attn's tmux there, in
+the host's own login shell's environment (nothing of this shell's goes
+along), its claude the one that shell finds: --dir names the folder
+there, absolute or from ~ (that host's home).
+```
+
+Flags:
+
+```text
+      --dir string    the folder to start it in; on a host, absolute or from ~
+      --host string   start it on this host, by its name in config.yaml
+      --json          print the run, and its agent, as the API serves them
+```
+
+## attn node
+
+Serve this machine's agents to attn on a Mac, over a stream
+
+```text
+attn node
+```
+
+```text
+A node serves the agents on its machine (its Claude sessions and attn's
+tmux) to attn on a Mac, whose config.yaml names the machine as a host. The
+Mac reaches it over ssh, where attn host add put attn in ~/.attn, or
+through the host's exec: command, either running attn node dial-stdio
+here; that starts attn node serve where none runs. They act on this home:
+ATTN_HOME, else ~/.attn, never one a daemon serves.
+```
+
+## attn node dial-stdio
+
+Carry this home's node over stdin and stdout, starting it if none runs
+
+```text
+attn node dial-stdio
+```
+
+```text
+Connect stdin and stdout to this home's node, starting attn node serve
+where none answers, then copy bytes both ways until either side closes.
+Where the user's systemd manager lingers and answers, the node runs as
+the transient unit attn-node.service, restarted if it fails; elsewhere it
+runs detached. Either way it runs in your login shell's PATH, as a
+terminal's, not the ssh session's. A Mac's attn runs it over ssh, or through a host's exec:
+command (docker exec -i), and speaks /node/v0 over it. Before the stream
+it writes one line, "attn dial-stdio"; nothing else goes to stdout. Why
+it failed goes to stderr, with the last lines of the node's log. The node
+outlives it.
+```
+
+## attn node doctor
+
+Check what this host has for agents (attn doctor --host runs it)
+
+```text
+attn node doctor [flags]
+```
+
+```text
+Check what this host has for the agents attn starts here, in your login
+shell's environment, as they start in it: the system, its CPUs and memory
+(Claude asks for 4 GB), the login shell, each tmux on its PATH with its
+version and the one attn uses (3.5 or later; replies need 3.7), Claude
+and whether it is signed in, attn's hooks in its settings, git, free
+space in your home, how systemd keeps the node, and OpenCode. attn
+doctor --host runs it over ssh; --host names the host as the Mac does,
+for the commands it says to run there. --json answers in JSON. It changes
+nothing, and refuses on a Mac and in a daemon's home.
+```
+
+Flags:
+
+```text
+      --host string   this host's name on the Mac, for the commands it says to run
+      --json          answer in JSON, as attn doctor --host reads it
+```
+
+## attn node hooks
+
+Put attn's hooks in Claude's settings here, or take them out (attn host add and remove run it)
+
+```text
+attn node hooks
+```
+
+```text
+Put attn's hooks in the settings of the Claude your login shell runs here
+(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), or take them out,
+as attn on a Mac runs it over ssh when you say yes to attn host add, and
+again at attn host remove. Each hook runs this home's bin/attn by its
+absolute path. The file is backed up into the home first and replaced
+whole, only if Claude hasn't rewritten it meanwhile; every other key and
+hook stays as it was. Hooks of attn's there already that attn didn't put
+there are left alone, as someone else's, and uninstall takes out only
+the hooks attn put there. node/install.json records which. It answers
+in JSON, and refuses on a Mac and in a daemon's home.
+```
+
+## attn node hooks install
+
+Put attn's hooks in Claude's settings here
+
+```text
+attn node hooks install
+```
+
+## attn node hooks uninstall
+
+Take the hooks attn put in Claude's settings here out
+
+```text
+attn node hooks uninstall
+```
+
+## attn node install
+
+Make this build the home's current one (attn host add runs it)
+
+```text
+attn node install [flags]
+```
+
+```text
+Make the build this attn runs from, ~/.attn/builds/<name>/attn, the home's
+current one, as attn on a Mac runs it over ssh once it has pushed the
+build: bin/attn is swapped to it, the node of another build is stopped
+(the next dial starts this one), builds other than this one and the one
+before are pruned unless a process runs them, and node/install.json
+records what attn did here beyond the home. --linger turns lingering on,
+where your account may, so systemd keeps the node without a login.
+It refuses a node of another attn's (one its log follows, else the one
+that installed it); --take stops that node and removes its log. It
+answers in JSON, and refuses on a Mac and in a daemon's home.
+```
+
+Flags:
+
+```text
+      --attn string    the id of the attn installing it
+      --build string   the SHA-256 of the build to make current, which this attn must be
+      --linger         turn lingering on, where your account may
+      --take           stop a node of another attn's, and remove its log
+```
+
+## attn node serve
+
+Serve this home's node on its socket until SIGTERM
+
+```text
+attn node serve
+```
+
+```text
+Serve this home's node on node.sock in the home (mode 0600, no TCP port),
+logging JSON lines to logs/node.log, for attn node dial-stdio to carry to
+the Mac: one node a home, and never in a home a daemon serves, nor a
+daemon in one it serves. It runs until SIGTERM, its tmux and agents
+running on. attn node dial-stdio starts it where none runs, so you rarely
+need this; curl --unix-socket node.sock http://node/node/v0/hello shows
+its handshake.
+```
+
+## attn node sign-in
+
+Sign Claude in here, in this terminal (attn host signin runs it over ssh -t)
+
+```text
+attn node sign-in claude
+```
+
+```text
+Run Claude's own sign-in here, claude auth login, in this terminal: the
+claude your login shell finds, which the node starts agents with, in that
+shell's environment. Once it exits, the node asks Claude again whether
+it is signed in, so the Mac sees it at once. attn host signin runs it
+over ssh -t. attn never reads or copies a credential.
+```
+
+## attn reply
+
+Type a reply at the prompt of an agent attn hosts, and wait for Claude to take it
+
+```text
+attn reply <id> <text|-> [flags]
+```
+
+```text
+Type text at the prompt of agent <id>, one attn started (attn new), as you
+would there, then wait for Claude to say it took it, which attn's hooks
+report. - reads the text from stdin, 8 KiB at most; line breaks and tabs
+are kept. Only while the agent waits at its prompt with no dialog open, no
+terminal shows it (attn attach), and attn's hooks are installed. It is
+bound to the turn the agent is on as you run this, or --turn's (from attn
+agent show --json), and refused once the agent has moved on. Text that
+begins with ! or /, which Claude runs as a shell command or a slash
+command, needs --command; Claude doesn't say when it takes a command.
+attn never types a reply twice. It exits 0 once Claude took the reply,
+and 1 otherwise, saying why, or that it still waits for Claude after 45s,
+which attn agent events <id> follows.
+```
+
+Flags:
+
+```text
+      --command       send text that begins with ! or / as the command Claude takes it for
+      --json          print the reply's operation, once it has ended, as the API serves it
+      --turn string   the turn the reply answers, the agent's turn from attn agent show --json; the one it is on by default
+```
+
+## attn shell
+
+Open a shell in an agent's folder, in this terminal
+
+```text
+attn shell <id> [flags]
+```
+
+```text
+Open your shell ($SHELL) in the folder of agent <id>, in this terminal: a login
+shell, as a new terminal tab starts one, with this terminal's environment.
+Any agent, attn started it or not, ended too, while its folder is there.
+<id> is the agent's, as attn agents prints it. The board's s runs it in a
+split beside the board, with --hold.
+```
+
+Flags:
+
+```text
+      --hold   if it fails, say why and wait for Enter before exiting, for a split that closes as attn shell exits
+```
+
+## attn status
+
+Show whether the daemon runs, and whether attn can trust what it shows
+
+```text
+attn status [flags]
+```
+
+```text
+Show the daemon's pid, version, binary and home, whether attn can trust what it shows,
+how the Claude poll is going, attn.db's size, backups and writes, how
+Claude's hooks are reaching it, where your usage numbers come from, and a
+line per harness the daemon runs, with its executable and version. With
+--json, the status as GET /v1/status answers it, its harnesses among it.
+It never starts the daemon: it exits 1 when none is running.
+```
+
+Flags:
+
+```text
+      --json   print the status as JSON
+```
+
+## attn uninstall
+
+Take attn out of Claude Code
+
+```text
+attn uninstall
+```
+
+## attn uninstall hooks
+
+Remove attn's hooks from Claude Code's settings, and attn's plugin from OpenCode
+
+```text
+attn uninstall hooks
+```
+
+```text
+Remove every attn hook from Claude Code's user settings, and nothing else:
+the file comes back byte for byte as it was before attn install hooks, with
+whatever changed in it since. attn's settings backups in the attn home are
+removed when it finishes.
+
+Remove attn's plugin from OpenCode's config folder too, whether or not
+config.yaml enables OpenCode now: the files attn wrote, then the plugins
+folder its install made, once empty.
+```
+
+## attn usage
+
+Show your Claude usage limits: the 5-hour and 7-day windows
+
+```text
+attn usage [flags]
+```
+
+```text
+Show how much of your 5-hour and 7-day Claude usage windows is used, when
+each resets, and how old the numbers are: what the board's header shows.
+They come from Claude Code's own cache of them, in its global config
+(~/.claude.json), which Claude writes each time it fetches them, as for
+/usage, on Pro and Max plans. While a board is open, attn has Claude
+fetch them every 10 minutes (claude -p /usage). A window attn has no
+number for shows as –.
+--json prints them as the API serves them.
+```
+
+Flags:
+
+```text
+      --json   print the usage as JSON
+```

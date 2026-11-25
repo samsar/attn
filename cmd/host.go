@@ -146,7 +146,7 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 			whys = append(whys, h.Name+": "+sshWords(h))
 		}
 		for _, hh := range h.Harnesses {
-			whys = append(whys, h.Name+": "+harnessWords(h.Name, hh))
+			whys = append(whys, h.Name+": "+hh.Words(h.Name))
 		}
 	}
 	for _, h := range hosts {
@@ -178,74 +178,20 @@ func sshWords(h model.Host) string {
 		words = append(words, h.Kept.Words())
 	}
 	if h.Tmux != nil {
-		words = append(words, tmuxWords(*h.Tmux))
+		words = append(words, h.Tmux.Words())
 	}
 	return strings.Join(words, " · ")
 }
 
-// harnessWords says a host's harness's version and sign-in: Claude Code
-// 2.1.322 · signed in (claude.ai), or not, with the command that signs it
-// in. A sign-in the node couldn't read goes unsaid.
-func harnessWords(host string, hh model.HostHarness) string {
-	words := strings.TrimSpace(hh.Name + " " + hh.Version)
-	switch {
-	case hh.SignedIn == nil:
-	case *hh.SignedIn && hh.Method != "":
-		words += " · signed in (" + hh.Method + ")"
-	case *hh.SignedIn:
-		words += " · signed in"
-	default:
-		words += " · not signed in: attn host signin " + host
-	}
-	return words
-}
-
-// reachFindings is how attn reaches host from this Mac: its connection,
-// its node's build, how it is kept, and the last gap in its log.
+// reachFindings is how attn reaches host from this Mac, as its
+// Host.ReachFindings says.
 func reachFindings(host model.Host) []finding {
-	reach := finding{fail, "connection", fmt.Sprintf("%s %s%s: %s", host.Name, host.StateWords(), reachedBy(host), host.Why)}
-	switch host.State {
-	case model.HostConnected:
-		reach = finding{pass, "connection", host.Name + " connected" + reachedBy(host)}
-	case model.HostConnecting, model.HostUpgrading:
-		reach.verdict = warn
-	case model.HostOffline, model.HostRefused:
-	}
-	out := []finding{reach}
-	if n := host.Node; n != nil {
-		build := fmt.Sprintf("attn %s (%s) there, sha256 %.16s", n.Version, shortCommit(n.Commit), n.Hash)
-		if n.Version == version.Version && n.Commit == version.Commit {
-			out = append(out, finding{pass, "build", build + ", this Mac's build"})
-		} else {
-			out = append(out, finding{warn, "build", fmt.Sprintf("%s, not this Mac's %s (%s)", build, version.Version, shortCommit(version.Commit))})
-		}
-	}
-	if host.Kept != nil {
-		out = append(out, finding{pass, "kept", host.Kept.Words()})
-	}
-	if host.Gap != nil {
-		out = append(out, finding{warn, "gap", host.Gap.Words()})
+	found := host.ReachFindings(version.Version, version.Commit)
+	out := make([]finding, 0, len(found))
+	for _, f := range found {
+		out = append(out, findingOf(f))
 	}
 	return out
-}
-
-// reachedBy says how attn reaches host: (ssh dev@box).
-func reachedBy(host model.Host) string {
-	if host.SSH != "" {
-		return " (ssh " + host.SSH + ")"
-	}
-	return " (" + string(host.Kind) + ")"
-}
-
-// tmuxWords says what the node makes of the tmux there.
-func tmuxWords(t model.HostTmux) string {
-	switch {
-	case t.Starts:
-		return "tmux " + t.Version + " there"
-	case t.Version != "":
-		return "tmux " + t.Version + " there is " + t.Why
-	}
-	return "tmux there: " + t.Why
 }
 
 func shortCommit(c string) string {

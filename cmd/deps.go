@@ -12,10 +12,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
 	"github.com/samsar/attn/internal/model"
@@ -92,6 +94,9 @@ type deps struct {
 	// host reaches ssh host name at dest, for attn host add, take and
 	// remove.
 	host func(h home.Home, name, dest string) (hostSide, error)
+	// auth asks the claude at path, in env and dir, whether it is signed
+	// in, which doctor checks.
+	auth func(ctx context.Context, path string, env []string, dir string) (harness.Auth, error)
 }
 
 func defaultDeps() deps {
@@ -166,6 +171,9 @@ func defaultDeps() deps {
 		},
 		openCodeTUIs: func() ([]opencode.TUI, error) {
 			return opencode.FindTUIs(platform.Processes, platform.ProcArgs, platform.ProcInfo)
+		},
+		auth: func(ctx context.Context, path string, env []string, dir string) (harness.Auth, error) {
+			return claude.AuthOf(ctx, procutil.Run, path, env, dir)
 		},
 	}
 }

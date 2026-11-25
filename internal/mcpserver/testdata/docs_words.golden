@@ -1,0 +1,130 @@
+Sections holding report vulnerability:
+
+security#reporting-a-vulnerability (Security › Reporting a vulnerability)
+  Please report security issues privately through GitHub's [private vulnerability reporting](https://github.com/samsar/attn/security/advisories/new). Don't open a public issue for a vulnerability, and don't include real session data, tokens…
+  Include the attn version (`attn status`), macOS or Linux, the steps that reproduce the issue, and what you expected instead. We'll acknowledge the report as soon as we can and tell you before disclosing it.
+
+operations#terminals (Operations › Terminals), without vulnerability
+  …on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…
+  - **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501).
+
+operations#opencode (Operations › OpenCode), without vulnerability
+  …else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holdin…
+  - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
+
+operations#hooks (Operations › Hooks), without vulnerability
+  - **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.
+  …uiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
+
+operations#troubleshooting (Operations › Troubleshooting), without vulnerability
+  | `No Ghostty tab shows “…”` or `Several Ghostty tabs could be “…”` | Ghostty 1.3.x finds a tab by folder and Claude's title, which a renamed session, or two alike, defeat. A Ghostty that reports ttys finds it by tty |
+  | `✖ not confirmed` from `attn reply` | Claude's hook didn't report the prompt in 15 s, or something left typed at the prompt went with it. Look in the session; attn never sends it again |
+
+architecture#harnesses (Architecture › Harnesses), without vulnerability
+  …s a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. at…
+
+security#secrets-in-the-repository (Security › Secrets in the repository), without vulnerability
+  If you find a credential in the repository or its history, report it privately as above rather than opening an issue.
+
+operations#install-and-first-run (Operations › Install and first run), without vulnerability
+  attn install hooks                          # Claude Code reports each session to attn
+
+8 more sections hold a word.
+
+attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
+---
+{
+  "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
+  "search": {
+    "every": true,
+    "more": 8,
+    "sections": [
+      {
+        "id": "security#reporting-a-vulnerability",
+        "lines": [
+          "Please report security issues privately through GitHub's [private vulnerability reporting](https://github.com/samsar/attn/security/advisories/new). Don't open a public issue for a vulnerability, and don't include real session data, tokens…",
+          "Include the attn version (`attn status`), macOS or Linux, the steps that reproduce the issue, and what you expected instead. We'll acknowledge the report as soon as we can and tell you before disclosing it."
+        ],
+        "path": "Security › Reporting a vulnerability"
+      },
+      {
+        "id": "operations#terminals",
+        "lines": [
+          "…on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…",
+          "- **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501)."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › Terminals"
+      },
+      {
+        "id": "operations#opencode",
+        "lines": [
+          "…else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holdin…",
+          "- **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › OpenCode"
+      },
+      {
+        "id": "operations#hooks",
+        "lines": [
+          "- **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.",
+          "…uiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › Hooks"
+      },
+      {
+        "id": "operations#troubleshooting",
+        "lines": [
+          "| `No Ghostty tab shows “…”` or `Several Ghostty tabs could be “…”` | Ghostty 1.3.x finds a tab by folder and Claude's title, which a renamed session, or two alike, defeat. A Ghostty that reports ttys finds it by tty |",
+          "| `✖ not confirmed` from `attn reply` | Claude's hook didn't report the prompt in 15 s, or something left typed at the prompt went with it. Look in the session; attn never sends it again |"
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › Troubleshooting"
+      },
+      {
+        "id": "architecture#harnesses",
+        "lines": [
+          "…s a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. at…"
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Architecture › Harnesses"
+      },
+      {
+        "id": "security#secrets-in-the-repository",
+        "lines": [
+          "If you find a credential in the repository or its history, report it privately as above rather than opening an issue."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Security › Secrets in the repository"
+      },
+      {
+        "id": "operations#install-and-first-run",
+        "lines": [
+          "attn install hooks                          # Claude Code reports each session to attn"
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › Install and first run"
+      }
+    ],
+    "words": [
+      "report",
+      "vulnerability"
+    ]
+  }
+}

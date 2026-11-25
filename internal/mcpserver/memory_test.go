@@ -71,7 +71,7 @@ func (f *fakeMemory) Forget(_ context.Context, req model.ForgetRequest) (model.F
 
 // The chief's attn mcp lists the reads and its memory's five tools, those
 // as golden; a forget is destructive, a note not read-only; every other
-// attn mcp keeps its 16.
+// attn mcp keeps its reads.
 func TestChiefToolList(t *testing.T) {
 	cs := connectWith(t, fixture(), "", Options{Memory: &fakeMemory{}})
 	res, err := cs.ListTools(t.Context(), nil)
@@ -86,7 +86,7 @@ func TestChiefToolList(t *testing.T) {
 			mem = append(mem, tool)
 		}
 	}
-	if len(names) != 21 {
+	if len(names) != len(yourTools)+5 {
 		t.Errorf("%d tools: %q", len(names), names)
 	}
 	for _, tool := range mem {
@@ -108,7 +108,7 @@ func TestChiefToolList(t *testing.T) {
 		t.Errorf("instructions %q", init.Instructions)
 	}
 	plain, err := connect(t, fixture(), "").ListTools(t.Context(), nil)
-	if err != nil || len(plain.Tools) != 16 || slices.ContainsFunc(plain.Tools, func(tool *mcp.Tool) bool { return strings.HasPrefix(tool.Name, "memory_") }) {
+	if err != nil || len(plain.Tools) != len(yourTools) || slices.ContainsFunc(plain.Tools, func(tool *mcp.Tool) bool { return strings.HasPrefix(tool.Name, "memory_") }) {
 		t.Errorf("an attn mcp not the chief's: %d tools, %v", len(plain.Tools), err)
 	}
 }

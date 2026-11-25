@@ -25,6 +25,7 @@ import (
 	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/stats"
 	"github.com/samsar/attn/internal/store/sqlite"
@@ -207,6 +208,8 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		SQL:       sql,
 		Tokens:    reader,
 		Memory:    db,
+		UserHome:  opts.UserHome,
+		Doctor:    api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
 		Log:       log,
 	})
 

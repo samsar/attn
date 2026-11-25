@@ -3,11 +3,13 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
@@ -28,6 +31,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 type verdict int
@@ -49,7 +53,10 @@ type finding struct {
 }
 
 func newDoctorCmd(d deps) *cobra.Command {
-	var host string
+	var (
+		host   string
+		asJSON bool
+	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check that attn can see your Claude sessions, and that their hooks reach it",
@@ -60,8 +67,18 @@ the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from; how the daemon and the hook events
 reaching it are doing, and the tmux attn new starts agents in, with
-attn's own tmux server. It changes nothing and never starts the daemon,
-a tmux server or OpenCode. It exits 1 when something is broken.
+attn's own tmux server; whether Claude is signed in (it runs claude auth
+status, reading only whether and how); and, where the daemon runs, the
+chief of staff (running, off, or why it can't start, and its shift
+change), its errands (off, on, paused and why, and today's count against
+the cap), and each host in config.yaml (connected, or its state and
+why). It changes nothing and never starts the daemon, a tmux server or
+OpenCode. It exits 1 when something is broken.
+
+--json answers in JSON instead, {"findings": [{"verdict", "topic",
+"text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
+still waiting by then saying so; it exits 0 once it has answered. The
+daemon runs it so for attn mcp's doctor.
 
 --host <name> checks a host instead: how attn reaches it, its node's
 build and how it is kept, and the last gap in its log, then, for an ssh
@@ -69,6 +86,9 @@ host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if asJSON && host != "" {
+				return usageError{fmt.Errorf("--json answers for this Mac alone: attn doctor --host %s answers in words", host)}
+			}
 			var findings []finding
 			if host != "" {
 				var err error
@@ -76,6 +96,9 @@ login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
 					return err
 				}
 			} else {
+				if asJSON {
+					return answerJSON(cmd.Context(), d)
+				}
 				findings = diagnose(cmd.Context(), d)
 				if err := printFindings(d.stdout, findings); err != nil {
 					return err
@@ -90,7 +113,26 @@ login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
 		},
 	}
 	cmd.Flags().StringVar(&host, "host", "", "check this host, by its name in config.yaml, instead of this Mac")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "answer in JSON, exiting 0 once answered, as the daemon reads it")
 	return cmd
+}
+
+// Bounds on doctor's checks.
+const (
+	// jsonTimeout bounds attn doctor --json, which the daemon stops at 12s:
+	// its checks stop their own processes as it runs out, so none outlives
+	// the answer, and it answers with what it found.
+	jsonTimeout = 9 * time.Second
+	// signInTimeout bounds claude auth status, so a claude that hangs costs
+	// the signin line alone.
+	signInTimeout = 5 * time.Second
+)
+
+// answerJSON writes what diagnose finds within jsonTimeout, as JSON.
+func answerJSON(ctx context.Context, d deps) error {
+	ctx, cancel := context.WithTimeout(ctx, jsonTimeout)
+	defer cancel()
+	return json.NewEncoder(d.stdout).Encode(diagnosisOf(diagnose(ctx, d)))
 }
 
 // diagnoseHost prints, and returns, what attn finds of host: on this Mac,
@@ -166,11 +208,14 @@ func diagnose(ctx context.Context, d deps) []finding {
 	inst := cfg.Claude(d.getenv, userHome)
 	st, running := daemonStatus(ctx, d, h)
 	installed, server := checkTmux(ctx, d.tmux(h))
+	c := d.newClient(h.Socket())
+	desk, errands := checkChief(ctx, c, running)
 	return []finding{
 		checkPath(d),
 		checkHooks(filepath.Join(inst.Home, "settings.json")),
 		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running),
 		checkClaude(d, inst, userHome),
+		checkSignIn(ctx, d, claudeFound(d, inst), userHome),
 		checkOpenCode(ctx, d, cfg, userHome),
 		checkPlugin(d, cfg, userHome, st, running),
 		checkDaemon(h, st, running),
@@ -179,6 +224,9 @@ func diagnose(ctx context.Context, d deps) []finding {
 		checkKeys(h, exists, s, problems),
 		installed,
 		server,
+		desk,
+		errands,
+		checkHosts(ctx, c, running),
 	}
 }
 
@@ -628,4 +676,221 @@ func checkHookEvents(st model.Status, running bool, now time.Time) finding {
 		return finding{warn, "events", text + ", and " + count(hk.Unreadable, "spooled line") + " unreadable"}
 	}
 	return finding{pass, "events", text}
+}
+
+// findingOf is f, as a doctor of another kind says it, as attn doctor
+// prints it.
+func findingOf(f model.Finding) finding {
+	v := pass
+	switch f.Verdict {
+	case model.VerdictWarn:
+		v = warn
+	case model.VerdictFail:
+		v = fail
+	}
+	return finding{v, f.Topic, f.Text}
+}
+
+// claudeFound is the claude checkClaude finds and can run, "" for none.
+func claudeFound(d deps, inst config.Install) string {
+	if inst.Path != "" {
+		if cantRun(inst.Path) != "" {
+			return ""
+		}
+		return inst.Path
+	}
+	path, err := d.lookPath(inst.Command)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// checkSignIn says whether the claude at path is signed in, as claude auth
+// status says within signInTimeout, of which attn reads only whether and
+// how; nothing where no claude was found, which the claude line says.
+func checkSignIn(ctx context.Context, d deps, path, dir string) finding {
+	if path == "" {
+		return finding{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, signInTimeout)
+	defer cancel()
+	auth, err := d.auth(ctx, path, d.environ(), dir)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return finding{warn, "signin", "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
+	case err != nil:
+		return finding{warn, "signin", "can't tell: " + err.Error()}
+	case !auth.SignedIn:
+		return finding{fail, "signin", "not signed in: claude auth login signs it in"}
+	case auth.Method != "":
+		return finding{pass, "signin", "signed in (" + auth.Method + ")"}
+	}
+	return finding{pass, "signin", "signed in"}
+}
+
+// checkChief says, where the daemon runs, how the chief of staff's desk is
+// (desk) and its errands (errands); nothing of either where no daemon runs
+// or it hosts no chief.
+func checkChief(ctx context.Context, c *client.Client, running bool) (desk, errands finding) {
+	if !running {
+		return finding{}, finding{}
+	}
+	ch, err := c.Chief(ctx)
+	switch {
+	case hostsNoChief(err):
+		return finding{}, finding{}
+	case err != nil:
+		return finding{warn, "chief", "the daemon didn't say: " + err.Error()}, finding{}
+	case ch.Off:
+		// The daemon's errands say why they are off only once their loop has
+		// looked, so until then they would say on.
+		return chiefFinding(ch), finding{pass, "errands", "off, since the chief is"}
+	}
+	e, err := c.ChiefErrands(ctx, "", 1)
+	switch {
+	case hostsNoChief(err):
+	case err != nil:
+		errands = finding{warn, "errands", "the daemon didn't say: " + err.Error()}
+	default:
+		errands = errandsFinding(e, ch.Running)
+	}
+	return chiefFinding(ch), errands
+}
+
+// hostsNoChief reports whether err is the daemon saying it hosts no chief.
+func hostsNoChief(err error) bool {
+	apiErr, ok := errors.AsType[*client.APIError](err)
+	return ok && apiErr.Status == http.StatusNotFound
+}
+
+// chiefFinding says whether the desk runs, and on what, else why it can't
+// start; and, while it runs, its shift change and why memory's errands
+// wait, where the shift change doesn't say so already.
+func chiefFinding(ch model.Chief) finding {
+	switch {
+	case ch.Off:
+		return finding{pass, "chief", "off: config.yaml says chief: off"}
+	case ch.CantStart != "":
+		return finding{warn, "chief", "can't start: " + ch.CantStart}
+	}
+	words := []string{"not running; attn chief starts it, on " + ch.Harness}
+	if ch.Running {
+		words = []string{"running on " + ch.Harness}
+	}
+	if l := ch.Lifecycle; l != nil {
+		words = append(words, shiftWords(l.Shift))
+		if m := ch.Memory; m != nil && m.Waits != "" && l.Shift.Off == "" {
+			words = append(words, "memory's errands: "+m.Waits)
+		}
+	}
+	return finding{pass, "chief", strings.Join(words, "; ")}
+}
+
+// shiftWords says when the running desk next changes shift: under way, due
+// and what it waits for, never by itself and why, or its rule.
+func shiftWords(s model.ChiefShift) string {
+	switch {
+	case !s.HandingOff.IsZero():
+		return "a shift change under way, handing the conversation into memory"
+	case s.Due != "":
+		return "a shift change due, waiting for " + s.Waits
+	case s.Off != "":
+		return "no shift change by itself: " + s.Off
+	}
+	switch s.Rule {
+	case model.RotateContext:
+		return "a shift change (rotate: context) once its context passes 60% and it is quiet"
+	case model.RotateNever:
+		return "no shift change by itself (rotate: never): attn chief --new begins a desk"
+	case model.RotateDaily:
+	}
+	return "a shift change (rotate: daily) once you're away 6 hours"
+}
+
+// errandsFinding says whether the chief's errands run, and today's count
+// against the cap; off is a warning only while the desk runs.
+func errandsFinding(e model.Errands, deskRuns bool) finding {
+	today := fmt.Sprintf("%d of %d today", e.Today.Count, e.Today.Cap)
+	switch {
+	case e.Off != "" && deskRuns:
+		return finding{warn, "errands", "off: " + e.Off}
+	case e.Off != "":
+		return finding{pass, "errands", "off: " + e.Off}
+	case e.Paused != "":
+		return finding{warn, "errands", "paused: " + e.Paused + "; " + today}
+	}
+	return finding{pass, "errands", "on: " + today}
+}
+
+// Bounds on the hosts line, which fits the daemon's cut of a finding
+// (model.MaxFindingRunes), so that cut never falls inside a host's words or
+// takes the command that ends the line.
+const (
+	// maxHostRunes bounds what the line says of each host down.
+	maxHostRunes = 300
+	// maxHostsNamed bounds the hosts down it names; it counts the rest.
+	maxHostsNamed = 4
+)
+
+// checkHosts says, where the daemon runs, whether each host config.yaml
+// names is connected, and of each that isn't its state and why; nothing
+// with none.
+func checkHosts(ctx context.Context, c *client.Client, running bool) finding {
+	if !running {
+		return finding{}
+	}
+	held, err := c.Hosts(ctx)
+	if err != nil {
+		return finding{warn, "hosts", "the daemon didn't say: " + err.Error()}
+	}
+	var up []string
+	var down []model.Host
+	for _, h := range held.Hosts {
+		switch {
+		case h.Kind == model.HostKindLocal:
+		case h.State == model.HostConnected:
+			up = append(up, h.Name+" connected")
+		default:
+			down = append(down, h)
+		}
+	}
+	switch {
+	case len(down) > 0:
+		return finding{warn, "hosts", hostsDown(down)}
+	case len(up) == 0:
+		return finding{}
+	}
+	return finding{pass, "hosts", strings.Join(up, "; ")}
+}
+
+// hostsDown names the hosts down, up to maxHostsNamed, each with its state
+// and why cut to its share of the line, then the command that says more.
+func hostsDown(down []model.Host) string {
+	tail := "; attn doctor --host <name> says more of each"
+	if len(down) == 1 {
+		tail = "; attn doctor --host " + down[0].Name + " says more"
+	}
+	named := down[:min(len(down), maxHostsNamed)]
+	if rest := len(down) - len(named); rest > 0 {
+		tail = fmt.Sprintf("; and %d more not connected", rest) + tail
+	}
+	share := min(maxHostRunes, (model.MaxFindingRunes-utf8.RuneCountInString(tail))/len(named)-len("; "))
+	words := make([]string, 0, len(named))
+	for _, h := range named {
+		words = append(words, textutil.Clean(hostDown(h), share))
+	}
+	return strings.Join(words, "; ") + tail
+}
+
+// hostDown says how a host that isn't connected is, and why.
+func hostDown(h model.Host) string {
+	words := h.Name + " " + h.StateWords()
+	switch {
+	case h.State == model.HostUpgrading && h.Upgrade != nil:
+		words += ": upgrading attn there to " + h.Upgrade.To + ": " + h.Upgrade.Step
+	case h.Why != "":
+		words += ": " + h.Why
+	}
+	return words
 }

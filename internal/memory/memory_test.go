@@ -257,6 +257,24 @@ func TestMatch(t *testing.T) {
 	}
 }
 
+// Words are the words Match quotes, one for one, so every search by words
+// takes a query as recall does.
+func TestWordsAgreeWithMatch(t *testing.T) {
+	for _, q := range []string{"", "deploy", `say "hi" NEAR(a b)`, "- ^ * :", "a\x00b", strings.Repeat("w ", 40), strings.Repeat("é", 70) + " x"} {
+		words := Words(q)
+		quoted := make([]string, len(words))
+		for i, w := range words {
+			quoted[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"*`
+		}
+		if got := strings.Join(quoted, " "); got != Match(q) {
+			t.Errorf("Words(%q) = %q, which Match doesn't quote: %s", q, words, Match(q))
+		}
+	}
+	if w := Words(strings.Repeat("é", 70)); len(w) != 1 || len([]rune(w[0])) != maxWordRunes {
+		t.Errorf("a long word: %q, want one cut to %d runes", w, maxWordRunes)
+	}
+}
+
 // FuzzWake holds the view's promises for any log size, budget and set of
 // summaries not merged: every position covered once and in order, never
 // past the budget, and with every summary merged and room for every note,

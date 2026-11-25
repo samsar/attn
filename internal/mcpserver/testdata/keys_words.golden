@@ -1,0 +1,113 @@
+view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts
+view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts
+chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
+new_chief (New chief desk): n; default n; in chief
+reserved: ctrl+c Quit, esc Back
+mouse wheel, theme auto, status_line on, view zen
+config.yaml: ~/.attn/config.yaml, which sets 1 binding
+- line 3, column 3: there is no "archivd" (did you mean archived?)
+- line 4: theme takes auto, dark or light, not ~/x
+- line 5: theme takes auto, dark or light, not ~/x
+- line 6: theme takes auto, dark or light, not ~/x
+- line 7: theme takes auto, dark or light, not ~/x
+- 5 more problems: attn keys check lists them
+To rebind: On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.
+---
+{
+  "bindings": [
+    {
+      "defaults": [
+        "4"
+      ],
+      "keys": [
+        "4"
+      ],
+      "label": "Chief's view",
+      "name": "view_chief",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "5"
+      ],
+      "keys": [
+        "5"
+      ],
+      "label": "Chief's memory",
+      "name": "view_memory",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts"
+      ]
+    },
+    {
+      "defaults": [
+        "~",
+        "`"
+      ],
+      "keys": [
+        "~",
+        "K"
+      ],
+      "label": "Chief of staff",
+      "name": "chief",
+      "views": [
+        "board",
+        "chief"
+      ],
+      "yours": true
+    },
+    {
+      "defaults": [
+        "n"
+      ],
+      "keys": [
+        "n"
+      ],
+      "label": "New chief desk",
+      "name": "new_chief",
+      "views": [
+        "chief"
+      ]
+    }
+  ],
+  "config": {
+    "exists": true,
+    "more_problems": 5,
+    "path": "~/.attn/config.yaml",
+    "problems": [
+      "line 3, column 3: there is no \"archivd\" (did you mean archived?)",
+      "line 4: theme takes auto, dark or light, not ~/x",
+      "line 5: theme takes auto, dark or light, not ~/x",
+      "line 6: theme takes auto, dark or light, not ~/x",
+      "line 7: theme takes auto, dark or light, not ~/x"
+    ],
+    "yours": 1
+  },
+  "mouse": "wheel",
+  "rebind": "On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.",
+  "reserved": [
+    {
+      "key": "ctrl+c",
+      "label": "Quit"
+    },
+    {
+      "key": "esc",
+      "label": "Back"
+    }
+  ],
+  "status_line": "on",
+  "theme": "auto",
+  "view": "zen"
+}

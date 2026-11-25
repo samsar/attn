@@ -72,7 +72,7 @@ The daemon holds the control plane (the API server and the state) and the node. 
 
 - **The board** (`internal/ui/tui`, Bubble Tea v2) draws what the API serves, in the order it serves it. It refetches on each notice from `GET /v1/watch`, and says so and dims what it shows when it loses the daemon.
 - **The CLI** (`cmd/`, cobra): `attn agents`, `attn agent <action> <id>`, `attn new`, `attn attach`, `attn reply`, `attn status`, `attn doctor` and the rest, most with `--json`.
-- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`. They read through an interface holding only the API client's read methods, so no tool can reach a write. The chief's own `attn mcp --as chief` adds its memory's tools, through an interface of their own that no other `attn mcp` holds. Text from agents arrives cleaned of control characters, as the board draws it.
+- **attn mcp** (`internal/mcpserver`) is an MCP server over stdio for any MCP client. Its tools only read: `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text`, `changes_since`, `usage`, `status`, six `stats_*` tools, and `sql`; and four explain attn: `docs` (the public docs and every command's help, embedded in the build by `internal/docs`, split at their headings and searched in memory), `keys` (`GET /v1/keys`), `doctor` (`GET /v1/doctor`, which runs `attn doctor --json` as the daemon's child, and `GET /v1/hosts`, to leave out each host's ssh destination and what ssh's own errors name of it) and `api` (the build's own `api/openapi.yaml`). They read through an interface holding only the API client's read methods, so no tool can reach a write. The chief's own `attn mcp --as chief` adds its memory's tools, through an interface of their own that no other `attn mcp` holds. Text from agents arrives cleaned of control characters, as the board draws it.
 - **The tools run in the daemon.** It builds an MCP server per actor (you, the chief) with an in-memory client on each, the tools reading through the API's own handler in process, so each read passes its route's checks. `attn mcp` relays them: it fetches its actor's list as it starts, posts each call to the daemon and returns the answer unchanged, and holds a request the daemon answers when its list changes. Then it replaces the tools that changed, and the SDK tells the client with `notifications/tools/list_changed`: a new build's tools reach a running session within seconds. A daemon that doesn't serve the relay gets this attn's own server instead, whose tools change only when the session restarts.
 
 All three share `internal/client`, which speaks HTTP over the socket and sends `X-Attn-Build` so the daemon can name clients of an older build; an `attn mcp` relaying the daemon's tools is never one.
@@ -193,6 +193,7 @@ The API is meant to be built on: anyone who can reach the socket can write a cli
 main.go                          the one binary
 cmd/                             cobra commands: the board, the CLI, daemon, node, hook, mcp, exec-run
 api/openapi.yaml                 the API contract
+api/spec.go                      the contract embedded, for attn mcp's api
 migrations/                      attn.db's schema, goose migrations
 test/e2e                         end-to-end tests (build tag e2e): the real binary against a fake claude
 test/linux                       the image make test-linux runs the tests in
@@ -206,6 +207,7 @@ internal/chief                   the chief of staff: its home, its start, its er
 internal/client                  the API client the board, CLI and attn mcp share
 internal/config                  config.yaml: strict reading, line-preserving edits, harnesses, hosts, the chief
 internal/daemon                  the daemon's life: lock, socket, auto-start, upgrade, shutdown; attn node serve and dial-stdio
+internal/docs                    the public docs and every command's help, embedded (make docs copies them): sections by heading, searched by words
 internal/executable              which file a binary runs, so clients tell builds apart
 internal/gitcommit               the commits a shell command line makes, from the line alone
 internal/harness                 the harness interface: its core, its optional parts, the shared hook vocabulary

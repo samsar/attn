@@ -130,7 +130,7 @@ func TestMCP(t *testing.T) {
 	rpc.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 
 	list := rpc.call(2, "tools/list", `{}`)
-	if tools, _ := list["result"].(map[string]any)["tools"].([]any); len(tools) != 16 {
+	if tools, _ := list["result"].(map[string]any)["tools"].([]any); len(tools) != 20 {
 		t.Errorf("tools/list: %v", list)
 	}
 

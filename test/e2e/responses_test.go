@@ -28,7 +28,8 @@ var update = flag.Bool("update", false, "rewrite the recorded responses in testd
 
 // TestResponses compares the daemon's answers for one scenario against the
 // fake Claude with recorded ones in testdata/responses: board, agents,
-// status, usage and one agent's events, byte for byte except times and
+// status, usage, one agent's events and attn doctor's findings as the
+// daemon runs it (their topics), byte for byte except times and
 // per-run values (pids, ids, temporary paths). The board and status minus
 // their harnesses fields (and the board's ask for a star, which a fresh home
 // with five agents makes) must also match the older shape recorded in
@@ -132,6 +133,7 @@ func TestResponses(t *testing.T) {
 		"status": get(t, h, "/v1/status"),
 		"usage":  get(t, h, "/v1/usage"),
 		"events": get(t, h, "/v1/agents/"+deltaID+"/events"),
+		"doctor": doctorShape(t, get(t, h, "/v1/doctor")),
 	} {
 		got := n.normalize(t, body)
 		if name == "status" {
@@ -142,6 +144,28 @@ func TestResponses(t *testing.T) {
 			compareResponse(t, filepath.Join("testdata", "responses", "step1", name+".json"), without(t, without(t, got, "harnesses"), "ask_star"))
 		}
 	}
+}
+
+// doctorShape is GET /v1/doctor's answer with each finding's verdict and
+// words left out, which say what the machine running the test has (its
+// tmux, the attn on its PATH): its topics, in order, are the recording.
+func doctorShape(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var d model.Diagnosis
+	if err := json.Unmarshal(body, &d); err != nil {
+		t.Fatalf("GET /v1/doctor: %v\n%s", err, body)
+	}
+	for i := range d.Findings {
+		if d.Findings[i].Text == "" || d.Findings[i].Topic == "doctor" {
+			t.Errorf("GET /v1/doctor: %+v", d.Findings[i])
+		}
+		d.Findings[i].Verdict, d.Findings[i].Text = "<verdict>", "<text>"
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // without removes member name from body, an indented JSON object, keeping
@@ -252,7 +276,7 @@ var (
 	// Timing-dependent values: change and event sequences, poll durations and
 	// age, attn.db's size, the daemon binary's file identity, and a pending
 	// request's id (made from its hook's).
-	varies = regexp.MustCompile(`"(seq|age_ms|duration_ms|size_bytes|device|inode)":\d+|"id":"r-[A-Za-z0-9]+"`)
+	varies = regexp.MustCompile(`"(seq|age_ms|duration_ms|took_ms|size_bytes|device|inode)":\d+|"id":"r-[A-Za-z0-9]+"`)
 	// Fields present or not depending on machine and moment, left out: the
 	// terminal app the test runs in, and the backup the daemon makes in the
 	// background at start.

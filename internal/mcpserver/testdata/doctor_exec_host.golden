@@ -1,0 +1,21 @@
+box, as attn holds it:
+✓ connection  box connected (exec)
+! claude      Claude Code 2.1.331 · signed in (claude.ai) · attn's hooks not there: attn install hooks, run there in its node's home, puts them there
+What the attn daemon holds of the host, asking it nothing. Its own checks (its login shell, tmux, Claude, git, disk) are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host box runs none there.
+---
+{
+  "findings": [
+    {
+      "text": "box connected (exec)",
+      "topic": "connection",
+      "verdict": "pass"
+    },
+    {
+      "text": "Claude Code 2.1.331 · signed in (claude.ai) · attn's hooks not there: attn install hooks, run there in its node's home, puts them there",
+      "topic": "claude",
+      "verdict": "warn"
+    }
+  ],
+  "host": "box",
+  "note": "What the attn daemon holds of the host, asking it nothing. Its own checks (its login shell, tmux, Claude, git, disk) are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host box runs none there."
+}

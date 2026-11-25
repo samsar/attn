@@ -60,6 +60,9 @@ const (
 	// (errands_test.go), recording each run's argv, stdin and environment in
 	// that directory; without it, it refuses them.
 	errandsEnv = "ATTN_E2E_ERRANDS"
+	// With authHangsEnv, the fake claude's auth status writes its pid to
+	// that file and never answers.
+	authHangsEnv = "ATTN_E2E_AUTH_HANGS"
 )
 
 func TestMain(m *testing.M) {
@@ -172,6 +175,8 @@ func fakeClaude() int {
 		return fakeUsage()
 	case slices.Equal(args, []string{"agents", "--json"}):
 		return fakeAgents()
+	case slices.Equal(args, []string{"auth", "status", "--json"}):
+		return fakeMacAuth()
 	case len(args) > 0 && args[0] == "-p" && slices.Contains(args, "--json-schema") && os.Getenv(errandsEnv) != "":
 		return fakeErrand(args)
 	case os.Getenv(hostedEnv) != "":
@@ -179,6 +184,27 @@ func fakeClaude() int {
 	}
 	fmt.Fprintf(os.Stderr, "fake claude: unexpected argv %q\n", os.Args[1:])
 	return 2
+}
+
+// fakeMacAuth is claude auth status --json on this Mac: signed in, with
+// the account's email, which attn never reads; or, with authHangsEnv, no
+// answer.
+func fakeMacAuth() int {
+	if path := os.Getenv(authHangsEnv); path != "" {
+		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "fake claude:", err)
+			return 2
+		}
+		time.Sleep(time.Minute) // until attn stops it
+		return 2
+	}
+	out, err := json.Marshal(map[string]any{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": accountEmail})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake claude:", err)
+		return 2
+	}
+	os.Stdout.Write(out)
+	return 0
 }
 
 // fakeAgents prints the agents file's sessions, plus the live sessions

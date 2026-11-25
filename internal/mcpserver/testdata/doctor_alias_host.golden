@@ -1,0 +1,15 @@
+lab, as attn holds it:
+✗ connection  lab offline since 11:50:00 (ssh): ssh can't log in to <lab's ssh destination> by itself (<an address>: Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh <lab's ssh destination> once by hand
+What the attn daemon holds of the host, asking it nothing: attn doctor --host lab also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh.
+---
+{
+  "findings": [
+    {
+      "text": "lab offline since 11:50:00 (ssh): ssh can't log in to \u003clab's ssh destination\u003e by itself (\u003can address\u003e: Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh \u003clab's ssh destination\u003e once by hand",
+      "topic": "connection",
+      "verdict": "fail"
+    }
+  ],
+  "host": "lab",
+  "note": "What the attn daemon holds of the host, asking it nothing: attn doctor --host lab also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh."
+}

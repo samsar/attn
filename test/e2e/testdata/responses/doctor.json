@@ -1,0 +1,66 @@
+{
+  "findings": [
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "attn",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "hooks",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "harnesses",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "claude",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "signin",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "daemon",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "events",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "keys",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "tmux",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "hosted",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "chief",
+      "text": "\u003ctext\u003e"
+    },
+    {
+      "verdict": "\u003cverdict\u003e",
+      "topic": "errands",
+      "text": "\u003ctext\u003e"
+    }
+  ],
+  "ran_at": "<time>",
+  "took_ms": "<varies>"
+}

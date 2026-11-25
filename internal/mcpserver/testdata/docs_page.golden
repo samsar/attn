@@ -1,0 +1,45 @@
+security: Security
+- security#security Security
+- security#reporting-a-vulnerability Reporting a vulnerability
+- security#what-attn-trusts What attn trusts
+- security#what-leaves-your-machine What leaves your machine
+- security#secrets-in-the-repository Secrets in the repository
+- security#out-of-scope Out of scope
+
+attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
+---
+{
+  "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
+  "pages": [
+    {
+      "page": "security",
+      "sections": [
+        {
+          "id": "security#security",
+          "title": "Security"
+        },
+        {
+          "id": "security#reporting-a-vulnerability",
+          "title": "Reporting a vulnerability"
+        },
+        {
+          "id": "security#what-attn-trusts",
+          "title": "What attn trusts"
+        },
+        {
+          "id": "security#what-leaves-your-machine",
+          "title": "What leaves your machine"
+        },
+        {
+          "id": "security#secrets-in-the-repository",
+          "title": "Secrets in the repository"
+        },
+        {
+          "id": "security#out-of-scope",
+          "title": "Out of scope"
+        }
+      ],
+      "title": "Security"
+    }
+  ]
+}

@@ -724,6 +724,14 @@ func TestHeldRequestsOutlastTheHeaderTimeout(t *testing.T) {
 			_, err := c.Transcript(ctx, "a-000000000001", model.TranscriptQuery{After: "c.1", Wait: 5 * time.Second})
 			return err
 		}},
+		{"attn doctor run", "/v1/doctor", `{"findings":[{"verdict":"pass","topic":"hooks","text":"installed"}],"ran_at":"2026-10-11T12:00:00Z","took_ms":900}`,
+			func(ctx context.Context, c *client.Client) error {
+				d, err := c.Doctor(ctx)
+				if err == nil && (len(d.Findings) != 1 || d.Findings[0].Topic != "hooks" || d.TookMS != 900) {
+					err = fmt.Errorf("the diagnosis %+v", d)
+				}
+				return err
+			}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			arrived, release := make(chan struct{}), make(chan struct{})
