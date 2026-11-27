@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml runs it as the gate before a release.
+  workflow_call:
 
 permissions:
   contents: read

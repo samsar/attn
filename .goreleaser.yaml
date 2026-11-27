@@ -1,0 +1,113 @@
+# GoReleaser builds a release from a v* tag: the Mac archives, their
+# checksums, the GitHub release and the Homebrew formula in samsar/tap.
+# .github/workflows/release.yml runs it; run by hand from the Actions tab,
+# it builds a snapshot instead and publishes nothing.
+version: 2
+project_name: attn
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  # The Mac's attn: the board, the daemon, the CLI and the hooks. No cgo,
+  # so both architectures build anywhere.
+  - id: attn
+    binary: attn
+    goos: [darwin]
+    goarch: [arm64, amd64]
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags: &ldflags
+      - -s -w
+      - -X github.com/samsar/attn/internal/version.Version=v{{.Version}}
+      - -X github.com/samsar/attn/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/samsar/attn/internal/version.Date={{.Date}}
+
+  # The Linux node attn host add pushes to a host, static as make build
+  # writes it. A host must run the Mac's own build, version and commit, so
+  # it takes the same ldflags.
+  - id: attn-linux
+    binary: attn-linux-{{ .Arch }}
+    goos: [linux]
+    goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags: *ldflags
+
+archives:
+  # One archive per Mac architecture. attn looks for attn-linux-<arch>
+  # beside its own file, symlinks resolved, so both Linux nodes ride in
+  # every archive and the formula installs all three together.
+  - id: attn
+    ids: [attn]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - src: "dist/attn-linux_linux_*/attn-linux-*"
+        dst: .
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge"
+      - "^(test|docs|chore)"
+  groups:
+    - title: Features
+      regexp: '^feat'
+      order: 0
+    - title: Fixes
+      regexp: '^fix'
+      order: 1
+    - title: Other
+      order: 999
+
+release:
+  github:
+    owner: samsar
+    name: attn
+  prerelease: auto
+
+brews:
+  - name: attn
+    directory: Formula
+    repository:
+      owner: samsar
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: "https://samsar.dev/attn/"
+    description: "One board for all your coding agents: which ones need you, and why"
+    license: "Apache-2.0"
+    dependencies:
+      - name: tmux
+    # attn on the PATH is a link, so the hooks and the launchd agent name
+    # /opt/homebrew/bin/attn, which an upgrade keeps; the Linux nodes stay
+    # beside the real file, off the PATH.
+    install: |
+      libexec.install "attn", "attn-linux-amd64", "attn-linux-arm64"
+      bin.install_symlink libexec/"attn"
+    caveats: |
+      Tell Claude Code about attn, then check the install:
+
+        attn install hooks
+        attn doctor
+
+      To start attn at login: attn daemon install
+      Before you uninstall attn, run attn uninstall hooks, which puts
+      Claude's settings back.
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/attn --version")

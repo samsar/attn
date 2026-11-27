@@ -23,24 +23,33 @@ attn started with running too many agents at once and losing track of which one 
 
 - **macOS.** A Linux machine your ssh reaches can run agents for a Mac's board, as a host: attn starts them there, and the board enters, replies to and resumes them. The board itself is macOS-only for now.
 - **Claude Code,** a current one (`claude update`).
-- **tmux 3.5 or later,** for the agents attn starts: `brew install tmux`.
-- **Go 1.21 or later,** to build it. The Makefile fetches the exact Go version that `go.mod` names.
+- **tmux 3.5 or later,** for the agents attn starts. Homebrew installs it with attn.
 
 ## Install
 
-attn builds from source.
+```sh
+brew install samsar/tap/attn
+attn install hooks       # Claude Code tells attn what each session does
+attn daemon install      # optional: start attn at login
+attn doctor              # checks all of the above
+```
+
+`brew upgrade attn` updates it, and the next attn command replaces the running daemon with the new build. Without hooks, attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
+
+### From source
+
+You need Go 1.21 or later; the Makefile fetches the exact Go version that `go.mod` names.
 
 ```sh
 git clone https://github.com/samsar/attn
 cd attn
 make build                                  # writes bin/attn
 ln -s "$PWD/bin/attn" ~/.local/bin/attn     # anywhere on your PATH
-attn install hooks                          # Claude Code tells attn what each session does
-attn daemon install                         # optional: start attn at login
-attn doctor                                 # checks all of the above
+attn install hooks
+attn doctor
 ```
 
-`attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, which is why the link comes first; if you move attn later, run `attn install hooks` again. Without hooks, attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
+`attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, which is why the link comes first; if you move attn later, run `attn install hooks` again.
 
 ## Use
 
@@ -86,7 +95,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 
 Nothing else leaves. The [operations guide](docs/operations.md#what-attn-reads-and-writes) lists every file attn reads and writes.
 
-Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and `attn daemon stop`, then delete that folder.
+Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and `attn daemon stop`, then delete that folder. To remove attn, run `attn uninstall hooks` first, while attn is there to put Claude's settings back, then those two, then `brew uninstall attn`.
 
 ## Docs
 

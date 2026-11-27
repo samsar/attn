@@ -6,7 +6,16 @@ attn is a daemon and its clients: the board (`attn`), the CLI, and the hooks it 
 
 ## Install and first run
 
-You need macOS, a current Claude Code (`claude update`), tmux 3.5 or later (`brew install tmux`) for the agents attn starts, and Go 1.21 or later to build.
+You need macOS, a current Claude Code (`claude update`), and tmux 3.5 or later for the agents attn starts. Homebrew installs tmux with attn:
+
+```sh
+brew install samsar/tap/attn
+attn install hooks                          # Claude Code reports each session to attn
+attn daemon install                         # optional: start attn at login
+attn doctor                                 # checks all of the above
+```
+
+The formula puts attn and its Linux nodes in its own folder and links `attn` into Homebrew's `bin`, so the hooks and the launchd agent name `/opt/homebrew/bin/attn`, which `brew upgrade attn` keeps. To build from source instead, you need Go 1.21 or later:
 
 ```sh
 git clone https://github.com/samsar/attn
@@ -60,7 +69,7 @@ Agents attn hosts run on in attn's tmux through a stop or restart. The next daem
 
 ### Upgrading
 
-Rebuild attn (`make build`) or reinstall it where it was, and the next command replaces the running daemon with the new build, saying so on stderr:
+Upgrade attn (`brew upgrade attn`), rebuild it (`make build`) or reinstall it where it was, and the next command replaces the running daemon with the new build, saying so on stderr:
 
 ```
 attn: replaced the daemon (pid 4242, attn 1a2b3c4-dirty) with this attn (pid 4343)
@@ -280,7 +289,7 @@ vm: added to config.yaml; restarted the daemon; vm connected
 - **attn's ssh** is `/usr/bin/ssh` in batch mode, through a ControlMaster of attn's (`~/.attn/ssh/`). It never asks for a password or passphrase and never accepts a host key for you: run `ssh <destination>` once by hand first, or add your key to your agent. It forwards nothing (no agent, X11, ports or environment) and asks for no tty.
 - **What it puts there:** `~/.attn` (0700): the build, pushed gzipped and checked by its SHA-256 there, in `builds/<16 hex>/`, `bin/attn` linking to it, the node's own state, and `node/install.json`. Nothing outside `~/.attn` but lingering, if you say yes. It refuses a `~/.attn` that isn't attn's, another OS or architecture, too little room, a node another host already reaches, and a node another attn put there (`attn host take` makes it this Mac's). Run again, it puts right what it finds wrong.
 - **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. Either way it starts in your login shell's PATH and `CLAUDE_CONFIG_DIR`, as a terminal there gets them, not the ssh session's, which misses what `~/.bashrc` sets after it returns early for a command ssh runs. It takes the first tmux 3.5 or later on that PATH. With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
-- **Upgrades are automatic:** after a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
+- **Upgrades are automatic:** after a `brew upgrade attn` or a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
 - **A login it can't make** (a key it can't use, an unknown or changed host key) says `needs you` and is asked again every 15 minutes.
 - **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
 - **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
@@ -290,7 +299,7 @@ vm: added to config.yaml; restarted the daemon; vm connected
 - **The name:** lower-case letters, digits and `-`, at most 32, never `local`. It is part of the host's agents' ids, so renaming a host makes new agents.
 - **An exec host's command** runs as given, its first word an absolute path or a command on the daemon's PATH. It runs without the daemon's `ATTN_HOME`: give the node's in the command.
 - **The stream is not encrypted by attn.** It carries session data, transcripts and whatever you type there. Use `ssh` (or another encrypted transport) for a remote host; a plain TCP connection or a shared pipe is readable on the way.
-- **The same build:** a host must run this Mac's build of attn. `make build` also writes `bin/attn-linux-amd64` and `bin/attn-linux-arm64`, static. An ssh host is upgraded to it; an exec host of another build is refused.
+- **The same build:** a host must run this Mac's build of attn. The Homebrew formula installs `attn-linux-amd64` and `attn-linux-arm64` beside attn, and `make build` writes them to `bin/`, static. An ssh host is upgraded to it; an exec host of another build is refused.
 - **`attn host list`** shows each host's state (`connecting`, `connected`, `offline since …`, `refused`, `upgrading`), its machine, system, build and clock offset, how an ssh host's node is kept and its tmux, and the last gap in its log.
 - **Offline,** a host ends nothing: its agents show as unknown until it is back. The daemon redials after 1 s, backing off to a minute.
 - **Nothing is lost:** the node logs each change on its own disk (`node/log`, up to 16 MiB not yet read by the Mac) and the Mac replays it once the stream is back. What the Mac couldn't read shows as a gap.

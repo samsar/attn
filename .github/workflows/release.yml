@@ -1,0 +1,59 @@
+name: release
+
+# A v* tag publishes a release: the Mac archives, the GitHub release and the
+# Homebrew formula. Run by hand (Actions, release, Run workflow), it builds
+# a snapshot of the branch instead, publishes nothing, and keeps the
+# archives and the formula as the run's artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Read-only unless a job asks for more; only the publishing job does.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: publish
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the changelog reads the history and the tags
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # The job that holds the write token and the tap's token builds
+          # from a clean module download, never from a cache another run
+          # wrote.
+          cache: false
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.18.2
+          args: ${{ github.event_name == 'push' && 'release --clean' || 'release --snapshot --clean' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A token that can write to samsar/homebrew-tap's contents.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+      - name: keep the snapshot
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/homebrew/Formula/attn.rb
+          if-no-files-found: error
