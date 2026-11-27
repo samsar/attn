@@ -22,9 +22,8 @@ git clone https://github.com/samsar/attn
 cd attn
 make build                                  # writes bin/attn
 ln -s "$PWD/bin/attn" ~/.local/bin/attn     # anywhere on your PATH
-attn install hooks                          # Claude Code reports each session to attn
-attn daemon install                         # optional: start attn at login
-attn doctor                                 # checks all of the above
+attn install hooks
+attn doctor
 ```
 
 - **Put attn on your PATH first.** `attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, so no session's PATH can choose another attn. A link in a directory already on your PATH (`~/.local/bin`, `~/bin`) is where to put it; if you move attn later, run `attn install hooks` again. Avoid directories another tool regenerates, such as asdf's shims.
