@@ -270,7 +270,12 @@ func startInTerminalWith(t *testing.T, f fixture, w, h int, here *fakeOpener) *i
 // the program status probe (OSC 7501) as iTerm2 3.7.5+ does, else ignores it
 // as Ghostty and tmux do. syncs: it reports synchronized updates (DECSET
 // 2026) as supported, as iTerm2 and Ghostty do, else ignores the query.
-type terminalAnswers struct{ status, syncs bool }
+// token: the resume token it gave the board's environment (OSC 7577), as Rex
+// does; none when empty.
+type terminalAnswers struct {
+	status, syncs bool
+	token         string
+}
 
 // startIn is startInTerminalWith in a terminal that answers as answers says.
 func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers terminalAnswers) *inTerminal {
@@ -335,8 +340,11 @@ func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers termin
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	m := clocked{Model: newModel(ctx, b.api, apps(&fakeTerminal{}), here, func() time.Time { return testNow }), view: &b.view}
 	m.out = newScreen(tty)
-	b.p = tea.NewProgram(m, tea.WithInput(tty), tea.WithOutput(m.out), tea.WithContext(ctx),
-		tea.WithEnvironment([]string{"TERM=xterm-256color"}))
+	env := []string{"TERM=xterm-256color"}
+	if answers.token != "" {
+		env = append(env, ansi.ProgramResumeTokenEnv+"="+answers.token)
+	}
+	b.p = tea.NewProgram(m, tea.WithInput(tty), tea.WithOutput(m.out), tea.WithContext(ctx), tea.WithEnvironment(env))
 	go func() {
 		defer close(b.ended)
 		b.runErr = withTabsExpanded(realModes, tty.Fd(), io.Discard, func() error { return runBoard(ctx, b.p, m.out) })

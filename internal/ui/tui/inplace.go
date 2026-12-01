@@ -20,11 +20,29 @@ import (
 
 // backMsg: the board has its terminal back from attn attach, which showed
 // agent in its place; err is why that failed; zoomed means it came from the
-// board's split, which reopens on it.
+// board's split, which reopens on it; held, that the terminal holds the
+// board's frame until the board has drawn itself again (screen.go).
 type backMsg struct {
 	agent  model.Agent
 	err    error
 	zoomed bool
+	held   bool
+}
+
+// redrawnMsg comes after the board drew itself back from attn attach:
+// Bubble Tea takes messages one at a time, drawing the board after each, so
+// its view is the board's again, not the blank one it drew as it let go.
+type redrawnMsg struct{}
+
+// heldBack is a handover whose terminal holds the board's frame from the
+// moment attn attach has ended and the frame is written (screen.holdBack).
+type heldBack struct {
+	*terminal.Handover
+	out *screen
+}
+
+func (h heldBack) Run() error {
+	return errors.Join(h.Handover.Run(), h.out.holdBack())
 }
 
 // showHere hands the board's terminal to attn attach on id (a's, its run's,
@@ -52,13 +70,15 @@ func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model,
 	h.Before, h.After = ansi.ResetModeLightDark+m.scroll.restore(), m.scroll.resend()+ansi.SetModeLightDark+m.titledAgain()
 	m.openings++
 	m.opening = &opening{seq: m.openings, what: "Opening " + quote(cleanAgent(a).Title) + " here"}
+	var run tea.ExecCommand = h
 	if held {
-		m.out.holdLeaving(true)
+		m.out.hold()
 		// The frame Bubble Tea draws as it lets go, and again first once it has
 		// the terminal back.
 		h.Back = m.lastFrame()
+		run = heldBack{Handover: h, out: m.out}
 	}
-	return m, tea.Exec(h, func(err error) tea.Msg { return backMsg{agent: a, err: err, zoomed: zoomed} })
+	return m, tea.Exec(run, func(err error) tea.Msg { return backMsg{agent: a, err: err, zoomed: zoomed, held: held} })
 }
 
 // onBack takes the terminal back: the board as it was, the agent selected,
@@ -69,11 +89,6 @@ func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model,
 // agent as b does (beside), so zooming out undoes the zoom; Split checks
 // whether the run still runs and opens nothing for an ended one.
 func (m Model) onBack(msg backMsg) (tea.Model, tea.Cmd) {
-	// Bubble Tea left the alternate screen during handover, which released
-	// the hold, unless it couldn't let the terminal go.
-	if m.out != nil {
-		m.out.holdLeaving(false)
-	}
 	m.endOpening()
 	m.now = m.clock()
 	m.expireToasts()
@@ -82,11 +97,25 @@ func (m Model) onBack(msg backMsg) (tea.Model, tea.Cmd) {
 	}
 	m.termBg.owed = true
 	fetch := tea.Batch(m.requestFetch(), m.askSoon())
+	if msg.held {
+		fetch = tea.Batch(fetch, func() tea.Msg { return redrawnMsg{} })
+	}
 	if !msg.zoomed {
 		return m, fetch
 	}
 	next, split := m.beside(msg.agent, terminal.Attach, true)
 	return next, tea.Batch(fetch, split)
+}
+
+// onRedrawn ends the terminal's hold once the board has drawn itself back,
+// with a frame Bubble Tea redraws whole, so one comes even if the board
+// looks as the held frame does.
+func (m Model) onRedrawn() (tea.Model, tea.Cmd) {
+	if m.out == nil {
+		return m, nil
+	}
+	m.out.release()
+	return m, tea.ClearScreen
 }
 
 // notShown says why the board couldn't show a in its place: attn attach's

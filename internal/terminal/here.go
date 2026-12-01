@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/terminal/locate"
@@ -112,6 +113,19 @@ func (h *Here) App() model.Terminal { return h.Place.App }
 // terminal, in place of itself (Handover): in any terminal, including over
 // ssh and inside the user's own tmux, except a pane of attn's tmux.
 func (h *Here) InPlace() bool { return h.Attn != "" && !h.InAttnTmux }
+
+// Relaunch is the command that brings the board back in its terminal once
+// the terminal restarts: attn at Attn, run with no arguments. A board whose
+// home ATTN_HOME names has none, since the terminal starts the command in a
+// fresh environment and attn has no flag to carry the home; nor has one
+// without a path to attn, or run from a temporary build (go run), which is
+// gone by then.
+func (h *Here) Relaunch() []string {
+	if h.Attn == "" || h.Home != "" || executable.TemporaryDir(h.Attn) != "" {
+		return nil
+	}
+	return []string{h.Attn}
+}
 
 // Handover returns attn attach --board on id (an agent's or a run's) for
 // the board to hand its own terminal to until the agent detaches or ends,

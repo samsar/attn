@@ -52,6 +52,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onAttributes()
 	case quitMsg:
 		return m, tea.Quit
+	case redrawnMsg:
+		return m.onRedrawn()
 	case tea.EnvMsg, tea.ColorProfileMsg:
 		m.drawing = m.drawing.told(msg)
 	case tea.ModeReportMsg:

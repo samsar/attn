@@ -41,7 +41,7 @@ func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) 
 	// doesn't accept ~.
 	m.homeDir, _ = os.UserHomeDir()
 	m.out = newScreen(os.Stdout)
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(m.out))
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(m.out), tea.WithEnvironment(takeResumeToken()))
 	go watch(ctx, streams(c), p.Send, time.Now)
 	return withTabsExpanded(ttyModes{get: term.GetState, set: term.SetState}, os.Stdin.Fd(), os.Stderr, func() error {
 		return runBoard(ctx, p, m.out)

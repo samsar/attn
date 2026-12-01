@@ -146,6 +146,9 @@ type Opener interface {
 	// terminal app that can type into tabs (else terminal.ErrCantOpen).
 	TabOf(a model.Agent) terminal.Tab
 	Reattach(ctx context.Context, tab terminal.Tab, id string) error
+	// Relaunch is the command that brings the board back in its terminal
+	// once the terminal restarts (relaunch.go); nil for none.
+	Relaunch() []string
 }
 
 // enteredMsg is the result of going to an agent; err is why it failed.

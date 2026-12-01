@@ -815,7 +815,11 @@ type fakeOpener struct {
 	tab         terminal.Tab
 	reattached  []string
 	reattachErr error
+	// relaunch is what Relaunch returns.
+	relaunch []string
 }
+
+func (f *fakeOpener) Relaunch() []string { return f.relaunch }
 
 func (f *fakeOpener) TabOf(model.Agent) terminal.Tab {
 	f.mu.Lock()

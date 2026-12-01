@@ -258,6 +258,7 @@ Enter on a card brings the agent's tab to the front and marks it read. For agent
 - **What a new tab runs:** attn's absolute path, `attach` or `shell --hold`, and the agent's id. attn refuses to open tabs from a path with a space or quote.
 - **Coming back:** keep the board in a tab of its own (`⌘1`), or run it in iTerm2's hotkey window or Ghostty's quick terminal.
 - **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501).
+- **After the terminal restarts** (an update, a crash, a reboot), a terminal that supports the program resume protocol (OSC 7577, as Rex does) can bring the board back in its tab: the board tells it to run attn's path again. Quitting the board (`q`, `ctrl+c`) clears that, and a board run with `ATTN_HOME` set isn't brought back. Nothing the board starts inherits the terminal's resume token.
 - **Background sessions** Claude runs (`claude --bg`, or ← at a prompt): Enter goes to the pane that shows it; where none does, the toast gives `claude attach <id>`.
 
 ## Hosts and Linux nodes

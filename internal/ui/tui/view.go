@@ -35,7 +35,8 @@ const (
 // commands; otherwise the terminal keeps the mouse (wheel.go). Dark and
 // light set the terminal's background and default text while the board runs;
 // Bubble Tea restores both on quit. The tab status shows what needs you on
-// any view (tabstatus.go).
+// any view (tabstatus.go), and the terminal learns how to bring the board
+// back after it restarts (relaunch.go).
 func (m Model) View() tea.View {
 	shown := m
 	if t, ok := m.drawnTheme(); ok {
@@ -44,6 +45,7 @@ func (m Model) View() tea.View {
 	v := tea.NewView(shown.render())
 	v.AltScreen = true
 	v.ProgramStatus = m.tabStatus()
+	v.ProgramResume = m.programResume()
 	if c := shown.pal.canvas; c != nil {
 		v.BackgroundColor, v.ForegroundColor = c, shown.pal.text
 	}

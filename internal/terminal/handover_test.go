@@ -55,6 +55,26 @@ func TestHereHandover(t *testing.T) {
 	}
 }
 
+// A restarted terminal brings the board back by running attn's path alone;
+// a board in a home ATTN_HOME names, without attn's path, or run from a
+// temporary build has nothing to bring it back by.
+func TestHereRelaunch(t *testing.T) {
+	for name, tt := range map[string]struct {
+		h    *Here
+		want []string
+	}{
+		"installed":           {&Here{Attn: attnPath}, []string{attnPath}},
+		"in attn's own tmux":  {&Here{Attn: attnPath, InAttnTmux: true}, []string{attnPath}},
+		"in a named home":     {&Here{Attn: attnPath, Home: "/Users/test/attn-dev"}, nil},
+		"without attn's path": {&Here{}, nil},
+		"go run's build":      {&Here{Attn: filepath.Join(os.TempDir(), "go-build1234", "b001", "exe", "attn")}, nil},
+	} {
+		if got := tt.h.Relaunch(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: Relaunch = %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
 // A handover writes the board's Before, runs attn attach on the terminal,
 // and writes After, whatever attn attach did; its output (tmux's
 // [detached …]) reaches the board, never the terminal. A failure reports

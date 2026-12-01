@@ -17,56 +17,81 @@ import (
 	"github.com/samsar/attn/internal/termtest"
 )
 
-// The board's terminal, asked to hold, begins a synchronized update in the
-// next write that leaves the alternate screen, just before the leave, once;
-// it writes everything else unchanged, and holds nothing once told not to. A
-// failed write reports its error.
-func TestScreenHoldsLeaving(t *testing.T) {
+// The board's terminal, asked to hold as it hands over, begins a
+// synchronized update with its next write and keeps it open through the
+// write that leaves the alternate screen, dropping the ends of Bubble Tea's
+// own updates (its last frame, and the blank one it draws as it lets go) up
+// to the leave; the handover's writes then pass unchanged (its Before, and
+// the board's frame in an update of its own). Asked to hold again, it begins
+// an update at once and drops the ends of Bubble Tea's frames until the
+// first frame after the board asks it to release, which ends the hold, and
+// writes everything after unchanged. Bubble Tea that never let go (no leave)
+// is released the same way. A terminal not held is left alone, and a failed
+// write reports its error.
+func TestScreenHolds(t *testing.T) {
 	const (
-		frame = "\x1b[Hthe board"
-		gone  = "\x1b[>4m\x1b[32;1H" + ansi.ResetModeAltScreenSaveCursor + "\x1b[?25h"
+		frame  = ansi.SetModeSynchronizedOutput + "\x1b[Hthe board" + ansi.ResetModeSynchronizedOutput
+		blank  = ansi.SetModeSynchronizedOutput + "\x1b[H\x1b[2J" + ansi.ResetModeSynchronizedOutput
+		gone   = "\x1b[>4m\x1b[32;1H" + ansi.ResetModeAltScreenSaveCursor + "\x1b[?25h"
+		before = "\x1b[?2031l"
+		back   = ansi.SetModeSynchronizedOutput + ansi.SetModeAltScreenSaveCursor + "the board again" + ansi.ResetModeSynchronizedOutput + "\x1b]2;attn\x07"
+		query  = "\x1b[?2026$p"
 	)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := newScreen(w)
-	for _, step := range []struct {
-		hold    bool
-		written string
-	}{
-		{false, gone},
-		{true, frame},
-		{false, gone},
-		{false, frame},
-	} {
-		if step.hold {
-			s.holdLeaving(true)
-		}
-		if n, err := s.Write([]byte(step.written)); n != len(step.written) || err != nil {
+	write := func(p string) {
+		t.Helper()
+		if n, err := s.Write([]byte(p)); n != len(p) || err != nil {
 			t.Fatalf("Write = %d, %v", n, err)
 		}
 	}
-	s.holdLeaving(true)
-	if _, err := s.Write([]byte(gone + gone)); err != nil {
-		t.Fatal(err)
+	held := func() {
+		t.Helper()
+		if err := s.holdBack(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	s.holdLeaving(true)
-	s.holdLeaving(false)
-	if _, err := s.Write([]byte(gone)); err != nil {
-		t.Fatal(err)
-	}
+	held() // not held: nothing written
+	write(gone)
+	s.hold()
+	write(frame)
+	write(blank + gone + before)
+	write(back)
+	held()
+	write(blank)
+	write(query)
+	s.release()
+	write(query)
+	write(frame)
+	write(frame)
+	s.hold()
+	write(frame)
+	s.release()
+	write(blank)
+	write(frame)
 	w.Close()
 	got, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := strings.Replace(gone, ansi.ResetModeAltScreenSaveCursor, ansi.SetModeSynchronizedOutput+ansi.ResetModeAltScreenSaveCursor, 1)
-	if want := gone + frame + held + frame + held + gone + gone; string(got) != want {
+	open := func(s string) string { return strings.TrimSuffix(s, ansi.ResetModeSynchronizedOutput) }
+	begin := ansi.SetModeSynchronizedOutput
+	want := gone +
+		begin + open(frame) + open(blank) + gone + before + back +
+		begin + open(blank) + query + query + frame + frame +
+		begin + open(frame) + blank + frame
+	if string(got) != want {
 		t.Errorf("wrote %q,\nwant %q", got, want)
 	}
 	if n, err := s.Write([]byte(frame)); n != 0 || err == nil {
 		t.Errorf("a write to a closed terminal: %d, %v", n, err)
+	}
+	s.hold()
+	if err := s.holdBack(); err == nil {
+		t.Error("holding a closed terminal: no error")
 	}
 }
 
@@ -75,9 +100,10 @@ func TestScreenHoldsLeaving(t *testing.T) {
 // first frame in an update, and an update begun before it leaves the
 // alternate screen on ctrl+\), and the terminal shows only the board and the
 // agent from Enter until the board is back: never the main screen, nor a
-// blank one. The board begins an update as Bubble Tea leaves, ended by the
+// blank one. The board begins an update as Bubble Tea lets go, ended by the
 // agent's first frame, and the handover redraws the board the moment attn
-// attach exits, in an update that ends the detach's. Where tmux redrew the
+// attach exits, in an update that ends the detach's, then holds it until the
+// board has drawn itself again, past the blank view Bubble Tea keeps. Where tmux redrew the
 // agent and ended that update, or began none (Claude exiting), a blank and
 // the main screen can show as tmux leaves, but only until that frame. A
 // resize meanwhile gets no old-size frame, the update held until Bubble

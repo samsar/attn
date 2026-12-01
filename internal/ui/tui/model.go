@@ -91,6 +91,9 @@ type Model struct {
 	// termShowsStatus: the terminal answered the program status probe, so its tab
 	// shows what needs you (tabstatus.go).
 	termShowsStatus bool
+	// relaunch is the command that brings the board back once its terminal
+	// restarts (relaunch.go), nil for none.
+	relaunch []string
 	// syncs: the terminal supports synchronized updates, which Bubble Tea draws
 	// in and the board holds across handovers (screen.go); drawing is how Bubble
 	// Tea draws, reused for lastFrame; out is the terminal writer, nil in tests
@@ -236,8 +239,12 @@ type Model struct {
 // default mouse setting (wheel, which Init sets alternate scroll mode for)
 // and the default theme (auto).
 func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
-	return Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
+	m := Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
 		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat}
+	if here != nil {
+		m.relaunch = here.Relaunch()
+	}
+	return m
 }
 
 type (

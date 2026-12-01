@@ -186,7 +186,7 @@ func TestEnsureRunningScrubsTheEnvironment(t *testing.T) {
 }
 
 func TestSpawnEnv(t *testing.T) {
-	got := spawnEnv([]string{"PATH=/bin", "ATTN_HOME=/old", "CLAUDE_PID=1", "CLAUDE_CODE_X=y", "HOME=/Users/test"}, "/new")
+	got := spawnEnv([]string{"PATH=/bin", "ATTN_HOME=/old", "CLAUDE_PID=1", "CLAUDE_CODE_X=y", "OSC7577_TOKEN=dummy-token-replace-me", "HOME=/Users/test"}, "/new")
 	if want := []string{"PATH=/bin", "HOME=/Users/test", "ATTN_HOME=/new"}; !slices.Equal(got, want) {
 		t.Errorf("spawnEnv = %q, want %q", got, want)
 	}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"fmt"
 	"image/color"
 	"os"
 	"slices"
@@ -17,61 +18,113 @@ import (
 )
 
 // Enter and ctrl+\ switch between the board and an agent without a frame of
-// the terminal's main screen showing, where the terminal supports
-// synchronized updates (DECSET 2026; iTerm2 and Ghostty), as the board learns
-// from Bubble Tea's mode query (syncs). Handing over, Bubble Tea leaves the
-// alternate screen before tmux enters it, which would flash the main screen.
-// So the board begins an update just before Bubble Tea leaves
-// (screen.holdLeaving), and tmux's first agent frame ends it; attn attach
-// --synced has tmux begin one as ctrl+\ detaches (internal/runtime/tmux).
+// the terminal's main screen, or a blank one, showing, where the terminal
+// supports synchronized updates (DECSET 2026; iTerm2 and Ghostty), as the
+// board learns from Bubble Tea's mode query (syncs). Inside an update the
+// terminal keeps showing what it showed when the update began.
 //
-// Inside an update the terminal keeps showing what it showed when the update
-// began. tmux sometimes ends the update itself by redrawing the agent, and
-// nothing begins one when Claude exits or another terminal takes the agent;
-// then the main screen shows until Bubble Tea's next frame, ~20 ms later. So
-// when attn attach exits, the handover writes the board's last frame
-// (lastFrame) in an update of its own before Bubble Tea takes the terminal
-// back, leaving at most the ~1-18 ms attach takes to exit. Without update
-// support, the board begins none and doesn't redraw.
+// Handing over, Bubble Tea draws a blank frame (so that its last view isn't
+// left on an inline screen), then leaves the alternate screen before tmux
+// enters it. So the board's terminal begins an update with Bubble Tea's next
+// write once the board hands over (screen.hold), keeping the board through
+// the blank frame and the leave, and tmux's first agent frame ends it.
+//
+// Coming back, attn attach --synced has tmux begin an update as ctrl+\
+// detaches (internal/runtime/tmux). tmux sometimes ends it itself by
+// redrawing the agent, and nothing begins one when Claude exits or another
+// terminal takes the agent, so when attn attach exits, the handover writes
+// the board's last frame (lastFrame) in an update of its own, leaving at
+// most the ~1-18 ms attach takes to exit. Then the terminal holds that
+// frame (screen.holdBack) until the board has drawn itself again
+// (screen.release): Bubble Tea keeps the blank view until the board's next
+// frame, and draws it if its first frame comes first, as on a busy machine.
+// Without update support, the board holds nothing and doesn't redraw.
 
-// screen is the board's terminal as Bubble Tea writes to it. When asked
-// (holdLeaving), it begins a synchronized update in the write that leaves the
-// alternate screen, before the leave, so nothing of the main screen shows. It
-// changes nothing else written.
+// screen is the board's terminal as Bubble Tea writes to it. Asked to hold
+// (hold), it begins a synchronized update with its next write and drops the
+// ends of Bubble Tea's own updates, through the write that leaves the
+// alternate screen; then it passes the handover's own writes until the
+// handover asks it to hold again (holdBack), dropping the ends again, until
+// the end of the first frame Bubble Tea draws once the board asks it to
+// release. It changes nothing else written.
 type screen struct {
 	f *os.File
 
-	mu      sync.Mutex
-	holding bool
+	mu sync.Mutex
+	// held: holding, from hold until a frame after release; begun: the hold's
+	// update has begun; away: Bubble Tea has left the alternate screen, so the
+	// handover's writes pass until holdBack; releasing: release was asked.
+	held, begun, away, releasing bool
 }
 
 func newScreen(f *os.File) *screen { return &screen{f: f} }
 
 // leave is Bubble Tea's sequence for leaving the alternate screen; begin
-// starts a synchronized update.
+// starts a synchronized update and endUpdate ends one.
 var (
-	leave = []byte(ansi.ResetModeAltScreenSaveCursor)
-	begin = []byte(ansi.SetModeSynchronizedOutput)
+	leave     = []byte(ansi.ResetModeAltScreenSaveCursor)
+	begin     = []byte(ansi.SetModeSynchronizedOutput)
+	endUpdate = []byte(ansi.ResetModeSynchronizedOutput)
 )
 
-// holdLeaving sets whether the next write that leaves the alternate screen
-// begins a synchronized update first.
-func (s *screen) holdLeaving(on bool) {
+// hold holds what the terminal shows from the next write, as the board
+// hands it over.
+func (s *screen) hold() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.holding = on
+	s.held, s.begun, s.away, s.releasing = true, false, false, false
 }
 
-// Write writes p to the terminal, beginning an update before it leaves the
-// alternate screen once, when holdLeaving asked.
+// holdBack holds what the terminal shows from now, the handover having
+// written its last: the board's frame, where it fits. A terminal not held
+// is left alone.
+func (s *screen) holdBack() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.held {
+		return nil
+	}
+	s.away, s.begun = false, true
+	if _, err := s.f.Write(begin); err != nil {
+		return fmt.Errorf("hold the board's terminal: %w", err)
+	}
+	return nil
+}
+
+// release ends the hold with the next frame Bubble Tea draws (its next
+// write that ends an update), which the board asks for once it has drawn
+// itself again. Bubble Tea couldn't let the terminal go if it never left:
+// that frame ends the hold too.
+func (s *screen) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held {
+		s.releasing = true
+	}
+}
+
+// Write writes p to the terminal, held as hold, holdBack and release say.
 func (s *screen) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := p
-	if s.holding {
+	switch {
+	case !s.held, s.away:
+	case s.releasing && bytes.Contains(p, endUpdate):
+		s.held, s.begun, s.releasing = false, false, false
+	default:
+		held, rest := p, []byte(nil)
 		if i := bytes.Index(p, leave); i >= 0 {
-			out = slices.Concat(p[:i], begin, p[i:])
-			s.holding = false
+			held, rest = p[:i], p[i:]
+		}
+		var first []byte
+		if !s.begun {
+			first = begin
+		}
+		out = slices.Concat(first, bytes.ReplaceAll(held, endUpdate, nil), rest)
+		s.begun = true
+		if rest != nil {
+			s.away, s.begun = true, false
 		}
 	}
 	if _, err := s.f.Write(out); err != nil {
