@@ -2,15 +2,17 @@
 
 **Attention is all you have.**
 
-attn is one board for all your coding agents. It shows every agent you have running, which ones need you, and why.
+attn is one TUI for all your agent harnesses. It shows every agent you have running, which ones need you, and allows you to stay in the terminal the entire time.
 
 ![The board: four columns, needs you, running, waiting and parked, one card per agent](docs/images/board.png)
 
-attn started with running too many agents at once and losing track of which one was waiting on me. That isn't going away, so attn is built to spend your attention only where it's needed. You see one screen at a time. The top level is broad and quiet, and detail is a key away.
+attn is my solution to running too many agents at once and losing track of which ones were waiting for me. It's designed so you spend your time only where it's needed. You see one screen at a time, the top level is broad and quiet, and details are a key away.
+
+attn is terminal-first and terminal-only. It is not a harness, and instead tracks all your harness instances that you have open, so you can stay entirely in the terminal. You can track and open agent harnesses in native terminal tabs, or within attn's terminal window (backed by tmux).
 
 ## What it does
 
-- **One board.** Every Claude Code session you have, and OpenCode's if you turn them on, in a column per state: needs you, running, waiting, parked. The ones that need you come first, with the reason: a turn done, a question, an approval for `git push`.
+- **One board.** Every session you have, in a column per state: needs you, running, waiting, parked. The ones that need you come first, with the reason: a turn done, a question, an approval for `git push`. You can move and park items to keep yourself organized.
 - **Agents that outlive the terminal.** `attn new` starts Claude in attn's own tmux, out of sight. Close the terminal or quit the board, and the agent keeps running. Restart your Mac, and attn resumes its conversation.
 - **Enter goes in.** Enter opens the agent in place of the board, and `ctrl+\` brings the board back as you left it. For a session you started in a tab of your own, Enter takes you to that tab in iTerm2, Ghostty or Rex.
 - **Detail when you ask for it.** `d` opens what attn knows about an agent: its card, its transcript as it works, its subagents and background jobs, and its history.
@@ -18,6 +20,24 @@ attn started with running too many agents at once and losing track of which one 
 - **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage.
 - **A chief of staff.** `~` opens a Claude session that reads the board. Ask it what happened while you were away. It writes its own lines on cards and proposes the rest, a title, a status, a line you wrote, which you accept with `y` or decline with `x`. It keeps a memory you can read and forget; with errands on, it also keeps each agent's card current, and changes shift by itself once you've been away, handing what it knew to the next desk.
 - **Your keys.** Every key can be rebound in `~/.attn/config.yaml`, or from `?` on the board.
+
+## A look around
+
+**Show more.** `ctrl+z` switches between the quiet view and the full one. The full board adds each card's folder, age and context, your Claude usage, and the keys for the agent you're on.
+
+![The board with more shown: each card's folder, age and context meter, Claude usage at the top, and the selected agent's keys along the bottom](docs/images/show-more.png)
+
+**Agents.** `2` lists every agent in one table, in the board's order. `/` searches it, and `T`, `W`, `H`, `S`, `A` and `C` sort it by title, folder, host, time in its state, age and context.
+
+![Agents: a table of all twelve agents with each one's state, what it's doing and how long it has been at it](docs/images/agents.png)
+
+**Hosts.** `3` shows this Mac and each Linux host, whether it's connected, and how many agents run on it.
+
+![Hosts: this Mac and five Linux hosts, four connected and one offline, with each one's agents](docs/images/hosts.png)
+
+**Archived.** `a` shows the agents off the board: ones you marked done or dropped, and ones whose session ended. `u` brings one back.
+
+![Archived: five agents that left the board, how each one left, its folder and when](docs/images/archived.png)
 
 ## Requirements
 
@@ -54,27 +74,26 @@ attn doctor
 ## Use
 
 ```sh
-attn new                          # start Claude in this folder, hosted by attn
-attn new ~/code/app -- --model opus
-attn                              # open the board
+# open the board
+attn
 ```
 
 On the board:
 
-| Key | |
-|---|---|
-| `enter` | go into the agent |
-| `ctrl+\` | back to the board |
-| `d` | details |
-| `!` | next agent that needs you |
-| `/` | search the board |
-| `:` `ctrl+k` | the command palette |
-| `p` `w` `D` `X` | park, waiting, done, drop |
-| `u` | bring an archived agent back |
-| `N` | new agent |
-| `~` | the chief of staff |
-| `ctrl+z` | show more, or less |
-| `?` | every key |
+| Key             |                              |
+| --------------- | ---------------------------- |
+| `enter`         | go into the agent            |
+| `ctrl+\`        | back to the board            |
+| `d`             | details                      |
+| `!`             | next agent that needs you    |
+| `/`             | search the board             |
+| `:` `ctrl+k`    | the command palette          |
+| `p` `w` `D` `X` | park, waiting, done, drop    |
+| `u`             | bring an archived agent back |
+| `N`             | new agent                    |
+| `~`             | the chief of staff           |
+| `ctrl+z`        | show more, or less           |
+| `?`             | every key                    |
 
 `attn --help` lists the commands. `attn agents`, `attn attach` and `attn reply` do from a shell what the board does.
 

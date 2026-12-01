@@ -1,6 +1,7 @@
 readme: attn
 - readme#attn attn
 - readme#what-it-does What it does
+- readme#a-look-around A look around
 - readme#requirements Requirements
 - readme#install Install
 - readme#use Use
@@ -85,6 +86,10 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         {
           "id": "readme#what-it-does",
           "title": "What it does"
+        },
+        {
+          "id": "readme#a-look-around",
+          "title": "A look around"
         },
         {
           "id": "readme#requirements",
