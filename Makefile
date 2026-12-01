@@ -129,6 +129,16 @@ test-ssh-linux-systemd:
 docs:
 	$(GO) run ./internal/docs/gen
 
+## screenshots: render the README's screenshots from the board's test fixture (macOS, drawn in Menlo)
+# Run after changing a screen the README shows; TestScreenshots in
+# internal/ui/tui says which screens, and how each is set up. The images
+# live with the public docs: under public/ here, at the root in the public
+# repo.
+IMAGES_DIR := $(if $(wildcard public),public/docs/images,docs/images)
+.PHONY: screenshots
+screenshots:
+	$(GO) test -count=1 -run '^TestScreenshots$$' ./internal/ui/tui -args -screenshots=$(CURDIR)/$(IMAGES_DIR)
+
 ## vet: go vet, including the e2e test
 .PHONY: vet
 vet:
