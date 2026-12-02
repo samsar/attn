@@ -10,7 +10,7 @@ title, prompt or credential: every value is a fake.
 
 | What | Kind | What it covers |
 |---|---|---|
-| `session_v2`, `session_message`, `session_pending` and their indexes | recorded, statements only | the tables attn reads (`session_v2`, in 3a) or will (`session_message`, 3b), as an `opencode.db` OpenCode migrated in place has them |
+| `session_v2`, `session_message`, `session_pending` and their indexes | recorded, statements only | the tables attn reads (`session_v2` and `session_message`), as an `opencode.db` OpenCode migrated in place has them |
 
 Recorded read-only (`sqlite3 -readonly opencode.db '.schema session_v2'`, and
 so for the other two): statements only, no row read, no other table opened.
@@ -137,9 +137,3 @@ not loaded) and what `ctx.data.location.model.list` gives of one of their
 folders (the other's not loaded), as `client/src/promise/generated/types.ts`
 shapes `SessionInfo` and `ModelInfo`: the models a tab's window comes
 from.
-
-## Recorded, once the plugin runs on the Mac
-
-The kinds and key names of the events the plugin passed during the first
-check on a Mac, from attn's debug log (shapes only), are to be compared with the files
-above then: nothing here was recorded from a plugin running yet.
