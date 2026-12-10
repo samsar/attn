@@ -105,7 +105,8 @@ func (g *gate) held(host string) (*machineHost, error) {
 // machine is h, a provider host, held through the gate: its way in decided
 // at each dial, its status saying its machine as its provider last did,
 // and, reached by ssh, kept at this Mac's build as an ssh: host is, but
-// never while its machine isn't running.
+// never while its machine isn't running; reached by a command, its node
+// taken as an exec: host's is.
 func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 	conn := &machineConn{host: h, machines: g.machines, holds: func() bool { return g.watcher.Holds(h.Name) }, env: r.env,
 		log: r.log.With("host", h.Name), ssh: func(dest string) *sshconn.Conn {
@@ -129,6 +130,7 @@ func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 		return err
 	}
 	o.Expect = expect(builds)
+	o.PutsItself = func() bool { return conn.kind() == model.HostKindSSH }
 	m := &machineHost{Remote: wire.NewRemote(o), conn: conn, machines: g.machines, left: func(host string) { g.watcher.Left(host) },
 		changed: make(chan struct{}, 1)}
 	g.hosts[h.Name] = m

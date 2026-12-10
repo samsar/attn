@@ -48,6 +48,8 @@ type sshHost struct {
 	// version and path, when set, are this Mac's version and its Linux
 	// build's path.
 	version, path string
+	// byCommand says it is reached as attn doesn't put itself on.
+	byCommand bool
 }
 
 // sshHello is the handshake of a node of hash, at version, following attn.
@@ -87,7 +89,8 @@ func newSSHHost(t *testing.T, old wire.Hello, fresh *wire.Hello, runs string, se
 		Expect: func(goos, arch string) (string, string, bool) {
 			return newHash, cmp.Or(h.path, "/Users/test/bin/attn-linux-amd64"), goos == "linux" && arch == "amd64"
 		},
-		Upgrade: h.upgrade,
+		Upgrade:    h.upgrade,
+		PutsItself: func() bool { return !h.byCommand },
 	})
 	running.Go(func() { _ = h.remote.Run(ctx) })
 	t.Cleanup(func() {
@@ -183,6 +186,25 @@ func TestAnotherBuildIsUpgraded(t *testing.T) {
 		exec := serve(t, newFakeNode(), sshHello(n, oldHash, version.Version, ""))
 		if got := awaitState(t, exec.remote, model.HostConnected); got.Node.Hash != oldHash {
 			t.Errorf("an exec host: %+v", got)
+		}
+	})
+}
+
+// A host reached as attn doesn't put itself on, a provider's machine
+// reached by a command, is taken as an exec host is: its node of this
+// build, of a system attn has no build for and another hash, never
+// upgraded. Reached by ssh, the same node is refused.
+func TestAHostAttnDoesntPutItselfOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mac := sshHello(newFakeNode(), oldHash, version.Version, "")
+		mac.OS, mac.Arch = "darwin", "arm64"
+		h := newSSHHost(t, mac, nil, oldHash, func(h *sshHost) { h.byCommand = true })
+		if got := awaitState(t, h.remote, model.HostConnected); got.Node == nil || got.Node.Hash != oldHash || got.Node.OS != "darwin" || h.count() != 0 {
+			t.Errorf("reached by a command: %+v, %d upgrades", got, h.count())
+		}
+		ssh := newSSHHost(t, mac, nil, oldHash)
+		if got := awaitState(t, ssh.remote, model.HostRefused); !strings.Contains(got.Why, "box's node runs on darwin/arm64, for which this Mac has no build of attn") {
+			t.Errorf("reached by ssh: %+v", got)
 		}
 	})
 }

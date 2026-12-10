@@ -126,6 +126,11 @@ type RemoteOptions struct {
 	// upgrade returns ErrNoAttn, having reported no step.
 	Upgrade func(ctx context.Context, step func(string)) error
 	Expect  func(os, arch string) (hash, path string, ok bool)
+	// PutsItself, where set, says whether attn puts itself on the host as
+	// it was reached last: a provider's machine reached by a command isn't,
+	// so its node is taken as an exec host's is, never upgraded. Unset,
+	// attn puts itself on any host it has an Upgrade for.
+	PutsItself func() bool
 	// After a dropped stream the host is redialed after MinBackoff,
 	// doubling up to MaxBackoff, and reset once it connected and caught
 	// up; after a refused handshake, after RefusedWait; after a connection
@@ -286,7 +291,7 @@ func (r *Remote) Run(ctx context.Context) error {
 		case errors.Is(err, ErrRefused):
 			wait = r.opts.RefusedWait
 			r.drop(model.HostRefused, err)
-		case errors.Is(err, ErrNeedsYou), errors.Is(err, ErrNoAttn) && r.opts.Upgrade != nil:
+		case errors.Is(err, ErrNeedsYou), errors.Is(err, ErrNoAttn) && r.putsItself():
 			wait = r.opts.NeedsYouWait
 			r.drop(model.HostOffline, err)
 		default:
@@ -303,13 +308,19 @@ func (r *Remote) Run(ctx context.Context) error {
 	}
 }
 
+// putsItself reports whether attn puts itself on the host as it was
+// reached last: it has an Upgrade, and PutsItself, where set, says so.
+func (r *Remote) putsItself() bool {
+	return r.opts.Upgrade != nil && (r.opts.PutsItself == nil || r.opts.PutsItself())
+}
+
 // session dials the host once and follows its node until the stream
 // drops or ctx ends, returning why it ended. A host attn puts itself on
 // whose node is of another build, or missing, is upgraded instead.
 func (r *Remote) session(ctx context.Context) error {
 	stream, err := r.opts.Conn.Dial(ctx)
 	if err != nil {
-		if errors.Is(err, ErrNoAttn) && r.opts.Upgrade != nil {
+		if errors.Is(err, ErrNoAttn) && r.putsItself() {
 			return r.upgradeNode(ctx, err)
 		}
 		return err
@@ -340,7 +351,7 @@ func (r *Remote) shake(ctx context.Context, conn *Conn) error {
 	hello, err := conn.Hello(hctx)
 	cancel()
 	if err != nil {
-		if r.opts.Upgrade != nil && !errors.Is(err, ErrDropped) {
+		if r.putsItself() && !errors.Is(err, ErrDropped) {
 			return fmt.Errorf("%w: attn can't read its handshake: %w", errAnotherBuild, err)
 		}
 		return err
@@ -365,7 +376,7 @@ func (r *Remote) accept(hello Hello) error {
 	r.mu.Lock()
 	r.hello = &hello
 	r.mu.Unlock()
-	if r.opts.Upgrade != nil {
+	if r.putsItself() {
 		if err := r.ours(hello); err != nil {
 			return err
 		}
@@ -580,7 +591,7 @@ func cleaned(h Hello) Hello {
 // itself on, else by hand.
 func (r *Remote) followedBy(attn string) error {
 	how := "to follow it from this Mac, stop that node and remove node/log in its home"
-	if r.opts.Upgrade != nil {
+	if r.putsItself() {
 		how = "attn host take " + r.opts.Name + " follows it from this Mac"
 	}
 	return fmt.Errorf("%w: %s's node follows another attn (%s); %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
@@ -591,7 +602,7 @@ func (r *Remote) followedBy(attn string) error {
 // attn host take for a host attn puts itself on, else by hand.
 func (r *Remote) installedBy(attn string) error {
 	how := "to follow it from this Mac, stop that node and remove node/log and node/install.json in its home"
-	if r.opts.Upgrade != nil {
+	if r.putsItself() {
 		how = "attn host take " + r.opts.Name + " follows it from this Mac"
 	}
 	return fmt.Errorf("%w: %s runs a node another attn put there (%s), which no attn follows yet: %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
