@@ -61,9 +61,11 @@ type logs struct {
 	rewound bool
 	// shown is what the control plane sees of the host: the last snapshot
 	// at the last record it took or, until there is one, the last shown,
-	// moved to that record's view. caughtUp: one has been shown on this
-	// connection; took counts records taken before then, tookFrom to tookTo.
+	// moved to that record's view; shownRead is when that snapshot was
+	// read. caughtUp: one has been shown on this connection; took counts
+	// records taken before then, tookFrom to tookTo.
 	shown            *node.Snapshot
+	shownRead        time.Time
 	caughtUp         bool
 	took             int
 	tookFrom, tookTo time.Time
@@ -278,7 +280,7 @@ func (r *Remote) updateShown() {
 		return
 	}
 	snap := r.snap
-	ls.shown = &snap
+	ls.shown, ls.shownRead = &snap, r.snapRead
 	if !ls.caughtUp {
 		ls.caughtUp, ls.ackNow = true, true
 		r.log.Info("host caught up", "records", ls.took, "from", ls.tookFrom, "to", ls.tookTo)
@@ -295,8 +297,8 @@ func (r *Remote) noteGap(g node.Gap) {
 
 // Shown returns the host as the control plane should see it and, while
 // it answers, a snapshot whose earlier records the control plane has all
-// taken (for a node with no log, the latest). While a reconnected stream
-// catches up, the host reads as not answering.
+// taken (for a node with no log, the latest), with when it was read. While
+// a reconnected stream catches up, the host reads as not answering.
 func (r *Remote) Shown() (node.Host, node.Snapshot) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -306,12 +308,12 @@ func (r *Remote) Shown() (node.Host, node.Snapshot) {
 	case r.conn == nil:
 		return h, snap
 	case !r.logs.on:
-		snap = r.snap
+		snap, h.ReadAt = r.snap, r.snapRead
 	case r.logs.shown == nil:
 		h.Since, h.Why = r.heldSince, "catching up on what its node logged meanwhile"
 		return h, snap
 	default:
-		snap = *r.logs.shown
+		snap, h.ReadAt = *r.logs.shown, r.logs.shownRead
 		h.Log = snap.Log
 	}
 	h.Answering, h.Why = true, ""

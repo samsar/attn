@@ -506,6 +506,33 @@ func TestNeverShownBehindARecordTaken(t *testing.T) {
 	})
 }
 
+// A host's view says when it was read, by the wall clock: held however
+// long while nothing newer is read, behind a record not yet taken too, as a
+// view read before the Mac slept is until its stream drops; moved on by the
+// view shown next.
+func TestAViewSaysWhenItWasRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &plane{}
+		f := newLogFixture(t, p, mine)
+		f.show(logRun("pid:1:1", model.ActivityRunning))
+		f.l.failDials(nil)
+		h := p.until(t, f.l.remote, "first shown", shownAt(1))
+		read := h.ReadAt
+		if read.IsZero() || read.After(time.Now()) {
+			t.Fatalf("first shown, read at %v; want a time by now", read)
+		}
+		time.Sleep(time.Hour)
+		f.show(logRun("pid:1:1", model.ActivityNeedsYou))
+		awaitPending(t, f.l.remote, 1)
+		if h, _ := f.l.remote.Shown(); !h.Answering || h.Log.Seq != 1 || !h.ReadAt.Equal(read) {
+			t.Errorf("an hour on, a newer view behind a record not yet taken: %+v; want shown at 1, read at %v", h, read)
+		}
+		if h := p.until(t, f.l.remote, "shown at the record", shownAt(2)); !h.ReadAt.After(read.Add(59 * time.Minute)) {
+			t.Errorf("shown at the record, read at %v; want the newer view's time, an hour past %v", h.ReadAt, read)
+		}
+	})
+}
+
 // After a drop between two pages of a catch-up the log is reread after
 // the committed position, so every record is taken once.
 func TestADropBetweenPages(t *testing.T) {

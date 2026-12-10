@@ -547,9 +547,13 @@ type Snapshot struct {
 // answers, with every earlier record already handed to the control plane
 // (HostLogs); zero for a node without a log. Hooked lists those of its
 // harnesses that run attn's hooks, as its node last said, while it
-// answers. Provider is a provider host's provider, by config.yaml's name for
-// it, Machine its machine as that provider last said, and MachineSince
-// since when, by the Mac's clock; all three are empty for any other host.
+// answers. ReadAt is when the Mac read the view its runs come from, by its
+// wall clock, while it answers: a view held with nothing newer read (its
+// machine paused, or the Mac asleep, until the stream drops) keeps it; zero
+// for a view read as the snapshot is taken. Provider is a provider host's
+// provider, by config.yaml's name for it, Machine its machine as that
+// provider last said, and MachineSince since when, by the Mac's clock; all
+// three are empty for any other host.
 type Host struct {
 	Name         string
 	Answering    bool
@@ -559,6 +563,7 @@ type Host struct {
 	Harnesses    []string
 	Hooked       []string
 	Log          Position
+	ReadAt       time.Time
 	Provider     string
 	Machine      model.MachineState
 	MachineSince time.Time

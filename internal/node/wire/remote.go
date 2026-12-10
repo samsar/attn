@@ -155,7 +155,10 @@ type Remote struct {
 	// is closed and replaced whenever conn changes.
 	conn     *Conn
 	switched chan struct{}
+	// snap is the node's last snapshot, asked for at snapRead by the wall
+	// clock, which runs on while the Mac sleeps.
 	snap     node.Snapshot
+	snapRead time.Time
 	state    model.HostState
 	since    time.Time
 	why      string
@@ -674,7 +677,7 @@ func (r *Remote) read(ctx context.Context, conn *Conn, connect bool) error {
 		r.mu.Unlock()
 		return nil
 	}
-	r.snap, r.skew = snap, t.Skew()
+	r.snap, r.snapRead, r.skew = snap, t.Sent.Round(0), t.Skew()
 	r.updateShown()
 	r.mu.Unlock()
 	signal(r.changed)

@@ -688,6 +688,41 @@ func TestTheSnapshotIsACopy(t *testing.T) {
 	})
 }
 
+// A node without a log's view says when it was read too, until the next.
+func TestAViewWithoutALogSaysWhenItWasRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		h, _ := l.remote.Shown()
+		read := h.ReadAt
+		if !h.Answering || read.IsZero() || read.After(time.Now()) {
+			t.Fatalf("connected: %+v; want it answering, read by now", h)
+		}
+		time.Sleep(time.Hour)
+		if h, _ := l.remote.Shown(); !h.ReadAt.Equal(read) {
+			t.Errorf("an hour on, nothing newer read: read at %v, want %v", h.ReadAt, read)
+		}
+		n.changed <- struct{}{}
+		synctest.Wait()
+		if h, _ := l.remote.Shown(); !h.ReadAt.After(read.Add(59 * time.Minute)) {
+			t.Errorf("read again: read at %v, want an hour past %v", h.ReadAt, read)
+		}
+	})
+}
+
+// A view's read time is the wall clock's alone: a monotonic reading, which
+// stops while the Mac sleeps, would leave a sleep out of a comparison with
+// a time after it. (A synctest bubble's clock has none.)
+func TestAViewsReadTimeIsTheWallClocks(t *testing.T) {
+	n := newFakeNode()
+	l := serve(t, n, hello(n))
+	awaitState(t, l.remote, model.HostConnected)
+	if h, _ := l.remote.Shown(); h.ReadAt.IsZero() || strings.Contains(h.ReadAt.String(), "m=") {
+		t.Errorf("read at %s; want the wall clock alone", h.ReadAt)
+	}
+}
+
 // SetWatched on the Remote reopens the watch, which tells the node
 // whether a client watches.
 func TestWatchedRidesOnTheWatch(t *testing.T) {
