@@ -371,7 +371,7 @@ func (s *sleeper) processes(t *testing.T, sessions ...int) []int {
 	if err != nil {
 		t.Fatalf("attn's tmux on sb1 listed its panes but not its pid: %v", err)
 	}
-	for _, field := range strings.Fields(string(out) + " " + string(server)) {
+	for field := range strings.FieldsSeq(string(out) + " " + string(server)) {
 		pid, err := strconv.Atoi(field)
 		if err != nil {
 			t.Fatalf("attn's tmux on sb1 gave a pid %q", field)
@@ -440,7 +440,7 @@ func (s *sleeper) bridges(t *testing.T) []int {
 		t.Fatal(err)
 	}
 	var pids []int
-	for _, line := range strings.Fields(string(b)) {
+	for line := range strings.FieldsSeq(string(b)) {
 		pid, err := strconv.Atoi(line)
 		if err != nil {
 			t.Fatalf("the dials file holds %q", line)
