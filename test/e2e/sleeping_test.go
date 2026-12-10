@@ -170,19 +170,22 @@ func TestASleepingHost(t *testing.T) {
 	if out, code := attn(t, s.bin, s.env, "agent", "resume", hosted.ID); code != 0 {
 		t.Fatalf("u on the run lost at the stop: exit %d\n%s", code, out)
 	}
+	// Live once sb1's node lists its new Claude, not while attn resumes it.
+	resumed := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool {
+		return a.PID != 0 && a.PID != hosted.PID && strings.HasPrefix(a.RunID, "sb1/r-") && a.RunID != hosted.RunID && a.Machine == ""
+	})
 	if starts := startsOf(t, dir); len(starts) != 2 || !slices.Contains(starts[1], "--resume") {
 		t.Errorf("sb1's starts: %q", starts)
 	}
-	resumed := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool {
-		return a.Activity != model.ActivityEnded && strings.HasPrefix(a.RunID, "sb1/r-") && a.Machine == "" && !strings.HasPrefix(a.Detail, "lost")
-	})
 
 	// A pause that loses memory: asleep, but everything there ends.
 	s.set(t, model.MachineAsleep)
 	s.heard(t, model.MachineAsleep, model.HostConnected)
 	s.kill(t, s.processes(t))
 	s.cut(t)
-	awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.Machine == model.MachineAsleep })
+	// On the board: attn agent show exits 3 while its host can't give its
+	// processes.
+	awaitRow(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.Machine == model.MachineAsleep })
 	s.set(t, model.MachineRunning)
 	hostNamed(t, s.bin, s.env, "sb1", model.HostConnected)
 	lost = "lost with attn's tmux on sb1 while its machine was asleep: u resumes it there"
@@ -350,7 +353,7 @@ func (s *sleeper) startHosted(t *testing.T) (model.Agent, string) {
 		t.Fatalf("attn new --host sb1: exit %d\n%s", code, out)
 	}
 	rows := awaitRows(t, s.bin, s.env, "the agent started on sb1", func(rows []model.Agent) bool {
-		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID && a.SessionID != "" })
+		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID && a.SessionID != "" && a.PID != 0 })
 	})
 	return rows[slices.IndexFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID })], dir
 }
