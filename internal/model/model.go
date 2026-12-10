@@ -158,9 +158,16 @@ type Agent struct {
 	Folder    string    `json:"folder"`
 	Cwd       string    `json:"cwd"`
 	Host      string    `json:"host"`
-	Harness   string    `json:"harness"`
-	Kind      string    `json:"kind"`
-	PID       int       `json:"pid,omitempty"`
+	// Machine is its host's machine, as that host's provider last said,
+	// while the host doesn't answer and the machine isn't running (asleep,
+	// stopped, starting, missing or in error), and MachineSince since when.
+	// Both are absent otherwise: on this Mac, on a host of no provider or
+	// whose machine runs, and once its run has ended.
+	Machine      MachineState `json:"machine,omitempty"`
+	MachineSince time.Time    `json:"machine_since,omitzero"`
+	Harness      string       `json:"harness"`
+	Kind         string       `json:"kind"`
+	PID          int          `json:"pid,omitempty"`
 	// TTY is its live run's controlling terminal (/dev/ttys003) and
 	// Terminal the terminal it is in; absent when unknown or ended. A
 	// Claude background session is placed at the pane of the session that

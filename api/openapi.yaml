@@ -3117,6 +3117,14 @@ components:
           type: string
         host:
           type: string
+        machine:
+          type: string
+          enum: [starting, asleep, stopped, missing, error]
+          description: "Its host's machine, as that host's provider last said, while the host doesn't answer and the machine isn't running. `asleep`: the machine keeps its memory, so nothing there can change, and the agent shows as it was while its host answered, but one that was running shows `unknown`, `frozen mid-turn on <host> since …`; after a daemon restart, which keeps no run's activity, `unknown`, `with <host>, asleep since …`. `stopped`, `starting`, `missing` and `error`: `unknown`, its detail saying which (`with <host>, stopped since …`, `with <host>, starting`, `<provider> lists no <host> since …`, `with <host>, in error (…)`). Absent for every other agent: on this Mac, on a host of no provider or whose machine runs, and once its host answers. Showing it records nothing. Clients ignore a state they don't know."
+        machine_since:
+          type: string
+          format: date-time
+          description: Since when its host's machine is in its `machine` state, by this Mac's clock; present with `machine`.
         harness:
           type: string
           description: The harness it is of, by its id (`claude`), as attn.db keeps it, also once it is archived; an agent keeps its harness for good.

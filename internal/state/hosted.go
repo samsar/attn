@@ -322,6 +322,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			s.followResumed(op.AgentID, now)
 		}
 	}
+	s.woke(host, func(run string) bool { return slices.Contains(h.Runs, run) })
 	for _, op := range exited {
 		s.endResume(op, model.OperationFailed, s.exitedReason(op), now)
 	}
@@ -378,15 +379,18 @@ func (s *State) forgetUnanswered(host string) {
 	}
 }
 
-// lostOnHostPrefix begins what the card of an agent says whose run attn's
-// tmux on another host lost with its server: the card says it as is.
-const lostOnHostPrefix = "lost with attn's tmux on "
+// resumesThere ends what the card of an agent says whose run attn's tmux on
+// another host lost with its server: no resume failed, so the card says it
+// as is.
+const resumesThere = ": u resumes it there"
 
 // lostOnHost writes to b that lost, a run on host other than this Mac, was
 // lost with attn's tmux there. Its agent isn't resumed by itself: unless
-// you archived it, its card says so and that u resumes it there. Callers
+// you archived it, its card says so, and that u resumes it there. Callers
 // hold mu.
 func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
+	// First, so the log says how the host lost a run whatever its agent.
+	words := s.lostWords(host)
 	if lost.AgentID == "" {
 		s.log.Info("a run attn's tmux lost on a host had no agent: Claude never listed it", "host", host, "run", lost.RunID)
 		return
@@ -400,8 +404,67 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 		s.log.Info("an agent attn's tmux lost on a host goes on", "agent", a.rec.ID, "run", lost.RunID, "why", why)
 		return
 	}
-	why := Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + ": u resumes it there"}
+	why := Reason{Cause: CauseLost, Text: words + resumesThere}
 	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, why, now)
+}
+
+// sleep is a host's machine as last seen stopped or asleep while the host
+// didn't answer, and since when; warned says the log has said the host came
+// back from asleep without attn's tmux.
+type sleep struct {
+	state  model.MachineState
+	since  time.Time
+	warned bool
+}
+
+// lostWords says how a run of attn's on host was lost, by how host's machine
+// last slept: when it stopped, or while asleep, which a pause that keeps
+// memory shouldn't lose, so the log says that once; else with attn's tmux.
+// Callers hold mu.
+func (s *State) lostWords(host string) string {
+	switch n, ok := s.slept[host]; {
+	case ok && n.state == model.MachineStopped:
+		return "lost when " + host + " stopped at " + clock(n.since)
+	case ok && n.state == model.MachineAsleep:
+		if !n.warned {
+			n.warned = true
+			s.slept[host] = n
+			s.log.Warn("a host came back from asleep without attn's tmux: its provider's pause didn't keep its memory", "host", host)
+		}
+		return "lost while " + host + " was asleep"
+	default:
+		return "lost with attn's tmux on " + host
+	}
+}
+
+// noteSleeps notes each host of snap that doesn't answer whose machine is
+// stopped or asleep, and forgets a host's note once it answers with a view
+// that stands and every run attn hosts there is shown: nothing was lost.
+// Callers hold mu.
+func (s *State) noteSleeps(snap node.Snapshot) {
+	shown := map[string]bool{}
+	for _, r := range snap.Runs {
+		shown[r.RunID] = true
+	}
+	for _, h := range snap.Hosts {
+		switch {
+		case !h.Answering && (h.Machine == model.MachineStopped || h.Machine == model.MachineAsleep):
+			s.slept[h.Name] = sleep{state: h.Machine, since: h.MachineSince}
+		case h.Answering && !h.Stale:
+			s.woke(h.Name, func(run string) bool { return shown[run] })
+		}
+	}
+}
+
+// woke forgets host's note once has holds every run attn hosts there, so
+// none is left to judge lost. Callers hold mu.
+func (s *State) woke(host string, has func(run string) bool) {
+	if _, ok := s.slept[host]; !ok {
+		return
+	}
+	if !slices.ContainsFunc(s.liveOn(host), func(r store.Hosted) bool { return !has(r.RunID) }) {
+		delete(s.slept, host)
+	}
 }
 
 // hostOfRun returns the host a hosted run id is on: the host it names, else

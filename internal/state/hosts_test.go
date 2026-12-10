@@ -1,7 +1,10 @@
 package state
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -431,5 +434,212 @@ func TestARepliesHooksAreItsHosts(t *testing.T) {
 		case c.says == "" && err != nil:
 			t.Errorf("hooked %q: %v", c.hooked, err)
 		}
+	}
+}
+
+// boxMachine returns the box, a host of provider exe, not answering, its
+// machine in state since at.
+func boxMachine(state model.MachineState, at time.Time) node.Host {
+	return node.Host{Since: at, Provider: "exe", Machine: state, MachineSince: at}
+}
+
+// asksAndBusy are the box's two runs: one that asks you a question, one
+// mid-turn.
+func asksAndBusy() (asks, busy node.Run) {
+	asks = withDetail(withHint(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseQuestion), t0.Add(-time.Minute)), "question: which branch?")
+	busy = withHint(boxRun("pid:8:8", model.ActivityRunning, ""), t0.Add(-2*time.Minute))
+	return asks, busy
+}
+
+// newsOf returns each errand agent's news, by id.
+func (f *fixture) newsOf() map[string]int64 {
+	news := map[string]int64{}
+	for _, a := range f.ErrandAgents() {
+		news[a.Agent.ID] = a.News
+	}
+	return news
+}
+
+// While a host's machine is asleep, its memory kept, nothing there can
+// change: an agent that asked you a question still does, as it was last
+// shown while the host answered (its why, detail and since), after a first
+// moment offline with its machine running too; one that was mid-turn is
+// unknown, frozen, never running. Both are marked with the machine.
+// Nothing is recorded: no event, nothing unread, no news, an open proposal
+// stays open, and the same snapshot again is no change. Once the host
+// answers, each is back as it was, unmarked.
+func TestAnAsleepHostsAgents(t *testing.T) {
+	f := newFixture(t)
+	asks, busy := asksAndBusy()
+	f.Apply(onBox(answering, asks, busy), t0)
+	waiting, working := boxed("pid:7:7"), boxed("pid:8:8")
+	wasWaiting, _ := f.agentByID(waiting)
+	wasWorking, _ := f.agentByID(working)
+	p := f.propose(status(waiting, model.StatusChange{Action: model.ActionDone}), t0)
+	events := len(f.rec.eventsOf(waiting)) + len(f.rec.eventsOf(working))
+	news := f.newsOf()
+	unchanged := func(when string) {
+		t.Helper()
+		if got := len(f.rec.eventsOf(waiting)) + len(f.rec.eventsOf(working)); got != events {
+			t.Errorf("%s: %d events written", when, got-events)
+		}
+		if got := f.newsOf(); !maps.Equal(got, news) {
+			t.Errorf("%s: news %v, was %v", when, got, news)
+		}
+		if got := f.stored(p.Proposal.ID); got.State != model.ProposalOpen {
+			t.Errorf("%s: the proposal %s (%s)", when, got.State, got.Detail)
+		}
+	}
+
+	f.Apply(onBox(boxMachine(model.MachineRunning, t0.Add(time.Minute))), t0.Add(time.Minute))
+	if a, _ := f.agentByID(waiting); a.State != model.StateUnknown || !strings.HasPrefix(a.Detail, "unknown: box offline since ") || a.Machine != "" {
+		t.Errorf("offline, its machine running: %s, %q, marked %q", a.State, a.Detail, a.Machine)
+	}
+	slept := t0.Add(90 * time.Second)
+	f.Apply(onBox(boxMachine(model.MachineAsleep, slept)), t0.Add(2*time.Minute))
+	a, _ := f.agentByID(waiting)
+	if a.State != model.StateNeedsYou || a.Because != model.BecauseQuestion || a.Detail != wasWaiting.Detail || !a.Since.Equal(wasWaiting.Since) ||
+		a.Unread != wasWaiting.Unread || a.Machine != model.MachineAsleep || !a.MachineSince.Equal(slept) {
+		t.Errorf("the one asking, asleep: %s %s, %q, since %v, unread %v, marked %q %v; want as it was (%q, since %v), marked asleep %v",
+			a.State, a.Because, a.Detail, a.Since, a.Unread, a.Machine, a.MachineSince, wasWaiting.Detail, wasWaiting.Since, slept)
+	}
+	frozen := "frozen mid-turn on box since " + clock(slept)
+	if a, _ := f.agentByID(working); a.State != model.StateUnknown || a.Detail != frozen || !a.Since.Equal(wasWorking.Since) ||
+		a.Machine != model.MachineAsleep {
+		t.Errorf("the busy one, asleep: %s, %q, since %v, marked %q; want unknown, %q, since %v, marked asleep",
+			a.State, a.Detail, a.Since, a.Machine, frozen, wasWorking.Since)
+	}
+	unchanged("asleep")
+	if seq := f.Seq(); f.Apply(onBox(boxMachine(model.MachineAsleep, slept)), t0.Add(3*time.Minute)) || f.Seq() != seq {
+		t.Error("the same sleep again was a change")
+	}
+
+	f.Apply(onBox(answering, asks, busy), t0.Add(4*time.Minute))
+	for id, was := range map[string]model.Agent{waiting: wasWaiting, working: wasWorking} {
+		if a, _ := f.agentByID(id); a.State != was.State || a.Detail != was.Detail || !a.Since.Equal(was.Since) || a.Machine != "" || !a.MachineSince.IsZero() {
+			t.Errorf("%s once the box answers: %s, %q, since %v, marked %q; want as it was: %s, %q, since %v",
+				id, a.State, a.Detail, a.Since, a.Machine, was.State, was.Detail, was.Since)
+		}
+	}
+	unchanged("back")
+
+	// Asleep again, then answering before its node has looked: unmarked.
+	f.Apply(onBox(boxMachine(model.MachineAsleep, t0.Add(5*time.Minute))), t0.Add(5*time.Minute))
+	f.Apply(onBox(node.Host{Answering: true, Stale: true}), t0.Add(6*time.Minute))
+	if a, _ := f.agentByID(waiting); a.State != model.StateUnknown || a.Machine != "" {
+		t.Errorf("answering before it has looked: %s, %q, marked %q", a.State, a.Detail, a.Machine)
+	}
+}
+
+// On a host whose machine is stopped, starting, missing or in error, an
+// agent is unknown, saying what its machine is, and marked with it; its
+// since is kept and nothing is recorded.
+func TestStoppedStartingMissingError(t *testing.T) {
+	at := t0.Add(time.Minute)
+	inError := boxMachine(model.MachineError, at)
+	inError.Why = "box is in error: its disk failed"
+	for _, c := range []struct {
+		host node.Host
+		want string
+	}{
+		{boxMachine(model.MachineStopped, at), "with box, stopped since " + clock(at)},
+		{boxMachine(model.MachineStarting, at), "with box, starting"},
+		{boxMachine(model.MachineMissing, at), "exe lists no box since " + clock(at)},
+		{inError, "with box, in error (box is in error: its disk failed)"},
+	} {
+		f := newFixture(t)
+		asks, _ := asksAndBusy()
+		f.Apply(onBox(answering, asks), t0)
+		id := boxed("pid:7:7")
+		before, _ := f.agentByID(id)
+		events := len(f.rec.eventsOf(id))
+		f.Apply(onBox(c.host), t0.Add(2*time.Minute))
+		a, _ := f.agentByID(id)
+		if a.State != model.StateUnknown || a.Detail != c.want || !a.Since.Equal(before.Since) || a.Machine != c.host.Machine || !a.MachineSince.Equal(at) {
+			t.Errorf("%s: %s, %q, since %v, marked %q %v; want unknown, %q, since %v, marked %s %v",
+				c.host.Machine, a.State, a.Detail, a.Since, a.Machine, a.MachineSince, c.want, before.Since, c.host.Machine, at)
+		}
+		if got := len(f.rec.eventsOf(id)); got != events {
+			t.Errorf("%s: %d events written", c.host.Machine, got-events)
+		}
+	}
+}
+
+// A stop ends a machine's processes, so nothing of how its agents were
+// shown is kept: asleep after it, without the host answering between, an
+// agent says only where it is.
+func TestAfterAStopNothingIsKept(t *testing.T) {
+	f := newFixture(t)
+	asks, _ := asksAndBusy()
+	f.Apply(onBox(answering, asks), t0)
+	f.Apply(onBox(boxMachine(model.MachineStopped, t0.Add(time.Minute))), t0.Add(time.Minute))
+	slept := t0.Add(2 * time.Minute)
+	f.Apply(onBox(boxMachine(model.MachineAsleep, slept)), slept)
+	if a, _ := f.agentByID(boxed("pid:7:7")); a.State != model.StateUnknown || a.Detail != "with box, asleep since "+clock(slept) {
+		t.Errorf("asleep after a stop: %s, %q", a.State, a.Detail)
+	}
+}
+
+// A daemon restarted while a host sleeps keeps no run's last activity, so
+// each agent there says only where it is.
+func TestADaemonRestartWhileAsleep(t *testing.T) {
+	f := newFixture(t)
+	asks, busy := asksAndBusy()
+	f.Apply(onBox(answering, asks, busy), t0)
+	f.restart()
+	slept := t0.Add(time.Minute)
+	f.Apply(onBox(boxMachine(model.MachineAsleep, slept)), t0.Add(2*time.Minute))
+	want := "with box, asleep since " + clock(slept)
+	for _, id := range []string{boxed("pid:7:7"), boxed("pid:8:8")} {
+		if a, _ := f.agentByID(id); a.State != model.StateUnknown || a.Detail != want || a.Machine != model.MachineAsleep {
+			t.Errorf("%s after a restart: %s, %q, marked %q; want unknown, %q, marked asleep", id, a.State, a.Detail, a.Machine, want)
+		}
+	}
+}
+
+// A host of no provider (ssh: or exec:), or one whose machine runs or isn't
+// known, shows its agents offline exactly as before, unmarked: their JSON
+// has no machine.
+func TestStaticHostsUnchanged(t *testing.T) {
+	down := t0.Add(time.Minute)
+	for _, machine := range []model.MachineState{"", model.MachineRunning, model.MachineUnknown} {
+		f := newFixture(t)
+		asks, _ := asksAndBusy()
+		f.Apply(onBox(answering, asks), t0)
+		host := notAnsweringSince(down)
+		if machine != "" {
+			host.Provider, host.Machine, host.MachineSince = "exe", machine, down
+		}
+		f.Apply(onBox(host), t0.Add(2*time.Minute))
+		a, _ := f.agentByID(boxed("pid:7:7"))
+		want := "unknown: box offline since " + clock(down) + " (docker exited (exit status 1): no such container)"
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.State != model.StateUnknown || a.Detail != want || bytes.Contains(b, []byte(`"machine`)) {
+			t.Errorf("machine %q: %s, %q; want unknown, %q, unmarked: %s", machine, a.State, a.Detail, want, b)
+		}
+	}
+}
+
+// A reply to an agent kept as it was while its host's machine sleeps is
+// refused in the host's own words, though it waits at its prompt.
+func TestNoReplyWhileAsleep(t *testing.T) {
+	r := hosted(withSession(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), "session-box"), "box/r-000000000007")
+	r.Host, r.Terminal, r.TTY = "box", "", ""
+	f := newFixture(t)
+	box := answering
+	box.Hooked = []string{"claude"}
+	f.Apply(onBox(box, r), t0)
+	asleep := boxMachine(model.MachineAsleep, t0.Add(time.Minute))
+	asleep.Why = "box is asleep since 12:01:00: attn host start box wakes it"
+	f.Apply(onBox(asleep), t0.Add(2*time.Minute))
+	a, _ := f.agentByID(boxed("pid:7:7"))
+	if a.State != model.StateNeedsYou || a.Because != model.BecauseTurnDone {
+		t.Fatalf("asleep: %s %s, want as it was", a.State, a.Because)
+	}
+	if _, err := f.BeginReply(a.ID, model.ReplyRequest{Text: "yes", Turn: a.Turn}, "k-1", t0.Add(3*time.Minute)); !errors.Is(err, ErrCantReply) || err.Error() != asleep.Why {
+		t.Errorf("a reply while asleep: %v; want refused, %q", err, asleep.Why)
 	}
 }

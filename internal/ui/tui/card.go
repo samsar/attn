@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -345,9 +346,11 @@ func placeFormAt(room int) placeForm {
 }
 
 // place is where a is, in form: on another host, that host, faint ("on
-// box", or "box" in shortPlace); for an attn-hosted agent, then where it
-// shows, cyan while a terminal shows it, faint when none does. "" for an
-// adopted agent on this Mac (its own tab is its place) and for noPlace.
+// box", or "box" in shortPlace), or, while its machine isn't running, the
+// host and its machine ("box asleep"), faint, but missing in the needs-you
+// color; for an attn-hosted agent, then where it shows, cyan while a
+// terminal shows it, faint when none does. "" for an adopted agent on this
+// Mac (its own tab is its place) and for noPlace.
 func (m Model) place(a model.Agent, form placeForm) string {
 	if form == noPlace || (!a.Hosted() && !a.Remote()) {
 		return ""
@@ -356,10 +359,13 @@ func (m Model) place(a model.Agent, form placeForm) string {
 	var words []string
 	if a.Remote() {
 		on := a.Host
-		if form == longPlace {
+		switch machine := machineWord(a.Machine); {
+		case machine != "":
+			on += " " + machine
+		case form == longPlace:
 			on = "on " + on
 		}
-		words = append(words, faint.Render(on))
+		words = append(words, lipgloss.NewStyle().Foreground(m.machineColor(a)).Render(on))
 	}
 	if a.Hosted() {
 		c := m.pal.faint
@@ -369,6 +375,42 @@ func (m Model) place(a model.Agent, form placeForm) string {
 		words = append(words, lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form)))
 	}
 	return strings.Join(words, faint.Render(folderSep))
+}
+
+// machineWord is how the board says a host's machine that isn't running
+// ("asleep"); "" while it runs, for a host of no provider, and for a state
+// this board doesn't know.
+func machineWord(s model.MachineState) string {
+	switch s {
+	case model.MachineAsleep, model.MachineStopped, model.MachineStarting, model.MachineMissing:
+		return string(s)
+	case model.MachineError:
+		return "in error"
+	case model.MachineRunning, model.MachineUnknown:
+	}
+	return ""
+}
+
+// machineText is where a is while its host's machine isn't running: "with
+// box, asleep since 10:42:00"; "" otherwise.
+func machineText(a model.Agent) string {
+	word := machineWord(a.Machine)
+	switch {
+	case word == "":
+		return ""
+	case !a.MachineSince.IsZero():
+		word += " since " + clock(a.MachineSince)
+	}
+	return "with " + a.Host + ", " + word
+}
+
+// machineColor is the color the board names a's host in: the needs-you
+// color while its provider lists its machine no more, else faint.
+func (m Model) machineColor(a model.Agent) color.Color {
+	if a.Machine == model.MachineMissing {
+		return m.pal.needs
+	}
+	return m.pal.faint
 }
 
 // placeWords is where attn-hosted a is shown, in form: the tab, split or

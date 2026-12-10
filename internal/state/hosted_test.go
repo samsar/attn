@@ -1308,3 +1308,148 @@ func TestJudgeHostingResumesAnAgentOnce(t *testing.T) {
 		t.Errorf("the log doesn't say why the second wasn't: %s", f.logs.String())
 	}
 }
+
+// boxHosted is a run attn hosts on the box, at its prompt, with a
+// conversation to resume.
+func boxHosted(key, id string) node.Run {
+	r := withSession(boxRun(key, model.ActivityNeedsYou, model.BecauseTurnDone), "session-"+key)
+	r.RunID = id
+	return r
+}
+
+// sleptServer is the server of attn's tmux on the box as it went to sleep.
+const sleptServer = "20@2"
+
+// hostingOnBox is a fixture whose nodes start runs, the box answering with
+// runs, which attn hosts, judged once so each notes its server.
+func hostingOnBox(t *testing.T, runs ...node.Run) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.hosts = true
+	f.restart()
+	f.Apply(onBox(answering, runs...), t0)
+	ids := make([]string, 0, len(runs))
+	for _, r := range runs {
+		ids = append(ids, r.RunID)
+	}
+	f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: ids}, t0.Add(time.Second))
+	return f
+}
+
+// lostAs reports whether agent id's card and its resume-failed event say
+// its run was lost as want says.
+func (f *fixture) lostAs(id, want string) bool {
+	a, _ := f.agentByID(id)
+	failed := f.rec.eventsOf(id, store.EventResumeFailed)
+	return a.State == model.StateNeedsYou && a.Detail == want && slices.Contains(a.Actions, model.ActionResume) &&
+		len(failed) == 1 && strings.Contains(string(failed[0].Payload), `"why":"`+want+`"`)
+}
+
+// A run attn hosts on a host whose machine stopped is lost with attn's tmux
+// there, judged once the host answers again: its card says when the host
+// stopped, and that u resumes it there. Judged before the poll has seen its
+// run end, it waits, its words with it.
+func TestLostAfterAStop(t *testing.T) {
+	f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"))
+	stopped := t0.Add(time.Minute)
+	f.Apply(onBox(boxMachine(model.MachineStopped, stopped)), t0.Add(2*time.Minute))
+	// A new node answers, attn's tmux gone with what it ran.
+	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(3*time.Minute))
+	if live := f.liveOn("box"); len(live) != 1 {
+		t.Errorf("judged before the poll saw its run end: live %+v", live)
+	}
+	f.Apply(onBox(answering), t0.Add(3*time.Minute))
+	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(4*time.Minute))
+	if want := "lost when box stopped at " + clock(stopped) + ": u resumes it there"; !f.lostAs(boxed("pid:7:7"), want) {
+		a, _ := f.agentByID(boxed("pid:7:7"))
+		t.Errorf("after the stop: %s, %q, %v; events %+v; want %q", a.State, a.Detail, a.Actions, f.rec.eventsOf(a.ID, store.EventResumeFailed), want)
+	}
+}
+
+// After a pause that kept its memory, the host's node answers with attn's
+// tmux and its runs as they were: nothing is lost or recorded, and a run
+// its tmux loses later, the machine running, is worded as any.
+func TestNothingLostAfterAPause(t *testing.T) {
+	r := boxHosted("pid:7:7", "box/r-000000000007")
+	f := hostingOnBox(t, r)
+	id := boxed("pid:7:7")
+	events := len(f.rec.eventsOf(id))
+	f.Apply(onBox(boxMachine(model.MachineAsleep, t0.Add(time.Minute))), t0.Add(2*time.Minute))
+	f.Apply(onBox(answering, r), t0.Add(3*time.Minute))
+	if j := f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{r.RunID}}, t0.Add(3*time.Minute)); len(j.Resumes) != 0 || len(f.liveOn("box")) != 1 {
+		t.Errorf("after the pause: %+v, live %+v", j, f.liveOn("box"))
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written across the pause: %+v", got-events, f.rec.eventsOf(id)[events:])
+	}
+	f.Apply(onBox(answering), t0.Add(4*time.Minute))
+	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(5*time.Minute))
+	if want := "lost with attn's tmux on box: u resumes it there"; !f.lostAs(id, want) {
+		a, _ := f.agentByID(id)
+		t.Errorf("lost later: %s, %q; want %q", a.State, a.Detail, want)
+	}
+}
+
+// A host that comes back from asleep without attn's tmux lost what a pause
+// that keeps memory should have kept: each run is recorded lost while it
+// was asleep, and the log warns once for the host.
+func TestLostWhileAsleep(t *testing.T) {
+	f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"), boxHosted("pid:8:8", "box/r-000000000008"))
+	f.Apply(onBox(boxMachine(model.MachineAsleep, t0.Add(time.Minute))), t0.Add(2*time.Minute))
+	f.Apply(onBox(answering), t0.Add(3*time.Minute))
+	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(3*time.Minute))
+	for _, key := range []string{"pid:7:7", "pid:8:8"} {
+		if want := "lost while box was asleep: u resumes it there"; !f.lostAs(boxed(key), want) {
+			a, _ := f.agentByID(boxed(key))
+			t.Errorf("%s: %s, %q; want %q", key, a.State, a.Detail, want)
+		}
+	}
+	const warning = `"level":"WARN","msg":"a host came back from asleep without attn's tmux: its provider's pause didn't keep its memory","host":"box"}`
+	if n := strings.Count(f.logs.String(), warning); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, f.logs.String())
+	}
+}
+
+// A host's note of how its machine slept is forgotten once nothing of
+// attn's there is left to judge lost: once its lost runs are judged, or as
+// it answers with every run attn hosts there, shown by its node or listed by
+// its tmux. Until then it is kept.
+func TestTheNoteIsForgotten(t *testing.T) {
+	noted := func(f *fixture) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_, ok := f.slept["box"]
+		return ok
+	}
+	r := boxHosted("pid:7:7", "box/r-000000000007")
+	slept := onBox(boxMachine(model.MachineAsleep, t0.Add(time.Minute)))
+
+	f := hostingOnBox(t, r)
+	f.Apply(onBox(boxMachine(model.MachineStopped, t0.Add(time.Minute))), t0.Add(time.Minute))
+	f.Apply(onBox(answering), t0.Add(2*time.Minute))
+	if !noted(f) {
+		t.Error("forgotten before its lost run was judged")
+	}
+	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(3*time.Minute))
+	if noted(f) {
+		t.Error("kept once its lost run was judged")
+	}
+
+	f = hostingOnBox(t, r)
+	f.Apply(slept, t0.Add(time.Minute))
+	f.Apply(onBox(answering, r), t0.Add(2*time.Minute))
+	if noted(f) {
+		t.Error("kept once its node showed every run")
+	}
+
+	f = hostingOnBox(t, r)
+	f.Apply(slept, t0.Add(time.Minute))
+	f.Apply(onBox(node.Host{Answering: true, Stale: true}), t0.Add(2*time.Minute))
+	if !noted(f) {
+		t.Error("forgotten as its node answered without having looked")
+	}
+	f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{r.RunID}}, t0.Add(3*time.Minute))
+	if noted(f) {
+		t.Error("kept once its tmux listed every run")
+	}
+}

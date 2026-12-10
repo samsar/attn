@@ -169,18 +169,18 @@ func (f *Fleet) Snapshot() node.Snapshot {
 
 // shown returns m's host view and, while it answers, its snapshot, from
 // its log reader if it has one, else from its status and Snapshot. Its
-// machine is always its status's: a member that wraps a log reader may
-// know the machine where the reader doesn't.
+// provider and machine are always its status's: a member that wraps a log
+// reader may know the machine where the reader doesn't.
 func shown(m Member) (node.Host, node.Snapshot) {
 	if l, ok := m.(logReader); ok {
 		h, theirs := l.Shown()
 		st := m.Status()
-		h.Machine, h.MachineSince = st.MachineState, st.MachineSince
+		h.Provider, h.Machine, h.MachineSince = st.Provider, st.MachineState, st.MachineSince
 		return h, theirs
 	}
 	st := m.Status()
-	h := node.Host{Name: m.Name(), Answering: st.State == model.HostConnected, Since: st.Since, Why: st.Why, Machine: st.MachineState,
-		MachineSince: st.MachineSince}
+	h := node.Host{Name: m.Name(), Answering: st.State == model.HostConnected, Since: st.Since, Why: st.Why, Provider: st.Provider,
+		Machine: st.MachineState, MachineSince: st.MachineSince}
 	if !h.Answering {
 		return h, node.Snapshot{}
 	}

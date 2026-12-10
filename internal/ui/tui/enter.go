@@ -345,18 +345,21 @@ func (m Model) openTab(a model.Agent) (tea.Model, tea.Cmd) {
 }
 
 // enters reports whether Enter, o and b open a, an agent on another host:
-// one attn started there, live, its host answering.
+// one attn started there, live, its host answering. One shown as it was
+// while its host's machine sleeps is out of reach.
 func enters(a model.Agent) bool {
-	return a.Hosted() && live(a) && a.Activity != model.ActivityUnknown
+	return a.Hosted() && live(a) && a.Activity != model.ActivityUnknown && machineWord(a.Machine) == ""
 }
 
 // remoteNoTab says why a, an agent on another host, doesn't open: it has
-// ended (u resumes it there), its host isn't answering, or it runs in a
-// terminal there, which attn can't enter.
+// ended (u resumes it there), its host's machine isn't running, its host
+// isn't answering, or it runs in a terminal there, which attn can't enter.
 func remoteNoTab(a model.Agent) string {
 	switch {
 	case !live(a):
 		return quote(a.Title) + " on " + a.Host + " has ended: u resumes it there"
+	case machineWord(a.Machine) != "":
+		return quote(a.Title) + " is " + machineText(a)
 	case a.Activity == model.ActivityUnknown:
 		return quote(a.Title) + " is " + a.Detail
 	}

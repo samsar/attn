@@ -174,7 +174,7 @@ func boxRun() node.Run {
 
 func sameHost(a, b node.Host) bool {
 	return a.Name == b.Name && a.Answering == b.Answering && a.Since.Equal(b.Since) && a.Why == b.Why && a.Stale == b.Stale &&
-		slices.Equal(a.Harnesses, b.Harnesses) && a.Machine == b.Machine && a.MachineSince.Equal(b.MachineSince)
+		slices.Equal(a.Harnesses, b.Harnesses) && a.Provider == b.Provider && a.Machine == b.Machine && a.MachineSince.Equal(b.MachineSince)
 }
 
 // The snapshot adds each answering host's runs with every key (pane,
@@ -244,9 +244,10 @@ func TestAHostNotAnswering(t *testing.T) {
 	}
 }
 
-// A provider host's machine, and since when, come from its status, for a
-// host with a log reader too, whose own view doesn't know them: asleep and
-// offline, or running and answering. Any other host's are empty.
+// A provider host's provider, its machine, and since when, come from its
+// status, for a host with a log reader too, whose own view doesn't know
+// them: asleep and offline, or running and answering. Any other host's are
+// empty.
 func TestAHostsMachine(t *testing.T) {
 	since, asleepAt := time.Unix(1791858000, 0), time.Unix(1791858600, 0)
 	box := newFake("box", node.Snapshot{Runs: []node.Run{boxRun()}})
@@ -264,8 +265,8 @@ func TestAHostsMachine(t *testing.T) {
 	f.Hold(vm)
 	snap := f.Snapshot()
 	want := []node.Host{
-		{Name: "box", Since: since, Why: "box is asleep", Machine: model.MachineAsleep, MachineSince: asleepAt},
-		{Name: "lab", Answering: true, Since: since, Harnesses: []string{"claude"}, Machine: model.MachineRunning, MachineSince: since},
+		{Name: "box", Since: since, Why: "box is asleep", Provider: "exe", Machine: model.MachineAsleep, MachineSince: asleepAt},
+		{Name: "lab", Answering: true, Since: since, Harnesses: []string{"claude"}, Provider: "exe", Machine: model.MachineRunning, MachineSince: since},
 		{Name: "vm", Since: since, Why: "no route to vm"},
 	}
 	if len(snap.Runs) != 0 || !slices.EqualFunc(snap.Hosts, want, sameHost) {

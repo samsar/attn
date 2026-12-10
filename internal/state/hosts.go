@@ -1,10 +1,12 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -14,7 +16,9 @@ import (
 
 // An agent's host is its run's: this Mac (NodeID) or a config.yaml host
 // (internal/node/fleet). A host that doesn't answer ends nothing; its agents
-// stay unknown until it answers with a view that stands.
+// stay unknown until it answers with a view that stands, except on a
+// machine asleep with its memory kept, where nothing can change, so they
+// show as they were (away).
 
 // hostOf returns the host r is on.
 func (s *State) hostOf(r node.Run) string {
@@ -115,6 +119,70 @@ func asUnknown(a agent, detail string) agent {
 	a.activity, a.because, a.background = model.ActivityUnknown, "", false
 	a.detail = detail
 	return a
+}
+
+// away returns a, whose run is open on host h, which doesn't answer, as
+// shown meanwhile. It keeps how a was last shown while h answered. Where
+// h's machine isn't running, a is marked with it and says what that means
+// for it: on an asleep one, as it was (asleep); on one stopped, starting,
+// missing or in error, unknown, saying so. On any other host, unknown,
+// offline. None of it is an observation, so nothing is recorded.
+func away(a agent, h node.Host) agent {
+	if a.inSight() {
+		a.lastLive = liveView{doing: a.doing(), detail: a.detail, since: a.since}
+	}
+	a.machine, a.machineSince = h.Machine, h.MachineSince
+	switch h.Machine {
+	case model.MachineAsleep:
+		return asleep(a, h)
+	case model.MachineStopped:
+		// Its processes ended, and how it was shown with them.
+		a.lastLive = liveView{}
+		return asUnknown(a, withHost(h, "stopped since "+clock(h.MachineSince)))
+	case model.MachineStarting:
+		return asUnknown(a, withHost(h, "starting"))
+	case model.MachineMissing:
+		return asUnknown(a, textutil.Clean(cmp.Or(h.Provider, "its provider")+" lists no "+h.Name+" since "+clock(h.MachineSince), 0))
+	case model.MachineError:
+		words := "in error"
+		if h.Why != "" {
+			words += " (" + h.Why + ")"
+		}
+		return asUnknown(a, withHost(h, words))
+	case model.MachineRunning, model.MachineUnknown:
+	}
+	a.machine, a.machineSince = "", time.Time{}
+	return asUnknown(a, notAnswering(h))
+}
+
+// asleep returns a, whose host h doesn't answer, its machine asleep with
+// its memory kept: as a was last shown while h answered, since nothing
+// there can change, but a running one frozen, never running. One not shown
+// live since the daemon started, which keeps no run's activity, says only
+// where it is.
+func asleep(a agent, h node.Host) agent {
+	switch last := a.lastLive; {
+	case last == (liveView{}):
+		return asUnknown(a, withHost(h, "asleep since "+clock(h.MachineSince)))
+	case last.activity == model.ActivityRunning:
+		return asUnknown(a, textutil.Clean("frozen mid-turn on "+h.Name+" since "+clock(h.MachineSince), 0))
+	default:
+		a.activity, a.because, a.background, a.detail, a.since = last.activity, last.because, last.background, last.detail, last.since
+		return a
+	}
+}
+
+// back returns a, whose host answers, without what was kept while it
+// didn't: its node's view replaces all of it.
+func (a agent) back() agent {
+	a.lastLive, a.machine, a.machineSince = liveView{}, "", time.Time{}
+	return a
+}
+
+// withHost is the detail of an agent whose host h's machine isn't running:
+// with sb1, then words.
+func withHost(h node.Host, words string) string {
+	return textutil.Clean("with "+h.Name+", "+words, 0)
 }
 
 // notAnswering returns the detail of an agent whose host h is offline: its

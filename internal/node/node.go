@@ -547,9 +547,9 @@ type Snapshot struct {
 // answers, with every earlier record already handed to the control plane
 // (HostLogs); zero for a node without a log. Hooked lists those of its
 // harnesses that run attn's hooks, as its node last said, while it
-// answers. Machine is a provider host's machine as its provider last said,
-// and MachineSince since when, by the Mac's clock; both are empty for any
-// other host.
+// answers. Provider is a provider host's provider, by config.yaml's name for
+// it, Machine its machine as that provider last said, and MachineSince
+// since when, by the Mac's clock; all three are empty for any other host.
 type Host struct {
 	Name         string
 	Answering    bool
@@ -559,6 +559,7 @@ type Host struct {
 	Harnesses    []string
 	Hooked       []string
 	Log          Position
+	Provider     string
 	Machine      model.MachineState
 	MachineSince time.Time
 }

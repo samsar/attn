@@ -159,6 +159,10 @@ type State struct {
 	// visible agent process (its Claude exiting with its pane open, or not
 	// listed yet). Every poll judges the runs again while that holds.
 	unshown map[string]bool
+	// slept is each host's machine as last seen stopped or asleep while the
+	// host didn't answer, until nothing of attn's there is left to judge
+	// lost: the words of a run lost meanwhile name it (hosted.go).
+	slept map[string]sleep
 	// restarts are the open restarts by agent id, one each; restartDue is
 	// signalled when one has a step for the caller (restart.go).
 	restarts   map[string]restart
@@ -254,6 +258,12 @@ type agent struct {
 	// are judged from, so a poll that couldn't tell is never mistaken for a
 	// move.
 	known doing
+	// While its host doesn't answer: lastLive is how it was last shown while
+	// the host did, and machine and machineSince the host's machine while it
+	// isn't running (hosts.go, away). All three are zero otherwise.
+	lastLive     liveView
+	machine      model.MachineState
+	machineSince time.Time
 }
 
 // doing is what a run is doing: its activity, why it needs you, and whether it
@@ -262,6 +272,14 @@ type doing struct {
 	activity   model.Activity
 	because    model.Because
 	background bool
+}
+
+// liveView is how an agent's run was shown while its host answered: what it
+// was doing, its detail, and since when.
+type liveView struct {
+	doing
+	detail string
+	since  time.Time
 }
 
 func (a agent) doing() doing { return doing{a.activity, a.because, a.background} }
@@ -306,6 +324,7 @@ func New(opts Options) (*State, error) {
 		unanswered:  map[string]bool{},
 		cantTell:    map[string]bool{},
 		unshown:     map[string]bool{},
+		slept:       map[string]sleep{},
 		restarts:    map[string]restart{},
 		restartDue:  make(chan struct{}, 1),
 		moves:       map[string]move{},

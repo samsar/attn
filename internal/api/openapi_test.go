@@ -666,6 +666,13 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		path := "/v1/agents/" + state.AgentID("box", "box/pid:7:7") + tab
 		recordRec(http.MethodGet, path, down.do(t, http.MethodGet, path, nil))
 	}
+	// Its machine asleep: the agent as it was, marked.
+	down.node.mu.Lock()
+	down.node.snap.Runs = nil
+	down.node.snap.Hosts = []node.Host{{Name: "box", Since: testNow, Why: "box is asleep", Provider: "exe", Machine: model.MachineAsleep, MachineSince: testNow}}
+	down.node.mu.Unlock()
+	down.srv.Sync()
+	recordRec(http.MethodGet, "/v1/agents/{id}", down.do(t, http.MethodGet, "/v1/agents/"+state.AgentID("box", "box/pid:7:7"), nil))
 
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)

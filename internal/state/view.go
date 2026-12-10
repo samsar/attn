@@ -93,6 +93,9 @@ func (s *State) view(a agent) model.Agent {
 		Move:        s.moveView(a),
 		Parent:      s.parentOf(a),
 		Actions:     actionsFor(st, rec, a.activity != model.ActivityEnded, s.resumable(a)),
+		// Set only while its host doesn't answer and its machine isn't running.
+		Machine:      a.machine,
+		MachineSince: a.machineSince,
 	}
 	return withYourTitle(v, rec.Card.Title)
 }
@@ -287,7 +290,7 @@ func detail(a agent, st model.State) string {
 		switch {
 		case a.reminds():
 			return detailDue
-		case a.unresumed() && strings.HasPrefix(a.rec.ResumeFailed, lostOnHostPrefix):
+		case a.unresumed() && strings.HasSuffix(a.rec.ResumeFailed, resumesThere):
 			// Not a resume that failed: attn resumes on another host once asked.
 			return a.rec.ResumeFailed
 		case a.unresumed():

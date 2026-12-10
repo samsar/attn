@@ -99,7 +99,7 @@ func TestJSONOmitsUnsetFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, absent := range []string{`"pid"`, `"session_id"`, `"because"`, `"waiting_on"`, `"note"`, `"until"`, `"actions"`, "null"} {
+	for _, absent := range []string{`"pid"`, `"session_id"`, `"because"`, `"waiting_on"`, `"note"`, `"until"`, `"actions"`, `"machine`, "null"} {
 		if strings.Contains(s, absent) {
 			t.Errorf("agent JSON has %s: %s", absent, s)
 		}
@@ -114,6 +114,19 @@ func TestJSONOmitsUnsetFields(t *testing.T) {
 	}
 	if strings.Contains(string(b), "observed_at") {
 		t.Errorf("an unset observed_at is sent: %s", b)
+	}
+}
+
+// An agent's host's machine crosses JSON as its state and since when; a
+// state this build doesn't know reads as unknown.
+func TestAgentsMachine(t *testing.T) {
+	b, err := json.Marshal(Agent{ID: "a-1", Machine: MachineAsleep, MachineSince: time.Date(2026, 12, 10, 10, 42, 0, 0, time.UTC)})
+	if err != nil || !strings.Contains(string(b), `"machine":"asleep","machine_since":"2026-12-10T10:42:00Z"`) {
+		t.Errorf("an agent on an asleep host: %s (%v)", b, err)
+	}
+	var newer Agent
+	if err := json.Unmarshal([]byte(`{"id":"a-1","machine":"hibernating"}`), &newer); err != nil || newer.Machine != MachineUnknown {
+		t.Errorf("a newer daemon's machine read as %q (%v), want unknown", newer.Machine, err)
 	}
 }
 

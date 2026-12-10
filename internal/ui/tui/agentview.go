@@ -143,13 +143,14 @@ func beside(left, right []string, w int) []string {
 	return out
 }
 
-// agentHeader is a's state and reason, time in that state and age; its
-// title; then folder, terminal, model, context, and spend where the harness
-// records it: tokens from the first response, cost only above zero.
+// agentHeader is a's state and reason, after its host's machine while that
+// isn't running, then time in that state and age; its title; then folder,
+// terminal, model, context, and spend where the harness records it: tokens
+// from the first response, cost only above zero.
 func (m Model) agentHeader(a model.Agent, w int) []string {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	state := m.statusStyle(a.Display.Token).Render(a.Display.Glyph+" "+a.Display.Label) +
+	state := m.machineLead(a) + m.statusStyle(a.Display.Token).Render(a.Display.Glyph+" "+a.Display.Label) +
 		lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(reasonText(a))
 	ages := subtle.Render(fmt.Sprintf("in this state %s · age %s",
 		model.FormatSince(m.now.Sub(a.Since)), model.FormatSince(m.now.Sub(a.CreatedAt))))
@@ -171,6 +172,17 @@ func (m Model) agentHeader(a model.Agent, w int) []string {
 		where = append(where, subtle.Render("its process has ended"))
 	}
 	return []string{spread(state, ages, w), fit(title, w), fit(strings.Join(where, sep), w)}
+}
+
+// machineLead begins the view's first line while a's host's machine isn't
+// running: "with box, asleep since 10:42:00 · ". An unknown agent's own
+// words say that already, so it has none.
+func (m Model) machineLead(a model.Agent) string {
+	text := machineText(a)
+	if text == "" || a.State == model.StateUnknown {
+		return ""
+	}
+	return lipgloss.NewStyle().Foreground(m.machineColor(a)).Render(text) + lipgloss.NewStyle().Foreground(m.pal.faint).Render(" · ")
 }
 
 // reasonText follows a's state word on the view's first line: why it needs

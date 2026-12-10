@@ -26,6 +26,7 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	defer s.mu.Unlock()
 	now = stamp(now)
 	s.health, s.hosts = snap.Health, snap.Hosts
+	s.noteSleeps(snap)
 	usageChanged := s.takeUsage(snap.Usage)
 	observed := s.observingAny()
 	snap.Runs = s.placed(snap.Runs, "")
@@ -182,6 +183,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
 		a.since, a.known, a.pending, a.startedBy, a.started = n.since, n.known, n.pending, n.startedBy, n.started
+		a.lastLive, a.machine, a.machineSince = n.lastLive, n.machine, n.machineSince
 		out[id] = a
 	}
 	return out
@@ -220,10 +222,13 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 		}
 		// A run placed skipped hasn't ended.
 		if a.run != "" && !s.strays[a.run] {
-			switch on := s.reachOf(a.rec.Host); {
-			case !on.answers:
-				next[id] = asUnknown(a, notAnswering(on.host))
+			on := s.reachOf(a.rec.Host)
+			if !on.answers {
+				next[id] = away(a, on.host)
 				continue
+			}
+			a = a.back()
+			switch {
 			case on.host.Stale:
 				// Its node answers but hasn't looked: it just started and shows
 				// no runs yet.
