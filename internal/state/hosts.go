@@ -17,8 +17,8 @@ import (
 // An agent's host is its run's: this Mac (NodeID) or a config.yaml host
 // (internal/node/fleet). A host that doesn't answer ends nothing; its agents
 // stay unknown until it answers with a view that stands, except on a
-// machine asleep with its memory kept, where nothing can change, so they
-// show as they were (away).
+// machine asleep with its memory kept soon after the host last answered,
+// where nothing can change, so they show as they were (away).
 
 // hostOf returns the host r is on.
 func (s *State) hostOf(r node.Run) string {
@@ -121,20 +121,21 @@ func asUnknown(a agent, detail string) agent {
 	return a
 }
 
-// away returns a, whose run is open on host h, which doesn't answer, as
-// shown meanwhile. It keeps how a was last shown while h answered. Where
-// h's machine isn't running, a is marked with it and says what that means
-// for it: on an asleep one, as it was (asleep); on one stopped, starting,
-// missing or in error, unknown, saying so. On any other host, unknown,
-// offline. None of it is an observation, so nothing is recorded.
-func away(a agent, h node.Host) agent {
+// away returns a, whose run is open on host h, which doesn't answer and
+// last answered with a view that stands at answered, as shown meanwhile. It
+// keeps how a was last shown while h answered. Where h's machine isn't
+// running, a is marked with it and says what that means for it: on an
+// asleep one, as it was (asleep); on one stopped, starting, missing or in
+// error, unknown, saying so. On any other host, unknown, offline. None of it
+// is an observation, so nothing is recorded.
+func away(a agent, h node.Host, answered time.Time) agent {
 	if a.inSight() {
 		a.lastLive = liveView{doing: a.doing(), detail: a.detail, since: a.since}
 	}
-	a.machine, a.machineSince = h.Machine, h.MachineSince
+	a.machine, a.machineSince = h.Machine, stamp(h.MachineSince)
 	switch h.Machine {
 	case model.MachineAsleep:
-		return asleep(a, h)
+		return asleep(a, h, answered)
 	case model.MachineStopped:
 		// Its processes ended, and how it was shown with them.
 		a.lastLive = liveView{}
@@ -144,31 +145,51 @@ func away(a agent, h node.Host) agent {
 	case model.MachineMissing:
 		return asUnknown(a, textutil.Clean(cmp.Or(h.Provider, "its provider")+" lists no "+h.Name+" since "+clock(h.MachineSince), 0))
 	case model.MachineError:
-		words := "in error"
-		if h.Why != "" {
-			words += " (" + h.Why + ")"
-		}
-		return asUnknown(a, withHost(h, words))
+		// The host's why says it, in its provider's words on the error.
+		return asUnknown(a, cmp.Or(textutil.Clean(h.Why, 0), withHost(h, "in error")))
 	case model.MachineRunning, model.MachineUnknown:
 	}
 	a.machine, a.machineSince = "", time.Time{}
 	return asUnknown(a, notAnswering(h))
 }
 
+// keptWithin is how soon after its host last answered with a view that
+// stands a machine must be seen asleep for its agents to show as they were
+// then: past it, the machine may have run unseen long enough for them to
+// move on. It covers noticing a drop and its provider's next list or two.
+const keptWithin = 5 * time.Minute
+
 // asleep returns a, whose host h doesn't answer, its machine asleep with
 // its memory kept: as a was last shown while h answered, since nothing
-// there can change, but a running one frozen, never running. One not shown
-// live since the daemon started, which keeps no run's activity, says only
-// where it is.
-func asleep(a agent, h node.Host) agent {
-	switch last := a.lastLive; {
+// there can change, but a running one frozen, never running. It says only
+// where it is where nothing it showed stands: its machine slept more than
+// keptWithin after h last answered (answered), or it wasn't shown live
+// since the daemon started, which keeps no run's activity.
+func asleep(a agent, h node.Host, answered time.Time) agent {
+	last := a.lastLive
+	if answered.IsZero() || h.MachineSince.Sub(answered) > keptWithin {
+		last = liveView{}
+	}
+	switch {
 	case last == (liveView{}):
 		return asUnknown(a, withHost(h, "asleep since "+clock(h.MachineSince)))
+	case last.activity == model.ActivityRunning && last.background:
+		return asUnknown(a, textutil.Clean("frozen with work running on "+h.Name+" since "+clock(h.MachineSince), 0))
 	case last.activity == model.ActivityRunning:
 		return asUnknown(a, textutil.Clean("frozen mid-turn on "+h.Name+" since "+clock(h.MachineSince), 0))
 	default:
 		a.activity, a.because, a.background, a.detail, a.since = last.activity, last.because, last.background, last.detail, last.since
 		return a
+	}
+}
+
+// noteAnswers notes, at now, each host of snap that answers with a view
+// that stands. Callers hold mu.
+func (s *State) noteAnswers(snap node.Snapshot, now time.Time) {
+	for _, h := range snap.Hosts {
+		if h.Answering && !h.Stale {
+			s.answeredAt[h.Name] = now
+		}
 	}
 }
 

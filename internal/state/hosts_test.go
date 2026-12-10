@@ -531,13 +531,110 @@ func TestAnAsleepHostsAgents(t *testing.T) {
 	}
 }
 
+// A kept view stands only for a machine seen asleep within keptWithin of
+// its host's last answer. One that ran unseen longer first may have moved
+// on: offline with its machine running, this Mac asleep meanwhile, or woken
+// and asleep again before its host answered. Its agents then say only
+// where they are, the busy one too, marked, their since kept.
+func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
+	running := func(at time.Time) node.Host { return boxMachine(model.MachineRunning, at) }
+	asleep := func(at time.Time) node.Host { return boxMachine(model.MachineAsleep, at) }
+	edge := t0.Add(keptWithin)
+	for _, c := range []struct {
+		name string
+		// Each applied at its machine's since; the last is asleep.
+		steps []node.Host
+		kept  bool
+	}{
+		{"asleep soon after", []node.Host{running(t0.Add(time.Minute)), asleep(edge)}, true},
+		{"asleep just too late", []node.Host{running(t0.Add(time.Minute)), asleep(edge.Add(time.Second))}, false},
+		{"running unseen for hours", []node.Host{running(t0.Add(time.Minute)), running(t0.Add(3 * time.Hour)), asleep(t0.Add(3 * time.Hour))}, false},
+		{"this Mac asleep overnight", []node.Host{running(t0.Add(14 * time.Hour)), asleep(t0.Add(14*time.Hour + 40*time.Second))}, false},
+		{"woken and asleep again unseen", []node.Host{asleep(t0.Add(time.Minute)), running(t0.Add(2 * time.Hour)), asleep(t0.Add(2*time.Hour + time.Minute))}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			asks, busy := asksAndBusy()
+			f.Apply(onBox(answering, asks, busy), t0)
+			waiting, working := boxed("pid:7:7"), boxed("pid:8:8")
+			was := map[string]model.Agent{}
+			for _, id := range []string{waiting, working} {
+				was[id], _ = f.agentByID(id)
+			}
+			for _, h := range c.steps {
+				f.Apply(onBox(h), h.MachineSince)
+			}
+			slept := c.steps[len(c.steps)-1].MachineSince
+			want := map[string]string{waiting: was[waiting].Detail, working: "frozen mid-turn on box since " + clock(slept)}
+			if !c.kept {
+				where := "with box, asleep since " + clock(slept)
+				want = map[string]string{waiting: where, working: where}
+			}
+			for id, detail := range want {
+				a, _ := f.agentByID(id)
+				if a.Detail != detail || !a.Since.Equal(was[id].Since) || a.Machine != model.MachineAsleep || !a.MachineSince.Equal(slept) {
+					t.Errorf("%s: %s, %q, since %v, marked %q %v; want %q, since %v, marked asleep %v",
+						id, a.State, a.Detail, a.Since, a.Machine, a.MachineSince, detail, was[id].Since, slept)
+				}
+			}
+			if a, _ := f.agentByID(waiting); (a.State == model.StateNeedsYou) != c.kept {
+				t.Errorf("the one asking is %s; kept %v", a.State, c.kept)
+			}
+		})
+	}
+}
+
+// An agent whose turn ended with work running in the background, on a
+// machine that goes to sleep, is frozen with that work, not mid-turn.
+func TestFrozenWithWorkRunning(t *testing.T) {
+	f := newFixture(t)
+	r := boxRun("pid:9:9", model.ActivityRunning, "")
+	r.Background = true
+	f.Apply(onBox(answering, r), t0)
+	slept := t0.Add(time.Minute)
+	f.Apply(onBox(boxMachine(model.MachineAsleep, slept)), slept)
+	want := "frozen with work running on box since " + clock(slept)
+	if a, _ := f.agentByID(boxed("pid:9:9")); a.State != model.StateUnknown || a.Detail != want {
+		t.Errorf("asleep: %s, %q; want unknown, %q", a.State, a.Detail, want)
+	}
+}
+
+// While attn.db can't take a snapshot's writes, the board shows what the
+// snapshot saw all the same: agents on a host whose machine went to sleep
+// are marked, the one asking kept as it was.
+func TestAsleepWhileAttnDBFails(t *testing.T) {
+	f := newFixture(t)
+	asks, busy := asksAndBusy()
+	f.Apply(onBox(answering, asks, busy), t0)
+	waiting, working := boxed("pid:7:7"), boxed("pid:8:8")
+	was, _ := f.agentByID(waiting)
+	f.rec.fail(errDiskFull)
+	slept := t0.Add(time.Minute)
+	// A new agent here, which attn.db refuses.
+	f.Apply(onBox(boxMachine(model.MachineAsleep, slept), run("b", model.ActivityRunning, "")), t0.Add(2*time.Minute))
+	f.mu.Lock()
+	failing := f.storeErr != ""
+	f.mu.Unlock()
+	if !failing {
+		t.Fatal("attn.db took the snapshot's writes")
+	}
+	if a, _ := f.agentByID(waiting); a.State != model.StateNeedsYou || a.Detail != was.Detail || a.Machine != model.MachineAsleep {
+		t.Errorf("the one asking: %s, %q, marked %q; want needs you, %q, marked asleep", a.State, a.Detail, a.Machine, was.Detail)
+	}
+	if a, _ := f.agentByID(working); a.State != model.StateUnknown || a.Machine != model.MachineAsleep {
+		t.Errorf("the busy one: %s, %q, marked %q; want unknown, marked asleep", a.State, a.Detail, a.Machine)
+	}
+}
+
 // On a host whose machine is stopped, starting, missing or in error, an
-// agent is unknown, saying what its machine is, and marked with it; its
-// since is kept and nothing is recorded.
+// agent is unknown, saying what its machine is, and marked with it, since
+// when as the state keeps times; its since is kept and nothing is
+// recorded. In error, the host's own why says it, which is its provider's
+// words on the error, where it has one.
 func TestStoppedStartingMissingError(t *testing.T) {
-	at := t0.Add(time.Minute)
+	at := t0.Add(time.Minute + 1500*time.Microsecond)
 	inError := boxMachine(model.MachineError, at)
-	inError.Why = "box is in error: its disk failed"
+	inError.Why = "exe says box is in error: its disk failed"
 	for _, c := range []struct {
 		host node.Host
 		want string
@@ -545,7 +642,8 @@ func TestStoppedStartingMissingError(t *testing.T) {
 		{boxMachine(model.MachineStopped, at), "with box, stopped since " + clock(at)},
 		{boxMachine(model.MachineStarting, at), "with box, starting"},
 		{boxMachine(model.MachineMissing, at), "exe lists no box since " + clock(at)},
-		{inError, "with box, in error (box is in error: its disk failed)"},
+		{inError, "exe says box is in error: its disk failed"},
+		{boxMachine(model.MachineError, at), "with box, in error"},
 	} {
 		f := newFixture(t)
 		asks, _ := asksAndBusy()
@@ -555,9 +653,9 @@ func TestStoppedStartingMissingError(t *testing.T) {
 		events := len(f.rec.eventsOf(id))
 		f.Apply(onBox(c.host), t0.Add(2*time.Minute))
 		a, _ := f.agentByID(id)
-		if a.State != model.StateUnknown || a.Detail != c.want || !a.Since.Equal(before.Since) || a.Machine != c.host.Machine || !a.MachineSince.Equal(at) {
+		if a.State != model.StateUnknown || a.Detail != c.want || !a.Since.Equal(before.Since) || a.Machine != c.host.Machine || !a.MachineSince.Equal(stamp(at)) {
 			t.Errorf("%s: %s, %q, since %v, marked %q %v; want unknown, %q, since %v, marked %s %v",
-				c.host.Machine, a.State, a.Detail, a.Since, a.Machine, a.MachineSince, c.want, before.Since, c.host.Machine, at)
+				c.host.Machine, a.State, a.Detail, a.Since, a.Machine, a.MachineSince, c.want, before.Since, c.host.Machine, stamp(at))
 		}
 		if got := len(f.rec.eventsOf(id)); got != events {
 			t.Errorf("%s: %d events written", c.host.Machine, got-events)

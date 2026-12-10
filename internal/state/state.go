@@ -94,8 +94,11 @@ type State struct {
 	health node.Health
 	// hosts is how each host the node holds beside its own is answering, per
 	// its last snapshot (node.Snapshot's Hosts); a host's agents are judged by
-	// it (observes, reachOf).
+	// it (observes, reachOf). answeredAt is when each last answered with a
+	// view that stands, by host: how soon its machine slept after it says
+	// whether its agents' kept views still stand (hosts.go, asleep).
 	hosts      []node.Host
+	answeredAt map[string]time.Time
 	trust      model.Trust
 	observedAt time.Time
 	// heard is when each live run's hooks last reported, by run key. It isn't
@@ -325,6 +328,7 @@ func New(opts Options) (*State, error) {
 		cantTell:    map[string]bool{},
 		unshown:     map[string]bool{},
 		slept:       map[string]sleep{},
+		answeredAt:  map[string]time.Time{},
 		restarts:    map[string]restart{},
 		restartDue:  make(chan struct{}, 1),
 		moves:       map[string]move{},

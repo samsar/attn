@@ -36,6 +36,9 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 		s.stored(err, now)
 		return s.settle(usageChanged, now)
 	}
+	// Only a view the agents took in counts as answered, and they take it
+	// whether or not attn.db does.
+	s.noteAnswers(snap, now)
 	b.samples = s.samples
 	s.hostPositions(b, snap.Hosts, now)
 	s.lookAtPrompts(snap, b)
@@ -224,7 +227,7 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 		if a.run != "" && !s.strays[a.run] {
 			on := s.reachOf(a.rec.Host)
 			if !on.answers {
-				next[id] = away(a, on.host)
+				next[id] = away(a, on.host, s.answeredAt[a.rec.Host])
 				continue
 			}
 			a = a.back()
