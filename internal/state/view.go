@@ -290,7 +290,7 @@ func detail(a agent, st model.State) string {
 		switch {
 		case a.reminds():
 			return detailDue
-		case a.unresumed() && strings.HasSuffix(a.rec.ResumeFailed, resumesThere):
+		case a.unresumed() && strings.HasPrefix(a.rec.ResumeFailed, lostOnHostPrefix):
 			// Not a resume that failed: attn resumes on another host once asked.
 			return a.rec.ResumeFailed
 		case a.unresumed():

@@ -379,18 +379,17 @@ func (s *State) forgetUnanswered(host string) {
 	}
 }
 
-// resumesThere ends what the card of an agent says whose run attn's tmux on
-// another host lost with its server: no resume failed, so the card says it
-// as is.
-const resumesThere = ": u resumes it there"
+// lostOnHostPrefix begins what the card of an agent says whose run attn's
+// tmux on another host lost with its server: the card says it as is.
+const lostOnHostPrefix = "lost with attn's tmux on "
 
 // lostOnHost writes to b that lost, a run on host other than this Mac, was
 // lost with attn's tmux there. Its agent isn't resumed by itself: unless
-// you archived it, its card says so, and that u resumes it there. Callers
+// you archived it, its card says so and that u resumes it there. Callers
 // hold mu.
 func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
 	// First, so the log says how the host lost a run whatever its agent.
-	words := s.lostWords(host)
+	how := s.lostHow(host)
 	if lost.AgentID == "" {
 		s.log.Info("a run attn's tmux lost on a host had no agent: Claude never listed it", "host", host, "run", lost.RunID)
 		return
@@ -404,37 +403,42 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 		s.log.Info("an agent attn's tmux lost on a host goes on", "agent", a.rec.ID, "run", lost.RunID, "why", why)
 		return
 	}
-	why := Reason{Cause: CauseLost, Text: words + resumesThere}
+	why := Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + how + ": u resumes it there"}
 	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, why, now)
 }
 
 // sleep is a host's machine as last seen stopped or asleep while the host
-// didn't answer, and since when; warned says the log has said the host came
-// back from asleep without attn's tmux.
+// didn't answer, and since when; logged says the log has said how the host
+// came back without attn's tmux.
 type sleep struct {
 	state  model.MachineState
 	since  time.Time
-	warned bool
+	logged bool
 }
 
-// lostWords says how a run of attn's on host was lost, by how host's machine
-// last slept: when it stopped, or while asleep, which a pause that keeps
-// memory shouldn't lose, so the log says that once; else with attn's tmux.
-// Callers hold mu.
-func (s *State) lostWords(host string) string {
-	switch n, ok := s.slept[host]; {
-	case ok && n.state == model.MachineStopped:
-		return "lost when " + host + " stopped at " + clock(n.since)
-	case ok && n.state == model.MachineAsleep:
-		if !n.warned {
-			n.warned = true
-			s.slept[host] = n
-			s.log.Warn("a host came back from asleep without attn's tmux: its provider's pause didn't keep its memory", "host", host)
-		}
-		return "lost while " + host + " was asleep"
-	default:
-		return "lost with attn's tmux on " + host
+// lostHow says how a run of attn's on host was lost, beyond with attn's
+// tmux there, by how host's machine last slept: when it stopped, dated, as
+// attn.db keeps the words for good; while it was asleep, which a pause that
+// keeps memory shouldn't lose; else nothing. The log says either once per
+// note. Callers hold mu.
+func (s *State) lostHow(host string) string {
+	n, ok := s.slept[host]
+	if !ok {
+		return ""
 	}
+	if !n.logged {
+		n.logged = true
+		s.slept[host] = n
+		if n.state == model.MachineAsleep {
+			s.log.Warn("a host came back from asleep without attn's tmux: its provider's pause didn't keep its memory", "host", host)
+		} else {
+			s.log.Info("a host came back from a stop without attn's tmux: a stop ends it", "host", host)
+		}
+	}
+	if n.state == model.MachineAsleep {
+		return " while its machine was asleep"
+	}
+	return " when its machine stopped on " + n.since.Local().Format("Jan 2 15:04")
 }
 
 // noteSleeps notes each host of snap that doesn't answer whose machine is

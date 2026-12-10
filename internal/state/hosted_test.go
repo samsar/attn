@@ -1346,9 +1346,10 @@ func (f *fixture) lostAs(id, want string) bool {
 }
 
 // A run attn hosts on a host whose machine stopped is lost with attn's tmux
-// there, judged once the host answers again: its card says when the host
-// stopped, and that u resumes it there. Judged before the poll has seen its
-// run end, it waits, its words with it.
+// there, judged once the host answers again: its card says when the machine
+// stopped, by day and time, since attn.db keeps the words for good, and that
+// u resumes it there; the log says it once. Judged before the poll has seen
+// its run end, it waits, its words with it.
 func TestLostAfterAStop(t *testing.T) {
 	f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"))
 	stopped := t0.Add(time.Minute)
@@ -1360,9 +1361,13 @@ func TestLostAfterAStop(t *testing.T) {
 	}
 	f.Apply(onBox(answering), t0.Add(3*time.Minute))
 	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(4*time.Minute))
-	if want := "lost when box stopped at " + clock(stopped) + ": u resumes it there"; !f.lostAs(boxed("pid:7:7"), want) {
+	if want := "lost with attn's tmux on box when its machine stopped on " + stopped.Local().Format("Jan 2 15:04") + ": u resumes it there"; !f.lostAs(boxed("pid:7:7"), want) {
 		a, _ := f.agentByID(boxed("pid:7:7"))
 		t.Errorf("after the stop: %s, %q, %v; events %+v; want %q", a.State, a.Detail, a.Actions, f.rec.eventsOf(a.ID, store.EventResumeFailed), want)
+	}
+	const said = `"level":"INFO","msg":"a host came back from a stop without attn's tmux: a stop ends it","host":"box"}`
+	if n := strings.Count(f.logs.String(), said); n != 1 {
+		t.Errorf("said %d times, want once:\n%s", n, f.logs.String())
 	}
 }
 
@@ -1399,7 +1404,7 @@ func TestLostWhileAsleep(t *testing.T) {
 	f.Apply(onBox(answering), t0.Add(3*time.Minute))
 	f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(3*time.Minute))
 	for _, key := range []string{"pid:7:7", "pid:8:8"} {
-		if want := "lost while box was asleep: u resumes it there"; !f.lostAs(boxed(key), want) {
+		if want := "lost with attn's tmux on box while its machine was asleep: u resumes it there"; !f.lostAs(boxed(key), want) {
 			a, _ := f.agentByID(boxed(key))
 			t.Errorf("%s: %s, %q; want %q", key, a.State, a.Detail, want)
 		}
