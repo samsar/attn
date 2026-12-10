@@ -25,7 +25,9 @@ func onBox(t *testing.T, set func(*model.Agent)) fixture {
 	return f
 }
 
-// unknownOnBox has a show unknown, saying words, its machine machine.
+// unknownOnBox has a show unknown, saying words, its machine machine. The
+// row stays where it is: the daemon puts an unknown agent in Needs you,
+// just below those that block on you, as this one does.
 func unknownOnBox(machine model.MachineState, words string) func(*model.Agent) {
 	return func(a *model.Agent) {
 		a.State, a.Activity, a.Because, a.Pending, a.Detail = model.StateUnknown, model.ActivityUnknown, "", nil, words
@@ -85,17 +87,23 @@ func TestMachineWord(t *testing.T) {
 }
 
 // Enter, o and b on an agent kept as it was while its host's machine sleeps
-// open nothing, and say where it is.
+// open nothing, and say where it is; so on one marked with a machine state
+// this board doesn't know (a newer daemon's, read as unknown), in words of
+// its own.
 func TestEnterOnASleepingHost(t *testing.T) {
-	for _, key := range []string{"enter", "o", "b"} {
-		m, api, here, _ := remoteModel(t)
-		a := &m.board.Columns[0].Rows[1]
-		a.Machine, a.MachineSince = model.MachineAsleep, slept
-		m.rows[m.col] = 1
-		m, cmd := pressCmd(t, m, key)
-		const want = "“token refresh, safely” is with box, asleep since 11:40:00"
-		if cmd != nil || len(here.opened) != 0 || len(api.acts) != 0 || len(m.toasts) != 1 || !strings.HasPrefix(m.toasts[0].text, want) {
-			t.Errorf("%s: cmd %v, opened %q, toasts %+v; want only %q", key, cmd != nil, here.opened, m.toasts, want)
+	for machine, want := range map[model.MachineState]string{
+		model.MachineAsleep:  "“token refresh, safely” is with box, asleep since 11:40:00",
+		model.MachineUnknown: "“token refresh, safely” is with box, which isn't answering",
+	} {
+		for _, key := range []string{"enter", "o", "b"} {
+			m, api, here, _ := remoteModel(t)
+			a := &m.board.Columns[0].Rows[1]
+			a.Machine, a.MachineSince = machine, slept
+			m.rows[m.col] = 1
+			m, cmd := pressCmd(t, m, key)
+			if cmd != nil || len(here.opened) != 0 || len(api.acts) != 0 || len(m.toasts) != 1 || !strings.HasPrefix(m.toasts[0].text, want) {
+				t.Errorf("%s, %s: cmd %v, opened %q, toasts %+v; want only %q", machine, key, cmd != nil, here.opened, m.toasts, want)
+			}
 		}
 	}
 }

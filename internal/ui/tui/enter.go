@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -345,10 +346,11 @@ func (m Model) openTab(a model.Agent) (tea.Model, tea.Cmd) {
 }
 
 // enters reports whether Enter, o and b open a, an agent on another host:
-// one attn started there, live, its host answering. One shown as it was
-// while its host's machine sleeps is out of reach.
+// one attn started there, live, its host answering. One marked with its
+// host's machine, which the daemon does only while the host doesn't answer,
+// is out of reach, whatever the machine's state.
 func enters(a model.Agent) bool {
-	return a.Hosted() && live(a) && a.Activity != model.ActivityUnknown && machineWord(a.Machine) == ""
+	return a.Hosted() && live(a) && a.Activity != model.ActivityUnknown && a.Machine == ""
 }
 
 // remoteNoTab says why a, an agent on another host, doesn't open: it has
@@ -358,8 +360,9 @@ func remoteNoTab(a model.Agent) string {
 	switch {
 	case !live(a):
 		return quote(a.Title) + " on " + a.Host + " has ended: u resumes it there"
-	case machineWord(a.Machine) != "":
-		return quote(a.Title) + " is " + machineText(a)
+	case a.Machine != "":
+		// A machine state this board doesn't know has no words of its own.
+		return quote(a.Title) + " is " + cmp.Or(machineText(a), "with "+a.Host+", which isn't answering")
 	case a.Activity == model.ActivityUnknown:
 		return quote(a.Title) + " is " + a.Detail
 	}
