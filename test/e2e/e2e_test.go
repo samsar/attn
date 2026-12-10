@@ -608,8 +608,14 @@ func stopDaemon(t *testing.T, bin string, env []string, h home.Home, pid int) {
 
 func buildAttn(t *testing.T) string {
 	t.Helper()
+	return buildAttnTagged(t, "")
+}
+
+// buildAttnTagged is buildAttn with the build tags tags, none where empty.
+func buildAttnTagged(t *testing.T, tags string) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "attn")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "github.com/samsar/attn")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", tags, "-o", bin, "github.com/samsar/attn")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build attn: %v\n%s", err, out)
 	}

@@ -66,10 +66,11 @@ build:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn-linux-arm64 .
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn .
 
-## test: run unit tests under -race (no network, never the real claude)
+## test: run unit tests under -race (no network, never the real claude), and the providers' again with the fake provider built in
 .PHONY: test
 test:
 	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) ./...
+	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=attnfake ./internal/provider/...
 
 ## test-e2e: run the end-to-end test (builds attn, drives it against a fake claude)
 .PHONY: test-e2e
