@@ -770,6 +770,9 @@ func (specHosts) Hosts() []model.Host {
 			ProviderFailing: "exe.dev unreachable"},
 		{Name: "gone", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "exe lists no gone since 10:42: attn host forget gone once it's gone",
 			Provider: "exe", Machine: "gone", MachineState: model.MachineMissing, MachineSince: testStart},
+		{Name: "typo", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow,
+			Why:      "exe lists no tpyo, typo's machine: check its name in config.yaml, or attn host remove typo --forget once it's gone",
+			Provider: "exe", Machine: "tpyo", MachineState: model.MachineUnknown, MachineSince: testStart, MachineUnlisted: true},
 	}
 }
 

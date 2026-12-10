@@ -5302,6 +5302,9 @@ components:
         machine_why:
           type: string
           description: Its provider's own words on its machine's state, redacted (a status word attn doesn't know, an error's why).
+        machine_unlisted:
+          type: boolean
+          description: A provider host's provider answers, but its lists don't name the host's machine, whose state attn doesn't know (`machine_state` `unknown`); its name in config.yaml may be wrong. Absent otherwise.
         provider_failing:
           type: string
           description: Why a provider host's provider isn't answering, redacted, while attn holds its hosts for it (five lists in a row failed, or one that needs you); absent while it answers.

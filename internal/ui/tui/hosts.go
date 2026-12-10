@@ -279,9 +279,9 @@ func (m Model) hostProblems(h model.Host) []problem {
 }
 
 // machineProblems is what is wrong with a provider host's machine that
-// isn't running: missing, in error, or in a state attn doesn't know; and,
-// merely so, what wakes one asleep or stopped, or that attn waits for one
-// starting.
+// isn't running: missing, in error, unlisted, or in a state attn doesn't
+// know; and, merely so, what wakes one asleep or stopped, or that attn
+// waits for one starting or not listed yet.
 func machineProblems(h model.Host) []problem {
 	switch h.MachineState {
 	case model.MachineAsleep:
@@ -300,7 +300,10 @@ func machineProblems(h model.Host) []problem {
 		why := cmp.Or(h.MachineWhy, "as "+h.Provider+" says")
 		return []problem{{"in error: " + why, h.Provider + " says " + h.Name + " is in error: " + why, noAnswer}}
 	case model.MachineUnknown:
-		if h.MachineWhy == "" {
+		switch {
+		case h.MachineUnlisted:
+			return []problem{{h.Provider + " lists no " + h.Machine, h.Why, toFix}}
+		case h.MachineWhy == "":
 			return []problem{{"not listed yet", h.Why, merelySo}}
 		}
 		return []problem{{h.Provider + " says " + h.MachineWhy, h.Why, toFix}}

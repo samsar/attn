@@ -284,7 +284,8 @@ func TestHostsServeTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	yaml := "hosts:\n  sb:\n    provider: fake\n    machine: m1\n    ssh: " + planted + "@box.example\n" +
-		"  sb2:\n    provider: fake\n    machine: m2\n  lab:\n    exec: [/usr/bin/false]\n  ghost:\n    provider: nosuch\n    machine: g1\n"
+		"  sb2:\n    provider: fake\n    machine: m2\n  sb3:\n    provider: fake\n    machine: m3\n  lab:\n    exec: [/usr/bin/false]\n" +
+		"  ghost:\n    provider: nosuch\n    machine: g1\n"
 	if err := os.WriteFile(h.Config(), []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +324,9 @@ func TestHostsServeTheMachine(t *testing.T) {
 		}
 		if sb2.Kind != model.HostKindExec || sb2.MachineState != model.MachineRunning || sb2.Location != "m2 (ams)" || sb2.Ours {
 			t.Errorf("sb2 %+v", sb2)
+		}
+		if sb3 := byName["sb3"]; sb3.MachineState != model.MachineUnknown || !sb3.MachineUnlisted || sb.MachineUnlisted || sb2.MachineUnlisted {
+			t.Errorf("sb3, which no list names: %+v", sb3)
 		}
 		if lab := byName["lab"]; lab.Kind != model.HostKindExec || lab.Provider != "" || lab.MachineState != "" {
 			t.Errorf("lab %+v", lab)

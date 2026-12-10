@@ -115,12 +115,15 @@ type Host struct {
 	// Location is where a provider host's machine is, in its provider's
 	// words (box (lon)), and MachineKind what kind it is (standalone);
 	// Ours says this attn made it; MachineWhy is the provider's words on
-	// its state; ProviderFailing why its provider isn't answering, while
-	// attn holds its hosts for it. Each is absent for any other host.
+	// its state; MachineUnlisted says its provider's lists don't name its
+	// machine, whose state attn doesn't know; ProviderFailing why its
+	// provider isn't answering, while attn holds its hosts for it. Each is
+	// absent for any other host.
 	Location        string `json:"location,omitempty"`
 	MachineKind     string `json:"machine_kind,omitempty"`
 	Ours            bool   `json:"ours,omitempty"`
 	MachineWhy      string `json:"machine_why,omitempty"`
+	MachineUnlisted bool   `json:"machine_unlisted,omitempty"`
 	ProviderFailing string `json:"provider_failing,omitempty"`
 	// Kept and Tmux are what the node's last handshake said of how it runs.
 	Kept *HostKept `json:"kept,omitempty"`

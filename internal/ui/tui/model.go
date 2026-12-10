@@ -554,7 +554,7 @@ func cleanHosts(hosts []model.Host) []model.Host {
 		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home),
 			Provider: clean(h.Provider), Machine: clean(h.Machine), MachineState: h.MachineState, MachineSince: h.MachineSince, LeftS: h.LeftS,
 			Location: clean(h.Location), MachineKind: clean(h.MachineKind), Ours: h.Ours, MachineWhy: clean(h.MachineWhy),
-			ProviderFailing: clean(h.ProviderFailing)}
+			MachineUnlisted: h.MachineUnlisted, ProviderFailing: clean(h.ProviderFailing)}
 		if n := h.Node; n != nil {
 			c.Node = &model.HostNode{ID: clean(n.ID), Machine: clean(n.Machine), OS: clean(n.OS), Arch: clean(n.Arch),
 				Version: clean(n.Version), Commit: clean(n.Commit), Hash: clean(n.Hash), SkewMS: n.SkewMS}

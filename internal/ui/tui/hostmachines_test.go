@@ -127,6 +127,33 @@ func TestHostsMachineColors(t *testing.T) {
 	}
 }
 
+// A machine its provider's lists don't name says so in the needs-you
+// color, as config.yaml's name for it may be wrong, its details the why;
+// one its provider hasn't listed yet is merely not listed yet.
+func TestHostsUnlistedMachine(t *testing.T) {
+	m, api := viewsModel(t, 240, 40)
+	local, _ := someMachines()
+	at := testNow.Add(-time.Hour)
+	unlisted := model.Host{Name: "sbx", Kind: model.HostKindNone, State: model.HostOffline, Since: at, Provider: "exe", Machine: "sbx-3fa9c2",
+		MachineState: model.MachineUnknown, MachineUnlisted: true,
+		Why: "exe lists no sbx-3fa9c2, sbx's machine: check its name in config.yaml, or attn host remove sbx --forget once it's gone"}
+	unheard := model.Host{Name: "sby", Kind: model.HostKindNone, State: model.HostOffline, Since: at, Provider: "exe", Machine: "sby-3fa9c2",
+		MachineState: model.MachineUnknown, Why: "waiting for exe to say how attn reaches it"}
+	api.mu.Lock()
+	api.local, api.hosts = &local, []model.Host{unlisted, unheard}
+	api.mu.Unlock()
+	m = switchBy(t, run(t, m, m.fetchCmd()), "3")
+	for text, want := range map[string]any{"exe lists no sbx-3fa9c2": m.pal.needs, "not listed yet": m.pal.subtle} {
+		if got := styleAt(t, m, text).Fg; fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%q in %v, want %v", text, got, want)
+		}
+	}
+	screen := ansi.Strip(switchBy(t, onHost(t, m, "sbx"), "d").View().Content)
+	if !strings.Contains(screen, "why       exe lists no sbx-3fa9c2, sbx's machine: check its name in config.yaml") {
+		t.Errorf("sbx's details lack the why:\n%s", screen)
+	}
+}
+
 // Hosts with a provider host in each state, and each one's details.
 func TestHostsMachinesGolden(t *testing.T) {
 	m := machinesModel(t, 120, 32)

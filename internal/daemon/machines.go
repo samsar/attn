@@ -364,6 +364,7 @@ func (m *machineHost) Status() model.Host {
 		st.LeftS = int64(max(seen.Left-time.Since(seen.At), 0) / time.Second)
 	}
 	st.Location, st.MachineKind, st.Ours, st.MachineWhy, st.ProviderFailing = seen.Location, seen.Kind, seen.Ours, seen.Why, seen.Failing
+	st.MachineUnlisted = seen.Unlisted
 	return st
 }
 
