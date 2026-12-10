@@ -532,25 +532,46 @@ func TestAnAsleepHostsAgents(t *testing.T) {
 }
 
 // A kept view stands only for a machine seen asleep within keptWithin of
-// its host's last answer. One that ran unseen longer first may have moved
-// on: offline with its machine running, this Mac asleep meanwhile, or woken
-// and asleep again before its host answered. Its agents then say only
-// where they are, the busy one too, marked, their since kept.
+// when its host's last answer was read. One that ran unseen longer first
+// may have moved on: offline with its machine running, this Mac asleep
+// meanwhile, its view read before the sleep and held as answering after it
+// (its machine listed asleep before the stream drops, or after), or woken
+// and asleep again before its host answered. Its agents then say only where
+// they are, the busy one too, marked, their since kept.
 func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
-	running := func(at time.Time) node.Host { return boxMachine(model.MachineRunning, at) }
-	asleep := func(at time.Time) node.Host { return boxMachine(model.MachineAsleep, at) }
-	edge := t0.Add(keptWithin)
+	// seen is the box as its machine is seen at its since.
+	type seen struct {
+		box node.Host
+		at  time.Time
+	}
+	running := func(at time.Time) seen { return seen{boxMachine(model.MachineRunning, at), at} }
+	asleep := func(at time.Time) seen { return seen{boxMachine(model.MachineAsleep, at), at} }
+	// held is the box answering at at with its view read at t0, its machine
+	// as machine says.
+	held := func(at time.Time, machine seen) seen {
+		h := machine.box
+		h.Answering, h.Since, h.Harnesses, h.ReadAt = true, t0, []string{"claude"}, t0
+		return seen{h, at}
+	}
+	edge, woke := t0.Add(keptWithin), t0.Add(14*time.Hour)
 	for _, c := range []struct {
 		name string
-		// Each applied at its machine's since; the last is asleep.
-		steps []node.Host
+		// The last is asleep.
+		steps []seen
 		kept  bool
 	}{
-		{"asleep soon after", []node.Host{running(t0.Add(time.Minute)), asleep(edge)}, true},
-		{"asleep just too late", []node.Host{running(t0.Add(time.Minute)), asleep(edge.Add(time.Second))}, false},
-		{"running unseen for hours", []node.Host{running(t0.Add(time.Minute)), running(t0.Add(3 * time.Hour)), asleep(t0.Add(3 * time.Hour))}, false},
-		{"this Mac asleep overnight", []node.Host{running(t0.Add(14 * time.Hour)), asleep(t0.Add(14*time.Hour + 40*time.Second))}, false},
-		{"woken and asleep again unseen", []node.Host{asleep(t0.Add(time.Minute)), running(t0.Add(2 * time.Hour)), asleep(t0.Add(2*time.Hour + time.Minute))}, false},
+		{"asleep soon after", []seen{running(t0.Add(time.Minute)), asleep(edge)}, true},
+		{"asleep just too late", []seen{running(t0.Add(time.Minute)), asleep(edge.Add(time.Second))}, false},
+		{"running unseen for hours", []seen{running(t0.Add(time.Minute)), running(t0.Add(3 * time.Hour)), asleep(t0.Add(3 * time.Hour))}, false},
+		{"offline as this Mac wakes", []seen{running(woke), asleep(woke.Add(40 * time.Second))}, false},
+		{"held as this Mac wakes, then listed asleep", []seen{held(woke, running(t0)), asleep(woke.Add(40 * time.Second))}, false},
+		{
+			"listed asleep while held as this Mac wakes",
+			[]seen{held(woke.Add(5*time.Second), asleep(woke.Add(5*time.Second))), {boxMachine(model.MachineAsleep, woke.Add(5*time.Second)), woke.Add(30 * time.Second)}},
+			false,
+		},
+		{"held after a pause, then listed asleep", []seen{held(t0.Add(20*time.Second), running(t0)), asleep(t0.Add(40 * time.Second))}, true},
+		{"woken and asleep again unseen", []seen{asleep(t0.Add(time.Minute)), running(t0.Add(2 * time.Hour)), asleep(t0.Add(2*time.Hour + time.Minute))}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -561,10 +582,14 @@ func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
 			for _, id := range []string{waiting, working} {
 				was[id], _ = f.agentByID(id)
 			}
-			for _, h := range c.steps {
-				f.Apply(onBox(h), h.MachineSince)
+			for _, s := range c.steps {
+				if s.box.Answering {
+					f.Apply(onBox(s.box, asks, busy), s.at)
+					continue
+				}
+				f.Apply(onBox(s.box), s.at)
 			}
-			slept := c.steps[len(c.steps)-1].MachineSince
+			slept := c.steps[len(c.steps)-1].box.MachineSince
 			want := map[string]string{waiting: was[waiting].Detail, working: "frozen mid-turn on box since " + clock(slept)}
 			if !c.kept {
 				where := "with box, asleep since " + clock(slept)

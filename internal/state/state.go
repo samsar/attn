@@ -94,9 +94,9 @@ type State struct {
 	health node.Health
 	// hosts is how each host the node holds beside its own is answering, per
 	// its last snapshot (node.Snapshot's Hosts); a host's agents are judged by
-	// it (observes, reachOf). answeredAt is when each last answered with a
-	// view that stands, by host: how soon its machine slept after it says
-	// whether its agents' kept views still stand (hosts.go, asleep).
+	// it (observes, reachOf). answeredAt is when the last view that stands
+	// each answered with was read, by host: how soon its machine slept after
+	// it says whether its agents' kept views still stand (hosts.go, asleep).
 	hosts      []node.Host
 	answeredAt map[string]time.Time
 	trust      model.Trust

@@ -122,7 +122,7 @@ func asUnknown(a agent, detail string) agent {
 }
 
 // away returns a, whose run is open on host h, which doesn't answer and
-// last answered with a view that stands at answered, as shown meanwhile. It
+// whose last view that stands was read at answered, as shown meanwhile. It
 // keeps how a was last shown while h answered. Where h's machine isn't
 // running, a is marked with it and says what that means for it: on an
 // asleep one, as it was (asleep); on one stopped, starting, missing or in
@@ -153,18 +153,19 @@ func away(a agent, h node.Host, answered time.Time) agent {
 	return asUnknown(a, notAnswering(h))
 }
 
-// keptWithin is how soon after its host last answered with a view that
-// stands a machine must be seen asleep for its agents to show as they were
-// then: past it, the machine may have run unseen long enough for them to
-// move on. It covers noticing a drop and its provider's next list or two.
+// keptWithin is how soon after its host's last view that stands was read a
+// machine must be seen asleep for its agents to show as they were then:
+// past it, the machine may have run unseen long enough for them to move on.
+// It covers noticing a drop and its provider's next list or two.
 const keptWithin = 5 * time.Minute
 
 // asleep returns a, whose host h doesn't answer, its machine asleep with
 // its memory kept: as a was last shown while h answered, since nothing
 // there can change, but a running one frozen, never running. It says only
 // where it is where nothing it showed stands: its machine slept more than
-// keptWithin after h last answered (answered), or it wasn't shown live
-// since the daemon started, which keeps no run's activity.
+// keptWithin after h's last view that stands was read (answered), or it
+// wasn't shown live since the daemon started, which keeps no run's
+// activity.
 func asleep(a agent, h node.Host, answered time.Time) agent {
 	last := a.lastLive
 	if answered.IsZero() || h.MachineSince.Sub(answered) > keptWithin {
@@ -183,13 +184,20 @@ func asleep(a agent, h node.Host, answered time.Time) agent {
 	}
 }
 
-// noteAnswers notes, at now, each host of snap that answers with a view
-// that stands. Callers hold mu.
+// noteAnswers notes when the view each host of snap answers with, one that
+// stands, was read, else now: not when it is taken in, since a view read
+// before the Mac slept reads as answering after it wakes, until its stream
+// drops. Callers hold mu.
 func (s *State) noteAnswers(snap node.Snapshot, now time.Time) {
 	for _, h := range snap.Hosts {
-		if h.Answering && !h.Stale {
-			s.answeredAt[h.Name] = now
+		if !h.Answering || h.Stale {
+			continue
 		}
+		at := now
+		if read := stamp(h.ReadAt); !read.IsZero() && read.Before(now) {
+			at = read
+		}
+		s.answeredAt[h.Name] = at
 	}
 }
 
