@@ -497,6 +497,58 @@ func TestMissing(t *testing.T) {
 	})
 }
 
+// A machine good lists lack while attn doesn't know its state is unlisted,
+// and listed as one at rest, every five minutes, its host offline though
+// it is: listing sooner won't bring it. A list that names it ends that; a
+// machine named before keeps its state, and one named in a word attn
+// doesn't know is no unlisted one.
+func TestUnlisted(t *testing.T) {
+	stranger := provider.Machine{ID: "x9", State: model.MachineRunning}
+	unlisted := func(w *watching) bool {
+		s, _ := w.machines.Get("sb1")
+		return s.Unlisted
+	}
+	synctest.Test(t, func(t *testing.T) {
+		fake := fakeWith(stranger)
+		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": fake}, 0)
+		w.conns.set("sb1", model.HostOffline)
+		w.run(t)
+		if w.state("sb1") != model.MachineUnknown || !unlisted(w) {
+			t.Fatalf("lacked by the first list: %s, unlisted %t", w.state("sb1"), unlisted(w))
+		}
+		after(4*time.Minute + 59*time.Second)
+		if lists(fake) != 1 {
+			t.Errorf("offline, unlisted, before five minutes: %d lists", lists(fake))
+		}
+		after(time.Second)
+		if lists(fake) != 2 || !unlisted(w) {
+			t.Errorf("offline, unlisted, at five minutes: %d lists, unlisted %t", lists(fake), unlisted(w))
+		}
+		fake.Set([]provider.Machine{running, stranger}, nil)
+		after(5 * time.Minute)
+		if w.state("sb1") != model.MachineRunning || unlisted(w) {
+			t.Errorf("named: %s, unlisted %t", w.state("sb1"), unlisted(w))
+		}
+		fake.Set([]provider.Machine{stranger}, nil)
+		after(time.Minute)
+		if lists(fake) != 4 || w.state("sb1") != model.MachineRunning || unlisted(w) {
+			t.Errorf("offline, running, lacked: %d lists, %s, unlisted %t", lists(fake), w.state("sb1"), unlisted(w))
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		hibernating := running
+		hibernating.State, hibernating.Why = model.MachineUnknown, "hibernating"
+		fake := fakeWith(hibernating)
+		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": fake}, 0)
+		w.conns.set("sb1", model.HostOffline)
+		w.run(t)
+		after(time.Minute)
+		if lists(fake) != 2 || unlisted(w) {
+			t.Errorf("offline, in a word attn doesn't know: %d lists, unlisted %t", lists(fake), unlisted(w))
+		}
+	})
+}
+
 // One provider's list hanging delays no other's.
 func TestProvidersAreIsolated(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

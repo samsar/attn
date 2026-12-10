@@ -16,12 +16,12 @@ import (
 )
 
 // The watcher's cadence: a provider is listed every minute while one of
-// its hosts is connecting, or offline with its machine running or
-// unknown, else every five; after a failure, after 1, 2, 4, then 8
-// minutes, or the provider's retry-after where longer, an hour at most;
-// every 15 minutes while its breaker is open, or its retry-after where
-// longer; and every 10 s through a look's burst. Each wait but the
-// burst's moves by up to ±20%.
+// its hosts is connecting, or offline with its machine running, or
+// unknown while lists name it; else every five; after a failure, after 1,
+// 2, 4, then 8 minutes, or the provider's retry-after where longer, an
+// hour at most; every 15 minutes while its breaker is open, or its
+// retry-after where longer; and every 10 s through a look's burst. Each
+// wait but the burst's moves by up to ±20%.
 const (
 	listSoon      = time.Minute
 	listLater     = 5 * time.Minute
@@ -351,7 +351,7 @@ func (r *round) sameAccount(p *watched, machines []Machine, byID map[string]Mach
 // lacked counts a good list lacking host's machine, where it is of the
 // same account, and calls it missing once missingAfter such lists over
 // missingOver have lacked it. Meanwhile it is as it was: unknown where
-// never listed.
+// never listed, and unlisted while unknown.
 func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount bool, now time.Time) {
 	seen, known := w.o.Machines.Get(host)
 	if !known {
@@ -374,6 +374,7 @@ func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount
 		a.declared = true
 		seen.State, seen.Why = model.MachineMissing, ""
 	}
+	seen.Unlisted = seen.State == model.MachineUnknown
 	w.put(p, host, seen)
 }
 
@@ -389,7 +390,8 @@ func (w *Watcher) put(p *watched, host string, seen Seen) {
 // wellEvery is the wait after a good list: through a look's burst while
 // its machine is starting or missing, 10 s; with a host connecting, or
 // offline with its machine running or unknown, a minute; else five, as
-// asleep, stopped and missing change only when someone acts. Every
+// asleep, stopped and missing change only when someone acts, and an
+// unknown machine good lists lack won't come back by listing sooner. Every
 // replaces each where set.
 func (w *Watcher) wellEvery(p *watched, r *round) time.Duration {
 	if r.burstHost != "" {
@@ -408,7 +410,7 @@ func (w *Watcher) wellEvery(p *watched, r *round) time.Duration {
 		case model.HostConnecting:
 			return w.o.Jitter(listSoon)
 		case model.HostOffline:
-			if seen.State == model.MachineRunning || seen.State == model.MachineUnknown || seen.State == "" {
+			if seen.State == model.MachineRunning || (seen.State == model.MachineUnknown || seen.State == "") && !seen.Unlisted {
 				return w.o.Jitter(listSoon)
 			}
 		case model.HostConnected, model.HostRefused, model.HostUpgrading:

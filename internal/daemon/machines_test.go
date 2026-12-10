@@ -104,6 +104,8 @@ func TestOnlyRunningIsDialed(t *testing.T) {
 			{provider.Seen{State: model.MachineError, At: at}, "fake says sb is in error"},
 			{provider.Seen{State: model.MachineUnknown, At: at, Why: "hibernating"}, "fake says sb is hibernating, which attn doesn't know; it isn't dialed"},
 			{provider.Seen{State: model.MachineUnknown, At: at}, "fake doesn't say how sb is; it isn't dialed"},
+			{provider.Seen{State: model.MachineUnknown, At: at, Unlisted: true},
+				"fake lists no m1, sb's machine: check its name in config.yaml, or attn host remove sb --forget once it's gone"},
 			{provider.Seen{State: model.MachineRunning, At: at}, "waiting for fake to say how attn reaches it"},
 		} {
 			g.machines.Put("sb", c.seen)

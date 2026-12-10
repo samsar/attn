@@ -198,8 +198,8 @@ func (c *machineConn) heldWhy(seen provider.Seen, heard bool) string {
 }
 
 // MachineWhy is why attn doesn't reach host's machine in the state seen
-// says, its provider's last word, and since when where seen says: ""
-// while it runs.
+// says, its provider's last word, and since when where seen says, with
+// what to do where it is up to you: "" while it runs.
 func MachineWhy(host config.Host, seen provider.Seen) string {
 	name, p := host.Name, host.Provider
 	since := ""
@@ -223,6 +223,10 @@ func MachineWhy(host config.Host, seen provider.Seen) string {
 		}
 		return fmt.Sprintf("%s says %s is in error: %s", p, name, seen.Why)
 	case model.MachineUnknown:
+		if seen.Unlisted {
+			return fmt.Sprintf("%s lists no %s, %s's machine: check its name in config.yaml, or attn host remove %s --forget once it's gone",
+				p, host.Machine, name, name)
+		}
 	}
 	if seen.Why == "" {
 		return fmt.Sprintf("%s doesn't say how %s is; it isn't dialed", p, name)

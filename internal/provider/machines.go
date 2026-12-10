@@ -20,6 +20,10 @@ type Seen struct {
 	Left     time.Duration // as of At; zero for no deadline
 	Reach    *Reach        // nil until the provider said; never logged or served
 	Failing  string        // the provider failing: why, redacted; "" while it answers
+	// Unlisted is set while good lists lack a machine whose state attn
+	// doesn't know: its name may be wrong, or it is gone from an account
+	// where attn holds nothing else.
+	Unlisted bool
 }
 
 // Machines holds each provider host's Seen, by host name: the watcher
@@ -84,7 +88,7 @@ func (m *Machines) Changed(host string) <-chan struct{} {
 // which only time moves.
 func sameBeyondAt(a, b Seen) bool {
 	return a.State == b.State && a.Location == b.Location && a.Kind == b.Kind && a.Why == b.Why && a.Ours == b.Ours && a.Left == b.Left &&
-		a.Failing == b.Failing && a.Reach.same(b.Reach)
+		a.Failing == b.Failing && a.Unlisted == b.Unlisted && a.Reach.same(b.Reach)
 }
 
 // same reports whether r and o reach a machine the same way, nil for none.
