@@ -134,10 +134,10 @@ func fakeWith(machines ...provider.Machine) *providertest.Fake {
 
 // A provider is listed at once, then every minute while a host is
 // connecting, or offline with its machine running or unknown, and every
-// five otherwise; a host leaving connected lists it at once, at most once
-// a minute; a look lists it at once, then every 10 s while the machine is
-// starting, two minutes at most; looks within 10 s are one. Each wait
-// moves by up to ±20%.
+// five otherwise; a host leaving connected lists it at once, or, within a
+// minute of the last drop's list, once that minute is up; a look lists it
+// at once, then every 10 s while the machine is starting, two minutes at
+// most; looks within 10 s are one. Each wait moves by up to ±20%.
 func TestCadence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := fakeWith(running)
@@ -189,15 +189,30 @@ func TestCadence(t *testing.T) {
 		after(30 * time.Second)
 		w.w.Left("sb1")
 		synctest.Wait()
+		after(29 * time.Second)
 		if lists(fake) != 6 {
-			t.Errorf("a second drop within a minute listed: %d lists", lists(fake))
-		}
-		after(4*time.Minute + 29*time.Second)
-		if lists(fake) != 6 {
-			t.Errorf("offline, asleep, before five minutes: %d lists", lists(fake))
+			t.Errorf("a second drop within a minute listed before the minute was up: %d lists", lists(fake))
 		}
 		after(time.Second)
 		if lists(fake) != 7 {
+			t.Errorf("a second drop within a minute, once the minute is up: %d lists", lists(fake))
+		}
+		w.w.Left("sb1")
+		synctest.Wait()
+		after(59 * time.Second)
+		if lists(fake) != 7 {
+			t.Errorf("a drop within a minute of a deferred drop's list listed before the minute was up: %d lists", lists(fake))
+		}
+		after(time.Second)
+		if lists(fake) != 8 {
+			t.Errorf("a drop within a minute of a deferred drop's list, once the minute is up: %d lists", lists(fake))
+		}
+		after(4*time.Minute + 59*time.Second)
+		if lists(fake) != 8 {
+			t.Errorf("offline, asleep, before five minutes: %d lists", lists(fake))
+		}
+		after(time.Second)
+		if lists(fake) != 9 {
 			t.Errorf("offline, asleep, at five minutes: %d lists", lists(fake))
 		}
 
@@ -210,19 +225,19 @@ func TestCadence(t *testing.T) {
 		synctest.Wait()
 		w.w.Look("sb1")
 		synctest.Wait()
-		if lists(fake) != 8 {
+		if lists(fake) != 10 {
 			t.Errorf("a look, and another within 10 s: %d lists", lists(fake))
 		}
 		after(10 * time.Second)
 		after(10 * time.Second)
-		if lists(fake) != 10 {
+		if lists(fake) != 12 {
 			t.Errorf("the burst: %d lists", lists(fake))
 		}
 		fake.Set([]provider.Machine{running}, nil)
 		after(10 * time.Second)
 		w.conns.set("sb1", model.HostConnected)
 		after(10 * time.Second)
-		if lists(fake) != 11 || w.state("sb1") != model.MachineRunning {
+		if lists(fake) != 13 || w.state("sb1") != model.MachineRunning {
 			t.Errorf("the burst once running: %d lists, %s", lists(fake), w.state("sb1"))
 		}
 
@@ -501,7 +516,8 @@ func TestMissing(t *testing.T) {
 // and listed every five minutes as one at rest, though its host is
 // offline: listing sooner won't bring it. A list that names it ends that;
 // a machine named before keeps its state when lists lack it, and one
-// listed in a word attn doesn't know isn't unlisted.
+// listed in a word attn doesn't know isn't unlisted. The log says each
+// change once.
 func TestUnlisted(t *testing.T) {
 	stranger := provider.Machine{ID: "x9", State: model.MachineRunning}
 	unlisted := func(w *watching) bool {
@@ -524,10 +540,16 @@ func TestUnlisted(t *testing.T) {
 		if lists(fake) != 2 || !unlisted(w) {
 			t.Errorf("offline, unlisted, at five minutes: %d lists, unlisted %t", lists(fake), unlisted(w))
 		}
+		if n := strings.Count(w.logs.String(), `msg="machine unlisted" host=sb1 provider=fake machine=m1`); n != 1 {
+			t.Errorf("logged unlisted %d times, want once:\n%s", n, w.logs)
+		}
 		fake.Set([]provider.Machine{running, stranger}, nil)
 		after(5 * time.Minute)
 		if w.state("sb1") != model.MachineRunning || unlisted(w) {
 			t.Errorf("named: %s, unlisted %t", w.state("sb1"), unlisted(w))
+		}
+		if n := strings.Count(w.logs.String(), `msg="machine listed again" host=sb1 provider=fake machine=m1`); n != 1 {
+			t.Errorf("logged listed again %d times, want once:\n%s", n, w.logs)
 		}
 		fake.Set([]provider.Machine{stranger}, nil)
 		after(time.Minute)
@@ -701,6 +723,32 @@ func TestEvery(t *testing.T) {
 		after(10 * time.Second)
 		if lists(fake) != 11 {
 			t.Errorf("%d lists in 10 s", lists(fake))
+		}
+	})
+}
+
+// slow lists after a wait, as a provider whose CLI takes its time does.
+type slow struct {
+	*providertest.Fake
+	wait time.Duration
+}
+
+func (s slow) List(ctx context.Context) ([]provider.Machine, error) {
+	time.Sleep(s.wait)
+	return s.Fake.List(ctx)
+}
+
+// A list is dated by when it was asked, not answered, so one asked before
+// a host dropped never says how its machine is since; its machine's Since
+// is that time too.
+func TestAListIsDatedByItsAsking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		asked := time.Now()
+		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": slow{fakeWith(running), 3 * time.Second}}, 0)
+		w.run(t)
+		after(3 * time.Second)
+		if s, ok := w.machines.Get("sb1"); !ok || !s.At.Equal(asked) || !s.Since.Equal(asked) {
+			t.Errorf("seen %+v, want at and since %s, when it was asked", s, asked)
 		}
 	})
 }

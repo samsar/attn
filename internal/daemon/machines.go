@@ -163,6 +163,9 @@ type machineConn struct {
 	dest string
 	conn *sshconn.Conn
 	way  model.HostKind
+	// left is when the host last left connected: a stream that dies may
+	// be its machine pausing, which a list asked before can't say.
+	left time.Time
 }
 
 // clock is how a machine's since reads in its why: 10:42.
@@ -170,12 +173,18 @@ const clock = "15:04"
 
 // reach is the host's reach now, and the hold until it may change: its
 // ssh: override, else its provider's, while its provider says its machine
-// runs; else why it isn't dialed, a *wire.HeldError.
+// runs; else why it isn't dialed, a *wire.HeldError. A host that left
+// connected waits for a list asked since, unless its provider fails,
+// where heldWhy's rule holds instead.
 func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err error) {
-	until = c.machines.Changed(c.host.Name)
+	until, newer := c.machines.Changed(c.host.Name), c.machines.Heard(c.host.Name)
 	seen, heard := c.machines.Get(c.host.Name)
 	if why := c.heldWhy(seen, heard); why != "" {
 		return until, provider.Reach{}, &wire.HeldError{Why: why, Until: until}
+	}
+	if seen.Failing == "" && seen.At.Before(c.leftAt()) {
+		why := fmt.Sprintf("%s stopped answering: waiting for %s to say how its machine is", c.host.Name, c.host.Provider)
+		return newer, provider.Reach{}, &wire.HeldError{Why: why, Until: newer}
 	}
 	switch {
 	case c.host.SSH != "":
@@ -266,6 +275,20 @@ func (c *machineConn) Destination() string {
 	return c.dest
 }
 
+// leave notes that the host left connected at t.
+func (c *machineConn) leave(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.left = t
+}
+
+// leftAt is when the host last left connected, zero before it did.
+func (c *machineConn) leftAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.left
+}
+
 // kind is how the machine is reached now: ssh or exec, none before any.
 func (c *machineConn) kind() model.HostKind {
 	c.mu.Lock()
@@ -319,7 +342,8 @@ func (c *machineConn) sshTo(ctx context.Context, dest string) *sshconn.Conn {
 // machineHost is a provider host's node as the fleet holds it: its
 // Remote, its status filled from what its provider last said of its
 // machine, and its changes the Remote's and the machine's. A host leaving
-// connected has the watcher list its provider within seconds.
+// connected has the watcher list its provider, and isn't dialed again
+// until that list, or a later one, says how its machine is.
 type machineHost struct {
 	*wire.Remote
 	conn     *machineConn
@@ -356,7 +380,9 @@ func (m *machineHost) Run(ctx context.Context) error {
 }
 
 // forward signals Changed at each change of the Remote's or the
-// machine's, and tells the watcher when the host leaves connected.
+// machine's, and notes when the host leaves connected, for the gate and
+// the watcher. The Remote redials no sooner than its backoff's first
+// second after a drop, long after this notes it.
 func (m *machineHost) forward(ctx context.Context) {
 	name := m.Name()
 	connected := false
@@ -369,6 +395,7 @@ func (m *machineHost) forward(ctx context.Context) {
 		case <-m.Remote.Changed():
 			now := m.Remote.Status().State == model.HostConnected
 			if connected && !now {
+				m.conn.leave(time.Now())
 				m.left(name)
 			}
 			connected = now

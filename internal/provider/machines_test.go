@@ -27,7 +27,8 @@ func closed(c <-chan struct{}) bool {
 
 // Machines keeps each host's Seen: nothing before the first Put; Since the
 // At of the first answer that gave its state, kept while the state stays;
-// Changed closed by a Put that changes anything but At, and by no other.
+// Changed closed by a Put that changes anything but At, and by no other;
+// Heard by every Put, and by no other host's.
 func TestMachines(t *testing.T) {
 	m := provider.NewMachines()
 	if _, ok := m.Get("sb1"); ok {
@@ -71,8 +72,11 @@ func TestMachines(t *testing.T) {
 		{"running again", provider.Seen{State: model.MachineRunning, At: t0.Add(12 * time.Minute)}, true, t0.Add(12 * time.Minute)},
 	}
 	for _, step := range steps {
-		c := m.Changed("sb1")
+		c, heard := m.Changed("sb1"), m.Heard("sb1")
 		m.Put("sb1", step.seen)
+		if !closed(heard) {
+			t.Errorf("%s: Heard isn't closed", step.name)
+		}
 		s, _ := m.Get("sb1")
 		if closed(c) != step.changed || !s.Since.Equal(step.since) || !s.At.Equal(step.seen.At) || s.State != step.seen.State || s.Why != step.seen.Why ||
 			s.Location != step.seen.Location || s.Failing != step.seen.Failing || s.Left != step.seen.Left || s.Ours != step.seen.Ours ||
@@ -82,6 +86,11 @@ func TestMachines(t *testing.T) {
 	}
 	if s, _ := m.Get("other"); s.State != "" {
 		t.Errorf("another host: %+v", s)
+	}
+	other := m.Heard("other")
+	m.Put("sb1", provider.Seen{State: model.MachineRunning, At: t0.Add(13 * time.Minute)})
+	if closed(other) {
+		t.Error("a Put for sb1 closed another host's Heard")
 	}
 }
 

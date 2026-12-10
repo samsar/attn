@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -17,11 +19,13 @@ import (
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/provider/providertest"
+	"github.com/samsar/attn/internal/version"
 )
 
 // counting is a connection that counts its dials.
@@ -353,5 +357,177 @@ func TestHostsServeTheMachine(t *testing.T) {
 		cancel()
 		<-ran
 		<-ran
+	})
+}
+
+// pipeNode is a listener for a node served over in-memory pipes: each
+// Dial is a stream to it, the last one kept so a test can drop it.
+type pipeNode struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+	mu     sync.Mutex
+	last   net.Conn
+}
+
+func newPipeNode() *pipeNode {
+	return &pipeNode{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (p *pipeNode) Accept() (net.Conn, error) {
+	select {
+	case c := <-p.conns:
+		return c, nil
+	case <-p.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p *pipeNode) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
+}
+
+func (*pipeNode) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "unix"} }
+
+func (p *pipeNode) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	client, server := net.Pipe()
+	select {
+	case p.conns <- server:
+	case <-p.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	p.mu.Lock()
+	p.last = client
+	p.mu.Unlock()
+	return client, nil
+}
+
+// drop ends the last stream, as a machine pausing does.
+func (p *pipeNode) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_ = p.last.Close()
+}
+
+// throughTheGate dials node wherever the gate's conn would dial its
+// machine, counting each dial that goes out; a held one doesn't.
+type throughTheGate struct {
+	conn  *machineConn
+	node  *pipeNode
+	dials atomic.Int32
+}
+
+func (g *throughTheGate) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	if _, _, err := g.conn.reach(); err != nil {
+		return nil, err
+	}
+	g.dials.Add(1)
+	return g.node.Dial(ctx)
+}
+
+// A host that left connected isn't dialed again until a list asked since
+// says how its machine is: paused outside attn within a minute of an
+// earlier drop, whose list it waits up to that minute for, it is never
+// dialed, before that list or after it.
+func TestADropWaitsForANewerList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		discard := slog.New(slog.DiscardHandler)
+		fake := &providertest.Fake{About: provider.Info{Name: "fake"}, Machines: []provider.Machine{{ID: "m1", State: model.MachineRunning}},
+			Reaches: map[string]provider.Reach{"m1": *noDial}}
+		host := config.Host{Name: "sb", Provider: "fake", Machine: "m1"}
+		g := newGate(provider.ForHosts([]config.Host{host}, config.Providers{HandsOff: true}, provider.Registry{"fake": fake}, discard))
+		g.watcher = g.set.Watcher(provider.WatchOptions{Machines: g.machines, Connection: g.connection, Log: discard,
+			Jitter: func(d time.Duration) time.Duration { return d }})
+		conn := &machineConn{host: host, machines: g.machines, holds: func() bool { return g.watcher.Holds("sb") }, log: discard}
+		served := newPipeNode()
+		dialed := &throughTheGate{conn: conn, node: served}
+		m := &machineHost{conn: conn, machines: g.machines, left: g.watcher.Left, changed: make(chan struct{}, 1),
+			Remote: wire.NewRemote(wire.RemoteOptions{Name: "sb", Kind: model.HostKindNone, Conn: dialed, Provider: "fake", Machine: "m1",
+				MachineState: model.MachineUnknown, Version: version.Version, Commit: version.Commit, Log: discard})}
+		g.hosts["sb"] = m
+		srv := wire.NewServer(newGatedNode(), wire.Self(node.Info{ID: "n-0123456789ab", Host: "sb-machine"}, "0123abcd"), discard)
+		ctx, cancel := context.WithCancel(t.Context())
+		var running sync.WaitGroup
+		running.Go(func() { _ = srv.Serve(ctx, served) })
+		running.Go(func() { g.Run(ctx) })
+		running.Go(func() { _ = m.Run(ctx) })
+		defer func() {
+			cancel()
+			running.Wait()
+		}()
+		connected := func(what string, dials int32) {
+			t.Helper()
+			synctest.Wait()
+			if st := m.Status(); st.State != model.HostConnected || dialed.dials.Load() != dials {
+				t.Fatalf("%s: %s (%s), %d dials; want connected, %d", what, st.State, st.Why, dialed.dials.Load(), dials)
+			}
+		}
+		held := func(what, why string) {
+			t.Helper()
+			synctest.Wait()
+			if st := m.Status(); st.State != model.HostOffline || st.Why != why || dialed.dials.Load() != 2 {
+				t.Errorf("%s: %s (%s), %d dials; want offline (%s), never dialed again", what, st.State, st.Why, dialed.dials.Load(), why)
+			}
+		}
+		connected("the first list", 1)
+
+		// The first drop lists at once, which says it runs: dialed again.
+		time.Sleep(10 * time.Second)
+		served.drop()
+		time.Sleep(time.Second)
+		connected("after the first drop's list", 2)
+
+		// Paused outside attn 30 s on: the drop waits for a list.
+		time.Sleep(29 * time.Second)
+		fake.Set([]provider.Machine{{ID: "m1", State: model.MachineAsleep}}, nil)
+		served.drop()
+		time.Sleep(5 * time.Second)
+		held("before a list", "sb stopped answering: waiting for fake to say how its machine is")
+		time.Sleep(24 * time.Second)
+		held("a second before the minute", "sb stopped answering: waiting for fake to say how its machine is")
+		time.Sleep(time.Second)
+		held("the minute's list", "sb is asleep since "+time.Now().Local().Format(clock)+": attn host start sb wakes it")
+		time.Sleep(10 * time.Minute)
+		held("ten minutes on", "sb is asleep since "+time.Now().Add(-10*time.Minute).Local().Format(clock)+": attn host start sb wakes it")
+	})
+}
+
+// A host that left connected waits for a list asked since, not one
+// asked before and answered after; while its provider fails, step 2's
+// rule holds instead: held where a dial may wake its machine, else dialed
+// on its last running.
+func TestADropAndTheListsAround(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGated("", nil)
+		before := time.Now()
+		time.Sleep(time.Second)
+		g.conn.leave(time.Now())
+		for _, c := range []struct {
+			name  string
+			seen  provider.Seen
+			holds bool
+			why   string
+		}{
+			{"a list asked before", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial}, true,
+				"sb stopped answering: waiting for fake to say how its machine is"},
+			{"failing, a dial may wake it", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, true,
+				"fake isn't answering (exe.dev unreachable); attn doesn't dial sb until it does"},
+			{"failing, a dial wakes nothing", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, false, ""},
+			{"a list asked as it left", provider.Seen{State: model.MachineRunning, At: time.Now(), Reach: noDial}, true, ""},
+		} {
+			g.holds.Store(c.holds)
+			g.machines.Put("sb", c.seen)
+			_, _, err := g.conn.reach()
+			held, isHeld := errors.AsType[*wire.HeldError](err)
+			switch {
+			case c.why == "" && err != nil:
+				t.Errorf("%s: %v, want dialed", c.name, err)
+			case c.why != "" && (!isHeld || held.Why != c.why):
+				t.Errorf("%s: %v, want held: %s", c.name, err, c.why)
+			}
+		}
 	})
 }

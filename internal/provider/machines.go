@@ -12,7 +12,7 @@ import (
 type Seen struct {
 	State    model.MachineState
 	Since    time.Time // the Mac's clock: the first answer that gave State
-	At       time.Time // the Mac's clock: the answer this comes from
+	At       time.Time // the Mac's clock: when the list this comes from was asked
 	Location string    // the provider's words: "box (lon)"
 	Kind     string    // the provider's words: "standalone"
 	Why      string    // the provider's words on its state, redacted
@@ -31,17 +31,19 @@ type Seen struct {
 // concurrent use. Each Seen is copied in and out, its reach too, so no
 // caller shares one with another.
 type Machines struct {
-	mu      sync.Mutex
-	seen    map[string]Seen
-	changed map[string]chan struct{} // open while someone may wait on it
+	mu   sync.Mutex
+	seen map[string]Seen
+	// changed and heard are open while someone may wait on them.
+	changed, heard map[string]chan struct{}
 }
 
 func NewMachines() *Machines {
-	return &Machines{seen: map[string]Seen{}, changed: map[string]chan struct{}{}}
+	return &Machines{seen: map[string]Seen{}, changed: map[string]chan struct{}{}, heard: map[string]chan struct{}{}}
 }
 
-// Put keeps Since while State stays, else sets it to s.At, and closes
-// Changed(host) unless only At changed. The Since given is not read.
+// Put keeps Since while State stays, else sets it to s.At; it closes
+// Heard(host), and Changed(host) unless only At changed. The Since given
+// is not read.
 func (m *Machines) Put(host string, s Seen) {
 	s.Reach = s.Reach.clone()
 	m.mu.Lock()
@@ -52,12 +54,9 @@ func (m *Machines) Put(host string, s Seen) {
 		s.Since = was.Since
 	}
 	m.seen[host] = s
-	if ok && sameBeyondAt(was, s) {
-		return
-	}
-	if c, waited := m.changed[host]; waited {
-		close(c)
-		delete(m.changed, host)
+	wake(m.heard, host)
+	if !ok || !sameBeyondAt(was, s) {
+		wake(m.changed, host)
 	}
 }
 
@@ -76,12 +75,34 @@ func (m *Machines) Get(host string) (Seen, bool) {
 func (m *Machines) Changed(host string) <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c, ok := m.changed[host]
+	return waiter(m.changed, host)
+}
+
+// Heard closes at the next Put for host, whatever it says: a list that
+// says only what the last did is news to one waiting for a newer list.
+// Taken before Get, as Changed is.
+func (m *Machines) Heard(host string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return waiter(m.heard, host)
+}
+
+// waiter is the channel waiting on host in waits, made where none is.
+func waiter(waits map[string]chan struct{}, host string) chan struct{} {
+	c, ok := waits[host]
 	if !ok {
 		c = make(chan struct{})
-		m.changed[host] = c
+		waits[host] = c
 	}
 	return c
+}
+
+// wake closes the channel waiting on host in waits, if any.
+func wake(waits map[string]chan struct{}, host string) {
+	if c, ok := waits[host]; ok {
+		close(c)
+		delete(waits, host)
+	}
 }
 
 // sameBeyondAt reports whether a and b differ in At and Since alone,

@@ -138,7 +138,8 @@ func (w *Watcher) Look(host string) bool {
 }
 
 // Left tells the watcher host left connected, which lists its provider
-// within seconds, at most once a minute.
+// within seconds, or, within a minute of the last drop's list, once that
+// minute is up.
 func (w *Watcher) Left(host string) {
 	if p := w.byHost[host]; p != nil {
 		select {
@@ -183,8 +184,10 @@ type round struct {
 	reach  map[string]*Reach
 	// lastLook and lastDrop are the last look and drop that listed, and
 	// failingLook the last look that listed while the breaker was open;
-	// burst the look's burst under way, on burstHost, until burstEnds.
+	// dropDue is set while a drop waits for a list; burst the look's burst
+	// under way, on burstHost, until burstEnds.
 	lastLook, lastDrop, failingLook time.Time
+	dropDue                         bool
 	burstHost                       string
 	burstEnds                       time.Time
 }
@@ -197,7 +200,11 @@ type absence struct {
 	declared bool
 }
 
-// watch lists p at once, then as its round says, until ctx ends.
+// watch lists p at once, then as its round says, until ctx ends. A drop
+// lists at once, or, within dropEvery of the last drop's list, once that
+// is up, never later: the gate holds a host that left connected until a
+// list asked since says how its machine is. While the breaker is open a
+// drop lists nothing; the gate holds the host on the failure instead.
 func (w *Watcher) watch(ctx context.Context, p *watched) {
 	if info, err := p.calls.Info(ctx); err == nil {
 		p.holds.Store(info.Facts.WakesOnDial)
@@ -205,6 +212,7 @@ func (w *Watcher) watch(ctx context.Context, p *watched) {
 	r := &round{listed: map[string]bool{}, absent: map[string]*absence{}, reach: map[string]*Reach{}}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	next := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -215,16 +223,27 @@ func (w *Watcher) watch(ctx context.Context, p *watched) {
 				continue
 			}
 		case <-p.left:
-			if r.failing != "" || time.Since(r.lastDrop) < dropEvery {
+			if r.failing != "" {
 				continue
 			}
-			r.lastDrop = time.Now()
+			r.dropDue = true
+			if due, now := r.lastDrop.Add(dropEvery), time.Now(); due.After(now) {
+				if due.Before(next) {
+					timer.Reset(due.Sub(now))
+					next = due
+				}
+				continue
+			}
+		}
+		if r.dropDue {
+			r.lastDrop, r.dropDue = time.Now(), false
 		}
 		wait := w.list(ctx, p, r)
 		if ctx.Err() != nil {
 			return
 		}
 		timer.Reset(wait)
+		next = time.Now().Add(wait)
 	}
 }
 
@@ -251,6 +270,7 @@ func (r *round) look(host string, now time.Time) bool {
 // list lists p once, puts what it says, and returns the wait before the
 // next.
 func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration {
+	asked := time.Now()
 	machines, err := p.calls.List(ctx)
 	switch {
 	case ctx.Err() != nil:
@@ -265,7 +285,7 @@ func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration 
 		w.o.Log.Info("provider answering again", "provider", p.name)
 	}
 	r.failures, r.failing, r.failingLook = 0, "", time.Time{}
-	w.heard(ctx, p, r, machines)
+	w.heard(ctx, p, r, machines, asked)
 	return w.wellEvery(p, r)
 }
 
@@ -300,12 +320,12 @@ func (w *Watcher) failed(p *watched, r *round, err error) time.Duration {
 	return wait
 }
 
-// heard puts what a good list says of each host's machine: as listed,
-// asking its reach where it runs or none is known; else as it was, until
-// enough good lists of the same account have lacked it to call it
-// missing.
-func (w *Watcher) heard(ctx context.Context, p *watched, r *round, machines []Machine) {
-	now := time.Now()
+// heard puts what a good list, asked at asked, says of each host's
+// machine: as listed, asking its reach where it runs or none is known;
+// else as it was, until enough good lists of the same account have lacked
+// it to call it missing. A list is dated by when it was asked, so one
+// asked before a host dropped never says how its machine is since.
+func (w *Watcher) heard(ctx context.Context, p *watched, r *round, machines []Machine, asked time.Time) {
 	byID := make(map[string]Machine, len(machines))
 	for _, m := range machines {
 		byID[m.ID] = m
@@ -315,16 +335,19 @@ func (w *Watcher) heard(ctx context.Context, p *watched, r *round, machines []Ma
 		b := p.hosts[i]
 		m, ok := byID[b.machine]
 		if !ok {
-			w.lacked(p, r, host, b.machine, sameAccount, now)
+			w.lacked(p, r, host, b.machine, sameAccount, asked)
 			continue
 		}
 		delete(r.absent, host)
+		if was, _ := w.o.Machines.Get(host); was.Unlisted {
+			w.o.Log.Info("machine listed again", "host", host, "provider", p.name, "machine", b.machine)
+		}
 		if m.State == model.MachineRunning || r.reach[host] == nil {
 			if reach, err := p.calls.Reach(ctx, host, b.machine); err == nil {
 				r.reach[host] = &reach
 			}
 		}
-		w.put(p, host, Seen{State: m.State, At: now, Location: m.Location, Kind: m.Kind, Why: m.Why, Ours: m.Ours, Left: m.Left,
+		w.put(p, host, Seen{State: m.State, At: asked, Location: m.Location, Kind: m.Kind, Why: m.Why, Ours: m.Ours, Left: m.Left,
 			Reach: r.reach[host]})
 	}
 }
@@ -351,12 +374,14 @@ func (r *round) sameAccount(p *watched, machines []Machine, byID map[string]Mach
 // lacked counts a good list lacking host's machine, where it is of the
 // same account, and calls it missing once missingAfter such lists over
 // missingOver have lacked it. Meanwhile it is as it was: unknown where
-// never listed, and unlisted while unknown.
+// never listed, and unlisted while unknown, which the log says once, as
+// it slows the provider's cadence.
 func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount bool, now time.Time) {
 	seen, known := w.o.Machines.Get(host)
 	if !known {
 		seen = Seen{State: model.MachineUnknown}
 	}
+	wasUnlisted := seen.Unlisted
 	seen.At, seen.Failing = now, ""
 	a := r.absent[host]
 	if sameAccount {
@@ -375,6 +400,9 @@ func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount
 		seen.State, seen.Why = model.MachineMissing, ""
 	}
 	seen.Unlisted = seen.State == model.MachineUnknown
+	if seen.Unlisted && !wasUnlisted {
+		w.o.Log.Info("machine unlisted", "host", host, "provider", p.name, "machine", machine)
+	}
 	w.put(p, host, seen)
 }
 
