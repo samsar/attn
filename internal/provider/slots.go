@@ -2,8 +2,14 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
+
+// ErrNoSlot is a call that got no slot within its time: a provider wraps
+// Take's error in it. It is no failure of the provider's, so Calls answers
+// it as it is, of no type.
+var ErrNoSlot = errors.New("no slot for a provider process within its time")
 
 // Slots caps how many provider processes run at once in this attn
 // process, across every provider that shares them. Safe for concurrent

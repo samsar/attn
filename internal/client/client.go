@@ -23,6 +23,7 @@ import (
 
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -179,6 +180,28 @@ func (c *Client) Hosts(ctx context.Context) (model.Hosts, error) {
 	var h model.Hosts
 	err := c.get(ctx, requestTimeout, "/v1/hosts", &h)
 	return h, err
+}
+
+// HostReach is how the daemon reaches provider host name's machine while
+// it runs: an *APIError with model.ProblemNoReach while it has no way in,
+// and model.ProblemNotAMachine for an ssh: or exec: host.
+func (c *Client) HostReach(ctx context.Context, name string) (provider.Reach, error) {
+	var r provider.Reach
+	err := c.get(ctx, requestTimeout, "/v1/hosts/"+url.PathEscape(name)+"/reach", &r)
+	return r, err
+}
+
+// LookHost asks the daemon to list host name's provider now.
+func (c *Client) LookHost(ctx context.Context, name string) error {
+	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/look", nil)
+}
+
+// ForgetHost confirms host name's missing machine gone, which ends its
+// agents.
+func (c *Client) ForgetHost(ctx context.Context, name string) (model.HostForgotten, error) {
+	var f model.HostForgotten
+	err := c.postJSON(ctx, "/v1/hosts/"+url.PathEscape(name)+"/forget", nil, &f)
+	return f, err
 }
 
 // Doctor is what attn doctor finds as the daemon runs it, at most 10s

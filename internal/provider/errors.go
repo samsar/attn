@@ -53,9 +53,9 @@ type Error struct {
 func (e *Error) Error() string { return cmp.Or(e.Why, string(e.Type)) }
 
 // TypeOf is err's type: an *Error's own where attn knows it, none for
-// no error or a call its caller ended, and broken for any other error, an
-// *Error of no type or one attn doesn't know included, so only a caller
-// ending a call reads as none.
+// no error, a call its caller ended or one that got no slot, and broken
+// for any other error, an *Error of no type or one attn doesn't know
+// included, so only those read as none.
 func TypeOf(err error) ErrorType {
 	if e, ok := errors.AsType[*Error](err); ok {
 		if !slices.Contains(errorTypes, e.Type) {
@@ -63,7 +63,7 @@ func TypeOf(err error) ErrorType {
 		}
 		return e.Type
 	}
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, ErrNoSlot) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return ""
 	}
 	return Broken

@@ -15,6 +15,10 @@
 # --cgroupns=private --tmpfs /run --tmpfs /run/lock), with lingering on
 # for dev and pam_systemd out of sshd's PAM, so systemctl --user answers
 # over ssh only with XDG_RUNTIME_DIR set, and there is no user D-Bus.
+# exe is plain as exe.dev for the end-to-end tests: the user exe's every
+# login runs a fake of exe.dev's CLI (the test mounts it at
+# /opt/exe/fakeexe), and vm1 is a second home a VM the fake makes is
+# reached as.
 FROM ubuntu:24.04 AS plain
 
 RUN apt-get update \
@@ -33,6 +37,14 @@ RUN useradd --create-home --shell /bin/bash dev \
 
 EXPOSE 22
 CMD ["/usr/sbin/sshd", "-D", "-e"]
+
+FROM plain AS exe
+RUN useradd --create-home --shell /bin/sh exe \
+	&& useradd --create-home --shell /bin/bash vm1 \
+	&& install -d -m 700 -o exe -g exe /home/exe/.ssh \
+	&& install -d -m 700 -o vm1 -g vm1 /home/vm1/.ssh \
+	&& install -d -m 755 /opt/exe \
+	&& printf '%s\n' 'Match User exe' '  ForceCommand /opt/exe/fakeexe' >> /etc/ssh/sshd_config.d/attn-test.conf
 
 FROM plain AS tmux
 ARG TMUX_VERSION=3.8

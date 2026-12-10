@@ -84,3 +84,37 @@ func TestHostList(t *testing.T) {
 		t.Errorf("attn host list --json: exit %d\n%s", code, c.stdout.String())
 	}
 }
+
+// A provider host's STATE is its machine's while it isn't running, for how
+// long, and a line under the table says where its machine is and what it
+// is, and why its provider fails; --json carries the machine's fields.
+func TestHostListOfProviderHosts(t *testing.T) {
+	fleet := &machinesFleet{hosts: []model.Host{
+		{Name: "sb1", Kind: model.HostKindNone, State: model.HostOffline, Since: cliNow, Why: "sb1 is asleep since 11:00: attn host start sb1 wakes it",
+			Provider: "exe", Machine: "sb1-3fa9c2", MachineState: model.MachineAsleep, MachineSince: cliNow.Add(-time.Hour), Location: "sb1-3fa9c2 (lon)",
+			MachineKind: "standalone", Ours: true},
+		{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, Provider: "exe", Machine: "box", MachineState: model.MachineRunning,
+			Location: "box (lon)", MachineKind: "dedicated", ProviderFailing: "exe.dev unreachable"},
+	}}
+	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Health: healthy}), apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+		API: func(o *api.Options) { o.Hosts = fleet }})
+	t.Setenv("ATTN_HOME", s.Home)
+	c := &testCLI{t: t}
+	want := "HOST   KIND   STATE      MACHINE  SYSTEM  BUILD  CLOCK\n" +
+		"local  local  connected  –        –       –      –\n" +
+		"sb1    none   asleep 1h  –        –       –      –\n" +
+		"box    ssh    connected  –        –       –      –\n" +
+		"\n" +
+		"sb1: exe sb1-3fa9c2 (lon) · standalone · attn's\n" +
+		"box: exe box (lon) · dedicated\n" +
+		"box: exe failing: exe.dev unreachable\n" +
+		"sb1: sb1 is asleep since 11:00: attn host start sb1 wakes it\n"
+	if code := c.run("host", "list"); code != 0 || c.stdout.String() != want {
+		t.Errorf("attn host list: exit %d\n%s\nwant\n%s%s", code, c.stdout.String(), want, c.stderr.String())
+	}
+	var got model.Hosts
+	if code := c.run("host", "list", "--json"); code != 0 || json.Unmarshal(c.stdout.Bytes(), &got) != nil || got.Hosts[1].Location != "sb1-3fa9c2 (lon)" ||
+		!got.Hosts[1].Ours || got.Hosts[2].ProviderFailing != "exe.dev unreachable" {
+		t.Errorf("attn host list --json: exit %d\n%s", code, c.stdout.String())
+	}
+}

@@ -33,8 +33,10 @@ var (
 const (
 	defaultWaitDelay = time.Second
 	// maxExitStderr is how much stderr an ExitError keeps; the head says what
-	// went wrong.
+	// went wrong. maxExitTail is how much of its end it keeps too, for a
+	// command that says why last.
 	maxExitStderr = 512
+	maxExitTail   = 4 << 10
 )
 
 // Cmd is one command to run, without a shell. Args excludes argv[0]. A nil
@@ -60,11 +62,13 @@ type Cmd struct {
 }
 
 // ExitError is a command that exited non-zero. Stderr is the head of its
-// stderr, cleaned for display; Stdout is its capped stdout as written, for
-// commands that report failure there (a JSON result, say).
+// stderr and Tail its last 4 KiB, each cleaned for display; Stdout is its
+// capped stdout as written, for commands that report failure there (a JSON
+// result, say).
 type ExitError struct {
 	Code   int
 	Stderr string
+	Tail   string
 	Stdout []byte
 }
 
@@ -137,7 +141,8 @@ func Run(ctx context.Context, c Cmd) ([]byte, error) {
 		return stdout.buf, fmt.Errorf("%w for %s", ErrOutputLeftOpen, cmd.WaitDelay)
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-		return nil, &ExitError{Code: exitErr.ExitCode(), Stderr: headOf(textutil.Clean(string(stderr.buf), 0), maxExitStderr), Stdout: stdout.buf}
+		words := textutil.Clean(string(stderr.buf), 0)
+		return nil, &ExitError{Code: exitErr.ExitCode(), Stderr: headOf(words, maxExitStderr), Tail: tailOf(words, maxExitTail), Stdout: stdout.buf}
 	}
 	return nil, fmt.Errorf("run %s: %w", c.Path, err)
 }
@@ -168,6 +173,18 @@ func headOf(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// tailOf is the last n bytes of s at most, from a rune boundary.
+func tailOf(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := len(s) - n
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
 }
 
 // cappedBuffer collects up to max bytes. Past that it calls overflow, if

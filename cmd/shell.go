@@ -93,7 +93,7 @@ func shell(ctx context.Context, d deps, id string) error {
 	}
 	a := detail.Agent
 	if a.Remote() {
-		return remoteShell(ctx, a)
+		return d.remoteShell(ctx, a)
 	}
 	if err := checkFolder(id, a.Cwd); err != nil {
 		return err
@@ -102,15 +102,19 @@ func shell(ctx context.Context, d deps, id string) error {
 }
 
 // remoteShell says how to open a shell in the folder of a, an agent on
-// another host: ssh to an ssh: host, as config.yaml names it; any other
-// host's shell is yours to open.
-func remoteShell(ctx context.Context, a model.Agent) error {
+// another host: ssh to an ssh: host, as config.yaml names it; why not, on
+// a provider's machine that isn't running; any other host's shell is yours
+// to open.
+func (d deps) remoteShell(ctx context.Context, a model.Agent) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
 	how := "a shell there is yours to open"
-	if r, err := hostReach(ctx, h, a.Host); err == nil && r.provider == config.StaticProvider {
+	r, err := d.hostReach(ctx, h, a.Host)
+	if asleep, ok := errors.AsType[*notRunningError](err); ok {
+		how = asleep.why
+	} else if err == nil && r.provider == config.StaticProvider {
 		if dest, err := r.destination(); err == nil {
 			how = "ssh " + dest + " opens a shell there"
 		}

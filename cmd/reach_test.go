@@ -33,6 +33,7 @@ func TestHostReach(t *testing.T) {
 		}
 	}
 	write("hosts:\n  vm: {ssh: dev@vm.example}\n  box: {ssh: vm+box@vm.exe.xyz}\n  lab: {exec: [ssh, lab]}\n  ghost: {provider: nosuch, machine: m1}\n")
+	d := (&testCLI{t: t}).deps()
 	for _, c := range []struct {
 		host, dest, err string
 		is              func(error) bool
@@ -46,7 +47,7 @@ func TestHostReach(t *testing.T) {
 		{host: "nowhere", err: "config.yaml names no host nowhere: attn host list lists them",
 			is: func(err error) bool { _, ok := errors.AsType[*noHostError](err); return ok }},
 	} {
-		r, err := hostReach(t.Context(), h, c.host)
+		r, err := d.hostReach(t.Context(), h, c.host)
 		if c.err != "" {
 			if err == nil || err.Error() != c.err || !c.is(err) {
 				t.Errorf("%s: %+v, %v; want %q", c.host, r, err, c.err)
@@ -58,7 +59,7 @@ func TestHostReach(t *testing.T) {
 		}
 	}
 	write("theme: purple\nhosts:\n  vm: {ssh: dev@vm.example}\n")
-	if _, err := hostReach(t.Context(), h, "vm"); err == nil || !strings.HasPrefix(err.Error(), "config.yaml: line 1: theme: there is no \"purple\"") {
+	if _, err := d.hostReach(t.Context(), h, "vm"); err == nil || !strings.HasPrefix(err.Error(), "config.yaml: line 1: theme: there is no \"purple\"") {
 		t.Errorf("a config.yaml with a problem: %v", err)
 	}
 	if logged, err := os.ReadFile(h.DaemonLog()); err != nil || len(logged) != 0 {
@@ -132,7 +133,7 @@ func TestALackingHost(t *testing.T) {
 	}
 
 	for host, how := range map[string]string{"ghost": "a shell there is yours to open", "vm": "ssh dev@vm.example opens a shell there"} {
-		err := remoteShell(t.Context(), model.Agent{ID: "a-0123456789ab", Host: host, Cwd: "/home/dev/proj"})
+		err := c.deps().remoteShell(t.Context(), model.Agent{ID: "a-0123456789ab", Host: host, Cwd: "/home/dev/proj"})
 		if want := "a-0123456789ab runs on " + host + ", in /home/dev/proj: " + how; err == nil || err.Error() != want {
 			t.Errorf("attn shell on %s: %v; want %q", host, err, want)
 		}

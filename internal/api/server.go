@@ -53,10 +53,12 @@ type Keys interface {
 type Options struct {
 	Node node.Node
 	// Hosts is the nodes Node holds, its own among them, which a host's agents
-	// are read from; nil for a Node that holds none.
-	Hosts Hosts
-	State *state.State
-	Keys  Keys
+	// are read from; nil for a Node that holds none. Machines is its
+	// provider hosts; nil where it holds no host.
+	Hosts    Hosts
+	Machines Machines
+	State    *state.State
+	Keys     Keys
 	// Health is the daemon's identity, served by /v1/healthz.
 	Health model.Health
 	Log    *slog.Logger

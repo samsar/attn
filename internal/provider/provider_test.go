@@ -190,6 +190,39 @@ func TestCapabilities(t *testing.T) {
 	}
 }
 
+// extras is a provider that names aliases and checks options, as a
+// built-in may.
+type extras struct {
+	*providertest.Fake
+	aliases []string
+	refusal error
+}
+
+func (e extras) Aliases(string) []string              { return e.aliases }
+func (e extras) CheckOptions(map[string]string) error { return e.refusal }
+
+// A provider's aliases reach Calls only where config.yaml's ssh: would
+// take them, and its refusal of options typed, neither asking it
+// anything; a provider without either names none and refuses nothing.
+func TestAliasesAndOptions(t *testing.T) {
+	f := fake()
+	calls := provider.NewCalls("fake", extras{Fake: f, aliases: []string{"vm+m1@vm.example", "-oProxyCommand=x", "m1 .example", "m1.example"},
+		refusal: errors.New("no such size")}, slog.New(slog.DiscardHandler))
+	if got := calls.Aliases("m1"); !slices.Equal(got, []string{"vm+m1@vm.example", "m1.example"}) {
+		t.Errorf("aliases %q", got)
+	}
+	if err := calls.CheckOptions(map[string]string{"size": "huge"}); provider.TypeOf(err) != provider.Broken || err.Error() != "no such size" {
+		t.Errorf("options: %v", err)
+	}
+	plain := provider.NewCalls("fake", f, slog.New(slog.DiscardHandler))
+	if plain.Aliases("m1") != nil || plain.CheckOptions(map[string]string{"size": "huge"}) != nil {
+		t.Error("a provider without them named aliases or refused options")
+	}
+	if asked := f.Asked(); len(asked) != 0 {
+		t.Errorf("asked %q", asked)
+	}
+}
+
 // List reads a state attn doesn't know as unknown, and redacts each why.
 func TestListCleans(t *testing.T) {
 	f := fake()

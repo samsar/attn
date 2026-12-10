@@ -71,8 +71,9 @@ type sshSide struct {
 	conn *sshconn.Conn
 }
 
-// newSSHSide reaches host name at dest with this attn's Linux builds.
-func newSSHSide(h home.Home, name, dest string) (hostSide, error) {
+// newSSHSide reaches host name at dest with this attn's Linux builds, its
+// failures naming it shown where set.
+func newSSHSide(h home.Home, name, dest, shown string) (hostSide, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("find the attn binary: %w", err)
@@ -85,7 +86,8 @@ func newSSHSide(h home.Home, name, dest string) (hostSide, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := sshconn.New(sshconn.Options{Destination: dest, ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
+	conn := sshconn.New(sshconn.Options{Destination: dest, Shown: shown, ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv),
+		Env: daemon.HostEnv(os.Environ())})
 	return &sshSide{conn: conn, Host: &hostinstall.Host{
 		Name: name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(), Attn: id, Version: version.Version, Commit: version.Commit,
 	}}, nil
@@ -113,9 +115,9 @@ func (s *sshSide) Close(ctx context.Context) error { return s.conn.Exit(ctx) }
 func (s *sshSide) Terminal(args ...string) ([]string, error) { return s.conn.Terminal(args...) }
 
 func newHostAddCmd(d deps) *cobra.Command {
-	var linger, hooks bool
+	var linger, hooks, force bool
 	cmd := &cobra.Command{
-		Use:   "add <name> [ssh <destination>]",
+		Use:   "add <name> [ssh <destination> | <provider> <machine>]",
 		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
 		Long: `Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
 hold it beside this Mac. The destination is as ssh takes it: an alias of
@@ -134,21 +136,36 @@ answer is no); attn host remove takes out exactly what it put in. Last,
 it says what the host has for agents, as attn doctor --host does.
 Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
 if you say so. Run again, it puts right what it finds wrong: for a host
-config.yaml names, its name alone will do (attn host add <name> --hooks).`,
+config.yaml names, its name alone will do (attn host add <name> --hooks).
+
+With a provider and a machine (attn host add box exe box), attn takes a
+machine that exists. Over an ssh host config.yaml names, it moves the host
+onto the provider, keeping its ssh: and its node: it checks the machine
+runs and is the one ssh: reaches (ssh -G, connecting nowhere; --force
+skips that), keeps config.yaml as it was in config.yaml.before-provider
+(once), restarts the daemon, and checks the host's node is the same, else
+puts config.yaml back. attn host add <name> ssh <destination>, its kept
+ssh:, puts it back. A new name puts attn on the machine as above, through
+the provider's way in.`,
 		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p := putting{name: args[0], linger: linger, hooks: hooks}
 			switch {
 			case len(args) == 3 && args[1] == "ssh":
 				p.dest = args[2]
+			case len(args) == 3:
+				p.provider, p.machine = args[1], args[2]
+				return d.onMachine(cmd.Context(), p, force)
 			case len(args) != 1:
-				return fmt.Errorf("attn host add takes ssh hosts: attn host add %s ssh <destination>; an exec host is written in config.yaml by hand", args[0])
+				return fmt.Errorf("attn host add takes ssh hosts and providers' machines: attn host add %s ssh <destination>, or attn host add %s exe <machine>; "+
+					"an exec host is written in config.yaml by hand", args[0], args[0])
 			}
 			return d.putOn(cmd.Context(), p)
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
+	cmd.Flags().BoolVar(&force, "force", false, "move the host onto the machine though ssh: doesn't resolve to it")
 	return cmd
 }
 
@@ -180,12 +197,15 @@ first (--yes answers yes).`,
 	return cmd
 }
 
-// putting is attn host add or take under way: the host and what was
-// asked; whether config.yaml has the host already (repair), and whether
-// this run made ~/.attn there; the build put there and the bytes sent; the
-// host, this Mac's home and its daemon.
+// putting is attn host add, take or new under way: the host and what was
+// asked; for a provider's machine, the provider, its name for it, and how a
+// failure names it, never by its destination; whether config.yaml has the
+// host already (repair), and whether this run made ~/.attn there; the
+// build put there and the bytes sent; the host, this Mac's home and its
+// daemon; and how long the host may take to connect once held.
 type putting struct {
 	name, dest               string
+	provider, machine, shown string
 	take, linger, hooks, yes bool
 	repair, made             bool
 	build                    string
@@ -194,6 +214,16 @@ type putting struct {
 	out                      io.Writer
 	h                        home.Home
 	c                        *client.Client
+	wait                     time.Duration
+}
+
+// entry is the host as config.yaml holds it once attn is there: an ssh
+// host by its destination, a provider's by its machine.
+func (p *putting) entry() config.Host {
+	if p.provider != "" {
+		return config.Host{Name: p.name, Provider: p.provider, Machine: p.machine}
+	}
+	return config.Host{Name: p.name, SSH: p.dest}
 }
 
 // hostLog appends to the daemon's log, where a person reads what attn did
@@ -218,9 +248,22 @@ func (d deps) putOn(ctx context.Context, p putting) error {
 		return err
 	}
 	p.h, p.out = h, d.stdout
-	if err := p.checkConfig(ctx); err != nil {
+	if back, err := d.wayBack(ctx, p); back || err != nil {
 		return err
 	}
+	if err := d.checkConfig(ctx, &p); err != nil {
+		return err
+	}
+	return d.putThere(ctx, p)
+}
+
+// putThere puts attn on the host p names, its config checked, under the
+// host's lock: the steps there, then config.yaml and the daemon. What a
+// failed put made there, it removes. The daemon's log says the host added,
+// or the step that failed.
+func (d deps) putThere(ctx context.Context, p putting) error {
+	h := p.h
+	var err error
 	// The home is made, and its daemon running, before the host's lock or
 	// attn's id is written into it.
 	if _, p.c, err = d.connect(ctx); err != nil {
@@ -231,7 +274,7 @@ func (d deps) putOn(ctx context.Context, p putting) error {
 		return err
 	}
 	defer lock.Release()
-	if p.side, err = d.host(h, p.name, p.dest); err != nil {
+	if p.side, err = d.host(h, p.name, p.dest, p.shown); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(h)
@@ -271,8 +314,9 @@ func (d deps) lockHost(ctx context.Context, h home.Home, name string) (*hostinst
 
 // checkConfig checks, touching nothing, the name, the destination and
 // config.yaml: a host there by that name must be this one (which is put
-// right), and config.yaml one attn can add it to.
-func (p *putting) checkConfig(ctx context.Context) error {
+// right, a provider's through its way in while its machine runs), and
+// config.yaml one attn can add it to.
+func (d deps) checkConfig(ctx context.Context, p *putting) error {
 	if !config.ValidHostName(p.name) {
 		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
 	}
@@ -280,7 +324,7 @@ func (p *putting) checkConfig(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	there, err := reachIn(ctx, p.h, file, p.name)
+	there, err := d.reachIn(ctx, p.h, file, p.name)
 	_, gone := errors.AsType[*noHostError](err)
 	lacking, lacks := errors.AsType[*lackingError](err)
 	switch {
@@ -301,6 +345,9 @@ func (p *putting) checkConfig(ctx context.Context) error {
 			p.dest = dest
 		case dest != p.dest:
 			return fmt.Errorf("%s is ssh %s in config.yaml: attn host remove %s first", p.name, dest, p.name)
+		}
+		if there.provider != config.StaticProvider {
+			p.provider, p.machine, p.shown = there.provider, there.host.Machine, there.shown()
 		}
 		p.repair = true
 	}
@@ -497,8 +544,9 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == p.name })
 		restart = i < 0 || held.Hosts[i].State != model.HostConnected
 	} else {
+		entry := p.entry()
 		if _, err := safefile.Edit(p.h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
-			return config.EditHosts(f.Data, p.name, &config.Host{Name: p.name, SSH: p.dest})
+			return config.EditHosts(f.Data, p.name, &entry)
 		}, nil); err != nil {
 			return fmt.Errorf("%s: adding it to config.yaml: %w", p.name, err)
 		}
@@ -513,12 +561,13 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		}
 		did = append(did, "restarted the daemon")
 	}
-	host, err := d.awaitHost(ctx, p.c, p.name, connectWait)
+	wait := cmp.Or(p.wait, connectWait)
+	host, err := d.awaitHost(ctx, p.c, p.name, wait)
 	if err != nil {
 		return err
 	}
 	if host.State != model.HostConnected {
-		p.say("%s; %s isn't connected after %s: %s", strings.Join(did, "; "), p.name, connectWait, cmp.Or(host.Why, host.StateWords()))
+		p.say("%s; %s isn't connected after %s: %s", strings.Join(did, "; "), p.name, wait, cmp.Or(host.Why, host.StateWords()))
 		return exitCode(1)
 	}
 	p.say("%s; %s connected", strings.Join(did, "; "), p.name)
@@ -526,22 +575,23 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 }
 
 // awaitHost waits up to wait for host name to be connected, and returns it
-// as it stands then.
+// as it stands then. The wait counts its pauses, so a test's pause that
+// returns at once doesn't spin.
 func (d deps) awaitHost(ctx context.Context, c *client.Client, name string, wait time.Duration) (model.Host, error) {
-	deadline := time.Now().Add(wait)
-	for {
+	const every = 200 * time.Millisecond
+	for waited := time.Duration(0); ; waited += every {
 		hosts, err := c.Hosts(ctx)
 		if err != nil {
 			return model.Host{}, err
 		}
 		i := slices.IndexFunc(hosts.Hosts, func(h model.Host) bool { return h.Name == name })
-		if i >= 0 && (hosts.Hosts[i].State == model.HostConnected || time.Now().After(deadline)) {
+		switch {
+		case i >= 0 && (hosts.Hosts[i].State == model.HostConnected || waited >= wait):
 			return hosts.Hosts[i], nil
-		}
-		if time.Now().After(deadline) {
+		case waited >= wait:
 			return model.Host{Name: name, State: model.HostConnecting, Why: "the daemon doesn't hold it"}, nil
 		}
-		if err := d.pause(ctx, 200*time.Millisecond); err != nil {
+		if err := d.pause(ctx, every); err != nil {
 			return model.Host{}, err
 		}
 	}

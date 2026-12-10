@@ -65,7 +65,7 @@ func withHostsIn(t *testing.T, h home.Home, config string, db followed, logs io.
 		t.Fatal(err)
 	}
 	n := newGatedNode()
-	served, hosts, err := withHosts(t.Context(), n, Options{Home: h, Executable: model.Executable{Path: os.Args[0]}}, db, time.Now(), testLogger(t, logs))
+	served, hosts, _, err := withHosts(t.Context(), n, Options{Home: h, Executable: model.Executable{Path: os.Args[0]}}, db, time.Now(), testLogger(t, logs))
 	if err != nil {
 		t.Fatal(err)
 	}

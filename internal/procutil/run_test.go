@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 )
@@ -74,6 +75,9 @@ func runFake(mode string) int {
 		fmt.Fprint(os.Stdout, `{"is_error":true}`)
 		fmt.Fprint(os.Stderr, "\x1b[31mboom\x1b[0m\nsecond line")
 		return 3
+	case "verbose":
+		fmt.Fprint(os.Stderr, strings.Repeat("é", 3000)+" the why")
+		return 4
 	case "flood":
 		chunk := bytes.Repeat([]byte("x"), 32<<10)
 		for {
@@ -187,6 +191,20 @@ func TestRunExitError(t *testing.T) {
 	}
 	if want := `{"is_error":true}`; string(exitErr.Stdout) != want {
 		t.Errorf("stdout = %q, want %q as written", exitErr.Stdout, want)
+	}
+}
+
+// A command that says why last, after more than the head holds, keeps it
+// in Tail: its last 4 KiB, cut on a rune.
+func TestRunExitErrorTail(t *testing.T) {
+	_, err := Run(t.Context(), fake(t, "verbose"))
+	exitErr, ok := errors.AsType[*ExitError](err)
+	if !ok {
+		t.Fatalf("err = %v, want *ExitError", err)
+	}
+	if strings.Contains(exitErr.Stderr, "the why") || !strings.HasSuffix(exitErr.Tail, "é the why") || len(exitErr.Tail) > 4<<10 ||
+		!utf8.ValidString(exitErr.Tail) {
+		t.Errorf("head %d bytes, tail %d bytes ending %q", len(exitErr.Stderr), len(exitErr.Tail), exitErr.Tail[max(len(exitErr.Tail)-20, 0):])
 	}
 }
 

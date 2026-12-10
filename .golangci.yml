@@ -30,8 +30,8 @@ version: "2"
 run:
   timeout: 5m
   tests: true
-  # The end-to-end test is linted too.
-  build-tags: [e2e]
+  # The end-to-end test is linted too, and the fake provider's build.
+  build-tags: [e2e, attnfake]
 
 linters:
   default: none

@@ -98,8 +98,8 @@ func TestNoProviderOnTheStartPath(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &lockedBuffer{}
 		start := time.Now()
-		served, hosts, err := withProviders(t.Context(), newGatedNode(), Options{Home: h, Executable: model.Executable{Path: os.Args[0]}}, followed(nil),
-			start, testLogger(t, logs), provider.Registry{"fake": fake})
+		served, hosts, _, err := withProviders(t.Context(), newGatedNode(), Options{Home: h, Executable: model.Executable{Path: os.Args[0]}}, followed(nil),
+			start, testLogger(t, logs), func(string) provider.Registry { return provider.Registry{"fake": fake} })
 		if err != nil {
 			t.Fatal(err)
 		}

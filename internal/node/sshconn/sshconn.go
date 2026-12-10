@@ -69,8 +69,11 @@ var ErrNoExec = errors.New("~/.attn can't run programs there")
 // Options configure a Conn.
 type Options struct {
 	// Destination is as ssh takes it: an alias of your ssh config,
-	// user@host, or ssh://user@host:port.
+	// user@host, or ssh://user@host:port. Shown, where set, stands for it
+	// in what a failure says: a provider's machine's destination is never
+	// shown.
 	Destination string
+	Shown       string
 	// ControlDir holds attn's control sockets (0700); Config is the file
 	// for -F, empty for ssh's own.
 	ControlDir, Config string
@@ -109,6 +112,14 @@ func New(opts Options) *Conn {
 
 // Destination is the host as ssh takes it.
 func (c *Conn) Destination() string { return c.opts.Destination }
+
+// shown is the host as a failure names it.
+func (c *Conn) shown() string {
+	if c.opts.Shown != "" {
+		return c.opts.Shown
+	}
+	return c.opts.Destination
+}
 
 // Multiplexed reports whether calls share one login, else why not: a
 // control socket in ControlDir would be too long to bind.
@@ -190,7 +201,7 @@ func (c *Conn) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, skipped, err := wire.AfterLine(ctx, stream{s, c.opts.Destination}, lineWait)
+	conn, skipped, err := wire.AfterLine(ctx, stream{s, c}, lineWait)
 	if skipped > 0 && c.skipped.CompareAndSwap(false, true) {
 		c.opts.Log.Info("the host's shell prints before attn's line; attn skips it", "bytes", skipped)
 	}
@@ -200,15 +211,24 @@ func (c *Conn) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 // stream is a dial's ssh, whose end is said in words.
 type stream struct {
 	*procutil.Stream
-	dest string
+	c *Conn
 }
 
 func (s stream) EndedBecause() error {
 	why := s.Stream.EndedBecause()
 	if e, ok := errors.AsType[*procutil.Ended](why); ok {
-		return inWords(s.dest, e.Code, e.Words, why)
+		return s.c.inWords(e.Code, e.Words, why)
 	}
 	return why
+}
+
+// inWords is inWords for c's host, as a failure names it: where Shown
+// stands for its destination, ssh's own words name it as Shown does too.
+func (c *Conn) inWords(code int, words string, err error) error {
+	if c.opts.Shown != "" {
+		words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
+	}
+	return inWords(c.shown(), code, words, err)
 }
 
 // Call is one of attn's scripts run on the host by Exec.
@@ -251,7 +271,7 @@ func (c *Conn) Exec(ctx context.Context, call Call) ([]byte, error) {
 	inFrame, whole := frame(out)
 	switch {
 	case !whole && code != 0:
-		return inFrame, inWords(c.opts.Destination, code, words, &ExitError{Code: code, Stderr: words})
+		return inFrame, c.inWords(code, words, &ExitError{Code: code, Stderr: words})
 	case !whole:
 		return nil, errors.New("the host's answer wasn't framed as attn frames it")
 	case code != 0:
@@ -312,7 +332,7 @@ func (c *Conn) Check(ctx context.Context) error {
 	}
 	_, code, words, err := c.run(ctx, c.control("check"), nil, controlWait)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("no master for %s: %s", c.opts.Destination, words)
+		err = fmt.Errorf("no master for %s: %s", c.shown(), words)
 	}
 	return err
 }
@@ -348,7 +368,7 @@ func (c *Conn) ControlSocket(ctx context.Context) (string, error) {
 	case err != nil:
 		return "", err
 	case code != 0:
-		return "", fmt.Errorf("ssh -G %s: exit status %d: %s", c.opts.Destination, code, words)
+		return "", fmt.Errorf("ssh -G %s: exit status %d: %s", c.shown(), code, words)
 	}
 	for line := range strings.SplitSeq(string(out), "\n") {
 		if path, ok := strings.CutPrefix(line, "controlpath "); ok && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {

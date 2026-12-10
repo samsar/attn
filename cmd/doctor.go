@@ -140,32 +140,40 @@ func answerJSON(ctx context.Context, d deps) error {
 // log's last gap; then what the host has for agents, as its doctor says
 // there through attn's ssh connection, for an ssh host. An exec host has
 // no such connection: its doctor is attn node doctor, run in its home. A
-// host of a provider this build lacks is reached by no side at all.
+// host of a provider this build lacks is reached by no side at all, nor is
+// a provider's machine that isn't running, so the doctor wakes none.
 func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	h, err := home.Resolve()
 	if err != nil {
 		return nil, err
 	}
-	r, err := hostReach(ctx, h, name)
+	r, err := d.hostReach(ctx, h, name)
 	lacking, lacks := errors.AsType[*lackingError](err)
+	asleep, held := errors.AsType[*notRunningError](err)
 	exec := errors.Is(err, errExecHost)
-	if err != nil && !lacks && !exec {
+	if err != nil && !lacks && !exec && !held {
 		return nil, err
 	}
 	_, c, err := d.connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	held, err := c.Hosts(ctx)
+	hosts, err := c.Hosts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	j := slices.IndexFunc(held.Hosts, func(x model.Host) bool { return x.Name == name })
+	j := slices.IndexFunc(hosts.Hosts, func(x model.Host) bool { return x.Name == name })
 	if j < 0 {
 		return nil, fmt.Errorf("the daemon doesn't hold %s yet: attn daemon restart reads config.yaml again", name)
 	}
-	mac := reachFindings(held.Hosts[j])
+	mac := reachFindings(hosts.Hosts[j])
+	if !lacks {
+		mac = append(mac, machineFindings(hosts.Hosts[j])...)
+	}
 	switch {
+	case asleep != nil:
+		mac = append(mac, finding{warn, "doctor", "attn doesn't reach " + name + " to ask its doctor: " + asleep.why})
+		return mac, printFindings(d.stdout, mac)
 	case lacks:
 		mac = append(mac, finding{fail, "provider", fmt.Sprintf("%s is %s's machine %s; this build has no provider %s",
 			name, lacking.host.Provider, lacking.host.Machine, lacking.host.Provider)})
@@ -178,7 +186,7 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	side, err := d.host(h, name, dest)
+	side, err := d.host(h, name, dest, r.shown())
 	if err != nil {
 		if perr := printFindings(d.stdout, mac); perr != nil {
 			return nil, perr

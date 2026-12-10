@@ -170,9 +170,13 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// The chief's desk runs on this Mac's node and starts agents through its
 	// harnesses, never a host's; the fleet's starts are the local node's.
 	desk := newChief(opts, local, ks)
-	n, hosts, err := withHosts(ctx, local, opts, db, started, log)
+	n, hosts, providers, err := withHosts(ctx, local, opts, db, started, log)
 	if err != nil {
 		return err
+	}
+	var machines api.Machines
+	if providers != nil {
+		machines = providers
 	}
 	st, err := newState(opts, db, started, n, desk.Home(), log)
 	if err != nil {
@@ -192,10 +196,11 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	}
 
 	srv := api.New(api.Options{
-		Node:  n,
-		Hosts: hosts,
-		State: st,
-		Keys:  ks,
+		Node:     n,
+		Hosts:    hosts,
+		Machines: machines,
+		State:    st,
+		Keys:     ks,
 		Health: model.Health{
 			Status: "ok", PID: os.Getpid(), Home: h.Path, Version: opts.Version, StartedAt: started,
 			Executable: &opts.Executable, Schema: schema,
@@ -221,6 +226,15 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	background.Go(func() {
 		if err := n.Run(nodeCtx); !errors.Is(err, context.Canceled) {
 			log.Error("node stopped", "err", err)
+		}
+	})
+	// The providers are listed once the hosts are held, so none sits on the
+	// start path, and once the calls an attn that died left running are
+	// killed, so none runs beside its like.
+	background.Go(func() {
+		killLeftCalls(nodeCtx, log)
+		if providers != nil {
+			providers.Run(nodeCtx)
 		}
 	})
 	background.Go(func() { srv.Follow(nodeCtx) })

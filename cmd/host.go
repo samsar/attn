@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -20,19 +21,28 @@ func newHostCmd(d deps) *cobra.Command {
 		Short: "The hosts attn holds beside this Mac",
 		Long: `The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
 either with where ssh reaches it, for a Linux host attn puts itself on
-(attn host add writes it), or with the command whose stdin and stdout
-reach attn node dial-stdio there, written by hand:
+(attn host add writes it), with the command whose stdin and stdout reach
+attn node dial-stdio there, written by hand, or as a provider's machine
+(attn host add <name> exe <machine> and attn host new write them), beside
+which ssh: may stand for the provider's way in:
 
   hosts:
     box:
       ssh: dev@box.exe.xyz
     lab:
       exec: [/usr/local/bin/docker, exec, -i, attn-lab, /opt/attn/attn, node, dial-stdio]
+    sb1:
+      provider: exe
+      machine: sb1-3fa9c2
 
-The daemon reads hosts: as it starts: attn daemon restart reads it again.`,
+attn dials a provider's machine only while its provider says it runs, so
+it never wakes one by itself; attn host start, pause, stop, destroy and
+forget act on one when you say. The daemon reads hosts: as it starts: attn
+daemon restart reads it again.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d), newHostSignInCmd(d))
+	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d), newHostSignInCmd(d), newHostNewCmd(d))
+	cmd.AddCommand(newHostLifeCmds(d)...)
 	return cmd
 }
 
@@ -60,7 +70,7 @@ func signIn(ctx context.Context, d deps, name string) error {
 	if err != nil {
 		return err
 	}
-	r, err := hostReach(ctx, h, name)
+	r, err := d.hostReach(ctx, h, name)
 	if err != nil {
 		return err
 	}
@@ -71,7 +81,7 @@ func signIn(ctx context.Context, d deps, name string) error {
 	if !d.isTerminal() {
 		return fmt.Errorf("attn host signin %s signs Claude in in this terminal, and this isn't one: run it in a terminal", name)
 	}
-	side, err := d.host(h, name, dest)
+	side, err := d.host(h, name, dest, r.shown())
 	if err != nil {
 		return err
 	}
@@ -113,7 +123,7 @@ have, and took the view after).
 			if asJSON {
 				return printJSON(d.stdout, hosts)
 			}
-			return printHosts(d.stdout, hosts.Hosts)
+			return printHosts(d.stdout, hosts.Hosts, d.now())
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the hosts as JSON")
@@ -121,12 +131,18 @@ have, and took the view after).
 }
 
 // printHosts prints a table of hosts, then, after a blank line, how each
-// ssh host runs, why each disconnected host is down, and each host's last
-// gap. Those lines sit outside the table so they don't break its columns.
-func printHosts(w io.Writer, hosts []model.Host) error {
+// ssh host runs, where each provider's machine is, why each disconnected
+// host is down, and each host's last gap. Those lines sit outside the
+// table so they don't break its columns. A provider host's STATE is its
+// machine's, by now, while it isn't running.
+func printHosts(w io.Writer, hosts []model.Host, now time.Time) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "HOST\tKIND\tSTATE\tMACHINE\tSYSTEM\tBUILD\tCLOCK")
 	for _, h := range hosts {
+		state := h.StateWords()
+		if h.MachineShown() {
+			state = h.MachineStateWords(now)
+		}
 		machine, system, build, clock := "–", "–", "–", "–"
 		if n := h.Node; n != nil {
 			machine, system = n.Machine, n.OS+"/"+n.Arch
@@ -135,7 +151,7 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 				clock = model.SkewWords(n.Skew())
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Kind, h.StateWords(), machine, system, build, clock)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Kind, state, machine, system, build, clock)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -144,6 +160,12 @@ func printHosts(w io.Writer, hosts []model.Host) error {
 	for _, h := range hosts {
 		if h.SSH != "" {
 			whys = append(whys, h.Name+": "+sshWords(h))
+		}
+		if words := h.MachineWords(); words != "" {
+			whys = append(whys, h.Name+": "+words)
+		}
+		if h.ProviderFailing != "" {
+			whys = append(whys, h.Name+": "+h.Provider+" failing: "+h.ProviderFailing)
 		}
 		for _, hh := range h.Harnesses {
 			whys = append(whys, h.Name+": "+hh.Words(h.Name))
@@ -181,6 +203,28 @@ func sshWords(h model.Host) string {
 		words = append(words, h.Tmux.Words())
 	}
 	return strings.Join(words, " · ")
+}
+
+// machineFindings is a provider host's machine as attn doctor --host says
+// it: whose it is and how, as its provider last said, and why its
+// provider fails, where it does; none for any other host.
+func machineFindings(h model.Host) []finding {
+	if h.Provider == "" {
+		return nil
+	}
+	v := fail
+	switch h.MachineState {
+	case model.MachineRunning:
+		v = pass
+	case model.MachineAsleep, model.MachineStopped, model.MachineStarting:
+		v = warn
+	case model.MachineMissing, model.MachineError, model.MachineUnknown:
+	}
+	out := []finding{{v, "provider", fmt.Sprintf("%s's machine %s, %s", h.Provider, h.Machine, h.MachineSinceWords())}}
+	if h.ProviderFailing != "" {
+		out = append(out, finding{fail, "provider", h.Provider + " failing: " + h.ProviderFailing})
+	}
+	return out
 }
 
 // reachFindings is how attn reaches host from this Mac, as its

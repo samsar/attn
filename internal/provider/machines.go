@@ -14,6 +14,7 @@ type Seen struct {
 	Since    time.Time // the Mac's clock: the first answer that gave State
 	At       time.Time // the Mac's clock: the answer this comes from
 	Location string    // the provider's words: "box (lon)"
+	Kind     string    // the provider's words: "standalone"
 	Why      string    // the provider's words on its state, redacted
 	Ours     bool
 	Left     time.Duration // as of At; zero for no deadline
@@ -82,7 +83,7 @@ func (m *Machines) Changed(host string) <-chan struct{} {
 // sameBeyondAt reports whether a and b differ in At and Since alone,
 // which only time moves.
 func sameBeyondAt(a, b Seen) bool {
-	return a.State == b.State && a.Location == b.Location && a.Why == b.Why && a.Ours == b.Ours && a.Left == b.Left &&
+	return a.State == b.State && a.Location == b.Location && a.Kind == b.Kind && a.Why == b.Why && a.Ours == b.Ours && a.Left == b.Left &&
 		a.Failing == b.Failing && a.Reach.same(b.Reach)
 }
 

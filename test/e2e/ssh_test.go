@@ -305,6 +305,8 @@ type sshBox struct {
 	config, secrets string
 	env             []string
 	launchctl       string
+	// tags are the build tags of its builds, none where empty.
+	tags string
 }
 
 func newSSHBox(t *testing.T, target, arch string) *sshBox {
@@ -437,8 +439,9 @@ func (s *sshBox) build(t *testing.T, version, date string) {
 	t.Helper()
 	x := "-X github.com/samsar/attn/internal/version."
 	ldflags := x + "Version=" + version + " " + x + "Commit=e2e1234 " + x + "Date=" + date
-	mac := exec.CommandContext(t.Context(), "go", "build", "-o", s.bin, "-ldflags", ldflags+" -X github.com/samsar/attn/cmd.launchctl="+s.launchctl, "github.com/samsar/attn")
-	linux := exec.CommandContext(t.Context(), "go", "build", "-o", s.linux, "-ldflags", ldflags, "github.com/samsar/attn")
+	mac := exec.CommandContext(t.Context(), "go", "build", "-o", s.bin, "-tags", s.tags, "-ldflags", ldflags+" -X github.com/samsar/attn/cmd.launchctl="+s.launchctl,
+		"github.com/samsar/attn")
+	linux := exec.CommandContext(t.Context(), "go", "build", "-o", s.linux, "-tags", s.tags, "-ldflags", ldflags, "github.com/samsar/attn")
 	linux.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+s.arch, "CGO_ENABLED=0")
 	for _, cmd := range []*exec.Cmd{linux, mac} {
 		if out, err := cmd.CombinedOutput(); err != nil {

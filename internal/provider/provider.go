@@ -41,6 +41,22 @@ type Provider interface {
 	Extend(ctx context.Context, id string, by time.Duration) error
 }
 
+// What a built-in provider may do beside Provider, in attn's process and
+// without a call: Calls asks it where it can, and goes without where not.
+type (
+	// Aliaser names the other destinations ssh reaches a machine by, beside
+	// its reach's, from the provider's last answer that named it: what an
+	// ssh: kept beside provider: may be, checked against them.
+	Aliaser interface {
+		Aliases(id string) []string
+	}
+	// OptionChecker refuses a spec's options before anything is asked of
+	// the provider.
+	OptionChecker interface {
+		CheckOptions(options map[string]string) error
+	}
+)
+
 // Verb is one of a provider's calls, by the word Info.Capabilities and
 // the log use.
 type Verb string
@@ -143,8 +159,10 @@ type Machine struct {
 	// provider pauses, stops or ends it by itself (zero for never), as of
 	// the answer.
 	For, Left time.Duration
-	// Location is where it is, in the provider's words: scratch (lon).
+	// Location is where it is, in the provider's words: scratch (lon);
+	// Kind what kind of machine it is, in its words: standalone.
 	Location string
+	Kind     string
 	// Ours: this attn made it.
 	Ours bool
 	// Why is the provider's own word on its state, redacted.
@@ -159,13 +177,14 @@ type machineJSON struct {
 	ForS     int64              `json:"for_s,omitempty"`
 	LeftS    int64              `json:"left_s,omitempty"`
 	Location string             `json:"location,omitempty"`
+	Kind     string             `json:"kind,omitempty"`
 	Ours     bool               `json:"ours,omitempty"`
 	Why      string             `json:"why,omitempty"`
 }
 
 func (m Machine) MarshalJSON() ([]byte, error) {
 	return json.Marshal(machineJSON{ID: m.ID, Name: m.Name, State: m.State, ForS: seconds(m.For), LeftS: seconds(m.Left), Location: m.Location,
-		Ours: m.Ours, Why: m.Why})
+		Kind: m.Kind, Ours: m.Ours, Why: m.Why})
 }
 
 func (m *Machine) UnmarshalJSON(b []byte) error {
@@ -174,7 +193,7 @@ func (m *Machine) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = Machine{ID: j.ID, Name: j.Name, State: cmp.Or(j.State, model.MachineUnknown), For: time.Duration(j.ForS) * time.Second,
-		Left: time.Duration(j.LeftS) * time.Second, Location: j.Location, Ours: j.Ours, Why: j.Why}
+		Left: time.Duration(j.LeftS) * time.Second, Location: j.Location, Kind: j.Kind, Ours: j.Ours, Why: j.Why}
 	return nil
 }
 

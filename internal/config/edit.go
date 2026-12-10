@@ -410,14 +410,16 @@ func entryKeys(entries []keys.Entry) map[string][]string {
 	return out
 }
 
-// EditHosts returns config.yaml's data with host h added to hosts:, or,
+// EditHosts returns config.yaml's data with host h in hosts: as name, or,
 // with h nil, the host named name dropped. Only that host's lines change:
-// a dropped host's lines go, and an added one goes after the last host,
-// indented as they are, or under a new hosts: at the end. data must parse
-// without problems, and hosts: be written in blocks, not braces. The
-// result is parsed back and must give the hosts asked for, with every
-// other setting and key as it was, or EditHosts fails with ErrCantEdit.
-// An added host is an ssh host; exec hosts are written by hand.
+// a dropped host's lines go, a host replaced is written where it was, and
+// an added one goes after the last host, indented as they are, or under a
+// new hosts: at the end. data must parse without problems, and hosts: be
+// written in blocks, not braces. The result is parsed back and must give
+// the hosts asked for, with every other setting and key as it was, or
+// EditHosts fails with ErrCantEdit. An ssh host is written with its ssh:,
+// a provider's with its provider:, machine: and any ssh:; exec hosts and
+// idle: are written by hand.
 func EditHosts(data []byte, name string, h *Host) ([]byte, error) {
 	before, problems := Parse(data)
 	switch {
@@ -426,14 +428,17 @@ func EditHosts(data []byte, name string, h *Host) ([]byte, error) {
 	case oddBreak.Match(data):
 		return nil, errOddBreaks
 	}
-	want := slices.DeleteFunc(slices.Clone(before.Hosts), func(x Host) bool { return x.Name == name })
-	if h != nil {
-		if len(want) != len(before.Hosts) {
-			return nil, fmt.Errorf("%w: hosts: names %s already", ErrCantEdit, name)
-		}
-		want = append(want, *h)
-	} else if len(want) == len(before.Hosts) {
+	want := slices.Clone(before.Hosts)
+	i := slices.IndexFunc(want, func(x Host) bool { return x.Name == name })
+	switch {
+	case h == nil && i < 0:
 		return data, nil
+	case h == nil:
+		want = slices.Delete(want, i, i+1)
+	case i < 0:
+		want = append(want, written(*h))
+	default:
+		want[i] = written(*h)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -455,6 +460,16 @@ func EditHosts(data []byte, name string, h *Host) ([]byte, error) {
 		return nil, errNotAsMade
 	}
 	return out, nil
+}
+
+// written is h as EditHosts writes it, and so reads it back: a provider's
+// host keeps its machine as idle: says by default.
+func written(h Host) Host {
+	h.Exec, h.Idle = nil, Idle{}
+	if h.Provider != "" {
+		h.Idle = Idle{Policy: IdleKeep}
+	}
+	return h
 }
 
 // hostsEdit returns the edit adding h to hosts: in doc, or dropping host
@@ -482,6 +497,9 @@ func (l layout) hostsEdit(doc *yaml.Node, name string, h *Host) (lineEdit, error
 		}
 		if h == nil {
 			return l.dropHost(k, v, name, limit)
+		}
+		if replace, ok, err := l.replaceHost(v, name, *h, limit); ok || err != nil {
+			return replace, err
 		}
 		return l.addHost(k, v, *h, limit)
 	}
@@ -532,9 +550,55 @@ func (l layout) dropHost(k, v *yaml.Node, name string, limit int) (lineEdit, err
 	return lineEdit{}, fmt.Errorf("%w: hosts: names no %s", ErrCantEdit, name)
 }
 
-// hostLines are an ssh host's lines, its name at indent.
+// replaceHost returns the edit writing h in place of host name in hosts:
+// (value v), whose section ends before line limit, at its indent; ok is
+// false where hosts: names no such host.
+func (l layout) replaceHost(v *yaml.Node, name string, h Host, limit int) (edit lineEdit, ok bool, err error) {
+	if v.Kind != yaml.MappingNode || v.Style&yaml.FlowStyle != 0 {
+		return lineEdit{}, false, nil
+	}
+	for i := 0; i+1 < len(v.Content); i += 2 {
+		k := v.Content[i]
+		if k.Value != name {
+			continue
+		}
+		if v.Content[i+1].Style&yaml.FlowStyle != 0 && v.Content[i+1].Line != k.Line {
+			return lineEdit{}, false, fmt.Errorf("%w: %s is written in braces over lines; write it on lines of its own, then attn can change it", ErrCantEdit, name)
+		}
+		next := limit
+		if i+2 < len(v.Content) {
+			next = v.Content[i+2].Line - 1
+		}
+		start := k.Line - 1
+		return lineEdit{from: start, to: l.lastContent(start, next), text: hostLines(strings.Repeat(" ", k.Column-1), h)}, true, nil
+	}
+	return lineEdit{}, false, nil
+}
+
+// hostLines are a host's lines, its name at indent: an ssh host's ssh:, or
+// a provider host's provider:, machine: and any ssh:.
 func hostLines(indent string, h Host) []string {
-	return []string{indent + h.Name + ":\n", indent + "  " + sshKey + ": " + destinationScalar(h.SSH) + "\n"}
+	lines := []string{indent + h.Name + ":\n"}
+	if h.Provider != "" {
+		lines = append(lines, indent+"  "+providerKey+": "+wordScalar(h.Provider)+"\n", indent+"  "+machineKey+": "+wordScalar(h.Machine)+"\n")
+	}
+	if h.SSH != "" {
+		lines = append(lines, indent+"  "+sshKey+": "+destinationScalar(h.SSH)+"\n")
+	}
+	return lines
+}
+
+// plainWord is a provider's or machine's name YAML reads back as itself
+// unquoted.
+var plainWord = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// wordScalar writes a name as YAML reads it back: plain where it can be,
+// else quoted.
+func wordScalar(w string) string {
+	if plainWord.MatchString(w) && !slices.Contains(yamlWords, strings.ToLower(w)) {
+		return w
+	}
+	return strconv.Quote(w)
 }
 
 // plainDestination is a destination YAML reads back as itself unquoted.

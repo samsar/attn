@@ -8,18 +8,24 @@ import (
 	"testing"
 
 	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/exe"
 	"github.com/samsar/attn/internal/provider/providertest"
 )
 
 // A build without a tag has no built-in a tag adds: no fake, and nothing
-// tagged. No provider is built in yet.
+// tagged. exe.dev is built in, and passes its info's checks.
 func TestAnUntaggedBuild(t *testing.T) {
 	all := All(Options{Log: slog.New(slog.DiscardHandler)})
 	if _, ok := all["fake"]; ok || len(tagged) != 0 {
 		t.Errorf("all %v, tagged %v: want no fake and nothing tagged", all, tagged)
 	}
-	if len(all) != 0 {
-		t.Errorf("built in: %v", all)
+	if len(all) != 1 || all[exe.Name] == nil {
+		t.Fatalf("built in: %v", all)
+	}
+	info, err := all[exe.Name].Info(t.Context())
+	if err != nil || info.Name != exe.Name || !slices.Equal(info.Capabilities, []provider.Verb{provider.VerbCreate, provider.VerbStart, provider.VerbPause,
+		provider.VerbDestroy}) || info.Facts.PauseKeeps != "memory" || !info.Facts.WakesOnDial || info.Facts.SleepsAfter != 0 {
+		t.Errorf("exe's info %+v, %v", info, err)
 	}
 }
 
@@ -37,7 +43,7 @@ func TestATaggedBuiltin(t *testing.T) {
 	}
 	o := Options{Env: []string{"PATH=/usr/bin"}, Log: slog.New(slog.DiscardHandler)}
 	all := All(o)
-	if len(all) != 2 || all["one"] == nil || all["two"] == nil {
+	if len(all) != 3 || all["one"] == nil || all["two"] == nil || all[exe.Name] == nil {
 		t.Fatalf("all %v", all)
 	}
 	if len(slots) != 2 || slots[0] == nil || slots[0] != slots[1] {

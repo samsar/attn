@@ -1,0 +1,55 @@
+{
+  "group_by": "tag",
+  "groups": [
+    {"label": "attn-c-0123456789ab", "vm_names": ["sb1-3fa9c2"]},
+    {"label": "Untagged", "vm_names": ["box", "scratch"]}
+  ],
+  "vms": [
+    {
+      "vm_name": "box",
+      "status": "running",
+      "type": "dedicated",
+      "ssh_dest": "box.exe.xyz",
+      "ssh_host": "box.exe.xyz",
+      "ssh_command": "ssh box.exe.xyz",
+      "dns_name": "box.exe.xyz",
+      "region": "lon",
+      "region_display": "London",
+      "image": "exeuntu",
+      "created_at": "2026-10-01T09:00:00Z",
+      "updated_at": "2026-12-09T09:00:00Z",
+      "last_active_at": "2026-12-10T09:00:00Z",
+      "allocated_cpus": 2,
+      "memory_capacity_bytes": 4294967296,
+      "disk_capacity_bytes": 21474836480,
+      "egress_policy": "all",
+      "access": {"admin": true, "shell": true, "web": false},
+      "https_url": "https://box.exe.xyz",
+      "terminal_url": "https://box.exe.xyz/terminal",
+      "vscode_url": "vscode://box.exe.xyz",
+      "shelley_url": "https://box.exe.xyz/shelley",
+      "proxy_port": 8000,
+      "route_known": true,
+      "shared_with": [],
+      "share_link": null
+    },
+    {
+      "vm_name": "sb1-3fa9c2",
+      "status": "paused",
+      "type": "standalone",
+      "ssh_dest": "vm+sb1-3fa9c2@vm.exe.xyz",
+      "ssh_host": "vm.exe.xyz",
+      "region": "lon",
+      "image": "exeuntu",
+      "allocated_cpus": 2,
+      "access": {"admin": true, "shell": true, "web": true}
+    },
+    {
+      "vm_name": "scratch",
+      "status": "hibernating",
+      "type": "dedicated",
+      "ssh_dest": "scratch.exe.xyz",
+      "region": ""
+    }
+  ]
+}

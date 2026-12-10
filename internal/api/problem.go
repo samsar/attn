@@ -60,6 +60,9 @@ const (
 	problemProposalEnded    = model.ProblemProposalEnded
 	problemProposalStale    = model.ProblemProposalStale
 	problemAnswerIsYours    = model.ProblemAnswerIsYours
+	problemNoReach          = model.ProblemNoReach
+	problemNotAMachine      = model.ProblemNotAMachine
+	problemNotMissing       = model.ProblemNotMissing
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -109,6 +112,9 @@ var problemTitles = map[string]string{
 	problemProposalEnded:    "the proposal has ended",
 	problemProposalStale:    "what the proposal was made against moved on",
 	problemAnswerIsYours:    "the person answers proposals",
+	problemNoReach:          "attn has no way into its machine now",
+	problemNotAMachine:      "config.yaml gives its reach, not a provider",
+	problemNotMissing:       "its machine isn't missing",
 	problemInternal:         "internal error",
 }
 

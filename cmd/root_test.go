@@ -26,6 +26,8 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/builtins"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/shellenv"
 	"github.com/samsar/attn/internal/state"
@@ -107,6 +109,8 @@ type testCLI struct {
 	restarted  daemon.Restarted
 	restarts   int
 	ensureHome func(home.Home) error
+	// onRestart, when set, is what a restart does to the daemon's hosts.
+	onRestart func()
 	// stdin is a hook's input, and ancestry the processes above it.
 	stdin    string
 	ancestry []string
@@ -148,6 +152,12 @@ type testCLI struct {
 	authTimesOut bool
 	authAsked    []string
 	authLeft     time.Duration
+	// providers are the providers built in, never a real one: none unless
+	// a test sets them; made records the attn id each was made for.
+	// resolved is where ssh -G resolves each destination, as user and host.
+	providers provider.Registry
+	made      []string
+	resolved  map[string][2]string
 }
 
 type execCall struct {
@@ -253,6 +263,9 @@ func (c *testCLI) deps() deps {
 			if c.fleet != nil {
 				c.fleet.set(model.HostConnected)
 			}
+			if c.onRestart != nil {
+				c.onRestart()
+			}
 			if c.side != nil {
 				c.side.steps = append(c.side.steps, "restart")
 			}
@@ -347,8 +360,20 @@ func (c *testCLI) deps() deps {
 			}
 			return harness.Auth{SignedIn: !c.signedOut, Method: "claude.ai"}, nil
 		},
+		// Only the providers the test sets; never exe.dev.
+		providers: func(o builtins.Options) provider.Registry {
+			c.made = append(c.made, o.Attn)
+			return c.providers
+		},
+		resolve: func(_ context.Context, dest string) (string, string, error) {
+			r, ok := c.resolved[dest]
+			if !ok {
+				return "", "", errors.New("ssh -G: no such destination in this test")
+			}
+			return r[0], r[1], nil
+		},
 		// Only the host the test sets; never ssh.
-		host: func(_ home.Home, name, dest string) (hostSide, error) {
+		host: func(_ home.Home, name, dest, _ string) (hostSide, error) {
 			if c.side == nil {
 				return nil, errors.New("no host in this test")
 			}

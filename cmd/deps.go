@@ -23,6 +23,8 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/builtins"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/shellenv"
 	"github.com/samsar/attn/internal/terminal/locate"
@@ -92,8 +94,14 @@ type deps struct {
 	// attn's plugin.
 	openCodeTUIs func() ([]opencode.TUI, error)
 	// host reaches ssh host name at dest, for attn host add, take and
-	// remove.
-	host func(h home.Home, name, dest string) (hostSide, error)
+	// remove; shown names it in what a failure says, where its
+	// destination isn't to be shown (a provider's machine's).
+	host func(h home.Home, name, dest, shown string) (hostSide, error)
+	// providers makes the providers built into attn (builtins.All).
+	providers func(o builtins.Options) provider.Registry
+	// resolve is where ssh takes dest, as ssh -G says, connecting nowhere:
+	// its user and the host's name.
+	resolve func(ctx context.Context, dest string) (user, hostname string, err error)
 	// auth asks the claude at path, in env and dir, whether it is signed
 	// in, which doctor checks.
 	auth func(ctx context.Context, path string, env []string, dir string) (harness.Auth, error)
@@ -149,13 +157,15 @@ func defaultDeps() deps {
 			}
 			return daemon.Loaded(ctx, jobs)
 		},
-		host:     newSSHSide,
-		stdin:    os.Stdin,
-		getenv:   os.Getenv,
-		ancestry: hookAncestry,
-		lookPath: exec.LookPath,
-		pause:    pause,
-		environ:  os.Environ,
+		host:      newSSHSide,
+		providers: builtins.All,
+		resolve:   resolveSSH,
+		stdin:     os.Stdin,
+		getenv:    os.Getenv,
+		ancestry:  hookAncestry,
+		lookPath:  exec.LookPath,
+		pause:     pause,
+		environ:   os.Environ,
 		tmux: func(h home.Home) tmuxServer {
 			return tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 		},

@@ -112,6 +112,16 @@ type Host struct {
 	// LeftS is the seconds until the provider pauses, stops or ends the
 	// machine by itself, absent where it names no such time.
 	LeftS int64 `json:"left_s,omitempty"`
+	// Location is where a provider host's machine is, in its provider's
+	// words (box (lon)), and MachineKind what kind it is (standalone);
+	// Ours says this attn made it; MachineWhy is the provider's words on
+	// its state; ProviderFailing why its provider isn't answering, while
+	// attn holds its hosts for it. Each is absent for any other host.
+	Location        string `json:"location,omitempty"`
+	MachineKind     string `json:"machine_kind,omitempty"`
+	Ours            bool   `json:"ours,omitempty"`
+	MachineWhy      string `json:"machine_why,omitempty"`
+	ProviderFailing string `json:"provider_failing,omitempty"`
 	// Kept and Tmux are what the node's last handshake said of how it runs.
 	Kept *HostKept `json:"kept,omitempty"`
 	Tmux *HostTmux `json:"tmux,omitempty"`
@@ -212,6 +222,25 @@ type Hosts struct {
 	Hosts []Host `json:"hosts"`
 }
 
+// HostForgotten is POST /v1/hosts/{name}/forget's answer: the host whose
+// machine is gone, and how many of its agents ended.
+type HostForgotten struct {
+	Host  string `json:"host"`
+	Ended int    `json:"ended"`
+}
+
+// The problems of the routes on a host's machine, which clients branch on.
+const (
+	// ProblemNoReach: a provider host attn has no way into now: its
+	// provider hasn't said, or its machine isn't running.
+	ProblemNoReach = "urn:attn:problem:no-reach"
+	// ProblemNotAMachine: a host reached as config.yaml's ssh: or exec:
+	// says, not a provider's machine.
+	ProblemNotAMachine = "urn:attn:problem:not-a-machine"
+	// ProblemNotMissing: a host forgotten whose machine isn't missing.
+	ProblemNotMissing = "urn:attn:problem:not-missing"
+)
+
 // The words a host's state, node and log say, the same in attn host list
 // and the board's Hosts view.
 
@@ -231,6 +260,50 @@ func (h Host) StateWords() string {
 		return "upgrading"
 	}
 	return string(h.State)
+}
+
+// MachineShown reports whether h's state is its machine's: a provider
+// host whose machine, as its provider last said, isn't running.
+func (h Host) MachineShown() bool {
+	return h.Provider != "" && h.MachineState != "" && h.MachineState != MachineRunning
+}
+
+// MachineStateWords is h's machine's state and for how long by now, as
+// the hosts' STATE says it: asleep 1h.
+func (h Host) MachineStateWords(now time.Time) string {
+	if h.MachineSince.IsZero() {
+		return string(h.MachineState)
+	}
+	return string(h.MachineState) + " " + FormatSince(now.Sub(h.MachineSince))
+}
+
+// MachineSinceWords is h's machine's state and since when: asleep since
+// 10:42.
+func (h Host) MachineSinceWords() string {
+	if h.MachineSince.IsZero() {
+		return string(h.MachineState)
+	}
+	return string(h.MachineState) + " since " + h.MachineSince.Local().Format("15:04")
+}
+
+// MachineWords is where a provider host's machine is and what it is: exe
+// sb1-3fa9c2 (lon) · standalone · attn's; "" for any other host.
+func (h Host) MachineWords() string {
+	if h.Provider == "" {
+		return ""
+	}
+	location := h.Location
+	if location == "" {
+		location = h.Machine
+	}
+	words := []string{h.Provider + " " + location}
+	if h.MachineKind != "" {
+		words = append(words, h.MachineKind)
+	}
+	if h.Ours {
+		words = append(words, "attn's")
+	}
+	return strings.Join(words, " · ")
 }
 
 // Words says how a node is kept running: kept by systemd

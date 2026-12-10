@@ -44,7 +44,7 @@ func TestTheHostsAnswerIsUnchanged(t *testing.T) {
 	// Inside the bubble every host is held at one instant.
 	synctest.Test(t, func(t *testing.T) {
 		started = time.Now()
-		_, hosts, err := withHosts(t.Context(), newGatedNode(), Options{Home: h, Executable: model.Executable{Path: exe}}, followed(nil), started,
+		_, hosts, _, err := withHosts(t.Context(), newGatedNode(), Options{Home: h, Executable: model.Executable{Path: exe}}, followed(nil), started,
 			slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)

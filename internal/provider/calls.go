@@ -7,7 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Calls is one provider as attn calls it. Every call goes through call,
@@ -59,7 +61,14 @@ func (c *Calls) List(ctx context.Context) ([]Machine, error) {
 	return machines, nil
 }
 
-// clean readies machines for attn, or refuses them.
+// The caps on a machine's location and kind, which attn shows.
+const (
+	maxLocationRunes = 100
+	maxKindRunes     = 32
+)
+
+// clean readies machines for attn, or refuses them: a state attn doesn't
+// know read as unknown, its location and kind cleaned, its why redacted.
 func clean(machines []Machine) error {
 	ids := make(map[string]bool, len(machines))
 	for i, m := range machines {
@@ -73,6 +82,7 @@ func clean(machines []Machine) error {
 		if !m.State.Known() {
 			machines[i].State = model.MachineUnknown
 		}
+		machines[i].Location, machines[i].Kind = textutil.Clean(m.Location, maxLocationRunes), textutil.Clean(m.Kind, maxKindRunes)
 		machines[i].Why = Redact(m.Why)
 	}
 	return nil
@@ -92,6 +102,30 @@ func (c *Calls) Reach(ctx context.Context, host, id string) (Reach, error) {
 		return Reach{}, err
 	}
 	return r, nil
+}
+
+// Aliases is the other destinations ssh reaches machine id by, as the
+// provider last named them, each one config.yaml's ssh: would take: none
+// where it names none. It asks the provider nothing, so nothing is logged.
+func (c *Calls) Aliases(id string) []string {
+	a, ok := c.p.(Aliaser)
+	if !ok {
+		return nil
+	}
+	return slices.DeleteFunc(a.Aliases(id), func(dest string) bool { return !config.ValidDestination(dest) })
+}
+
+// CheckOptions refuses options the provider would refuse, before any call:
+// nil where the provider checks them only as it creates.
+func (c *Calls) CheckOptions(options map[string]string) error {
+	o, ok := c.p.(OptionChecker)
+	if !ok {
+		return nil
+	}
+	if err := o.CheckOptions(options); err != nil {
+		return typed(err)
+	}
+	return nil
 }
 
 func (c *Calls) Create(ctx context.Context, spec Spec) (Machine, error) {
@@ -130,7 +164,7 @@ func (c *Calls) Extend(ctx context.Context, host, id string, by time.Duration) e
 
 // call runs do, the provider's verb about host ("" for the provider as a
 // whole), and logs it. It returns nil, ctx's error where the caller ended
-// it, or an *Error.
+// it, ErrNoSlot where it got no slot within its time, or an *Error.
 func (c *Calls) call(ctx context.Context, host string, verb Verb, do func(context.Context) error) error {
 	start := time.Now()
 	err := c.bounded(ctx, verb, do)
@@ -153,6 +187,8 @@ func (c *Calls) bounded(ctx context.Context, verb Verb, do func(context.Context)
 		return nil
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case errors.Is(err, ErrNoSlot):
+		return ErrNoSlot
 	case callCtx.Err() != nil:
 		return &Error{Type: Broken, Why: "timed out after " + limit.String()}
 	}
@@ -176,9 +212,10 @@ func (c *Calls) capable(ctx context.Context, verb Verb) error {
 
 // logged logs a call: a read that succeeds at debug, a change at info, and
 // any failure at warn with its redacted why. A call its caller ended logs
-// as it would have succeeded, except one its caller's deadline ended, at
-// info at least: a provider slower than its caller waits shows at the log's
-// default level. Nothing of a reach, a spec or the provider's output beyond
+// as it would have succeeded, except one its caller's deadline ended, or
+// one that got no slot, at info at least: a provider slower than its
+// caller waits, or a process cap reached, shows at the log's default
+// level. Nothing of a reach, a spec or the provider's output beyond
 // that why is logged.
 func (c *Calls) logged(ctx context.Context, host string, verb Verb, took time.Duration, err error) {
 	attrs := []slog.Attr{slog.String("provider", c.name)}
@@ -193,6 +230,9 @@ func (c *Calls) logged(ctx context.Context, host string, verb Verb, took time.Du
 	switch t := TypeOf(err); {
 	case err == nil:
 		attrs = append(attrs, slog.String("outcome", "ok"))
+	case errors.Is(err, ErrNoSlot):
+		level = max(level, slog.LevelInfo)
+		attrs = append(attrs, slog.String("outcome", "no slot"))
 	case t == "":
 		if errors.Is(err, context.DeadlineExceeded) {
 			level = max(level, slog.LevelInfo)

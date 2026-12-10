@@ -398,16 +398,24 @@ attn host
 ```text
 The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
 either with where ssh reaches it, for a Linux host attn puts itself on
-(attn host add writes it), or with the command whose stdin and stdout
-reach attn node dial-stdio there, written by hand:
+(attn host add writes it), with the command whose stdin and stdout reach
+attn node dial-stdio there, written by hand, or as a provider's machine
+(attn host add <name> exe <machine> and attn host new write them), beside
+which ssh: may stand for the provider's way in:
 
   hosts:
     box:
       ssh: dev@box.exe.xyz
     lab:
       exec: [/usr/local/bin/docker, exec, -i, attn-lab, /opt/attn/attn, node, dial-stdio]
+    sb1:
+      provider: exe
+      machine: sb1-3fa9c2
 
-The daemon reads hosts: as it starts: attn daemon restart reads it again.
+attn dials a provider's machine only while its provider says it runs, so
+it never wakes one by itself; attn host start, pause, stop, destroy and
+forget act on one when you say. The daemon reads hosts: as it starts: attn
+daemon restart reads it again.
 ```
 
 ## attn host add
@@ -415,7 +423,7 @@ The daemon reads hosts: as it starts: attn daemon restart reads it again.
 Put attn on a Linux host over ssh, and hold it beside this Mac
 
 ```text
-attn host add <name> [ssh <destination>] [flags]
+attn host add <name> [ssh <destination> | <provider> <machine>] [flags]
 ```
 
 ```text
@@ -437,13 +445,71 @@ it says what the host has for agents, as attn doctor --host does.
 Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
 if you say so. Run again, it puts right what it finds wrong: for a host
 config.yaml names, its name alone will do (attn host add <name> --hooks).
+
+With a provider and a machine (attn host add box exe box), attn takes a
+machine that exists. Over an ssh host config.yaml names, it moves the host
+onto the provider, keeping its ssh: and its node: it checks the machine
+runs and is the one ssh: reaches (ssh -G, connecting nowhere; --force
+skips that), keeps config.yaml as it was in config.yaml.before-provider
+(once), restarts the daemon, and checks the host's node is the same, else
+puts config.yaml back. attn host add <name> ssh <destination>, its kept
+ssh:, puts it back. A new name puts attn on the machine as above, through
+the provider's way in.
 ```
 
 Flags:
 
 ```text
+      --force    move the host onto the machine though ssh: doesn't resolve to it
       --hooks    put attn's hooks in Claude's settings there without asking
       --linger   turn lingering on there without asking
+```
+
+## attn host destroy
+
+Destroy a provider host's machine, and take the host out of config.yaml
+
+```text
+attn host destroy <name> [flags]
+```
+
+```text
+Destroy a provider host's machine with its provider (exe: rm it), take
+the host out of config.yaml and restart the daemon: everything on the
+machine goes, transcripts included, and its agents end. It asks first
+(--yes answers yes). It refuses while agents attn started run there
+(--end ends them first) and for a machine attn didn't make, such as one
+you moved onto a provider (--force destroys it all the same).
+```
+
+Flags:
+
+```text
+      --end     end the agents attn started there first; their transcripts go with the machine
+      --force   destroy a machine attn didn't make
+      --yes     destroy it without asking
+```
+
+## attn host forget
+
+Confirm a provider host's missing machine gone, and forget the host
+
+```text
+attn host forget <name> [flags]
+```
+
+```text
+Confirm a provider host's machine gone, once attn host list shows it
+missing (its provider has listed it no more for ten minutes and more):
+its agents end, dropped, their notes saying the machine is gone, and the
+host leaves config.yaml, the daemon restarted. attn ends no process
+there, as it can't reach the machine. It asks first (--yes answers yes).
+```
+
+Flags:
+
+```text
+      --yes   forget it without asking
 ```
 
 ## attn host list
@@ -470,6 +536,54 @@ Flags:
 
 ```text
       --json   print the hosts as JSON
+```
+
+## attn host new
+
+Make a machine with a provider, put attn on it, and hold it
+
+```text
+attn host new <name> <provider> [--option key=value]... [flags]
+```
+
+```text
+Make a machine with a provider (exe: exe.dev), named <name>-<6 hex>, as
+provider names are global; tag it as this attn's; wait for it to run; put
+attn on it as attn host add does, through the provider's way in; and hold
+it as <name>. It costs what the provider bills: it refuses past 3 machines
+attn made with the provider (attn host destroy one first).
+
+exe's options: standalone=true (a standalone VM, billed by the second while
+it runs, not for CPU and memory while paused, if your plan allows them),
+image, cpu (1 to 32), memory and disk (8GiB), egress (all or
+integrations). attn passes none that could carry a credential or run code
+it didn't write.
+
+Cut off after the machine is made, it says so: run it again to go on with
+the same machine.
+```
+
+Flags:
+
+```text
+      --hooks                put attn's hooks in Claude's settings there without asking
+      --linger               turn lingering on there without asking
+      --option stringArray   a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)
+```
+
+## attn host pause
+
+Pause a provider host's machine, keeping what its provider keeps
+
+```text
+attn host pause <name>
+```
+
+```text
+Pause a provider host's machine: exe keeps its memory, so its agents
+freeze mid-turn and go on at attn host start. It says how many it
+freezes, and asks nothing, since a start undoes it; then waits two
+minutes at most for the machine to be asleep.
 ```
 
 ## attn host remove
@@ -515,6 +629,34 @@ with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once. attn
 never reads or copies a credential. ctrl+c leaves it.
+```
+
+## attn host start
+
+Start or wake a provider host's machine
+
+```text
+attn host start <name>
+```
+
+```text
+Start a provider host's machine, or wake it where it sleeps (exe: resume
+it), then wait two minutes at most for its node to be connected. The
+daemon never wakes a machine by itself.
+```
+
+## attn host stop
+
+Stop a provider host's machine
+
+```text
+attn host stop <name>
+```
+
+```text
+Stop a provider host's machine, where its provider can, then wait two
+minutes at most for it to be stopped. exe can't stop a machine: attn
+host pause keeps its memory.
 ```
 
 ## attn host take

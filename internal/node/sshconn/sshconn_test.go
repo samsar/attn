@@ -209,6 +209,22 @@ func TestWhatNeedsYou(t *testing.T) {
 	}
 }
 
+// A connection with Shown set never names its destination in what a
+// failure says, ssh's own words included: Shown stands for it.
+func TestShownForTheDestination(t *testing.T) {
+	ssh, _ := fakeSSH(t, "echo 'dev@box: Permission denied (publickey).' >&2; exit 255")
+	c := conn(t, ssh)
+	c.opts.Shown = "exe's machine box"
+	_, dialErr := c.Dial(t.Context())
+	_, execErr := c.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
+	for _, err := range []error{dialErr, execErr} {
+		if err == nil || !errors.Is(err, wire.ErrNeedsYou) || !strings.Contains(err.Error(), "ssh exe's machine box once by hand") ||
+			strings.Contains(err.Error(), "dev@box") {
+			t.Errorf("%v", err)
+		}
+	}
+}
+
 // The master's socket is the one ssh -G expands the control path to,
 // within attn's folder; Exit asks the master to exit and removes it.
 func TestControlSocket(t *testing.T) {

@@ -53,16 +53,17 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if err != nil {
 		return err
 	}
-	at, err := reachIn(ctx, h, file, name)
+	at, err := d.reachIn(ctx, h, file, name)
 	_, gone := errors.AsType[*noHostError](err)
 	lacking, lacks := errors.AsType[*lackingError](err)
+	asleep, held := errors.AsType[*notRunningError](err)
 	exec := errors.Is(err, errExecHost)
 	switch {
 	case gone:
 		return d.finishRemove(ctx, h, name)
-	case lacks && !forget:
-		return fmt.Errorf("%w: attn host remove %s --forget takes it out of config.yaml alone", lacking, name)
-	case err != nil && !lacks && !exec:
+	case (lacks || held) && !forget:
+		return fmt.Errorf("%w: attn host remove %s --forget takes it out of config.yaml alone", err, name)
+	case err != nil && !lacks && !exec && !held:
 		return err
 	}
 	if _, err := config.EditHosts(data, name, nil); err != nil {
@@ -87,6 +88,12 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 			return err
 		}
 		return d.unhold(ctx, h, name, nil, nil, "; whatever attn put on "+host.Provider+"'s machine "+host.Machine+" stays")
+	case held:
+		if err := d.confirm(fmt.Sprintf("%s: attn takes it out of config.yaml alone, and whatever attn put on its machine stays. Forget %s?", asleep.why, name),
+			yes, "attn host remove"); err != nil {
+			return err
+		}
+		return d.unhold(ctx, h, name, nil, nil, "; whatever attn put on its machine stays")
 	case forget:
 		if err := d.confirm(fmt.Sprintf("attn host remove %s --forget takes %s off this Mac alone: what attn put there stays (~/.attn, its node, lingering if attn turned it on). Forget %s?",
 			name, name, name), yes, "attn host remove"); err != nil {
@@ -102,7 +109,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if err != nil {
 		return err
 	}
-	side, err := d.host(h, name, dest)
+	side, err := d.host(h, name, dest, at.shown())
 	if err != nil {
 		return err
 	}

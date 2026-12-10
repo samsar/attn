@@ -65,6 +65,9 @@ Problem:
         "urn:attn:problem:proposal-ended",
         "urn:attn:problem:proposal-stale",
         "urn:attn:problem:answer-is-yours",
+        "urn:attn:problem:no-reach",
+        "urn:attn:problem:not-a-machine",
+        "urn:attn:problem:not-missing",
         "urn:attn:problem:internal"
       ],
       "type": "string"
@@ -152,6 +155,9 @@ attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls n
             "urn:attn:problem:proposal-ended",
             "urn:attn:problem:proposal-stale",
             "urn:attn:problem:answer-is-yours",
+            "urn:attn:problem:no-reach",
+            "urn:attn:problem:not-a-machine",
+            "urn:attn:problem:not-missing",
             "urn:attn:problem:internal"
           ],
           "type": "string"

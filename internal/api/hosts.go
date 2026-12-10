@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -20,8 +22,29 @@ type Hosts interface {
 	Hosts() []model.Host
 }
 
-// errNoHost is an agent that ran on a host the daemon no longer holds.
-var errNoHost = errors.New("no such host")
+var (
+	// ErrNoHost is a host the daemon doesn't hold: one an agent ran on that
+	// config.yaml no longer names, or none by that name.
+	ErrNoHost = errors.New("no such host")
+	// ErrNotAMachine is a host reached as config.yaml's ssh: or exec: says,
+	// not a provider's machine.
+	ErrNotAMachine = errors.New("not a provider's machine")
+)
+
+// NoReachError is a provider host attn has no way into now, and why: its
+// provider hasn't said, or its machine isn't running.
+type NoReachError struct{ Why string }
+
+func (e *NoReachError) Error() string { return e.Why }
+
+// Machines is the daemon's provider hosts, for the routes on a host's
+// machine. Their errors are ErrNoHost, ErrNotAMachine and *NoReachError.
+type Machines interface {
+	// Reach is host's reach as the daemon dials it.
+	Reach(host string) (provider.Reach, error)
+	// Look lists host's provider now.
+	Look(host string) error
+}
 
 // notAnsweringRetrySeconds is the Retry-After for a host that isn't
 // answering; the daemon redials it on its own.
@@ -56,7 +79,7 @@ func (s *Server) nodeOf(id string) (node.Node, error) {
 	}
 	n, ok := s.opts.Hosts.For(host)
 	if !ok {
-		return nil, fmt.Errorf("%w: %s ran on %s, which config.yaml no longer names", errNoHost, id, host)
+		return nil, fmt.Errorf("%w: %s ran on %s, which config.yaml no longer names", ErrNoHost, id, host)
 	}
 	return n, nil
 }
@@ -89,8 +112,97 @@ func (s *Server) notAnswering(w http.ResponseWriter, r *http.Request, err error)
 // nodeOfFailed answers why an agent's node couldn't be found.
 func (s *Server) nodeOfFailed(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, state.ErrNotFound), errors.Is(err, errNoHost):
+	case errors.Is(err, state.ErrNotFound), errors.Is(err, ErrNoHost):
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, err.Error())
+	default:
+		s.serverError(w, r, err)
+	}
+}
+
+// hostReach is GET /v1/hosts/{name}/reach: a provider host's reach as the
+// daemon dials it, its ssh: override where config.yaml has one, while its
+// machine runs. A reach may hold a credential: it is served on the
+// daemon's socket alone, and never logged.
+func (s *Server) hostReach(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if thisMac(w, r, name) {
+		return
+	}
+	if s.opts.Machines == nil {
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn holds no host "+name)
+		return
+	}
+	reach, err := s.opts.Machines.Reach(name)
+	if err != nil {
+		s.machineFailed(w, r, err)
+		return
+	}
+	s.writeJSON(w, r, reach)
+}
+
+// lookHost is POST /v1/hosts/{name}/look: list the host's provider now,
+// and again every 10 s while its machine is starting or missing, two
+// minutes at most. Looks within 10 s of each other are one.
+func (s *Server) lookHost(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if thisMac(w, r, name) {
+		return
+	}
+	if s.opts.Machines == nil {
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn holds no host "+name)
+		return
+	}
+	if err := s.opts.Machines.Look(name); err != nil {
+		s.machineFailed(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// thisMac answers a route on a host's machine for local, this Mac, which
+// is no provider's, and reports whether it did.
+func thisMac(w http.ResponseWriter, r *http.Request, name string) bool {
+	if name != model.HostLocal {
+		return false
+	}
+	writeProblem(w, r, http.StatusBadRequest, problemNotAMachine, "local is this Mac, not a provider's machine")
+	return true
+}
+
+// forgetHost is POST /v1/hosts/{name}/forget: you confirm a missing
+// machine is gone, which ends its host's agents as gone. Refused for a
+// host whose machine isn't missing.
+func (s *Server) forgetHost(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	i := slices.IndexFunc(s.hostList(), func(h model.Host) bool { return h.Name == name })
+	switch {
+	case i < 0:
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn holds no host "+name)
+		return
+	case s.hostList()[i].MachineState != model.MachineMissing:
+		writeProblem(w, r, http.StatusConflict, problemNotMissing,
+			fmt.Sprintf("%s's machine isn't missing: attn host forget takes a host whose provider lists its machine no more", name))
+		return
+	}
+	ended, err := s.opts.State.Gone(name, s.opts.Now())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.log.Info("host forgotten: its machine is gone", "host", name, "ended", ended)
+	s.writeJSON(w, r, model.HostForgotten{Host: name, Ended: ended})
+}
+
+// machineFailed answers why a route on a host's machine failed.
+func (s *Server) machineFailed(w http.ResponseWriter, r *http.Request, err error) {
+	noReach, held := errors.AsType[*NoReachError](err)
+	switch {
+	case errors.Is(err, ErrNoHost):
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, err.Error())
+	case errors.Is(err, ErrNotAMachine):
+		writeProblem(w, r, http.StatusBadRequest, problemNotAMachine, err.Error()+": config.yaml gives its reach")
+	case held:
+		writeProblem(w, r, http.StatusConflict, problemNoReach, noReach.Why)
 	default:
 		s.serverError(w, r, err)
 	}

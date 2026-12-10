@@ -2308,6 +2308,113 @@ paths:
                 $ref: "#/components/schemas/Hosts"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/reach:
+    get:
+      operationId: hostReach
+      summary: How attn reaches a provider host's machine
+      description: |
+        A provider host's reach as the daemon dials it: config.yaml's
+        `ssh:` beside its `provider:`, where it has one, else its provider's,
+        while its provider says its machine is running. The CLI reaches a
+        provider host by it, so no ssh of the CLI's wakes a machine. A reach
+        may hold a credential: it is served on the daemon's socket alone,
+        and never logged.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "200":
+          description: Its reach.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderReach"
+        "400":
+          description: This Mac (`local`), or an `ssh:` or `exec:` host, whose reach config.yaml gives (`urn:attn:problem:not-a-machine`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such host.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: attn has no way in now, and why (`urn:attn:problem:no-reach`) its provider hasn't said, its machine isn't running, its provider isn't answering and a dial might wake it, or this build lacks its provider.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/look:
+    post:
+      operationId: lookHost
+      summary: List a provider host's provider now
+      description: |
+        Lists the host's provider now, then again every 10 s for two minutes
+        at most while its machine is `starting` or `missing`. Looks within
+        10 s of each other are one. It only reads: what the answer says
+        shows in `GET /v1/hosts`.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "202":
+          description: Asked; the hosts show the answer once it comes.
+        "400":
+          description: This Mac (`local`), or an `ssh:` or `exec:` host, which has no provider to ask (`urn:attn:problem:not-a-machine`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such host.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: A host of a provider this build lacks (`urn:attn:problem:no-reach`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/forget:
+    post:
+      operationId: forgetHost
+      summary: Confirm a missing machine gone
+      description: |
+        You confirm the host's machine is gone: each of its agents on the
+        board ends, dropped, its note saying its machine is gone. attn ends
+        no Claude there, as it can't reach the machine. Refused unless its
+        machine is `missing`: its provider lists it no more. `attn host
+        forget` then takes the host out of config.yaml.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "200":
+          description: The host, and how many of its agents ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostForgotten"
+        "404":
+          description: No such host.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Its machine isn't missing (`urn:attn:problem:not-missing`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/doctor:
     get:
       operationId: doctor
@@ -2873,6 +2980,13 @@ paths:
           $ref: "#/components/responses/Problem"
 components:
   parameters:
+    HostName:
+      name: name
+      in: path
+      required: true
+      description: The host's name in config.yaml.
+      schema:
+        type: string
     Relay:
       name: X-Attn-Relay
       in: header
@@ -2968,6 +3082,9 @@ components:
             - urn:attn:problem:proposal-ended
             - urn:attn:problem:proposal-stale
             - urn:attn:problem:answer-is-yours
+            - urn:attn:problem:no-reach
+            - urn:attn:problem:not-a-machine
+            - urn:attn:problem:not-missing
             - urn:attn:problem:internal
         title:
           type: string
@@ -5088,6 +5205,35 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Host"
+    ProviderReach:
+      type: object
+      description: How attn reaches a machine, by ssh or by a command; one of the two.
+      properties:
+        ssh:
+          type: object
+          required: [destination]
+          properties:
+            destination:
+              type: string
+              description: An ssh destination, checked as config.yaml's `ssh:` is.
+        exec:
+          type: object
+          required: [dial]
+          properties:
+            dial:
+              type: array
+              items:
+                type: string
+              description: The command whose stdin and stdout reach `attn node dial-stdio` on the machine.
+    HostForgotten:
+      type: object
+      required: [host, ended]
+      properties:
+        host:
+          type: string
+        ended:
+          type: integer
+          description: How many of its agents ended.
     Host:
       type: object
       required: [name, kind, state]
@@ -5098,7 +5244,7 @@ components:
         kind:
           type: string
           enum: [local, exec, ssh, none]
-          description: How attn reaches its node, in the daemon's own process (`local`), by running its `exec:` command, by ssh to the host attn put itself on (`ssh`), or not at all yet (`none`, a host of a provider this build lacks). Clients read a kind they don't know as `none`.
+          description: How attn reaches its node, in the daemon's own process (`local`), by running a command (`exec`, config.yaml's `exec:` or a provider's), by ssh to the host attn put itself on (`ssh`), or not at all yet (`none`, a host of a provider this build lacks, or a provider's machine before attn has dialed it). Clients read a kind they don't know as `none`.
         state:
           type: string
           enum: [connecting, connected, offline, refused, upgrading]
@@ -5144,6 +5290,21 @@ components:
           type: integer
           format: int64
           description: Seconds until the provider pauses, stops or ends the machine by itself, as of its last answer, less the time since; absent where it names no such time.
+        location:
+          type: string
+          description: Where a provider host's machine is, in its provider's words (`box (lon)`); absent until its provider says, and for every other host.
+        machine_kind:
+          type: string
+          description: What kind of machine a provider host's is, in its provider's words (`standalone`, `dedicated`).
+        ours:
+          type: boolean
+          description: A provider host's machine was made by this attn (`attn host new`), as its provider says; absent otherwise.
+        machine_why:
+          type: string
+          description: Its provider's own words on its machine's state, redacted (a status word attn doesn't know, an error's why).
+        provider_failing:
+          type: string
+          description: Why a provider host's provider isn't answering, redacted, while attn holds its hosts for it (five lists in a row failed, or one that needs you); absent while it answers.
         kept:
           $ref: "#/components/schemas/HostKept"
         tmux:

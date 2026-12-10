@@ -23,6 +23,7 @@ import (
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
@@ -658,8 +659,23 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	record(http.MethodGet, "/v1/hosts")
 	// attn doctor as the daemon runs it, here none: its finding says so.
 	record(http.MethodGet, "/v1/doctor")
-	fleet := newFixture(t, func(o *Options) { o.Hosts = specHosts{} })
+	fleet := newFixture(t, func(o *Options) { o.Hosts, o.Machines = specHosts{}, specMachines{} })
 	recordRec(http.MethodGet, "/v1/hosts", fleet.do(t, http.MethodGet, "/v1/hosts", nil))
+	// A provider host's machine: its reach while it runs, none while it
+	// sleeps, none for an ssh: host, this Mac or no host; a look; and
+	// forget, for a machine missing and one that isn't.
+	for _, host := range []string{"sb2", "fx", "sb", "lab", "local", "nosuch"} {
+		reach := "/v1/hosts/" + host + "/reach"
+		recordRec(http.MethodGet, reach, fleet.do(t, http.MethodGet, reach, nil))
+	}
+	for _, host := range []string{"sb2", "lab", "local", "ghost", "nosuch"} {
+		look := "/v1/hosts/" + host + "/look"
+		recordRec(http.MethodPost, look, fleet.do(t, http.MethodPost, look, nil))
+	}
+	for _, host := range []string{"gone", "sb", "nosuch"} {
+		forget := "/v1/hosts/" + host + "/forget"
+		recordRec(http.MethodPost, forget, fleet.do(t, http.MethodPost, forget, nil))
+	}
 	// A host not answering: a read of its agent is a 503.
 	down := withBoxDown(t, onHost("box", "pid:7:7"))
 	for _, tab := range []string{"/process", "/transcript"} {
@@ -746,9 +762,44 @@ func (specHosts) Hosts() []model.Host {
 		{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@lab.example", Home: "/home/dev",
 			Node:      &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai", Hooks: true}}},
-		{Name: "sb", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "no provider exe in this build",
-			Provider: "exe", Machine: "sb1", MachineState: model.MachineAsleep, MachineSince: testStart, LeftS: 7200},
+		{Name: "sb", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "sb is asleep since 10:42: attn host start sb wakes it",
+			Provider: "exe", Machine: "sb1", MachineState: model.MachineAsleep, MachineSince: testStart, LeftS: 7200, Location: "sb1 (lon)",
+			MachineKind: "standalone", Ours: true},
+		{Name: "sb2", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, Why: "exe isn't answering (exe.dev unreachable); attn doesn't dial sb2 until it does",
+			Provider: "exe", Machine: "sb2-3fa9c2", MachineState: model.MachineUnknown, MachineSince: testStart, MachineWhy: "hibernating",
+			ProviderFailing: "exe.dev unreachable"},
+		{Name: "gone", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "exe lists no gone since 10:42: attn host forget gone once it's gone",
+			Provider: "exe", Machine: "gone", MachineState: model.MachineMissing, MachineSince: testStart},
 	}
+}
+
+// specMachines is the provider hosts of specHosts: sb2 runs, reached by
+// ssh, and fx by a command; sb is asleep; ghost is of a provider this build lacks; lab and vm
+// are ssh: hosts; there is no other.
+type specMachines struct{}
+
+func (specMachines) Reach(host string) (provider.Reach, error) {
+	switch host {
+	case "sb2":
+		return provider.Reach{SSH: &provider.SSHReach{Destination: "vm+sb2-3fa9c2@vm.exe.xyz"}}, nil
+	case "fx":
+		return provider.Reach{Exec: &provider.ExecReach{Dial: []string{"/opt/fx/dial", "fx-1"}}}, nil
+	case "sb":
+		return provider.Reach{}, &NoReachError{Why: "sb is asleep since 10:42: attn host start sb wakes it"}
+	}
+	return provider.Reach{}, specMachines{}.Look(host)
+}
+
+func (specMachines) Look(host string) error {
+	switch host {
+	case "sb", "sb2", "gone":
+		return nil
+	case "ghost":
+		return &NoReachError{Why: "no provider nosuch in this build"}
+	case "lab", "vm", "box":
+		return fmt.Errorf("%w: %s is reached as config.yaml's ssh: or exec: says", ErrNotAMachine, host)
+	}
+	return fmt.Errorf("%w: attn holds no host %s", ErrNoHost, host)
 }
 
 // specTranscripts reads transcripts whose records hold every field the spec
@@ -844,6 +895,8 @@ func responseSchema(t *testing.T, doc *openapi3.T, ex exchange) *openapi3.Schema
 		path = "/v1/agents/{id}"
 	case strings.HasPrefix(path, "/v1/proposals/"):
 		path = "/v1/proposals/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
+	case strings.HasPrefix(path, "/v1/hosts/"):
+		path = "/v1/hosts/{name}/" + path[strings.LastIndexByte(path, '/')+1:]
 	}
 	item := doc.Paths.Find(path)
 	if item == nil {

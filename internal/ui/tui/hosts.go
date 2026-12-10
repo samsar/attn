@@ -241,9 +241,10 @@ type problem struct {
 }
 
 // hostProblems is what is wrong on h, the worst first: an upgrade that
-// failed or why it doesn't answer; an upgrade under way, or that it is
-// still connecting; then Claude not signed in, no hooks, a tmux that can't
-// start agents; then a gap in its log.
+// failed, its provider failing, its machine missing or in error, or why it
+// doesn't answer; an upgrade under way, or that it is still connecting;
+// then Claude not signed in, no hooks, a tmux that can't start agents;
+// then a gap in its log.
 func (m Model) hostProblems(h model.Host) []problem {
 	var out []problem
 	u := h.Upgrade
@@ -252,6 +253,10 @@ func (m Model) hostProblems(h model.Host) []problem {
 		out = append(out, problem{"upgrade failed: " + u.Failed, "upgrading to " + u.To + " failed " + u.Step + ": " + u.Failed, noAnswer})
 	case u != nil:
 		out = append(out, problem{u.Step, "upgrading to " + u.To + ": " + u.Step, merelySo})
+	case h.ProviderFailing != "":
+		out = append(out, problem{"provider failing: " + h.ProviderFailing, h.Provider + " isn't answering: " + h.ProviderFailing, noAnswer})
+	case h.MachineShown():
+		out = append(out, machineProblems(h)...)
 	case h.State == model.HostOffline || h.State == model.HostRefused:
 		why := cmp.Or(h.Why, "it doesn't answer")
 		out = append(out, problem{why, why, noAnswer})
@@ -272,6 +277,40 @@ func (m Model) hostProblems(h model.Host) []problem {
 	}
 	return out
 }
+
+// machineProblems is what is wrong with a provider host's machine that
+// isn't running: missing, in error, or in a state attn doesn't know; and,
+// merely so, what wakes one asleep or stopped, or that attn waits for one
+// starting.
+func machineProblems(h model.Host) []problem {
+	switch h.MachineState {
+	case model.MachineAsleep:
+		return []problem{{"attn host start " + h.Name + " wakes it", "", merelySo}}
+	case model.MachineStopped:
+		return []problem{{"attn host start " + h.Name + " starts it", "", merelySo}}
+	case model.MachineStarting:
+		return []problem{{"attn dials it once it runs", "", merelySo}}
+	case model.MachineMissing:
+		words := "missing: " + h.Provider + " lists no " + h.Name
+		if !h.MachineSince.IsZero() {
+			words += " since " + h.MachineSince.Local().Format(machineClock)
+		}
+		return []problem{{words, words, toFix}}
+	case model.MachineError:
+		why := cmp.Or(h.MachineWhy, "as "+h.Provider+" says")
+		return []problem{{"in error: " + why, h.Provider + " says " + h.Name + " is in error: " + why, noAnswer}}
+	case model.MachineUnknown:
+		if h.MachineWhy == "" {
+			return []problem{{"not listed yet", h.Why, merelySo}}
+		}
+		return []problem{{h.Provider + " says " + h.MachineWhy, h.Why, toFix}}
+	case model.MachineRunning:
+	}
+	return nil
+}
+
+// machineClock is how a machine's since reads in the hosts' words: 10:42.
+const machineClock = "15:04"
 
 // troubleStyle is the color of a problem that matters as t does.
 func (m Model) troubleStyle(t trouble) lipgloss.Style {
@@ -422,13 +461,34 @@ func (m Model) hostState(h model.Host) string {
 
 // hostStateShort is hostState as the hosts table says it: an offline host
 // says for how long (offline 12m), so STATUS keeps its room; the clock time
-// is in its details.
+// is in its details. A provider host whose machine isn't running says the
+// machine's state, for how long (asleep 1h).
 func (m Model) hostStateShort(h model.Host) string {
+	if h.MachineShown() {
+		return m.machineStateIn(h, h.MachineStateWords(m.now))
+	}
 	words := h.StateWords()
 	if h.State == model.HostOffline && !h.Since.IsZero() {
 		words = "offline " + model.FormatSince(m.now.Sub(h.Since))
 	}
 	return m.hostStateIn(h, words)
+}
+
+// machineStateIn is words in h's machine's state's color: asleep and
+// stopped faint, as nothing is wrong; starting subtle; missing in the
+// needs-you color; error in the error color.
+func (m Model) machineStateIn(h model.Host, words string) string {
+	color := m.pal.subtle
+	switch h.MachineState {
+	case model.MachineAsleep, model.MachineStopped:
+		color = m.pal.faint
+	case model.MachineMissing:
+		color = m.pal.needs
+	case model.MachineError:
+		color = m.pal.errored
+	case model.MachineRunning, model.MachineStarting, model.MachineUnknown:
+	}
+	return lipgloss.NewStyle().Foreground(color).Render(words)
 }
 
 // hostStateIn is words in h's state's color.
@@ -455,12 +515,15 @@ func systemOf(h model.Host) string {
 	return "–"
 }
 
-// locationOf is where h is: this Mac, its ssh destination, or its exec
-// command (which the daemon doesn't serve).
+// locationOf is where h is: this Mac, its provider and where it says its
+// machine is, its ssh destination, or its exec command (which the daemon
+// doesn't serve).
 func locationOf(h model.Host) string {
 	switch {
 	case h.Kind == model.HostKindLocal:
 		return "this Mac"
+	case h.Provider != "":
+		return h.Provider + " " + cmp.Or(h.Location, h.Machine)
 	case h.SSH != "":
 		return h.SSH
 	case h.Kind == model.HostKindExec:
@@ -479,10 +542,11 @@ func (m Model) hostAgents() table[model.Agent] {
 }
 
 // hostDetails is h's details in a box titled with its name, w×h: what is
-// wrong and what fixes it first, then a row each for its state, where it
-// is and how it's kept, its machine and system, its tmux, attn and Claude
-// there, its home, the last gap in its log and its agents, each wrapped
-// under its label.
+// wrong and what fixes it first, then a row each for its state (a
+// provider's machine's while it isn't running), where it is and how it's
+// kept, its machine and system, a provider host's idle policy, its tmux,
+// attn and Claude there, its home, the last gap in its log and its
+// agents, each wrapped under its label.
 func (m Model) hostDetails(h model.Host, w, ht int) string {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	room := w - 5 // the box's edges, the bar's cell and a cell each side
@@ -507,7 +571,10 @@ func (m Model) hostDetails(h model.Host, w, ht int) string {
 		label = ""
 	}
 	state := m.hostState(h)
-	if h.State != model.HostOffline && !answers(h) && !h.Since.IsZero() {
+	switch {
+	case h.MachineShown():
+		state = m.machineStateIn(h, h.MachineSinceWords()+", as "+h.Provider+" says")
+	case h.State != model.HostOffline && !answers(h) && !h.Since.IsZero():
 		state += lipgloss.NewStyle().Foreground(m.pal.subtle).Render(" since " + clock(h.Since))
 	}
 	drawn("state", state)
@@ -517,6 +584,9 @@ func (m Model) hostDetails(h model.Host, w, ht int) string {
 		machine = cmp.Or(n.Machine, "–")
 	}
 	add("machine", machine+" · "+systemOf(h), text)
+	if h.Provider != "" {
+		add("idle", "keep: attn pauses and stops no machine by itself", text)
+	}
 	if t := h.Tmux; h.Kind != model.HostKindLocal {
 		add("tmux", tmuxVersion(t), text)
 	}
@@ -553,13 +623,16 @@ func (m Model) detailLine(label, value string, w int) string {
 	return lipgloss.NewStyle().Foreground(m.pal.faint).Render(fit(label, detailLabelWidth)) + cut(value, max(w-detailLabelWidth, 1))
 }
 
-// reachedWords is how attn reaches h: this Mac; ssh and its destination;
-// or its command; then how its node is kept running.
+// reachedWords is how attn reaches h: this Mac; its provider's machine,
+// never its destination; ssh and its destination; or its command; then
+// how its node is kept running.
 func reachedWords(h model.Host) string {
 	var words []string
 	switch {
 	case h.Kind == model.HostKindLocal:
 		return "this Mac"
+	case h.Provider != "":
+		words = append(words, h.MachineWords())
 	case h.SSH != "":
 		words = append(words, "ssh "+h.SSH)
 	case h.Kind == model.HostKindExec:
@@ -642,9 +715,10 @@ func (m Model) claudeWords(h model.Host) string {
 	return strings.Join(words, " · ")
 }
 
-// hostFixes are the commands that fix what needs you on h: the doctor for
-// a host offline or refused, signing Claude in, putting attn's hooks
-// there; on this Mac, installing its hooks.
+// hostFixes are the commands that fix what needs you on h: starting a
+// provider's machine asleep or stopped, forgetting one missing, the doctor
+// for a host otherwise offline or refused, signing Claude in, putting
+// attn's hooks there; on this Mac, installing its hooks.
 func (m Model) hostFixes(h model.Host) []string {
 	c, known := m.claudeOn(h)
 	if h.Kind == model.HostKindLocal {
@@ -654,7 +728,13 @@ func (m Model) hostFixes(h model.Host) []string {
 		return nil
 	}
 	var fixes []string
-	if h.State == model.HostOffline || h.State == model.HostRefused {
+	switch {
+	case h.ProviderFailing == "" && (h.MachineState == model.MachineAsleep || h.MachineState == model.MachineStopped):
+		fixes = append(fixes, "attn host start "+h.Name)
+	case h.ProviderFailing == "" && h.MachineState == model.MachineMissing:
+		fixes = append(fixes, "attn host forget "+h.Name)
+	case h.MachineState == model.MachineStarting:
+	case h.State == model.HostOffline || h.State == model.HostRefused:
 		fixes = append(fixes, "attn doctor --host "+h.Name)
 	}
 	if h.SSH == "" || !known {

@@ -343,6 +343,31 @@ on vm:
 
 **On Linux,** attn runs as a node: the daemon's poll, attn's tmux and the hook spool, as on macOS; the board stays on the Mac. It needs the system's tmux 3.5 or later (Debian 13 has 3.5a; Ubuntu 24.04's 3.4 is too old). Replies, and restarts that save first, need tmux 3.7. `attn daemon install` refuses there. Setting the clock by more than a second while a node runs can lose hook events; `attn daemon restart` puts it back in step.
 
+### exe.dev hosts
+
+attn reaches [exe.dev](https://exe.dev) VMs as hosts, through exe.dev's own CLI over your ssh (`ssh exe.dev`): run `ssh exe.dev` once by hand first, so ssh knows its key and yours.
+
+```yaml
+hosts:
+  box:                    # moved onto exe, its ssh: kept
+    provider: exe
+    machine: box
+    ssh: dev@box.exe.xyz
+  sb1:                    # made by attn host new
+    provider: exe
+    machine: sb1-3fa9c2
+```
+
+- **attn only reads by itself:** it runs `ssh exe.dev ls --json`, every minute while a host is connecting or offline and every five otherwise, and within seconds of a host dropping. It never pauses, resumes, makes or removes a VM unless you run the command.
+- **A sleeping VM is never woken:** attn dials an exe host only while exe.dev says its VM is running. Asleep, stopped, starting, missing, in error, or with exe.dev not answering, the host shows why (`sb1 is asleep since 10:42: attn host start sb1 wakes it`) and is dialed again once that changes. Enter, `attn host signin`, `attn shell` and `attn doctor --host` refuse such a host the same way.
+- **Moving an ssh host onto exe:** `attn host add box exe <vm>` checks that exe.dev lists the VM running and that `box`'s `ssh:` reaches it (`--force` skips that), keeps `config.yaml` as it was in `config.yaml.before-provider` (once), and moves `box`, its node, log and agents unchanged. `attn host add box ssh <its ssh:>` puts it back.
+- **`attn host new sb1 exe`** makes a VM named `sb1-<6 hex>`, tagged as this attn's, and puts attn there. `--option standalone=true` makes a standalone VM (billed by the second while it runs, not for CPU and memory while paused), as your plan allows; `image`, `cpu`, `memory`, `disk` and `egress` pass through. It refuses past 3 VMs attn made.
+- **`attn host start sb1`** resumes it and **`attn host pause sb1`** pauses it, keeping its memory, so its agents go on where they were. exe.dev has no stop.
+- **`attn host destroy sb1`** asks, refuses while agents attn started run there (`--end`) and for a VM attn didn't make (`--force`), removes the VM and the host.
+- **Missing:** a VM exe.dev stops listing shows `missing` only after ten minutes of lists that are surely of your account: each names a VM of your hosts, one attn made, or one such a list named. Lists through another account's key count for nothing. Nothing ends until you run `attn host forget <name>`.
+- **Hosts (`3`)** shows the VM's state while it isn't running (`asleep 1h`), where it is (`exe sb1-3fa9c2 (lon)`), and `provider failing` while exe.dev doesn't answer.
+- **Going back to a build without exe.dev:** `attn host add box ssh <dest>` for each moved host, or `cp ~/.attn/config.yaml.before-provider ~/.attn/config.yaml && attn daemon restart`. VMs attn made keep running and billing: `ssh exe.dev rm <vm>` removes one.
+
 ## OpenCode
 
 attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: what each is doing and what it waits on you for. It only observes them: it doesn't start, resume, end, reply to, restart or move them.

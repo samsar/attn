@@ -545,13 +545,16 @@ func cleanUsage(u model.Usage) model.Usage {
 func clean(s string) string { return textutil.Clean(s, 0) }
 
 // cleanHosts is hosts with every string the board shows of each cleaned:
-// its name, why it is down, its destination and home, its node, how it is
-// kept, its tmux, an upgrade, a gap in its log and its harnesses. Never
-// nil.
+// its name, why it is down, its destination and home, a provider's machine
+// and its words, its node, how it is kept, its tmux, an upgrade, a gap in
+// its log and its harnesses. Never nil.
 func cleanHosts(hosts []model.Host) []model.Host {
 	out := make([]model.Host, 0, len(hosts))
 	for _, h := range hosts {
-		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home)}
+		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home),
+			Provider: clean(h.Provider), Machine: clean(h.Machine), MachineState: h.MachineState, MachineSince: h.MachineSince, LeftS: h.LeftS,
+			Location: clean(h.Location), MachineKind: clean(h.MachineKind), Ours: h.Ours, MachineWhy: clean(h.MachineWhy),
+			ProviderFailing: clean(h.ProviderFailing)}
 		if n := h.Node; n != nil {
 			c.Node = &model.HostNode{ID: clean(n.ID), Machine: clean(n.Machine), OS: clean(n.OS), Arch: clean(n.Arch),
 				Version: clean(n.Version), Commit: clean(n.Commit), Hash: clean(n.Hash), SkewMS: n.SkewMS}

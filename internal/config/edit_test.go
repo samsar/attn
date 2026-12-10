@@ -330,7 +330,26 @@ theme: dark
 			want: "hosts:\n  box:\n    ssh: \"[fe80::1]\"\n"},
 		{name: "hosts: in braces", file: "hosts: {dev: {exec: [ssh, dev]}}\n", host: "box", add: box, err: "hosts: is written in braces"},
 		{name: "the file in braces", file: "{theme: dark}\n", host: "box", add: box, err: "it is written in braces"},
-		{name: "named already", file: yours, host: "dev", add: &Host{Name: "dev", SSH: "dev"}, err: "hosts: names dev already"},
+		{name: "named already, replaced where it was", file: yours, host: "dev", add: &Host{Name: "dev", SSH: "dev"}, want: `# my attn settings
+keys:
+  archived: A
+hosts:
+  # the Linux box
+  dev:
+    ssh: dev
+  old:
+    exec: [ssh, old]   # going
+theme: dark
+`},
+		{name: "an ssh host moved onto a provider, its ssh: kept", file: "hosts:\n  box:\n    ssh: dev@box.exe.xyz   # mine\n  # next\n  lab:\n    ssh: lab\n",
+			host: "box", add: &Host{Name: "box", Provider: "exe", Machine: "box", SSH: "dev@box.exe.xyz"},
+			want: "hosts:\n  box:\n    provider: exe\n    machine: box\n    ssh: dev@box.exe.xyz\n  # next\n  lab:\n    ssh: lab\n"},
+		{name: "a provider host put back, idle: with it", file: "hosts:\n  box:\n    provider: exe\n    machine: box\n    idle: {pause: 30m}\n    ssh: dev@box\ntheme: dark\n",
+			host: "box", add: &Host{Name: "box", SSH: "dev@box"}, want: "hosts:\n  box:\n    ssh: dev@box\ntheme: dark\n"},
+		{name: "a provider's new host", file: "hosts:\n  box:\n    ssh: box\n", host: "sb1", add: &Host{Name: "sb1", Provider: "exe", Machine: "sb1-3fa9c2"},
+			want: "hosts:\n  box:\n    ssh: box\n  sb1:\n    provider: exe\n    machine: sb1-3fa9c2\n"},
+		{name: "a machine YAML would misread, quoted", file: "", host: "sb1", add: &Host{Name: "sb1", Provider: "exe", Machine: "123"},
+			want: "hosts:\n  sb1:\n    provider: exe\n    machine: \"123\"\n"},
 		{name: "a file with problems", file: "theme: purple\n", host: "box", add: box, err: "line 1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
