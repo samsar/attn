@@ -113,7 +113,7 @@ var problemTitles = map[string]string{
 	problemProposalStale:    "what the proposal was made against moved on",
 	problemAnswerIsYours:    "the person answers proposals",
 	problemNoReach:          "attn has no way into its machine now",
-	problemNotAMachine:      "config.yaml gives its reach, not a provider",
+	problemNotAMachine:      "not a provider's machine",
 	problemNotMissing:       "its machine isn't missing",
 	problemInternal:         "internal error",
 }

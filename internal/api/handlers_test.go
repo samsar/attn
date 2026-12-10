@@ -702,6 +702,8 @@ func TestProblems(t *testing.T) {
 		{http.MethodPost, "/v1/healthz", 405, problemMethodNotAllowed, "POST /v1/healthz is not allowed; use GET, HEAD", "GET, HEAD"},
 		{http.MethodDelete, "/v1/views/board", 405, problemMethodNotAllowed, "DELETE /v1/views/board is not allowed; use GET, HEAD", "GET, HEAD"},
 		{http.MethodGet, "/v1/watch?since=abc", 400, problemBadRequest, `since must be a sequence number, not "abc"`, ""},
+		{http.MethodGet, "/v1/hosts/local/reach", 400, problemNotAMachine, "local is this Mac, not a provider's machine", ""},
+		{http.MethodPost, "/v1/hosts/local/look", 400, problemNotAMachine, "local is this Mac, not a provider's machine", ""},
 	}
 	for _, tt := range tests {
 		rec := f.do(t, tt.method, tt.path, nil)
