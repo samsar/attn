@@ -536,8 +536,10 @@ func TestAnAsleepHostsAgents(t *testing.T) {
 // may have moved on: offline with its machine running, this Mac asleep
 // meanwhile, its view read before the sleep and held as answering after it
 // (its machine listed asleep before the stream drops, or after), or woken
-// and asleep again before its host answered. Its agents then say only where
-// they are, the busy one too, marked, their since kept.
+// and asleep again before its host answered, a list seeing it run between.
+// Its agents then say only where they are, the busy one too, marked, their
+// since kept. One woken and asleep again between two lists reads as asleep
+// throughout, its view kept: no list saw it run.
 func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
 	// seen is the box as its machine is seen at its since.
 	type seen struct {
@@ -571,7 +573,9 @@ func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
 			false,
 		},
 		{"held after a pause, then listed asleep", []seen{held(t0.Add(20*time.Second), running(t0)), asleep(t0.Add(40 * time.Second))}, true},
-		{"woken and asleep again unseen", []seen{asleep(t0.Add(time.Minute)), running(t0.Add(2 * time.Hour)), asleep(t0.Add(2*time.Hour + time.Minute))}, false},
+		{"woken and asleep again, listed running between", []seen{asleep(t0.Add(time.Minute)), running(t0.Add(2 * time.Hour)), asleep(t0.Add(2*time.Hour + time.Minute))}, false},
+		// No list saw it run, so attn can't tell it did: asleep throughout.
+		{"woken and asleep again between two lists", []seen{asleep(t0.Add(time.Minute)), {boxMachine(model.MachineAsleep, t0.Add(time.Minute)), t0.Add(2 * time.Hour)}}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

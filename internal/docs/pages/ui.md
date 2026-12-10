@@ -78,7 +78,7 @@ Moving between columns never changes an agent's state. Only what happens in the 
 A full card has three lines inside its outline:
 
 1. The state's glyph, the title (yours, or Claude's), and how long it has been in this state.
-2. Its folder. When the board holds agents of more than one harness, the harness comes first (`opencode · proj`). For an agent attn hosts, where it is open at the right: `in a tab`, `in a split`, `in a board` or `detached`. An agent on another host names it first: `on vm · in a tab`.
+2. Its folder. When the board holds agents of more than one harness, the harness comes first (`opencode · proj`). For an agent attn hosts, where it is open at the right: `in a tab`, `in a split`, `in a board` or `detached`. An agent on another host names it first: `on vm · in a tab`. While that host's VM sleeps, it names its state instead: `sb1 asleep` (`stopped`, `starting`, `in error`; `missing` in the needs-you color), and the agent's view begins `with sb1, asleep since 10:42:00 · `. Enter opens nothing then, saying so.
 3. What's going on (`approve Bash: git push`, `turn done`, `waiting: review`), and how full its context window is (`ctx ━━━━ 63%`).
 
 A zen card has the first line and the third, without the context. The selected card is outlined in its state's color, its title bold. A column shows the cards that fit, with `▲ 3 more` and `▼ 7 more` for the rest, and scrolls to keep the selected one in view. A window too short for a card shows each agent on one line.
