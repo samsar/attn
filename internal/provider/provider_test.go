@@ -434,11 +434,8 @@ func TestForHosts(t *testing.T) {
 			t.Errorf("Lacking(%s) = %s, %t", host, p, lacking)
 		}
 	}
-	if provider.ForHosts(nil, config.Providers{}, provider.Builtins(), slog.New(slog.DiscardHandler)).HandsOff() {
+	if provider.ForHosts(nil, config.Providers{}, provider.Registry{}, slog.New(slog.DiscardHandler)).HandsOff() {
 		t.Error("hands-off where providers: says false")
-	}
-	if len(provider.Builtins()) != 0 {
-		t.Errorf("built in: %v", provider.Builtins())
 	}
 }
 

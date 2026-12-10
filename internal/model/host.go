@@ -101,11 +101,14 @@ type Host struct {
 	// host's is never shown: a reach may hold a credential.
 	SSH string `json:"ssh,omitempty"`
 	// Provider and Machine are a provider host's provider and its name for
-	// the machine, and MachineState the machine's state as it last said;
-	// all three are empty for every other host.
+	// the machine, MachineState the machine's state as it last said, and
+	// MachineSince since when, by the Mac's clock: the first answer that
+	// gave that state, zero before any. All four are empty for every other
+	// host.
 	Provider     string       `json:"provider,omitempty"`
 	Machine      string       `json:"machine,omitempty"`
 	MachineState MachineState `json:"machine_state,omitempty"`
+	MachineSince time.Time    `json:"machine_since,omitzero"`
 	// LeftS is the seconds until the provider pauses, stops or ends the
 	// machine by itself, absent where it names no such time.
 	LeftS int64 `json:"left_s,omitempty"`

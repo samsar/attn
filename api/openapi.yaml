@@ -5128,6 +5128,10 @@ components:
           type: string
           enum: [running, starting, asleep, stopped, missing, error, unknown]
           description: A provider host's machine as its provider last said; `unknown` until it says, and for a provider this build lacks. Clients read a state they don't know as `unknown`.
+        machine_since:
+          type: string
+          format: date-time
+          description: Since when a provider host's machine is in its `machine_state`, by this Mac's clock, from the first answer of its provider that gave that state; absent until its provider says.
         left_s:
           type: integer
           format: int64

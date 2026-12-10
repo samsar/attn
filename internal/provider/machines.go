@@ -1,0 +1,118 @@
+package provider
+
+import (
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+)
+
+// Seen is a provider host's machine as attn last heard of it.
+type Seen struct {
+	State    model.MachineState
+	Since    time.Time // the Mac's clock: the first answer that gave State
+	At       time.Time // the Mac's clock: the answer this comes from
+	Location string    // the provider's words: "box (lon)"
+	Why      string    // the provider's words on its state, redacted
+	Ours     bool
+	Left     time.Duration // as of At; zero for no deadline
+	Reach    *Reach        // nil until the provider said; never logged or served
+	Failing  string        // the provider failing: why, redacted; "" while it answers
+}
+
+// Machines holds each provider host's Seen, by host name: the watcher
+// puts, the dial gate, the hosts' status and the fleet read. Safe for
+// concurrent use. Each Seen is copied in and out, its reach too, so no
+// caller shares one with another.
+type Machines struct {
+	mu      sync.Mutex
+	seen    map[string]Seen
+	changed map[string]chan struct{} // open while someone may wait on it
+}
+
+func NewMachines() *Machines {
+	return &Machines{seen: map[string]Seen{}, changed: map[string]chan struct{}{}}
+}
+
+// Put keeps Since while State stays, else sets it to s.At, and closes
+// Changed(host) unless only At changed. The Since given is not read.
+func (m *Machines) Put(host string, s Seen) {
+	s.Reach = s.Reach.clone()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	was, ok := m.seen[host]
+	s.Since = s.At
+	if ok && was.State == s.State {
+		s.Since = was.Since
+	}
+	m.seen[host] = s
+	if ok && sameBeyondAt(was, s) {
+		return
+	}
+	if c, waited := m.changed[host]; waited {
+		close(c)
+		delete(m.changed, host)
+	}
+}
+
+// Get is false until the first Put for host.
+func (m *Machines) Get(host string) (Seen, bool) {
+	m.mu.Lock()
+	s, ok := m.seen[host]
+	m.mu.Unlock()
+	s.Reach = s.Reach.clone()
+	return s, ok
+}
+
+// Changed closes at the next Put that changes host's Seen beyond At. A
+// caller deciding by host's Seen takes Changed before Get, so a Put
+// between the two is never missed.
+func (m *Machines) Changed(host string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.changed[host]
+	if !ok {
+		c = make(chan struct{})
+		m.changed[host] = c
+	}
+	return c
+}
+
+// sameBeyondAt reports whether a and b differ in At and Since alone,
+// which only time moves.
+func sameBeyondAt(a, b Seen) bool {
+	return a.State == b.State && a.Location == b.Location && a.Why == b.Why && a.Ours == b.Ours && a.Left == b.Left &&
+		a.Failing == b.Failing && a.Reach.same(b.Reach)
+}
+
+// same reports whether r and o reach a machine the same way, nil for none.
+func (r *Reach) same(o *Reach) bool {
+	switch {
+	case r == nil || o == nil:
+		return r == o
+	case (r.SSH == nil) != (o.SSH == nil) || (r.Exec == nil) != (o.Exec == nil):
+		return false
+	case r.SSH != nil && (r.SSH.Destination != o.SSH.Destination || r.SSH.User != o.SSH.User || r.SSH.Port != o.SSH.Port ||
+		!slices.Equal(r.SSH.Proxy, o.SSH.Proxy)):
+		return false
+	}
+	return r.Exec == nil || slices.Equal(r.Exec.Dial, o.Exec.Dial)
+}
+
+// clone is a copy of r sharing nothing with it; nil for nil.
+func (r *Reach) clone() *Reach {
+	if r == nil {
+		return nil
+	}
+	c := Reach{}
+	if r.SSH != nil {
+		ssh := *r.SSH
+		ssh.Proxy = slices.Clone(ssh.Proxy)
+		c.SSH = &ssh
+	}
+	if r.Exec != nil {
+		c.Exec = &ExecReach{Dial: slices.Clone(r.Exec.Dial)}
+	}
+	return &c
+}

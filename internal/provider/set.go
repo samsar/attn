@@ -7,12 +7,9 @@ import (
 	"github.com/samsar/attn/internal/config"
 )
 
-// Registry is providers by the name config.yaml gives them.
+// Registry is providers by the name config.yaml gives them. The ones
+// built into attn are builtins.All's.
 type Registry map[string]Provider
-
-// Builtins is the providers built into attn, wired in code as harnesses
-// are: none yet. Static isn't one, as config.yaml can't name it.
-func Builtins() Registry { return Registry{} }
 
 // Set is config.yaml's hosts, each bound to its provider and machine: an
 // ssh: or exec: host to static, its machine the host's name, and a

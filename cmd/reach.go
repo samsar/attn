@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/builtins"
 	"github.com/samsar/attn/internal/safefile"
 )
 
@@ -75,7 +78,7 @@ func reachIn(ctx context.Context, h home.Home, file config.File, name string) (r
 	host := file.Hosts[i]
 	log, closeLog := hostLog(h)
 	defer closeLog()
-	set := provider.ForHosts(file.Hosts, file.Providers, provider.Builtins(), log)
+	set := provider.ForHosts(file.Hosts, file.Providers, builtins.All(builtins.Options{Env: daemon.HostEnv(os.Environ()), Log: log}), log)
 	p, lacks := set.Lacking(name)
 	if lacks {
 		return reached{}, &lackingError{host: host}

@@ -547,16 +547,20 @@ type Snapshot struct {
 // answers, with every earlier record already handed to the control plane
 // (HostLogs); zero for a node without a log. Hooked lists those of its
 // harnesses that run attn's hooks, as its node last said, while it
-// answers.
+// answers. Machine is a provider host's machine as its provider last said,
+// and MachineSince since when, by the Mac's clock; both are empty for any
+// other host.
 type Host struct {
-	Name      string
-	Answering bool
-	Since     time.Time
-	Why       string
-	Stale     bool
-	Harnesses []string
-	Hooked    []string
-	Log       Position
+	Name         string
+	Answering    bool
+	Since        time.Time
+	Why          string
+	Stale        bool
+	Harnesses    []string
+	Hooked       []string
+	Log          Position
+	Machine      model.MachineState
+	MachineSince time.Time
 }
 
 // HookedIn lists the ids of h's harnesses that run attn's hooks.

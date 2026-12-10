@@ -63,11 +63,25 @@ const (
 var servedID = regexp.MustCompile(`^n-[0-9a-f]{12}$`)
 
 // Connection is a host's way in: Dial opens a stream to `attn node
-// dial-stdio` there. A stream whose command can say why it ended
-// (EndedBecause, once closed) reports that instead of the HTTP/2 error.
+// dial-stdio` there, or declines with a *HeldError. A stream whose command
+// can say why it ended (EndedBecause, once closed) reports that instead of
+// the HTTP/2 error.
 type Connection interface {
 	Dial(ctx context.Context) (io.ReadWriteCloser, error)
 }
+
+// HeldError is a dial attn declines: the host isn't to be reached until
+// Until closes (never, for a nil Until), for the reason Why gives. A
+// session that ends in one, from its dial or from an upgrade's own calls,
+// drops the host offline with Why, as any failed dial does, then waits for
+// Until or Run's ctx, never the backoff, which it leaves as it was: a
+// machine that isn't to be woken is dialed again only once that changes.
+type HeldError struct {
+	Why   string
+	Until <-chan struct{}
+}
+
+func (e *HeldError) Error() string { return e.Why }
 
 // Claims keeps two hosts from reaching the same node: a node belongs to
 // the host that claimed it until Release.
@@ -242,13 +256,22 @@ func (r *Remote) harnesses() []model.HostHarness {
 // resets the backoff, so a node that shakes hands and then always fails
 // (an answer past its cap, a refused watch, a log page that never arrives)
 // is dialed less and less often. A host whose node was just upgraded is
-// dialed again at once.
+// dialed again at once, and one held (HeldError) once its hold ends.
 func (r *Remote) Run(ctx context.Context) error {
 	backoff := r.opts.MinBackoff
 	for {
 		err := r.session(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if held, ok := errors.AsType[*HeldError](err); ok {
+			r.drop(model.HostOffline, err)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-held.Until:
+			}
+			continue
 		}
 		if r.caughtUp() {
 			backoff = r.opts.MinBackoff
@@ -466,9 +489,11 @@ func (r *Remote) upgradeNode(ctx context.Context, cause error) error {
 
 // quiet reports whether an upgrade's err leaves the host to Run's usual
 // handling, no failure of its own: ctx ended, nothing of attn's there, a
-// login that needs you, or another change of the host under way.
+// login that needs you, another change of the host under way, or a host
+// held, which an upgrade's own calls mustn't wake.
 func quiet(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, ErrNoAttn) || errors.Is(err, ErrNeedsYou) || errors.Is(err, ErrBusy)
+	_, held := errors.AsType[*HeldError](err)
+	return ctx.Err() != nil || errors.Is(err, ErrNoAttn) || errors.Is(err, ErrNeedsYou) || errors.Is(err, ErrBusy) || held
 }
 
 // upgradeHeld refuses an upgrade within UpgradeRetry of one that failed.

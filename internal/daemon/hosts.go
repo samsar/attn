@@ -23,6 +23,7 @@ import (
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/builtins"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/version"
 )
@@ -47,16 +48,16 @@ type heldHosts interface {
 // anything as the daemon starts. An ssh host's node is kept at this Mac's
 // Linux build, found beside the daemon's file as it starts.
 func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger) (node.Node, *fleet.Fleet, error) {
-	return withProviders(ctx, n, opts, db, started, log, provider.Builtins())
+	return withProviders(ctx, n, opts, db, started, log, builtins.All(builtins.Options{Env: HostEnv(os.Environ()), Log: log}))
 }
 
 // withProviders is withHosts with the providers built in.
 func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger,
-	builtins provider.Registry) (node.Node, *fleet.Fleet, error) {
+	builtIn provider.Registry) (node.Node, *fleet.Fleet, error) {
 	f := fleet.New(n, localHost(n.Info(), opts.Executable.Path, started, log), log)
 	read := config.ReadStartup(opts.Home.Config())
 	hosts, unread := read.Hosts, read.Unread
-	set := provider.ForHosts(hosts, read.Providers, builtins, log)
+	set := provider.ForHosts(hosts, read.Providers, builtIn, log)
 	log.Info("providers read", "hands_off", set.HandsOff(), "blocks", read.Providers.Blocks, "lacking", lacking(set, hosts))
 	if unread != nil {
 		names, err := heldBy(ctx, db)

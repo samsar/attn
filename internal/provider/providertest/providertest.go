@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -281,7 +282,8 @@ func (r *recorder) Extend(ctx context.Context, id string, by time.Duration) erro
 
 // Fake is a provider a test sets: what it says of itself, its machines and
 // how each is reached (by machine id), and a fault for any verb. It records
-// each verb it is asked. Set its fields before its first call.
+// each verb it is asked. Set its fields before its first call; after it,
+// change its machines and faults by Set alone.
 type Fake struct {
 	About    provider.Info
 	Machines []provider.Machine
@@ -301,6 +303,15 @@ type Fault struct {
 	Malformed bool
 }
 
+// Set changes what the fake lists and how each verb fails, under its lock,
+// so a test can change them after the fake's first call. Its machines and
+// faults are copied.
+func (f *Fake) Set(machines []provider.Machine, faults map[provider.Verb]Fault) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Machines, f.Faults = slices.Clone(machines), maps.Clone(faults)
+}
+
 // Asked is every verb the fake was asked, in order.
 func (f *Fake) Asked() []provider.Verb {
 	f.mu.Lock()
@@ -312,8 +323,8 @@ func (f *Fake) Asked() []provider.Verb {
 func (f *Fake) ask(ctx context.Context, v provider.Verb) (Fault, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, v)
-	f.mu.Unlock()
 	fault := f.Faults[v]
+	f.mu.Unlock()
 	if fault.Hang {
 		<-ctx.Done()
 		return fault, ctx.Err()
@@ -337,6 +348,8 @@ func (f *Fake) List(ctx context.Context) ([]provider.Machine, error) {
 	case fault.Malformed:
 		return []provider.Machine{{ID: "m1"}, {ID: "m1"}}, nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return slices.Clone(f.Machines), nil
 }
 

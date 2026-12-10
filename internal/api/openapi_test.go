@@ -718,8 +718,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 // specHosts is a fleet whose hosts carry every field the spec documents:
 // this Mac's node, a host that answered once and doesn't now, with a gap
 // in what attn read of its log, an ssh host kept by systemd, its tmux too
-// old to start agents, being upgraded, and a provider's machine that will
-// be stopped by its provider in two hours.
+// old to start agents, being upgraded, and a provider's machine, asleep
+// since the test began, that will be stopped by its provider in two hours.
 type specHosts struct{}
 
 func (specHosts) For(string) (node.Node, bool) { return nil, false }
@@ -740,7 +740,7 @@ func (specHosts) Hosts() []model.Host {
 			Node:      &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai", Hooks: true}}},
 		{Name: "sb", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "no provider exe in this build",
-			Provider: "exe", Machine: "sb1", MachineState: model.MachineAsleep, LeftS: 7200},
+			Provider: "exe", Machine: "sb1", MachineState: model.MachineAsleep, MachineSince: testStart, LeftS: 7200},
 	}
 }
 
