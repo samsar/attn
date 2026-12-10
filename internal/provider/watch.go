@@ -389,10 +389,10 @@ func (w *Watcher) put(p *watched, host string, seen Seen) {
 
 // wellEvery is the wait after a good list: through a look's burst while
 // its machine is starting or missing, 10 s; with a host connecting, or
-// offline with its machine running or unknown, a minute; else five, as
-// asleep, stopped and missing change only when someone acts, and an
-// unknown machine good lists lack won't come back by listing sooner. Every
-// replaces each where set.
+// offline with its machine running, or unknown while lists name it, a
+// minute; else five, as asleep, stopped and missing change only when
+// someone acts, and an unlisted machine won't come back by listing sooner.
+// Every replaces each where set.
 func (w *Watcher) wellEvery(p *watched, r *round) time.Duration {
 	if r.burstHost != "" {
 		seen, _ := w.o.Machines.Get(r.burstHost)

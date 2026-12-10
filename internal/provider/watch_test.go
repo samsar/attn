@@ -498,10 +498,10 @@ func TestMissing(t *testing.T) {
 }
 
 // A machine good lists lack while attn doesn't know its state is unlisted,
-// and listed as one at rest, every five minutes, its host offline though
-// it is: listing sooner won't bring it. A list that names it ends that; a
-// machine named before keeps its state, and one named in a word attn
-// doesn't know is no unlisted one.
+// and listed every five minutes as one at rest, though its host is
+// offline: listing sooner won't bring it. A list that names it ends that;
+// a machine named before keeps its state when lists lack it, and one
+// listed in a word attn doesn't know isn't unlisted.
 func TestUnlisted(t *testing.T) {
 	stranger := provider.Machine{ID: "x9", State: model.MachineRunning}
 	unlisted := func(w *watching) bool {
