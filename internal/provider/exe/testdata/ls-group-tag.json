@@ -1,8 +1,9 @@
 {
   "group_by": "tag",
   "groups": [
-    {"label": "attn-c-0123456789ab", "vm_names": ["sb1-3fa9c2"]},
-    {"label": "Untagged", "vm_names": ["box", "scratch"]}
+    {"label": "#attn-c-0123456789ab", "vm_names": ["sb1-3fa9c2"]},
+    {"label": "#attn-c-ffffffffffff", "vm_names": ["scratch"]},
+    {"label": "Untagged", "vm_names": ["box"]}
   ],
   "vms": [
     {

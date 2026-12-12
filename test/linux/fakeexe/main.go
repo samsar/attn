@@ -17,7 +17,8 @@ import (
 	"strings"
 )
 
-// vm is a VM as ls --json says it, and the tags ls --group=tag groups by.
+// vm is a VM as ls --json says it, and the tags ls --group=tag groups by,
+// each labelled #<tag>, as exe.dev labels them.
 type vm struct {
 	Name    string   `json:"vm_name"`
 	Status  string   `json:"status"`
@@ -150,9 +151,10 @@ func (s *state) ls(flags map[string]string, args []string) any {
 			untagged.VMNames = append(untagged.VMNames, v.Name)
 		}
 		for _, tag := range s.Tags[v.Name] {
-			i := slices.IndexFunc(groups, func(g group) bool { return g.Label == tag })
+			label := "#" + tag
+			i := slices.IndexFunc(groups, func(g group) bool { return g.Label == label })
 			if i < 0 {
-				groups, i = append(groups, group{Label: tag}), len(groups)
+				groups, i = append(groups, group{Label: label}), len(groups)
 			}
 			groups[i].VMNames = append(groups[i].VMNames, v.Name)
 		}

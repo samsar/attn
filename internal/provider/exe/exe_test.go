@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -367,6 +368,50 @@ func TestErrors(t *testing.T) {
 	cli.answers["ls"] = answer{err: context.DeadlineExceeded}
 	if _, err := e.List(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a timeout: %v", err)
+	}
+}
+
+// A VM is attn's where ls --group=tag puts it in the group of this attn's
+// tag, labelled as exe.dev labels a tag, #attn-c-…, or bare: every VM of
+// that group, as exe.dev answers with two of them; never one of another
+// attn's tag, of a tag that only begins with it or is marked twice, or
+// Untagged.
+func TestTheTagsGroup(t *testing.T) {
+	e, cli := newFake(t, nil)
+	cli.answers["ls"] = answer{out: `{"group_by":"tag","groups":[{"label":"#attn-c-0123456789ab","vm_names":["sb1-0a1b2c","sb1-3fa9c2"]},` +
+		`{"label":"Untagged","vm_names":["box"]}],"vms":[{"vm_name":"box","status":"running"},{"vm_name":"sb1-0a1b2c","status":"running"},` +
+		`{"vm_name":"sb1-3fa9c2","status":"running"}]}`}
+	machines, err := e.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours := map[string]bool{}
+	for _, m := range machines {
+		ours[m.ID] = m.Ours
+	}
+	if want := map[string]bool{"box": false, "sb1-0a1b2c": true, "sb1-3fa9c2": true}; !maps.Equal(ours, want) {
+		t.Errorf("attn's: %v, want %v", ours, want)
+	}
+
+	for _, c := range []struct {
+		label string
+		ours  bool
+	}{
+		{"#attn-c-0123456789ab", true},
+		{"attn-c-0123456789ab", true},
+		{"#attn-c-ffffffffffff", false},
+		{"#attn-c-0123456789ab-x", false},
+		{"##attn-c-0123456789ab", false},
+		{"Untagged", false},
+		{"#Untagged", false},
+	} {
+		e, cli := newFake(t, nil)
+		cli.answers["ls"] = answer{out: `{"group_by":"tag","groups":[{"label":"` + c.label + `","vm_names":["sb1-0a1b2c"]}],` +
+			`"vms":[{"vm_name":"sb1-0a1b2c","status":"running"}]}`}
+		machines, err := e.List(t.Context())
+		if err != nil || len(machines) != 1 || machines[0].Ours != c.ours {
+			t.Errorf("%q: %+v, %v; want attn's %t", c.label, machines, err, c.ours)
+		}
 	}
 }
 

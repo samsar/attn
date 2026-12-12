@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/provider"
@@ -17,8 +18,8 @@ type listing struct {
 	VMs    []vmJSON `json:"vms"`
 }
 
-// group is one of ls --group=tag's groups: a tag, Untagged for none, and
-// the VMs that carry it.
+// group is one of ls --group=tag's groups: a tag, marked #attn-c-…, or
+// Untagged for none, and the VMs that carry it.
 type group struct {
 	Label   string   `json:"label"`
 	VMNames []string `json:"vm_names"`
@@ -35,8 +36,12 @@ type vmJSON struct {
 	Region  string `json:"region"`
 }
 
-// untagged is the group of VMs that carry no tag, never attn's.
-const untagged = "Untagged"
+// untagged is the group of VMs that carry no tag, never attn's; tagMark
+// begins a tag's label, telling it from that group.
+const (
+	untagged = "Untagged"
+	tagMark  = "#"
+)
 
 var errNotAListing = &provider.Error{Type: provider.Broken, Why: "exe's answer isn't the list attn expects"}
 
@@ -67,14 +72,17 @@ func decodeListing(out []byte, grouped bool) (listing, error) {
 	return l, nil
 }
 
-// tagged is the names of the VMs that carry tag, none for no tag.
+// tagged is the names of the VMs that carry tag, none for no tag. A
+// group is tag's labelled #tag, as exe.dev marks a tag, or tag bare: a
+// group named for attn's own id is no one else's, and missing it would
+// make attn host new make a machine on every run.
 func (l listing) tagged(tag string) map[string]bool {
 	out := map[string]bool{}
 	if tag == "" || tag == untagged {
 		return out
 	}
 	for _, g := range l.Groups {
-		if g.Label == tag {
+		if strings.TrimPrefix(g.Label, tagMark) == tag {
 			for _, name := range g.VMNames {
 				out[name] = true
 			}
