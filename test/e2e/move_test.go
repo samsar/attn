@@ -51,7 +51,7 @@ func TestMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := shortHome(t)
+	h, projects := shortHome(t), t.TempDir()
 	srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 	installed, err := srv.Find(t.Context())
 	if err != nil {
@@ -68,7 +68,7 @@ func TestMove(t *testing.T) {
 	}
 	yours := newYourTmux(t, installed, env)
 
-	work := projectDir(t, "e2e mine")
+	work := projectDir(t, projects, "e2e mine")
 	yours.tab(t, "mine", work, []string{venv}, "--model", "opus", yourPrompt)
 	a := awaitIn(t, bin, env, work, "your session", func(a model.Agent) bool { return a.Activity == model.ActivityNeedsYou })
 	if a.Hosted() || a.Terminal != model.TerminalTmux {
@@ -123,7 +123,7 @@ func TestMove(t *testing.T) {
 	}
 
 	// Working: it waits for its turn to end, across a daemon restart.
-	busy := projectDir(t, "e2e busy")
+	busy := projectDir(t, projects, "e2e busy")
 	if err := os.WriteFile(filepath.Join(busy, busyName), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestMove(t *testing.T) {
 	}
 
 	// Working, called off: nothing changes.
-	off := projectDir(t, "e2e off")
+	off := projectDir(t, projects, "e2e off")
 	if err := os.WriteFile(filepath.Join(off, busyName), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestMove(t *testing.T) {
 
 	// A conversation that began with no transcript to resume: the move fails
 	// and its Claude is left as it is.
-	lost := projectDir(t, "e2e no transcript")
+	lost := projectDir(t, projects, "e2e no transcript")
 	if err := os.WriteFile(filepath.Join(lost, busyName), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +227,12 @@ func moveEnv(t *testing.T, h home.Home, bin, self, configDir string) []string {
 	)
 }
 
-// projectDir is a project folder named name in a throwaway directory.
-func projectDir(t *testing.T, name string) string {
+// projectDir is a project folder named name in projects, a test's
+// throwaway directory made before anything that runs in its folders
+// starts, so it is removed after they are stopped.
+func projectDir(t *testing.T, projects, name string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), name)
+	dir := filepath.Join(projects, name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +379,7 @@ func TestMoveFromTheBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, fakes := shortHome(t), shortDir(t)
+	h, fakes, projects := shortHome(t), shortDir(t), t.TempDir()
 	srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 	installed, err := srv.Find(t.Context())
 	if err != nil {
@@ -422,7 +424,7 @@ func TestMoveFromTheBoard(t *testing.T) {
 	})
 	shown := &tabScreen{}
 	go func() { _, _ = io.Copy(shown, ptm) }()
-	work := projectDir(t, "e2e from the board")
+	work := projectDir(t, projects, "e2e from the board")
 	if _, err := ptm.WriteString("cd " + shellQuote(work) + " && " + shellQuote(self) + " --model opus\n"); err != nil {
 		t.Fatal(err)
 	}
