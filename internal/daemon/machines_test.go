@@ -547,6 +547,10 @@ func TestADropAndTheListsAround(t *testing.T) {
 		}{
 			{"a list asked before", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial}, true,
 				"sb stopped answering: waiting for fake to say how its machine is"},
+			{"a list since that failed", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, ListFailed: "exe.dev unreachable",
+				NextList: time.Now().Add(2 * time.Minute)}, true,
+				"sb stopped answering: waiting for fake to say how its machine is; fake didn't answer attn's last list (exe.dev unreachable): attn asks again by " +
+					time.Now().Add(2*time.Minute).Local().Format(clock)},
 			{"failing, a dial may wake it", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, true,
 				"fake isn't answering (exe.dev unreachable); attn doesn't dial sb until it does"},
 			{"failing, a dial wakes nothing", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, false, ""},

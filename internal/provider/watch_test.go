@@ -308,8 +308,13 @@ func TestBackoffAndBreaker(t *testing.T) {
 		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": fake}, 0)
 		w.run(t)
 		down := map[provider.Verb]providertest.Fault{provider.VerbList: {Err: &provider.Error{Type: provider.Transient, Why: "exe.dev unreachable"}}}
+		good, _ := w.machines.Get("sb1")
 		fake.Set([]provider.Machine{running}, down)
 		after(5 * time.Minute)
+		if s, _ := w.machines.Get("sb1"); s.ListFailed != "exe.dev unreachable" || !s.NextList.Equal(time.Now().Add(time.Minute)) ||
+			!s.At.Equal(good.At) || s.State != model.MachineRunning || s.Failing != "" {
+			t.Errorf("after a failure: %+v", s)
+		}
 		at := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute}
 		for i, wait := range at {
 			before := lists(fake)
@@ -322,7 +327,7 @@ func TestBackoffAndBreaker(t *testing.T) {
 				t.Errorf("failure %d: not listed at %s", i+1, wait)
 			}
 		}
-		if s, _ := w.machines.Get("sb1"); s.Failing != "exe.dev unreachable" || s.State != model.MachineRunning {
+		if s, _ := w.machines.Get("sb1"); s.Failing != "exe.dev unreachable" || s.State != model.MachineRunning || s.ListFailed != "" || !s.NextList.IsZero() {
 			t.Errorf("after five failures: %+v", s)
 		}
 		before := lists(fake)
@@ -341,7 +346,7 @@ func TestBackoffAndBreaker(t *testing.T) {
 		}
 		fake.Set([]provider.Machine{running}, nil)
 		after(15 * time.Minute)
-		if s, _ := w.machines.Get("sb1"); s.Failing != "" || s.State != model.MachineRunning {
+		if s, _ := w.machines.Get("sb1"); s.Failing != "" || s.State != model.MachineRunning || s.ListFailed != "" || !s.NextList.IsZero() {
 			t.Errorf("after a success: %+v", s)
 		}
 		if n := strings.Count(w.logs.String(), "provider failing"); n != 1 {

@@ -292,8 +292,10 @@ func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration 
 // failed counts a failed list, opens the breaker after breakAfter in a
 // row or at once where it needs you, and returns the wait before the next
 // list: the backoff, or a probe's while the breaker is open, or the
-// provider's retry-after where longer. A failure never changes a
-// machine's state.
+// provider's retry-after where longer. Each host's Seen says the provider
+// is failing, or, before that, why its last list failed and when it is
+// listed again, so a host held for a list says why it waits. A failure
+// never changes a machine's state.
 func (w *Watcher) failed(p *watched, r *round, err error) time.Duration {
 	r.failures++
 	if r.failing == "" && (r.failures >= breakAfter || TypeOf(err) == NeedsYou) {
@@ -304,18 +306,25 @@ func (w *Watcher) failed(p *watched, r *round, err error) time.Duration {
 	wait := w.o.Jitter(backoff[min(r.failures, len(backoff))-1])
 	if r.failing != "" {
 		r.failing = err.Error()
-		for _, host := range p.names {
-			seen, known := w.o.Machines.Get(host)
-			if !known {
-				seen.State = model.MachineUnknown
-			}
-			seen.Failing = r.failing
-			w.put(p, host, seen)
-		}
 		wait = w.o.Jitter(probeEvery)
 	}
 	if e, ok := errors.AsType[*Error](err); ok && e.RetryAfter > wait {
 		wait = min(e.RetryAfter, maxRetryAfter)
+	}
+	for _, host := range p.names {
+		seen, known := w.o.Machines.Get(host)
+		switch {
+		case r.failing != "":
+			if !known {
+				seen.State = model.MachineUnknown
+			}
+			seen.Failing, seen.ListFailed, seen.NextList = r.failing, "", time.Time{}
+		case known:
+			seen.ListFailed, seen.NextList = err.Error(), time.Now().Add(wait)
+		default:
+			continue
+		}
+		w.put(p, host, seen)
 	}
 	return wait
 }
@@ -382,7 +391,7 @@ func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount
 		seen = Seen{State: model.MachineUnknown}
 	}
 	wasUnlisted := seen.Unlisted
-	seen.At, seen.Failing = now, ""
+	seen.At, seen.Failing, seen.ListFailed, seen.NextList = now, "", "", time.Time{}
 	a := r.absent[host]
 	if sameAccount {
 		if a == nil {

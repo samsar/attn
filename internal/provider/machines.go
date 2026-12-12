@@ -24,6 +24,11 @@ type Seen struct {
 	// doesn't know: its name may be wrong, or it is gone from an account
 	// where attn holds nothing else.
 	Unlisted bool
+	// ListFailed is why the provider's last list failed, redacted, while
+	// its breaker is closed, and NextList when it is listed again: "" and
+	// zero once a list answers. The rest is as the last good list said.
+	ListFailed string
+	NextList   time.Time
 }
 
 // Machines holds each provider host's Seen, by host name: the watcher
@@ -109,7 +114,7 @@ func wake(waits map[string]chan struct{}, host string) {
 // which only time moves.
 func sameBeyondAt(a, b Seen) bool {
 	return a.State == b.State && a.Location == b.Location && a.Kind == b.Kind && a.Why == b.Why && a.Ours == b.Ours && a.Left == b.Left &&
-		a.Failing == b.Failing && a.Unlisted == b.Unlisted && a.Reach.same(b.Reach)
+		a.Failing == b.Failing && a.Unlisted == b.Unlisted && a.ListFailed == b.ListFailed && a.NextList.Equal(b.NextList) && a.Reach.same(b.Reach)
 }
 
 // same reports whether r and o reach a machine the same way, nil for none.

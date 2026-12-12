@@ -174,8 +174,9 @@ const clock = "15:04"
 // reach is the host's reach now, and the hold until it may change: its
 // ssh: override, else its provider's, while its provider says its machine
 // runs; else why it isn't dialed, a *wire.HeldError. A host that left
-// connected waits for a list asked since, unless its provider fails,
-// where heldWhy's rule holds instead.
+// connected waits for a list asked since, saying so, and why the last
+// failed where it did, unless its provider fails, where heldWhy's rule
+// holds instead.
 func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err error) {
 	until, newer := c.machines.Changed(c.host.Name), c.machines.Heard(c.host.Name)
 	seen, heard := c.machines.Get(c.host.Name)
@@ -184,6 +185,10 @@ func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err erro
 	}
 	if seen.Failing == "" && seen.At.Before(c.leftAt()) {
 		why := fmt.Sprintf("%s stopped answering: waiting for %s to say how its machine is", c.host.Name, c.host.Provider)
+		if seen.ListFailed != "" {
+			why += fmt.Sprintf("; %s didn't answer attn's last list (%s): attn asks again by %s", c.host.Provider, seen.ListFailed,
+				seen.NextList.Local().Format(clock))
+		}
 		return newer, provider.Reach{}, &wire.HeldError{Why: why, Until: newer}
 	}
 	switch {
