@@ -235,7 +235,29 @@ func (c *Conn) inWords(code int, words string, err error) error {
 	if c.opts.Shown != "" {
 		words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
 	}
-	return inWords(c.shown(), code, words, err)
+	return inWords(c.shown(), c.byHand(), code, words, err)
+}
+
+// remedy is what a failure that needs you has you do by hand: ssh to the
+// host once, and, for a host key that changed, what follows finding out
+// why.
+type remedy struct{ ssh, keyChanged string }
+
+// byHand is c's remedy: ssh to its destination, where a changed key's
+// warning says the rest; where Shown stands for the destination, which
+// attn doesn't show, ssh to it at the one its provider names, a changed
+// key's old line taken out by ssh-keygen -R first, and after that ssh
+// takes the new one by itself where AcceptNewKey says.
+func (c *Conn) byHand() remedy {
+	if c.opts.Shown == "" {
+		ssh := "run ssh " + c.opts.Destination + " once by hand"
+		return remedy{ssh: ssh, keyChanged: "find out why, then " + ssh}
+	}
+	by := remedy{ssh: "ssh to it once by hand", keyChanged: "find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"}
+	if c.opts.AcceptNewKey {
+		by.keyChanged = "find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"
+	}
+	return by
 }
 
 // Call is one of attn's scripts run on the host by Exec.
@@ -404,21 +426,21 @@ func (c *Conn) ensureControlDir() error {
 
 // inWords says why ssh to dest failed, given its exit code and stderr's
 // last lines: a login or host key it won't use by itself needs you (exit
-// 255, but for the network), and 127 and 126 are the host's shell finding
-// no attn, or one it can't run. Anything else is err. The lines are read
-// whole, as a long known_hosts path ahead of ssh's last words would cut
-// them off the words a failure shows.
-func inWords(dest string, code int, words string, err error) error {
+// 255, but for the network), saying what to do by hand, and 127 and 126
+// are the host's shell finding no attn, or one it can't run. Anything else
+// is err. The lines are read whole, as a long known_hosts path ahead of
+// ssh's last words would cut them off the words a failure shows.
+func inWords(dest string, by remedy, code int, words string, err error) error {
 	said := textutil.OneLine(words)
 	words = textutil.Clean(words, 200)
 	switch {
 	case code == 255 && strings.Contains(said, "REMOTE HOST IDENTIFICATION HAS CHANGED"),
 		code == 255 && strings.Contains(said, "has changed and you have requested strict checking"):
-		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: find out why, then run ssh %s once by hand", wire.ErrNeedsYou, dest, dest)
+		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: %s", wire.ErrNeedsYou, dest, by.keyChanged)
 	case code == 255 && strings.Contains(said, "Host key verification failed"):
-		return fmt.Errorf("%w: ssh doesn't know %s's host key (%s): run ssh %s once by hand to check and accept it", wire.ErrNeedsYou, dest, words, dest)
+		return fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, dest, words, by.ssh)
 	case code == 255 && strings.Contains(said, "Permission denied"):
-		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or run ssh %s once by hand", wire.ErrNeedsYou, dest, words, dest)
+		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or %s", wire.ErrNeedsYou, dest, words, by.ssh)
 	case code == 255:
 		return fmt.Errorf("ssh couldn't reach %s: %s", dest, words)
 	case code == 127:

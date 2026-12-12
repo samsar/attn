@@ -233,17 +233,35 @@ func TestWhatNeedsYou(t *testing.T) {
 }
 
 // A connection with Shown set never names its destination in what a
-// failure says, ssh's own words included: Shown stands for it.
+// failure says, ssh's own words included: Shown stands for it, and what
+// you do by hand is said without it, never as a command that can't run. A
+// changed key's old line goes first, after which a machine attn made has
+// its new one taken by attn.
 func TestShownForTheDestination(t *testing.T) {
-	ssh, _ := fakeSSH(t, "echo 'dev@box: Permission denied (publickey).' >&2; exit 255")
-	c := conn(t, ssh)
-	c.opts.Shown = "exe's machine box"
-	_, dialErr := c.Dial(t.Context())
-	_, execErr := c.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
-	for _, err := range []error{dialErr, execErr} {
-		if err == nil || !errors.Is(err, wire.ErrNeedsYou) || !strings.Contains(err.Error(), "ssh exe's machine box once by hand") ||
-			strings.Contains(err.Error(), "dev@box") {
-			t.Errorf("%v", err)
+	changed := "Host key for box has changed and you have requested strict checking.\nHost key verification failed."
+	for _, c := range []struct {
+		name, stderr string
+		newKey       bool
+		says         string
+	}{
+		{"a login", "dev@box: Permission denied (publickey).", false,
+			"ssh can't log in to exe's box by itself (exe's box: Permission denied (publickey).): add your key to your agent (ssh-add), or ssh to it once by hand"},
+		{"an unknown key", "Host key verification failed.", false,
+			"ssh doesn't know exe's box's host key (Host key verification failed.): ssh to it once by hand to check and accept it"},
+		{"a changed key", changed, false,
+			"exe's box's host key has changed since ssh last saw it: find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"},
+		{"a changed key, new keys taken", changed, true,
+			"exe's box's host key has changed since ssh last saw it: find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"},
+	} {
+		ssh, _ := fakeSSH(t, "printf '%s\\n' '"+strings.ReplaceAll(c.stderr, "\n", "' '")+"' >&2; exit 255")
+		conn := conn(t, ssh)
+		conn.opts.Shown, conn.opts.AcceptNewKey = "exe's box", c.newKey
+		_, dialErr := conn.Dial(t.Context())
+		_, execErr := conn.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
+		for _, err := range []error{dialErr, execErr} {
+			if err == nil || !errors.Is(err, wire.ErrNeedsYou) || err.Error() != "needs you: "+c.says || strings.Contains(err.Error(), "dev@box") {
+				t.Errorf("%s: %v", c.name, err)
+			}
 		}
 	}
 }

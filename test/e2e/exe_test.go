@@ -245,25 +245,20 @@ func TestAnExeHost(t *testing.T) {
 		t.Errorf("sb1's host key, known: %q", known)
 	}
 
-	// A machine whose key ssh knows as another: refused, kept, and gone on
-	// with once the key is right.
+	// A machine whose key ssh knows as another: refused, kept, and, once
+	// ssh-keygen -R takes the old key out as the failure says, gone on with,
+	// its new key taken.
 	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
-	if code == 0 || !strings.Contains(out, "host key has changed since ssh last saw it: find out why") ||
+	if code == 0 || !strings.Contains(out, "host key has changed since ssh last saw it: find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one") ||
 		!strings.Contains(out, "is kept, attn's: attn host new sb2 exe again goes on with it") {
 		t.Fatalf("attn host new sb2 exe, a changed key: exit %d\n%s", code, out)
 	}
 	if got, _ := os.ReadFile(e.h.Config()); strings.Contains(string(got), "sb2") {
 		t.Errorf("config.yaml holds sb2 refused:\n%s", got)
 	}
-	known, err := os.ReadFile(e.known)
-	if err != nil {
-		t.Fatal(err)
+	if out, err := exec.CommandContext(t.Context(), "ssh-keygen", "-R", "attn-test-vm2", "-f", e.known).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen -R: %v\n%s", err, out)
 	}
-	right := slices.DeleteFunc(strings.Split(string(known), "\n"), func(line string) bool { return strings.HasPrefix(line, "attn-test-vm2 ") })
-	if err := os.WriteFile(e.known, []byte(strings.Join(right, "\n")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e.addKnown(t, "attn-test-vm2 "+strings.TrimPrefix(e.knownAs(t, "attn-test-box")[0], "attn-test-box "))
 	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
 	if code != 0 || !strings.Contains(out, "which an earlier attn host new made, goes on") ||
 		!strings.Contains(out, "sb2: added to config.yaml; restarted the daemon; sb2 connected\n") {
@@ -272,6 +267,9 @@ func TestAnExeHost(t *testing.T) {
 	sb2 := e.connectedAs(t, "sb2", "")
 	if !sb2.Ours || sb2.Machine == sb1.Machine {
 		t.Errorf("sb2: %+v", sb2)
+	}
+	if known := e.knownAs(t, "attn-test-vm2"); len(known) != 1 || strings.TrimPrefix(known[0], "attn-test-vm2 ") != strings.TrimPrefix(e.knownAs(t, "attn-test-box")[0], "attn-test-box ") {
+		t.Errorf("sb2's host key, known: %q", known)
 	}
 	if out, code := e.attn(t, "host", "destroy", "box", "--yes"); code == 0 || !strings.Contains(out, "exe's machine box isn't one attn made") {
 		t.Errorf("destroy box: exit %d\n%s", code, out)
