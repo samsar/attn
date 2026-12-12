@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,12 +27,15 @@ import (
 )
 
 // machinesFleet is the daemon's hosts as a test sets them, by name: its
-// provider hosts' reaches while their machines run, and a hook a look
-// runs, as the watcher would list.
+// provider hosts' reaches while their machines run, held offline but
+// where unheld names one the gate dials though it isn't connected (as one
+// with nothing of attn's there), and a hook a look runs, as the watcher
+// would list.
 type machinesFleet struct {
 	mu      sync.Mutex
 	hosts   []model.Host
 	reaches map[string]provider.Reach
+	unheld  map[string]bool
 	looked  func(host string)
 }
 
@@ -60,7 +64,7 @@ func (f *machinesFleet) Reach(host string) (provider.Reach, error) {
 		case h.Name != host:
 		case h.Provider == "":
 			return provider.Reach{}, fmt.Errorf("%w: %s", api.ErrNotAMachine, host)
-		case h.MachineState != model.MachineRunning || h.State != model.HostConnected || h.ProviderFailing != "":
+		case h.MachineState != model.MachineRunning || h.State != model.HostConnected && !f.unheld[host] || h.ProviderFailing != "":
 			return provider.Reach{}, &api.NoReachError{Why: h.Why}
 		default:
 			return f.reaches[host], nil
@@ -451,7 +455,7 @@ func TestHostNewAgain(t *testing.T) {
 	held := "hosts:\n  sb1:\n    provider: exe\n    machine: sb1-0a1b2c\n"
 	attns := newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true},
 		provider.Machine{ID: "sb1-3fa9c2", Name: "sb1-3fa9c2", State: model.MachineRunning, Ours: true})
-	fleet = &machinesFleet{hosts: []model.Host{sb1Host(model.HostOffline, model.MachineRunning, "attn isn't on sb1: attn host add sb1 exe sb1-0a1b2c puts it there")}}
+	fleet = &machinesFleet{hosts: []model.Host{sb1Host(model.HostOffline, model.MachineRunning, "attn isn't on sb1: attn host add sb1 puts it there")}}
 	c, path = providerCLI(t, held, fleet, attns, newFakeSide())
 	c.onRestart = holdAsConfigured(t, fleet, path)
 	if code := c.run("host", "new", "sb1", "exe"); code != 0 ||
@@ -464,22 +468,29 @@ func TestHostNewAgain(t *testing.T) {
 
 	for _, r := range []struct {
 		name, yaml string
-		exe        provider.Provider
+		held       []model.Host
+		exe        *providertest.Fake
 		says       string
 	}{
-		{"a host by that name on a machine attn didn't make", held,
-			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning}), "config.yaml names sb1 already"},
-		{"an ssh: host by that name", "hosts:\n  sb1:\n    ssh: dev@sb1\n", newExeFake(), "config.yaml names sb1 already"},
-		{"attn's machine, reached through an ssh: of yours", "hosts:\n  sb1:\n    provider: exe\n    machine: sb1-0a1b2c\n    ssh: dev@sb1\n",
-			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}), "config.yaml names sb1 already"},
-		{"a machine exe doesn't list as attn's", "", untagged{newExeFake()},
-			"doesn't list it as attn's, so attn host new wouldn't know it again: it stops here, and ssh exe.dev rm sb1-"},
+		{"a host by that name on a machine attn didn't make", held, nil,
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning}).Fake, "config.yaml names sb1 already"},
+		{"an ssh: host by that name", "hosts:\n  sb1:\n    ssh: dev@sb1\n", nil, newExeFake().Fake, "config.yaml names sb1 already"},
+		{"attn's machine, reached through an ssh: of yours", "hosts:\n  sb1:\n    provider: exe\n    machine: sb1-0a1b2c\n    ssh: dev@sb1\n", nil,
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}).Fake, "config.yaml names sb1 already"},
+		{"attn's machine, held connected", held, []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")},
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}).Fake,
+			"config.yaml names sb1 already, connected: attn host new makes a host by a new name; attn host add sb1 puts this one right"},
 	} {
-		c, path := providerCLI(t, r.yaml, &machinesFleet{}, r.exe, newFakeSide())
+		c, path := providerCLI(t, r.yaml, &machinesFleet{hosts: r.held}, exeFake{Fake: r.exe}, newFakeSide())
 		if code := c.run("host", "new", "sb1", "exe"); code == 0 || !strings.Contains(c.stderr.String(), r.says) || len(c.side.reached) != 0 ||
-			readConfigFile(t, path) != r.yaml {
+			readConfigFile(t, path) != r.yaml || slices.Contains(r.exe.Asked(), provider.VerbCreate) {
 			t.Errorf("%s: exit %d, %s", r.name, code, c.stderr.String())
 		}
+	}
+	c, path = providerCLI(t, "", &machinesFleet{}, untagged{newExeFake()}, newFakeSide())
+	if code := c.run("host", "new", "sb1", "exe"); code == 0 || len(c.side.reached) != 0 || readConfigFile(t, path) != "" ||
+		!strings.Contains(c.stderr.String(), "doesn't list it as attn's, so attn host new wouldn't know it again: it stops here, and ssh exe.dev rm sb1-") {
+		t.Errorf("a machine exe doesn't list as attn's: exit %d, %s", code, c.stderr.String())
 	}
 }
 
@@ -515,6 +526,61 @@ func TestHostAddAMachineByName(t *testing.T) {
 		if got := readConfigFile(t, path); got != "hosts:\n  sb2:\n    provider: exe\n    machine: sb2-0a1b2c\n" {
 			t.Errorf("%s: config.yaml:\n%s", r.name, got)
 		}
+	}
+}
+
+// attn host new, and attn host add <name> exe <machine>, as the first
+// command on a new home, make the home before attn's id goes into it.
+func TestHostOnAMachineOnANewHome(t *testing.T) {
+	for _, args := range [][]string{{"host", "new", "sb1", "exe"}, {"host", "add", "sb2", "exe", "sb2-0a1b2c"}} {
+		fleet := &machinesFleet{}
+		m := provider.Machine{ID: "sb2-0a1b2c", Name: "sb2-0a1b2c", State: model.MachineRunning, Ours: true}
+		c, _ := providerCLI(t, "", fleet, newExeFake(m), newFakeSide())
+		served := home.Home{Path: os.Getenv("ATTN_HOME")}
+		dir, err := os.MkdirTemp("", "attn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		fresh := home.Home{Path: filepath.Join(dir, "h")}
+		t.Setenv("ATTN_HOME", fresh.Path)
+		// The daemon's start makes the home, as daemon.Ensure does; the test's
+		// daemon answers on its socket.
+		c.ensureHome = func(h home.Home) error {
+			if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+				return err
+			}
+			if _, err := os.Lstat(h.Socket()); err == nil {
+				return nil
+			}
+			return os.Symlink(served.Socket(), h.Socket())
+		}
+		c.onRestart = holdAsConfigured(t, fleet, fresh.Config())
+		if code := c.run(args...); code != 0 {
+			t.Errorf("%q: exit %d\n%s%s", args, code, c.stdout.String(), c.stderr.String())
+		}
+		if err := fresh.Check(); err != nil {
+			t.Errorf("%q: the home after it: %v", args, err)
+		}
+	}
+}
+
+// A provider host config.yaml holds, with nothing of attn's there, has
+// attn put back by its name alone, as the daemon's why says, through the
+// daemon's reach, config.yaml as it was; given its provider and machine
+// too, add changes nothing.
+func TestHostAddPutsAttnBackOnAMachine(t *testing.T) {
+	fleet := &machinesFleet{hosts: []model.Host{sb1Host(model.HostOffline, model.MachineRunning, "attn isn't on sb1: attn host add sb1 puts it there")},
+		reaches: map[string]provider.Reach{"sb1": {SSH: &provider.SSHReach{Destination: "vm+sb1-0a1b2c@vm.exe.example"}}}, unheld: map[string]bool{"sb1": true}}
+	c, path := providerCLI(t, sb1Config, fleet, newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}), newFakeSide())
+	c.onRestart = holdAsConfigured(t, fleet, path)
+	if code := c.run("host", "add", "sb1", "exe", "sb1-0a1b2c"); code != 0 || c.stdout.String() != "sb1: exe's machine sb1-0a1b2c in config.yaml already; nothing to change\n" ||
+		len(c.side.reached) != 0 {
+		t.Errorf("by its provider and machine: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if code := c.run("host", "add", "sb1"); code != 0 || !slices.Equal(c.side.reached, []string{"sb1 vm+sb1-0a1b2c@vm.exe.example"}) ||
+		!strings.Contains(c.stdout.String(), "sb1: in config.yaml already; restarted the daemon; sb1 connected\n") || readConfigFile(t, path) != sb1Config {
+		t.Errorf("by its name: exit %d\n%s%s; reached %q", code, c.stdout.String(), c.stderr.String(), c.side.reached)
 	}
 }
 

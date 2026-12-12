@@ -43,6 +43,11 @@ func (d deps) onMachine(ctx context.Context, p putting, force bool) error {
 	if !config.ValidHostName(p.name) {
 		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
 	}
+	// The home is made, and its daemon running, before attn's id is written
+	// into it.
+	if _, p.c, err = d.connect(ctx); err != nil {
+		return err
+	}
 	data, file, err := configIn(h)
 	if err != nil {
 		return err
@@ -127,11 +132,7 @@ func (d deps) move(ctx context.Context, p putting, data []byte, from config.Host
 			return err
 		}
 	}
-	_, c, err := d.connect(ctx)
-	if err != nil {
-		return err
-	}
-	node, err := d.nodeOf(ctx, c, p.name)
+	node, err := d.nodeOf(ctx, p.c, p.name)
 	if err != nil {
 		return err
 	}
@@ -139,14 +140,14 @@ func (d deps) move(ctx context.Context, p putting, data []byte, from config.Host
 		return fmt.Errorf("%s isn't connected after %s: attn moves a host it can check is the same node after", p.name, moveWait)
 	}
 	start := time.Now()
-	if _, err := d.switchHost(ctx, p.h, c, from, to, node, true); err != nil {
+	if _, err := d.switchHost(ctx, p.h, p.c, from, to, node, true); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(p.h)
 	defer closeLog()
 	log.Info("host moved onto a provider", "host", p.name, "provider", p.provider, "took", time.Since(start).Round(time.Millisecond).String())
 	p.say("moved onto %s (%s); node %s as before; %s; to put it back: attn host add %s ssh %s", p.provider, m.Location, node,
-		agentsOn(ctx, c, p.name), p.name, from.SSH)
+		agentsOn(ctx, p.c, p.name), p.name, from.SSH)
 	return nil
 }
 

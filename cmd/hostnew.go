@@ -89,7 +89,9 @@ func specOf(options []string) (map[string]string, error) {
 // newHost makes a machine for p with its provider, waits for it to run,
 // and puts attn there. A machine an earlier new made for p's name and was
 // cut off from is gone on with instead: so a new that failed, run again,
-// makes no second machine.
+// makes no second machine. A host config.yaml holds by p's name is gone on
+// with only where it may be such a machine and the daemon doesn't hold it
+// connected.
 func (d deps) newHost(ctx context.Context, p putting, options map[string]string) error {
 	h, err := home.Resolve()
 	if err != nil {
@@ -99,6 +101,11 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 	if !config.ValidHostName(p.name) {
 		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
 	}
+	// The home is made, and its daemon running, before attn's id is written
+	// into it.
+	if _, p.c, err = d.connect(ctx); err != nil {
+		return err
+	}
 	data, file, err := configIn(h)
 	if err != nil {
 		return err
@@ -107,6 +114,16 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == p.name })
 	if i >= 0 && (file.Hosts[i].Provider != p.provider || file.Hosts[i].SSH != "") {
 		return taken
+	}
+	if i >= 0 {
+		connected, err := heldConnected(ctx, p.c, p.name)
+		switch {
+		case err != nil:
+			return err
+		case connected:
+			return fmt.Errorf("config.yaml names %s already, connected: attn host new makes a host by a new name; attn host add %s puts this one right",
+				p.name, p.name)
+		}
 	}
 	id, err := daemon.AttnID(h)
 	if err != nil {

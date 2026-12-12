@@ -548,12 +548,11 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 	did := []string{"in config.yaml already"}
 	restart := true
 	if p.repair {
-		held, err := p.c.Hosts(ctx)
+		connected, err := heldConnected(ctx, p.c, p.name)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == p.name })
-		restart = i < 0 || held.Hosts[i].State != model.HostConnected
+		restart = !connected
 	} else {
 		entry := p.entry()
 		if _, err := safefile.Edit(p.h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
@@ -583,6 +582,16 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 	}
 	p.say("%s; %s connected", strings.Join(did, "; "), p.name)
 	return nil
+}
+
+// heldConnected reports whether the daemon holds host name connected.
+func heldConnected(ctx context.Context, c *client.Client, name string) (bool, error) {
+	held, err := c.Hosts(ctx)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == name })
+	return i >= 0 && held.Hosts[i].State == model.HostConnected, nil
 }
 
 // awaitHost waits up to wait for host name to be connected, and returns it
