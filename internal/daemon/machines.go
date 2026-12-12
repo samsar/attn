@@ -109,10 +109,10 @@ func (g *gate) held(host string) (*machineHost, error) {
 // taken as an exec: host's is.
 func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 	conn := &machineConn{host: h, machines: g.machines, holds: func() bool { return g.watcher.Holds(h.Name) }, env: r.env,
-		log: r.log.With("host", h.Name), ssh: func(dest string) *sshconn.Conn {
+		log: r.log.With("host", h.Name), ssh: func(dest string, newKey bool) *sshconn.Conn {
 			return sshconn.New(sshconn.Options{
-				Destination: dest, Shown: h.Provider + "'s " + h.Machine, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
-				Log: r.log.With("host", h.Name),
+				Destination: dest, Shown: h.Provider + "'s " + h.Machine, AcceptNewKey: newKey, ControlDir: r.opts.Home.SSHDir(),
+				Config: os.Getenv(sshconn.ConfigEnv), Env: r.env, Log: r.log.With("host", h.Name),
 			})
 		}}
 	builds := r.linuxBuilds()
@@ -149,15 +149,15 @@ func (noAttnOn) Is(target error) bool { return target == wire.ErrNoAttn }
 // its provider last said of its machine: a dial attn declines is a
 // *wire.HeldError until that changes. Reached by ssh, it keeps one
 // connection while the destination stays, closing its master once it
-// changes; it is a hostinstall.Conn too, so the host is upgraded through
-// it.
+// changes, and takes the host key of a machine attn made on first sight;
+// it is a hostinstall.Conn too, so the host is upgraded through it.
 type machineConn struct {
 	host     config.Host
 	machines *provider.Machines
 	holds    func() bool
 	env      []string
 	log      *slog.Logger
-	ssh      func(dest string) *sshconn.Conn
+	ssh      func(dest string, newKey bool) *sshconn.Conn
 
 	mu   sync.Mutex
 	dest string
@@ -318,16 +318,26 @@ func (c *machineConn) current(ctx context.Context) (wire.Connection, error) {
 	return c.sshTo(ctx, dest), nil
 }
 
+// takesNewKey reports whether ssh takes the machine's host key on first
+// sight: one attn made, which its provider's own login vouched for as it
+// made it, reached as its provider says; never config.yaml's ssh:, a
+// destination of yours.
+func (c *machineConn) takesNewKey() bool {
+	seen, _ := c.machines.Get(c.host.Name)
+	return seen.Ours && c.host.SSH == ""
+}
+
 // sshTo is the connection to dest: the one kept while dest stays, else a
 // new one, the old one's master closed.
 func (c *machineConn) sshTo(ctx context.Context, dest string) *sshconn.Conn {
+	newKey := c.takesNewKey()
 	c.mu.Lock()
 	old := c.conn
 	if old != nil && c.dest == dest {
 		c.mu.Unlock()
 		return old
 	}
-	c.conn, c.dest, c.way = c.ssh(dest), dest, model.HostKindSSH
+	c.conn, c.dest, c.way = c.ssh(dest, newKey), dest, model.HostKindSSH
 	conn := c.conn
 	c.mu.Unlock()
 	if old != nil {

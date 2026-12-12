@@ -71,9 +71,18 @@ type sshSide struct {
 	conn *sshconn.Conn
 }
 
-// newSSHSide reaches host name at dest with this attn's Linux builds, its
-// failures naming it shown where set.
-func newSSHSide(h home.Home, name, dest, shown string) (hostSide, error) {
+// target is a host as attn's ssh reaches it: its destination; shown,
+// where set, naming it in ssh's failures in the destination's place, a
+// provider's machine's never shown; and newKey, set for a machine attn
+// made, ssh taking a host key it hasn't seen, refusing a changed one
+// still.
+type target struct {
+	dest, shown string
+	newKey      bool
+}
+
+// newSSHSide reaches host name as to says with this attn's Linux builds.
+func newSSHSide(h home.Home, name string, to target) (hostSide, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("find the attn binary: %w", err)
@@ -86,8 +95,8 @@ func newSSHSide(h home.Home, name, dest, shown string) (hostSide, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := sshconn.New(sshconn.Options{Destination: dest, Shown: shown, ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv),
-		Env: daemon.HostEnv(os.Environ())})
+	conn := sshconn.New(sshconn.Options{Destination: to.dest, Shown: to.shown, AcceptNewKey: to.newKey, ControlDir: h.SSHDir(),
+		Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
 	return &sshSide{conn: conn, Host: &hostinstall.Host{
 		Name: name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(), Attn: id, Version: version.Version, Commit: version.Commit,
 	}}, nil
@@ -198,14 +207,16 @@ first (--yes answers yes).`,
 }
 
 // putting is attn host add, take or new under way: the host and what was
-// asked; for a provider's machine, the provider, its name for it, and how a
-// failure names it, never by its destination; whether config.yaml has the
+// asked; for a provider's machine, the provider, its name for it, how a
+// failure names it, never by its destination, and whether attn made it,
+// so ssh takes its host key on first sight; whether config.yaml has the
 // host already (repair), and whether this run made ~/.attn there; the
 // build put there and the bytes sent; the host, this Mac's home and its
 // daemon; and how long the host may take to connect once held.
 type putting struct {
 	name, dest               string
 	provider, machine, shown string
+	newKey                   bool
 	take, linger, hooks, yes bool
 	repair, made             bool
 	build                    string
@@ -274,7 +285,7 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		return err
 	}
 	defer lock.Release()
-	if p.side, err = d.host(h, p.name, p.dest, p.shown); err != nil {
+	if p.side, err = d.host(h, p.name, target{dest: p.dest, shown: p.shown, newKey: p.newKey}); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(h)

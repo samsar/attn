@@ -87,8 +87,9 @@ func specOf(options []string) (map[string]string, error) {
 }
 
 // newHost makes a machine for p with its provider, waits for it to run,
-// and puts attn there: one attn made before for p's name that config.yaml
-// doesn't hold, a new that was cut off, is gone on with instead.
+// and puts attn there. A machine an earlier new made for p's name and was
+// cut off from is gone on with instead: so a new that failed, run again,
+// makes no second machine.
 func (d deps) newHost(ctx context.Context, p putting, options map[string]string) error {
 	h, err := home.Resolve()
 	if err != nil {
@@ -102,8 +103,10 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(file.Hosts, func(x config.Host) bool { return x.Name == p.name }) {
-		return fmt.Errorf("config.yaml names %s already: attn host new makes a host by a new name", p.name)
+	taken := fmt.Errorf("config.yaml names %s already: attn host new makes a host by a new name", p.name)
+	i := slices.IndexFunc(file.Hosts, func(x config.Host) bool { return x.Name == p.name })
+	if i >= 0 && (file.Hosts[i].Provider != p.provider || file.Hosts[i].SSH != "") {
+		return taken
 	}
 	id, err := daemon.AttnID(h)
 	if err != nil {
@@ -122,12 +125,17 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 		return fmt.Errorf("%s: %s didn't list its machines: %w", p.name, p.provider, err)
 	}
 	m, found := cutOff(machines, file.Hosts, p)
-	if found {
-		p.say("%s's machine %s, which attn made before and didn't put attn on, goes on", p.provider, m.ID)
-	} else if m, err = create(ctx, p, calls, machines, options); err != nil {
-		return err
+	switch {
+	case found:
+		p.say("%s's machine %s, which an earlier attn host new made, goes on", p.provider, m.ID)
+	case i >= 0:
+		return taken
+	default:
+		if m, err = create(ctx, p, calls, machines, options); err != nil {
+			return err
+		}
 	}
-	p.machine = m.ID
+	p.machine, p.repair = m.ID, i >= 0
 	if _, err := config.EditHosts(data, p.name, new(p.entry())); err != nil {
 		return err
 	}
@@ -142,17 +150,32 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 	return nil
 }
 
-// cutOff is a machine attn made for p's name, <name>-<6 hex>, that no host
-// config.yaml names holds: a new cut off before it put attn there.
+// cutOff is a machine attn made for p's name, <name>-<6 hex>, that an
+// earlier new was cut off from: where config.yaml names p, the one it
+// holds as p, as a put that failed after writing the host leaves it; else
+// one no host holds.
 func cutOff(machines []provider.Machine, hosts []config.Host, p putting) (provider.Machine, bool) {
 	ours := regexp.MustCompile(`^` + regexp.QuoteMeta(p.name) + `-[0-9a-f]{6}$`)
+	holder := "" // none
+	if slices.ContainsFunc(hosts, func(x config.Host) bool { return x.Name == p.name }) {
+		holder = p.name
+	}
 	for _, m := range machines {
-		held := slices.ContainsFunc(hosts, func(x config.Host) bool { return x.Provider == p.provider && x.Machine == m.ID })
-		if m.Ours && ours.MatchString(m.ID) && !held {
+		if m.Ours && ours.MatchString(m.ID) && holderOf(hosts, p.provider, m.ID) == holder {
 			return m, true
 		}
 	}
 	return provider.Machine{}, false
+}
+
+// holderOf is the host config.yaml holds a provider's machine as, "" for
+// none.
+func holderOf(hosts []config.Host, providerName, machine string) string {
+	i := slices.IndexFunc(hosts, func(x config.Host) bool { return x.Provider == providerName && x.Machine == machine })
+	if i < 0 {
+		return ""
+	}
+	return hosts[i].Name
 }
 
 // create makes a machine for p with its provider, named <name>-<6 hex>,
@@ -181,6 +204,10 @@ func create(ctx context.Context, p putting, calls *provider.Calls, machines []pr
 		return provider.Machine{}, fmt.Errorf("%s: %s didn't make %s: %w", p.name, p.provider, name, err)
 	}
 	log.Info("host new: machine made", "host", p.name, "provider", p.provider, "machine", m.ID, "took", time.Since(start).Round(time.Millisecond).String())
+	if !m.Ours {
+		return provider.Machine{}, fmt.Errorf("%s: %s made %s, but doesn't list it as attn's, so attn host new wouldn't know it again: it stops here, and %s",
+			p.name, p.provider, m.ID, removal(p.provider, m.ID))
+	}
 	p.say("%s made %s, attn's", p.provider, strings.Join(nonEmpty([]string{m.Location, m.Kind}), " · "))
 	return m, nil
 }

@@ -330,11 +330,12 @@ func fileModeOf(t *testing.T, path string) os.FileMode {
 }
 
 // attn host new makes a machine named <name>-<6 hex>, tagged as this
-// attn's, puts attn there as add does and holds it as the provider's; it
-// goes on with a machine an earlier new made and was cut off from; it
-// refuses past three machines attn made, and an option its provider
-// refuses before asking it anything; and a put that fails after the
-// machine is made says both ways on.
+// attn's, puts attn there as add does, ssh taking its host key on first
+// sight, and holds it as the provider's; it goes on with a machine an
+// earlier new made and was cut off from; it refuses past three machines
+// attn made, and an option its provider refuses before asking it
+// anything; and a put that fails after the machine is made says both ways
+// on.
 func TestHostNew(t *testing.T) {
 	fleet := &machinesFleet{}
 	exe := newExeFake()
@@ -352,7 +353,7 @@ func TestHostNew(t *testing.T) {
 		!strings.Contains(c.stdout.String(), "sb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
 		t.Errorf("said:\n%s", c.stdout.String())
 	}
-	if !slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example"}) || slices.Contains(c.made, "") {
+	if !slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example (a new key taken)"}) || slices.Contains(c.made, "") {
 		t.Errorf("reached %q; made for %q", c.side.reached, c.made)
 	}
 
@@ -362,8 +363,8 @@ func TestHostNew(t *testing.T) {
 	leftFleet := &machinesFleet{}
 	left, leftPath := providerCLI(t, "theme: dark\n", leftFleet, newExeFake(ours("sb1-0a1b2c")), newFakeSide())
 	left.onRestart = holdAsConfigured(t, leftFleet, leftPath)
-	if code := left.run("host", "new", "sb1", "exe"); !strings.Contains(left.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which attn made before and didn't put attn on, goes on\n") ||
-		!slices.Equal(left.side.reached, []string{"sb1 sb1-0a1b2c.exe.example"}) {
+	if code := left.run("host", "new", "sb1", "exe"); !strings.Contains(left.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which an earlier attn host new made, goes on\n") ||
+		!slices.Equal(left.side.reached, []string{"sb1 sb1-0a1b2c.exe.example (a new key taken)"}) {
 		t.Errorf("a machine cut off: exit %d\n%s%s; reached %q", code, left.stdout.String(), left.stderr.String(), left.side.reached)
 	}
 
@@ -401,6 +402,118 @@ func TestHostNew(t *testing.T) {
 		c, _ := providerCLI(t, "hosts:\n  box:\n    ssh: box\n", &machinesFleet{}, newExeFake(), newFakeSide())
 		if code := c.run(append([]string{"host", "new"}, r.args...)...); code == 0 || !strings.Contains(c.stderr.String(), r.says) {
 			t.Errorf("%q: exit %d, %s", r.args, code, c.stderr.String())
+		}
+	}
+}
+
+// attn host new that failed once its machine was made, run again, goes on
+// with that machine, as its failure says, and makes no other: one no host
+// holds, its put cut off before config.yaml took the host, and one
+// config.yaml holds as the host already, its put failing after. A host by
+// that name on another machine is refused, as is a machine exe made but
+// doesn't list as attn's, which a new run again couldn't find.
+func TestHostNewAgain(t *testing.T) {
+	fleet := &machinesFleet{}
+	exe := newExeFake()
+	broken := newFakeSide()
+	broken.refusal = errors.New("its home isn't attn's")
+	c, path := providerCLI(t, "theme: dark\n", fleet, exe, broken)
+	c.onRestart = holdAsConfigured(t, fleet, path)
+	code := c.run("host", "new", "sb1", "exe")
+	_, promise, _ := strings.Cut(c.stderr.String(), "is kept, attn's: ")
+	if code == 0 || !strings.HasPrefix(promise, "attn host new sb1 exe again goes on with it, or ssh exe.dev rm sb1-") || readConfigFile(t, path) != "theme: dark\n" {
+		t.Fatalf("the first, cut off: exit %d\n%s", code, c.stderr.String())
+	}
+	listed, err := exe.List(t.Context())
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("exe lists %+v, %v", listed, err)
+	}
+	machine := listed[0].ID
+	c.side = newFakeSide()
+	if code := c.run("host", "new", "sb1", "exe"); code != 0 ||
+		!strings.Contains(c.stdout.String(), "sb1: exe's machine "+machine+", which an earlier attn host new made, goes on\n") ||
+		!slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example (a new key taken)"}) {
+		t.Errorf("again: exit %d\n%s%s; reached %q", code, c.stdout.String(), c.stderr.String(), c.side.reached)
+	}
+	made := 0
+	for _, v := range exe.Asked() {
+		if v == provider.VerbCreate {
+			made++
+		}
+	}
+	if made != 1 {
+		t.Errorf("exe made %d machines", made)
+	}
+	if got := readConfigFile(t, path); got != "theme: dark\nhosts:\n  sb1:\n    provider: exe\n    machine: "+machine+"\n" {
+		t.Errorf("config.yaml:\n%s", got)
+	}
+
+	held := "hosts:\n  sb1:\n    provider: exe\n    machine: sb1-0a1b2c\n"
+	attns := newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true},
+		provider.Machine{ID: "sb1-3fa9c2", Name: "sb1-3fa9c2", State: model.MachineRunning, Ours: true})
+	fleet = &machinesFleet{hosts: []model.Host{sb1Host(model.HostOffline, model.MachineRunning, "attn isn't on sb1: attn host add sb1 exe sb1-0a1b2c puts it there")}}
+	c, path = providerCLI(t, held, fleet, attns, newFakeSide())
+	c.onRestart = holdAsConfigured(t, fleet, path)
+	if code := c.run("host", "new", "sb1", "exe"); code != 0 ||
+		!strings.Contains(c.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which an earlier attn host new made, goes on\n") ||
+		!strings.Contains(c.stdout.String(), "sb1: in config.yaml already; restarted the daemon; sb1 connected\n") ||
+		!slices.Equal(c.side.reached, []string{"sb1 sb1-0a1b2c.exe.example (a new key taken)"}) || readConfigFile(t, path) != held ||
+		slices.Contains(attns.Asked(), provider.VerbCreate) {
+		t.Errorf("config.yaml holding it: exit %d\n%s%s; reached %q\n%s", code, c.stdout.String(), c.stderr.String(), c.side.reached, readConfigFile(t, path))
+	}
+
+	for _, r := range []struct {
+		name, yaml string
+		exe        provider.Provider
+		says       string
+	}{
+		{"a host by that name on a machine attn didn't make", held,
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning}), "config.yaml names sb1 already"},
+		{"an ssh: host by that name", "hosts:\n  sb1:\n    ssh: dev@sb1\n", newExeFake(), "config.yaml names sb1 already"},
+		{"attn's machine, reached through an ssh: of yours", "hosts:\n  sb1:\n    provider: exe\n    machine: sb1-0a1b2c\n    ssh: dev@sb1\n",
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}), "config.yaml names sb1 already"},
+		{"a machine exe doesn't list as attn's", "", untagged{newExeFake()},
+			"doesn't list it as attn's, so attn host new wouldn't know it again: it stops here, and ssh exe.dev rm sb1-"},
+	} {
+		c, path := providerCLI(t, r.yaml, &machinesFleet{}, r.exe, newFakeSide())
+		if code := c.run("host", "new", "sb1", "exe"); code == 0 || !strings.Contains(c.stderr.String(), r.says) || len(c.side.reached) != 0 ||
+			readConfigFile(t, path) != r.yaml {
+			t.Errorf("%s: exit %d, %s", r.name, code, c.stderr.String())
+		}
+	}
+}
+
+// untagged is exe whose list doesn't say a machine it makes is attn's.
+type untagged struct{ exeFake }
+
+func (f untagged) Create(ctx context.Context, spec provider.Spec) (provider.Machine, error) {
+	m, err := f.exeFake.Create(ctx, spec)
+	m.Ours = false
+	return m, err
+}
+
+// attn host add <name> exe <machine>, for a name config.yaml doesn't hold,
+// puts attn on the machine through exe's reach, ssh taking its host key on
+// first sight where attn made it, and refusing a key it doesn't know where
+// attn didn't.
+func TestHostAddAMachineByName(t *testing.T) {
+	for _, r := range []struct {
+		name    string
+		ours    bool
+		reached string
+	}{
+		{"attn's", true, "sb2 sb2-0a1b2c.exe.example (a new key taken)"},
+		{"not attn's", false, "sb2 sb2-0a1b2c.exe.example"},
+	} {
+		fleet := &machinesFleet{}
+		m := provider.Machine{ID: "sb2-0a1b2c", Name: "sb2-0a1b2c", State: model.MachineRunning, Location: "sb2-0a1b2c (lon)", Ours: r.ours}
+		c, path := providerCLI(t, "", fleet, newExeFake(m), newFakeSide())
+		c.onRestart = holdAsConfigured(t, fleet, path)
+		if code := c.run("host", "add", "sb2", "exe", "sb2-0a1b2c"); code != 0 || !slices.Equal(c.side.reached, []string{r.reached}) || slices.Contains(c.made, "") {
+			t.Errorf("%s: exit %d\n%s%s; reached %q, made for %q", r.name, code, c.stdout.String(), c.stderr.String(), c.side.reached, c.made)
+		}
+		if got := readConfigFile(t, path); got != "hosts:\n  sb2:\n    provider: exe\n    machine: sb2-0a1b2c\n" {
+			t.Errorf("%s: config.yaml:\n%s", r.name, got)
 		}
 	}
 }

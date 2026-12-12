@@ -47,7 +47,11 @@ func (d deps) onMachine(ctx context.Context, p putting, force bool) error {
 	if err != nil {
 		return err
 	}
-	calls, closeLog := d.callsOf(h, p.provider, "")
+	id, err := daemon.AttnID(h)
+	if err != nil {
+		return err
+	}
+	calls, closeLog := d.callsOf(h, p.provider, id)
 	defer closeLog()
 	if calls == nil {
 		return fmt.Errorf("attn host add takes ssh hosts and providers' machines, and this build has no provider %s: attn host add %s ssh <destination>, "+
@@ -75,7 +79,8 @@ func (d deps) onMachine(ctx context.Context, p putting, force bool) error {
 
 // putOnMachine puts attn on p's machine, which must run, through its
 // provider's way in, as attn host add puts it on an ssh host, and holds it
-// as the provider's.
+// as the provider's. ssh takes the host key of a machine attn made on
+// first sight: its provider's own login vouched for it as attn made it.
 func (d deps) putOnMachine(ctx context.Context, p putting, calls *provider.Calls) error {
 	to := p.entry()
 	m, err := machineOf(ctx, calls, to)
@@ -95,7 +100,7 @@ func (d deps) putOnMachine(ctx context.Context, p putting, calls *provider.Calls
 	if p.dest, err = reach.SSH.Plain(); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	p.shown = p.provider + "'s " + p.machine
+	p.shown, p.newKey = p.provider+"'s "+p.machine, m.Ours
 	return d.putThere(ctx, p)
 }
 

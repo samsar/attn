@@ -49,11 +49,11 @@ func newExeBox(t *testing.T, arch string) *exeBox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, user := range []string{"exe", "vm1"} {
+	for _, user := range []string{"exe", "vm1", "vm2"} {
 		s.box.write(t, "/home/"+user+"/.ssh/authorized_keys", string(pub))
 		s.box.run(t, "sh", "-c", "chown "+user+":"+user+" /home/"+user+"/.ssh/authorized_keys && chmod 600 /home/"+user+"/.ssh/authorized_keys")
 	}
-	vms := `{"vms":[{"vm_name":"box","status":"running","type":"dedicated","ssh_dest":"box","region":"e2e"}],"pool":["vm1"]}`
+	vms := `{"vms":[{"vm_name":"box","status":"running","type":"dedicated","ssh_dest":"box","region":"e2e"}],"pool":["vm1","vm2"]}`
 	s.box.write(t, "/home/exe/vms.json", vms)
 	s.box.run(t, "sh", "-c", "chown exe:exe /home/exe/vms.json && chmod 600 /home/exe/vms.json")
 
@@ -65,10 +65,49 @@ func newExeBox(t *testing.T, arch string) *exeBox {
 	as := func(alias, user string) string {
 		return strings.Replace(strings.Replace(box, "Host box\n", "Host "+alias+"\n", 1), "User dev", "User "+user, 1)
 	}
-	if err := os.WriteFile(s.config, []byte(box+as("exe.dev", "exe")+as("vm1", "vm1")), 0o600); err != nil {
+	// A VM attn makes is a machine ssh hasn't seen, by a key alias of its
+	// own: vm1's key unknown, as a new VM's is; vm2's known as another,
+	// as a key that changed is.
+	vm := func(user string) string {
+		return strings.Replace(as(user, user), "HostKeyAlias attn-test-box", "HostKeyAlias attn-test-"+user, 1)
+	}
+	if err := os.WriteFile(s.config, []byte(box+as("exe.dev", "exe")+vm("vm1")+vm("vm2")), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	other := filepath.Join(t.TempDir(), "other")
+	if out, err := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "attn-test", "-f", other).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v\n%s", err, out)
+	}
+	otherPub, err := os.ReadFile(other + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyType, key, _ := strings.Cut(string(otherPub), " ")
+	key, _, _ = strings.Cut(key, " ")
+	s.addKnown(t, "attn-test-vm2 "+keyType+" "+key)
 	return &exeBox{s}
+}
+
+// addKnown adds line to the box's known_hosts.
+func (s *sshBox) addKnown(t *testing.T, line string) {
+	t.Helper()
+	known, err := os.ReadFile(s.known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.known, append(known, line+"\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// knownAs is the known_hosts lines for alias.
+func (s *sshBox) knownAs(t *testing.T, alias string) []string {
+	t.Helper()
+	known, err := os.ReadFile(s.known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(strings.Split(string(known), "\n"), func(line string) bool { return !strings.HasPrefix(line, alias+" ") })
 }
 
 // calls is every command line the fake exe CLI ran, in order.
@@ -125,10 +164,13 @@ func (e *exeBox) connectedAs(t *testing.T, name, id string) model.Host {
 // is moved onto exe with its node, the backup written; paused, it is
 // asleep and never dialed; started, connected again on the same node; a
 // rebuild upgrades it by hash through the gate. attn host new makes sb1,
-// puts attn there and holds it; destroy refuses box, which attn didn't
-// make, and destroys sb1. box goes back to ssh:, then forward and back
-// again from the backup by hand, the same node throughout. By itself attn
-// ran only ls against exe.dev, and neither log holds a destination.
+// ssh taking its host key on first sight, puts attn there and holds it;
+// it makes sb2, whose key ssh knows as another, refuses it, keeping the
+// machine, and once the key is right goes on with that machine, making
+// no other. destroy refuses box, which attn didn't make, and destroys sb1
+// and sb2. box goes back to ssh:, then forward and back again from the
+// backup by hand, the same node throughout. By itself attn ran only ls
+// against exe.dev, and neither log holds a destination.
 func TestAnExeHost(t *testing.T) {
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
@@ -199,11 +241,46 @@ func TestAnExeHost(t *testing.T) {
 	if !sb1.Ours || sb1.MachineKind != "standalone" || sb1.Node.ID == node {
 		t.Errorf("sb1: %+v", sb1)
 	}
+	if known := e.knownAs(t, "attn-test-vm1"); len(known) != 1 {
+		t.Errorf("sb1's host key, known: %q", known)
+	}
+
+	// A machine whose key ssh knows as another: refused, kept, and gone on
+	// with once the key is right.
+	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
+	if code == 0 || !strings.Contains(out, "host key has changed since ssh last saw it: find out why") ||
+		!strings.Contains(out, "is kept, attn's: attn host new sb2 exe again goes on with it") {
+		t.Fatalf("attn host new sb2 exe, a changed key: exit %d\n%s", code, out)
+	}
+	if got, _ := os.ReadFile(e.h.Config()); strings.Contains(string(got), "sb2") {
+		t.Errorf("config.yaml holds sb2 refused:\n%s", got)
+	}
+	known, err := os.ReadFile(e.known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right := slices.DeleteFunc(strings.Split(string(known), "\n"), func(line string) bool { return strings.HasPrefix(line, "attn-test-vm2 ") })
+	if err := os.WriteFile(e.known, []byte(strings.Join(right, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.addKnown(t, "attn-test-vm2 "+strings.TrimPrefix(e.knownAs(t, "attn-test-box")[0], "attn-test-box "))
+	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
+	if code != 0 || !strings.Contains(out, "which an earlier attn host new made, goes on") ||
+		!strings.Contains(out, "sb2: added to config.yaml; restarted the daemon; sb2 connected\n") {
+		t.Fatalf("attn host new sb2 exe again: exit %d\n%s", code, out)
+	}
+	sb2 := e.connectedAs(t, "sb2", "")
+	if !sb2.Ours || sb2.Machine == sb1.Machine {
+		t.Errorf("sb2: %+v", sb2)
+	}
 	if out, code := e.attn(t, "host", "destroy", "box", "--yes"); code == 0 || !strings.Contains(out, "exe's machine box isn't one attn made") {
 		t.Errorf("destroy box: exit %d\n%s", code, out)
 	}
-	if out, code := e.attn(t, "host", "destroy", "sb1", "--yes"); code != 0 || !strings.Contains(out, "sb1: out of config.yaml; restarted the daemon; exe's machine "+sb1.Machine+" destroyed") {
-		t.Errorf("destroy sb1: exit %d\n%s", code, out)
+	for _, h := range []model.Host{sb1, sb2} {
+		if out, code := e.attn(t, "host", "destroy", h.Name, "--yes"); code != 0 ||
+			!strings.Contains(out, h.Name+": out of config.yaml; restarted the daemon; exe's machine "+h.Machine+" destroyed") {
+			t.Errorf("destroy %s: exit %d\n%s", h.Name, code, out)
+		}
 	}
 
 	// Back to ssh:, forward again, then back by hand from the backup.
@@ -235,14 +312,14 @@ func TestAnExeHost(t *testing.T) {
 			t.Errorf("exe.dev was asked %q", call)
 		}
 	}
-	if n := countVerbs(e.calls(t)); n["pause"] != 1 || n["resume"] != 1 || n["new"] != 1 || n["rm"] != 1 {
+	if n := countVerbs(e.calls(t)); n["pause"] != 1 || n["resume"] != 1 || n["new"] != 2 || n["rm"] != 2 {
 		t.Errorf("the commands' calls: %v", n)
 	}
 	daemonLog, err := os.ReadFile(e.h.DaemonLog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"vm1", `"ssh_dest"`, "Untagged"} {
+	for _, secret := range []string{"vm1", "vm2", `"ssh_dest"`, "Untagged"} {
 		if strings.Contains(string(daemonLog), secret) {
 			t.Errorf("the daemon's log holds %q", secret)
 		}

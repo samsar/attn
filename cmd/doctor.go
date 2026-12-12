@@ -186,7 +186,7 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	side, err := d.host(h, name, dest, r.shown())
+	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		if perr := printFindings(d.stdout, mac); perr != nil {
 			return nil, perr

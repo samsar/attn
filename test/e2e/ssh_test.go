@@ -303,8 +303,10 @@ type sshBox struct {
 	bin, linux      string
 	h               home.Home
 	config, secrets string
-	env             []string
-	launchctl       string
+	// known is the known_hosts file its ssh config names.
+	known     string
+	env       []string
+	launchctl string
 	// tags are the build tags of its builds, none where empty.
 	tags string
 }
@@ -379,7 +381,7 @@ func newSSHBoxWith(t *testing.T, target, arch, claude string) *sshBox {
 	if err := os.WriteFile(known, []byte("attn-test-box "+hostKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.config, s.secrets = filepath.Join(keys, "config"), key
+	s.config, s.secrets, s.known = filepath.Join(keys, "config"), key, known
 	config := fmt.Sprintf("Host box\n  HostName 127.0.0.1\n  Port %s\n  User dev\n  HostKeyAlias attn-test-box\n  IdentityFile %s\n"+
 		"  IdentitiesOnly yes\n  IdentityAgent none\n  UserKnownHostsFile %s\n  StrictHostKeyChecking yes\n", port, key, known)
 	if err := os.WriteFile(s.config, []byte(config), 0o600); err != nil {

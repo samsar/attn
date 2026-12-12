@@ -373,11 +373,15 @@ func (c *testCLI) deps() deps {
 			return r[0], r[1], nil
 		},
 		// Only the host the test sets; never ssh.
-		host: func(_ home.Home, name, dest, _ string) (hostSide, error) {
+		host: func(_ home.Home, name string, to target) (hostSide, error) {
 			if c.side == nil {
 				return nil, errors.New("no host in this test")
 			}
-			c.side.reached = append(c.side.reached, name+" "+dest)
+			reached := name + " " + to.dest
+			if to.newKey {
+				reached += " (a new key taken)"
+			}
+			c.side.reached = append(c.side.reached, reached)
 			return c.side, nil
 		},
 	}

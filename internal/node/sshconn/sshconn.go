@@ -1,8 +1,9 @@
 // Package sshconn reaches a host's node over the system's ssh: Dial opens
 // a stream to attn node dial-stdio there, and Exec runs one of attn's
 // fixed scripts there, before a node exists. Every call goes through a
-// ControlMaster of attn's, in batch mode: ssh never prompts, never accepts
-// a host key, and carries nothing of the Mac's but the stream.
+// ControlMaster of attn's, in batch mode: ssh never prompts, accepts no
+// host key but a new one of a machine attn made, where asked, and carries
+// nothing of the Mac's but the stream.
 package sshconn
 
 import (
@@ -74,6 +75,10 @@ type Options struct {
 	// shown.
 	Destination string
 	Shown       string
+	// AcceptNewKey has ssh take a host key it hasn't seen for the host,
+	// still refusing one that changed: for a machine attn made through its
+	// provider's own login, whose key nothing else could vouch for.
+	AcceptNewKey bool
 	// ControlDir holds attn's control sockets (0700); Config is the file
 	// for -F, empty for ssh's own.
 	ControlDir, Config string
@@ -132,12 +137,14 @@ func (c *Conn) Multiplexed() (bool, string) {
 }
 
 // Argv is ssh's argv for remote, one constant command, as every call runs
-// it: batch mode, attn's ControlMaster, nothing forwarded, no tty, and --
-// before the destination.
+// it: batch mode, a new host key taken where AcceptNewKey says, attn's
+// ControlMaster, nothing forwarded, no tty, and -- before the destination.
 func (c *Conn) Argv(remote string) []string {
-	argv := []string{c.opts.SSH, "-T",
-		"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
+	argv := []string{c.opts.SSH, "-T", "-o", "BatchMode=yes"}
+	if c.opts.AcceptNewKey {
+		argv = append(argv, "-o", "StrictHostKeyChecking=accept-new")
+	}
+	argv = append(argv, "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 	if c.controlPath != "" {
 		argv = append(argv, "-o", "ControlMaster=auto", "-o", "ControlPersist=10m", "-o", "ControlPath="+c.controlPath)
 	} else {
@@ -398,16 +405,19 @@ func (c *Conn) ensureControlDir() error {
 // inWords says why ssh to dest failed, given its exit code and stderr's
 // last lines: a login or host key it won't use by itself needs you (exit
 // 255, but for the network), and 127 and 126 are the host's shell finding
-// no attn, or one it can't run. Anything else is err.
+// no attn, or one it can't run. Anything else is err. The lines are read
+// whole, as a long known_hosts path ahead of ssh's last words would cut
+// them off the words a failure shows.
 func inWords(dest string, code int, words string, err error) error {
+	said := textutil.OneLine(words)
 	words = textutil.Clean(words, 200)
 	switch {
-	case code == 255 && strings.Contains(words, "REMOTE HOST IDENTIFICATION HAS CHANGED"),
-		code == 255 && strings.Contains(words, "has changed and you have requested strict checking"):
+	case code == 255 && strings.Contains(said, "REMOTE HOST IDENTIFICATION HAS CHANGED"),
+		code == 255 && strings.Contains(said, "has changed and you have requested strict checking"):
 		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: find out why, then run ssh %s once by hand", wire.ErrNeedsYou, dest, dest)
-	case code == 255 && strings.Contains(words, "Host key verification failed"):
+	case code == 255 && strings.Contains(said, "Host key verification failed"):
 		return fmt.Errorf("%w: ssh doesn't know %s's host key (%s): run ssh %s once by hand to check and accept it", wire.ErrNeedsYou, dest, words, dest)
-	case code == 255 && strings.Contains(words, "Permission denied"):
+	case code == 255 && strings.Contains(said, "Permission denied"):
 		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or run ssh %s once by hand", wire.ErrNeedsYou, dest, words, dest)
 	case code == 255:
 		return fmt.Errorf("ssh couldn't reach %s: %s", dest, words)

@@ -109,7 +109,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if err != nil {
 		return err
 	}
-	side, err := d.host(h, name, dest, at.shown())
+	side, err := d.host(h, name, target{dest: dest, shown: at.shown()})
 	if err != nil {
 		return err
 	}

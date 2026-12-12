@@ -275,7 +275,7 @@ func attachOnHost(ctx context.Context, d deps, host, run string, board, synced b
 	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
 		return errors.New("attn attach shows the agent in this terminal, and this isn't one: run it in a terminal")
 	}
-	side, err := d.host(h, host, dest, r.shown())
+	side, err := d.host(h, host, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		return err
 	}

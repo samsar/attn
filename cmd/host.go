@@ -81,7 +81,7 @@ func signIn(ctx context.Context, d deps, name string) error {
 	if !d.isTerminal() {
 		return fmt.Errorf("attn host signin %s signs Claude in in this terminal, and this isn't one: run it in a terminal", name)
 	}
-	side, err := d.host(h, name, dest, r.shown())
+	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		return err
 	}

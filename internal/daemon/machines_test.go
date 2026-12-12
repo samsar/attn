@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,7 +51,7 @@ type gated struct {
 	holds    atomic.Bool
 }
 
-func newGated(override string, ssh func(dest string) *sshconn.Conn) *gated {
+func newGated(override string, ssh func(dest string, newKey bool) *sshconn.Conn) *gated {
 	g := &gated{machines: provider.NewMachines()}
 	g.holds.Store(true)
 	g.conn = &machineConn{host: config.Host{Name: "sb", Provider: "fake", Machine: "m1", SSH: override}, machines: g.machines,
@@ -189,9 +190,10 @@ func sshDir(t *testing.T) string {
 
 // fakeSSHConns builds each connection over ssh, its failures shown as the
 // gate shows them.
-func fakeSSHConns(ssh, dir string) func(dest string) *sshconn.Conn {
-	return func(dest string) *sshconn.Conn {
-		return sshconn.New(sshconn.Options{Destination: dest, Shown: "fake's m1", ControlDir: dir, SSH: ssh, Env: []string{"PATH=/usr/bin:/bin"}})
+func fakeSSHConns(ssh, dir string) func(dest string, newKey bool) *sshconn.Conn {
+	return func(dest string, newKey bool) *sshconn.Conn {
+		return sshconn.New(sshconn.Options{Destination: dest, Shown: "fake's m1", AcceptNewKey: newKey, ControlDir: dir, SSH: ssh,
+			Env: []string{"PATH=/usr/bin:/bin"}})
 	}
 }
 
@@ -239,6 +241,34 @@ func TestAReachThatChanges(t *testing.T) {
 	ran, err := os.ReadFile(argvs)
 	if err != nil || !strings.Contains(string(ran), "-O exit") || !strings.Contains(string(ran), "-- vm+m1@vm.example") {
 		t.Errorf("the old master wasn't closed:\n%s", ran)
+	}
+}
+
+// A machine attn made has ssh take its host key on first sight, reached as
+// its provider says; one attn didn't make, or one reached through
+// config.yaml's ssh:, has ssh refuse a key it doesn't know.
+func TestAMachineAttnMadeTakesANewKey(t *testing.T) {
+	dir := sshDir(t)
+	ssh, _ := fakeSSH(t, dir)
+	for _, c := range []struct {
+		name, override string
+		ours, takes    bool
+	}{
+		{"attn's", "", true, true},
+		{"not attn's", "", false, false},
+		{"attn's, through ssh:", "dev@box.example", true, false},
+	} {
+		g := newGated(c.override, fakeSSHConns(ssh, dir))
+		g.machines.Put("sb", provider.Seen{State: model.MachineRunning, At: time.Now(), Ours: c.ours,
+			Reach: &provider.Reach{SSH: &provider.SSHReach{Destination: "vm+m1@vm.example"}}})
+		conn, err := g.conn.current(t.Context())
+		dialed, ok := conn.(*sshconn.Conn)
+		if err != nil || !ok {
+			t.Fatalf("%s: %v, %v", c.name, conn, err)
+		}
+		if takes := slices.Contains(dialed.Argv(""), "StrictHostKeyChecking=accept-new"); takes != c.takes {
+			t.Errorf("%s: a new key taken %t, want %t", c.name, takes, c.takes)
+		}
 	}
 }
 

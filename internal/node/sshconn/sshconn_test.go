@@ -63,6 +63,23 @@ func TestTheArgv(t *testing.T) {
 	if got := c.control("check"); !slices.Equal(got[:3], []string{"/usr/bin/ssh", "-O", "check"}) || !slices.Equal(got[len(got)-2:], []string{"--", "box"}) {
 		t.Errorf("-O check: %q", got)
 	}
+	if strings.Contains(strings.Join(c.Argv("true"), " "), "StrictHostKeyChecking") {
+		t.Error("a host's key taken where nothing asked for it")
+	}
+}
+
+// A machine attn made has ssh take a host key it hasn't seen, after batch
+// mode, in every call and a terminal's ssh alike.
+func TestANewKeyTaken(t *testing.T) {
+	c := New(Options{Destination: "box", ControlDir: "/h/ssh", AcceptNewKey: true})
+	argv := c.Argv("true")
+	if !slices.Equal(argv[:6], []string{"/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"}) {
+		t.Errorf("argv %q", argv)
+	}
+	term, err := c.Terminal("attach")
+	if err != nil || !strings.Contains(strings.Join(term, " "), "-o StrictHostKeyChecking=accept-new") {
+		t.Errorf("a terminal's: %q, %v", term, err)
+	}
 }
 
 // A terminal's ssh to a host takes the connection's options with a tty
@@ -189,6 +206,12 @@ func TestWhatNeedsYou(t *testing.T) {
 		{"a login", "dev@box: Permission denied (publickey).", "255", wire.ErrNeedsYou, "add your key to your agent (ssh-add), or run ssh dev@box once by hand"},
 		{"an unknown host key", "Host key verification failed.", "255", wire.ErrNeedsYou, "run ssh dev@box once by hand to check and accept it"},
 		{"a changed host key", "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "255", wire.ErrNeedsYou, "host key has changed"},
+		// OpenSSH 10.5's last lines with StrictHostKeyChecking=accept-new,
+		// which refuses a changed key as strict checking does, a long
+		// known_hosts path ahead of them.
+		{"a changed host key, new keys taken", "Offending ED25519 key in /var/folders/yb/r_8l_g552yddpf51r5_jd35w0000gn/T/TestAnExeHost1148427952/003/a-folder-of-a-long-name/and-another-one/known_hosts:2" +
+			"\nHost key for box has changed and you have requested strict checking.\nHost key verification failed.",
+			"255", wire.ErrNeedsYou, "dev@box's host key has changed since ssh last saw it: find out why"},
 		{"the network", "ssh: connect to host box port 22: Connection refused", "255", nil, "ssh couldn't reach dev@box"},
 		{"no attn", "sh: 1: exec: /home/dev/.attn/bin/attn: not found", "127", wire.ErrNoAttn, "not found"},
 		{"a noexec home", "sh: 1: /home/dev/.attn/bin/attn: Permission denied", "126", ErrNoExec, "noexec"},

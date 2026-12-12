@@ -93,10 +93,9 @@ type deps struct {
 	// openCodeTUIs lists the running OpenCode TUIs, which doctor checks for
 	// attn's plugin.
 	openCodeTUIs func() ([]opencode.TUI, error)
-	// host reaches ssh host name at dest, for attn host add, take and
-	// remove; shown names it in what a failure says, where its
-	// destination isn't to be shown (a provider's machine's).
-	host func(h home.Home, name, dest, shown string) (hostSide, error)
+	// host reaches ssh host name as to says, for attn host add, take and
+	// remove.
+	host func(h home.Home, name string, to target) (hostSide, error)
 	// providers makes the providers built into attn (builtins.All).
 	providers func(o builtins.Options) provider.Registry
 	// resolve is where ssh takes dest, as ssh -G says, connecting nowhere:
