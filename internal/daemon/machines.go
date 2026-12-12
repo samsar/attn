@@ -125,7 +125,7 @@ func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 	o.Upgrade = func(ctx context.Context, step func(string)) error {
 		err := upgrade(ctx, step)
 		if errors.Is(err, wire.ErrNoAttn) {
-			return noAttnOn(fmt.Sprintf("attn isn't on %s: attn host add %s %s %s puts it there", h.Name, h.Name, h.Provider, h.Machine))
+			return notOn(h)
 		}
 		return err
 	}
@@ -135,6 +135,14 @@ func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 		changed: make(chan struct{}, 1)}
 	g.hosts[h.Name] = m
 	return m
+}
+
+// notOn is wire.ErrNoAttn for h, a provider host config.yaml holds, naming
+// attn host add with h's name alone, which puts attn there through h's
+// reach: given its provider and machine too, add finds h in config.yaml
+// already and changes nothing.
+func notOn(h config.Host) error {
+	return noAttnOn(fmt.Sprintf("attn isn't on %s: attn host add %s puts it there", h.Name, h.Name))
 }
 
 // noAttnOn is wire.ErrNoAttn in a provider host's words, which name the
@@ -174,9 +182,10 @@ const clock = "15:04"
 // reach is the host's reach now, and the hold until it may change: its
 // ssh: override, else its provider's, while its provider says its machine
 // runs; else why it isn't dialed, a *wire.HeldError. A host that left
-// connected waits for a list asked since, saying so, and why the last
-// failed where it did, unless its provider fails, where heldWhy's rule
-// holds instead.
+// connected waits for a list asked since, saying so, and, where the last
+// failed, when attn asks again, before the provider's words, which the
+// cut of a host's why may take; unless its provider fails, where
+// heldWhy's rule holds instead.
 func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err error) {
 	until, newer := c.machines.Changed(c.host.Name), c.machines.Heard(c.host.Name)
 	seen, heard := c.machines.Get(c.host.Name)
@@ -186,8 +195,8 @@ func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err erro
 	if seen.Failing == "" && seen.At.Before(c.leftAt()) {
 		why := fmt.Sprintf("%s stopped answering: waiting for %s to say how its machine is", c.host.Name, c.host.Provider)
 		if seen.ListFailed != "" {
-			why += fmt.Sprintf("; %s didn't answer attn's last list (%s): attn asks again by %s", c.host.Provider, seen.ListFailed,
-				seen.NextList.Local().Format(clock))
+			why += fmt.Sprintf("; attn asks %s again by %s, as the last list failed: %s", c.host.Provider, seen.NextList.Local().Format(clock),
+				seen.ListFailed)
 		}
 		return newer, provider.Reach{}, &wire.HeldError{Why: why, Until: newer}
 	}
@@ -333,7 +342,8 @@ func (c *machineConn) takesNewKey() bool {
 }
 
 // sshTo is the connection to dest: the one kept while dest stays, else a
-// new one, the old one's master closed.
+// new one, the old one's master closed. A new one that takes a host key
+// on first sight says so, as a key taken is a trust attn decided.
 func (c *machineConn) sshTo(ctx context.Context, dest string) *sshconn.Conn {
 	newKey := c.takesNewKey()
 	c.mu.Lock()
@@ -350,6 +360,9 @@ func (c *machineConn) sshTo(ctx context.Context, dest string) *sshconn.Conn {
 			c.log.Warn("closing attn's ssh master for the machine's old destination failed", "err", err)
 		}
 		c.log.Info("the machine's destination changed; attn reaches it anew")
+	}
+	if newKey {
+		c.log.Info("ssh takes the machine's host key on first sight, as attn made it")
 	}
 	return conn
 }

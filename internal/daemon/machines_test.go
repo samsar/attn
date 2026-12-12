@@ -245,7 +245,8 @@ func TestAReachThatChanges(t *testing.T) {
 }
 
 // A machine attn made has ssh take its host key on first sight, reached as
-// its provider says; one attn didn't make, or one reached through
+// its provider says, which the log says once a connection, never naming
+// the destination; one attn didn't make, or one reached through
 // config.yaml's ssh:, has ssh refuse a key it doesn't know.
 func TestAMachineAttnMadeTakesANewKey(t *testing.T) {
 	dir := sshDir(t)
@@ -259,15 +260,26 @@ func TestAMachineAttnMadeTakesANewKey(t *testing.T) {
 		{"attn's, through ssh:", "dev@box.example", true, false},
 	} {
 		g := newGated(c.override, fakeSSHConns(ssh, dir))
+		var logs strings.Builder
+		g.conn.log = slog.New(slog.NewTextHandler(&logs, nil))
 		g.machines.Put("sb", provider.Seen{State: model.MachineRunning, At: time.Now(), Ours: c.ours,
 			Reach: &provider.Reach{SSH: &provider.SSHReach{Destination: "vm+m1@vm.example"}}})
-		conn, err := g.conn.current(t.Context())
-		dialed, ok := conn.(*sshconn.Conn)
-		if err != nil || !ok {
-			t.Fatalf("%s: %v, %v", c.name, conn, err)
+		for range 2 {
+			conn, err := g.conn.current(t.Context())
+			dialed, ok := conn.(*sshconn.Conn)
+			if err != nil || !ok {
+				t.Fatalf("%s: %v, %v", c.name, conn, err)
+			}
+			if takes := slices.Contains(dialed.Argv(""), "StrictHostKeyChecking=accept-new"); takes != c.takes {
+				t.Errorf("%s: a new key taken %t, want %t", c.name, takes, c.takes)
+			}
 		}
-		if takes := slices.Contains(dialed.Argv(""), "StrictHostKeyChecking=accept-new"); takes != c.takes {
-			t.Errorf("%s: a new key taken %t, want %t", c.name, takes, c.takes)
+		want := 0
+		if c.takes {
+			want = 1
+		}
+		if said := strings.Count(logs.String(), "host key on first sight"); said != want || strings.Contains(logs.String(), "example") {
+			t.Errorf("%s: logged %q", c.name, logs.String())
 		}
 	}
 }
@@ -297,8 +309,8 @@ func TestAProviderSSHHostIsUpgraded(t *testing.T) {
 	if _, held := errors.AsType[*wire.HeldError](err); !held {
 		t.Errorf("an upgrade while asleep: %v, want held", err)
 	}
-	if words := noAttnOn("attn isn't on box: attn host add box exe box puts it there"); !errors.Is(words, wire.ErrNoAttn) {
-		t.Error("a provider host's no-attn isn't ErrNoAttn")
+	if words := notOn(host); !errors.Is(words, wire.ErrNoAttn) || words.Error() != "attn isn't on box: attn host add box puts it there" {
+		t.Errorf("a provider host's no-attn: %v", words)
 	}
 }
 
@@ -549,8 +561,8 @@ func TestADropAndTheListsAround(t *testing.T) {
 				"sb stopped answering: waiting for fake to say how its machine is"},
 			{"a list since that failed", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, ListFailed: "exe.dev unreachable",
 				NextList: time.Now().Add(2 * time.Minute)}, true,
-				"sb stopped answering: waiting for fake to say how its machine is; fake didn't answer attn's last list (exe.dev unreachable): attn asks again by " +
-					time.Now().Add(2*time.Minute).Local().Format(clock)},
+				"sb stopped answering: waiting for fake to say how its machine is; attn asks fake again by " +
+					time.Now().Add(2*time.Minute).Local().Format(clock) + ", as the last list failed: exe.dev unreachable"},
 			{"failing, a dial may wake it", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, true,
 				"fake isn't answering (exe.dev unreachable); attn doesn't dial sb until it does"},
 			{"failing, a dial wakes nothing", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, false, ""},
@@ -566,6 +578,17 @@ func TestADropAndTheListsAround(t *testing.T) {
 			case c.why != "" && (!isHeld || held.Why != c.why):
 				t.Errorf("%s: %v, want held: %s", c.name, err, c.why)
 			}
+		}
+
+		// A provider's long words, as ssh's with the network down, are cut
+		// from what the host serves, never when attn asks again.
+		next := time.Now().Add(4 * time.Minute)
+		g.machines.Put("sb", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, NextList: next,
+			ListFailed: "ssh: Could not resolve hostname exe.dev: nodename nor servname provided, or not known; " + strings.Repeat("and more words ", 6)})
+		g.run(t)
+		if why := g.remote.Status().Why; !strings.HasSuffix(why, "…") ||
+			!strings.Contains(why, "; attn asks fake again by "+next.Local().Format(clock)+", as the last list failed: ssh: Could not resolve") {
+			t.Errorf("a long failure, served: %q", why)
 		}
 	})
 }

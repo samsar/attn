@@ -277,7 +277,9 @@ func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration 
 		return 0
 	case errors.Is(err, ErrNoSlot):
 		w.o.Log.Info("provider list skipped: no slot within its time", "provider", p.name)
-		return w.wellEvery(p, r)
+		wait := w.wellEvery(p, r)
+		w.postponed(p, wait)
+		return wait
 	case err != nil:
 		return w.failed(p, r, err)
 	}
@@ -327,6 +329,18 @@ func (w *Watcher) failed(p *watched, r *round, err error) time.Duration {
 		w.put(p, host, seen)
 	}
 	return wait
+}
+
+// postponed tells each host waiting on a failed list that the next is
+// wait from now: a list skipped for want of a slot asked nothing, so the
+// failure stands, but not its time.
+func (w *Watcher) postponed(p *watched, wait time.Duration) {
+	for _, host := range p.names {
+		if seen, _ := w.o.Machines.Get(host); seen.ListFailed != "" {
+			seen.NextList = time.Now().Add(wait)
+			w.put(p, host, seen)
+		}
+	}
 }
 
 // heard puts what a good list, asked at asked, says of each host's

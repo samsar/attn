@@ -669,6 +669,23 @@ func TestTheCap(t *testing.T) {
 	})
 }
 
+// A list skipped for want of a slot after one that failed leaves the
+// failure as it was, and says when the next list comes.
+func TestNoSlotAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := fakeWith(running)
+		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": fake}, 0)
+		w.run(t)
+		fake.Set([]provider.Machine{running}, map[provider.Verb]providertest.Fault{provider.VerbList: {Err: &provider.Error{Type: provider.Transient, Why: "exe.dev unreachable"}}})
+		after(5 * time.Minute)
+		fake.Set([]provider.Machine{running}, map[provider.Verb]providertest.Fault{provider.VerbList: {Err: fmt.Errorf("%w: four lists under way", provider.ErrNoSlot)}})
+		after(time.Minute)
+		if s, _ := w.machines.Get("sb1"); s.ListFailed != "exe.dev unreachable" || !s.NextList.Equal(time.Now().Add(5*time.Minute)) || s.Failing != "" {
+			t.Errorf("after a list with no slot: %+v", s)
+		}
+	})
+}
+
 // Across an hour of lists, drops, looks and failures, the watcher asks a
 // provider only its info, a list and a reach.
 func TestOnlyReadsByItself(t *testing.T) {
