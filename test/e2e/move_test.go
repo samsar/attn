@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,6 +53,7 @@ func TestMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, projects := shortHome(t), t.TempDir()
+	sessions := sessionsDir(t)
 	srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 	installed, err := srv.Find(t.Context())
 	if err != nil {
@@ -62,7 +64,7 @@ func TestMove(t *testing.T) {
 	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
 	configDir := t.TempDir()
-	env := moveEnv(t, h, bin, self, configDir)
+	env := moveEnv(t, h, bin, self, configDir, sessions)
 	if out, code := attn(t, bin, env, "install", "hooks"); code != 0 {
 		t.Fatalf("attn install hooks: exit %d\n%s", code, out)
 	}
@@ -207,8 +209,9 @@ const exitFailure = 1
 
 // moveEnv is the environment for a move: the throwaway home, configDir as
 // Claude's, the fake as Claude with its sessions listed by the fake claude
-// agents --json, each running attn's SessionEnd hook as it ends.
-func moveEnv(t *testing.T, h home.Home, bin, self, configDir string) []string {
+// agents --json from sessions (sessionsDir), each running attn's
+// SessionEnd hook as it ends.
+func moveEnv(t *testing.T, h home.Home, bin, self, configDir, sessions string) []string {
 	t.Helper()
 	return append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "VIRTUAL_ENV=")
@@ -220,7 +223,7 @@ func moveEnv(t *testing.T, h home.Home, bin, self, configDir string) []string {
 		"PATH="+filepath.Dir(bin)+":/usr/bin:/bin",
 		modeEnv+"=claude",
 		agentsEnv+"="+writeAgents(t, nil),
-		hostedEnv+"="+t.TempDir(),
+		hostedEnv+"="+sessions,
 		sessionEndEnv+"=1",
 		"TERM=xterm-256color",
 		"GORACE=atexit_sleep_ms=0",
@@ -236,6 +239,26 @@ func projectDir(t *testing.T, projects, name string) string {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+// sessionsDir is where the fake sessions note themselves, one <pid>.json
+// each, made after the project folders and before the tmux servers and
+// tabs the sessions run in: its cleanup comes once those are killed, and
+// waits for every session to end, as one that is hung up still runs its
+// SessionEnd and writes in its project folder before it exits.
+func sessionsDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		waitUntil(t, "the fake sessions to end", func() bool {
+			entries, err := os.ReadDir(dir)
+			return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+				pid, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
+				return err == nil && alive(pid)
+			})
+		})
+	})
 	return dir
 }
 
@@ -380,6 +403,7 @@ func TestMoveFromTheBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, fakes, projects := shortHome(t), shortDir(t), t.TempDir()
+	sessions := sessionsDir(t)
 	srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 	installed, err := srv.Find(t.Context())
 	if err != nil {
@@ -395,7 +419,7 @@ func TestMoveFromTheBoard(t *testing.T) {
 	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
 	configDir := t.TempDir()
-	env := append(slices.DeleteFunc(moveEnv(t, h, bin, self, configDir), func(kv string) bool { return strings.HasPrefix(kv, "TMPDIR=") }),
+	env := append(slices.DeleteFunc(moveEnv(t, h, bin, self, configDir, sessions), func(kv string) bool { return strings.HasPrefix(kv, "TMPDIR=") }),
 		"TMPDIR="+fakes)
 	if out, code := attn(t, bin, env, "install", "hooks"); code != 0 {
 		t.Fatalf("attn install hooks: exit %d\n%s", code, out)
