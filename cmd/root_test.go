@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
@@ -652,12 +654,13 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
-// The board runs attn's commands from its own file, followed to where it
-// lay as the board opened, in the board's environment, with nothing to read.
+// The board runs attn's commands by the path it was started by, a link kept
+// as it is, in the board's environment, with nothing to read; none once
+// another build is at that path, or where attn can't tell its file.
 func TestBoardRunsAttn(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"old", "new"} {
-		script := "#!/bin/sh\necho \"" + name + ": $* in $ATTN_HOME\"\nread line || echo nothing to read >&2\nexit 3\n"
+		script := "#!/bin/sh\necho \"$0: $* in $ATTN_HOME\"\nread line || echo nothing to read >&2\nexit 3\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -666,11 +669,12 @@ func TestBoardRunsAttn(t *testing.T) {
 	if err := os.Symlink("old", link); err != nil {
 		t.Fatal(err)
 	}
-	c := &testCLI{t: t, env: []string{"ATTN_HOME=/tmp/throwaway"}}
-	attn := c.deps().attnRunner(model.Executable{Path: link}, nil)
-	if err := errors.Join(os.Remove(link), os.Symlink("new", link)); err != nil {
+	self, err := executable.At(link)
+	if err != nil {
 		t.Fatal(err)
 	}
+	c := &testCLI{t: t, env: []string{"ATTN_HOME=/tmp/throwaway"}}
+	attn := c.deps().attnRunner(self, nil)
 	var stdout, stderr bytes.Buffer
 	child, err := attn([]string{"host", "new", "sb3", "exe"}, &stdout, &stderr)
 	if err != nil {
@@ -679,15 +683,24 @@ func TestBoardRunsAttn(t *testing.T) {
 	if exit, ok := errors.AsType[*exec.ExitError](child.Wait()); !ok || exit.ExitCode() != 3 {
 		t.Errorf("ended %v, want exit 3", exit)
 	}
-	if stdout.String() != "old: host new sb3 exe in /tmp/throwaway\n" || stderr.String() != "nothing to read\n" {
+	if stdout.String() != link+": host new sb3 exe in /tmp/throwaway\n" || stderr.String() != "nothing to read\n" {
 		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 
+	if err := errors.Join(os.Remove(link), os.Symlink("new", link)); err != nil {
+		t.Fatal(err)
+	}
+	if child, err := attn(nil, &stdout, &stderr); child != nil || err == nil || err.Error() != "attn was upgraded: quit and reopen the board" {
+		t.Errorf("with another build linked since: %v, %v", child, err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if child, err := attn(nil, &stdout, &stderr); child != nil || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("with its file gone: %v, %v", child, err)
+	}
 	if child, err := c.deps().attnRunner(model.Executable{}, errors.New("no file"))(nil, &stdout, &stderr); child != nil || err == nil || err.Error() != "find this attn's file: no file" {
 		t.Errorf("with no file of its own: %v, %v", child, err)
-	}
-	if child, err := c.deps().attnRunner(model.Executable{Path: filepath.Join(dir, "gone")}, nil)(nil, &stdout, &stderr); child != nil || err == nil {
-		t.Errorf("with its file gone: %v, %v", child, err)
 	}
 }
 

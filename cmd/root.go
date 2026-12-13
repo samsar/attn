@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
@@ -156,20 +156,24 @@ func openBoard(ctx context.Context, d deps) error {
 	return d.runTUI(ctx, c, outdated, here, focus, d.attnRunner(self, selfErr))
 }
 
-// attnRunner starts the attn commands the board runs, each its child: from
-// the board's own file, self, followed to where it lies now, so an attn
-// linked in its place later isn't the one that runs. selfErr, where attn
-// can't tell its file, fails each.
+// attnRunner starts the attn commands the board runs, each its child, by the
+// path the board itself was started by: a daemon one starts reports that
+// path, and an upgrade is found there, where a link's target stays the old
+// build. While another build is at that path, none runs. selfErr, where
+// attn can't tell its file, fails each.
 func (d deps) attnRunner(self model.Executable, selfErr error) tui.RunAttn {
-	path, err := self.Path, selfErr
-	if err == nil {
-		path, err = filepath.EvalSymlinks(self.Path)
-	}
 	return func(args []string, stdout, stderr io.Writer) (tui.Child, error) {
-		if err != nil {
-			return nil, fmt.Errorf("find this attn's file: %w", err)
+		now, err := self, selfErr
+		if err == nil {
+			now, err = executable.At(self.Path)
 		}
-		child, err := procutil.StartChild(append([]string{path}, args...), d.environ(), stdout, stderr)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("find this attn's file: %w", err)
+		case !now.SameFile(self):
+			return nil, errors.New("attn was upgraded: quit and reopen the board")
+		}
+		child, err := procutil.StartChild(append([]string{self.Path}, args...), d.environ(), stdout, stderr)
 		if err != nil {
 			return nil, err
 		}
