@@ -227,7 +227,8 @@ func (n *Node) Ingest(e model.HookEvent) {
 // ingest applies e and reports whether it was news. Events of a harness
 // the node doesn't run are dropped (e.g. attn's plugin left installed in a
 // harness config.yaml no longer enables). A new session, a Stop leaving
-// background work, or a background agent's end triggers a poll soon. A
+// background work, or a background agent's end triggers a poll soon; a
+// session's exit, one at once, so its agent leaves the board with it. A
 // harness's own reports (a TUI's tabs) are never news or counted: its
 // plugins report on every beat, which would poll constantly with no board
 // open and swamp the event count.
@@ -257,6 +258,11 @@ func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 		news && s.Event == harness.EventAgentEnd,
 		news && s.Event == harness.EventTurnEnd && e.Background != nil && *e.Background > 0:
 		n.kickSoon()
+	case news && !unknown && !fromSpool && s.Exit != "":
+		// Only a poll ends a run, and the last one, however fresh, saw this
+		// one alive: so the poll comes at once, after any in flight. Drained
+		// from the spool, the exit is already followed by one.
+		signal(n.kick)
 	}
 	return news
 }

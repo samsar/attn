@@ -399,6 +399,52 @@ func TestUnknownSessionPollsSoon(t *testing.T) {
 	})
 }
 
+// A session's exit polls at once, however fresh the last poll, so its run
+// ends with it rather than at the next one due.
+func TestAnExitPollsAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		obs := &fakeObserver{runs: []node.Run{idleRunAt(t0)}}
+		n := startWith(t, withHooks(t, obs), Options{})
+		obs.setRuns() // Claude drops it from its list before its SessionEnd
+		e := hookEvent("e1", claude.HookSessionEnd, t0)
+		e.Kind = "prompt_input_exit"
+		n.Ingest(e)
+		wantCalls(t, obs, 2, "after a session's exit")
+		if s := n.Snapshot(); len(s.Runs) != 0 || s.Exits[runKey] != model.ExitOnPurpose || !time.Now().Equal(t0) {
+			t.Errorf("%s after the exit: runs %+v, exits %v", time.Since(t0), s.Runs, s.Exits)
+		}
+		n.Ingest(e)
+		wantCalls(t, obs, 2, "after the same exit again")
+	})
+}
+
+// An exit that comes while a poll runs, which may have begun with the
+// session still listed, has another poll follow it.
+func TestAnExitDuringAPollPollsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		obs := &fakeObserver{runs: []node.Run{idleRunAt(t0)}}
+		n := startWith(t, withHooks(t, obs), Options{})
+		gate := make(chan struct{})
+		obs.mu.Lock()
+		obs.gate = gate
+		obs.mu.Unlock()
+		time.Sleep(idleInterval)
+		wantCalls(t, obs, 2, "as the next poll runs")
+		obs.setRuns()
+		e := hookEvent("e1", claude.HookSessionEnd, time.Now())
+		e.Kind = "prompt_input_exit"
+		n.Ingest(e)
+		wantCalls(t, obs, 2, "with that poll still running")
+		close(gate)
+		wantCalls(t, obs, 3, "once it ended")
+		if s := n.Snapshot(); len(s.Runs) != 0 {
+			t.Errorf("after both polls: runs %+v", s.Runs)
+		}
+	})
+}
+
 // With attn's hooks installed, a turn that began with no hook means the
 // hooks went quiet: the run shows unknown until one reports again.
 func TestQuietHooksMakeTheRunUnknown(t *testing.T) {
