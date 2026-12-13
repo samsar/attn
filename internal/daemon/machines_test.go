@@ -556,9 +556,8 @@ func TestBy(t *testing.T) {
 }
 
 // A host that left connected waits for a list asked since, not one
-// asked before and answered after; while its provider fails, step 2's
-// rule holds instead: held where a dial may wake its machine, else dialed
-// on its last running.
+// asked before and answered after; while its provider fails, it is held
+// where a dial may wake its machine, else dialed on its last running.
 func TestADropAndTheListsAround(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGated("", nil)
