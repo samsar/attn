@@ -227,7 +227,7 @@ func TestHostNewsAtOnce(t *testing.T) {
 		t.Errorf("the first: exit %d\n%s%s", code, first.stdout.String(), first.stderr.String())
 	}
 	if code := <-refused; code != 1 || said.String() != "sb2: waiting while attn makes another machine at exe\n" ||
-		second.stderr.String() != "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names\n" {
+		second.stderr.String() != "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names within a minute\n" {
 		t.Errorf("the second: exit %d, said %q, %s", code, said, second.stderr.String())
 	}
 	if n := creates(exe.Fake); n != 1 {

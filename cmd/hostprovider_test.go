@@ -379,11 +379,15 @@ func TestHostNew(t *testing.T) {
 	const held = "hosts:\n  a:\n    provider: exe\n    machine: a-0a1b2c\n  b:\n    provider: exe\n    machine: b-0a1b2c\n"
 	for yaml, says := range map[string]string{
 		held + "  c:\n    provider: exe\n    machine: c-0a1b2c\n": "attn: exe has 3 machines attn made: attn host destroy one first\n",
-		held: "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names\n",
+		held: "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names within a minute\n",
 	} {
-		full, _ := providerCLI(t, yaml, &machinesFleet{}, newExeFake(ours("a-0a1b2c"), ours("b-0a1b2c"), ours("c-0a1b2c")), newFakeSide())
+		full, fullPath := providerCLI(t, yaml, &machinesFleet{}, newExeFake(ours("a-0a1b2c"), ours("b-0a1b2c"), ours("c-0a1b2c")), newFakeSide())
 		if code := full.run("host", "new", "sb1", "exe"); code == 0 || full.stderr.String() != says || len(full.side.reached) != 0 {
 			t.Errorf("past three: exit %d, %s, want %s", code, full.stderr.String(), says)
+		}
+		// The daemon lists a provider no host names only where it is marked.
+		if _, err := os.Stat(home.Home{Path: filepath.Dir(fullPath)}.Made("exe")); (err == nil) != (yaml == held) {
+			t.Errorf("past three, one no host holds %t: its mark: %v", yaml == held, err)
 		}
 	}
 

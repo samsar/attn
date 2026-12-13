@@ -266,19 +266,24 @@ func holderOf(hosts []config.Host, providerName, machine string) string {
 
 // create makes a machine for p with its provider, unless attn made
 // provider.MaxCreated with it already. It marks that it does first, so one
-// it is cut off from is found again: where it can't, it makes none.
+// it is cut off from is found again: where it can't, it makes none. Refused
+// over a machine no host holds, it marks the provider too, so attn host
+// list, which the refusal names, shows that machine.
 func create(ctx context.Context, p putting, calls *provider.Calls, hosts []config.Host, machines []provider.Machine, options map[string]string) (provider.Machine, error) {
-	made, unheld := 0, ""
+	made, unheld := 0, false
 	for _, m := range machines {
 		if m.Ours {
 			made++
-		}
-		if m.Ours && holderOf(hosts, p.provider, m.ID) == "" {
-			unheld = ", or remove one no host holds, which attn host list names"
+			unheld = unheld || holderOf(hosts, p.provider, m.ID) == ""
 		}
 	}
 	if made >= provider.MaxCreated {
-		return provider.Machine{}, fmt.Errorf("%s has %d machines attn made: attn host destroy one first%s", p.provider, made, unheld)
+		full := fmt.Errorf("%s has %d machines attn made: attn host destroy one first", p.provider, made)
+		if !unheld {
+			return provider.Machine{}, full
+		}
+		return provider.Machine{}, errors.Join(fmt.Errorf("%w, or remove one no host holds, which attn host list names within a minute", full),
+			daemon.MarkCreate(p.h, p.provider))
 	}
 	name, err := provider.NameFor(p.name)
 	if err != nil {
