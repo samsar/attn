@@ -6,8 +6,8 @@
  │  NAME    STATE       AGENTS                    STATUS                                                              │ 
  │▌ local   connected   12 (◆ 5  ● 3  ◌ 2  ‖ 2)   ok                                                                  │ 
  │                                                                                                                    │ 
- │  attn host add <name> ssh <destination> puts attn on a Linux host                                                  │ 
- │                                                                                                                    │ 
+ │  A makes a new machine at exe and puts attn there · attn host add <name> ssh <destination> puts attn on one you    │ 
+ │  have                                                                                                              │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 

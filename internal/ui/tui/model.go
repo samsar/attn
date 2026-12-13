@@ -57,6 +57,7 @@ type API interface {
 	CancelMove(ctx context.Context, id string) (model.Operation, error)
 	Operation(ctx context.Context, id string, wait time.Duration) (model.Operation, error)
 	Hosts(ctx context.Context) (model.Hosts, error)
+	Providers(ctx context.Context) (model.Providers, error)
 	AskedStar(ctx context.Context) (model.Ask, error)
 	Proposals(ctx context.Context, q model.ProposalsQuery) (model.Proposals, error)
 	AcceptProposal(ctx context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error)
@@ -137,10 +138,24 @@ type Model struct {
 	// shows; hostsErr is why the last read of them failed, until one works.
 	hosts    []model.Host
 	hostsErr string
-	environ  func() []string
-	stat     func(string) (fs.FileInfo, error)
-	looks    int
-	toasts   []toast // newest last
+	// unheld is the machines attn made at a provider that no host holds, read
+	// with the hosts. adds is the hosts this board is adding, or failed to,
+	// oldest first, adder what runs their command (hostadds.go), and hostForm
+	// the form that asks for one while it is open (addhost.go).
+	unheld   []model.KeptMachine
+	adds     []hostAdd
+	adder    *adder
+	hostForm *hostForm
+	// providers is what the daemon's providers can make, nil before they were
+	// read, and providersErr why the last read failed. They are read once per
+	// connection (providersRead), as another daemon may have others.
+	providers     []model.Provider
+	providersErr  string
+	providersRead bool
+	environ       func() []string
+	stat          func(string) (fs.FileInfo, error)
+	looks         int
+	toasts        []toast // newest last
 	// help is the keys overlay (?), while shown.
 	help keysHelp
 	// command is the command palette, while open; recent is the ids of rows run
@@ -240,7 +255,7 @@ type Model struct {
 // and the default theme (auto).
 func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
 	m := Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
-		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat}
+		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, adder: &adder{}}
 	if here != nil {
 		m.relaunch = here.Relaunch()
 	}
@@ -272,12 +287,18 @@ type (
 		// (readsProposals).
 		proposals *proposalsMsg
 		// hosts is every host the daemon holds, nil when it couldn't be fetched,
-		// keeping what the board had; hostsErr is why.
+		// keeping what the board had; hostsErr is why. kept is the machines attn
+		// made that none of them holds.
 		hosts    []model.Host
+		kept     []model.KeptMachine
 		hostsErr error
-		oldBuild bool
-		err      error
-		at       time.Time
+		// providers are the daemon's, nil when they weren't asked for or couldn't
+		// be read; providersErr is why.
+		providers    []model.Provider
+		providersErr error
+		oldBuild     bool
+		err          error
+		at           time.Time
 	}
 	// actedMsg is an action's result.
 	actedMsg struct {
@@ -321,14 +342,15 @@ func (m Model) later(d time.Duration, msg tea.Msg) tea.Cmd {
 
 // fetchCmd refetches the board (for its search), status, usage, keys and the
 // chief's desk (with errands while its view is open), plus the registry until
-// the board has it; the Archived view while open; and the open agent's view
-// and card, with facts while its Overview shows (cardAsk). A registry, usage
+// the board has it and the providers until it has this daemon's; the Archived
+// view while open; and the open agent's view and card, with facts while its
+// Overview shows (cardAsk). A registry, providers, usage
 // or keys that can't be fetched (say, an older daemon still running) leave
 // the board as it was and are retried next time; they never keep the board
 // from showing.
 func (m Model) fetchCmd() tea.Cmd {
 	ctx, api, clock, registry, outdated, open, chiefOpen := m.ctx, m.api, m.clock, m.actions == nil, m.outdated, m.open.id, m.chiefOpen
-	cardAsk := m.open.cardAsk(true, m.overview())
+	cardAsk, providersRead := m.open.cardAsk(true, m.overview()), m.providersRead
 	archived, archivedWords, boardWords := m.archived.open, m.archived.search.words(), m.boardWords()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -358,9 +380,13 @@ func (m Model) fetchCmd() tea.Cmd {
 			msg.proposals = fetchProposals(ctx, api)
 		}
 		if hosts, err := api.Hosts(ctx); err == nil {
-			msg.hosts = cleanHosts(hosts.Hosts)
+			msg.hosts, msg.kept = cleanHosts(hosts.Hosts), cleanKept(hosts.Kept)
 		} else {
 			msg.hostsErr = err
+		}
+		if !providersRead {
+			served, err := api.Providers(ctx)
+			msg.providers, msg.providersErr = cleanProviders(served.Providers), err
 		}
 		if chiefOpen {
 			e, err := api.ChiefErrands(ctx, "", errandsShown)
@@ -576,6 +602,31 @@ func cleanHosts(hosts []model.Host) []model.Host {
 				SignedIn: hh.SignedIn, Method: clean(hh.Method), Hooks: hh.Hooks})
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// cleanKept is the kept machines with every string of each cleaned.
+func cleanKept(kept []model.KeptMachine) []model.KeptMachine {
+	out := make([]model.KeptMachine, len(kept))
+	for i, k := range kept {
+		out[i] = model.KeptMachine{Provider: clean(k.Provider), Machine: clean(k.Machine), Name: clean(k.Name),
+			State: model.MachineState(clean(string(k.State))), Location: clean(k.Location), Kind: clean(k.Kind)}
+	}
+	return out
+}
+
+// cleanProviders is the providers with every string the board shows of each
+// cleaned. Never nil.
+func cleanProviders(providers []model.Provider) []model.Provider {
+	out := make([]model.Provider, len(providers))
+	for i, p := range providers {
+		options := make([]model.ProviderOption, len(p.Options))
+		for j, o := range p.Options {
+			options[j] = model.ProviderOption{Name: clean(o.Name), Kind: o.Kind, Words: clean(o.Words)}
+		}
+		p.Name, p.Options = clean(p.Name), options
+		out[i] = p
 	}
 	return out
 }

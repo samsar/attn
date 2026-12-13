@@ -80,6 +80,16 @@ func TestLook(t *testing.T) {
 			m, _ := pickerModel(t, w, h)
 			return m
 		}},
+		{"add_host", func(t *testing.T, w, h int) Model {
+			m, _, _ := addModel(t, w, h)
+			return press(t, typedIn(t, switchBy(t, m, "A"), "Box"), "tab", "tab", "space")
+		}},
+		{"hosts_added", func(t *testing.T, w, h int) Model {
+			m, api, attn := addModel(t, w, h)
+			m = failedAdd(t, m, attn)
+			m, _ = adds(t, typedIn(t, switchBy(t, m, "g", "A"), "sb4"), "sb4")
+			return serve(t, m, api, func() { api.unheld = someUnheld() })
+		}},
 		{"end_working", endWorking},
 		{"drop_hosted", dropHosted},
 		{"chief_needs_you", chiefWaitingModel},

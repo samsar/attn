@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   d  details →   N  new agent on edge   j/k  ↓/↑   esc  board ←          ?  keys    ctrl+z  show less 
+  ⏎  its agents →   d  details →   N  new agent on edge   A  add a host   esc  board ←     ?  keys    ctrl+z  show less 

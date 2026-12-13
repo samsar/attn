@@ -19,16 +19,16 @@
  ▕ ✖ nightly import                          3h ▏  ▕ ● ~  ▌   action    Edit card                                                          e                                                            
  ▕   curio                                      ▏  ▕   ~  ▌   action    Move into attn  its tab gets its shell back                                                                                     
  ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    New agent                                                          N                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Chief of staff                                                     ~                                                            
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
- ▕ ◆ design attn                             5m ▏         ▌   action    Show less  show the least                                     ctrl+z                                                            
- ▕   attn                                       ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Open it beside the board                 only for agents attn started                                                           
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    Resume                                         not while it needs you                                                           
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   VIEWS                                                                                                                                     
- ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Agents  every agent on every host, in one table                    2                                                            
- ▕   git-repos                                  ▏         ▌   view      Archived                                                           a                                                            
- ▕   turn done                            ctx – ▏         ▌ ▼ 30 more                                                                                                                                   
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Add a host                                                                                                                      
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Chief of staff                                                     ~                                                            
+ ▕ ◆ design attn                             5m ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
+ ▕   attn                                       ▏         ▌   action    Show less  show the least                                     ctrl+z                                                            
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    Open it beside the board                 only for agents attn started                                                           
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Resume                                         not while it needs you                                                           
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   VIEWS                                                                                                                                     
+ ▕   git-repos                                  ▏         ▌   view      Agents  every agent on every host, in one table                    2                                                            
+ ▕   turn done                            ctx – ▏         ▌ ▼ 31 more                                                                                                                                   
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
                                                           ▌ actions act on “M5 weekly digest”                                                                                                           
                                                           ▌                                                                                                                                             

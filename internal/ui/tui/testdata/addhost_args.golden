@@ -1,0 +1,5 @@
+a name alone: host new sb3 exe --hooks
+standalone on: host new sb3 exe --option standalone=true --hooks
+standalone on, hooks off: host new sb3 exe --option standalone=true
+at the fake provider: host new sb3 fake --hooks
+standalone turned on at exe, then the fake provider: host new sb3 fake --hooks

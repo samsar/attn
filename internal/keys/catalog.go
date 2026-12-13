@@ -98,6 +98,9 @@ const (
 	// HostAgents shows the agents of the host selected in Hosts, one level
 	// in.
 	HostAgents = "host_agents"
+	// AddHost opens the form in Hosts that makes a machine at a provider and
+	// puts attn on it, like attn host new.
+	AddHost = "add_host"
 	// SortTitle, SortFolder, SortHost, SortSince, SortAge and SortContext
 	// sort a table of agents by that column, again the other way; SortOff
 	// puts it back in attention order.
@@ -180,7 +183,7 @@ var (
 //   - Every agent's table takes a row's keys from the board, with search,
 //     paging and q back.
 //   - In Hosts, Enter shows the host's agents and d its details, one level
-//     in; N starts a new agent on the host selected.
+//     in; N starts a new agent on the host selected and A adds a host.
 //   - A table of agents sorts by a column on its capital (T title, W where
 //     its folder is, H host, S since, A age, C context), the same key again
 //     reversing it, and 0 puts it back in attention order.
@@ -225,6 +228,7 @@ var board = []model.Binding{
 	{Name: Shell, Label: "Shell beside the board", Defaults: []string{"s"}, Views: onAgents},
 	{Name: New, Label: "New agent", Defaults: []string{"N"}, Views: slices.Concat(onBoard, inAgents, inHosts)},
 	{Name: HostAgents, Label: "The host's agents", Defaults: []string{"enter"}, Views: inHosts},
+	{Name: AddHost, Label: "Add a host", Defaults: []string{"A"}, Views: inHosts},
 	{Name: SortTitle, Label: "Sort by title", Defaults: []string{"T"}, Views: inAgents},
 	{Name: SortFolder, Label: "Sort by folder", Defaults: []string{"W"}, Views: inAgents},
 	{Name: SortHost, Label: "Sort by host", Defaults: []string{"H"}, Views: inAgents},

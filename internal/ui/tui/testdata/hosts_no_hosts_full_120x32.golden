@@ -6,8 +6,8 @@
  │  NAME    STATE       AGENTS                    SYSTEM         LOCATION   STATUS                                    │ 
  │▌ local   connected   12 (◆ 5  ● 3  ◌ 2  ‖ 2)   darwin/arm64   this Mac   ok                                        │ 
  │                                                                                                                    │ 
- │  attn host add <name> ssh <destination> puts attn on a Linux host                                                  │ 
- │                                                                                                                    │ 
+ │  A makes a new machine at exe and puts attn there · attn host add <name> ssh <destination> puts attn on one you    │ 
+ │  have                                                                                                              │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   d  details →   N  new agent on this Mac   j/k  ↓/↑   esc  board ←      ?  keys    ctrl+z  show less 
+  ⏎  its agents →   d  details →   N  new agent on this Mac   esc  board ←                 ?  keys    ctrl+z  show less 

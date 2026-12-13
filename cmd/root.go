@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/ui/tui"
 	"github.com/samsar/attn/internal/version"
 )
@@ -151,7 +153,28 @@ func openBoard(ctx context.Context, d deps) error {
 		return err
 	}
 	here, focus := d.boardHere(h, self.Path)
-	return d.runTUI(ctx, c, outdated, here, focus)
+	return d.runTUI(ctx, c, outdated, here, focus, d.attnRunner(self, selfErr))
+}
+
+// attnRunner starts the attn commands the board runs, each its child: from
+// the board's own file, self, followed to where it lies now, so an attn
+// linked in its place later isn't the one that runs. selfErr, where attn
+// can't tell its file, fails each.
+func (d deps) attnRunner(self model.Executable, selfErr error) tui.RunAttn {
+	path, err := self.Path, selfErr
+	if err == nil {
+		path, err = filepath.EvalSymlinks(self.Path)
+	}
+	return func(args []string, stdout, stderr io.Writer) (tui.Child, error) {
+		if err != nil {
+			return nil, fmt.Errorf("find this attn's file: %w", err)
+		}
+		child, err := procutil.StartChild(append([]string{path}, args...), d.environ(), stdout, stderr)
+		if err != nil {
+			return nil, err
+		}
+		return child, nil
+	}
 }
 
 // boardHere is the board's terminal, which shows hosted agents in place of

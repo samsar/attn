@@ -401,7 +401,7 @@ func TestHostsNewAgent(t *testing.T) {
 			t.Errorf("N on %s: picker %v, toasts %q", c.host, at.picker != nil, texts)
 		}
 	}
-	if bar := statusWords(box); !strings.HasPrefix(bar, "⏎ its agents → d details → N new agent on box j/k ↓/↑ esc board ←") {
+	if bar := statusWords(box); !strings.HasPrefix(bar, "⏎ its agents → d details → N new agent on box A add a host esc board ←") {
 		t.Errorf("the status bar %q", bar)
 	}
 	if empty := ansi.Strip(switchBy(t, onHost(t, m, "ci"), "enter").View().Content); !strings.Contains(empty, "no agents on ci yet: N starts one") {

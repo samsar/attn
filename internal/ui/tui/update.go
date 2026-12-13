@@ -127,6 +127,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onLooked(msg)
 	case startedMsg:
 		return m.onStarted(msg)
+	case addSaidMsg:
+		return m.onAddSaid(msg)
+	case addEndedMsg:
+		return m.onAddEnded(msg)
+	case addHeldMsg:
+		return m.onAddHeld(msg)
 	case chiefStartedMsg:
 		return m.onChiefStarted(msg)
 	case openSlowMsg:
@@ -169,8 +175,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onPaste(msg.Content)
 	case connectedMsg:
 		// The daemon reconnected to may be another build, so board search is tried
-		// again.
-		m.disconnectedAt, m.searchUnsupported = time.Time{}, false
+		// again and its providers are read.
+		m.disconnectedAt, m.searchUnsupported, m.providersRead = time.Time{}, false, false
 		return m, m.requestFetch()
 	case noticeMsg:
 		if msg.event.Type == client.EventReset || msg.event.Type == client.EventChange {
@@ -189,14 +195,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // onPaste puts a paste wherever you are typing: the palette, the focused card
-// field, the folder picker, the form, or a search box, the keys' (?) among
-// them. Elsewhere it is dropped: a paste never runs keys.
+// field, the folder picker, the add form, the form, or a search box, the
+// keys' (?) among them. Elsewhere it is dropped: a paste never runs keys.
 func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 	switch {
 	case m.command.open:
 		return m.onPalettePaste(text)
 	case m.picker != nil:
 		return m.onPickerPaste(text)
+	case m.hostForm != nil:
+		return m.onHostFormPaste(text)
 	case m.editor != nil:
 		e := *m.editor
 		e.paste(text)
@@ -253,10 +261,11 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		m.takeProposals(msg.proposals)
 		switch {
 		case msg.hosts != nil:
-			m.hosts, m.hostsErr = msg.hosts, ""
+			m.takeHosts(msg.hosts, msg.kept)
 		case msg.hostsErr != nil:
 			m.hostsErr = cleanErr(msg.hostsErr)
 		}
+		m.takeProviders(msg.providers, msg.providersErr)
 		m.setData(m.boardFor(msg), msg.status, msg.usage, msg.at)
 		if msg.archived != nil {
 			m.onArchived(*msg.archived)
@@ -350,6 +359,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onEditorKey(msg)
 	case m.picker != nil:
 		return m.onPickerKey(msg)
+	case m.hostForm != nil:
+		return m.onHostFormKey(msg)
 	case m.form != nil:
 		return m.onFormKey(msg)
 	case m.moving != nil:
@@ -414,9 +425,9 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // onSharedKey handles the bindings shared by the board and views: Enter, a
-// tab, a split, a new agent, the chief's desk, switching views, the keys, the
-// palette, the zen view, and the agent's actions; resume also shows the
-// pick-up panel for an agent the daemon can't bring back.
+// tab, a split, a new agent, a new host, the chief's desk, switching views,
+// the keys, the palette, the zen view, and the agent's actions; resume also
+// shows the pick-up panel for an agent the daemon can't bring back.
 func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 	switch name {
 	case "":
@@ -441,6 +452,8 @@ func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 		return m.onBeside(terminal.Shell)
 	case keys.New:
 		return m.onNew()
+	case keys.AddHost:
+		return m.onAddHost()
 	case keys.Chief:
 		return m.onChief()
 	case keys.Help:

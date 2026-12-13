@@ -20,12 +20,15 @@ import (
 // host attn holds, this Mac first, then config.yaml's order, in a box (its
 // name, state, the board's agents on it, its system, how attn reaches it,
 // and what is wrong there); zen keeps the name, state, agents and status.
+// Under them go the hosts this board is adding or failed to (hostadds.go),
+// and the machines attn made at a provider that no host holds.
 // Enter on a host shows its agents and d its details, one level in, where
 // Esc goes back to the hosts; from the hosts, Esc goes to the board. N
-// starts an agent on the host selected, as N then tab does on the board.
+// starts an agent on the host selected, as N then tab does on the board,
+// and A adds a host at a provider (addhost.go).
 // It draws what the board's refresh reads already (GET /v1/hosts and the
-// board's agents) and writes nothing: adding, removing, taking and signing
-// in a host, and the doctor, stay commands, named in its details.
+// board's agents). Removing, taking, destroying and signing in a host, and
+// the doctor, stay commands, named in its details.
 // Switching away keeps the host selected.
 
 // viewHosts is the palette's row that opens Hosts, and its name in the
@@ -93,31 +96,100 @@ func (m Model) openHosts() (Model, tea.Cmd) {
 // it.
 func (m Model) onHosts() bool { return m.hostView.open && m.open.id == "" }
 
-// hostsShown is the hosts Hosts lists: every host the daemon holds, as
-// last read; this Mac's row alone where none were read.
-func (m Model) hostsShown() []model.Host {
-	if len(m.hosts) > 0 {
-		return m.hosts
+// hostRow is a row of Hosts: a host the daemon holds, or, with add, one
+// this board is adding or failed to, or, with unheld, a machine attn made
+// that no host holds. The last two have only their name and provider.
+type hostRow struct {
+	model.Host
+	add    *hostAdd
+	unheld *model.KeptMachine
+}
+
+// key names r for the selection to follow: a host's name, which its add has
+// too, so the selection stays on it once it is held.
+func (r hostRow) key() string {
+	if r.unheld != nil {
+		return "unheld/" + r.unheld.Provider + "/" + r.unheld.Machine
 	}
-	return []model.Host{{Name: model.HostLocal, Kind: model.HostKindLocal}}
+	return r.Name
 }
 
-// hostRows is the hosts as rows that the selection follows by name.
-func (m Model) hostRows() table[model.Host] {
-	return table[model.Host]{rows: m.hostsShown(), key: func(h model.Host) string { return h.Name }, pal: m.pal}
+// notHeld says why r is no host an agent can be on; "" for a host the
+// daemon holds.
+func (r hostRow) notHeld() string {
+	switch {
+	case r.unheld != nil:
+		return unheldWords
+	case r.add != nil && r.add.failed != "":
+		return "attn couldn't add it"
+	case r.add != nil:
+		return "attn is adding it"
+	}
+	return ""
 }
 
-// hostSelected is the host Hosts' selection is on, which a level in is
-// about.
-func (m Model) hostSelected() model.Host {
-	h, _ := m.hostRows().selected(m.hostView.table)
-	return h
+// unheldWords says what a machine attn made that no host holds is.
+const unheldWords = "attn made it, no host holds it"
+
+// hostsShown is the rows of Hosts: every host the daemon holds, as last
+// read, this Mac's alone where none were read; those this board adds or
+// failed to; then the machines attn made that no host holds. A host being
+// added shows as its add alone, whatever the daemon or its provider says of
+// it meanwhile.
+func (m Model) hostsShown() []hostRow {
+	rows := make([]hostRow, 0, len(m.hosts)+len(m.adds)+len(m.unheld)+1)
+	adding := m.adding()
+	for _, h := range m.hosts {
+		if h.Name != adding {
+			rows = append(rows, hostRow{Host: h})
+		}
+	}
+	if len(rows) == 0 {
+		rows = append(rows, hostRow{Name: model.HostLocal, Kind: model.HostKindLocal})
+	}
+	for _, a := range m.adds {
+		rows = append(rows, hostRow{Name: a.name, Provider: a.provider, add: &a})
+	}
+	for _, k := range m.unheld {
+		if !slices.ContainsFunc(m.adds, func(a hostAdd) bool { return a.name == k.Name && a.provider == k.Provider }) {
+			rows = append(rows, hostRow{Name: k.Machine, Provider: k.Provider, unheld: &k})
+		}
+	}
+	return rows
 }
+
+// holds reports whether the daemon holds host name, as last read.
+func (m Model) holds(name string) bool {
+	return slices.ContainsFunc(m.hosts, func(h model.Host) bool { return h.Name == name })
+}
+
+// takeHosts keeps the hosts the daemon holds, and the machines attn made
+// that none holds, as read now. A failed add whose host it holds after all
+// is over.
+func (m *Model) takeHosts(hosts []model.Host, kept []model.KeptMachine) {
+	m.hosts, m.unheld, m.hostsErr = hosts, kept, ""
+	m.adds = slices.DeleteFunc(slices.Clone(m.adds), func(a hostAdd) bool { return a.failed != "" && m.holds(a.name) })
+}
+
+// hostRows is the rows of Hosts, which the selection follows by key.
+func (m Model) hostRows() table[hostRow] {
+	return table[hostRow]{rows: m.hostsShown(), key: hostRow.key, pal: m.pal}
+}
+
+// hostRowSelected is the row Hosts' selection is on, which a level in is
+// about, and hostSelected its host.
+func (m Model) hostRowSelected() hostRow {
+	r, _ := m.hostRows().selected(m.hostView.table)
+	return r
+}
+
+func (m Model) hostSelected() model.Host { return m.hostRowSelected().Host }
 
 // onHostsKey handles a key in Hosts: on a host's agents, as on any table
 // of agents; in its details, Enter its agents, Esc and back the hosts; on
 // the hosts, Enter and d go in, Esc and back to the board, the moving keys
-// move. The rest are shared keys (N, the view keys, the keys, the palette).
+// move. The rest are shared keys (N, A, the view keys, the keys, the
+// palette).
 func (m Model) onHostsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	switch m.hostView.level {
@@ -161,8 +233,13 @@ func (m Model) onHostsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // showHostAgents goes one level in, to the agents of the host selected,
-// the first selected, sorted as a host's agents were last.
+// the first selected, sorted as a host's agents were last. A machine no
+// host holds has none to show, which a toast says.
 func (m *Model) showHostAgents() {
+	if r := m.hostRowSelected(); r.unheld != nil {
+		m.addToast(toastErr, "No agents on "+r.Name+": "+r.notHeld())
+		return
+	}
 	m.hostView.level = hostAgentsLevel
 	m.hostView.agents = tableState{sorted: m.hostView.agents.sorted, desc: m.hostView.agents.desc}
 }
@@ -354,36 +431,42 @@ func (m Model) hostsBody(w, h int) string {
 	case hostAgentsLevel:
 		return m.hostAgents().draw(m.hostView.agents, w, h)
 	case hostDetailsLevel:
-		return m.hostDetails(m.hostSelected(), w, h)
+		return m.rowDetails(m.hostRowSelected(), w, h)
 	case hostsLevel:
 	}
 	return m.hostsTable().draw(m.hostView.table, w, h)
 }
 
 // hostsTable is the hosts as a table: NAME, STATE, AGENTS, SYSTEM,
-// LOCATION and STATUS, a host that doesn't answer dimmed but for its state
-// and status; under them, why the hosts couldn't be read, or, where this
-// Mac is the only one, how to add one.
-func (m Model) hostsTable() table[model.Host] {
+// LOCATION and STATUS, a host that doesn't answer, or that the daemon
+// doesn't hold, dimmed but for its state and status; under them, why the
+// hosts couldn't be read, or, where this Mac is the only one, how to add
+// one.
+func (m Model) hostsTable() table[hostRow] {
 	t := m.hostRows()
 	counts := make(map[string]model.Counts, len(t.rows))
 	totals := 1
-	for _, h := range t.rows {
-		c := tally(m.agentsOn(h.Name))
-		counts[h.Name], totals = c, max(totals, len(strconv.Itoa(c.Total)))
+	for _, r := range t.rows {
+		c := tally(m.agentsAt(r))
+		counts[r.key()], totals = c, max(totals, len(strconv.Itoa(c.Total)))
 	}
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	t.title, t.zen = viewHosts, m.zen()
-	t.cols = []column[model.Host]{
-		{header: "NAME", width: fitUpTo(maxHostWidth), zen: true, name: true, cell: func(h model.Host) string { return text.Render(h.Name) }},
-		{header: "STATE", width: fitUpTo(0), zen: true, lit: true, cell: m.hostStateShort},
-		{header: "AGENTS", width: fitUpTo(0), zen: true, cell: func(h model.Host) string { return m.countsCell(counts[h.Name], totals) }},
-		{header: "SYSTEM", width: fitUpTo(0), drop: 2, cell: func(h model.Host) string { return subtle.Render(systemOf(h)) }},
-		{header: "LOCATION", width: fitUpTo(maxLocationWidth), drop: 1, cell: func(h model.Host) string { return subtle.Render(locationOf(h)) }},
-		{header: "STATUS", width: flexFrom(minStatusWidth), zen: true, lit: true, cell: m.hostStatus},
+	t.cols = []column[hostRow]{
+		{header: "NAME", width: fitUpTo(maxHostWidth), zen: true, name: true, cell: func(r hostRow) string { return text.Render(r.Name) }},
+		{header: "STATE", width: fitUpTo(0), zen: true, lit: true, cell: m.rowState},
+		{header: "AGENTS", width: fitUpTo(0), zen: true, cell: func(r hostRow) string {
+			if r.unheld != nil {
+				return subtle.Render(fitRight("–", totals))
+			}
+			return m.countsCell(counts[r.key()], totals)
+		}},
+		{header: "SYSTEM", width: fitUpTo(0), drop: 2, cell: func(r hostRow) string { return subtle.Render(systemOf(r.Host)) }},
+		{header: "LOCATION", width: fitUpTo(maxLocationWidth), drop: 1, cell: func(r hostRow) string { return subtle.Render(rowLocation(r)) }},
+		{header: "STATUS", width: flexFrom(minStatusWidth), zen: true, lit: true, cell: m.rowStatus},
 	}
-	t.dim = func(h model.Host) bool { return !answers(h) }
+	t.dim = func(r hostRow) bool { return r.notHeld() != "" || !answers(r.Host) }
 	t.foot = m.hostsFoot()
 	return t
 }
@@ -401,10 +484,32 @@ func (m Model) hostsFoot() []string {
 		return wrapped(stuck, "attn couldn't read the hosts: "+m.hostsErr, w)
 	case len(m.hosts) == 0:
 		return wrapped(stuck, "attn couldn't read the hosts: the daemon served none", w)
-	case len(m.hosts) == 1:
-		return wrapped(lipgloss.NewStyle().Foreground(m.pal.faint), "attn host add <name> ssh <destination> puts attn on a Linux host", w)
+	case len(m.hostsShown()) == 1:
+		return wrapped(lipgloss.NewStyle().Foreground(m.pal.faint), m.howToAdd(), w)
 	}
 	return nil
+}
+
+// howToAdd is what adds a host, from here and as a command.
+func (m Model) howToAdd() string {
+	makers := m.makers()
+	names := make([]string, len(makers))
+	for i, p := range makers {
+		names[i] = p.Name
+	}
+	if len(names) == 0 {
+		return "attn host add <name> ssh <destination> puts attn on a Linux host"
+	}
+	return m.addKey() + " makes a new machine at " + strings.Join(names, " or ") +
+		" and puts attn there · attn host add <name> ssh <destination> puts attn on one you have"
+}
+
+// agentsAt is the board's agents on r, none on one the daemon doesn't hold.
+func (m Model) agentsAt(r hostRow) []model.Agent {
+	if r.notHeld() != "" {
+		return nil
+	}
+	return m.agentsOn(r.Name)
 }
 
 // agentsOn is the board's agents on host, in its order.
@@ -509,6 +614,51 @@ func (m Model) hostStateIn(h model.Host, words string) string {
 	return style.Render(cmp.Or(words, "–"))
 }
 
+// rowState is r's STATE: a host's (hostStateShort); adding, for how long,
+// subtle, or failed, in the error color; kept, faint.
+func (m Model) rowState(r hostRow) string {
+	switch {
+	case r.unheld != nil:
+		return lipgloss.NewStyle().Foreground(m.pal.faint).Render("kept")
+	case r.add != nil && r.add.failed != "":
+		return lipgloss.NewStyle().Foreground(m.pal.errored).Render("failed")
+	case r.add != nil:
+		return lipgloss.NewStyle().Foreground(m.pal.subtle).Render("adding " + model.FormatSince(m.now.Sub(r.add.since)))
+	}
+	return m.hostStateShort(r.Host)
+}
+
+// rowStatus is r's STATUS: a host's (hostStatus); what its add last said or
+// why it failed; what a machine no host holds is, and its state where it
+// isn't running.
+func (m Model) rowStatus(r hostRow) string {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	switch {
+	case r.unheld != nil && r.unheld.State != model.MachineRunning:
+		return subtle.Render(unheldWords + " · " + string(r.unheld.State))
+	case r.unheld != nil:
+		return subtle.Render(unheldWords)
+	case r.add != nil && r.add.failed != "":
+		return lipgloss.NewStyle().Foreground(m.pal.errored).Render(r.add.failed)
+	case r.add != nil:
+		return subtle.Render(cmp.Or(r.add.said.last, "starting attn host new"))
+	}
+	return m.hostStatus(r.Host)
+}
+
+// rowLocation is r's LOCATION: a host's (locationOf); an add's provider;
+// the provider of a machine no host holds and where it says it is, less the
+// machine's name, which is its row's.
+func rowLocation(r hostRow) string {
+	switch {
+	case r.unheld != nil:
+		return strings.TrimSpace(r.Provider + " " + strings.TrimSpace(strings.TrimPrefix(r.unheld.Location, r.unheld.Machine)))
+	case r.add != nil:
+		return r.Provider
+	}
+	return locationOf(r.Host)
+}
+
 // systemOf is h's system as its node's handshake says it (linux/amd64);
 // – before any.
 func systemOf(h model.Host) string {
@@ -538,10 +688,112 @@ func locationOf(h model.Host) string {
 // hostAgents is the agents of the host selected, as Agents' table has them
 // but for the host; with none, that an agent can start there, if one can.
 func (m Model) hostAgents() table[model.Agent] {
-	h := m.hostSelected()
-	t := m.agentsTable(m.agentsOn(h.Name), false)
-	t.empty = m.noAgents(m.hostView.agents.search, "no agents on "+h.Name+" yet", cantStartOn(h) == "")
+	r := m.hostRowSelected()
+	t := m.agentsTable(m.agentsAt(r), false)
+	none, canStart := "no agents on "+r.Name+" yet", cantStartOn(r.Host) == ""
+	if why := r.notHeld(); why != "" {
+		none, canStart = "no agents on "+r.Name+": "+why, false
+	}
+	t.empty = m.noAgents(m.hostView.agents.search, none, canStart)
 	return t
+}
+
+// details is the rows of a details box, each wrapped or cut to room cells.
+type details struct {
+	m     Model
+	room  int
+	lines []string
+}
+
+// newDetails is the details of a box w cells wide, a blank line first.
+func (m Model) newDetails(w int) *details {
+	return &details{m: m, room: w - 5, lines: []string{""}} // the box's edges, the bar's cell and a cell each side
+}
+
+// add adds a row, value wrapped under its label; drawn one whose value is
+// drawn already, in colors of its own.
+func (d *details) add(label, value string, style lipgloss.Style) {
+	for _, l := range d.m.detailRows(label, value, style, d.room) {
+		d.lines = append(d.lines, "  "+l)
+	}
+}
+
+func (d *details) drawn(label, value string) {
+	d.lines = append(d.lines, "  "+d.m.detailLine(label, value, d.room))
+}
+
+// rowDetails is r's details, w×h.
+func (m Model) rowDetails(r hostRow, w, h int) string {
+	switch {
+	case r.unheld != nil:
+		return m.unheldDetails(*r.unheld, w, h)
+	case r.add != nil:
+		return m.addDetails(*r.add, w, h)
+	}
+	return m.hostDetails(r.Host, w, h)
+}
+
+// addDetails is the details of an add: why it failed and what tries it
+// again, or since when it runs; what was asked for; then what else its
+// command said, oldest first, the last lines where not all fit.
+func (m Model) addDetails(a hostAdd, w, h int) string {
+	d := m.newDetails(w)
+	text, subtle := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle)
+	if a.failed != "" {
+		d.add("why", a.failed, lipgloss.NewStyle().Foreground(m.pal.errored))
+		d.add("fix", fmt.Sprintf("%s, with %s selected, tries again, taking up a machine %s made for it", m.addKey(), a.name, a.provider), text)
+	} else {
+		d.add("state", "adding since "+clock(a.since), subtle)
+	}
+	machine := "a new one at " + a.provider
+	if a.goesOn != "" {
+		machine = a.provider + "'s " + a.goesOn + ", which attn made before"
+	} else if len(a.flags) > 0 {
+		machine += " · " + strings.Join(a.flags, " · ")
+	}
+	d.add("machine", machine, text)
+	hooks := "no"
+	if a.hooks {
+		hooks = "yes"
+	}
+	d.add("hooks", hooks, text)
+	lines := a.said.lines
+	if last := len(lines) - 1; a.failed != "" && last >= 0 && strings.HasSuffix(lines[last], a.failed) {
+		lines = lines[:last] // the why, above
+	}
+	said := m.newDetails(w)
+	said.lines = nil
+	label := "said"
+	for _, l := range lines {
+		said.add(label, l, subtle)
+		label = ""
+	}
+	// The box's edges take two rows, and the count of what is out of sight
+	// one.
+	if room := h - 2 - len(d.lines); len(said.lines) > room && room > 1 {
+		hidden := len(said.lines) - (room - 1)
+		d.add("said", fmt.Sprintf("▲ %d more", hidden), lipgloss.NewStyle().Foreground(m.pal.faint))
+		said.lines = said.lines[hidden:]
+	}
+	return m.pal.box(a.name, "", append(d.lines, said.lines...), w, h)
+}
+
+// unheldDetails is the details of a machine attn made that no host holds:
+// what it is, both ways on, and its state and where it is, as its provider
+// last said.
+func (m Model) unheldDetails(k model.KeptMachine, w, h int) string {
+	d := m.newDetails(w)
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	goesOn := m.addKey() + ", with it selected, goes on with it as " + k.Name
+	if k.Name == "" {
+		goesOn = "attn host add <name> " + k.Provider + " " + k.Machine + " holds it"
+	}
+	d.add("why", unheldWords, lipgloss.NewStyle().Foreground(m.pal.needs))
+	d.add("fix", goesOn, text)
+	d.add("", model.RemovalWords(k.Provider, k.Machine), text)
+	d.add("state", string(k.State)+", as "+k.Provider+" says", lipgloss.NewStyle().Foreground(m.pal.subtle))
+	d.add("location", model.Host{Provider: k.Provider, Machine: k.Machine, Location: k.Location, MachineKind: k.Kind, Ours: true}.MachineWords(), text)
+	return m.pal.box(k.Machine, "", d.lines, w, h)
 }
 
 // hostDetails is h's details in a box titled with its name, w×h: what is
@@ -552,25 +804,17 @@ func (m Model) hostAgents() table[model.Agent] {
 // agents, each wrapped under its label.
 func (m Model) hostDetails(h model.Host, w, ht int) string {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	room := w - 5 // the box's edges, the bar's cell and a cell each side
-	lines := []string{""}
-	add := func(label, value string, style lipgloss.Style) {
-		for _, l := range m.detailRows(label, value, style, room) {
-			lines = append(lines, "  "+l)
-		}
-	}
-	// drawn is a row whose value is drawn already, in colors of its own.
-	drawn := func(label, value string) { lines = append(lines, "  "+m.detailLine(label, value, room)) }
+	d := m.newDetails(w)
 	label := "why"
 	for _, p := range m.hostProblems(h) {
 		if p.trouble != merelySo {
-			add(label, p.long, m.troubleStyle(p.trouble))
+			d.add(label, p.long, m.troubleStyle(p.trouble))
 			label = ""
 		}
 	}
 	label = "fix"
 	for _, fix := range m.hostFixes(h) {
-		add(label, fix, text)
+		d.add(label, fix, text)
 		label = ""
 	}
 	state := m.hostState(h)
@@ -580,32 +824,32 @@ func (m Model) hostDetails(h model.Host, w, ht int) string {
 	case h.State != model.HostOffline && !answers(h) && !h.Since.IsZero():
 		state += lipgloss.NewStyle().Foreground(m.pal.subtle).Render(" since " + clock(h.Since))
 	}
-	drawn("state", state)
-	add("location", reachedWords(h), text)
+	d.drawn("state", state)
+	d.add("location", reachedWords(h), text)
 	machine := "–"
 	if n := h.Node; n != nil {
 		machine = cmp.Or(n.Machine, "–")
 	}
-	add("machine", machine+" · "+systemOf(h), text)
+	d.add("machine", machine+" · "+systemOf(h), text)
 	if h.Provider != "" {
-		add("idle", "keep: attn pauses and stops no machine by itself", text)
+		d.add("idle", "keep: attn pauses and stops no machine by itself", text)
 	}
 	if t := h.Tmux; h.Kind != model.HostKindLocal {
-		add("tmux", tmuxVersion(t), text)
+		d.add("tmux", tmuxVersion(t), text)
 	}
-	add("attn", m.attnWords(h), text)
-	add("claude", m.claudeWords(h), text)
+	d.add("attn", m.attnWords(h), text)
+	d.add("claude", m.claudeWords(h), text)
 	home := h.Home
 	if h.Kind == model.HostKindLocal {
 		home = m.homeDir
 	}
-	add("home", orDash(home), text)
+	d.add("home", orDash(home), text)
 	if h.Gap != nil {
-		add("gap", h.Gap.Words(), text)
+		d.add("gap", h.Gap.Words(), text)
 	}
 	agents := tally(m.agentsOn(h.Name))
-	drawn("agents", m.countsCell(agents, len(strconv.Itoa(agents.Total))))
-	return m.pal.box(h.Name, "", lines, w, ht)
+	d.drawn("agents", m.countsCell(agents, len(strconv.Itoa(agents.Total))))
+	return m.pal.box(h.Name, "", d.lines, w, ht)
 }
 
 // detailRows is a details row, w cells wide: its label faint, then value
@@ -777,20 +1021,28 @@ func (m Model) hostsLocation() string {
 }
 
 // hostsKeys are Hosts' status-bar keys at its level: on the hosts, in, its
-// details, a new agent on the host selected, moving, then Esc to the board;
-// on a host's agents, a table of agents' keys; in its details, its agents,
-// a new agent there, and Esc back to the hosts.
+// details, a new agent on the host selected, adding a host, moving, then
+// Esc to the board; on a host's agents, a table of agents' keys; in its
+// details, its agents, a new agent there, and Esc back to the hosts. A row
+// the daemon doesn't hold offers no new agent, and a machine no host holds
+// no agents.
 func (m Model) hostsKeys(a model.Agent, ok bool) []string {
-	host := m.hostSelected().Name
-	newOne := m.keys.pair(keys.New, "new agent on "+m.hostWords(host))
+	r := m.hostRowSelected()
+	its, newOne := m.keys.pair(keys.HostAgents, "its agents →"), m.keys.pair(keys.New, "new agent on "+m.hostWords(r.Name))
+	if r.notHeld() != "" {
+		newOne = nil
+	}
+	if r.unheld != nil {
+		its = nil
+	}
 	switch m.hostView.level {
 	case hostAgentsLevel:
 		return m.agentListKeys(a, ok, m.hostView.agents, newOne, viewHosts)
 	case hostDetailsLevel:
-		return slices.Concat(m.keys.pair(keys.HostAgents, "its agents →"), newOne, []string{keys.Esc, viewHosts + " ←"})
+		return slices.Concat(its, newOne, []string{keys.Esc, viewHosts + " ←"})
 	case hostsLevel:
 	}
-	pairs := slices.Concat(m.keys.pair(keys.HostAgents, "its agents →"), m.keys.pair(keys.Details, "details →"), newOne)
+	pairs := slices.Concat(its, m.keys.pair(keys.Details, "details →"), newOne, m.keys.pair(keys.AddHost, "add a host"))
 	pairs = append(pairs, m.keys.moves(keys.MoveDown, keys.MoveUp)...)
 	return append(pairs, keys.Esc, "board ←")
 }

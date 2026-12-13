@@ -52,8 +52,8 @@ type deps struct {
 	toTerminal func() bool
 	// runTUI runs the board. outdated reports whether the daemon runs a newer
 	// build than the board; here opens hosted agents in the board's terminal;
-	// focus brings agents' tabs to the front.
-	runTUI func(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, focus tui.Focuser) error
+	// focus brings agents' tabs to the front; attn runs attn's commands for it.
+	runTUI func(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, focus tui.Focuser, attn tui.RunAttn) error
 	self   func() (model.Executable, error)
 	// install hands h's daemon to its launchd agent, returning the agent's
 	// label and the pid launchd runs.

@@ -88,12 +88,19 @@ type fakeAPI struct {
 	// hosts is the hosts served beside this Mac, none unless set; local is
 	// this Mac's, a host connected with no node unless set; hostsErr fails
 	// the read of them.
-	hosts      []model.Host
-	local      *model.Host
-	hostsErr   error
-	noRegistry bool // answer GET /v1/actions as a daemon without the registry would
-	noUsage    bool // answer GET /v1/usage as a daemon without usage would
-	noKeys     bool // answer GET /v1/keys as a daemon without keys would
+	hosts    []model.Host
+	local    *model.Host
+	hostsErr error
+	// unheld is the machines attn made that no host holds, none unless set.
+	// providers is the daemon's providers, exe alone unless set, and
+	// providersErr fails the read of them; providerReads counts those.
+	unheld        []model.KeptMachine
+	providers     []model.Provider
+	providersErr  error
+	providerReads int
+	noRegistry    bool // answer GET /v1/actions as a daemon without the registry would
+	noUsage       bool // answer GET /v1/usage as a daemon without usage would
+	noKeys        bool // answer GET /v1/keys as a daemon without keys would
 	// noSettings: serve the keys without the theme, as an older daemon does, and
 	// refuse a change that sets it or the mouse; theme is served otherwise, auto
 	// unless set. noStatusLine: serve none and refuse changes to it. view is the
@@ -538,7 +545,25 @@ func (f *fakeAPI) Hosts(context.Context) (model.Hosts, error) {
 	if f.local != nil {
 		local = *f.local
 	}
-	return model.Hosts{Hosts: append([]model.Host{local}, f.hosts...)}, nil
+	return model.Hosts{Hosts: append([]model.Host{local}, f.hosts...), Kept: f.unheld}, nil
+}
+
+// exeProvider is exe as the daemon serves it.
+var exeProvider = model.Provider{Name: model.ProviderExe, Capabilities: []string{"create", "start", "pause", "destroy"}, MaxCreated: 3,
+	Options: []model.ProviderOption{{Name: "standalone", Kind: model.OptionFlag,
+		Words: "billed by the second while it runs, not for CPU and memory while paused; your plan must allow it"}}}
+
+func (f *fakeAPI) Providers(context.Context) (model.Providers, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.providerReads++
+	if f.providersErr != nil {
+		return model.Providers{}, f.providersErr
+	}
+	if f.providers == nil {
+		return model.Providers{Providers: []model.Provider{exeProvider}}, nil
+	}
+	return model.Providers{Providers: f.providers}, nil
 }
 
 // Keys is the key map set, or the defaults, as a daemon without config.yaml

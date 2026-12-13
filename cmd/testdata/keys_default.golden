@@ -347,6 +347,7 @@ IN HOSTS
   5              view_memory  Chief's memory
   N              new          New agent
   enter          host_agents  The host's agents
+  A              add_host     Add a host
   q              back         Back
   ?              help         Keys
   : ctrl+k       palette      Command palette

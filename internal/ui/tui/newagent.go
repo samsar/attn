@@ -259,12 +259,12 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	}
 	host := model.HostLocal
 	if m.onHosts() {
-		h := m.hostSelected()
-		if why := cantStartOn(h); why != "" {
-			m.addToast(toastErr, "No agent can start on "+h.Name+": "+why)
+		r := m.hostRowSelected()
+		if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
+			m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
 			return m, nil
 		}
-		host = h.Name
+		host = r.Name
 	}
 	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
 	if host != model.HostLocal {

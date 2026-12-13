@@ -14,11 +14,11 @@
  ▌ answer it in it▌   action    Edit card                                                          e                    
                   ▌   action    Move into attn  its tab gets its shell back                                             
  CARD  version 1  ▌   action    New agent                                                                               
- goal            R▌   action    Chief of staff                                                        script · 40m ago  
-                 t▌   action    New chief desk  a new conversation, as attn chief --new               script · 15m ago  
-                 y▌   action    Show less  show the least                                     ctrl+z                    
- done when       C▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   .…  · transcript  
-                 p▌ ▼ 33 more                                                                         d…  · transcript  
+ goal            R▌   action    Add a host                                                            script · 40m ago  
+                 t▌   action    Chief of staff                                                        script · 15m ago  
+                 y▌   action    New chief desk  a new conversation, as attn chief --new                                 
+ done when       C▌   action    Show less  show the least                                     ctrl+z  .…  · transcript  
+                 p▌ ▼ 34 more                                                                         d…  · transcript  
  where it stands –▌                                                                                   ink               
  next step       –▌ actions act on “token refresh, safely”                                                              
  needs from you  –▌                                                                                                     

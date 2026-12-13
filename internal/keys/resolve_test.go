@@ -83,7 +83,7 @@ func TestViewKeys(t *testing.T) {
 		view      model.KeyView
 		key, want string
 	}{
-		{model.KeyViewHosts, "enter", HostAgents}, {model.KeyViewHosts, "d", Details}, {model.KeyViewHosts, "N", New},
+		{model.KeyViewHosts, "enter", HostAgents}, {model.KeyViewHosts, "d", Details}, {model.KeyViewHosts, "N", New}, {model.KeyViewHosts, "A", AddHost},
 		{model.KeyViewAgents, "enter", GoToTab}, {model.KeyViewAgents, "d", Details}, {model.KeyViewAgents, "t", Transcript},
 		{model.KeyViewAgents, "/", Search}, {model.KeyViewAgents, "N", New}, {model.KeyViewAgents, "q", Back},
 		{model.KeyViewAgents, "ctrl+f", PageDown}, {model.KeyViewAgents, "p", model.ActionPark},
@@ -95,7 +95,11 @@ func TestViewKeys(t *testing.T) {
 	sorts := map[string]string{"T": SortTitle, "W": SortFolder, "H": SortHost, "S": SortSince, "A": SortAge, "C": SortContext, "0": SortOff}
 	for key, want := range sorts {
 		for _, v := range Views {
-			if got := bound(v, key); v == model.KeyViewAgents && got != want || v != model.KeyViewAgents && got != "" {
+			got := bound(v, key)
+			if v == model.KeyViewHosts && got == AddHost {
+				continue // A adds a host there, where no agents are sorted
+			}
+			if v == model.KeyViewAgents && got != want || v != model.KeyViewAgents && got != "" {
 				t.Errorf("%s %s: %q", key, ViewWords(v), got)
 			}
 		}

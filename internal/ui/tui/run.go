@@ -32,20 +32,27 @@ var ErrRestore = errors.New("restore the terminal's settings (run stty sane)")
 // outdated reports whether the daemon runs a newer attn, in which case the
 // board asks to be reopened; nil means never. here is the board's terminal,
 // which opens attn-hosted agents, and focus brings agents' tabs to the front.
-func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here Opener, focus Focuser) error {
+// attn runs this attn's commands, which add hosts; one still running as the
+// board ends is cut off, saying on stderr where it left its host.
+func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here Opener, focus Focuser, attn RunAttn) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newModel(ctx, c, focus, here, time.Now)
-	m.outdated, m.browse = outdated, openURL
+	m.outdated, m.browse, m.adder.attn = outdated, openURL, attn
 	// Without a home dir, the new agent folder picker shows full paths and
 	// doesn't accept ~.
 	m.homeDir, _ = os.UserHomeDir()
 	m.out = newScreen(os.Stdout)
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(m.out), tea.WithEnvironment(takeResumeToken()))
 	go watch(ctx, streams(c), p.Send, time.Now)
-	return withTabsExpanded(ttyModes{get: term.GetState, set: term.SetState}, os.Stdin.Fd(), os.Stderr, func() error {
+	err := withTabsExpanded(ttyModes{get: term.GetState, set: term.SetState}, os.Stdin.Fd(), os.Stderr, func() error {
 		return runBoard(ctx, p, m.out)
 	})
+	left, cutErr := m.adder.cutOff()
+	if left != "" {
+		fmt.Fprintln(os.Stderr, "attn: "+left)
+	}
+	return errors.Join(err, cutErr)
 }
 
 // runBoard runs p until it ends, with the terminal's titles pushed on its
