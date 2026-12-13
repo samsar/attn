@@ -120,16 +120,23 @@ func TestHostNewSaysEachStep(t *testing.T) {
 
 // Cut off by ctrl+c, attn host new says on stdout what it leaves, and how
 // to go on, and exits 130: once its machine is made, that it is kept; while
-// it is being made, that it may be.
+// it is being made, that it may be. It says so once, and before it takes
+// away what it made there, which a stalled connection holds up.
 func TestHostNewCutOff(t *testing.T) {
+	const kept = "sb1: cut off; exe's machine sb1-<hex> is kept, attn's: attn host new sb1 exe again goes on with it, or ssh exe.dev rm sb1-<hex> removes it\n"
+	hex := regexp.MustCompile(`sb1-[0-9a-f]{6}`)
+	var atRemoval string
 	for _, r := range []struct {
 		name string
 		cut  func(c *testCLI, exe *madeFake, cancel func())
 		says string
 	}{
 		{"after the create", func(c *testCLI, _ *madeFake, cancel func()) { c.onPause = cancel },
-			"sb1: waiting for sb1-<hex> to run\n" +
-				"sb1: cut off; exe's machine sb1-<hex> is kept, attn's: attn host new sb1 exe again goes on with it, or ssh exe.dev rm sb1-<hex> removes it\n"},
+			"sb1: waiting for sb1-<hex> to run\n" + kept},
+		{"during the install", func(c *testCLI, exe *madeFake, cancel func()) {
+			exe.state = model.MachineRunning
+			c.side.onInstall, c.side.onRemove = cancel, func() { atRemoval = hex.ReplaceAllString(c.stdout.String(), "sb1-<hex>") }
+		}, "sb1: checked (sha256 " + vmHash[:16] + "…), in place at ~/.attn/builds/" + vmHash[:16] + "\n" + kept},
 		{"during the create", func(_ *testCLI, exe *madeFake, cancel func()) { exe.onCreate = cancel },
 			"sb1: asking exe for a machine, sb1-<hex>\n" +
 				"sb1: cut off while exe made sb1-<hex>: if it was made, it is attn's, and attn host new sb1 exe again goes on with it\n"},
@@ -141,10 +148,50 @@ func TestHostNewCutOff(t *testing.T) {
 		c.providers = provider.Registry{"exe": exe}
 		code := c.runIn(ctx, "host", "new", "sb1", "exe")
 		cancel()
-		said := regexp.MustCompile(`sb1-[0-9a-f]{6}`).ReplaceAllString(c.stdout.String(), "sb1-<hex>")
+		said := hex.ReplaceAllString(c.stdout.String(), "sb1-<hex>")
 		if code != 130 || !strings.HasSuffix(said, r.says) || c.stderr.String() != "" || readConfigFile(t, path) != "" {
 			t.Errorf("%s: exit %d\n%s\nstderr %q", r.name, code, said, c.stderr.String())
 		}
+	}
+	if !strings.HasSuffix(atRemoval, kept) {
+		t.Errorf("as it began taking away what it made there, it had said:\n%s", atRemoval)
+	}
+}
+
+// attn host new --machine goes on with that machine, of two made for the
+// name too, and makes none where it is gone or another host's: it has the
+// daemon look again, and names what makes one.
+func TestHostNewGoesOnWithAMachine(t *testing.T) {
+	made := func(id string) provider.Machine {
+		return provider.Machine{ID: id, Name: id, State: model.MachineRunning, Ours: true}
+	}
+	fleet := &machinesFleet{}
+	two := newMadeFake(model.MachineRunning, made("sb1-0a1b2c"), made("sb1-3d4e5f"))
+	c, path := providerCLI(t, "", fleet, two, newFakeSide())
+	c.onRestart = holdAsConfigured(t, fleet, path)
+	if code := c.run("host", "new", "sb1", "exe", "--machine", "sb1-3d4e5f"); code != 0 || creates(two.Fake) != 0 || !strings.Contains(readConfigFile(t, path), "machine: sb1-3d4e5f\n") {
+		t.Errorf("exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+
+	const others = "hosts:\n  old:\n    provider: exe\n    machine: sb1-0a1b2c\n"
+	for name, yaml := range map[string]string{"gone": "", "another host's": others} {
+		exe := newMadeFake(model.MachineRunning)
+		if yaml != "" {
+			exe = newMadeFake(model.MachineRunning, made("sb1-0a1b2c"))
+		}
+		c, path := providerCLI(t, yaml, &machinesFleet{}, exe, newFakeSide())
+		code := c.run("host", "new", "sb1", "exe", "--machine", "sb1-0a1b2c")
+		if code != 1 || creates(exe.Fake) != 0 || readConfigFile(t, path) != yaml ||
+			c.stderr.String() != "attn: sb1: exe's machine sb1-0a1b2c is gone, or another host's, so nothing is made: attn host new sb1 exe makes a new one\n" {
+			t.Errorf("%s: exit %d, %s; asked %q", name, code, c.stderr.String(), exe.Asked())
+		}
+		if _, err := os.Stat(home.Home{Path: filepath.Dir(path)}.Made("exe")); err != nil {
+			t.Errorf("%s: no mark for the daemon to look again: %v", name, err)
+		}
+	}
+
+	if code := c.run("host", "new", "sb1", "exe", "--machine", "sb1-0a1b2c", "--option", "standalone=true"); code != exitUsage {
+		t.Errorf("with an option: exit %d, %s", code, c.stderr.String())
 	}
 }
 
@@ -179,8 +226,8 @@ func TestHostNewsAtOnce(t *testing.T) {
 	if code := <-done; code != 0 {
 		t.Errorf("the first: exit %d\n%s%s", code, first.stdout.String(), first.stderr.String())
 	}
-	if code := <-refused; code != 1 || said.String() != "sb2: waiting while attn makes another machine at exe; ctrl+c stops\n" ||
-		second.stderr.String() != "attn: exe has 3 machines attn made: attn host destroy one first\n" {
+	if code := <-refused; code != 1 || said.String() != "sb2: waiting while attn makes another machine at exe\n" ||
+		second.stderr.String() != "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names\n" {
 		t.Errorf("the second: exit %d, said %q, %s", code, said, second.stderr.String())
 	}
 	if n := creates(exe.Fake); n != 1 {

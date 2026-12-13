@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/api"
@@ -44,6 +46,9 @@ type fakeSide struct {
 	hooked         hostinstall.Hooked
 	hooksErr       error
 	diagnosis      hostinstall.Diagnosis
+	// onInstall and onRemove, where set, are what happens as Install and
+	// Remove are asked.
+	onInstall, onRemove func()
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
@@ -103,14 +108,20 @@ func (f *fakeSide) Push(context.Context, hostinstall.Probe, hostinstall.Build, f
 	return hostinstall.Pushed{Made: f.made, Sent: 9_800_000, Took: 3100 * time.Millisecond}, f.pushErr
 }
 
-func (f *fakeSide) Install(_ context.Context, _ hostinstall.Build, take, linger bool) (hostinstall.Installed, error) {
+func (f *fakeSide) Install(ctx context.Context, _ hostinstall.Build, take, linger bool) (hostinstall.Installed, error) {
 	f.steps = append(f.steps, "install")
 	f.took, f.lingered = take, linger
-	return f.installed, f.install
+	if f.onInstall != nil {
+		f.onInstall()
+	}
+	return f.installed, cmp.Or(f.install, ctx.Err())
 }
 
 func (f *fakeSide) Remove(context.Context) (hostinstall.Removed, error) {
 	f.steps = append(f.steps, "remove")
+	if f.onRemove != nil {
+		f.onRemove()
+	}
 	return f.removed, nil
 }
 
@@ -295,22 +306,58 @@ func TestHostAddOnANewHome(t *testing.T) {
 
 // While attn changes the host already (the daemon's upgrade, another
 // command), attn host add says it waits, and waits until it is stopped,
-// as ctrl+c stops it.
+// as ctrl+c stops it, which it says in a terminal alone.
 func TestHostAddWaitsForTheLock(t *testing.T) {
-	side := newFakeSide()
-	c, _ := hostsCLI(t, "", side)
-	h := home.Home{Path: os.Getenv("ATTN_HOME")}
-	lock, err := hostinstall.Lock(t.Context(), h.SSHDir(), "vm")
-	if err != nil {
-		t.Fatal(err)
+	const waits = "vm: waiting while attn changes it already (an upgrade by the daemon, or another attn host command)"
+	for term, want := range map[bool]string{true: waits + "; ctrl+c stops\n", false: waits + "\n"} {
+		side := newFakeSide()
+		c, _ := hostsCLI(t, "", side)
+		c.term = term
+		h := home.Home{Path: os.Getenv("ATTN_HOME")}
+		lock, err := hostinstall.Lock(t.Context(), h.SSHDir(), "vm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), lockQuiet+500*time.Millisecond)
+		if code := c.runIn(ctx, "host", "add", "vm", "ssh", "dev@vm.example"); code != exitInterrupted || c.stdout.String() != want || len(side.steps) != 0 {
+			t.Errorf("a terminal %v: exit %d\n%s%s; steps %q", term, code, c.stdout.String(), c.stderr.String(), side.steps)
+		}
+		cancel()
+		lock.Release()
 	}
-	defer lock.Release()
-	ctx, cancel := context.WithTimeout(t.Context(), lockQuiet+500*time.Millisecond)
-	defer cancel()
-	if code := c.runIn(ctx, "host", "add", "vm", "ssh", "dev@vm.example"); code != exitInterrupted ||
-		c.stdout.String() != "vm: waiting while attn changes it already (an upgrade by the daemon, or another attn host command); ctrl+c stops\n" ||
-		len(side.steps) != 0 {
-		t.Errorf("exit %d\n%s%s; steps %q", code, c.stdout.String(), c.stderr.String(), side.steps)
+}
+
+// What a failed add made is removed within a minute, and within 4 s of the
+// add being cut off, whenever that is.
+func TestCleanupContext(t *testing.T) {
+	const never = time.Hour
+	for _, c := range []struct {
+		name      string
+		cut, ends time.Duration
+	}{
+		{"never cut off", never, time.Minute},
+		{"cut off already", 0, 4 * time.Second},
+		{"cut off during it", 10 * time.Second, 14 * time.Second},
+		{"cut off at its end", 58 * time.Second, time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cut := context.WithCancel(t.Context())
+				defer cut()
+				if c.cut == 0 {
+					cut()
+				}
+				timer := time.AfterFunc(c.cut, cut)
+				defer timer.Stop()
+				start := time.Now()
+				cleanup, cancel := cleanupContext(ctx)
+				defer cancel()
+				<-cleanup.Done()
+				if took := time.Since(start); took != c.ends {
+					t.Errorf("it had %s, want %s", took, c.ends)
+				}
+			})
+		})
 	}
 }
 

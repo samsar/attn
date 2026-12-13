@@ -552,8 +552,9 @@ Make a machine with a provider (exe: exe.dev), named <name>-<6 hex>, as
 provider names are global; tag it as this attn's; wait for it to run; put
 attn on it as attn host add does, through the provider's way in; and hold
 it as <name>. It costs what the provider bills: it refuses past 3 machines
-attn made with the provider (attn host destroy one first), and only one
-attn host new makes a machine with a provider at a time, the next waiting.
+attn made with the provider (attn host destroy one first, or remove one no
+host holds, which attn host list names), and only one attn host new makes a
+machine with a provider at a time, the next waiting.
 A machine its provider reaches by a command, which runs attn's node there,
 is held as it is: attn puts nothing there.
 
@@ -565,7 +566,8 @@ it didn't write.
 
 Cut off (ctrl+c) once it asked for the machine, or failed after, it says so
 and the machine is kept: run it again to go on with the same one, waking it
-where it sleeps. Until then attn host list and Hosts show it.
+where it sleeps. Until then attn host list and Hosts show it. --machine
+names the one to go on with: where it is gone, nothing is made.
 ```
 
 Flags:
@@ -573,6 +575,7 @@ Flags:
 ```text
       --hooks                put attn's hooks in Claude's settings there without asking
       --linger               turn lingering on there without asking
+      --machine string       go on with this machine, which attn made for <name> before, and make none
       --option stringArray   a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)
 ```
 

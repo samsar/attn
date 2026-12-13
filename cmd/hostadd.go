@@ -33,9 +33,12 @@ const (
 	// connectWait bounds the wait for a host put there to be connected.
 	connectWait = 30 * time.Second
 	// helloWait bounds the new node's handshake; cleanupWait the removal
-	// of what a failed add made.
-	helloWait   = 30 * time.Second
-	cleanupWait = time.Minute
+	// of what a failed add made, and cutOffCleanupWait that once the add is
+	// cut off: with the seconds each stalled ssh takes to be given up on, it
+	// ends within the 10 s a board that quits gives it.
+	helloWait         = 30 * time.Second
+	cleanupWait       = time.Minute
+	cutOffCleanupWait = 4 * time.Second
 	// lockQuiet is how long a command waits for the host's lock before
 	// saying it waits.
 	lockQuiet = time.Second
@@ -212,7 +215,9 @@ first (--yes answers yes).`,
 // so ssh takes its host key on first sight; whether config.yaml has the
 // host already (repair), and whether this run made ~/.attn there; the
 // build put there and the bytes sent; the host, this Mac's home and its
-// daemon; and how long the host may take to connect once held.
+// daemon; how long the host may take to connect once held; and, for attn
+// host new, the machine to go on with, where it is to make none, and
+// what says, once, where the machine is left as it is cut off.
 type putting struct {
 	name, dest               string
 	provider, machine, shown string
@@ -226,6 +231,8 @@ type putting struct {
 	h                        home.Home
 	c                        *client.Client
 	wait                     time.Duration
+	goesOn                   string
+	sayKept                  func()
 }
 
 // entry is the host as config.yaml holds it once attn is there: an ssh
@@ -270,8 +277,9 @@ func (d deps) putOn(ctx context.Context, p putting) error {
 
 // putThere puts attn on the host p names, its config checked, under the
 // host's lock: the steps there, then config.yaml and the daemon. What a
-// failed put made there, it removes. The daemon's log says the host added,
-// or the step that failed.
+// failed put made there, it removes; one cut off says first where it
+// leaves a machine attn made, as the removal may outlast whoever waits. The
+// daemon's log says the host added, or the step that failed.
 func (d deps) putThere(ctx context.Context, p putting) error {
 	h := p.h
 	var err error
@@ -298,8 +306,11 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		log.Info("host added", "host", p.name, "version", version.Version, "commit", version.Commit, "hash", p.build,
 			"bytes", p.sent, "took", time.Since(start).Round(time.Millisecond).String(), "take", p.take)
 	}
+	if err != nil && ctx.Err() != nil && p.sayKept != nil {
+		p.sayKept()
+	}
 	if err != nil && p.made {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
+		cleanup, cancel := cleanupContext(ctx)
 		defer cancel()
 		if _, rerr := p.side.Remove(cleanup); rerr != nil {
 			return fmt.Errorf("%w; the ~/.attn it made there is left: %w", err, rerr)
@@ -307,6 +318,17 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		return fmt.Errorf("%w; it took away the ~/.attn it made there", err)
 	}
 	return err
+}
+
+// cleanupContext is what a failed add removes what it made in: it outlives
+// ctx, for cleanupWait at most, and for cutOffCleanupWait once ctx ends.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(cutOffCleanupWait, cancel) })
+	return cleanup, func() {
+		stop()
+		cancel()
+	}
 }
 
 // lockHost takes host name's lock, which attn holds while it changes the
@@ -318,7 +340,8 @@ func (d deps) lockHost(ctx context.Context, h home.Home, name string) (*hostinst
 }
 
 // lock takes a lock by take for host name, waiting until ctx ends while
-// another has it, and saying after lockQuiet that it waits, and while what.
+// another has it, and saying after lockQuiet that it waits, while what, and,
+// in a terminal, what stops it.
 func (d deps) lock(ctx context.Context, name, what string, take func(context.Context) (*hostinstall.HostLock, error)) (*hostinstall.HostLock, error) {
 	quiet, cancel := context.WithTimeout(ctx, lockQuiet)
 	lock, err := take(quiet)
@@ -326,7 +349,11 @@ func (d deps) lock(ctx context.Context, name, what string, take func(context.Con
 	if !errors.Is(err, wire.ErrBusy) || ctx.Err() != nil {
 		return lock, err
 	}
-	fmt.Fprintf(d.stdout, "%s: waiting while %s; ctrl+c stops\n", name, what)
+	stops := ""
+	if d.isTerminal() {
+		stops = "; ctrl+c stops" // not on the board, whose row says this too: there it quits the board
+	}
+	fmt.Fprintf(d.stdout, "%s: waiting while %s%s\n", name, what, stops)
 	return take(ctx)
 }
 

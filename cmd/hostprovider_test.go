@@ -376,10 +376,15 @@ func TestHostNew(t *testing.T) {
 		t.Errorf("a machine cut off: exit %d\n%s%s; reached %q", code, left.stdout.String(), left.stderr.String(), left.side.reached)
 	}
 
-	full, _ := providerCLI(t, "", &machinesFleet{}, newExeFake(ours("a-0a1b2c"), ours("b-0a1b2c"), ours("c-0a1b2c")), newFakeSide())
-	if code := full.run("host", "new", "sb1", "exe"); code == 0 || !strings.Contains(full.stderr.String(), "exe has 3 machines attn made: attn host destroy one first") ||
-		len(full.side.reached) != 0 {
-		t.Errorf("past three: exit %d, %s", code, full.stderr.String())
+	const held = "hosts:\n  a:\n    provider: exe\n    machine: a-0a1b2c\n  b:\n    provider: exe\n    machine: b-0a1b2c\n"
+	for yaml, says := range map[string]string{
+		held + "  c:\n    provider: exe\n    machine: c-0a1b2c\n": "attn: exe has 3 machines attn made: attn host destroy one first\n",
+		held: "attn: exe has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names\n",
+	} {
+		full, _ := providerCLI(t, yaml, &machinesFleet{}, newExeFake(ours("a-0a1b2c"), ours("b-0a1b2c"), ours("c-0a1b2c")), newFakeSide())
+		if code := full.run("host", "new", "sb1", "exe"); code == 0 || full.stderr.String() != says || len(full.side.reached) != 0 {
+			t.Errorf("past three: exit %d, %s, want %s", code, full.stderr.String(), says)
+		}
 	}
 
 	broken := newFakeSide()

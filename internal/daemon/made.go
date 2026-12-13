@@ -26,7 +26,8 @@ func CreateLock(ctx context.Context, h home.Home, provider string) (*hostinstall
 
 // MarkCreate marks that attn is about to make a machine with provider, an
 // empty file in h whose time is now, so the daemon looks for the machine
-// though no host comes to hold it. It is called under the create lock.
+// though no host comes to hold it. Made anew, it has a provider listed
+// within a minute. It is called under the create lock.
 func MarkCreate(h home.Home, provider string) error {
 	if err := os.MkdirAll(h.MadeDir(), 0o700); err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,7 @@ const (
 
 func newHostNewCmd(d deps) *cobra.Command {
 	var options []string
+	var machine string
 	var linger, hooks bool
 	cmd := &cobra.Command{
 		Use:   "new <name> <provider> [--option key=value]...",
@@ -40,8 +42,9 @@ func newHostNewCmd(d deps) *cobra.Command {
 provider names are global; tag it as this attn's; wait for it to run; put
 attn on it as attn host add does, through the provider's way in; and hold
 it as <name>. It costs what the provider bills: it refuses past 3 machines
-attn made with the provider (attn host destroy one first), and only one
-attn host new makes a machine with a provider at a time, the next waiting.
+attn made with the provider (attn host destroy one first, or remove one no
+host holds, which attn host list names), and only one attn host new makes a
+machine with a provider at a time, the next waiting.
 A machine its provider reaches by a command, which runs attn's node there,
 is held as it is: attn puts nothing there.
 
@@ -53,19 +56,22 @@ it didn't write.
 
 Cut off (ctrl+c) once it asked for the machine, or failed after, it says so
 and the machine is kept: run it again to go on with the same one, waking it
-where it sleeps. Until then attn host list and Hosts show it.`,
+where it sleeps. Until then attn host list and Hosts show it. --machine
+names the one to go on with: where it is gone, nothing is made.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec, err := specOf(options)
 			if err != nil {
 				return err
 			}
-			return d.newHost(cmd.Context(), putting{name: args[0], provider: args[1], linger: linger, hooks: hooks, wait: newConnectWait}, spec)
+			return d.newHost(cmd.Context(), putting{name: args[0], provider: args[1], goesOn: machine, linger: linger, hooks: hooks, wait: newConnectWait}, spec)
 		},
 	}
 	cmd.Flags().StringArrayVar(&options, "option", nil, "a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)")
+	cmd.Flags().StringVar(&machine, "machine", "", "go on with this machine, which attn made for <name> before, and make none")
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
+	cmd.MarkFlagsMutuallyExclusive("option", "machine") // an option is for a new machine
 	return cmd
 }
 
@@ -146,13 +152,14 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 		return taken
 	}
 	p.machine, p.repair = m.ID, i >= 0
+	kept := fmt.Sprintf("%s's machine %s is kept, attn's: attn host new %s %s again goes on with it, or %s", p.provider, p.machine, p.name, p.provider,
+		model.RemovalWords(p.provider, p.machine))
+	p.sayKept = sync.OnceFunc(func() { p.say("cut off; %s", kept) })
 	if err = d.putOnMade(ctx, p, calls, m, data); err == nil {
 		return nil
 	}
-	kept := fmt.Sprintf("%s's machine %s is kept, attn's: attn host new %s %s again goes on with it, or %s", p.provider, p.machine, p.name, p.provider,
-		model.RemovalWords(p.provider, p.machine))
 	if ctx.Err() != nil {
-		p.say("cut off; %s", kept) // the command's error isn't printed once it is cut off
+		p.sayKept() // the command's error isn't printed once it is cut off
 		return err
 	}
 	return fmt.Errorf("%w; %s", err, kept)
@@ -160,9 +167,10 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 
 // machineFor is the machine to put p on: one attn made for p's name that
 // an earlier new was cut off from, else a new one, unless config.yaml,
-// whose hosts are hosts, names p already: then none, its id "". It looks
-// and makes under the provider's create lock, so of two commands at once
-// the second sees what the first made.
+// whose hosts are hosts, names p already: then none, its id "". Where p
+// goes on with a machine that is gone, it makes none. It looks and makes
+// under the provider's create lock, so of two commands at once the second
+// sees what the first made.
 func (d deps) machineFor(ctx context.Context, p putting, calls *provider.Calls, hosts []config.Host, options map[string]string) (provider.Machine, error) {
 	lock, err := d.lock(ctx, p.name, "attn makes another machine at "+p.provider, func(ctx context.Context) (*hostinstall.HostLock, error) {
 		return daemon.CreateLock(ctx, p.h, p.provider)
@@ -179,10 +187,21 @@ func (d deps) machineFor(ctx context.Context, p putting, calls *provider.Calls, 
 		p.say("%s's machine %s, which attn made before and didn't put attn on, goes on", p.provider, m.ID)
 		return m, nil
 	}
+	if p.goesOn != "" {
+		return provider.Machine{}, p.gone()
+	}
 	if slices.ContainsFunc(hosts, func(x config.Host) bool { return x.Name == p.name }) {
 		return provider.Machine{}, nil
 	}
-	return create(ctx, p, calls, machines, options)
+	return create(ctx, p, calls, hosts, machines, options)
+}
+
+// gone refuses to go on with a machine its provider doesn't list as attn's,
+// or another host holds by now. The mark, made anew, has the daemon list
+// the provider within a minute, so Hosts stops offering it.
+func (p *putting) gone() error {
+	return errors.Join(fmt.Errorf("%s: %s's machine %s is gone, or another host's, so nothing is made: attn host new %s %s makes a new one",
+		p.name, p.provider, p.goesOn, p.name, p.provider), daemon.MarkCreate(p.h, p.provider))
 }
 
 // putOnMade puts attn on m, p's machine, once it runs: one asleep or
@@ -219,16 +238,16 @@ func wayOn(h model.Host) string {
 }
 
 // cutOff is a machine attn made for p's name, <name>-<6 hex>, that an
-// earlier new was cut off from: where config.yaml names p, the one it
-// holds as p, as a put that failed after writing the host leaves it; else
-// one no host holds.
+// earlier new was cut off from, the one p goes on with where it names one:
+// where config.yaml names p, the one it holds as p, as a put that failed
+// after writing the host leaves it; else one no host holds.
 func cutOff(machines []provider.Machine, hosts []config.Host, p putting) (provider.Machine, bool) {
 	holder := "" // none
 	if slices.ContainsFunc(hosts, func(x config.Host) bool { return x.Name == p.name }) {
 		holder = p.name
 	}
 	for _, m := range machines {
-		if m.Ours && provider.MadeFor(m.ID) == p.name && holderOf(hosts, p.provider, m.ID) == holder {
+		if m.Ours && provider.MadeFor(m.ID) == p.name && holderOf(hosts, p.provider, m.ID) == holder && (p.goesOn == "" || m.ID == p.goesOn) {
 			return m, true
 		}
 	}
@@ -248,15 +267,18 @@ func holderOf(hosts []config.Host, providerName, machine string) string {
 // create makes a machine for p with its provider, unless attn made
 // provider.MaxCreated with it already. It marks that it does first, so one
 // it is cut off from is found again: where it can't, it makes none.
-func create(ctx context.Context, p putting, calls *provider.Calls, machines []provider.Machine, options map[string]string) (provider.Machine, error) {
-	made := 0
+func create(ctx context.Context, p putting, calls *provider.Calls, hosts []config.Host, machines []provider.Machine, options map[string]string) (provider.Machine, error) {
+	made, unheld := 0, ""
 	for _, m := range machines {
 		if m.Ours {
 			made++
 		}
+		if m.Ours && holderOf(hosts, p.provider, m.ID) == "" {
+			unheld = ", or remove one no host holds, which attn host list names"
+		}
 	}
 	if made >= provider.MaxCreated {
-		return provider.Machine{}, fmt.Errorf("%s has %d machines attn made: attn host destroy one first", p.provider, made)
+		return provider.Machine{}, fmt.Errorf("%s has %d machines attn made: attn host destroy one first%s", p.provider, made, unheld)
 	}
 	name, err := provider.NameFor(p.name)
 	if err != nil {
