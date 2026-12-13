@@ -71,7 +71,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host"))
 	b.send(t, "sb2\t\x1b[C\r")
-	b.waitRow(t, "sb2", "failed", "fake has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names within a minute")
+	b.waitRow(t, "sb2", "failed", "fake has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names") // the rest is cut at this width
 	b.send(t, "d")
 	b.waitFor(t, "why, and what is next", showsAll("hosts › sb2 › details", "why", "fake has 3 machines attn made", "A, with sb2 selected, tries again"))
 	b.send(t, "\x1b")
