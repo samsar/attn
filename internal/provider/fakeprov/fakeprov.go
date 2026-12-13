@@ -2,13 +2,16 @@
 // a JSON file says, read at each call, so a test moves a machine between
 // states by writing the file:
 //
-//	{"machines":[{"id":"sb1","state":"running","dial":["ssh","sb1","attn","node","dial-stdio"]}]}
+//	{"machines":[{"id":"sb1","state":"running","dial":["ssh","sb1","attn","node","dial-stdio"],"ours":true}],
+//	 "new":{"state":"starting","dial":["ssh","new","attn","node","dial-stdio"]}}
 //
 // attn reaches each machine by running its dial argv, as it does an exec:
 // host. Start, pause and stop write the machine's new state into the file,
-// so attn host pause works against it; the provider runs no process and
-// keeps nothing in memory. Only a build with the attnfake tag has it, as
-// the built-in provider named fake (internal/provider/builtins).
+// create adds one as new says, where the file has it, and destroy takes one
+// out, so attn host pause and attn host new work against it; the provider
+// runs no process and keeps nothing in memory. Only a build with the
+// attnfake tag has it, as the built-in provider named fake
+// (internal/provider/builtins).
 package fakeprov
 
 import (
@@ -35,7 +38,7 @@ const Name = "fake"
 // memory, as exe.dev's does, and a stop keeps nothing.
 var info = provider.Info{
 	Name:         Name,
-	Capabilities: []provider.Verb{provider.VerbStart, provider.VerbPause, provider.VerbStop},
+	Capabilities: []provider.Verb{provider.VerbCreate, provider.VerbStart, provider.VerbPause, provider.VerbStop, provider.VerbDestroy},
 	Facts:        provider.Facts{PauseKeeps: "memory", StopKeeps: "nothing"},
 }
 
@@ -58,17 +61,31 @@ func FromEnv(env []string) *Fake {
 	return New(path)
 }
 
-// machines is the file.
+// machines is the file. New is what a machine it makes is like; without it,
+// it makes none.
 type machines struct {
 	Machines []machine `json:"machines"`
+	New      *made     `json:"new,omitempty"`
 }
 
-// machine is one machine in the file: its id, its state, and the argv that
-// reaches attn node dial-stdio on it.
+// machine is one machine in the file: its id, its state, the argv that
+// reaches attn node dial-stdio on it, and whether this attn made it.
 type machine struct {
 	ID    string             `json:"id"`
 	State model.MachineState `json:"state"`
 	Dial  []string           `json:"dial"`
+	Ours  bool               `json:"ours,omitempty"`
+}
+
+// made is a new machine's state and dial argv.
+type made struct {
+	State model.MachineState `json:"state"`
+	Dial  []string           `json:"dial"`
+}
+
+// said is m as the provider answers it, named by its id.
+func (m machine) said() provider.Machine {
+	return provider.Machine{ID: m.ID, Name: m.ID, State: m.State, Ours: m.Ours}
 }
 
 func (*Fake) Info(context.Context) (provider.Info, error) { return info, nil }
@@ -81,7 +98,7 @@ func (f *Fake) List(context.Context) ([]provider.Machine, error) {
 	}
 	out := make([]provider.Machine, 0, len(ms.Machines))
 	for _, m := range ms.Machines {
-		out = append(out, provider.Machine{ID: m.ID, Name: m.ID, State: m.State})
+		out = append(out, m.said())
 	}
 	return out, nil
 }
@@ -103,16 +120,39 @@ func (f *Fake) Start(_ context.Context, id string) error { return f.set(id, mode
 func (f *Fake) Pause(_ context.Context, id string) error { return f.set(id, model.MachineAsleep) }
 func (f *Fake) Stop(_ context.Context, id string) error  { return f.set(id, model.MachineStopped) }
 
-// Create, Destroy and Extend aren't among its capabilities, so attn never
-// asks them (provider.Calls).
-func (*Fake) Create(context.Context, provider.Spec) (provider.Machine, error) {
-	return provider.Machine{}, unsupported(provider.VerbCreate)
+// Create adds a machine named spec.Name as the file's new says, and returns
+// one of that name this attn made already as it is.
+func (f *Fake) Create(_ context.Context, spec provider.Spec) (provider.Machine, error) {
+	var out provider.Machine
+	err := f.edit(func(ms *machines) error {
+		if i, err := ms.find(spec.Name); err == nil {
+			if out = ms.Machines[i].said(); !out.Ours {
+				return &provider.Error{Type: provider.Refused, Why: "the fake provider has a machine " + spec.Name + " that attn didn't make"}
+			}
+			return nil
+		}
+		if ms.New == nil {
+			return &provider.Error{Type: provider.Refused, Why: "the fake provider's file has no new: to make machines from"}
+		}
+		m := machine{ID: spec.Name, State: ms.New.State, Dial: ms.New.Dial, Ours: true}
+		ms.Machines, out = append(ms.Machines, m), m.said()
+		return nil
+	})
+	return out, err
 }
 
-func (*Fake) Destroy(context.Context, string) error { return unsupported(provider.VerbDestroy) }
+// Destroy takes machine id out of the file; one it lacks is done.
+func (f *Fake) Destroy(_ context.Context, id string) error {
+	return f.edit(func(ms *machines) error {
+		ms.Machines = slices.DeleteFunc(ms.Machines, func(m machine) bool { return m.ID == id })
+		return nil
+	})
+}
 
+// Extend isn't among its capabilities, so attn never asks it
+// (provider.Calls).
 func (*Fake) Extend(context.Context, string, time.Duration) error {
-	return unsupported(provider.VerbExtend)
+	return &provider.Error{Type: provider.Unsupported, Why: "the fake provider has no " + string(provider.VerbExtend)}
 }
 
 // read is the file as it is now. No file, or one unreadable or not of its
@@ -128,9 +168,21 @@ func (f *Fake) read() (machines, error) {
 	return f.parse(file)
 }
 
-// set writes state as machine id's into the file, atomically and only over
-// the file it read, so a test's write meanwhile is never lost.
+// set writes state as machine id's into the file.
 func (f *Fake) set(id string, state model.MachineState) error {
+	return f.edit(func(ms *machines) error {
+		i, err := ms.find(id)
+		if err != nil {
+			return err
+		}
+		ms.Machines[i].State = state
+		return nil
+	})
+}
+
+// edit writes change's change into the file, atomically and only over the
+// file it read, so a test's write meanwhile is never lost.
+func (f *Fake) edit(change func(*machines) error) error {
 	if f.path == "" {
 		return noFile()
 	}
@@ -139,11 +191,9 @@ func (f *Fake) set(id string, state model.MachineState) error {
 		if err != nil {
 			return nil, err
 		}
-		i, err := ms.find(id)
-		if err != nil {
+		if err := change(&ms); err != nil {
 			return nil, err
 		}
-		ms.Machines[i].State = state
 		return json.Marshal(ms)
 	}, nil)
 	return err
@@ -172,7 +222,3 @@ func (ms machines) find(id string) (int, error) {
 
 // noFile is every call's answer from a provider of no file.
 func noFile() error { return &provider.Error{Type: provider.Broken, Why: Env + " names no file"} }
-
-func unsupported(v provider.Verb) error {
-	return &provider.Error{Type: provider.Unsupported, Why: "the fake provider has no " + string(v)}
-}

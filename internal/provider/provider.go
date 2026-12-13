@@ -55,7 +55,27 @@ type (
 	OptionChecker interface {
 		CheckOptions(options map[string]string) error
 	}
+	// OptionLister names the options a person may be offered as they ask
+	// for a machine, in the order to offer them.
+	OptionLister interface {
+		Options() []Option
+	}
 )
+
+// Option is one of a provider's options for a new machine, as a form
+// offers it: its name in Spec.Options, what it takes, and what it means, in
+// a line.
+type Option struct {
+	Name  string
+	Kind  OptionKind
+	Words string
+}
+
+// OptionKind is what an option takes.
+type OptionKind string
+
+// OptionFlag is an option that is on, its value true, or not given.
+const OptionFlag OptionKind = "flag"
 
 // Verb is one of a provider's calls, by the word Info.Capabilities and
 // the log use.

@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/samsar/attn/internal/config"
 )
@@ -18,6 +20,7 @@ type Registry map[string]Provider
 // provider's calls never wait on another's.
 type Set struct {
 	hosts    map[string]binding
+	builtIn  map[string]*Calls
 	handsOff bool
 }
 
@@ -36,18 +39,17 @@ type binding struct {
 // log, and resolves each static host's reach, which costs no call: no I/O,
 // no ctx. providers says whether attn is hands-off.
 func ForHosts(hosts []config.Host, providers config.Providers, builtins Registry, log *slog.Logger) *Set {
-	s := &Set{hosts: make(map[string]binding, len(hosts)), handsOff: providers.HandsOff}
+	s := &Set{hosts: make(map[string]binding, len(hosts)), builtIn: make(map[string]*Calls, len(builtins)), handsOff: providers.HandsOff}
+	for name, p := range builtins {
+		s.builtIn[name] = NewCalls(name, p, log)
+	}
 	st := newStatic(hosts)
-	calls := map[string]*Calls{config.StaticProvider: NewCalls(config.StaticProvider, st, log)}
+	static := NewCalls(config.StaticProvider, st, log)
 	for _, h := range hosts {
-		b := binding{provider: config.StaticProvider, machine: h.Name}
+		b := binding{provider: config.StaticProvider, machine: h.Name, calls: static}
 		if h.Provider != "" {
-			b = binding{provider: h.Provider, machine: h.Machine}
+			b = binding{provider: h.Provider, machine: h.Machine, calls: s.builtIn[h.Provider]}
 		}
-		if p, ok := builtins[b.provider]; ok && calls[b.provider] == nil {
-			calls[b.provider] = NewCalls(b.provider, p, log)
-		}
-		b.calls = calls[b.provider]
 		if b.provider == config.StaticProvider {
 			b.known, b.why = st.reach(b.machine)
 			if b.why == nil {
@@ -93,6 +95,16 @@ func (s *Set) Reach(ctx context.Context, host string) (Reach, error) {
 func (s *Set) Lacking(host string) (provider string, lacking bool) {
 	b, ok := s.hosts[host]
 	return b.provider, ok && b.calls == nil
+}
+
+// BuiltIn is the providers built into attn, by name, whether or not a host
+// names them.
+func (s *Set) BuiltIn() []*Calls {
+	out := make([]*Calls, 0, len(s.builtIn))
+	for _, name := range slices.Sorted(maps.Keys(s.builtIn)) {
+		out = append(out, s.builtIn[name])
+	}
+	return out
 }
 
 // HandsOff reports whether attn may act on no machine by itself.

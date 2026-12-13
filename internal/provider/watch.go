@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -35,6 +34,9 @@ const (
 	dropEvery    = time.Minute
 	// breakAfter is how many failures in a row open the breaker.
 	breakAfter = 5
+	// markEvery is how often each provider's mark is looked for, which asks
+	// the provider nothing.
+	markEvery = time.Minute
 	// missingAfter is how many good lists must lack a machine, the first
 	// and the last at least missingOver apart, before it is missing.
 	missingAfter = 3
@@ -51,9 +53,16 @@ type WatchOptions struct {
 	Machines *Machines
 	// Connection is a host's connection as the daemon holds it now.
 	Connection func(host string) model.HostState
-	Log        *slog.Logger
+	// Marks say which providers attn made a machine with. One no host names
+	// is asked anything only while it has a mark; with Marks nil, never.
+	Marks Marks
+	// Kept, where set, is told a provider's machines that this attn made
+	// and no host of the set names, by id, as a good list changes them.
+	Kept func(provider string, machines []Machine)
+	Log  *slog.Logger
 	// Every, where set, is how often each provider is listed while all is
-	// well, in place of a minute or five and a look's 10 s.
+	// well, and its mark looked for, in place of a minute or five and a
+	// look's 10 s.
 	Every time.Duration
 	// Jitter moves a wait by up to ±20%; nil moves it at random.
 	Jitter func(time.Duration) time.Duration
@@ -61,10 +70,11 @@ type WatchOptions struct {
 
 // Watcher lists each provider a host of the set names, but static and any
 // this build lacks, at the cadence its hosts call for, and puts what each
-// answer says of each host's machine into Machines. One goroutine lists
-// each provider, so one that hangs stalls no other. By itself it only
-// reads: a provider's Info once, its List, and the Reach of a machine it
-// lists.
+// answer says of each host's machine into Machines; and each other one
+// built in, every five minutes, while attn's mark says it may have a
+// machine attn made. One goroutine lists each provider, so one that hangs
+// stalls no other. By itself it only reads: a provider's Info once, its
+// List, and the Reach of a machine it lists.
 type Watcher struct {
 	o         WatchOptions
 	providers []*watched
@@ -83,6 +93,8 @@ type watched struct {
 	// holds is false once the provider's Info says a dial doesn't wake its
 	// machines; until then a failing provider's hosts are held.
 	holds atomic.Bool
+	// markWhy is why its mark couldn't be read, while it can't.
+	markWhy string
 }
 
 // Watcher is the set's watcher, made with o.
@@ -95,20 +107,18 @@ func (s *Set) Watcher(o WatchOptions) *Watcher {
 	}
 	w := &Watcher{o: o, byHost: map[string]*watched{}}
 	byName := map[string]*watched{}
+	for _, c := range s.BuiltIn() {
+		p := &watched{name: c.Name(), calls: c, looks: make(chan string, 1), left: make(chan struct{}, 1)}
+		p.holds.Store(true)
+		byName[p.name] = p
+		w.providers = append(w.providers, p)
+	}
 	for _, host := range slices.Sorted(maps.Keys(s.hosts)) {
 		b := s.hosts[host]
-		if b.provider == config.StaticProvider || b.calls == nil {
-			continue
+		if p := byName[b.provider]; p != nil {
+			p.hosts, p.names = append(p.hosts, b), append(p.names, host)
+			w.byHost[host] = p
 		}
-		p := byName[b.provider]
-		if p == nil {
-			p = &watched{name: b.provider, calls: b.calls, looks: make(chan string, 1), left: make(chan struct{}, 1)}
-			p.holds.Store(true)
-			byName[b.provider] = p
-			w.providers = append(w.providers, p)
-		}
-		p.hosts, p.names = append(p.hosts, b), append(p.names, host)
-		w.byHost[host] = p
 	}
 	return w
 }
@@ -174,8 +184,11 @@ func (w *Watcher) Run(ctx context.Context) {
 
 // round is what the watcher keeps of a provider between lists.
 type round struct {
+	asked    time.Time // when the last list was asked
 	failures int
 	failing  string // the breaker's why while it is open
+	// kept is the machines Kept was last told.
+	kept []Machine
 	// listed is every machine a list of this account has named; absent
 	// each host's machine good lists have lacked; reach each host's last
 	// reach.
@@ -200,12 +213,53 @@ type absence struct {
 	declared bool
 }
 
-// watch lists p at once, then as its round says, until ctx ends. A drop
-// lists at once, or, within dropEvery of the last drop's list, once that
-// is up, never later: the gate holds a host that left connected until a
-// list asked since says how its machine is. While the breaker is open a
-// drop lists nothing; the gate holds the host on the failure instead.
+// watch follows p until ctx ends: where a host names it, at once; else
+// only while attn has a mark of it, looking for one meanwhile.
 func (w *Watcher) watch(ctx context.Context, p *watched) {
+	looks := time.NewTicker(w.markLook())
+	defer looks.Stop()
+	for ctx.Err() == nil {
+		if _, marked := w.marked(p); marked || len(p.names) > 0 {
+			w.follow(ctx, p, looks.C)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-looks.C:
+		}
+	}
+}
+
+// markLook is how often a provider's mark is looked for.
+func (w *Watcher) markLook() time.Duration { return cmp.Or(w.o.Every, markEvery) }
+
+// marked is attn's mark of p, where it has one. Why it can't be read is
+// logged once.
+func (w *Watcher) marked(p *watched) (at time.Time, ok bool) {
+	if w.o.Marks == nil {
+		return time.Time{}, false
+	}
+	at, ok, err := w.o.Marks.At(p.name)
+	why := ""
+	if err != nil {
+		why = err.Error()
+	}
+	if why != "" && why != p.markWhy {
+		w.o.Log.Warn("can't tell whether attn made a machine with a provider", "provider", p.name, "err", err)
+	}
+	p.markWhy = why
+	return at, ok
+}
+
+// follow lists p at once, then as its round says, until ctx ends or, where
+// no host names p, until attn's mark of it is gone. A drop lists at once,
+// or, within dropEvery of the last drop's list, once that is up, never
+// later: the gate holds a host that left connected until a list asked
+// since says how its machine is. While the breaker is open a drop lists
+// nothing; the gate holds the host on the failure instead. A mark made
+// since the last list, found at one of looks, lists at once too, unless
+// that list failed.
+func (w *Watcher) follow(ctx context.Context, p *watched, looks <-chan time.Time) {
 	if info, err := p.calls.Info(ctx); err == nil {
 		p.holds.Store(info.Facts.WakesOnDial)
 	}
@@ -234,12 +288,20 @@ func (w *Watcher) watch(ctx context.Context, p *watched) {
 				}
 				continue
 			}
+		case <-looks:
+			if at, marked := w.marked(p); !marked || !at.After(r.asked) || r.failures > 0 {
+				continue
+			}
 		}
 		if r.dropDue {
 			r.lastDrop, r.dropDue = time.Now(), false
 		}
 		wait := w.list(ctx, p, r)
 		if ctx.Err() != nil {
+			return
+		}
+		if _, marked := w.marked(p); !marked && len(p.names) == 0 {
+			w.keep(p, r, nil)
 			return
 		}
 		timer.Reset(wait)
@@ -271,6 +333,7 @@ func (r *round) look(host string, now time.Time) bool {
 // next.
 func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration {
 	asked := time.Now()
+	r.asked = asked
 	machines, err := p.calls.List(ctx)
 	switch {
 	case ctx.Err() != nil:
@@ -288,7 +351,49 @@ func (w *Watcher) list(ctx context.Context, p *watched, r *round) time.Duration 
 	}
 	r.failures, r.failing, r.failingLook = 0, "", time.Time{}
 	w.heard(ctx, p, r, machines, asked)
+	w.keep(p, r, p.unheld(machines))
+	w.unmark(ctx, p, machines, asked)
 	return w.wellEvery(p, r)
+}
+
+// unheld is the machines this attn made that no host names.
+func (p *watched) unheld(machines []Machine) []Machine {
+	var out []Machine
+	for _, m := range machines {
+		if m.Ours && !slices.ContainsFunc(p.hosts, func(b binding) bool { return b.machine == m.ID }) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// unmark takes away attn's mark of p once machines, a good list asked at
+// asked, came late enough to show what the mark was made for, and shows no
+// machine of attn's.
+func (w *Watcher) unmark(ctx context.Context, p *watched, machines []Machine, asked time.Time) {
+	at, marked := w.marked(p)
+	if !marked || asked.Sub(at) <= markKept || slices.ContainsFunc(machines, func(m Machine) bool { return m.Ours }) {
+		return
+	}
+	if err := w.o.Marks.Clear(ctx, p.name, at); err != nil {
+		w.o.Log.Warn("can't take away the mark of a provider attn has no machine with; the next list tries again", "provider", p.name, "err", err)
+	}
+}
+
+// keep tells Kept of p's machines that no host names, where they changed
+// in anything but how long they have been as they are.
+func (w *Watcher) keep(p *watched, r *round, kept []Machine) {
+	slices.SortFunc(kept, func(a, b Machine) int { return cmp.Compare(a.ID, b.ID) })
+	if slices.EqualFunc(kept, r.kept, func(a, b Machine) bool {
+		return a.ID == b.ID && a.State == b.State && a.Location == b.Location && a.Kind == b.Kind
+	}) {
+		return
+	}
+	r.kept = kept
+	w.o.Log.Info("machines attn made that no host holds", "provider", p.name, "machines", len(kept))
+	if w.o.Kept != nil {
+		w.o.Kept(p.name, slices.Clone(kept))
+	}
 }
 
 // failed counts a failed list, opens the breaker after breakAfter in a
@@ -442,7 +547,8 @@ func (w *Watcher) put(p *watched, host string, seen Seen) {
 // its machine is starting or missing, 10 s; with a host connecting, or
 // offline with its machine running, or unknown while lists name it, a
 // minute; else five, as asleep, stopped and missing change only when
-// someone acts, and an unlisted machine won't come back by listing sooner.
+// someone acts, an unlisted machine won't come back by listing sooner, and
+// a machine no host holds only waits for you.
 // Every replaces each where set.
 func (w *Watcher) wellEvery(p *watched, r *round) time.Duration {
 	if r.burstHost != "" {

@@ -71,6 +71,7 @@ build:
 test:
 	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) ./...
 	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=attnfake ./internal/provider/...
+	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=attnfake -run='^TestProvidersBuiltIn$$' ./internal/api
 
 ## test-e2e: run the end-to-end test (builds attn, drives it against a fake claude)
 .PHONY: test-e2e

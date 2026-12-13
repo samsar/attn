@@ -295,7 +295,7 @@ func TestAProviderSSHHostIsUpgraded(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := newGate(provider.ForHosts(nil, config.Providers{}, nil, slog.New(slog.DiscardHandler)))
-	g.watch(slog.New(slog.DiscardHandler))
+	g.watch(h, slog.New(slog.DiscardHandler))
 	r := &remotes{opts: Options{Home: h, Executable: model.Executable{Path: os.Args[0]}}, attn: "c-0123456789ab", log: slog.New(slog.DiscardHandler)}
 	host := config.Host{Name: "box", Provider: "exe", Machine: "box"}
 	m := r.machine(g, host)
@@ -352,7 +352,7 @@ func TestHostsServeTheMachine(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := make(chan struct{}, 2)
 		go func() { _ = served.Run(ctx); ran <- struct{}{} }()
-		go func() { g.Run(ctx); ran <- struct{}{} }()
+		go func() { g.Run(ctx, func() {}); ran <- struct{}{} }()
 		synctest.Wait()
 		list := hosts.Hosts()
 		byName := map[string]model.Host{}
@@ -498,7 +498,7 @@ func TestADropWaitsForANewerList(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		var running sync.WaitGroup
 		running.Go(func() { _ = srv.Serve(ctx, served) })
-		running.Go(func() { g.Run(ctx) })
+		running.Go(func() { g.Run(ctx, func() {}) })
 		running.Go(func() { _ = m.Run(ctx) })
 		defer func() {
 			cancel()

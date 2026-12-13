@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/sshconn"
@@ -38,16 +41,52 @@ type gate struct {
 	// unread is why config.yaml's hosts: can't be read, while the hosts
 	// attn.db knows are held as placeholders.
 	unread error
+	// changed is told once the machines no host holds change, set as Run
+	// begins.
+	changed func()
+
+	mu sync.Mutex
+	// kept is the machines this attn made that no host holds, by provider.
+	kept map[string][]provider.Machine
 }
 
 // newGate is a gate for set's provider hosts, none held yet.
 func newGate(set *provider.Set) *gate {
-	return &gate{set: set, machines: provider.NewMachines(), hosts: map[string]*machineHost{}}
+	return &gate{set: set, machines: provider.NewMachines(), hosts: map[string]*machineHost{}, changed: func() {}, kept: map[string][]provider.Machine{}}
 }
 
-// watch makes the gate's watcher, once every host is held.
-func (g *gate) watch(log *slog.Logger) {
-	g.watcher = g.set.Watcher(provider.WatchOptions{Machines: g.machines, Connection: g.connection, Log: log, Every: watchEvery})
+// watch makes the gate's watcher, once every host is held. While
+// config.yaml's hosts: can't be read, what they hold isn't known, so no
+// machine is looked for beyond them.
+func (g *gate) watch(h home.Home, log *slog.Logger) {
+	o := provider.WatchOptions{Machines: g.machines, Connection: g.connection, Log: log, Every: watchEvery}
+	if g.unread == nil {
+		o.Marks, o.Kept = marks{home: h}, g.keep
+	}
+	g.watcher = g.set.Watcher(o)
+}
+
+// keep takes in a provider's machines that this attn made and no host
+// holds.
+func (g *gate) keep(name string, machines []provider.Machine) {
+	g.mu.Lock()
+	g.kept[name] = machines
+	g.mu.Unlock()
+	g.changed()
+}
+
+// Kept is the machines this attn made that no host holds, as their
+// providers last listed them, by provider and id.
+func (g *gate) Kept() []model.KeptMachine {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []model.KeptMachine
+	for _, name := range slices.Sorted(maps.Keys(g.kept)) {
+		for _, m := range g.kept[name] {
+			out = append(out, model.KeptMachine{Provider: name, Machine: m.ID, Name: provider.MadeFor(m.ID), State: m.State, Location: m.Location, Kind: m.Kind})
+		}
+	}
+	return out
 }
 
 // connection is host's connection, as its node answers.
@@ -58,8 +97,12 @@ func (g *gate) connection(host string) model.HostState {
 	return model.HostOffline
 }
 
-// Run lists the providers until ctx ends.
-func (g *gate) Run(ctx context.Context) { g.watcher.Run(ctx) }
+// Run lists the providers until ctx ends, telling changed of each change
+// of the machines no host holds.
+func (g *gate) Run(ctx context.Context, changed func()) {
+	g.changed = changed
+	g.watcher.Run(ctx)
+}
 
 // Reach is host's reach as the gate dials it: its ssh: override, else
 // its provider's, while its machine runs.

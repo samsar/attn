@@ -29,14 +29,15 @@ import (
 // machinesFleet is the daemon's hosts as a test sets them, by name: its
 // provider hosts' reaches while their machines run, held offline but
 // where unheld names one the gate dials though it isn't connected (as one
-// with nothing of attn's there), and a hook a look runs, as the watcher
-// would list.
+// with nothing of attn's there), a hook a look runs, as the watcher would
+// list, and the machines attn made that none of them holds.
 type machinesFleet struct {
 	mu      sync.Mutex
 	hosts   []model.Host
 	reaches map[string]provider.Reach
 	unheld  map[string]bool
 	looked  func(host string)
+	kept    []model.KeptMachine
 }
 
 func (*machinesFleet) For(string) (node.Node, bool) { return nil, false }
@@ -72,6 +73,8 @@ func (f *machinesFleet) Reach(host string) (provider.Reach, error) {
 	}
 	return provider.Reach{}, fmt.Errorf("%w: %s", api.ErrNoHost, host)
 }
+
+func (f *machinesFleet) Kept() []model.KeptMachine { return f.kept }
 
 func (f *machinesFleet) Look(host string) error {
 	if f.looked != nil {

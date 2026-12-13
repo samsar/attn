@@ -15,8 +15,10 @@ import (
 type option struct {
 	flag  string
 	check func(string) bool
-	// bare passes the flag alone for a true value.
-	bare bool
+	// bare passes the flag alone for a true value; words say what it means
+	// to one offered it.
+	bare  bool
+	words string
 }
 
 var (
@@ -26,8 +28,9 @@ var (
 
 // options are the ones attn passes to new, by name.
 var options = map[string]option{
-	"standalone": {flag: "--standalone", check: func(v string) bool { return v == "true" }, bare: true},
-	"image":      {flag: "--image", check: imageName.MatchString},
+	"standalone": {flag: "--standalone", check: func(v string) bool { return v == "true" }, bare: true,
+		words: "billed by the second while it runs, not for CPU and memory while paused; your plan must allow it"},
+	"image": {flag: "--image", check: imageName.MatchString},
 	"cpu": {flag: "--cpu", check: func(v string) bool {
 		n, err := strconv.Atoi(v)
 		return err == nil && n >= 1 && n <= 32 && strconv.Itoa(n) == v
@@ -35,6 +38,18 @@ var options = map[string]option{
 	"memory": {flag: "--memory", check: size.MatchString},
 	"disk":   {flag: "--disk", check: size.MatchString},
 	"egress": {flag: "--egress", check: func(v string) bool { return v == "all" || v == "integrations" }},
+}
+
+// Options are new's flags a person may turn on; the options that take a
+// value stay --option's.
+func (*Exe) Options() []provider.Option {
+	var flags []provider.Option
+	for _, name := range slices.Sorted(maps.Keys(options)) {
+		if o := options[name]; o.bare {
+			flags = append(flags, provider.Option{Name: name, Kind: provider.OptionFlag, Words: o.words})
+		}
+	}
+	return flags
 }
 
 // refusedOptions are new's options attn never passes: each can carry a

@@ -198,10 +198,10 @@ func nodeID(h home.Home) (string, error) {
 	return keptID(h.NodeIDFile(), "n-", servedID, "node")
 }
 
-// AttnID returns this attn's id, minted when the daemon first holds a
-// host, or attn host add first puts attn on one, and kept in the home's id
-// file (0600). A host's node follows the attn that first acknowledges its
-// log, by this id, and refuses others.
+// AttnID returns this attn's id, minted as the daemon first starts in the
+// home and kept in its id file (0600). A host's node follows the attn that
+// first acknowledges its log, by this id, and refuses others; a provider
+// tells the machines this attn made by it.
 func AttnID(h home.Home) (string, error) {
 	return keptID(h.AttnIDFile(), "c-", attnIDs, "attn")
 }

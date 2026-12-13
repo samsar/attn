@@ -103,8 +103,15 @@ func (h Home) NodeBootFile() string      { return filepath.Join(h.NodeDir(), "bo
 func (h Home) AttnIDFile() string { return filepath.Join(h.Path, "id") }
 
 // SSHDir holds the control sockets of attn's ssh connections, and the
-// lock that serializes changing each ssh host.
+// locks that serialize changing each host and making each provider's
+// machines.
 func (h Home) SSHDir() string { return filepath.Join(h.Path, "ssh") }
+
+// Made marks that attn made a machine with a provider, or set out to, and
+// may have left one there: an empty file in MadeDir, its time the last
+// create's.
+func (h Home) Made(provider string) string { return filepath.Join(h.MadeDir(), provider) }
+func (h Home) MadeDir() string             { return filepath.Join(h.Path, "made") }
 
 // Paths of a home attn put on a host: each build it pushed, in a directory
 // named by its hash (BuildsDir), Bin, a symlink to the current one, and

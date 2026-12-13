@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -24,6 +25,8 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/exe"
+	"github.com/samsar/attn/internal/provider/providertest"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
@@ -659,8 +662,9 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	record(http.MethodGet, "/v1/hosts")
 	// attn doctor as the daemon runs it, here none: its finding says so.
 	record(http.MethodGet, "/v1/doctor")
-	fleet := newFixture(t, func(o *Options) { o.Hosts, o.Machines = specHosts{}, specMachines{} })
+	fleet := newFixture(t, func(o *Options) { o.Hosts, o.Machines, o.Providers = specHosts{}, specMachines{}, specProviders() })
 	recordRec(http.MethodGet, "/v1/hosts", fleet.do(t, http.MethodGet, "/v1/hosts", nil))
+	recordRec(http.MethodGet, "/v1/providers", fleet.do(t, http.MethodGet, "/v1/providers", nil))
 	// A provider host's machine: its reach while it runs, none while it
 	// sleeps, none for an ssh: host, this Mac or no host; a look; and
 	// forget, for a machine missing and one that isn't.
@@ -791,6 +795,23 @@ func (specMachines) Reach(host string) (provider.Reach, error) {
 		return provider.Reach{}, &NoReachError{Why: "sb is asleep since 10:42: attn host start sb wakes it"}
 	}
 	return provider.Reach{}, specMachines{}.Look(host)
+}
+
+func (specMachines) Kept() []model.KeptMachine {
+	return []model.KeptMachine{
+		{Provider: "exe", Machine: "sb3-3fa9c2", Name: "sb3", State: model.MachineAsleep, Location: "sb3-3fa9c2 (lon)", Kind: "standalone"},
+		{Provider: "fx", Machine: "odd", State: model.MachineUnknown},
+	}
+}
+
+// specProviders is exe, with a flag a form offers, and fx, which makes no
+// machines.
+func specProviders() []*provider.Calls {
+	log := slog.New(slog.DiscardHandler)
+	return []*provider.Calls{
+		provider.NewCalls("exe", exe.New(exe.Options{Log: log}), log),
+		provider.NewCalls("fx", &providertest.Fake{About: provider.Info{Name: "fx", Capabilities: []provider.Verb{provider.VerbStop}}}, log),
+	}
 }
 
 func (specMachines) Look(host string) error {

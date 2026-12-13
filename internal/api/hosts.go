@@ -44,6 +44,8 @@ type Machines interface {
 	Reach(host string) (provider.Reach, error)
 	// Look lists host's provider now.
 	Look(host string) error
+	// Kept is the machines this attn made that no host holds.
+	Kept() []model.KeptMachine
 }
 
 // notAnsweringRetrySeconds is the Retry-After for a host that isn't
@@ -51,9 +53,39 @@ type Machines interface {
 const notAnsweringRetrySeconds = 5
 
 // hosts is GET /v1/hosts: every host the daemon holds, local first, and how
-// each is answering.
+// each is answering; and the machines attn made that none of them holds.
 func (s *Server) hosts(w http.ResponseWriter, r *http.Request) {
-	s.writeJSON(w, r, model.Hosts{Hosts: s.hostList()})
+	hosts := model.Hosts{Hosts: s.hostList()}
+	if s.opts.Machines != nil {
+		hosts.Kept = s.opts.Machines.Kept()
+	}
+	s.writeJSON(w, r, hosts)
+}
+
+// providers is GET /v1/providers: the providers built into this attn, what
+// each can do, and what a form may offer of a new machine there. It runs
+// no process: what a provider says of itself is in its code.
+func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
+	out := model.Providers{Providers: make([]model.Provider, 0, len(s.opts.Providers))}
+	for _, c := range s.opts.Providers {
+		info, err := c.Info(r.Context())
+		if err != nil {
+			s.log.Warn("a provider doesn't say what it is; it is left out", "provider", c.Name(), "err", err)
+			continue
+		}
+		p := model.Provider{Name: c.Name(), Capabilities: make([]string, 0, len(info.Capabilities))}
+		for _, v := range info.Capabilities {
+			p.Capabilities = append(p.Capabilities, string(v))
+		}
+		if p.Creates() {
+			p.MaxCreated = provider.MaxCreated
+		}
+		for _, o := range c.Options() {
+			p.Options = append(p.Options, model.ProviderOption{Name: o.Name, Kind: string(o.Kind), Words: o.Words})
+		}
+		out.Providers = append(out.Providers, p)
+	}
+	s.writeJSON(w, r, out)
 }
 
 // hostList is every host, local first; just the daemon's own node when it

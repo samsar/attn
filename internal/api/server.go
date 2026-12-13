@@ -16,6 +16,7 @@ import (
 	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/stats"
 	"github.com/samsar/attn/internal/store"
@@ -54,11 +55,13 @@ type Options struct {
 	Node node.Node
 	// Hosts is the nodes Node holds, its own among them, which a host's agents
 	// are read from; nil for a Node that holds none. Machines is its
-	// provider hosts; nil where it holds no host.
-	Hosts    Hosts
-	Machines Machines
-	State    *state.State
-	Keys     Keys
+	// provider hosts; nil where it holds no host. Providers is the providers
+	// built in, in the order to serve them.
+	Hosts     Hosts
+	Machines  Machines
+	Providers []*provider.Calls
+	State     *state.State
+	Keys      Keys
 	// Health is the daemon's identity, served by /v1/healthz.
 	Health model.Health
 	Log    *slog.Logger

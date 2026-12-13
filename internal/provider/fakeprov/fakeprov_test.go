@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/provider"
@@ -117,17 +119,66 @@ func TestTheLifecycleWritesTheFile(t *testing.T) {
 	}
 }
 
+// Create adds a machine as the file's new says, attn's, the rest of the
+// file as it was; asked again by name it answers the one there, however it
+// is by then, and refuses one attn didn't make, or any where the file has
+// no new. Destroy takes one out; one gone is done.
+func TestCreateAndDestroy(t *testing.T) {
+	path := machinesAt(t)
+	c := calls(fakeprov.New(path))
+	ctx := t.Context()
+	if _, err := c.Create(ctx, provider.Spec{Name: "sb3-3fa9c2"}); provider.TypeOf(err) != provider.Refused ||
+		!strings.Contains(err.Error(), "the fake provider's file has no new: to make machines from") {
+		t.Errorf("a create without new: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != file {
+		t.Errorf("a refused create wrote %s (%v)", b, err)
+	}
+	withNew := strings.TrimSuffix(file, "}") + `,"new":{"state":"starting","dial":["/opt/test/dial","new"]}}`
+	if err := os.WriteFile(path, []byte(withNew), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := provider.Machine{ID: "sb3-3fa9c2", Name: "sb3-3fa9c2", State: model.MachineStarting, Ours: true}
+	if m, err := c.Create(ctx, provider.Spec{Name: "sb3-3fa9c2"}); err != nil || m != want {
+		t.Errorf("Create = %+v, %v; want %+v", m, err, want)
+	}
+	if r, err := c.Reach(ctx, "", "sb3-3fa9c2"); err != nil || r.Exec == nil || !slices.Equal(r.Exec.Dial, []string{"/opt/test/dial", "new"}) {
+		t.Errorf("its reach %+v, %v", r, err)
+	}
+	if err := c.Start(ctx, "", "sb3-3fa9c2"); err != nil {
+		t.Fatal(err)
+	}
+	want.State = model.MachineRunning
+	if m, err := c.Create(ctx, provider.Spec{Name: "sb3-3fa9c2"}); err != nil || m != want {
+		t.Errorf("a create again = %+v, %v; want %+v", m, err, want)
+	}
+	if _, err := c.Create(ctx, provider.Spec{Name: "sb1"}); provider.TypeOf(err) != provider.Refused {
+		t.Errorf("a create of a machine attn didn't make: %v, want refused", err)
+	}
+	if ms, err := c.List(ctx); err != nil || len(ms) != 3 || ms[0].Ours || ms[2] != want {
+		t.Errorf("List = %+v, %v; want sb1, sb2 and the one made", ms, err)
+	}
+	for range 2 {
+		if err := c.Destroy(ctx, "", "sb3-3fa9c2"); err != nil {
+			t.Errorf("Destroy: %v", err)
+		}
+	}
+	if ms, err := c.List(ctx); err != nil || len(ms) != 2 {
+		t.Errorf("List after its destroy = %+v, %v", ms, err)
+	}
+}
+
 // It says a pause keeps a machine's memory and a stop keeps nothing, and
-// has no create, destroy or extend.
+// has no extend.
 func TestInfo(t *testing.T) {
 	c := calls(fakeprov.New(machinesAt(t)))
 	info, err := c.Info(t.Context())
 	if err != nil || info.Name != fakeprov.Name || info.Facts.PauseKeeps != "memory" || info.Facts.StopKeeps != "nothing" ||
-		!slices.Equal(info.Capabilities, []provider.Verb{provider.VerbStart, provider.VerbPause, provider.VerbStop}) {
+		!slices.Equal(info.Capabilities, []provider.Verb{provider.VerbCreate, provider.VerbStart, provider.VerbPause, provider.VerbStop, provider.VerbDestroy}) {
 		t.Errorf("Info = %+v, %v", info, err)
 	}
-	if _, err := c.Create(t.Context(), provider.Spec{Name: "sb3"}); provider.TypeOf(err) != provider.Unsupported {
-		t.Errorf("Create: %v, want unsupported", err)
+	if err := c.Extend(t.Context(), "", "sb1", time.Hour); provider.TypeOf(err) != provider.Unsupported {
+		t.Errorf("Extend: %v, want unsupported", err)
 	}
 }
 

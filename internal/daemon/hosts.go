@@ -39,15 +39,16 @@ type heldHosts interface {
 // withHosts returns the node the daemon serves: n alone, or n in a fleet
 // with each host config.yaml names (read once at startup, hosts: and
 // providers: together); the fleet the API lists hosts from; and the gate
-// its provider hosts are held through, nil where config.yaml names none.
-// Each host's log is read from the position attn.db records, acknowledged
-// as this attn (attnID). While hosts: can't be read, the hosts db already
-// knows are held as placeholders that never answer, so their agents stay
-// unknown instead of ending as they would for a host config.yaml no longer
-// names. A host of a provider this build lacks is held the same way,
-// alone. No provider is asked anything as the daemon starts: a provider
-// host is held offline until the gate's watcher, which the daemon starts
-// once its hosts are held, hears its machine runs. An ssh host's node is
+// its provider hosts are held through, which also watches for the machines
+// attn made that no host holds. Each host's log is read from the position
+// attn.db records, acknowledged as this attn (attnID). While hosts: can't
+// be read, the hosts db already knows are held as placeholders that never
+// answer, so their agents stay unknown instead of ending as they would for
+// a host config.yaml no longer names, and no machine is said to be held by
+// none. A host of a provider this build lacks is held the same way, alone.
+// No provider is asked anything as the daemon starts: a provider host is
+// held offline until the gate's watcher, which the daemon starts once its
+// hosts are held, hears its machine runs. An ssh host's node is
 // kept at this Mac's Linux build, found beside the daemon's file as it
 // starts.
 func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger) (node.Node, *fleet.Fleet, *gate, error) {
@@ -63,14 +64,12 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 	f := fleet.New(n, localHost(n.Info(), opts.Executable.Path, started, log), log)
 	read := config.ReadStartup(opts.Home.Config())
 	hosts, unread := read.Hosts, read.Unread
-	var id string
-	if len(hosts) > 0 {
-		var err error
-		if id, err = AttnID(opts.Home); err != nil {
-			return nil, nil, nil, err
-		}
+	id, err := AttnID(opts.Home)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	set := provider.ForHosts(hosts, read.Providers, builtIn(id), log)
+	g := newGate(set)
 	log.Info("providers read", "hands_off", set.HandsOff(), "blocks", read.Providers.Blocks, "lacking", lacking(set, hosts))
 	if unread != nil {
 		names, err := heldBy(ctx, db)
@@ -83,26 +82,20 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 		}
 		log.Warn("config.yaml's hosts: can't be read; the hosts attn.db has agents on are held, not answering, until it can",
 			"problem", unread.String(), "hosts", len(names))
+		g.unread = fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)
 	}
 	if len(hosts) == 0 {
-		return n, f, nil, nil
-	}
-	if id == "" {
-		var err error
-		if id, err = AttnID(opts.Home); err != nil {
-			return nil, nil, nil, err
-		}
+		g.watch(opts.Home, log)
+		return n, f, g, nil
 	}
 	if err := knownNodes(ctx, db, f); err != nil {
 		return nil, nil, nil, err
 	}
 	r := remotes{opts: opts, attn: id, env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
-	g := newGate(set)
 	for _, h := range hosts {
 		_, lacks := set.Lacking(h.Name)
 		switch {
 		case unread != nil:
-			g.unread = fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)
 			f.Hold(r.offline(h, model.HostKindExec, g.unread))
 		case h.Provider != "" && !lacks:
 			f.Hold(r.machine(g, h))
@@ -110,7 +103,7 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 			f.Hold(r.held(set, h))
 		}
 	}
-	g.watch(log)
+	g.watch(opts.Home, log)
 	log.Info("holding hosts beside this Mac's node", "hosts", len(hosts), "attn", id)
 	return f, f, g, nil
 }

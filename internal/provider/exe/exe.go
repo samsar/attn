@@ -27,7 +27,7 @@ import (
 )
 
 // Name is exe.dev's name in config.yaml.
-const Name = "exe"
+const Name = model.ProviderExe
 
 // What exe.dev's machines do, each kept here alone. A pause keeps memory
 // (exe.dev's help: pause snapshots RAM to disk); nothing pauses a VM by

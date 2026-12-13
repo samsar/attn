@@ -68,6 +68,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/hosts/{name}/reach", s.hostReach},
 		{http.MethodPost, "/v1/hosts/{name}/look", s.lookHost},
 		{http.MethodPost, "/v1/hosts/{name}/forget", s.forgetHost},
+		{http.MethodGet, "/v1/providers", s.providers},
 		{http.MethodGet, "/v1/doctor", s.doctor},
 		{http.MethodGet, "/v1/stats/" + model.StatsTime, s.statsOf(model.StatsTime)},
 		{http.MethodGet, "/v1/stats/" + model.StatsWaits, s.statsOf(model.StatsWaits)},

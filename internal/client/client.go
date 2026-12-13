@@ -182,6 +182,13 @@ func (c *Client) Hosts(ctx context.Context) (model.Hosts, error) {
 	return h, err
 }
 
+// Providers is the providers built into the daemon.
+func (c *Client) Providers(ctx context.Context) (model.Providers, error) {
+	var p model.Providers
+	err := c.get(ctx, requestTimeout, "/v1/providers", &p)
+	return p, err
+}
+
 // HostReach is how the daemon reaches provider host name's machine while
 // it runs: an *APIError with model.ProblemNoReach while it has no way in,
 // and model.ProblemNotAMachine for an ssh: or exec: host.

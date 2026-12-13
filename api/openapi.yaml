@@ -2298,7 +2298,8 @@ paths:
         they stay on the board as unknown, saying since when. Its node
         keeps a log of what its sessions do, which attn reads once it is
         back, so nothing they did meanwhile is lost; a gap in it is said
-        here. Answered without a poll.
+        here. Beside the hosts, the machines this attn made that none of
+        them holds (`kept`). Answered without a poll.
       responses:
         "200":
           description: The hosts.
@@ -2413,6 +2414,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/providers:
+    get:
+      operationId: providers
+      summary: The providers of machines built into attn
+      description: |
+        Each provider built into this daemon, by name: what it can do, how
+        many machines attn makes there at most, and the options a form may
+        offer for a new one. `attn host new` makes one. It asks no provider
+        anything: what each says is in attn.
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Providers"
         default:
           $ref: "#/components/responses/Problem"
   /v1/doctor:
@@ -5205,6 +5224,79 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Host"
+        kept:
+          type: array
+          description: |
+            The machines this attn made that no host holds, as an `attn host
+            new` that failed or was cut off leaves them, as their providers
+            last listed them; absent where there is none. A provider no host
+            names is listed only while attn may have left a machine there.
+          items:
+            $ref: "#/components/schemas/KeptMachine"
+    KeptMachine:
+      type: object
+      required: [provider, machine, state]
+      properties:
+        provider:
+          type: string
+          description: Its provider (`exe`).
+        machine:
+          type: string
+          description: The provider's name for it (`sb3-3fa9c2`).
+        name:
+          type: string
+          description: The host it was made for (`sb3`), which `attn host new` goes on with it as; absent where its name doesn't say.
+        state:
+          type: string
+          enum: [running, starting, asleep, stopped, missing, error, unknown]
+          description: Its state, as its provider last said.
+        location:
+          type: string
+          description: Where it is, in its provider's words (`sb3-3fa9c2 (lon)`).
+        kind:
+          type: string
+          description: What kind of machine it is, in its provider's words (`standalone`).
+    Providers:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Provider"
+    Provider:
+      type: object
+      required: [name, capabilities]
+      properties:
+        name:
+          type: string
+          description: Its name, as config.yaml's `provider:` gives it (`exe`).
+        capabilities:
+          type: array
+          description: What it can do with a machine beside listing and reaching it.
+          items:
+            type: string
+            enum: [create, start, pause, stop, destroy, extend]
+        max_created:
+          type: integer
+          description: How many machines attn makes there at most; absent where it makes none.
+        options:
+          type: array
+          description: The options a form may offer for a new machine, beside those only `attn host new --option` takes; absent where there is none.
+          items:
+            type: object
+            required: [name, kind, words]
+            properties:
+              name:
+                type: string
+                description: The option's name, as `--option` takes it (`standalone`).
+              kind:
+                type: string
+                enum: [flag]
+                description: What it takes, `flag` for one that is on (`true`) or not given. Clients leave out a kind they don't know.
+              words:
+                type: string
+                description: What it means, in a line.
     ProviderReach:
       type: object
       description: How attn reaches a machine, by ssh or by a command; one of the two.

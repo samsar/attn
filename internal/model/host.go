@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -220,9 +221,24 @@ type HostNode struct {
 	SkewMS  int64  `json:"skew_ms"`
 }
 
-// Hosts is GET /v1/hosts, local first.
+// Hosts is GET /v1/hosts, local first, and the machines attn made that
+// none of them holds.
 type Hosts struct {
-	Hosts []Host `json:"hosts"`
+	Hosts []Host        `json:"hosts"`
+	Kept  []KeptMachine `json:"kept,omitempty"`
+}
+
+// KeptMachine is a provider's machine this attn made that no host holds,
+// as a put that failed or was cut off leaves it: it may be billing with
+// nothing else pointing at it. Name is the host it was made for, "" where
+// its id doesn't say; the rest is as its provider last said.
+type KeptMachine struct {
+	Provider string       `json:"provider"`
+	Machine  string       `json:"machine"`
+	Name     string       `json:"name,omitempty"`
+	State    MachineState `json:"state"`
+	Location string       `json:"location,omitempty"`
+	Kind     string       `json:"kind,omitempty"`
 }
 
 // HostForgotten is POST /v1/hosts/{name}/forget's answer: the host whose
@@ -307,6 +323,30 @@ func (h Host) MachineWords() string {
 		words = append(words, "attn's")
 	}
 	return strings.Join(words, " · ")
+}
+
+// ProviderExe is exe.dev, as config.yaml's provider: names it.
+const ProviderExe = "exe"
+
+// RemovalWords is how a provider's machine is removed without attn: ssh
+// exe.dev rm sb3-3fa9c2 removes it.
+func RemovalWords(provider, machine string) string {
+	if provider == ProviderExe {
+		return "ssh exe.dev rm " + machine + " removes it"
+	}
+	return provider + "'s own tools remove it"
+}
+
+// Words says k, and both ways on: exe keeps sb3-3fa9c2 (lon), which attn
+// made and no host holds: attn host new sb3 exe goes on with it, or ssh
+// exe.dev rm sb3-3fa9c2 removes it.
+func (k KeptMachine) Words() string {
+	goesOn := "attn host new " + k.Name + " " + k.Provider + " goes on with it"
+	if k.Name == "" {
+		goesOn = "attn host add <name> " + k.Provider + " " + k.Machine + " holds it"
+	}
+	return fmt.Sprintf("%s keeps %s, which attn made and no host holds: %s, or %s", k.Provider, cmp.Or(k.Location, k.Machine), goesOn,
+		RemovalWords(k.Provider, k.Machine))
 }
 
 // Words says how a node is kept running: kept by systemd

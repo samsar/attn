@@ -29,6 +29,9 @@ func NewCalls(name string, p Provider, log *slog.Logger) *Calls {
 	return &Calls{name: name, p: p, log: log}
 }
 
+// Name is the provider's name, as config.yaml gives it.
+func (c *Calls) Name() string { return c.name }
+
 func (c *Calls) Info(ctx context.Context) (Info, error) {
 	var info Info
 	err := c.call(ctx, "", VerbInfo, func(ctx context.Context) (err error) {
@@ -126,6 +129,16 @@ func (c *Calls) CheckOptions(options map[string]string) error {
 		return typed(err)
 	}
 	return nil
+}
+
+// Options are the options the provider offers for a new machine, none where
+// it offers none. Like CheckOptions, it runs no process and logs nothing.
+func (c *Calls) Options() []Option {
+	o, ok := c.p.(OptionLister)
+	if !ok {
+		return nil
+	}
+	return o.Options()
 }
 
 func (c *Calls) Create(ctx context.Context, spec Spec) (Machine, error) {

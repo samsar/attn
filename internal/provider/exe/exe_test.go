@@ -485,6 +485,20 @@ func TestCreate(t *testing.T) {
 	}
 }
 
+// Of new's options, standalone alone is one a person turns on; each option
+// it offers is one new takes.
+func TestOptions(t *testing.T) {
+	e := New(Options{Log: slog.New(slog.DiscardHandler)})
+	want := []provider.Option{{Name: "standalone", Kind: provider.OptionFlag,
+		Words: "billed by the second while it runs, not for CPU and memory while paused; your plan must allow it"}}
+	if got := e.Options(); !slices.Equal(got, want) {
+		t.Errorf("options %+v, want %+v", got, want)
+	}
+	if err := e.CheckOptions(map[string]string{"standalone": "true"}); err != nil {
+		t.Error(err)
+	}
+}
+
 // Start of a running VM, pause of a paused one and destroy of one exe.dev
 // doesn't list, or is deleting, run nothing but the List; the rest run
 // their verb on the VM.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,8 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/provider"
+	"github.com/samsar/attn/internal/provider/builtins"
+	"github.com/samsar/attn/internal/provider/providertest"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
@@ -67,6 +72,74 @@ func TestHostsAlone(t *testing.T) {
 	if len(got.Hosts) != 1 || got.Hosts[0].Name != model.HostLocal || got.Hosts[0].Kind != model.HostKindLocal ||
 		got.Hosts[0].State != model.HostConnected || got.Hosts[0].Node == nil || *got.Hosts[0].Node != (model.HostNode{ID: "local", Machine: "test-mac"}) {
 		t.Errorf("hosts %+v", got)
+	}
+}
+
+// The machines attn made that no host holds are served beside the hosts,
+// and the key is absent where there is none.
+func TestKeptMachines(t *testing.T) {
+	f := newFixture(t, func(o *Options) { o.Hosts, o.Machines = specHosts{}, specMachines{} })
+	got := decode[model.Hosts](t, f.do(t, http.MethodGet, "/v1/hosts", nil), "application/json")
+	if len(got.Kept) != 2 || got.Kept[0] != (model.KeptMachine{Provider: "exe", Machine: "sb3-3fa9c2", Name: "sb3", State: model.MachineAsleep,
+		Location: "sb3-3fa9c2 (lon)", Kind: "standalone"}) || got.Kept[1].Name != "" {
+		t.Errorf("kept %+v", got.Kept)
+	}
+	for name, machines := range map[string]Machines{"no provider hosts": nil, "none kept": noneKept{}} {
+		f := newFixture(t, func(o *Options) { o.Hosts, o.Machines = specHosts{}, machines })
+		if rec := f.do(t, http.MethodGet, "/v1/hosts", nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "\"kept\":[") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+// noneKept is provider hosts beside which attn keeps no machine.
+type noneKept struct{ specMachines }
+
+func (noneKept) Kept() []model.KeptMachine { return nil }
+
+// GET /v1/providers is each provider built in, in the server's order: what
+// it can do, the ceiling where it makes machines, and the options a form
+// offers; it lists no machine. A provider that can't say what it is is
+// left out, and a server of none answers an empty list.
+func TestProviders(t *testing.T) {
+	lame := &providertest.Fake{Faults: map[provider.Verb]providertest.Fault{provider.VerbInfo: {Malformed: true}}}
+	made := &providertest.Fake{About: provider.Info{Name: "made", Capabilities: []provider.Verb{provider.VerbCreate, provider.VerbDestroy}}}
+	log := slog.New(slog.DiscardHandler)
+	f := newFixture(t, func(o *Options) {
+		o.Providers = append(specProviders(), provider.NewCalls("lame", lame, log), provider.NewCalls("made", made, log))
+	})
+	rec := f.do(t, http.MethodGet, "/v1/providers", nil)
+	want := `{"providers":[` +
+		`{"name":"exe","capabilities":["create","start","pause","destroy"],"max_created":3,"options":[{"name":"standalone","kind":"flag",` +
+		`"words":"billed by the second while it runs, not for CPU and memory while paused; your plan must allow it"}]},` +
+		`{"name":"fx","capabilities":["stop"]},{"name":"made","capabilities":["create","destroy"],"max_created":3}]}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Errorf("providers: %d\n%s\nwant\n%s", rec.Code, got, want)
+	}
+	if asked := made.Asked(); slices.Contains(asked, provider.VerbList) {
+		t.Errorf("the route asked %q", asked)
+	}
+	if rec := newFixture(t, nil).do(t, http.MethodGet, "/v1/providers", nil); strings.TrimSpace(rec.Body.String()) != `{"providers":[]}` {
+		t.Errorf("none built in: %s", rec.Body)
+	}
+}
+
+// GET /v1/providers serves the providers of this build, asking none a
+// call that runs a process.
+func TestProvidersBuiltIn(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	set := provider.ForHosts(nil, config.Providers{}, builtins.All(builtins.Options{Log: log}), log)
+	f := newFixture(t, func(o *Options) { o.Providers = set.BuiltIn() })
+	got := decode[model.Providers](t, f.do(t, http.MethodGet, "/v1/providers", nil), "application/json")
+	names := make([]string, 0, len(got.Providers))
+	for _, p := range got.Providers {
+		names = append(names, p.Name)
+		if !p.Creates() || p.MaxCreated != provider.MaxCreated {
+			t.Errorf("%+v", p)
+		}
+	}
+	if !slices.Equal(names, builtIn) {
+		t.Errorf("served %q, want %q", names, builtIn)
 	}
 }
 

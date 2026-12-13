@@ -174,10 +174,6 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	var machines api.Machines
-	if providers != nil {
-		machines = providers
-	}
 	st, err := newState(opts, db, started, n, desk.Home(), log)
 	if err != nil {
 		return err
@@ -196,11 +192,12 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	}
 
 	srv := api.New(api.Options{
-		Node:     n,
-		Hosts:    hosts,
-		Machines: machines,
-		State:    st,
-		Keys:     ks,
+		Node:      n,
+		Hosts:     hosts,
+		Machines:  providers,
+		Providers: providers.set.BuiltIn(),
+		State:     st,
+		Keys:      ks,
 		Health: model.Health{
 			Status: "ok", PID: os.Getpid(), Home: h.Path, Version: opts.Version, StartedAt: started,
 			Executable: &opts.Executable, Schema: schema,
@@ -233,9 +230,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// killed, so none runs beside its like.
 	background.Go(func() {
 		killLeftCalls(nodeCtx, log)
-		if providers != nil {
-			providers.Run(nodeCtx)
-		}
+		providers.Run(nodeCtx, srv.Notify)
 	})
 	background.Go(func() { srv.Follow(nodeCtx) })
 	background.Go(func() { srv.RunTimers(nodeCtx) })

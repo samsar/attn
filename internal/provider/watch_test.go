@@ -73,14 +73,92 @@ type watching struct {
 	machines *provider.Machines
 	conns    *connections
 	logs     *logBuffer
+	marks    *fakeMarks
+	// kept is what the watcher last told of each provider's machines no
+	// host holds, and told how often it did.
+	mu   sync.Mutex
+	kept map[string][]provider.Machine
+	told int
+}
+
+// keep takes in what the watcher tells Kept.
+func (w *watching) keep(name string, machines []provider.Machine) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.kept[name] = machines
+	w.told++
+}
+
+// tells is how often the watcher told Kept.
+func (w *watching) tells() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.told
+}
+
+// keeps is provider name's machines no host holds, as last told: sb3-3fa9c2 asleep.
+func (w *watching) keeps(name string) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ids := make([]string, 0, len(w.kept[name]))
+	for _, m := range w.kept[name] {
+		ids = append(ids, m.ID+" "+string(m.State))
+	}
+	return ids
+}
+
+// fakeMarks is attn's marks as a test sets them, failing with err, and
+// clearing with clearErr.
+type fakeMarks struct {
+	mu            sync.Mutex
+	at            map[string]time.Time
+	err, clearErr error
+	cleared       int
+}
+
+func (f *fakeMarks) mark(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.at[name] = time.Now()
+}
+
+func (f *fakeMarks) fail(err, clearErr error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err, f.clearErr = err, clearErr
+}
+
+// tries is how often a mark was to be taken away.
+func (f *fakeMarks) tries() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cleared
+}
+
+func (f *fakeMarks) At(name string) (time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at, ok := f.at[name]
+	return at, ok && f.err == nil, f.err
+}
+
+func (f *fakeMarks) Clear(_ context.Context, name string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared++
+	if f.clearErr == nil && f.at[name].Equal(at) {
+		delete(f.at, name)
+	}
+	return f.clearErr
 }
 
 func newWatching(hosts []config.Host, providers provider.Registry, every time.Duration) *watching {
 	logs := &logBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	set := provider.ForHosts(hosts, config.Providers{HandsOff: true}, providers, log)
-	w := &watching{machines: provider.NewMachines(), conns: &connections{}, logs: logs}
-	w.w = set.Watcher(provider.WatchOptions{Machines: w.machines, Connection: w.conns.of, Log: log, Every: every,
+	w := &watching{machines: provider.NewMachines(), conns: &connections{}, logs: logs, marks: &fakeMarks{at: map[string]time.Time{}},
+		kept: map[string][]provider.Machine{}}
+	w.w = set.Watcher(provider.WatchOptions{Machines: w.machines, Connection: w.conns.of, Marks: w.marks, Kept: w.keep, Log: log, Every: every,
 		Jitter: func(d time.Duration) time.Duration { return d }})
 	return w
 }

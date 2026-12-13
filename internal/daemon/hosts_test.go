@@ -72,10 +72,10 @@ func withHostsIn(t *testing.T, h home.Home, config string, db followed, logs io.
 	return served, hosts, n
 }
 
-// Without hosts: the daemon serves its own node and mints no id; with
-// them, a fleet holds each, connecting, and this attn's id is minted in
-// the home (id, 0600) and kept. The hosts list starts with this Mac's
-// node either way, with its build and hash.
+// Without hosts, the daemon serves its own node; with them, a fleet holds
+// each, connecting. This attn's id is minted in the home (id, 0600) either
+// way, and kept. The hosts list starts with this Mac's node either way,
+// with its build and hash.
 func TestWithHosts(t *testing.T) {
 	h := shortHome(t)
 	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
@@ -89,8 +89,9 @@ func TestWithHosts(t *testing.T) {
 	if list := hosts.Hosts(); len(list) != 1 || list[0].Name != model.HostLocal || list[0].Node == nil || list[0].Node.ID != "local" || list[0].Node.Hash == "" {
 		t.Errorf("hosts %+v", list)
 	}
-	if _, err := os.Stat(h.AttnIDFile()); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("an id minted without a host: %v", err)
+	id, err := os.ReadFile(h.AttnIDFile())
+	if err != nil || !regexp.MustCompile(`^c-[0-9a-f]{12}\n$`).Match(id) || fileMode(t, h.AttnIDFile()) != 0o600 {
+		t.Fatalf("this attn's id %q, %v", id, err)
 	}
 	served, hosts, n = withHostsIn(t, h, "hosts:\n  box:\n    exec: [/bin/false]\n", nil, logs)
 	if served == n {
@@ -98,10 +99,6 @@ func TestWithHosts(t *testing.T) {
 	}
 	if list := hosts.Hosts(); len(list) != 2 || list[1].Name != "box" || list[1].Kind != model.HostKindExec || list[1].State != model.HostConnecting {
 		t.Errorf("hosts %+v", list)
-	}
-	id, err := os.ReadFile(h.AttnIDFile())
-	if err != nil || !regexp.MustCompile(`^c-[0-9a-f]{12}\n$`).Match(id) || fileMode(t, h.AttnIDFile()) != 0o600 {
-		t.Fatalf("this attn's id %q, %v", id, err)
 	}
 	withHostsIn(t, h, "hosts:\n  box:\n    exec: [/bin/false]\n", nil, logs)
 	if again, err := os.ReadFile(h.AttnIDFile()); err != nil || string(again) != string(id) {

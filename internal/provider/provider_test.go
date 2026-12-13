@@ -200,10 +200,14 @@ type extras struct {
 
 func (e extras) Aliases(string) []string              { return e.aliases }
 func (e extras) CheckOptions(map[string]string) error { return e.refusal }
+func (extras) Options() []provider.Option             { return []provider.Option{sizeOption} }
+
+var sizeOption = provider.Option{Name: "big", Kind: provider.OptionFlag, Words: "twice the machine"}
 
 // A provider's aliases reach Calls only where config.yaml's ssh: would
-// take them, and its refusal of options typed, neither asking it
-// anything; a provider without either names none and refuses nothing.
+// take them, its refusal of options typed, and the options it offers as
+// they are, none asking it anything; a provider without them names none,
+// refuses nothing and offers nothing.
 func TestAliasesAndOptions(t *testing.T) {
 	f := fake()
 	calls := provider.NewCalls("fake", extras{Fake: f, aliases: []string{"vm+m1@vm.example", "-oProxyCommand=x", "m1 .example", "m1.example"},
@@ -215,11 +219,28 @@ func TestAliasesAndOptions(t *testing.T) {
 		t.Errorf("options: %v", err)
 	}
 	plain := provider.NewCalls("fake", f, slog.New(slog.DiscardHandler))
-	if plain.Aliases("m1") != nil || plain.CheckOptions(map[string]string{"size": "huge"}) != nil {
-		t.Error("a provider without them named aliases or refused options")
+	if got := calls.Options(); !slices.Equal(got, []provider.Option{sizeOption}) {
+		t.Errorf("options offered: %+v", got)
+	}
+	if plain.Aliases("m1") != nil || plain.CheckOptions(map[string]string{"size": "huge"}) != nil || plain.Options() != nil {
+		t.Error("a provider without them named aliases, or refused or offered options")
 	}
 	if asked := f.Asked(); len(asked) != 0 {
 		t.Errorf("asked %q", asked)
+	}
+}
+
+// BuiltIn is every provider built in, by name, whether or not a host names
+// it.
+func TestBuiltIn(t *testing.T) {
+	set := provider.ForHosts([]config.Host{{Name: "sb", Provider: "two", Machine: "m1"}, {Name: "box", SSH: "dev@box"}}, config.Providers{},
+		provider.Registry{"two": fake(), "one": fake()}, slog.New(slog.DiscardHandler))
+	names := make([]string, 0, 2)
+	for _, c := range set.BuiltIn() {
+		names = append(names, c.Name())
+	}
+	if !slices.Equal(names, []string{"one", "two"}) {
+		t.Errorf("built in: %q", names)
 	}
 }
 
