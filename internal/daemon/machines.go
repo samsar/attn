@@ -179,6 +179,12 @@ type machineConn struct {
 // clock is how a machine's since reads in its why: 10:42.
 const clock = "15:04"
 
+// by is t to the minute, for what happens by then: rounded up, so it is
+// never said to happen sooner than it does.
+func by(t time.Time) string {
+	return t.Add(time.Minute - time.Nanosecond).Truncate(time.Minute).Local().Format(clock)
+}
+
 // reach is the host's reach now, and the hold until it may change: its
 // ssh: override, else its provider's, while its provider says its machine
 // runs; else why it isn't dialed, a *wire.HeldError. A host that left
@@ -195,8 +201,7 @@ func (c *machineConn) reach() (until <-chan struct{}, r provider.Reach, err erro
 	if seen.Failing == "" && seen.At.Before(c.leftAt()) {
 		why := fmt.Sprintf("%s stopped answering: waiting for %s to say how its machine is", c.host.Name, c.host.Provider)
 		if seen.ListFailed != "" {
-			why += fmt.Sprintf("; attn asks %s again by %s, as the last list failed: %s", c.host.Provider, seen.NextList.Local().Format(clock),
-				seen.ListFailed)
+			why += fmt.Sprintf("; attn asks %s again by %s, as the last list failed: %s", c.host.Provider, by(seen.NextList), seen.ListFailed)
 		}
 		return newer, provider.Reach{}, &wire.HeldError{Why: why, Until: newer}
 	}

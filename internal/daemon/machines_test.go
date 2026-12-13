@@ -541,6 +541,20 @@ func TestADropWaitsForANewerList(t *testing.T) {
 	})
 }
 
+// When attn asks a provider again is said to the minute, never earlier than
+// it does.
+func TestBy(t *testing.T) {
+	at := func(s int, ns int) time.Time { return time.Date(2026, 12, 12, 18, 3, s, ns, time.Local) }
+	for _, c := range []struct {
+		t    time.Time
+		says string
+	}{{at(0, 0), "18:03"}, {at(0, 1), "18:04"}, {at(59, 0), "18:04"}, {at(60, 0), "18:04"}} {
+		if got := by(c.t); got != c.says {
+			t.Errorf("by %s: %s, want %s", c.t.Format(time.RFC3339Nano), got, c.says)
+		}
+	}
+}
+
 // A host that left connected waits for a list asked since, not one
 // asked before and answered after; while its provider fails, step 2's
 // rule holds instead: held where a dial may wake its machine, else dialed
@@ -562,7 +576,7 @@ func TestADropAndTheListsAround(t *testing.T) {
 			{"a list since that failed", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, ListFailed: "exe.dev unreachable",
 				NextList: time.Now().Add(2 * time.Minute)}, true,
 				"sb stopped answering: waiting for fake to say how its machine is; attn asks fake again by " +
-					time.Now().Add(2*time.Minute).Local().Format(clock) + ", as the last list failed: exe.dev unreachable"},
+					by(time.Now().Add(2*time.Minute)) + ", as the last list failed: exe.dev unreachable"},
 			{"failing, a dial may wake it", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, true,
 				"fake isn't answering (exe.dev unreachable); attn doesn't dial sb until it does"},
 			{"failing, a dial wakes nothing", provider.Seen{State: model.MachineRunning, At: before, Reach: noDial, Failing: "exe.dev unreachable"}, false, ""},
@@ -587,7 +601,7 @@ func TestADropAndTheListsAround(t *testing.T) {
 			ListFailed: "ssh: Could not resolve hostname exe.dev: nodename nor servname provided, or not known; " + strings.Repeat("and more words ", 6)})
 		g.run(t)
 		if why := g.remote.Status().Why; !strings.HasSuffix(why, "…") ||
-			!strings.Contains(why, "; attn asks fake again by "+next.Local().Format(clock)+", as the last list failed: ssh: Could not resolve") {
+			!strings.Contains(why, "; attn asks fake again by "+by(next)+", as the last list failed: ssh: Could not resolve") {
 			t.Errorf("a long failure, served: %q", why)
 		}
 	})

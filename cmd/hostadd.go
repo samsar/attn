@@ -586,12 +586,21 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 
 // heldConnected reports whether the daemon holds host name connected.
 func heldConnected(ctx context.Context, c *client.Client, name string) (bool, error) {
+	held, err := heldHost(ctx, c, name)
+	return held.State == model.HostConnected, err
+}
+
+// heldHost is host name as the daemon holds it, zero where it doesn't.
+func heldHost(ctx context.Context, c *client.Client, name string) (model.Host, error) {
 	held, err := c.Hosts(ctx)
 	if err != nil {
-		return false, err
+		return model.Host{}, err
 	}
 	i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == name })
-	return i >= 0 && held.Hosts[i].State == model.HostConnected, nil
+	if i < 0 {
+		return model.Host{}, nil
+	}
+	return held.Hosts[i], nil
 }
 
 // awaitHost waits up to wait for host name to be connected, and returns it

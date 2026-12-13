@@ -116,13 +116,15 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 		return taken
 	}
 	if i >= 0 {
-		connected, err := heldConnected(ctx, p.c, p.name)
+		held, err := heldHost(ctx, p.c, p.name)
 		switch {
 		case err != nil:
 			return err
-		case connected:
+		case held.State == model.HostConnected:
 			return fmt.Errorf("config.yaml names %s already, connected: attn host new makes a host by a new name; attn host add %s puts this one right",
 				p.name, p.name)
+		case slices.Contains(atRest, held.MachineState):
+			return fmt.Errorf("config.yaml holds %s, whose machine is %s", p.name, wayOn(held))
 		}
 	}
 	id, err := daemon.AttnID(h)
@@ -165,6 +167,19 @@ func (d deps) newHost(ctx context.Context, p putting, options map[string]string)
 			p.name, p.provider, removal(p.provider, p.machine))
 	}
 	return nil
+}
+
+// wayOn says the state h's machine is at rest in, and what moves it on.
+func wayOn(h model.Host) string {
+	switch h.MachineState {
+	case model.MachineAsleep:
+		return "asleep: attn host start " + h.Name + " wakes it"
+	case model.MachineMissing:
+		return "missing: attn host forget " + h.Name + " once it's gone"
+	case model.MachineError:
+		return "in error: attn doctor --host " + h.Name + " says more"
+	}
+	return string(h.MachineState) + ": attn host start " + h.Name + " starts it"
 }
 
 // cutOff is a machine attn made for p's name, <name>-<6 hex>, that an

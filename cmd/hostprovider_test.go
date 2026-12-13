@@ -480,11 +480,22 @@ func TestHostNewAgain(t *testing.T) {
 		{"attn's machine, held connected", held, []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")},
 			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}).Fake,
 			"config.yaml names sb1 already, connected: attn host new makes a host by a new name; attn host add sb1 puts this one right"},
+		{"attn's machine, asleep", held, []model.Host{sb1Host(model.HostOffline, model.MachineAsleep, "")},
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineAsleep, Ours: true}).Fake,
+			"config.yaml holds sb1, whose machine is asleep: attn host start sb1 wakes it"},
+		{"attn's machine, stopped", held, []model.Host{sb1Host(model.HostOffline, model.MachineStopped, "")},
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineStopped, Ours: true}).Fake,
+			"config.yaml holds sb1, whose machine is stopped: attn host start sb1 starts it"},
+		{"attn's machine, missing", held, []model.Host{sb1Host(model.HostOffline, model.MachineMissing, "")}, newExeFake().Fake,
+			"config.yaml holds sb1, whose machine is missing: attn host forget sb1 once it's gone"},
+		{"attn's machine, in error", held, []model.Host{sb1Host(model.HostOffline, model.MachineError, "")},
+			newExeFake(provider.Machine{ID: "sb1-0a1b2c", Name: "sb1-0a1b2c", State: model.MachineError, Ours: true}).Fake,
+			"config.yaml holds sb1, whose machine is in error: attn doctor --host sb1 says more"},
 	} {
 		c, path := providerCLI(t, r.yaml, &machinesFleet{hosts: r.held}, exeFake{Fake: r.exe}, newFakeSide())
 		if code := c.run("host", "new", "sb1", "exe"); code == 0 || !strings.Contains(c.stderr.String(), r.says) || len(c.side.reached) != 0 ||
-			readConfigFile(t, path) != r.yaml || slices.Contains(r.exe.Asked(), provider.VerbCreate) {
-			t.Errorf("%s: exit %d, %s", r.name, code, c.stderr.String())
+			readConfigFile(t, path) != r.yaml || slices.Contains(r.exe.Asked(), provider.VerbCreate) || len(c.paused) != 0 {
+			t.Errorf("%s: exit %d, %s; paused %v", r.name, code, c.stderr.String(), c.paused)
 		}
 	}
 	c, path = providerCLI(t, "", &machinesFleet{}, untagged{newExeFake()}, newFakeSide())
@@ -653,8 +664,7 @@ func sb1Host(conn model.HostState, machine model.MachineState, why string) model
 
 // attn host start and pause call exe under the host's lock, have the
 // daemon list it and wait for the host to stand as asked, saying where it
-// stands; a pause says how many agents it froze, once its provider took
-// it; stop, which exe lacks, is refused in its words; an ssh: host is no
+// stands; a pause says so once its provider took it; stop, which exe lacks, is refused in its words; an ssh: host is no
 // provider's.
 func TestHostLifecycle(t *testing.T) {
 	fleet := &machinesFleet{hosts: []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")}}
@@ -665,7 +675,7 @@ func TestHostLifecycle(t *testing.T) {
 	}
 	since := cliNow.Local().Format("15:04")
 	if code := c.run("host", "pause", "sb1"); code != 0 ||
-		c.stdout.String() != "sb1: paused, freezing 0 agents mid-turn; attn host start sb1 goes on with them\nsb1: asleep since "+since+", as exe says\n" {
+		c.stdout.String() != "sb1: paused; attn host start sb1 goes on with it\nsb1: asleep since "+since+", as exe says\n" {
 		t.Errorf("pause: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	fleet.looked = func(string) { fleet.set(sb1Host(model.HostConnected, model.MachineRunning, "")) }
@@ -711,6 +721,26 @@ func TestHostLifecycle(t *testing.T) {
 	if code := c.runIn(ctx, "host", "start", "sb1"); code == 0 || !strings.Contains(c.stdout.String(), "sb1: waiting while attn changes it already") ||
 		slices.Contains(exe.Asked()[before:], provider.VerbStart) {
 		t.Errorf("under another's lock: exit %d, %s%s; asked %q", code, c.stdout.String(), c.stderr.String(), exe.Asked()[before:])
+	}
+}
+
+// A pause says how many agents it froze mid-turn on the host, none where
+// none was, and that it may have where the agents can't be read.
+func TestPausedWords(t *testing.T) {
+	agents := []model.Agent{{Host: "sb1", State: model.StateRunning}, {Host: "sb1", State: model.StateRunning}, {Host: "sb1", State: model.StateWaiting},
+		{Host: "box", State: model.StateRunning}}
+	for _, r := range []struct {
+		host  string
+		known bool
+		says  string
+	}{
+		{"sb1", true, "paused, freezing 2 agents mid-turn; attn host start sb1 goes on with them"},
+		{"sb2", true, "paused; attn host start sb2 goes on with it"},
+		{"sb1", false, "paused, freezing its agents mid-turn; attn host start sb1 goes on with them"},
+	} {
+		if got := pausedWords(r.host, agents, r.known); got != r.says {
+			t.Errorf("%s, known %v: %q, want %q", r.host, r.known, got, r.says)
+		}
 	}
 }
 

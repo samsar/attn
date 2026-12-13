@@ -114,9 +114,10 @@ func (d deps) lifecycle(ctx context.Context, name string, verb provider.Verb) er
 	if err != nil {
 		return err
 	}
-	var midTurn string
+	var paused string
 	if verb == provider.VerbPause {
-		midTurn = turning(ctx, c, name)
+		list, err := c.Agents(ctx)
+		paused = pausedWords(name, list.Agents, err == nil)
 	}
 	lock, err := d.lockHost(ctx, h, name)
 	if err != nil {
@@ -135,7 +136,7 @@ func (d deps) lifecycle(ctx context.Context, name string, verb provider.Verb) er
 	}
 	log.Info("host "+string(verb), "host", name, "provider", host.Provider, "took", time.Since(start).Round(time.Millisecond).String())
 	if verb == provider.VerbPause {
-		fmt.Fprintf(d.stdout, "%s: paused, freezing %s mid-turn; attn host start %s goes on with them\n", name, midTurn, name)
+		fmt.Fprintf(d.stdout, "%s: %s\n", name, paused)
 	}
 	st, err := d.awaitMachine(ctx, c, name, verb)
 	if err != nil {
@@ -159,19 +160,24 @@ func instead(verb provider.Verb, info provider.Info) string {
 	return ""
 }
 
-// turning says how many of host's agents are mid-turn: 2 agents.
-func turning(ctx context.Context, c *client.Client, host string) string {
-	list, err := c.Agents(ctx)
-	if err != nil {
-		return "its agents"
-	}
+// pausedWords says host paused and what goes on with it, and how many of
+// agents, as they were before it, the pause froze mid-turn there; known is
+// whether they could be read.
+func pausedWords(host string, agents []model.Agent, known bool) string {
 	n := 0
-	for _, a := range list.Agents {
+	for _, a := range agents {
 		if a.Host == host && a.State == model.StateRunning {
 			n++
 		}
 	}
-	return plural(n, "agent", "agents")
+	frozen := "its agents"
+	switch {
+	case known && n == 0:
+		return "paused; attn host start " + host + " goes on with it"
+	case known:
+		frozen = plural(n, "agent", "agents")
+	}
+	return fmt.Sprintf("paused, freezing %s mid-turn; attn host start %s goes on with them", frozen, host)
 }
 
 // awaitMachine waits up to lifeWait for host name to stand as verb asks,
