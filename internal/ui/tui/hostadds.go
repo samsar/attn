@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -69,10 +70,12 @@ type hostToAdd struct {
 }
 
 // args is the attn command that adds h. One that goes on with a machine
-// takes no option for it.
+// names it and takes no option, so it makes no other where that one is gone.
 func (h hostToAdd) args() []string {
 	args := []string{"host", "new", h.name, h.provider}
-	if h.goesOn == "" {
+	if h.goesOn != "" {
+		args = append(args, "--machine", h.goesOn)
+	} else {
 		for _, flag := range h.flags {
 			args = append(args, "--option", flag+"=true")
 		}
@@ -99,9 +102,10 @@ type adder struct {
 	running *addRun
 }
 
-// addRun is an add's command, running or ended but not yet taken in.
+// addRun is the command that adds host, running or ended but not yet taken
+// in.
 type addRun struct {
-	name  string
+	host  hostToAdd
 	child Child
 	said  *saidSoFar
 	ended chan struct{} // closed once it ended, err how
@@ -130,7 +134,7 @@ func (d *adder) start(h hostToAdd) (*addRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	run := &addRun{name: h.name, child: child, said: said, ended: make(chan struct{})}
+	run := &addRun{host: h, child: child, said: said, ended: make(chan struct{})}
 	d.running = run
 	go func() {
 		defer close(run.ended)
@@ -161,30 +165,35 @@ func (d *adder) cutOff() (string, error) {
 		return "", nil
 	}
 	d.running = nil
-	err := r.child.Interrupt()
+	err, killed := r.child.Interrupt(), false
 	select {
 	case <-r.ended:
 	case <-time.After(cutOffWait):
-		err = errors.Join(err, r.child.Kill())
+		err, killed = errors.Join(err, r.child.Kill()), true
 		<-r.ended
 	}
-	return r.leftWords(), err
+	return r.leftWords(killed), err
 }
 
 // leftWords says where a command cut off left its add: sb3 was being added
-// and was cut off: exe's machine sb3-3fa9c2 is kept, …
-func (r *addRun) leftWords() string {
-	if r.err == nil {
-		return r.name + " was added"
-	}
-	words, said := r.name+" was being added and was cut off", r.said.read()
-	if rest, ok := strings.CutPrefix(said.last, "cut off"); ok {
+// and was cut off: exe's machine sb3-3fa9c2 is kept, … One killed before it
+// said so may have made a machine all the same, so that is said for it.
+func (r *addRun) leftWords(killed bool) string {
+	h, said := r.host, r.said.read()
+	words := h.name + " was being added and was cut off"
+	switch cut := said.cutOff(); {
+	case r.err == nil:
+		return h.name + " was added"
+	case cut != "":
+		rest := strings.TrimPrefix(cut, cutOffWord)
 		if next, ok := strings.CutPrefix(rest, "; "); ok {
-			return words + ": " + next
+			rest = ": " + next
 		}
 		return words + rest
-	}
-	if said.why != "" {
+	case killed:
+		return fmt.Sprintf("%s: any machine %s made for it is kept, attn's: attn host new %s %s again goes on with it, and attn host list names it",
+			words, h.provider, h.name, h.provider)
+	case said.why != "":
 		return words + ": " + said.why
 	}
 	return words
@@ -235,7 +244,7 @@ func (m *Model) changeAdd(name string, change func(*hostAdd)) {
 
 // onAddSaid takes in what run's command has said by now.
 func (m Model) onAddSaid(msg addSaidMsg) (tea.Model, tea.Cmd) {
-	m.changeAdd(msg.run.name, func(a *hostAdd) { a.said = msg.run.said.read() })
+	m.changeAdd(msg.run.host.name, func(a *hostAdd) { a.said = msg.run.said.read() })
 	return m, msg.run.next
 }
 
@@ -243,7 +252,7 @@ func (m Model) onAddSaid(msg addSaidMsg) (tea.Model, tea.Cmd) {
 // with the board's reconnect: whether the daemon holds the host says how
 // the add ended.
 func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
-	m.changeAdd(msg.run.name, func(a *hostAdd) { a.said = msg.run.said.read() })
+	m.changeAdd(msg.run.host.name, func(a *hostAdd) { a.said = msg.run.said.read() })
 	ctx, api, run := m.ctx, m.api, msg.run
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -253,11 +262,12 @@ func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-// onAddHeld ends run's add: the daemon's row takes its place where it
-// added the host, connected or not yet; else it failed, and its row stays,
-// saying why.
+// onAddHeld ends run's add: the daemon's row takes its place where the
+// daemon holds the host, which the command added, connected or not yet, or
+// was refused, as another had; else it failed, and its row stays, saying
+// why.
 func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
-	run, name, said := msg.run, msg.run.name, msg.run.said.read()
+	run, name, said := msg.run, msg.run.host.name, msg.run.said.read()
 	m.adder.running = nil
 	if msg.err == nil {
 		m.takeHosts(cleanHosts(msg.hosts.Hosts), cleanKept(msg.hosts.Kept))
@@ -267,14 +277,17 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastOK, name+" added: connected"+said.findings(name))
 		return m, m.requestFetch()
 	}
-	why := cmp.Or(said.notConnected(), said.why, "attn host new ended: "+cleanErr(run.err))
-	if msg.err == nil && m.holds(name) {
+	why := cmp.Or(said.notConnected(), said.cutOff(), said.why, "attn host new ended: "+cleanErr(run.err))
+	ended, held := "Couldn't add "+name, msg.err == nil && m.holds(name)
+	if held {
 		m.adds = without(m.adds, name)
-		m.addToast(toastErr, name+" added, not connected yet: "+why)
 	} else {
 		m.changeAdd(name, func(a *hostAdd) { a.failed = why })
-		m.addToast(toastErr, "Couldn't add "+name+": "+why)
 	}
+	if held && said.holding() {
+		ended = name + " added, not connected yet"
+	}
+	m.addToast(toastErr, ended+": "+why)
 	return m, m.requestFetch()
 }
 
@@ -297,6 +310,25 @@ func (s heard) notConnected() string {
 	_, rest, _ := strings.Cut(s.last, " isn't connected after ")
 	_, why, _ := strings.Cut(rest, ": ")
 	return why
+}
+
+// holding reports whether the command got as far as holding the host, which
+// it says before it restarts the daemon, then whether it connected.
+func (s heard) holding() bool {
+	return s.notConnected() != "" || slices.ContainsFunc(s.lines, func(l string) bool { return strings.HasPrefix(l, "holding it") })
+}
+
+// cutOffWord begins what a command cut off says of where it leaves a
+// machine: cut off; exe's machine sb3-3fa9c2 is kept, …
+const cutOffWord = "cut off"
+
+// cutOff is what the command said as it was cut off, "" where it wasn't or
+// had nothing to say.
+func (s heard) cutOff() string {
+	if strings.HasPrefix(s.last, cutOffWord) {
+		return s.last
+	}
+	return ""
 }
 
 // findings is what the toast that host name was added says of its doctor's

@@ -431,12 +431,17 @@ func TestAddHostAdded(t *testing.T) {
 	}
 }
 
-// A command that fails while the daemon holds the host added it, not
-// connected yet: the daemon's row shows, and the toast says why not.
-func TestAddHostNotConnectedYet(t *testing.T) {
+// A command that fails while the daemon holds the host leaves the daemon's
+// row. The toast says the host is added, not connected yet, and why, only
+// where the command got as far as holding it: one refused as another
+// terminal added a host of that name meanwhile added none.
+func TestAddHostHeldAlready(t *testing.T) {
 	for _, c := range []struct{ said, err, want string }{
-		{"sb3: added to config.yaml; restarted the daemon; sb3 isn't connected after 1m0s: ssh: connect: timed out", "", "ssh: connect: timed out"},
-		{"sb3: holding it: restarting the daemon", "attn: sb3: restarting the daemon: it didn't stop", "restarting the daemon: it didn't stop"},
+		{"sb3: added to config.yaml; restarted the daemon; sb3 isn't connected after 1m0s: ssh: connect: timed out", "",
+			"sb3 added, not connected yet: ssh: connect: timed out"},
+		{"sb3: holding it: restarting the daemon", "attn: sb3: restarting the daemon: it didn't stop", "sb3 added, not connected yet: restarting the daemon: it didn't stop"},
+		{"sb3: holding it: restarting the daemon\nsb3: cut off; exe's machine sb3-3fa9c2 is kept", "", "sb3 added, not connected yet: cut off; exe's machine sb3-3fa9c2 is kept"},
+		{"", "attn: config.yaml names sb3 already: attn host new makes a host by a new name", "Couldn't add sb3: config.yaml names sb3 already: attn host new makes a host by a new name"},
 	} {
 		m, api, attn := addModel(t, 160, 40)
 		m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
@@ -449,8 +454,8 @@ func TestAddHostNotConnectedYet(t *testing.T) {
 		if got := rowLine(t, m, "sb3"); !strings.HasPrefix(got, "sb3 offline") || len(m.adds) != 0 {
 			t.Errorf("%s: the row %q, adds %+v", c.said, got, m.adds)
 		}
-		if want := "sb3 added, not connected yet: " + c.want; lastToast(m) != want {
-			t.Errorf("%s: toasts %q, want %q", c.said, toastTexts(m), want)
+		if lastToast(m) != c.want {
+			t.Errorf("%s: toasts %q, want %q", c.said, toastTexts(m), c.want)
 		}
 	}
 }
@@ -513,6 +518,20 @@ func TestAddHostFailed(t *testing.T) {
 	held := serve(t, m, api, func() { api.hosts = append(slices.Clone(api.hosts), addedHost(model.HostConnected, "")) })
 	if len(held.adds) != 0 || !strings.HasPrefix(rowLine(t, held, "sb3"), "sb3 connected") {
 		t.Errorf("held after all: adds %+v, the row %q", held.adds, rowLine(t, held, "sb3"))
+	}
+}
+
+// A command interrupted from outside the board failed the add, for what it
+// said as it was cut off.
+func TestAddHostInterrupted(t *testing.T) {
+	const why = "cut off; exe's machine sb3-3fa9c2 is kept, attn's: attn host new sb3 exe again goes on with it, or ssh exe.dev rm sb3-3fa9c2 removes it"
+	m, _, attn := addModel(t, 160, 40)
+	m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
+	attn.last().sayErr(t, "attn: replaced the daemon (pid 7, attn dev) with this attn (pid 8)")
+	attn.last().say(t, "sb3: waiting for sb3-3fa9c2 to run", "sb3: "+why)
+	m = ends(t, m, cmd, attn, errors.New("exit status 130"))
+	if len(m.adds) != 1 || m.adds[0].failed != why || lastToast(m) != "Couldn't add sb3: "+why {
+		t.Errorf("adds %+v, toasts %q", m.adds, toastTexts(m))
 	}
 }
 
@@ -664,7 +683,8 @@ func TestAddHostFromThePalette(t *testing.T) {
 
 // Quitting with an add running interrupts its command and says where it
 // left things, in the command's own words; one that doesn't end is killed
-// after 10 s. One done by then was added.
+// after 10 s, and where it had no words yet, the board says what is kept of
+// a machine it may have made. One done by then was added.
 func TestAddHostCutOff(t *testing.T) {
 	const kept = "exe's machine sb3-3fa9c2 is kept, attn's: attn host new sb3 exe again goes on with it, or ssh exe.dev rm sb3-3fa9c2 removes it"
 	for _, c := range []struct {
@@ -681,25 +701,30 @@ func TestAddHostCutOff(t *testing.T) {
 		{"as it failed", "asking exe for a machine, sb3-3fa9c2", "attn: sb3: exe didn't make sb3-3fa9c2: no credit",
 			"sb3 was being added and was cut off: exe didn't make sb3-3fa9c2: no credit", false, errExit1, []string{"interrupt"}},
 		{"as it was done", "added to config.yaml; restarted the daemon; sb3 connected", "", "sb3 was added", false, nil, []string{"interrupt"}},
-		{"and it doesn't end", "waiting for sb3-3fa9c2 to run", "", "sb3 was being added and was cut off", true, errExit1, []string{"interrupt", "kill"}},
+		{"and it doesn't end, its words said", "cut off; " + kept, "", "sb3 was being added and was cut off: " + kept, true, errExit1, []string{"interrupt", "kill"}},
+		{"and it doesn't end, nor say a word", "waiting for sb3-3fa9c2 to run", "attn: replaced the daemon (pid 7, attn dev) with this attn (pid 8)",
+			"sb3 was being added and was cut off: any machine exe made for it is kept, attn's: attn host new sb3 exe again goes on with it, and attn host list names it",
+			true, errExit1, []string{"interrupt", "kill"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m, _, attn := addModel(t, 120, 32)
 				m, _ = adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
 				child := attn.last()
-				end := func() {
+				end := func() { child.ended <- c.exit }
+				child.interrupted = func() {
 					if c.said != "" {
 						child.say(t, "sb3: "+c.said)
 					}
 					if c.err != "" {
 						child.sayErr(t, c.err)
 					}
-					child.ended <- c.exit
+					if !c.stuck {
+						end()
+					}
 				}
-				child.interrupted, child.killed = end, nil
 				if c.stuck {
-					child.interrupted, child.killed = nil, end
+					child.killed = end
 				}
 				start := time.Now()
 				left, err := m.adder.cutOff()
@@ -733,8 +758,8 @@ func someUnheld() []model.KeptMachine {
 
 // A machine attn made that no host holds is a row under the hosts. It has
 // no agents and starts none; its details say both ways on; A on it opens
-// the form for it, and its add goes on with it: no option is asked for or
-// given, as nothing new is made.
+// the form for it, and its add goes on with it, named so nothing new is
+// made where it is gone: no option is asked for or given.
 func TestUnheldMachines(t *testing.T) {
 	m, api, attn := addModel(t, 160, 40)
 	m = serve(t, m, api, func() { api.unheld = someUnheld() })
@@ -783,7 +808,7 @@ func TestUnheldMachines(t *testing.T) {
 	}
 	form.hostForm.flags = []string{"standalone"}
 	adding, cmd := adds(t, form, "sb9")
-	if got := strings.Join(attn.last().args, " "); got != "host new sb9 exe --hooks" {
+	if got := strings.Join(attn.last().args, " "); got != "host new sb9 exe --machine sb9-0a1b2c --hooks" {
 		t.Errorf("ran %q", got)
 	}
 	if rows := adding.hostsShown(); len(rows) != 10 || adding.hostSelected().Name != "sb9" || rows[len(rows)-1].Name != "odd" {
