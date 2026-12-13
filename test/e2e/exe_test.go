@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/vt"
+
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/wire"
@@ -26,8 +28,8 @@ type exeBox struct {
 
 // newExeBox is the exe target's container, attn built with the attnfake
 // tag and listing every second, the fake CLI built for the container and
-// put there, keys for exe and vm1, and an ssh config naming exe.dev and vm1
-// beside box.
+// put there, keys for exe and the VMs it makes, and an ssh config naming
+// exe.dev and them beside box.
 func newExeBox(t *testing.T, arch string) *exeBox {
 	t.Helper()
 	s := newSSHBoxWith(t, "exe", arch, "")
@@ -49,11 +51,11 @@ func newExeBox(t *testing.T, arch string) *exeBox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, user := range []string{"exe", "vm1", "vm2"} {
+	for _, user := range []string{"exe", "vm1", "vm2", "vm3"} {
 		s.box.write(t, "/home/"+user+"/.ssh/authorized_keys", string(pub))
 		s.box.run(t, "sh", "-c", "chown "+user+":"+user+" /home/"+user+"/.ssh/authorized_keys && chmod 600 /home/"+user+"/.ssh/authorized_keys")
 	}
-	vms := `{"vms":[{"vm_name":"box","status":"running","type":"dedicated","ssh_dest":"box","region":"e2e"}],"pool":["vm1","vm2"]}`
+	vms := `{"vms":[{"vm_name":"box","status":"running","type":"dedicated","ssh_dest":"box","region":"e2e"}],"pool":["vm1","vm2","vm3"]}`
 	s.box.write(t, "/home/exe/vms.json", vms)
 	s.box.run(t, "sh", "-c", "chown exe:exe /home/exe/vms.json && chmod 600 /home/exe/vms.json")
 
@@ -66,12 +68,12 @@ func newExeBox(t *testing.T, arch string) *exeBox {
 		return strings.Replace(strings.Replace(box, "Host box\n", "Host "+alias+"\n", 1), "User dev", "User "+user, 1)
 	}
 	// A VM attn makes is a machine ssh hasn't seen, by a key alias of its
-	// own: vm1's key unknown, as a new VM's is; vm2's known as another,
-	// as a key that changed is.
+	// own: vm1's and vm3's keys unknown, as a new VM's is; vm2's known as
+	// another, as a key that changed is.
 	vm := func(user string) string {
 		return strings.Replace(as(user, user), "HostKeyAlias attn-test-box", "HostKeyAlias attn-test-"+user, 1)
 	}
-	if err := os.WriteFile(s.config, []byte(box+as("exe.dev", "exe")+vm("vm1")+vm("vm2")), 0o600); err != nil {
+	if err := os.WriteFile(s.config, []byte(box+as("exe.dev", "exe")+vm("vm1")+vm("vm2")+vm("vm3")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), "other")
@@ -167,10 +169,11 @@ func (e *exeBox) connectedAs(t *testing.T, name, id string) model.Host {
 // ssh taking its host key on first sight, puts attn there and holds it;
 // it makes sb2, whose key ssh knows as another, refuses it, keeping the
 // machine, and once the key is right goes on with that machine, making
-// no other. destroy refuses box, which attn didn't make, and destroys sb1
-// and sb2. box goes back to ssh:, then forward and back again from the
-// backup by hand, the same node throughout. By itself attn ran only ls
-// against exe.dev, and neither log holds a destination.
+// no other. A in Hosts makes sb3, the board running the push, the install
+// and the hooks there. destroy refuses box, which attn didn't make, and
+// destroys sb1 to sb3. box goes back to ssh:, then forward and back again
+// from the backup by hand, the same node throughout. By itself attn ran
+// only ls against exe.dev, and neither log holds a destination.
 func TestAnExeHost(t *testing.T) {
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
@@ -260,7 +263,7 @@ func TestAnExeHost(t *testing.T) {
 		t.Fatalf("ssh-keygen -R: %v\n%s", err, out)
 	}
 	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
-	if code != 0 || !strings.Contains(out, "which an earlier attn host new made, goes on") ||
+	if code != 0 || !strings.Contains(out, "which attn made before and didn't put attn on, goes on") ||
 		!strings.Contains(out, "sb2: added to config.yaml; restarted the daemon; sb2 connected\n") {
 		t.Fatalf("attn host new sb2 exe again: exit %d\n%s", code, out)
 	}
@@ -271,10 +274,11 @@ func TestAnExeHost(t *testing.T) {
 	if known := e.knownAs(t, "attn-test-vm2"); len(known) != 1 || strings.TrimPrefix(known[0], "attn-test-vm2 ") != strings.TrimPrefix(e.knownAs(t, "attn-test-box")[0], "attn-test-box ") {
 		t.Errorf("sb2's host key, known: %q", known)
 	}
+	sb3 := e.addFromHosts(t, "sb3")
 	if out, code := e.attn(t, "host", "destroy", "box", "--yes"); code == 0 || !strings.Contains(out, "exe's machine box isn't one attn made") {
 		t.Errorf("destroy box: exit %d\n%s", code, out)
 	}
-	for _, h := range []model.Host{sb1, sb2} {
+	for _, h := range []model.Host{sb1, sb2, sb3} {
 		if out, code := e.attn(t, "host", "destroy", h.Name, "--yes"); code != 0 ||
 			!strings.Contains(out, h.Name+": out of config.yaml; restarted the daemon; exe's machine "+h.Machine+" destroyed") {
 			t.Errorf("destroy %s: exit %d\n%s", h.Name, code, out)
@@ -310,19 +314,56 @@ func TestAnExeHost(t *testing.T) {
 			t.Errorf("exe.dev was asked %q", call)
 		}
 	}
-	if n := countVerbs(e.calls(t)); n["pause"] != 1 || n["resume"] != 1 || n["new"] != 2 || n["rm"] != 2 {
+	if n := countVerbs(e.calls(t)); n["pause"] != 1 || n["resume"] != 1 || n["new"] != 3 || n["rm"] != 3 {
 		t.Errorf("the commands' calls: %v", n)
 	}
 	daemonLog, err := os.ReadFile(e.h.DaemonLog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"vm1", "vm2", `"ssh_dest"`, "Untagged"} {
+	for _, secret := range []string{"vm1", "vm2", "vm3", `"ssh_dest"`, "Untagged"} {
 		if strings.Contains(string(daemonLog), secret) {
 			t.Errorf("the daemon's log holds %q", secret)
 		}
 	}
 	e.logsHoldNoSecrets(t)
+}
+
+// addFromHosts adds host name at exe from the board's Hosts, standalone,
+// with attn's hooks, and is that host, connected. Its VM is vm3, whose home
+// has Claude's folder, as a VM with Claude does.
+func (e *exeBox) addFromHosts(t *testing.T, name string) model.Host {
+	t.Helper()
+	const settings = "/home/vm3/.claude/settings.json"
+	e.box.run(t, "install", "-d", "-m", "700", "-o", "vm3", "-g", "vm3", filepath.Dir(settings))
+	b := runOn(t, exec.Command(e.bin), append(slices.Clone(e.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b.waitFor(t, "the board", showsAll("? keys"))
+	b.send(t, "3")
+	b.waitRow(t, "box", "connected")
+	b.send(t, "A")
+	b.waitFor(t, "the form", showsAll("Add a host", "a new one at exe", "standalone"))
+	b.send(t, name+"\t\t ")
+	b.waitFor(t, "standalone on", showsAll("standalone ◼", "exe makes "+name+"-<6 hex>"))
+	b.send(t, "\r")
+	b.waitRow(t, name, "adding")
+	h := e.connectedAs(t, name, "")
+	b.waitRow(t, name, "connected", "exe "+h.Machine+" (e2e)")
+	// The add ends after the host connects, with its doctor's findings there.
+	b.waitFor(t, "the toast", showsAll(name+" added: connected"))
+	b.send(t, "\x03")
+	if err := b.exited(t); err != nil {
+		t.Errorf("the board ended: %v", err)
+	}
+	if !h.Ours || h.MachineKind != "standalone" {
+		t.Errorf("%s added from Hosts: %+v", name, h)
+	}
+	if known := e.knownAs(t, "attn-test-vm3"); len(known) != 1 {
+		t.Errorf("%s's host key, known: %q", name, known)
+	}
+	if hooks := e.box.run(t, "cat", settings); !strings.Contains(hooks, "/.attn/bin/attn") {
+		t.Errorf("Claude's settings on %s: %s", name, hooks)
+	}
+	return h
 }
 
 // countVerbs counts the calls by their verb.
