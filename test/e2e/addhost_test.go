@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,7 +32,9 @@ import (
 // again shows that machine, as attn host list does, and A on it goes on
 // with it, making no other. The machines attn made that no host holds show
 // from the moment attn made one here, not before. exe, the other provider,
-// is never asked: exe.dev is out of reach here in any case.
+// is never asked: exe.dev is out of reach here in any case. attn is linked
+// as Homebrew links it, and an upgrade still replaces the daemon the adds
+// restarted.
 func TestAddAHostFromHosts(t *testing.T) {
 	boardOnMacOS(t)
 	r := newRented(t)
@@ -68,7 +71,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host"))
 	b.send(t, "sb2\t\x1b[C\r")
-	b.waitRow(t, "sb2", "failed", "fake has 3 machines attn made: attn host destroy one first")
+	b.waitRow(t, "sb2", "failed", "fake has 3 machines attn made: attn host destroy one first, or remove one no host holds, which attn host list names")
 	b.send(t, "d")
 	b.waitFor(t, "why, and what is next", showsAll("hosts › sb2 › details", "why", "fake has 3 machines attn made", "A, with sb2 selected, tries again"))
 	b.send(t, "\x1b")
@@ -133,6 +136,14 @@ func TestAddAHostFromHosts(t *testing.T) {
 		t.Error("quitting with no add running spoke of one")
 	}
 
+	if out, code := attn(t, r.bin, r.env, "status"); code != 0 || !strings.Contains(out, "binary  "+r.bin+"\n") {
+		t.Errorf("after the adds, attn status: exit %d, want the daemon running %s\n%s", code, r.bin, out)
+	}
+	r.install(t, "2")
+	if out, code := attn(t, r.bin, r.env, "agents", "--plain"); code != 0 || !strings.Contains(out, "attn: replaced the daemon") {
+		t.Errorf("after an upgrade: exit %d\n%s", code, out)
+	}
+
 	stopDaemon(t, r.bin, r.env, r.daemon, daemonPID(t, r.daemon))
 	checkLog(t, r.daemon, append([]string{"dial-stdio", r.dir}, r.homes...))
 	log, err := os.ReadFile(r.daemon.DaemonLog())
@@ -149,9 +160,11 @@ func TestAddAHostFromHosts(t *testing.T) {
 
 // rented is the fake provider's machines and the daemon whose board adds
 // them as hosts, each reached by a dial of its own that runs attn node
-// dial-stdio in a throwaway home and notes that it did.
+// dial-stdio in a throwaway home and notes that it did. bin is attn as
+// Homebrew links it.
 type rented struct {
 	bin, self string
+	built     string // the file each version is a copy of
 	env       []string
 	daemon    home.Home
 	dir       string // the provider's file and the dials
@@ -188,7 +201,12 @@ func newRented(t *testing.T) *rented {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rented{bin: buildAttnTagged(t, "attnfake"), self: self, daemon: shortHome(t), dir: t.TempDir()}
+	built := buildAttnTagged(t, "attnfake")
+	r := &rented{bin: filepath.Join(filepath.Dir(built), "bin", "attn"), built: built, self: self, daemon: shortHome(t), dir: t.TempDir()}
+	if err := os.Mkdir(filepath.Dir(r.bin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.install(t, "1")
 	stopDaemonAtEnd(t, r.daemon)
 	ssh := filepath.Join(r.dir, "ssh_config")
 	if err := os.WriteFile(ssh, []byte("Host exe.dev *.exe.xyz\n  ProxyCommand false\n"), 0o600); err != nil {
@@ -203,6 +221,21 @@ func newRented(t *testing.T) *rented {
 		New:      rentedMachine{State: model.MachineStarting, Dial: r.dial(t, "sb1")},
 	})
 	return r
+}
+
+// install puts attn in a folder of its version and has bin lead there, as
+// brew install and brew upgrade do.
+func (r *rented) install(t *testing.T, version string) {
+	t.Helper()
+	bin := filepath.Join(filepath.Dir(r.built), "Cellar", "attn", version, "bin", "attn")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, r.built, bin)
+	next := r.bin + ".next"
+	if err := errors.Join(os.Symlink(bin, next), os.Rename(next, r.bin)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // dial is the argv that reaches host name's node, in a throwaway home.
