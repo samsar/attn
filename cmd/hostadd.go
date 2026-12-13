@@ -550,10 +550,10 @@ func (d deps) lingers(p *putting, probe hostinstall.Probe) bool {
 }
 
 // hold writes the host into config.yaml, closes the command's master, where
-// it has one, and restarts the daemon, so the daemon logs in by itself, then waits for
-// the host to be connected and says where it stands. A host config.yaml
-// had already is restarted only where the daemon doesn't hold it
-// connected: one it holds as needing you, or refused after an upgrade
+// it has one, and restarts the daemon, so the daemon logs in by itself,
+// then waits for the host to be connected and says where it stands. A host
+// config.yaml had already is restarted only where the daemon doesn't hold
+// it connected: one it holds as needing you, or refused after an upgrade
 // failed, would otherwise wait out minutes before it is asked again.
 func (d deps) hold(ctx context.Context, p *putting) error {
 	did := []string{"in config.yaml already"}
