@@ -49,6 +49,7 @@ type fakeSide struct {
 	// onInstall and onRemove, where set, are what happens as Install and
 	// Remove are asked.
 	onInstall, onRemove func()
+	removeErr           error
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
@@ -122,7 +123,7 @@ func (f *fakeSide) Remove(context.Context) (hostinstall.Removed, error) {
 	if f.onRemove != nil {
 		f.onRemove()
 	}
-	return f.removed, nil
+	return f.removed, f.removeErr
 }
 
 func (f *fakeSide) Hello(context.Context) (wire.Hello, error) {
@@ -406,6 +407,34 @@ func TestHostAddFailing(t *testing.T) {
 	}
 	if !slices.Equal(side.steps, []string{"probe", "push", "install", "remove"}) || readConfigFile(t, config) != "" {
 		t.Errorf("steps %q, config.yaml %q", side.steps, readConfigFile(t, config))
+	}
+}
+
+// Cut off while it installs, attn host add takes away the ~/.attn it made
+// and says nothing; where it can't, it says what is left, as its error
+// isn't printed then.
+func TestHostAddCutOff(t *testing.T) {
+	const left = "vm: cut off; the ~/.attn it made there is left: the same attn host add again goes on with it\n"
+	for _, c := range []struct {
+		name   string
+		remove error
+		left   bool
+	}{
+		{"taken away", nil, false},
+		{"not taken away", context.DeadlineExceeded, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			side := newFakeSide()
+			cli, config := hostsCLI(t, "", side)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			side.onInstall, side.removeErr = cancel, c.remove
+			code := cli.runIn(ctx, "host", "add", "vm", "ssh", "dev@vm.example")
+			if said := cli.stdout.String(); code != exitInterrupted || strings.HasSuffix(said, left) != c.left || cli.stderr.String() != "" ||
+				!slices.Contains(side.steps, "remove") || readConfigFile(t, config) != "" {
+				t.Errorf("exit %d\n%s\nstderr %q; steps %q", code, said, cli.stderr.String(), side.steps)
+			}
+		})
 	}
 }
 

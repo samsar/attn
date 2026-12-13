@@ -313,6 +313,9 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		cleanup, cancel := cleanupContext(ctx)
 		defer cancel()
 		if _, rerr := p.side.Remove(cleanup); rerr != nil {
+			if ctx.Err() != nil && p.sayKept == nil {
+				p.say("cut off; the ~/.attn it made there is left: the same attn host add again goes on with it") // the error isn't printed
+			}
 			return fmt.Errorf("%w; the ~/.attn it made there is left: %w", err, rerr)
 		}
 		return fmt.Errorf("%w; it took away the ~/.attn it made there", err)
