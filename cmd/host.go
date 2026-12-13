@@ -107,7 +107,8 @@ its build, and how far its clock is from this Mac's; then how each ssh
 host runs, each harness there with its version and whether it is signed
 in, why each host that isn't connected isn't, and the last gap in what
 attn read of each host's log (what its node logged that attn couldn't
-have, and took the view after).
+have, and took the view after). Last, each machine attn made with a
+provider that no host holds, and both ways on.
 --json prints them as the API serves them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -123,7 +124,7 @@ have, and took the view after).
 			if asJSON {
 				return printJSON(d.stdout, hosts)
 			}
-			return printHosts(d.stdout, hosts.Hosts, d.now())
+			return printHosts(d.stdout, hosts, d.now())
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the hosts as JSON")
@@ -132,10 +133,12 @@ have, and took the view after).
 
 // printHosts prints a table of hosts, then, after a blank line, how each
 // ssh host runs, where each provider's machine is, why each disconnected
-// host is down, and each host's last gap. Those lines sit outside the
-// table so they don't break its columns. A provider host's STATE is its
-// machine's, by now, while it isn't running.
-func printHosts(w io.Writer, hosts []model.Host, now time.Time) error {
+// host is down, each host's last gap, and the machines attn made that no
+// host holds. Those lines sit outside the table so they don't break its
+// columns. A provider host's STATE is its machine's, by now, while it isn't
+// running.
+func printHosts(w io.Writer, held model.Hosts, now time.Time) error {
+	hosts := held.Hosts
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "HOST\tKIND\tSTATE\tMACHINE\tSYSTEM\tBUILD\tCLOCK")
 	for _, h := range hosts {
@@ -183,6 +186,9 @@ func printHosts(w io.Writer, hosts []model.Host, now time.Time) error {
 		if h.Gap != nil {
 			whys = append(whys, h.Name+": "+h.Gap.Words())
 		}
+	}
+	for _, k := range held.Kept {
+		whys = append(whys, k.Words())
 	}
 	if len(whys) == 0 {
 		return nil

@@ -87,7 +87,8 @@ func TestHostList(t *testing.T) {
 
 // A provider host's STATE is its machine's while it isn't running, for how
 // long, and a line under the table says where its machine is and what it
-// is, and why its provider fails; --json carries the machine's fields.
+// is, and why its provider fails; last, each machine attn made that no host
+// holds, and both ways on. --json carries the machines' fields.
 func TestHostListOfProviderHosts(t *testing.T) {
 	fleet := &machinesFleet{hosts: []model.Host{
 		{Name: "sb1", Kind: model.HostKindNone, State: model.HostOffline, Since: cliNow, Why: "sb1 is asleep since 11:00: attn host start sb1 wakes it",
@@ -95,9 +96,12 @@ func TestHostListOfProviderHosts(t *testing.T) {
 			MachineKind: "standalone", Ours: true},
 		{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, Provider: "exe", Machine: "box", MachineState: model.MachineRunning,
 			Location: "box (lon)", MachineKind: "dedicated", ProviderFailing: "exe.dev unreachable"},
+	}, kept: []model.KeptMachine{
+		{Provider: "exe", Machine: "sb3-3fa9c2", Name: "sb3", State: model.MachineRunning, Location: "sb3-3fa9c2 (lon)", Kind: "standalone"},
+		{Provider: "fx", Machine: "odd", State: model.MachineAsleep},
 	}}
 	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Health: healthy}), apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
-		API: func(o *api.Options) { o.Hosts = fleet }})
+		API: func(o *api.Options) { o.Hosts, o.Machines = fleet, fleet }})
 	t.Setenv("ATTN_HOME", s.Home)
 	c := &testCLI{t: t}
 	want := "HOST   KIND   STATE      MACHINE  SYSTEM  BUILD  CLOCK\n" +
@@ -108,13 +112,15 @@ func TestHostListOfProviderHosts(t *testing.T) {
 		"sb1: exe sb1-3fa9c2 (lon) · standalone · attn's\n" +
 		"box: exe box (lon) · dedicated\n" +
 		"box: exe failing: exe.dev unreachable\n" +
-		"sb1: sb1 is asleep since 11:00: attn host start sb1 wakes it\n"
+		"sb1: sb1 is asleep since 11:00: attn host start sb1 wakes it\n" +
+		"exe keeps sb3-3fa9c2 (lon), which attn made and no host holds: attn host new sb3 exe goes on with it, or ssh exe.dev rm sb3-3fa9c2 removes it\n" +
+		"fx keeps odd, which attn made and no host holds: attn host add <name> fx odd holds it, or fx's own tools remove it\n"
 	if code := c.run("host", "list"); code != 0 || c.stdout.String() != want {
 		t.Errorf("attn host list: exit %d\n%s\nwant\n%s%s", code, c.stdout.String(), want, c.stderr.String())
 	}
 	var got model.Hosts
 	if code := c.run("host", "list", "--json"); code != 0 || json.Unmarshal(c.stdout.Bytes(), &got) != nil || got.Hosts[1].Location != "sb1-3fa9c2 (lon)" ||
-		!got.Hosts[1].Ours || got.Hosts[2].ProviderFailing != "exe.dev unreachable" {
+		!got.Hosts[1].Ours || got.Hosts[2].ProviderFailing != "exe.dev unreachable" || len(got.Kept) != 2 || got.Kept[0].Name != "sb3" {
 		t.Errorf("attn host list --json: exit %d\n%s", code, c.stdout.String())
 	}
 }

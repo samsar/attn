@@ -528,7 +528,8 @@ its build, and how far its clock is from this Mac's; then how each ssh
 host runs, each harness there with its version and whether it is signed
 in, why each host that isn't connected isn't, and the last gap in what
 attn read of each host's log (what its node logged that attn couldn't
-have, and took the view after).
+have, and took the view after). Last, each machine attn made with a
+provider that no host holds, and both ways on.
 --json prints them as the API serves them.
 ```
 
@@ -551,7 +552,10 @@ Make a machine with a provider (exe: exe.dev), named <name>-<6 hex>, as
 provider names are global; tag it as this attn's; wait for it to run; put
 attn on it as attn host add does, through the provider's way in; and hold
 it as <name>. It costs what the provider bills: it refuses past 3 machines
-attn made with the provider (attn host destroy one first).
+attn made with the provider (attn host destroy one first), and only one
+attn host new makes a machine with a provider at a time, the next waiting.
+A machine its provider reaches by a command, which runs attn's node there,
+is held as it is: attn puts nothing there.
 
 exe's options: standalone=true (a standalone VM, billed by the second while
 it runs, not for CPU and memory while paused, if your plan allows them),
@@ -559,8 +563,9 @@ image, cpu (1 to 32), memory and disk (8GiB), egress (all or
 integrations). attn passes none that could carry a credential or run code
 it didn't write.
 
-Cut off after the machine is made, it says so: run it again to go on with
-the same machine.
+Cut off (ctrl+c) once it asked for the machine, or failed after, it says so
+and the machine is kept: run it again to go on with the same one, waking it
+where it sleeps. Until then attn host list and Hosts show it.
 ```
 
 Flags:

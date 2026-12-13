@@ -309,18 +309,25 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 	return err
 }
 
-// lockHost takes host name's lock, waiting until ctx ends while attn
-// changes the host already (the daemon's upgrade, or another attn host
-// command), and saying so after lockQuiet.
+// lockHost takes host name's lock, which attn holds while it changes the
+// host (the daemon's upgrade, or another attn host command).
 func (d deps) lockHost(ctx context.Context, h home.Home, name string) (*hostinstall.HostLock, error) {
+	return d.lock(ctx, name, "attn changes it already (an upgrade by the daemon, or another attn host command)", func(ctx context.Context) (*hostinstall.HostLock, error) {
+		return hostinstall.Lock(ctx, h.SSHDir(), name)
+	})
+}
+
+// lock takes a lock by take for host name, waiting until ctx ends while
+// another has it, and saying after lockQuiet that it waits, and while what.
+func (d deps) lock(ctx context.Context, name, what string, take func(context.Context) (*hostinstall.HostLock, error)) (*hostinstall.HostLock, error) {
 	quiet, cancel := context.WithTimeout(ctx, lockQuiet)
-	lock, err := hostinstall.Lock(quiet, h.SSHDir(), name)
+	lock, err := take(quiet)
 	cancel()
 	if !errors.Is(err, wire.ErrBusy) || ctx.Err() != nil {
 		return lock, err
 	}
-	fmt.Fprintf(d.stdout, "%s: waiting while attn changes it already (an upgrade by the daemon, or another attn host command); ctrl+c stops\n", name)
-	return hostinstall.Lock(ctx, h.SSHDir(), name)
+	fmt.Fprintf(d.stdout, "%s: waiting while %s; ctrl+c stops\n", name, what)
+	return take(ctx)
 }
 
 // checkConfig checks, touching nothing, the name, the destination and
@@ -502,11 +509,15 @@ func (p *putting) secondName(ctx context.Context, probe hostinstall.Probe) error
 	return nil
 }
 
-// push pushes b, showing its progress on a terminal.
+// push pushes b, saying so as it starts and showing its progress on a
+// terminal.
 func (d deps) push(ctx context.Context, p *putting, probe hostinstall.Probe, b hostinstall.Build) error {
-	line := fmt.Sprintf("%s: pushing attn %s (%s) for linux/%s: ", p.name, version.Version, shortCommit(version.Commit), b.Arch)
+	what := fmt.Sprintf("pushing attn %s (%s) for linux/%s", version.Version, shortCommit(version.Commit), b.Arch)
+	line := p.name + ": " + what + ": "
 	var progress func(int64)
-	if d.isTerminal() {
+	if !d.isTerminal() {
+		p.say("%s", what)
+	} else {
 		progress = func(sent int64) { fmt.Fprintf(p.out, "\r%s%s", line, hostinstall.Megabytes(sent)) }
 	}
 	pushed, err := p.side.Push(ctx, probe, b, progress)
@@ -538,8 +549,8 @@ func (d deps) lingers(p *putting, probe hostinstall.Probe) bool {
 		p.name, probe.User), false, "") == nil
 }
 
-// hold writes the host into config.yaml, closes the command's master and
-// restarts the daemon, so the daemon logs in by itself, then waits for
+// hold writes the host into config.yaml, closes the command's master, where
+// it has one, and restarts the daemon, so the daemon logs in by itself, then waits for
 // the host to be connected and says where it stands. A host config.yaml
 // had already is restarted only where the daemon doesn't hold it
 // connected: one it holds as needing you, or refused after an upgrade
@@ -562,10 +573,13 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		}
 		did = []string{"added to config.yaml"}
 	}
-	if err := p.side.Close(ctx); err != nil {
-		return fmt.Errorf("%s: closing attn's ssh master: %w", p.name, err)
+	if p.side != nil {
+		if err := p.side.Close(ctx); err != nil {
+			return fmt.Errorf("%s: closing attn's ssh master: %w", p.name, err)
+		}
 	}
 	if restart {
+		p.say("holding it: restarting the daemon")
 		if _, err := d.restartDaemon(ctx, p.h); err != nil {
 			return fmt.Errorf("%s: restarting the daemon: %w", p.name, err)
 		}

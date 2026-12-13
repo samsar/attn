@@ -356,8 +356,9 @@ func TestHostNew(t *testing.T) {
 		t.Fatalf("config.yaml: %+v, %v", file.Hosts, err)
 	}
 	machine := file.Hosts[0].Machine
-	if !strings.HasPrefix(c.stdout.String(), "sb1: exe made "+machine+" (lon), attn's\nsb1: Linux x86_64 (bash)") ||
-		!strings.Contains(c.stdout.String(), "sb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
+	if !strings.HasPrefix(c.stdout.String(), "sb1: asking exe for a machine, "+machine+"\nsb1: exe made "+machine+" (lon), attn's\nsb1: Linux x86_64 (bash)") ||
+		!strings.Contains(c.stdout.String(), "\nsb1: pushing attn dev (none) for linux/amd64\n") ||
+		!strings.Contains(c.stdout.String(), "\nsb1: holding it: restarting the daemon\nsb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
 		t.Errorf("said:\n%s", c.stdout.String())
 	}
 	if !slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example (a new key taken)"}) || slices.Contains(c.made, "") {
@@ -370,7 +371,7 @@ func TestHostNew(t *testing.T) {
 	leftFleet := &machinesFleet{}
 	left, leftPath := providerCLI(t, "theme: dark\n", leftFleet, newExeFake(ours("sb1-0a1b2c")), newFakeSide())
 	left.onRestart = holdAsConfigured(t, leftFleet, leftPath)
-	if code := left.run("host", "new", "sb1", "exe"); !strings.Contains(left.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which an earlier attn host new made, goes on\n") ||
+	if code := left.run("host", "new", "sb1", "exe"); !strings.Contains(left.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which attn made before and didn't put attn on, goes on\n") ||
 		!slices.Equal(left.side.reached, []string{"sb1 sb1-0a1b2c.exe.example (a new key taken)"}) {
 		t.Errorf("a machine cut off: exit %d\n%s%s; reached %q", code, left.stdout.String(), left.stderr.String(), left.side.reached)
 	}
@@ -438,7 +439,7 @@ func TestHostNewAgain(t *testing.T) {
 	machine := listed[0].ID
 	c.side = newFakeSide()
 	if code := c.run("host", "new", "sb1", "exe"); code != 0 ||
-		!strings.Contains(c.stdout.String(), "sb1: exe's machine "+machine+", which an earlier attn host new made, goes on\n") ||
+		!strings.Contains(c.stdout.String(), "sb1: exe's machine "+machine+", which attn made before and didn't put attn on, goes on\n") ||
 		!slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example (a new key taken)"}) {
 		t.Errorf("again: exit %d\n%s%s; reached %q", code, c.stdout.String(), c.stderr.String(), c.side.reached)
 	}
@@ -462,7 +463,7 @@ func TestHostNewAgain(t *testing.T) {
 	c, path = providerCLI(t, held, fleet, attns, newFakeSide())
 	c.onRestart = holdAsConfigured(t, fleet, path)
 	if code := c.run("host", "new", "sb1", "exe"); code != 0 ||
-		!strings.Contains(c.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which an earlier attn host new made, goes on\n") ||
+		!strings.Contains(c.stdout.String(), "sb1: exe's machine sb1-0a1b2c, which attn made before and didn't put attn on, goes on\n") ||
 		!strings.Contains(c.stdout.String(), "sb1: in config.yaml already; restarted the daemon; sb1 connected\n") ||
 		!slices.Equal(c.side.reached, []string{"sb1 sb1-0a1b2c.exe.example (a new key taken)"}) || readConfigFile(t, path) != held ||
 		slices.Contains(attns.Asked(), provider.VerbCreate) {

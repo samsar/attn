@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/safefile"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 const (
@@ -84,8 +85,9 @@ func (d deps) onMachine(ctx context.Context, p putting, force bool) error {
 
 // putOnMachine puts attn on p's machine, which must run, through its
 // provider's way in, as attn host add puts it on an ssh host, and holds it
-// as the provider's. ssh takes the host key of a machine attn made on
-// first sight: its provider's own login vouched for it as attn made it.
+// as the provider's; one its provider reaches by a command it holds alone.
+// ssh takes the host key of a machine attn made on first sight: its
+// provider's own login vouched for it as attn made it.
 func (d deps) putOnMachine(ctx context.Context, p putting, calls *provider.Calls) error {
 	to := p.entry()
 	m, err := machineOf(ctx, calls, to)
@@ -100,13 +102,37 @@ func (d deps) putOnMachine(ctx context.Context, p putting, calls *provider.Calls
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
 	if reach.SSH == nil {
-		return fmt.Errorf("%s: %s reaches its machine %s by a command, and attn puts itself on a machine it reaches by ssh", p.name, p.provider, p.machine)
+		return d.holdByCommand(ctx, p)
 	}
 	if p.dest, err = reach.SSH.Plain(); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
 	p.shown, p.newKey = p.provider+"'s "+p.machine, m.Ours
 	return d.putThere(ctx, p)
+}
+
+// holdByCommand holds p's machine, which its provider reaches by running a
+// command, as an exec: host is held: the command runs attn's node there,
+// so attn puts nothing there.
+func (d deps) holdByCommand(ctx context.Context, p putting) error {
+	p.say("%s reaches %s by a command, which runs attn's node there: attn puts nothing there", p.provider, p.machine)
+	if p.hooks {
+		p.say("attn puts no hooks on a machine it reaches by a command: attn install hooks there")
+	}
+	lock, err := d.lockHost(ctx, p.h, p.name)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	log, closeLog := hostLog(p.h)
+	defer closeLog()
+	start := time.Now()
+	if err := d.hold(ctx, &p); err != nil {
+		log.Warn("host add failed", "host", p.name, "why", textutil.Clean(err.Error(), 200))
+		return err
+	}
+	log.Info("host added", "host", p.name, "provider", p.provider, "machine", p.machine, "took", time.Since(start).Round(time.Millisecond).String())
+	return nil
 }
 
 // move moves from, an ssh: host, onto p's machine, keeping its ssh: and

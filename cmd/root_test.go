@@ -119,7 +119,9 @@ type testCLI struct {
 	self   model.Executable
 	onPath map[string]string
 	// paused records every pause a command took; pauses return at once.
-	paused []time.Duration
+	// onPause, where set, is what happens meanwhile.
+	paused  []time.Duration
+	onPause func()
 	// tmux defaults to tmux 3.8 installed with no server running. env is the
 	// environment commands hand on; execs records what attn attach exec'd,
 	// failing with execErr.
@@ -305,6 +307,9 @@ func (c *testCLI) deps() deps {
 		},
 		pause: func(ctx context.Context, d time.Duration) error {
 			c.paused = append(c.paused, d)
+			if c.onPause != nil {
+				c.onPause()
+			}
 			return ctx.Err()
 		},
 		environ: func() []string { return slices.Clone(c.env) },

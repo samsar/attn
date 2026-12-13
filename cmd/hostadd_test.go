@@ -184,9 +184,11 @@ func TestHostAdd(t *testing.T) {
 	side := newFakeSide()
 	c, config := hostsCLI(t, "theme: dark\n", side)
 	want := "vm: Linux x86_64 (bash); nothing of attn's there yet\n" +
+		"vm: pushing attn dev (none) for linux/amd64\n" +
 		"vm: pushing attn dev (none) for linux/amd64: 9.8 MB … 3.1 s\n" +
 		"vm: checked (sha256 6abdffedcd664c1b…), in place at ~/.attn/builds/6abdffedcd664c1b\n" +
 		"vm: kept by systemd (attn-node.service); lingering is on\n" +
+		"vm: holding it: restarting the daemon\n" +
 		"vm: added to config.yaml; restarted the daemon; vm connected\n" +
 		"on vm:\n" +
 		"✓ tmux    /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
