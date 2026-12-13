@@ -48,11 +48,7 @@ func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) 
 	err := withTabsExpanded(ttyModes{get: term.GetState, set: term.SetState}, os.Stdin.Fd(), os.Stderr, func() error {
 		return runBoard(ctx, p, m.out)
 	})
-	left, cutErr := m.adder.cutOff()
-	if left != "" {
-		fmt.Fprintln(os.Stderr, "attn: "+left)
-	}
-	return errors.Join(err, cutErr)
+	return errors.Join(err, m.adder.cutOff(func(words string) { fmt.Fprintln(os.Stderr, "attn: "+words) }))
 }
 
 // runBoard runs p until it ends, with the terminal's titles pushed on its

@@ -726,24 +726,30 @@ func TestAddHostCutOff(t *testing.T) {
 				if c.stuck {
 					child.killed = end
 				}
+				want := []string{c.want}
+				if c.stuck {
+					want = []string{"stopping the add of sb3, which may take 10s", c.want}
+				}
 				start := time.Now()
-				left, err := m.adder.cutOff()
-				if err != nil || left != c.want || !slices.Equal(child.signals, c.signals) {
-					t.Errorf("left %q after %q, %v; want %q", left, child.signals, err, c.want)
+				var said []string
+				say := func(words string) { said = append(said, words) }
+				if err := m.adder.cutOff(say); err != nil || !slices.Equal(said, want) || !slices.Equal(child.signals, c.signals) {
+					t.Errorf("said %q after %q, %v; want %q", said, child.signals, err, want)
 				}
 				if took := time.Since(start); c.stuck && took != cutOffWait || !c.stuck && took != 0 {
 					t.Errorf("took %s", took)
 				}
-				if left, err := m.adder.cutOff(); left != "" || err != nil {
-					t.Errorf("cut off again: %q, %v", left, err)
+				said = nil
+				if err := m.adder.cutOff(say); said != nil || err != nil {
+					t.Errorf("cut off again: %q, %v", said, err)
 				}
 			})
 		})
 	}
 	m, _, attn := addModel(t, 120, 32)
 	m = failedAdd(t, m, attn)
-	if left, err := m.adder.cutOff(); left != "" || err != nil {
-		t.Errorf("with none running: %q, %v", left, err)
+	if err := m.adder.cutOff(func(words string) { t.Errorf("with none running: %q", words) }); err != nil {
+		t.Errorf("with none running: %v", err)
 	}
 }
 

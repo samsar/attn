@@ -39,8 +39,10 @@ const (
 	// dropped, as maxSaidRunes would.
 	maxSaidBytes = 4 << 10
 	// cutOffWait is how long a command cut off has to say where it stands
-	// and exit before it is killed.
-	cutOffWait = 10 * time.Second
+	// and exit before it is killed, and cutOffQuiet how long that goes on
+	// before the terminal, the board gone from it, says so.
+	cutOffWait  = 10 * time.Second
+	cutOffQuiet = time.Second
 )
 
 // Child is one of attn's own commands, running.
@@ -157,22 +159,29 @@ func (r *addRun) next() tea.Msg {
 
 // cutOff ends the add still running, if one is, once the board has ended:
 // it is interrupted, so the command cleans up and says where it stands,
-// and killed if it hasn't exited after cutOffWait. It returns what to say
-// of it, "" with none running.
-func (d *adder) cutOff() (string, error) {
+// and killed if it hasn't exited after cutOffWait. say is told that this
+// takes a while, where it does, and then where the add was left.
+func (d *adder) cutOff(say func(string)) error {
 	r := d.running
 	if r == nil {
-		return "", nil
+		return nil
 	}
 	d.running = nil
 	err, killed := r.child.Interrupt(), false
-	select {
-	case <-r.ended:
-	case <-time.After(cutOffWait):
-		err, killed = errors.Join(err, r.child.Kill()), true
-		<-r.ended
+	quiet, limit := time.After(cutOffQuiet), time.After(cutOffWait)
+	for ended := false; !ended; {
+		select {
+		case <-r.ended:
+			ended = true
+		case <-quiet:
+			say("stopping the add of " + r.host.name + ", which may take " + cutOffWait.String())
+		case <-limit:
+			err, killed, ended = errors.Join(err, r.child.Kill()), true, true
+			<-r.ended
+		}
 	}
-	return r.leftWords(killed), err
+	say(r.leftWords(killed))
+	return err
 }
 
 // leftWords says where a command cut off left its add: sb3 was being added
