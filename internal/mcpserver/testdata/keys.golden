@@ -36,6 +36,7 @@ split (Open it beside the board): b
 shell (Shell beside the board): s
 new (New agent): N
 host_agents (The host's agents): enter
+add_host (Add a host): A
 sort_title (Sort by title): T
 sort_folder (Sort by folder): W
 sort_host (Sort by host): H
@@ -349,6 +350,13 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "The host's agents",
       "name": "host_agents"
+    },
+    {
+      "keys": [
+        "A"
+      ],
+      "label": "Add a host",
+      "name": "add_host"
     },
     {
       "keys": [
