@@ -525,8 +525,7 @@ func TestOverviewAnswersNothingUnread(t *testing.T) {
 }
 
 // The app bar counts the open proposals at its top right, after the chief's
-// word and before the counts; narrowing, the pause goes first, then the count
-// shortens, then the word; in zen too; nothing while the data is stale.
+// word and before the counts; narrowing, the count shortens, then the word; in zen too; nothing while the data is stale.
 func TestProposalsBadge(t *testing.T) {
 	waiting := deskAgent(false)
 	for _, tt := range []struct {
@@ -534,8 +533,8 @@ func TestProposalsBadge(t *testing.T) {
 		w    int
 		want string
 	}{
-		{"wide", 160, "◇ paused · 5h at 83% chief replied ◇ 3 proposals"},
-		{"no room for the pause", 80, "chief replied ◇ 3 proposals"},
+		{"wide", 160, "chief replied ◇ 3 proposals"},
+		{"80 wide", 80, "chief replied ◇ 3 proposals"},
 		{"the count short", 52, "chief replied ◇ 3"},
 		{"the word short", 40, "chief ◇ 3"},
 	} {

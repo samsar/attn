@@ -227,22 +227,22 @@ func (m Model) dim(s string) string {
 const appBarRows = 2
 
 // appBar is the top of every screen, two lines, with the logo on the left.
-// The first line's right shows, dim, why the chief's errands are paused
-// (chiefPause), then what its desk waits on you for (chiefWaits), bold in the
-// needs-you color, then how many of its proposals wait on you
-// (proposalsBadge), in that color, then, off the board, per-state agent
-// counts in their colors. The second line's right shows each account's usage
-// limits (in zen only near a limit, showsUsage). When the chief's words don't
-// fit, the pause goes first, then the proposals' count shortens to "◇ 3",
-// then the word to "chief". Both rows stay even when empty, so the screen
-// doesn't shift as they fill.
+// The first line's right shows what the chief's desk waits on you for
+// (chiefWaits), bold in the needs-you color, then how many of its proposals
+// wait on you (proposalsBadge), in that color, then, off the board, per-state
+// agent counts in their colors. Why its errands are paused is the chief's
+// view's to say (errandsHead), where it reads as the errands'. The second
+// line's right shows each account's usage limits (in zen only near a limit,
+// showsUsage). When the chief's words don't fit, the proposals' count
+// shortens to "◇ 3", then the word to "chief". Both rows stay even when
+// empty, so the screen doesn't shift as they fill.
 func (m Model) appBar() []string {
 	logo := m.logo()
 	var counts string
 	if m.open.id != "" || m.agentsView.open || m.chiefOpen || m.hostView.open || m.archived.open {
 		counts = m.counts()
 	}
-	why, pause, proposals := m.chiefWaits(), m.chiefPause(), m.proposalsBadge(false)
+	why, proposals := m.chiefWaits(), m.proposalsBadge(false)
 	fits := func(news ...string) bool {
 		w := 1 + lipgloss.Width(logo[0]) + lipgloss.Width(counts) + 1
 		if counts != "" {
@@ -255,9 +255,6 @@ func (m Model) appBar() []string {
 		}
 		return w <= m.w
 	}
-	if pause != "" && !fits(why, proposals, pause) {
-		pause = ""
-	}
 	if proposals != "" && !fits(why, proposals) {
 		proposals = m.proposalsBadge(true)
 	}
@@ -265,9 +262,6 @@ func (m Model) appBar() []string {
 		why = "chief"
 	}
 	var top []string
-	if pause != "" {
-		top = append(top, lipgloss.NewStyle().Foreground(m.pal.faint).Render(pause))
-	}
 	if why != "" {
 		top = append(top, lipgloss.NewStyle().Foreground(m.pal.needs).Bold(true).Render(why))
 	}

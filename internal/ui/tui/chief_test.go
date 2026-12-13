@@ -746,13 +746,12 @@ func pausedModel(t *testing.T, c model.Chief, w, h int) (Model, *fakeAPI) {
 	return send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, at: testNow}), api
 }
 
-// While errands pause, the top line says why at its right, dim, before the
-// chief's word and counts; when narrow the pause goes first, then the word
-// shortens. The second line is the logo's foot and usage; nothing shows
-// while the board's data is untrusted or with chief: off.
-func TestChiefPauseAtTheTopRight(t *testing.T) {
+// The app bar never says the errands are paused, on any screen or at any
+// width: the chief's view says it, under its errands (TestChiefErrands). The
+// chief's word still shortens when narrow, and the second line is the
+// logo's foot and usage alone.
+func TestChiefPauseNotAtTheTop(t *testing.T) {
 	waiting, read := deskAgent(false), deskAgent(true)
-	off := func() model.Chief { c := chiefOf(&read, false); c.Off = true; return c }()
 	for _, tt := range []struct {
 		name   string
 		chief  model.Chief
@@ -760,16 +759,13 @@ func TestChiefPauseAtTheTopRight(t *testing.T) {
 		counts bool
 		want   string
 	}{
-		{"alone", chiefOf(&read, true), 200, true, "◇ paused · 5h at 83%"},
-		{"alone, 60 wide", chiefOf(&read, true), 60, true, "◇ paused · 5h at 83%"},
-		{"alone, 40 wide: it goes", chiefOf(&read, true), 40, true, ""},
-		{"before the chief's word", chiefOf(&waiting, true), 200, true, "◇ paused · 5h at 83% chief replied"},
-		{"before the chief's word, 80 wide", chiefOf(&waiting, true), 80, true, "◇ paused · 5h at 83% chief replied"},
-		{"narrow: the pause goes first", chiefOf(&waiting, true), 60, true, "chief replied"},
-		{"narrower: then the word shortens", chiefOf(&waiting, true), 40, true, "chief"},
-		{"the board, 80 wide", chiefOf(&waiting, true), 80, false, "◇ paused · 5h at 83% chief replied"},
-		{"the board, 40 wide: the pause goes", chiefOf(&waiting, true), 40, false, "chief replied"},
-		{"chief: off", off, 200, true, ""},
+		{"alone", chiefOf(&read, true), 200, true, ""},
+		{"alone, 60 wide", chiefOf(&read, true), 60, true, ""},
+		{"with the chief's word", chiefOf(&waiting, true), 200, true, "chief replied"},
+		{"with the chief's word, 60 wide", chiefOf(&waiting, true), 60, true, "chief replied"},
+		{"narrower: the word shortens", chiefOf(&waiting, true), 40, true, "chief"},
+		{"the board, 80 wide", chiefOf(&waiting, true), 80, false, "chief replied"},
+		{"the board, 40 wide", chiefOf(&waiting, true), 40, false, "chief replied"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := pausedModel(t, tt.chief, tt.w, 24)
@@ -778,6 +774,9 @@ func TestChiefPauseAtTheTopRight(t *testing.T) {
 			}
 			if n := news(m); n != tt.want {
 				t.Errorf("the top line %q, want %q at its right", topWords(m), tt.want)
+			}
+			if top := topWords(m); strings.Contains(top, "paused") {
+				t.Errorf("the top line %q says the errands are paused", top)
 			}
 			if tt.counts && !strings.HasSuffix(topWords(m), "◆ 5 ● 3 ◌ 2 ‖ 2") {
 				t.Errorf("the top line %q, want it to end in the counts", topWords(m))
@@ -792,34 +791,14 @@ func TestChiefPauseAtTheTopRight(t *testing.T) {
 			}
 		})
 	}
-	m, _ := pausedModel(t, chiefOf(&read, true), 200, 24)
-	if foot := footWords(m); !strings.Contains(foot, "claude 5h ▰▰▰▰▱ 83% resets in 2 hrs") {
-		t.Errorf("the second line %q lacks the usage in full", foot)
-	}
-	m, _, _ = chiefModel(t, pausedChief(chiefOf(&read, true)), 120, 32)
-	m = send(t, m, disconnectedMsg{err: "EOF", at: testNow})
+	m, _, _ := chiefModel(t, pausedChief(chiefOf(&read, true)), 120, 32)
 	if top := topWords(m); strings.Contains(top, "paused") {
-		t.Errorf("disconnected, the top line says %q", top)
-	}
-	m, _, _ = chiefModel(t, pausedChief(chiefOf(&read, true)), 120, 32)
-	if cell := pauseCell(t, m); cell == nil || !sameColor(cell.Style.Fg, m.pal.faint) {
-		t.Errorf("the pause's cell %+v, want it dim", cell)
+		t.Errorf("in the chief's view, the top line says %q", top)
 	}
 }
 
-// pauseCell is the pause diamond's cell on m's app bar top line.
-func pauseCell(t *testing.T, m Model) *uv.Cell {
-	t.Helper()
-	top := ansi.Strip(m.appBar()[0])
-	before, _, ok := strings.Cut(top, "◇ paused")
-	if !ok {
-		t.Fatalf("the top line %q lacks the pause", top)
-	}
-	return emulate(m.View().Content, m.w, m.h).CellAt(lipgloss.Width(before), 0)
-}
-
-// The board's frames with errands paused: after the chief's word at 120
-// cells, gone at 60.
+// The board's frames with errands paused: nothing about it at the top, at
+// 120 cells or 60.
 func TestChiefPausedGolden(t *testing.T) {
 	desk := deskAgent(false)
 	for _, size := range [][2]int{{60, 24}, {120, 32}} {

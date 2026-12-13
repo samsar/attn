@@ -76,15 +76,6 @@ func (m Model) errandSelected() (model.Errand, bool) {
 	return m.errands.Errands[i], true
 }
 
-// chiefPause is the app bar's text about paused errands: why, while paused
-// and the board's data is trustworthy; else "".
-func (m Model) chiefPause() string {
-	if m.chief.Paused == "" || m.chief.Off || !m.haveData || m.stale {
-		return ""
-	}
-	return "◇ paused · " + m.chief.Paused
-}
-
 // errandsLines is the chief view's errands section, w cells by at most rows:
 // its head (errandsHead), then the errands, keeping the selected one in view.
 func (m Model) errandsLines(w, rows int) []string {
