@@ -7,9 +7,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,6 +113,9 @@ type Server struct {
 	stopping context.Context
 
 	syncMu sync.Mutex // one Sync at a time, so notices go out in order
+	// signIns is each host's harnesses' sign-ins as the last Sync had them
+	// (signInsOf), which syncMu guards.
+	signIns string
 
 	// starts holds each host's start lock (startLock), held shared while a
 	// run starts in its runtime and exclusively while its hosted runs are
@@ -205,8 +210,15 @@ func (s *Server) Sync() {
 	defer s.syncMu.Unlock()
 	logs, holds := s.opts.Node.(node.HostLogs)
 	changed := holds && s.takeRecords(logs)
-	if s.opts.State.Apply(s.opts.Node.Snapshot(), s.opts.Now()) || changed {
+	changed = s.opts.State.Apply(s.opts.Node.Snapshot(), s.opts.Now()) || changed
+	was := s.signIns
+	s.signIns = signInsOf(s.hostList())
+	switch {
+	case changed:
 		s.hub.publish(s.opts.State.Seq())
+	case s.signIns != was:
+		// The state doesn't hold it, and Hosts shows it.
+		s.hub.publish(s.opts.State.Touch())
 	}
 	if holds {
 		logs.Committed(s.opts.State.Positions())
@@ -214,6 +226,20 @@ func (s *Server) Sync() {
 	if s.errands != nil {
 		s.errands.Kick()
 	}
+}
+
+// signInsOf is which harnesses on hosts say they are signed in, and which
+// that they aren't, to tell one moment's from the next's.
+func signInsOf(hosts []model.Host) string {
+	var b strings.Builder
+	for _, h := range hosts {
+		for _, hh := range h.Harnesses {
+			if hh.SignedIn != nil {
+				fmt.Fprintf(&b, "%s %s %t\n", h.Name, hh.ID, *hh.SignedIn)
+			}
+		}
+	}
+	return b.String()
 }
 
 // takeRecords applies each host's records the state hasn't taken, in order

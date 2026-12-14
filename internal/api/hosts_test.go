@@ -362,6 +362,33 @@ func signedIn(signed *bool) *model.Host {
 		Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", SignedIn: signed}}}
 }
 
+// A host whose Claude is signed in or out tells the watch streams, as Hosts
+// shows it: nothing of the agents changed. A sync that finds it as it was
+// tells them nothing.
+func TestSignInIsPublished(t *testing.T) {
+	box := signedIn(new(false))
+	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box} })
+	f.srv.Sync()
+	for _, tt := range []struct {
+		name   string
+		signed *bool
+		tells  bool
+	}{
+		{"as it was", new(false), false},
+		{"signed in", new(true), true},
+		{"still signed in", new(true), false},
+		{"can't tell", nil, true},
+		{"signed out", new(false), true},
+	} {
+		*box = *signedIn(tt.signed)
+		was := f.srv.hub.seq
+		f.srv.Sync()
+		if got := f.srv.hub.seq; (got > was) != tt.tells || got != f.srv.opts.State.Seq() {
+			t.Errorf("%s: published %d after %d, the state at %d; want it told: %v", tt.name, got, was, f.srv.opts.State.Seq(), tt.tells)
+		}
+	}
+}
+
 // A start on a host goes to that host under a run id naming it, its folder
 // left for the host to check (none of the Mac's stat), with no environment
 // of the Mac's: one sent is refused. A host that isn't answering, a Claude
