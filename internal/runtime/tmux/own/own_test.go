@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Each tmux in the repo, which only a Linux build embeds, is what its
@@ -120,8 +122,9 @@ func fake(t *testing.T, version, says string) Tmux {
 }
 
 // Unpack puts the executable in a folder named by its version and hash,
-// for its user alone, and uses one already there; one of other bytes or
-// that can't be run is replaced, and a process running it keeps its own.
+// for its user alone, and uses one already there; one of other bytes, that
+// can't be run or that is no file of its own is replaced, and a process
+// running it keeps its own.
 func TestUnpack(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "own")
 	b := fake(t, "3.8a", "mine")
@@ -145,6 +148,11 @@ func TestUnpack(t *testing.T) {
 		"other bytes": func() error { return os.WriteFile(path, []byte("#!/bin/sh\necho not mine\n"), 0o700) },
 		"cut short":   func() error { return os.Truncate(path, 4) },
 		"not to run":  func() error { return os.Chmod(path, 0o600) },
+		"a FIFO":      func() error { return errors.Join(os.Remove(path), unix.Mkfifo(path, 0o700)) },
+		"a link to the same bytes": func() error {
+			aside := filepath.Join(t.TempDir(), "tmux")
+			return errors.Join(os.Rename(path, aside), os.Symlink(aside, path))
+		},
 	} {
 		before := stat(t, path)
 		if err := spoil(); err != nil {
@@ -153,7 +161,7 @@ func TestUnpack(t *testing.T) {
 		if _, err := b.Unpack(dir); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-		if !b.is(path) || os.SameFile(before, stat(t, path)) {
+		if info := stat(t, path); !b.is(path) || !info.Mode().IsRegular() || os.SameFile(before, info) {
 			t.Errorf("%s: it was left, or written over in place", name)
 		}
 	}
@@ -176,6 +184,16 @@ func TestUnpackRefuses(t *testing.T) {
 	}
 	if left := parts(t, dir); len(left) > 0 {
 		t.Errorf("it left %q", left)
+	}
+	b = fake(t, "3.8a", "mine")
+	if err := os.MkdirAll(filepath.Join(dir, b.name(), "tmux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := b.Unpack(dir); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("a folder in its place: unpacked at %q: %v", path, err)
+	}
+	if left := parts(t, dir); len(left) > 0 {
+		t.Errorf("a folder in its place: it left %q", left)
 	}
 	gone := filepath.Join(t.TempDir(), "home", "own")
 	if _, err := fake(t, "3.8a", "mine").Unpack(gone); !errors.Is(err, fs.ErrNotExist) {
@@ -221,7 +239,7 @@ func TestPrune(t *testing.T) {
 
 func stat(t *testing.T, path string) fs.FileInfo {
 	t.Helper()
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}

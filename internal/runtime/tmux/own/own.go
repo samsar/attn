@@ -78,16 +78,18 @@ func (t Tmux) Unpack(dir string) (string, error) {
 func (t Tmux) name() string { return t.Version + "-" + t.SHA256[:12] }
 
 // is reports whether the file at path is t's executable, and may be run.
+// Anything but a file of its own isn't, a link to one included, and is left
+// unopened: opening a FIFO waits for a writer.
 func (t Tmux) is(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o100 == 0 {
+		return false
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Mode()&0o100 == 0 {
-		return false
-	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return false
