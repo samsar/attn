@@ -67,6 +67,10 @@ func (t Tmux) Unpack(dir string) (string, error) {
 	}
 	part, err := t.write(dir)
 	if err != nil {
+		// Where it was being unpacked, not the part's name, another each time.
+		if e, ok := errors.AsType[*fs.PathError](err); ok {
+			e.Path = dir
+		}
 		return "", err
 	}
 	if err := os.Rename(part, path); err != nil {

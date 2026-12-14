@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/samsar/attn/internal/home"
@@ -21,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/node/nodelog"
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 var (
@@ -133,7 +135,7 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 	// still dials it after attn host take moved it to another is refused.
 	srv.SetInstaller(func() string { return installedBy(h) })
 	if opts.Tmux != nil {
-		srv.SetSurvey(opts.Tmux)
+		srv.SetSurvey(tellTmux(opts.Tmux, log, hello.Home))
 	}
 	if s, ok := n.(interface{ LookAtSignIn() }); ok {
 		srv.SetSignedIn(s.LookAtSignIn)
@@ -159,6 +161,33 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 		log.Info("node stopped serving", "cause", context.Cause(ctx))
 	}
 	return err
+}
+
+// tellTmux is survey, telling log which tmux the node's agents start in, or
+// why none will do: as it is first asked, then each time its answer
+// changes. One cut off, its handshake gone, tells nothing: it says only
+// that each tmux didn't answer. user, the user's home, is written ~.
+func tellTmux(survey func(context.Context) model.HostTmux, log *slog.Logger, user string) func(context.Context) model.HostTmux {
+	var mu sync.Mutex
+	var told model.HostTmux
+	return func(ctx context.Context) model.HostTmux {
+		t := survey(ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil || t == told {
+			return t
+		}
+		told = t
+		switch {
+		case !t.Starts:
+			log.Warn("no tmux here will do for agents", "tmux", t.Version, "why", textutil.Tilde(t.Why, user))
+		case t.Own != "":
+			log.Info("agents start in attn's own tmux", "tmux", t.Version, "why", t.Own)
+		default:
+			log.Info("agents start in the system's tmux", "tmux", t.Version)
+		}
+		return t
+	}
 }
 
 // ownCgroup is this process's cgroup on Linux; nothing elsewhere, which

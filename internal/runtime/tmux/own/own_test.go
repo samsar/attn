@@ -186,7 +186,20 @@ func TestUnpackRefuses(t *testing.T) {
 	if left := parts(t, dir); len(left) > 0 {
 		t.Errorf("it left %q", left)
 	}
+	full := filepath.Join(t.TempDir(), "own")
 	b = fake(t, "3.8a", "mine")
+	if err := os.MkdirAll(filepath.Join(full, b.name()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(full, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Unpack(full); !errors.Is(err, fs.ErrPermission) || err.Error() != "open "+full+": permission denied" {
+		t.Errorf("where it can't write: %v", err)
+	}
+	if err := os.Chmod(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(dir, b.name(), "tmux"), 0o700); err != nil {
 		t.Fatal(err)
 	}

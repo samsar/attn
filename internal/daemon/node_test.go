@@ -13,9 +13,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -372,5 +374,73 @@ func TestDialStdioSaysWhyTheNodeDidntStart(t *testing.T) {
 	err := <-done
 	if !errors.Is(err, ErrNodeStartFailed) || !strings.Contains(err.Error(), "last lines of "+h.NodeLog()) || !strings.Contains(err.Error(), "an attn daemon serves this home") {
 		t.Errorf("DialStdio = %v", err)
+	}
+}
+
+// A node's log says which tmux its agents start in and why it is attn's
+// own, or why none will do: once, however many handshakes ask, and again
+// where that changes. The user's home is written ~, and a handshake that
+// went away before the answer was had says nothing.
+func TestTheNodeLogsItsTmux(t *testing.T) {
+	h := shortHome(t)
+	const user = "/home/dev"
+	t.Setenv("HOME", user)
+	t.Chdir(t.TempDir())
+	own := model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"}
+	var now atomic.Pointer[model.HostTmux]
+	var log lockedBuffer
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	survey := func(context.Context) model.HostTmux { return *now.Load() }
+	now.Store(&own)
+	go func() {
+		served <- ServeNode(ctx, NodeOptions{Home: h, Log: testLogger(t, &log), Executable: os.Args[0], Tmux: survey,
+			NewNode: func(*slog.Logger, model.HostKept) node.Node { return newGatedNode() }})
+	}()
+	for _, at := range []model.HostTmux{
+		own,
+		{Version: "3.4", Why: "too old for attn to start agents (3.5 or later); attn's own, 3.8a, can't be unpacked: no space left on device (write " + user + "/.attn/tmux/own)"},
+		{Why: "not installed: attn starts agents in tmux 3.5 or later"},
+		{Version: "3.6", Starts: true},
+		own,
+	} {
+		now.Store(&at)
+		for range 3 {
+			if got := helloOn(t, h.NodeSocket()); got.Tmux == nil || *got.Tmux != at {
+				t.Errorf("the handshake says %+v, want %+v", got.Tmux, at)
+			}
+		}
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.Lines(log.String()) {
+		var l struct{ Level, Msg, Tmux, Why string }
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(l.Msg, "agents") {
+			got = append(got, strings.Join([]string{l.Level, l.Msg, l.Tmux, l.Why}, "|"))
+		}
+	}
+	const mine = "INFO|agents start in attn's own tmux|3.8a|the system's 3.4 is too old"
+	if want := []string{
+		mine,
+		"WARN|no tmux here will do for agents|3.4|too old for attn to start agents (3.5 or later); attn's own, 3.8a, can't be unpacked: no space left on device (write ~/.attn/tmux/own)",
+		"WARN|no tmux here will do for agents||not installed: attn starts agents in tmux 3.5 or later",
+		"INFO|agents start in the system's tmux|3.6|",
+		mine,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the log says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	var after lockedBuffer
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	tell := tellTmux(func(context.Context) model.HostTmux { return model.HostTmux{Why: "interrupted: context canceled"} }, testLogger(t, &after), user)
+	if tell(gone); after.String() != "" {
+		t.Errorf("a handshake that went away: %s", after.String())
 	}
 }
