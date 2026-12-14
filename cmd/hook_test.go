@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -489,5 +491,48 @@ func TestHookReadsItsAncestryFirst(t *testing.T) {
 	}
 	if got := s.Node.Ingested(); len(got) != 1 || got[0].Kind != "closing" || got[0].PID != 901 || len(got[0].Ancestry) != 1 {
 		t.Errorf("ingested %+v", got)
+	}
+}
+
+// attn node sign-in tells its node that a sign-in there ended, however it
+// did; where that node doesn't answer it tells you so of one that ended
+// well alone: a failed one changed nothing, and its own line says why.
+func TestTellSignedIn(t *testing.T) {
+	dir, err := os.MkdirTemp("", "attn") // short: a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	h := home.Home{Path: dir}
+	tells := func(code int) string {
+		var said bytes.Buffer
+		tellSignedIn(t.Context(), deps{stderr: &said}, h, code)
+		return said.String()
+	}
+	for code, want := range map[int]string{0: "attn: the node here sees the sign-in within 10 minutes: ", 1: "", 130: ""} {
+		if got := tells(code); want == "" && got != "" || !strings.HasPrefix(got, want) {
+			t.Errorf("exit %d, no node: says %q, want %q", code, got, want)
+		}
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", h.NodeSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told atomic.Int32
+	srv := wire.NewServer(wire.NewRemote(wire.RemoteOptions{Name: "box"}), wire.Hello{}, slog.New(slog.DiscardHandler))
+	srv.SetSignedIn(func() { told.Add(1) })
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ctx, ln) }()
+	for i, code := range []int{0, 1, 130} {
+		if got := tells(code); got != "" || told.Load() != int32(i)+1 {
+			t.Errorf("exit %d: says %q, the node told %d times, want %d", code, got, told.Load(), i+1)
+		}
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Error(err)
 	}
 }
