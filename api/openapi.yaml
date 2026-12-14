@@ -5471,6 +5471,12 @@ components:
         why:
           type: string
           description: Why attn doesn't, where it doesn't.
+        own:
+          type: string
+          description: |
+            Where it is attn's own, which attn runs on a Linux host where the
+            system's won't do: what is wrong with the system's (`the system's
+            3.4 is too old`).
     HostUpgrade:
       type: object
       description: |

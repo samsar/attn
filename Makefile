@@ -129,7 +129,7 @@ $(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
 	docker build --quiet --platform linux/$* --target plain -t $(SSH_IMAGE):plain-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target agents -t $(SSH_IMAGE):agents-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target exe -t $(SSH_IMAGE):exe-$* -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestAHostWithOldTmux|TestAnExeHost)$$' ./test/e2e/...
+	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestAgentsInAttnsOwnTmux|TestABareHost|TestAnExeHost)$$' ./test/e2e/...
 
 ## test-ssh-linux-systemd: the same against an sshd container with systemd as its init (privileged), arm64; needs Docker
 .PHONY: test-ssh-linux-systemd

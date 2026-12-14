@@ -42,7 +42,7 @@ ATTN_HOME, else ~/.attn, never one a daemon serves.`,
 }
 
 // tmuxSurvey says what the home's tmux runtime makes of the tmux it would
-// run, for a node's handshake and attn node install's answer.
+// run, for a node's handshake.
 func tmuxSurvey(h home.Home) func(ctx context.Context) model.HostTmux {
 	return func(ctx context.Context) model.HostTmux {
 		return tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()}).Survey(ctx)
@@ -125,7 +125,7 @@ answers in JSON, and refuses on a Mac and in a daemon's home.`,
 			if o.Executable, err = os.Executable(); err != nil {
 				return fmt.Errorf("find the attn binary: %w", err)
 			}
-			o.Home, o.Tmux = h, tmuxSurvey(h)
+			o.Home = h
 			in, err := daemon.InstallNode(cmd.Context(), o)
 			if err != nil {
 				return err

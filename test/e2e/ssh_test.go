@@ -43,7 +43,8 @@ const (
 // An Ubuntu 24.04 sshd container with nothing of attn's, reached through
 // an ssh config of the test's alone: a push cut off leaves nothing; attn
 // host add puts attn there, detached, in the login shell's PATH, its
-// doctor saying tmux 3.4 is too old to start agents; a node killed is started again in the same epoch; a
+// doctor saying that its agents start in attn's own tmux, the system's 3.4
+// being too old; a node killed is started again in the same epoch; a
 // bin/attn taken away is put back at once; a rebuild of another version,
 // then one of only another date, is put there by the daemon by itself, by
 // hash, the build before kept and the one before it pruned; attn host
@@ -73,7 +74,7 @@ func TestAnSSHHost(t *testing.T) {
 	out, code := s.attn(t, "host", "add", "box", "ssh", "box")
 	if code != 0 || !strings.Contains(out, "box: kept detached: no systemd there\n") ||
 		!strings.Contains(out, "box: added to config.yaml; restarted the daemon; box connected\non box:\n") ||
-		!strings.Contains(oneSpace(out), "✗ tmux /usr/bin/tmux is tmux 3.4: attn starts agents in tmux 3.5 or later: put one on the login PATH") {
+		!strings.Contains(oneSpace(out), "✓ tmux tmux 3.8a, attn's own: the system's 3.4 is too old; attn starts agents with it, replies included\n") {
 		t.Fatalf("attn host add: exit %d\n%s", code, out)
 	}
 	first := s.connectedOn(t, s.linux)

@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/nodelog"
 	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
 )
 
@@ -59,8 +59,6 @@ type NodeInstallOptions struct {
 	// Take stops a node of another attn's and drops its log; Linger turns
 	// lingering on, where the user may.
 	Take, Linger bool
-	// Tmux says what the node's runtime makes of the tmux there.
-	Tmux func(ctx context.Context) model.HostTmux
 
 	goos    string
 	systemd *systemd
@@ -82,7 +80,7 @@ func (o NodeInstallOptions) withDefaults() NodeInstallOptions {
 		o.systemd = thisSystemd()
 	}
 	if o.procs == nil {
-		o.procs = procFiles
+		o.procs = platform.RunFiles
 	}
 	if o.kill == nil {
 		o.kill = syscall.Kill
@@ -168,9 +166,6 @@ func InstallNode(ctx context.Context, o NodeInstallOptions) (hostinstall.Install
 	}
 	if in.Changed == nil {
 		in.Changed = []string{}
-	}
-	if o.Tmux != nil {
-		in.Tmux = o.Tmux(ctx)
 	}
 	return in, nil
 }
@@ -432,35 +427,6 @@ func homeBuildOf(builds string, files []string) string {
 		}
 	}
 	return ""
-}
-
-// procFiles is the process table: the files each process runs, by pid, as
-// far as /proc lets this user read them: its executable (a deleted one by
-// its old path), and its argv[0] where that is absolute, which an
-// emulator (Rosetta, QEMU) leaves as it was where it takes the executable's
-// place.
-func procFiles() map[int][]string {
-	out := map[int][]string{}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		dir := filepath.Join("/proc", e.Name())
-		if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
-			out[pid] = append(out[pid], strings.TrimSuffix(exe, " (deleted)"))
-		}
-		if cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
-			if argv0, _, _ := strings.Cut(string(cmdline), "\x00"); filepath.IsAbs(argv0) {
-				out[pid] = append(out[pid], argv0)
-			}
-		}
-	}
-	return out
 }
 
 // ensureHome makes h an attn home, as Home.Ensure does, except that a node

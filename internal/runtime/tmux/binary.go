@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,13 +15,15 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux/own"
 )
 
 var (
-	// ErrNotInstalled means no tmux on PATH or in Homebrew's locations.
+	// ErrNotInstalled means no tmux on PATH or in Homebrew's locations, and
+	// none of attn's own that runs.
 	ErrNotInstalled = errors.New("tmux isn't installed")
 	// ErrTooOld means every tmux found is older than minVersion or has an
-	// unreadable version.
+	// unreadable version, and none of attn's own that runs.
 	ErrTooOld = errors.New("tmux is too old")
 )
 
@@ -65,40 +68,117 @@ type Binary struct {
 }
 
 // Find returns the tmux a new server would run: the first that is
-// minVersion or later of those on PATH, in its order, then Homebrew's.
-// Its ErrNotInstalled and ErrTooOld errors say how to fix the problem on
-// this system.
+// minVersion or later of those on PATH, in its order, then Homebrew's;
+// where none will do, attn's own, if this build carries one. Its
+// ErrNotInstalled and ErrTooOld errors say how to fix the problem on this
+// system, and why attn's own won't do either.
 func (s *Server) Find(ctx context.Context) (Binary, error) {
-	b, _, err := s.find(ctx)
-	return b, err
+	b, old, err := s.find(ctx)
+	if err == nil {
+		return b, nil
+	}
+	mine := s.ownTmux(ctx, old, err)
+	switch {
+	case mine == nil:
+		return Binary{}, err
+	case mine.Why != "":
+		return Binary{}, fmt.Errorf("%w; attn's own, %s, %s", err, mine.Version, mine.Why)
+	}
+	return Binary{Path: mine.Path, Version: mine.Version}, nil
 }
 
 // Survey says what the server makes of the tmux it would run, as a node's
-// handshake carries it: its version, or the first found too old when
-// every one is, and why attn can't start agents with it.
+// handshake carries it: its version, and, for attn's own, what is wrong
+// with the system's; else the first found too old, when every one is, and
+// why attn can't start agents with it, or with its own.
 func (s *Server) Survey(ctx context.Context) model.HostTmux {
 	b, old, err := s.find(ctx)
-	switch {
-	case err == nil:
+	if err == nil {
 		return model.HostTmux{Version: b.Version.Name, Starts: true}
-	case errors.Is(err, ErrTooOld) && old.Version.Name != "":
-		return model.HostTmux{Version: old.Version.Name, Why: fmt.Sprintf("too old for attn to start agents (%s or later)", minVersion)}
-	case errors.Is(err, ErrNotInstalled):
-		return model.HostTmux{Why: fmt.Sprintf("not installed: attn starts agents in tmux %s or later", minVersion)}
 	}
-	return model.HostTmux{Why: err.Error()}
+	mine := s.ownTmux(ctx, old, err)
+	if mine != nil && mine.Why == "" {
+		return model.HostTmux{Version: mine.Version.Name, Starts: true, Own: mine.Own}
+	}
+	t := model.HostTmux{Version: old.Version.Name}
+	switch {
+	case errors.Is(err, ErrTooOld) && t.Version != "":
+		t.Why = fmt.Sprintf("too old for attn to start agents (%s or later)", minVersion)
+	case errors.Is(err, ErrNotInstalled):
+		t.Why = fmt.Sprintf("not installed: attn starts agents in tmux %s or later", minVersion)
+	default:
+		t.Why = err.Error()
+	}
+	if mine != nil {
+		t.Why += "; attn's own, " + mine.Version.Name + ", " + mine.Why
+	}
+	return t
 }
 
 // Candidate is a tmux the server may run: its path, its version (zero
 // where it couldn't tell), and why attn starts no agents with it, if so.
+// Own, set for attn's own alone, is what is wrong with the system's: the
+// system's 3.4 is too old.
 type Candidate struct {
 	Path    string
 	Version Version
 	Why     string
+	Own     string
+}
+
+// ownTmux is attn's own tmux, unpacked, checked and asked its version as
+// any other, or why it can't run; nil where this build carries none. old
+// and err are find's, which found no other that will do.
+func (s *Server) ownTmux(ctx context.Context, old Binary, err error) *Candidate {
+	t, ok := s.opts.Own()
+	if !ok {
+		return nil
+	}
+	c := &Candidate{Version: Version{Name: t.Version}}
+	switch {
+	case old.Version.Name != "":
+		c.Own = "the system's " + old.Version.Name + " is too old"
+	case errors.Is(err, ErrNotInstalled):
+		c.Own = "the system has none"
+	case errors.Is(err, ErrTooOld):
+		c.Own = "attn doesn't know the system's version"
+	default:
+		c.Own = "the system's can't run"
+	}
+	if c.Path, err = s.unpackOwn(t); err != nil {
+		c.Why = "can't be unpacked: " + err.Error()
+		return c
+	}
+	b, tooOld, err := s.inspect(ctx, c.Path)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		c.Why = "can't run: the system runs no program from " + s.dir + " (is it mounted noexec?)"
+	case err != nil:
+		c.Why = "can't run: " + err.Error()
+	case tooOld != "":
+		c.Why = "can't run: " + tooOld
+	default:
+		c.Version = b.Version
+	}
+	return c
+}
+
+// unpackOwn puts t in the server's directory, which it makes where the
+// home is there, and returns its path, links resolved as any other's.
+func (s *Server) unpackOwn(t own.Tmux) (string, error) {
+	if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	path, err := t.Unpack(s.ownDir())
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // Candidates lists each tmux Find tries, in its order, links resolved and
-// each once, with its version or why attn starts no agents with it.
+// each once, with its version or why attn starts no agents with it:
+// attn's own last, and only where none before it will do.
 func (s *Server) Candidates(ctx context.Context) []Candidate {
 	var out []Candidate
 	for _, path := range s.locate() {
@@ -117,6 +197,11 @@ func (s *Server) Candidates(ctx context.Context) []Candidate {
 		}
 		out = append(out, c)
 	}
+	if _, old, err := s.find(ctx); err != nil {
+		if c := s.ownTmux(ctx, old, err); c != nil {
+			out = append(out, *c)
+		}
+	}
 	return out
 }
 
@@ -124,7 +209,8 @@ func (s *Server) Candidates(ctx context.Context) []Candidate {
 // that may be run, in its order, as Options.LookPaths takes them.
 func OnPath(list, file string) []string { return onPath(list, file) }
 
-// find is Find, also returning the first tmux found too old.
+// find is Find without attn's own, also returning the first tmux found too
+// old.
 func (s *Server) find(ctx context.Context) (b, old Binary, err error) {
 	paths := s.locate()
 	if len(paths) == 0 {

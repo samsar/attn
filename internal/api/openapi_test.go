@@ -745,8 +745,9 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 // specHosts is a fleet whose hosts carry every field the spec documents:
 // this Mac's node, a host that answered once and doesn't now, with a gap
 // in what attn read of its log, an ssh host kept by systemd, its tmux too
-// old to start agents, being upgraded, and a provider's machine, asleep
-// since the test began, that will be stopped by its provider in two hours.
+// old to start agents, being upgraded, one whose agents run in attn's own
+// tmux, and a provider's machine, asleep since the test began, that will be
+// stopped by its provider in two hours.
 type specHosts struct{}
 
 func (specHosts) For(string) (node.Node, bool) { return nil, false }
@@ -765,6 +766,7 @@ func (specHosts) Hosts() []model.Host {
 			Upgrade: &model.HostUpgrade{To: "test (abc1234)", Step: "pushing the build", Since: testNow, Failed: "the host took no byte for 1m0s"}},
 		{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@lab.example", Home: "/home/dev",
 			Node:      &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},
+			Tmux:      &model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai", Hooks: true}}},
 		{Name: "sb", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "sb is asleep since 10:42: attn host start sb wakes it",
 			Provider: "exe", Machine: "sb1", MachineState: model.MachineAsleep, MachineSince: testStart, LeftS: 7200, Location: "sb1 (lon)",

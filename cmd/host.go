@@ -203,8 +203,8 @@ func printHosts(w io.Writer, held model.Hosts, now time.Time) error {
 }
 
 // sshWords says how an ssh host is reached and its node runs: ssh
-// dev@box · kept by systemd (attn-node.service) · tmux 3.4 there is too
-// old for attn to start agents (3.5 or later).
+// dev@box · kept by systemd (attn-node.service) · tmux 3.8a, attn's own:
+// the system's 3.4 is too old.
 func sshWords(h model.Host) string {
 	words := []string{"ssh " + h.SSH}
 	if h.Kept != nil {

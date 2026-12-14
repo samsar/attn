@@ -349,9 +349,9 @@ func (e *exeBox) addFromHosts(t *testing.T, name string) model.Host {
 	h := e.connectedAs(t, name, "")
 	b.waitRow(t, name, "connected", "exe "+h.Machine+" (e2e)")
 	// The add ends after the host connects, with its doctor's findings there.
-	// The VM has Ubuntu's tmux alone, so no agent can start there yet, which
-	// the toast says on two lines.
-	b.waitFor(t, "the toast", showsAll(name+" connected: tmux 3.4 there is too old for attn to", "start agents (3.5 or later)"))
+	// The VM has Ubuntu's tmux alone, which attn's own makes up for, and no
+	// claude to sign in.
+	b.waitFor(t, "the toast", showsAll(name+" added: connected; attn doctor --host "+name))
 	b.send(t, "\x03")
 	if err := b.exited(t); err != nil {
 		t.Errorf("the board ended: %v", err)

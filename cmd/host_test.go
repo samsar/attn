@@ -39,7 +39,7 @@ func (hostsServed) Hosts() []model.Host {
 			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: &no, Hooks: true}, {ID: "opencode", Name: "OpenCode"}}},
 		{Name: "pi", Kind: model.HostKindSSH, State: model.HostUpgrading, Since: cliNow, Why: "upgrading attn there", SSH: "pi", Node: old,
-			Kept: &model.HostKept{By: model.KeptDetached}, Tmux: &model.HostTmux{Version: "3.5a", Starts: true},
+			Kept: &model.HostKept{By: model.KeptDetached}, Tmux: &model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: &yes, Method: "claude.ai"}},
 			Upgrade:   &model.HostUpgrade{To: "dev (abc1234)", Step: "pushing the build", Since: cliNow}},
 	}
@@ -69,7 +69,7 @@ func TestHostList(t *testing.T) {
 		"vm: ssh dev@vm.exe.xyz · kept by systemd (attn-node.service) · tmux 3.4 there is too old for attn to start agents (3.5 or later)\n" +
 		"vm: Claude Code 2.1.322 · not signed in: attn host signin vm\n" +
 		"vm: OpenCode\n" +
-		"pi: ssh pi · kept detached · tmux 3.5a there\n" +
+		"pi: ssh pi · kept detached · tmux 3.8a, attn's own: the system's 3.4 is too old\n" +
 		"pi: Claude Code 2.1.322 · signed in (claude.ai)\n" +
 		"dev: ssh exited (exit status 255): ssh: connect to host dev port 22: Connection refused\n" +
 		"old: refused: old runs attn 0.9.0 (abc1234), this Mac dev (abc1234): /node/v0 needs the same build\n" +

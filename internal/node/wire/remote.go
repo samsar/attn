@@ -562,7 +562,8 @@ func cleaned(h Hello) Hello {
 		h.Kept = &model.HostKept{By: textutil.Clean(h.Kept.By, maxWordRunes), Unit: textutil.Clean(h.Kept.Unit, maxWordRunes)}
 	}
 	if h.Tmux != nil {
-		h.Tmux = &model.HostTmux{Version: textutil.Clean(h.Tmux.Version, maxWordRunes), Starts: h.Tmux.Starts, Why: textutil.Clean(h.Tmux.Why, maxWhyRunes)}
+		h.Tmux = &model.HostTmux{Version: textutil.Clean(h.Tmux.Version, maxWordRunes), Starts: h.Tmux.Starts, Why: textutil.Clean(h.Tmux.Why, maxWhyRunes),
+			Own: textutil.Clean(h.Tmux.Own, maxWhyRunes)}
 	}
 	if len(h.Info.Harnesses) > maxHarnesses {
 		// A node names the harnesses it runs, a handful; the rest is not a

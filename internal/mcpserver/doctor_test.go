@@ -34,6 +34,7 @@ func hostsFixture() model.Hosts {
 		},
 		{
 			Name: "box", Kind: model.HostKindExec, State: model.HostConnected,
+			Tmux:      &model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.331", SignedIn: &signedIn, Method: "claude.ai"}},
 		},
 	}}

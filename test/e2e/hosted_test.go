@@ -104,12 +104,13 @@ func fakeSession(args []string) int {
 	if st, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
 		defer term.Restore(os.Stdin.Fd(), st)
 	}
-	defer os.Stdout.WriteString("\x1b[?2004l")
+	defer os.Stdout.WriteString("\x1b[?2004l\x1b[>4m")
 	var typed, pending []byte
 	draw := func() {
 		fmt.Fprintf(os.Stdout, "\x1b[H\x1b[2J%s %q\r\nTYPED[%s]", hostedMark, args, typed)
 	}
-	os.Stdout.WriteString("\x1b[?2004h")
+	// Bracketed paste, and modified keys told apart, as Claude asks under tmux.
+	os.Stdout.WriteString("\x1b[?2004h\x1b[>4;2m")
 	draw()
 	var spins <-chan time.Time
 	if os.Getenv(spinEnv) != "" {
@@ -616,11 +617,12 @@ func TestHosted(t *testing.T) {
 	checkLog(t, h, []string{"e2e hosted session", work, "opus;"})
 }
 
-// TestNewWithoutTmuxSaysHowToInstallIt runs attn new with no tmux the
-// daemon can find. Skipped on a Mac with tmux in a Homebrew prefix, which
-// the daemon always finds.
-func TestNewWithoutTmuxSaysHowToInstallIt(t *testing.T) {
-	path, fix := "/usr/bin:/bin", "brew install tmux"
+// TestNewWithoutTmux runs attn new with no tmux the daemon can find. On a
+// Mac it says how to install one, and is skipped where a Homebrew prefix
+// has one, which the daemon always finds; on Linux the agent starts in the
+// tmux attn carries, and attn attach shows it.
+func TestNewWithoutTmux(t *testing.T) {
+	path := "/usr/bin:/bin"
 	if runtime.GOOS == "darwin" {
 		for _, p := range []string{"/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux", "/bin/tmux"} {
 			if _, err := os.Stat(p); err == nil {
@@ -628,9 +630,8 @@ func TestNewWithoutTmuxSaysHowToInstallIt(t *testing.T) {
 			}
 		}
 	} else {
-		// Off macOS attn looks for tmux on PATH alone: a PATH holding only sh
-		// hides the system's.
-		path, fix = t.TempDir(), "install it from your system's packages"
+		// A PATH holding only sh hides the system's.
+		path = t.TempDir()
 		if err := os.Symlink("/bin/sh", filepath.Join(path, "sh")); err != nil {
 			t.Fatal(err)
 		}
@@ -642,11 +643,35 @@ func TestNewWithoutTmuxSaysHowToInstallIt(t *testing.T) {
 	bin := buildAttn(t)
 	h := shortHome(t)
 	stopDaemonAtEnd(t, h)
-	env := []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "ATTN_HOME=" + h.Path, "CLAUDE_CONFIG_DIR=" + t.TempDir(),
-		"ATTN_CLAUDE_BIN=" + self, modeEnv + "=claude", agentsEnv + "=" + writeAgents(t, nil), "GORACE=atexit_sleep_ms=0"}
+	env := []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "ATTN_HOME=" + h.Path, "CLAUDE_CONFIG_DIR=" + t.TempDir(), "TERM=xterm-256color",
+		"ATTN_CLAUDE_BIN=" + self, modeEnv + "=claude", agentsEnv + "=" + writeAgents(t, nil), hostedEnv + "=" + t.TempDir(), "GORACE=atexit_sleep_ms=0"}
+	if runtime.GOOS != "darwin" {
+		srv := tmux.New(h.Tmux(), tmux.Options{Env: env, LookPaths: func(string) []string { return nil }})
+		t.Cleanup(func() {
+			if own, err := srv.Find(context.Background()); err != nil {
+				t.Error(err)
+			} else {
+				killTmux(t, h, srv, own)
+			}
+		})
+	}
 	out, code := attn(t, bin, env, "new", t.TempDir())
-	if code != 1 || !strings.Contains(out, "tmux isn't installed") || !strings.Contains(out, fix) {
-		t.Errorf("exit %d:\n%s", code, out)
+	if runtime.GOOS == "darwin" {
+		if code != 1 || !strings.Contains(out, "tmux isn't installed") || !strings.Contains(out, "brew install tmux") {
+			t.Errorf("exit %d:\n%s", code, out)
+		}
+		stopDaemon(t, bin, env, h, daemonPID(t, h))
+		return
+	}
+	id, _ := startedAgent(t, out, code)
+	tm := attachIn(t, bin, env, id)
+	tm.waitFor(t, "its screen", func(s string) bool { return strings.Contains(s, hostedMark) })
+	tm.send(t, "\x1c")
+	if err := tm.exited(t); err != nil {
+		t.Errorf("detached: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(h.Tmux(), "binary")); err != nil || !strings.Contains(string(b), "/tmux/own/3.8a-") {
+		t.Errorf("the server's tmux is %q, %v", b, err)
 	}
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
 }

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -79,7 +78,6 @@ func (x *hostHome) path(name string) string {
 func (x *hostHome) options(name string, sd *systemd) NodeInstallOptions {
 	return NodeInstallOptions{
 		Home: x.h, Executable: x.path(name), Build: x.builds[name], Attn: "c-0123456789ab",
-		Tmux: func(context.Context) model.HostTmux { return testTmux },
 		goos: "linux", systemd: sd, stopWait: 50 * time.Millisecond,
 		procs: func() map[int][]string {
 			x.mu.Lock()
@@ -161,7 +159,7 @@ func TestNodeInstall(t *testing.T) {
 	if target, err := os.Readlink(x.h.Bin()); err != nil || target != "../builds/"+first+"/attn" {
 		t.Errorf("bin/attn -> %q, %v", target, err)
 	}
-	if in.Kept != (model.HostKept{By: model.KeptDetached}) || in.Linger != hostinstall.LingerOff || in.Tmux != testTmux ||
+	if in.Kept != (model.HostKept{By: model.KeptDetached}) || in.Linger != hostinstall.LingerOff ||
 		!slices.Equal(in.Changed, []string{"made " + first + " current"}) {
 		t.Errorf("answered %+v", in)
 	}

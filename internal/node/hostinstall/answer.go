@@ -186,13 +186,12 @@ func (h Hooked) valid() error {
 }
 
 // Installed is attn node install's answer: what it changed, how the node
-// will be kept, lingering, the tmux it found, and a node it left running
-// as not one of the home's builds (Left, its pid; 0 for none).
+// will be kept, lingering, and a node it left running as not one of the
+// home's builds (Left, its pid; 0 for none).
 type Installed struct {
 	Changed []string       `json:"changed"`
 	Kept    model.HostKept `json:"kept"`
 	Linger  string         `json:"linger"`
-	Tmux    model.HostTmux `json:"tmux"`
 	Left    int            `json:"left,omitempty"`
 }
 

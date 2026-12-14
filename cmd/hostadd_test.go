@@ -53,16 +53,15 @@ type fakeSide struct {
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
-// lingering, tmux 3.4; its install keeps the node by systemd, and its
-// node answers of this build.
+// lingering; its install keeps the node by systemd, and its node answers
+// of this build.
 func newFakeSide() *fakeSide {
 	return &fakeSide{
 		probe: hostinstall.Probe{OS: "Linux", Arch: "x86_64", GOArch: "amd64", User: "dev", Home: "/home/dev", Shell: "/bin/bash",
 			Attn: hostinstall.HomeAbsent, Sum: "sha256sum", Gzip: true, Linger: true, Manager: true, SystemdRun: true, FreeKiB: 1 << 22},
-		made: true,
-		installed: hostinstall.Installed{Kept: model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"}, Linger: hostinstall.LingerTheirs,
-			Tmux: model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}},
-		hello: wire.Hello{Version: version.Version, Commit: version.Commit, Hash: vmHash},
+		made:      true,
+		installed: hostinstall.Installed{Kept: model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"}, Linger: hostinstall.LingerTheirs},
+		hello:     wire.Hello{Version: version.Version, Commit: version.Commit, Hash: vmHash},
 		diagnosis: hostinstall.Diagnosis{Findings: []hostinstall.Finding{
 			{Verdict: hostinstall.VerdictPass, Topic: "tmux", Text: "/usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included"},
 			{Verdict: hostinstall.VerdictFail, Topic: "claude", Text: "claude 2.1.322 at /home/dev/.local/bin/claude, not signed in: attn host signin vm signs it in"},

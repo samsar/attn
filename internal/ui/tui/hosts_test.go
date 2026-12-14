@@ -21,7 +21,7 @@ import (
 // values): box connected, with a gap in its log; lab offline; gpu refused
 // after a failed upgrade; edge upgrading; fresh, whose Claude isn't signed
 // in and whose tmux is too old; ci, without attn's hooks; vm, reached by its
-// command.
+// command, its agents in attn's own tmux.
 func someHosts() (local model.Host, hosts []model.Host) {
 	in, out := true, false
 	build := func(machine, arch, version, commit string, skew int64) *model.HostNode {
@@ -55,7 +55,8 @@ func someHosts() (local model.Host, hosts []model.Host) {
 		{Name: "ci", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow.Add(-time.Hour), SSH: "build@ci.example", Home: "/home/build",
 			Node: build("ci", "amd64", "v0.9.0", commit, 0), Kept: systemd, Tmux: tmux, Harnesses: claude(&in, false)},
 		{Name: "vm", Kind: model.HostKindExec, State: model.HostConnected, Since: testNow.Add(-time.Hour), Home: "/root",
-			Node: build("vm", "amd64", "v0.9.0", commit, 0), Tmux: tmux, Harnesses: claude(nil, true)},
+			Node: build("vm", "amd64", "v0.9.0", commit, 0), Harnesses: claude(nil, true),
+			Tmux: &model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"}},
 	}
 	return local, hosts
 }
@@ -215,7 +216,7 @@ func TestHostsWords(t *testing.T) {
 			"fix       attn host signin fresh", "tmux      3.4", "claude    2.1.328 · not signed in · hooks in", "agents    0"}},
 		{"ci", []string{"why       no hooks: attn can't tell its agents' state from Claude's hooks", "fix       attn host add ci --hooks",
 			"claude    2.1.328 · signed in (claude.ai) · no hooks"}},
-		{"vm", []string{"location  its command in config.yaml (exec:)", "claude    2.1.328 · hooks in"}},
+		{"vm", []string{"location  its command in config.yaml (exec:)", "tmux      3.8a, attn's own: the system's 3.4 is too old", "claude    2.1.328 · hooks in"}},
 	} {
 		at := switchBy(t, onHost(t, m, c.host), "d")
 		screen := ansi.Strip(at.View().Content)

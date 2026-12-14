@@ -31,7 +31,9 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux/own"
 )
 
 // Bounds on one tmux command: a local server answers in milliseconds, and
@@ -55,6 +57,8 @@ const (
 	configName = "tmux.conf"
 	// recordName holds the path of the tmux that started the server.
 	recordName = "binary"
+	// ownName is the folder attn's own tmux is unpacked under.
+	ownName = "own"
 )
 
 // runOption is the session option holding a run's id; a session without
@@ -96,7 +100,10 @@ type Options struct {
 	// Homebrew lists more places to look for tmux, since a daemon launchd
 	// runs has no Homebrew directory on its PATH. Empty off macOS.
 	Homebrew []string
-	Run      func(context.Context, procutil.Cmd) ([]byte, error)
+	// Own is the tmux this attn carries, run where none of those will do;
+	// nil means own.Embedded, which only the Linux builds have.
+	Own func() (own.Tmux, bool)
+	Run func(context.Context, procutil.Cmd) ([]byte, error)
 	// Verify reports whether path is a tmux on disk. nil uses the real -V
 	// check; tests that fake Run set their own.
 	Verify func(ctx context.Context, path string) bool
@@ -142,6 +149,9 @@ func New(dir string, opts Options) *Server {
 		// Homebrew's link on Apple silicon, then on Intel Macs.
 		opts.Homebrew = []string{"/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"}
 	}
+	if opts.Own == nil {
+		opts.Own = own.Embedded
+	}
 	if opts.Run == nil {
 		opts.Run = procutil.Run
 	}
@@ -159,6 +169,8 @@ func (s *Server) Socket() string { return filepath.Join(s.dir, socketName) }
 func (s *Server) ConfigFile() string { return filepath.Join(s.dir, configName) }
 
 func (s *Server) recordFile() string { return filepath.Join(s.dir, recordName) }
+
+func (s *Server) ownDir() string { return filepath.Join(s.dir, ownName) }
 
 // Spec is a run for the server to host.
 type Spec struct {
@@ -333,7 +345,17 @@ func (s *Server) creator(ctx context.Context) (string, bool, error) {
 	if err := writeFile(s.recordFile(), []byte(b.Path+"\n")); err != nil {
 		return "", false, fmt.Errorf("record the tmux that starts attn's server: %w", err)
 	}
+	s.pruneOwn(b.Path)
 	return b.Path, false, nil
+}
+
+// pruneOwn removes the tmuxes of attn's own that neither the record, now
+// recorded, nor a process names: an older attn's, or any once the system's
+// will do.
+func (s *Server) pruneOwn(recorded string) {
+	if dir, err := filepath.EvalSymlinks(s.ownDir()); err == nil {
+		own.Prune(dir, recorded, platform.RunFiles)
+	}
 }
 
 // Session is a hosted run. PID is the pane's process, the agent; Attached

@@ -50,12 +50,13 @@ func newNodeDoctorCmd(d deps) *cobra.Command {
 		Long: `Check what this host has for the agents attn starts here, in your login
 shell's environment, as they start in it: the system, its CPUs and memory
 (Claude asks for 4 GB), the login shell, each tmux on its PATH with its
-version and the one attn uses (3.5 or later; replies need 3.7), Claude
-and whether it is signed in, attn's hooks in its settings, git, free
-space in your home, how systemd keeps the node, and OpenCode. attn
-doctor --host runs it over ssh; --host names the host as the Mac does,
-for the commands it says to run there. --json answers in JSON. It changes
-nothing, and refuses on a Mac and in a daemon's home.`,
+version and the one attn uses (3.5 or later, else attn's own; replies
+need 3.7), Claude and whether it is signed in, attn's hooks in its
+settings, git, free space in your home, how systemd keeps the node, and
+OpenCode. attn doctor --host runs it over ssh; --host names the host as
+the Mac does, for the commands it says to run there. --json answers in
+JSON. It changes nothing outside attn's home, where it unpacks attn's own
+tmux if the host needs it, and refuses on a Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if host != "" && !config.ValidHostName(host) {
@@ -219,17 +220,21 @@ func (l hostLook) shellFinding() finding {
 	return finding{pass, "shell", fmt.Sprintf("%s (%s), its environment read in %.1f s, which agents here start in", filepath.Base(l.shell), l.shell, l.took.Seconds())}
 }
 
-// tmuxFindings names each tmux on the login PATH: the one attn uses, and
-// whether replies work with it; one too old; or, where none will do, what
-// to put on the login PATH.
+// tmuxFindings names each tmux on the login PATH, and attn's own where none
+// of them will do: the one attn uses, and whether replies work with it; one
+// too old; or, where none runs, what to put on the login PATH.
 func (l hostLook) tmuxFindings() []finding {
-	if len(l.tmux) == 0 {
-		return []finding{{fail, "tmux", "none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)"}}
-	}
 	used := slices.IndexFunc(l.tmux, func(c tmux.Candidate) bool { return c.Why == "" })
 	var out []finding
+	if used < 0 && !slices.ContainsFunc(l.tmux, func(c tmux.Candidate) bool { return c.Own == "" }) {
+		out = append(out, finding{fail, "tmux", "none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)"})
+	}
 	for i, c := range l.tmux {
 		switch {
+		case i == used && c.Own != "":
+			out = append(out, finding{pass, "tmux", fmt.Sprintf("tmux %s, attn's own: %s; attn starts agents with it, replies included", c.Version, c.Own)})
+		case c.Own != "":
+			out = append(out, finding{fail, "tmux", fmt.Sprintf("attn's own, %s, %s", c.Version, c.Why)})
 		case i == used && !(tmux.Binary{Version: c.Version}).SaysPaste():
 			out = append(out, finding{warn, "tmux", fmt.Sprintf("%s, tmux %s: attn starts agents with it, but replies need 3.7 or later: put a newer tmux first on the login PATH", c.Path, c.Version)})
 		case i == used:

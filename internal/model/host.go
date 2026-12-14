@@ -181,11 +181,14 @@ type HostKept struct {
 }
 
 // HostTmux is the tmux a node's runtime found: its version, empty for
-// none, and whether attn starts agents with it, else Why not.
+// none, and whether attn starts agents with it, else Why not. Own is set
+// where it is attn's own, to what is wrong with the system's: the system's
+// 3.4 is too old.
 type HostTmux struct {
 	Version string `json:"version,omitempty"`
 	Starts  bool   `json:"starts"`
 	Why     string `json:"why,omitempty"`
+	Own     string `json:"own,omitempty"`
 }
 
 // HostUpgrade is attn putting a build on a host: the build it goes to (a
@@ -422,6 +425,8 @@ func (hh HostHarness) Words(host string) string {
 // Words says what the node makes of the tmux there.
 func (t HostTmux) Words() string {
 	switch {
+	case t.Starts && t.Own != "":
+		return "tmux " + t.Version + ", attn's own: " + t.Own
 	case t.Starts:
 		return "tmux " + t.Version + " there"
 	case t.Version != "":

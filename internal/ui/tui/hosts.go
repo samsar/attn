@@ -941,11 +941,15 @@ func tmuxWords(t *model.HostTmux) string {
 	return t.Why
 }
 
-// tmuxVersion is the version of the tmux a host's node found; – where it
-// hasn't said.
+// tmuxVersion is the version of the tmux a host's node found, and, for
+// attn's own, why it isn't the system's: 3.8a, attn's own: the system has
+// none. – where it hasn't said.
 func tmuxVersion(t *model.HostTmux) string {
-	if t == nil || t.Version == "" {
+	switch {
+	case t == nil || t.Version == "":
 		return "–"
+	case t.Own != "":
+		return strings.TrimPrefix(t.Words(), "tmux ")
 	}
 	return t.Version
 }

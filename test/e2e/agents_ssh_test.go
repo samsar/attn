@@ -514,39 +514,3 @@ func (s *sshBox) unitProcs(t *testing.T) []string {
 	t.Helper()
 	return strings.Fields(s.home(t, `cat "/sys/fs/cgroup$(systemctl --user show attn-node.service -p ControlGroup --value)/cgroup.procs"`))
 }
-
-// On a host with Ubuntu's tmux 3.4 alone, the doctor names it and the fix,
-// and attn new is refused saying why, nothing left running or recorded
-// live.
-func TestAHostWithOldTmux(t *testing.T) {
-	arch := os.Getenv(sshLinuxEnv)
-	if arch == "" {
-		t.Skip("make test-ssh-linux runs it, in a container of each architecture")
-	}
-	s := newSSHBoxWith(t, "plain", arch, linuxClaude(t, arch))
-	s.box.run(t, "sh", "-c", `install -d -o dev -g dev /home/dev/.local/bin /home/dev/.e2e/hosted && `+
-		`chown dev:dev /home/dev/.local /home/dev/.local/share /home/dev/.local/share/claude /home/dev/.local/share/claude/versions && `+
-		`ln -s `+claudeAt+` /home/dev/.local/bin/claude && echo "[]" > /home/dev/.e2e/agents.json && `+
-		`printf '%s' '{"loggedIn":true,"authMethod":"claude.ai"}' > /home/dev/.e2e/auth.json && chown -R dev:dev /home/dev/.e2e && `+
-		`printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' >> /home/dev/.bashrc`)
-	s.home(t, "mkdir -p "+workDir)
-	out, code := s.attn(t, "host", "add", "box", "ssh", "box")
-	if want := "✗ tmux /usr/bin/tmux is tmux 3.4: attn starts agents in tmux 3.5 or later: put one on the login PATH, which attn tries in order"; code != 0 ||
-		!strings.Contains(oneSpace(out), want) {
-		t.Fatalf("attn host add: exit %d, no %q in\n%s", code, want, out)
-	}
-	waitUntil(t, "the node to see Claude signed in", func() bool {
-		out, _ := s.attn(t, "host", "list")
-		return strings.Contains(out, "signed in (claude.ai)")
-	})
-	if out, code := s.attn(t, "new", "--host", "box", "--dir", workDir); code == 0 || !strings.Contains(out, "tmux is too old: /usr/bin/tmux is tmux 3.4") {
-		t.Errorf("attn new on 3.4 alone: exit %d\n%s", code, out)
-	}
-	if got := s.home(t, "pgrep -u dev -x tmux; ls ~/.e2e/hosted; true"); got != "" {
-		t.Errorf("left running: %q", got)
-	}
-	if rows := degradedRows(t, s.bin, s.env); len(rows) != 0 {
-		t.Errorf("on the board: %+v", rows)
-	}
-	s.remove(t, s.homeListing(t))
-}

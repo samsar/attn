@@ -34,8 +34,8 @@ func theVM() hostLook {
 }
 
 // The host's doctor names what it has for agents, a ✗ for what keeps one
-// from starting: no login shell, no tmux new enough (naming the fix), no
-// claude, Claude signed out (naming attn host signin); a ! for less than
+// from starting: no login shell, no tmux new enough, attn's own neither
+// (naming the fix), no claude, Claude signed out (naming attn host signin); a ! for less than
 // it could be: under 4 GB, replies off below tmux 3.7, no hooks, no git,
 // little disk, lingering off.
 func TestTheNodeDoctorsFindings(t *testing.T) {
@@ -76,6 +76,21 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		},
 			"! tmux      /usr/bin/tmux, tmux 3.5a: attn starts agents with it, but replies need 3.7 or later"},
 		{"none", func(l *hostLook) { l.tmux = nil }, "✗ tmux      none on the login PATH"},
+		{"attn's own, past 3.4", func(l *hostLook) {
+			l.tmux = append(l.tmux[1:], tmux.Candidate{Path: "/home/dev/.attn/tmux/own/3.8a-0123456789ab/tmux",
+				Version: tmux.Version{Major: 3, Minor: 8, Name: "3.8a"}, Own: "the system's 3.4 is too old"})
+		}, "✓ tmux      /usr/bin/tmux, not used: /usr/bin/tmux is tmux 3.4\n" +
+			"✓ tmux      tmux 3.8a, attn's own: the system's 3.4 is too old; attn starts agents with it, replies included\n✓ claude"},
+		{"attn's own alone", func(l *hostLook) {
+			l.tmux = []tmux.Candidate{{Version: tmux.Version{Major: 3, Minor: 8, Name: "3.8a"}, Own: "the system has none"}}
+		}, "which agents here start in\n✓ tmux      tmux 3.8a, attn's own: the system has none; attn starts agents with it, replies included\n✓ claude"},
+		{"attn's own can't run", func(l *hostLook) {
+			l.tmux = append(l.tmux[1:], tmux.Candidate{Version: tmux.Version{Name: "3.8a"}, Own: "the system's 3.4 is too old", Why: "can't run: exec format error"})
+		}, "✗ tmux      /usr/bin/tmux is tmux 3.4: attn starts agents in tmux 3.5 or later: put one on the login PATH, which attn tries in order\n" +
+			"✗ tmux      attn's own, 3.8a, can't run: exec format error\n✓ claude"},
+		{"none, and attn's own can't run", func(l *hostLook) {
+			l.tmux = []tmux.Candidate{{Version: tmux.Version{Name: "3.8a"}, Own: "the system has none", Why: "can't run: exec format error"}}
+		}, "✗ tmux      none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)\n✗ tmux      attn's own, 3.8a, can't run: exec format error\n"},
 		{"signed out", func(l *hostLook) { l.auth = harness.Auth{} }, "not signed in: attn host signin box signs it in\n"},
 		{"can't tell", func(l *hostLook) { l.authErr = errors.New("claude auth status exited with status 2") },
 			"! claude    claude 2.1.322 at /home/dev/.local/bin/claude (on the login PATH alone); attn can't tell whether it is signed in"},

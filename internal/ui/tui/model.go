@@ -594,7 +594,7 @@ func cleanHosts(hosts []model.Host) []model.Host {
 			c.Kept = &model.HostKept{By: clean(k.By), Unit: clean(k.Unit)}
 		}
 		if t := h.Tmux; t != nil {
-			c.Tmux = &model.HostTmux{Version: clean(t.Version), Starts: t.Starts, Why: clean(t.Why)}
+			c.Tmux = &model.HostTmux{Version: clean(t.Version), Starts: t.Starts, Why: clean(t.Why), Own: clean(t.Own)}
 		}
 		if u := h.Upgrade; u != nil {
 			c.Upgrade = &model.HostUpgrade{To: clean(u.To), Step: clean(u.Step), Since: u.Since, Failed: clean(u.Failed)}

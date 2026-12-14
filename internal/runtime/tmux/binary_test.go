@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux/own"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -73,6 +74,9 @@ func fakeTmux(t *testing.T, version string) (link, file string) {
 // notOnPath is a PATH without tmux.
 func notOnPath(string) []string { return nil }
 
+// noOwn is a build that carries no tmux, as the Mac's.
+func noOwn() (own.Tmux, bool) { return own.Tmux{}, false }
+
 // found is a PATH with a tmux at each of paths, in order.
 func found(paths ...string) func(string) []string {
 	return func(string) []string { return paths }
@@ -128,7 +132,7 @@ func TestFind(t *testing.T) {
 			"ask " + brokenReal + " its version: exit status 3; " + oldReal + " is tmux 3.4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew})
+			s := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew, Own: noOwn})
 			got, err := s.Find(t.Context())
 			if got != tt.want || (tt.err != nil && !errors.Is(err, tt.err)) || (tt.says != "" && (err == nil || !strings.Contains(err.Error(), tt.says))) ||
 				(tt.err == nil && tt.says == "" && err != nil) {
@@ -157,7 +161,7 @@ func TestSurvey(t *testing.T) {
 		{"none", notOnPath, []string{}, model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew}).Survey(t.Context()); got != tt.want {
+			if got := New(t.TempDir(), Options{LookPaths: tt.path, Homebrew: tt.homebrew, Own: noOwn}).Survey(t.Context()); got != tt.want {
 				t.Errorf("Survey = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -189,7 +193,7 @@ func TestEachTmuxOnPath(t *testing.T) {
 		t.Errorf("Find = %+v, %v; want %+v", got, err, want)
 	}
 	t.Setenv("PATH", filepath.Dir(system))
-	if _, err := New(t.TempDir(), Options{Homebrew: []string{}}).Find(t.Context()); !errors.Is(err, ErrTooOld) || !strings.Contains(err.Error(), systemReal+" is tmux 3.4") {
+	if _, err := New(t.TempDir(), Options{Homebrew: []string{}, Own: noOwn}).Find(t.Context()); !errors.Is(err, ErrTooOld) || !strings.Contains(err.Error(), systemReal+" is tmux 3.4") {
 		t.Errorf("Find with only the system's: %v", err)
 	}
 }

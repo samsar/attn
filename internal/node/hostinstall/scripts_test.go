@@ -87,7 +87,7 @@ func fakeBuilds(t *testing.T, installed string) Builds {
 	return bs
 }
 
-const installedJSON = `{"changed":["made it current"],"kept":{"by":"detached"},"linger":"off","tmux":{"version":"3.4","starts":false,"why":"too old"}}`
+const installedJSON = `{"changed":["made it current"],"kept":{"by":"detached"},"linger":"off"}`
 
 // The probe reads an empty home, an attn home with a node, a foreign
 // ~/.attn, a symlinked one, and a daemon's, under sh.
@@ -581,7 +581,7 @@ func TestAFailedAddLeavesNothing(t *testing.T) {
 // the daemon's upgrade, naming the kill to run, rather than having it
 // upgrade again at every dial.
 func TestAnUpgradeLeavingANode(t *testing.T) {
-	builds := fakeBuilds(t, `{"changed":[],"kept":{"by":"detached"},"linger":"off","tmux":{"starts":true},"left":4242}`)
+	builds := fakeBuilds(t, `{"changed":[],"kept":{"by":"detached"},"linger":"off","left":4242}`)
 	b := newBox(t)
 	b.fake(t, "uname", `case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac`)
 	h := b.host(t, builds)

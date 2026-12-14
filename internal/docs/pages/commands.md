@@ -943,12 +943,13 @@ attn node doctor [flags]
 Check what this host has for the agents attn starts here, in your login
 shell's environment, as they start in it: the system, its CPUs and memory
 (Claude asks for 4 GB), the login shell, each tmux on its PATH with its
-version and the one attn uses (3.5 or later; replies need 3.7), Claude
-and whether it is signed in, attn's hooks in its settings, git, free
-space in your home, how systemd keeps the node, and OpenCode. attn
-doctor --host runs it over ssh; --host names the host as the Mac does,
-for the commands it says to run there. --json answers in JSON. It changes
-nothing, and refuses on a Mac and in a daemon's home.
+version and the one attn uses (3.5 or later, else attn's own; replies
+need 3.7), Claude and whether it is signed in, attn's hooks in its
+settings, git, free space in your home, how systemd keeps the node, and
+OpenCode. attn doctor --host runs it over ssh; --host names the host as
+the Mac does, for the commands it says to run there. --json answers in
+JSON. It changes nothing outside attn's home, where it unpacks attn's own
+tmux if the host needs it, and refuses on a Mac and in a daemon's home.
 ```
 
 Flags:
