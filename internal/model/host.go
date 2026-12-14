@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -152,15 +153,15 @@ type HostHarness struct {
 	Hooks    bool   `json:"hooks"`
 }
 
-// SignedOut reports whether harness id there says it isn't signed in; an
-// answer the node couldn't read, or none, isn't.
-func (h Host) SignedOut(id string) bool {
-	for _, hh := range h.Harnesses {
-		if hh.ID == id {
-			return hh.SignedIn != nil && !*hh.SignedIn
-		}
-	}
-	return false
+// SignedIn reports whether harness id there says it is signed in, and
+// SignedOut whether it says it isn't; an answer the node couldn't read, or
+// none, is neither.
+func (h Host) SignedIn(id string) bool { return h.signedIn(id, true) }
+
+func (h Host) SignedOut(id string) bool { return h.signedIn(id, false) }
+
+func (h Host) signedIn(id string, says bool) bool {
+	return slices.ContainsFunc(h.Harnesses, func(hh HostHarness) bool { return hh.ID == id && hh.SignedIn != nil && *hh.SignedIn == says })
 }
 
 // Ways a node is kept running.

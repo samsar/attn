@@ -40,6 +40,13 @@ func signed(api *fakeAPI, in bool) {
 	h.Harnesses[0].SignedIn = &in
 }
 
+// unsigned has fresh not say whether Claude there is signed in.
+func unsigned(api *fakeAPI) {
+	h := freshOf(api)
+	h.Harnesses = slices.Clone(h.Harnesses)
+	h.Harnesses[0].SignedIn = nil
+}
+
 // signsInBy is m after key, which hands its terminal to a sign-in on fresh.
 func signsInBy(t *testing.T, m Model, here *fakeOpener, key string) Model {
 	t.Helper()
@@ -52,10 +59,11 @@ func signsInBy(t *testing.T, m Model, here *fakeOpener, key string) Model {
 }
 
 // signedBack is m once the sign-in for then ended with err and the hosts were
-// read, with the command that goes on.
-func signedBack(t *testing.T, m Model, then signInFor, err error) (Model, tea.Cmd) {
+// read, each of meanwhile done on it as they were, with the command that goes
+// on.
+func signedBack(t *testing.T, m Model, then signInFor, err error, meanwhile ...func(Model) Model) (Model, tea.Cmd) {
 	t.Helper()
-	next, cmd := m.Update(signedInMsg{host: "fresh", then: then, err: err})
+	next, cmd := m.Update(signedInMsg{host: "fresh", then: then, level: m.hostView.level, err: err})
 	m = next.(Model)
 	if cmd == nil || m.opening == nil || m.opening.what != "Seeing whether Claude is signed in on fresh" {
 		t.Fatalf("back: opening %+v", m.opening)
@@ -64,6 +72,9 @@ func signedBack(t *testing.T, m Model, then signInFor, err error) (Model, tea.Cm
 		read, ok := msg.(signInReadMsg)
 		if !ok {
 			continue
+		}
+		for _, do := range meanwhile {
+			m = do(m)
 		}
 		next, cmd := m.Update(read)
 		return next.(Model), cmd
@@ -109,6 +120,12 @@ func TestSignInLeft(t *testing.T) {
 	failed := func(said string) error {
 		return &terminal.HandoverError{Said: said, Err: errors.New("exit status 1")}
 	}
+	left := &terminal.HandoverError{Left: true, Err: errors.New("exit status 1")}
+	offline := func(api *fakeAPI) {
+		h := freshOf(api)
+		h.State, h.Why, h.Harnesses = model.HostOffline, "ssh ended", nil
+	}
+	const isOffline = "attn can't tell whether Claude is signed in on fresh: fresh offline since 11:00:00 (ssh ended)"
 	for _, c := range []struct {
 		name    string
 		err     error
@@ -117,14 +134,19 @@ func TestSignInLeft(t *testing.T) {
 		says    string
 		waits   bool // until the wait runs out
 	}{
-		{"left", failed(""), nil, toastInfo, "Claude still isn't signed in on fresh", false},
+		{"left", left, nil, toastInfo, "Claude still isn't signed in on fresh", false},
+		{"left, the host unsure", left, unsigned, toastInfo, "Claude still isn't signed in on fresh", false},
+		{"left, the host offline", left, offline, toastErr, isOffline, false},
 		{"failed", failed("OAuth error: invalid code"), nil, toastErr, "Couldn't sign Claude in on fresh: OAuth error: invalid code", false},
+		{"failed, the host unsure", failed("OAuth error: invalid code"), unsigned, toastErr, "Couldn't sign Claude in on fresh: OAuth error: invalid code", false},
+		{"failed, the host offline", failed("ssh lost its connection to fresh"), offline, toastErr, "Couldn't sign Claude in on fresh: ssh lost its connection to fresh", false},
+		{"the terminal not taken back", errors.New("take the board's terminal back: input/output error"), unsigned, toastErr,
+			"Couldn't sign Claude in on fresh: take the board's terminal back: input/output error", false},
 		{"ended well, the host unmoved", nil, nil, toastErr,
 			"Claude's sign-in ended well, but fresh still says it isn't signed in: attn doctor --host fresh says more", true},
-		{"offline", nil, func(api *fakeAPI) {
-			h := freshOf(api)
-			h.State, h.Why, h.Harnesses = model.HostOffline, "ssh ended", nil
-		}, toastErr, "attn can't tell whether Claude is signed in on fresh: fresh offline since 11:00:00 (ssh ended)", false},
+		{"offline", nil, offline, toastErr, isOffline, true},
+		{"refused", nil, func(api *fakeAPI) { freshOf(api).State = model.HostRefused }, toastErr,
+			"attn can't tell whether Claude is signed in on fresh: fresh refused", false},
 		{"gone", nil, func(api *fakeAPI) { api.hosts = api.hosts[:1] }, toastErr, "attn holds no fresh any more", false},
 		{"unreadable", nil, func(api *fakeAPI) { api.hostsErr = errors.New("the daemon is gone") }, toastErr,
 			"attn can't tell whether Claude is signed in on fresh: the daemon is gone", true},
@@ -152,23 +174,134 @@ func TestSignInLeft(t *testing.T) {
 	}
 }
 
-// The node asks Claude again as the sign-in ends, which takes a moment: the
-// board goes on as soon as it says so, not by what it said before.
+// The node asks Claude again as the sign-in ends, which takes a moment, and
+// a host whose connection dropped is connected again first: the board goes on
+// as soon as it says Claude is signed in, not by what it said before, and
+// after ten seconds where it can't say.
 func TestSignInSettles(t *testing.T) {
-	m, api, here := signInModel(t, 120, 32)
-	m = signsInBy(t, m, here, "N")
-	synctest.Test(t, func(t *testing.T) {
-		began := time.Now()
-		time.AfterFunc(2*time.Second+100*time.Millisecond, func() {
-			api.mu.Lock()
-			defer api.mu.Unlock()
-			signed(api, true)
-		})
-		m, _ = signedBack(t, m, signInToPick, nil)
-		if took := time.Since(began); m.picker == nil || m.picker.host != "fresh" || took < 2*time.Second || took > 3*time.Second {
-			t.Errorf("after %s, picker %+v, toasts %q", took, m.picker, toastTexts(m))
+	type change struct {
+		at time.Duration
+		do func(api *fakeAPI)
+	}
+	in := func(api *fakeAPI) { signed(api, true) }
+	state := func(to model.HostState) func(api *fakeAPI) {
+		return func(api *fakeAPI) {
+			freshOf(api).State = to
+			unsigned(api)
 		}
-	})
+	}
+	for _, c := range []struct {
+		name    string
+		changes []change
+		after   time.Duration
+	}{
+		{"still signed out", []change{{2100 * time.Millisecond, in}}, 2 * time.Second},
+		{"reconnecting", []change{
+			{0, state(model.HostOffline)}, {1100 * time.Millisecond, state(model.HostConnecting)},
+			{2100 * time.Millisecond, state(model.HostUpgrading)}, {3100 * time.Millisecond, state(model.HostConnected)},
+			{4100 * time.Millisecond, in},
+		}, 4 * time.Second},
+		{"away, signed in as it last said", []change{
+			{0, func(api *fakeAPI) {
+				signed(api, true)
+				freshOf(api).State = model.HostOffline
+			}},
+			{2100 * time.Millisecond, func(api *fakeAPI) { freshOf(api).State = model.HostConnected }},
+		}, 2 * time.Second},
+		{"never sure", []change{{0, unsigned}}, signInSettles},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, here := signInModel(t, 120, 32)
+			m = signsInBy(t, m, here, "N")
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				for _, ch := range c.changes {
+					do := func() {
+						api.mu.Lock()
+						defer api.mu.Unlock()
+						ch.do(api)
+					}
+					if ch.at == 0 {
+						do()
+						continue
+					}
+					time.AfterFunc(ch.at, do)
+				}
+				m, _ = signedBack(t, m, signInToPick, nil)
+				if took := time.Since(began); m.picker == nil || m.picker.host != "fresh" || took < c.after || took > c.after+time.Second {
+					t.Errorf("after %s, picker %+v, toasts %q; want it after %s", took, m.picker, toastTexts(m), c.after)
+				}
+			})
+		})
+	}
+}
+
+// The picker opens by itself only where you asked for it and did nothing
+// else since: over anything else it would take the keys meant for that, and
+// its Enter starts an agent. A toast then says Claude is signed in.
+func TestSignInPicksOnlyWhereAsked(t *testing.T) {
+	does := func(pressed ...string) func(t *testing.T, m Model) Model {
+		return func(t *testing.T, m Model) Model {
+			for _, key := range pressed {
+				m = press(t, m, key)
+			}
+			return m
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		from  []string // where N is pressed
+		since func(t *testing.T, m Model) Model
+		picks bool
+	}{
+		{"nothing", nil, does(), true},
+		{"nothing, in its agents", []string{"enter"}, does(), true},
+		{"nothing, in its details", []string{"d"}, does(), true},
+		{"away and back", nil, does("k", "j"), true},
+		{"another host selected", nil, does("k"), false},
+		{"this Mac selected, where an agent can start", nil, does("g"), false},
+		{"its agents, shown since", nil, does("enter"), false},
+		{"its details, shown since", nil, does("d"), false},
+		{"back from its agents", []string{"enter"}, does("esc"), false},
+		{"a search being typed", []string{"enter"}, does("/", "f"), false},
+		{"the board", nil, does("esc"), false},
+		{"the palette", nil, does(":"), false},
+		{"the keys", nil, does("?"), false},
+		{"a host being added", nil, does("A"), false},
+		{"the host paused since", nil, func(_ *testing.T, m Model) Model {
+			m.act = &hostAct{host: "fresh", verb: pauseVerb}
+			return m
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, here := signInModel(t, 120, 32)
+			for _, key := range c.from {
+				m = switchBy(t, m, key)
+			}
+			m = signsInBy(t, m, here, "N")
+			api.mu.Lock()
+			signed(api, true)
+			api.mu.Unlock()
+			var before Model
+			m, cmd := signedBack(t, m, signInToPick, nil, func(m Model) Model {
+				before = c.since(t, m)
+				return before
+			})
+			if picks := m.picker != nil && m.picker.host == "fresh"; picks != c.picks || picks != (cmd != nil) {
+				t.Fatalf("picker %+v, toasts %q; want it: %v", m.picker, toastTexts(m), c.picks)
+			}
+			if c.picks {
+				return
+			}
+			if lastToast(m) != "Claude is signed in on fresh" {
+				t.Errorf("toasts %q", toastTexts(m))
+			}
+			_, was, _, typing := before.typing()
+			if s, is, _, still := m.typing(); still != typing || is != was || typing && s.box.value() != "f" {
+				t.Errorf("a search being typed: %v (%q), was %v", still, s.box.value(), typing)
+			}
+		})
+	}
 }
 
 // No one is walked through a sign-in to be refused after it: where the tmux
@@ -381,16 +514,34 @@ func TestSignInScreen(t *testing.T) {
 }
 
 // What the terminal shows of a sign-in comes to the board as why it failed
-// alone, never the link or the code.
+// alone, never the link or the code, nor how ssh reaches a provider's
+// machine, which ssh's own line names; one that failed is never told as one
+// you left.
 func TestSignInSaysWhy(t *testing.T) {
-	m, _, here := signInModel(t, 120, 32)
-	here.signs = `printf 'https://claude.invalid/oauth/authorize?secret\r\n\r\nPaste code here if prompted > pasted-code\r\nOAuth error: invalid code\r\n'; exit 1`
-	m = signsInBy(t, m, here, "N")
-	var out bytes.Buffer
-	here.signIns[0].SetStdout(&out)
-	m, _ = signedBack(t, m, signInToPick, here.signIns[0].Run())
-	if !strings.Contains(out.String(), "oauth/authorize?secret") || lastToast(m) != "Couldn't sign Claude in on fresh: OAuth error: invalid code" {
-		t.Errorf("the terminal shows %q; the toast %q", out.String(), lastToast(m))
+	const dest = "k3y-s3cret@vm-0a1b2c.example.invalid"
+	for _, c := range []struct{ name, signs, says string }{
+		{"a wrong code", `printf 'https://claude.invalid/oauth/authorize?secret\r\n\r\nPaste code here if prompted > pasted-code\r\nOAuth error: invalid code\r\n'; exit 1`,
+			"Couldn't sign Claude in on fresh: OAuth error: invalid code"},
+		{"ssh refused", `printf '` + dest + `: Permission denied (publickey).\r\n' >&2; exit 255`, "Couldn't sign Claude in on fresh: ssh can't log in to fresh by itself"},
+		{"ssh lost", `printf 'ssh: connect to host vm-0a1b2c.example.invalid port 22: Operation timed out\r\n' >&2; exit 255`,
+			"Couldn't sign Claude in on fresh: ssh couldn't reach fresh: it didn't answer in time"},
+		{"not found", `exit 127`, "Couldn't sign Claude in on fresh: it ended with exit status 127: attn host signin fresh in a terminal shows more"},
+		{"killed", `kill -KILL $$`, "Couldn't sign Claude in on fresh: it was ended by a signal (killed): attn host signin fresh in a terminal shows more"},
+		{"an attn without --board", `printf "attn: unknown flag: --board\nRun 'attn host signin --help' for usage.\n" >&2; exit 2`, "Couldn't sign Claude in on fresh: unknown flag: --board"},
+		{"left", `exit 130`, "Claude still isn't signed in on fresh"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, _, here := signInModel(t, 120, 32)
+			here.signs = c.signs
+			m = signsInBy(t, m, here, "N")
+			var out bytes.Buffer
+			here.signIns[0].SetStdout(&out)
+			here.signIns[0].SetStderr(&out)
+			m, _ = signedBack(t, m, signInToPick, here.signIns[0].Run())
+			if !slices.Equal(toastTexts(m), []string{c.says}) {
+				t.Errorf("toasts %q, want %q; the terminal shows %q", toastTexts(m), c.says, out.String())
+			}
+		})
 	}
 }
 

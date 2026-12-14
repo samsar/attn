@@ -272,7 +272,7 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	if !signsIn(r.Host) {
 		return m.newAgentOn(r.Name)
 	}
-	next, cmd, why := m.signClaudeIn(signIn{host: r.Name, then: signInToPick})
+	next, cmd, why := m.signClaudeIn(signIn{host: r.Name, then: signInToPick, level: m.hostView.level})
 	if why != "" {
 		next.addToast(toastErr, why)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -46,10 +47,11 @@ const (
 	signInToStart           // an agent, in the folder picked
 )
 
-// signIn is a sign-in of Claude on host.
+// signIn is a sign-in of Claude on host, asked for that far into Hosts.
 type signIn struct {
-	host string
-	then signInFor
+	host  string
+	then  signInFor
+	level hostLevel
 }
 
 type (
@@ -129,9 +131,9 @@ func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
 	return next, tea.Batch(fetch, read)
 }
 
-// readSignIn reads the hosts once s ended: until its host no longer says its
-// Claude is signed out, for signInSettles at most, or, where the sign-in
-// failed or was left (ended), once.
+// readSignIn reads the hosts once s ended: until its host says how its
+// Claude stands now (settled), for signInSettles at most, or, where the
+// sign-in failed or was left (ended), once.
 func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
 	ctx, api := m.ctx, m.api
 	return func() tea.Msg {
@@ -143,7 +145,7 @@ func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
 			if err == nil || read.err != nil {
 				read = hostsRead{hosts, err}
 			}
-			if ended != nil || err == nil && !signedOutOn(hosts.Hosts, s.host) {
+			if ended != nil || err == nil && settled(hosts.Hosts, s.host) {
 				return signInReadMsg{s, read, ended}
 			}
 			select {
@@ -155,15 +157,14 @@ func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
 	}
 }
 
-// signedOutOn reports whether host, of hosts, says its Claude isn't signed
-// in.
-func signedOutOn(hosts []model.Host, host string) bool {
-	for _, h := range hosts {
-		if h.Name == host {
-			return h.SignedOut(model.HarnessClaude)
-		}
-	}
-	return false
+// settled reports whether host, of hosts, has no more to say of a sign-in
+// that ended well: it says its Claude is signed in, or it won't say, refused
+// or held no more. One that says it isn't may not have asked Claude again
+// yet; one whose connection dropped is dialed again at once, and says so as
+// it connects.
+func settled(hosts []model.Host, host string) bool {
+	i := slices.IndexFunc(hosts, func(h model.Host) bool { return h.Name == host })
+	return i < 0 || hosts[i].State == model.HostRefused || hosts[i].State == model.HostConnected && hosts[i].SignedIn(model.HarnessClaude)
 }
 
 // onSignInRead goes on to what the sign-in was for, where its host's Claude
@@ -188,36 +189,51 @@ func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.then == signInToStart && picking != nil:
 		return m.pickFolder(*picking)
-	case msg.then == signInToPick && m.onHosts() && !m.overlaid():
+	case msg.then == signInToPick && m.stillOn(msg.signIn):
 		return m.newAgentOn(msg.host)
 	}
 	m.addToast(toastOK, "Claude is signed in on "+msg.host)
 	return m, nil
 }
 
+// stillOn reports whether you are where you asked for s: its host selected,
+// as far into Hosts, with no search being typed, nothing open over it, and
+// nothing begun on that host since. A picker opened over anything else would
+// take the keys meant for it, and its Enter starts an agent.
+func (m Model) stillOn(s signIn) bool {
+	_, _, _, typing := m.typing()
+	r := m.hostRowSelected()
+	return m.onHosts() && !m.overlaid() && !typing && m.hostView.level == s.level && r.Name == s.host && r.act == nil && cmp.Or(r.notHeld(), cantStartOn(r.Host)) == ""
+}
+
 // notSignedIn says why the host's Claude isn't signed in after msg's
 // sign-in, the hosts read since taken in, or why attn can't tell; "" where it
-// is, or no longer says it isn't.
+// is, or, the sign-in having ended well, where the host can't tell.
 func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
 	const cantTell = "attn can't tell whether Claude is signed in on "
 	r, held := m.hostNamed(msg.host)
+	read := msg.err == nil
+	if read && held && r.State == model.HostConnected && r.SignedIn(model.HarnessClaude) {
+		return toastOK, ""
+	}
+	h, failed := errors.AsType[*terminal.HandoverError](msg.ended)
 	switch {
-	case msg.err != nil && msg.ended == nil:
+	case failed && h.Left && (!read || r.State == model.HostConnected):
+		return toastInfo, "Claude still isn't signed in on " + msg.host
+	case failed && !h.Left:
+		return toastErr, "Couldn't sign Claude in on " + msg.host + ": " + textutil.Clean(h.Said, 200)
+	case msg.ended != nil && !failed:
+		return toastErr, "Couldn't sign Claude in on " + msg.host + ": " + cleanErr(msg.ended)
+	case !read:
 		return toastErr, cantTell + msg.host + ": " + cleanErr(msg.err)
-	case msg.err != nil:
 	case !held:
 		return toastErr, "attn holds no " + msg.host + " any more"
 	case r.State != model.HostConnected:
 		return toastErr, cantTell + msg.host + ": " + cantStartOn(r.Host)
-	case !r.SignedOut(model.HarnessClaude):
-		return toastOK, ""
-	case msg.ended == nil:
+	case r.SignedOut(model.HarnessClaude):
 		return toastErr, fmt.Sprintf("Claude's sign-in ended well, but %s still says it isn't signed in: attn doctor --host %s says more", msg.host, msg.host)
 	}
-	if h, ok := errors.AsType[*terminal.HandoverError](msg.ended); ok && h.Said != "" {
-		return toastErr, "Couldn't sign Claude in on " + msg.host + ": " + textutil.Clean(h.Said, 200)
-	}
-	return toastInfo, "Claude still isn't signed in on " + msg.host
+	return toastOK, ""
 }
 
 // ── The palette ─────────────────────────────────────────────────────────
