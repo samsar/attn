@@ -50,6 +50,10 @@ archives:
     files:
       - LICENSE
       - README.md
+      # The licences of the tmux the Linux nodes carry.
+      - src: internal/runtime/tmux/own/LICENSES-tmux.txt
+        dst: .
+        strip_parent: true
       - src: "dist/attn-linux_linux_*/attn-linux-*"
         dst: .
         strip_parent: true
@@ -100,6 +104,7 @@ brews:
     install: |
       libexec.install "attn", "attn-linux-amd64", "attn-linux-arm64"
       bin.install_symlink libexec/"attn"
+      prefix.install "LICENSES-tmux.txt"
     caveats: |
       Tell Claude Code about attn, then check the install:
 

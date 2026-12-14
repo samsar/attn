@@ -1,0 +1,42 @@
+name: tmux
+
+# attn's Linux builds carry a tmux of attn's own, built by
+# internal/runtime/tmux/own/Dockerfile and kept in the repo. Where that
+# folder changes, this builds it again from its pinned sources and fails
+# unless it makes the same bytes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "internal/runtime/tmux/own/**"
+      - ".github/workflows/tmux.yml"
+  pull_request:
+    paths:
+      - "internal/runtime/tmux/own/**"
+      - ".github/workflows/tmux.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rebuild:
+    name: rebuild (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: build it from its sources
+        run: make tmux-linux-${{ matrix.arch }}
+      - name: compare with the repo's
+        run: git diff --exit-code --stat -- internal/runtime/tmux/own

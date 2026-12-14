@@ -27,6 +27,8 @@ LINUX_ARCHS   := arm64 amd64
 # the one make test-ssh-linux adds as a host, from test/linux/sshd.Dockerfile.
 LINUX_IMAGE   := attn-test-linux
 SSH_IMAGE     := attn-test-sshd
+# attn's own tmux: its recipe, and the executables it makes.
+OWN_TMUX      := internal/runtime/tmux/own
 
 # go test's -timeout per package. The e2e tests take about 7 minutes and
 # get their own bound; make test-linux allows longer, since emulation is
@@ -65,6 +67,16 @@ build:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn-linux-amd64 .
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn-linux-arm64 .
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/attn .
+
+## tmux-linux: rebuild the tmux attn's Linux builds carry, arm64 then amd64 (tmux-linux-<arch> for one); needs Docker
+# Run after changing its Dockerfile, which pins the sources and the
+# compiler: the same recipe makes the same bytes, and the tmux workflow
+# fails where the repo's differ.
+.PHONY: tmux-linux $(LINUX_ARCHS:%=tmux-linux-%)
+tmux-linux: $(LINUX_ARCHS:%=tmux-linux-%)
+
+$(LINUX_ARCHS:%=tmux-linux-%): tmux-linux-%:
+	docker build --platform linux/$* --output $(OWN_TMUX) - < $(OWN_TMUX)/Dockerfile
 
 ## test: run unit tests under -race (no network, never the real claude), and the providers' again with the fake provider built in
 .PHONY: test
