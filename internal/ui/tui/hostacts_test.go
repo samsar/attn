@@ -344,8 +344,8 @@ func TestHostActCutOff(t *testing.T) {
 			[]string{slow, "sb7 was being paused and was cut off: attn host list says how it stands"}, []string{"interrupt"}, 10 * time.Second},
 		{"the destroy ends by itself", "sb7", "X", "out of config.yaml; restarted the daemon; exe's machine sb7-3fa9c2 destroyed", "", 4 * time.Second, nil, false,
 			[]string{"destroying sb7, which may take 10s", "sb7 was destroyed"}, nil, 4 * time.Second},
-		{"the destroy finds no machine", "sb7", "X", "out of config.yaml; restarted the daemon; exe lists no sb7-3fa9c2, gone already or another account's", "", time.Second, nil, false,
-			[]string{"destroying sb7, which may take 10s", "sb7 is off attn, but exe listed no sb7-3fa9c2 to destroy: it's gone, or another account's"}, nil, time.Second},
+		{"the destroy finds no machine", "sb7", "X", "out of config.yaml; restarted the daemon; exe lists no sb7-3fa9c2, gone already or another account's", "", 2 * time.Second, nil, false,
+			[]string{"destroying sb7, which may take 10s", "sb7 is off attn, but exe listed no sb7-3fa9c2 to destroy: it's gone, or another account's"}, nil, 2 * time.Second},
 		{"the destroy hangs", "sb7", "X", "", "", 0, nil, false,
 			[]string{"destroying sb7, which may take 10s", "sb7 was being destroyed and was cut off: attn host destroy sb7 again finishes it"}, []string{"interrupt"}, 10 * time.Second},
 	} {
