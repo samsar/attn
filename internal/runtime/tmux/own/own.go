@@ -102,8 +102,8 @@ func (t Tmux) is(path string) bool {
 }
 
 // write unpacks t into a new file in dir, checked by its hash. It isn't
-// synced: the hash is checked again before each use, so one a crash cut
-// short is replaced.
+// synced: the hash is checked again each time attn chooses a tmux, so one a
+// crash cut short is replaced.
 func (t Tmux) write(dir string) (path string, err error) {
 	z, err := gzip.NewReader(bytes.NewReader(t.Gzip))
 	if err != nil {

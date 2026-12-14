@@ -366,7 +366,8 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why). It changes nothing and never starts the daemon, a tmux server or
+why). It changes nothing, though on Linux it may unpack attn's own tmux
+into attn's home, and never starts the daemon, a tmux server or
 OpenCode. It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",

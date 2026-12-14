@@ -142,11 +142,11 @@ func (x *hostHome) record(t *testing.T) hostinstall.Record {
 }
 
 // An install makes its build current by a symlink renamed into place,
-// records itself, and answers how the node will be kept and the tmux it
-// found. The next stops the node of the build before, detached, only as
-// one of the home's builds, and keeps that build; the next prunes builds
-// other than the current and the one before unless a process runs them,
-// and push folders an hour old. Run again, it changes nothing.
+// records itself, and answers how the node will be kept. The next stops the
+// node of the build before, detached, only as one of the home's builds, and
+// keeps that build; the next prunes builds other than the current and the
+// one before unless a process runs them, and push folders an hour old. Run
+// again, it changes nothing.
 func TestNodeInstall(t *testing.T) {
 	x := newHostHome(t)
 	first := x.build(t, "one")
