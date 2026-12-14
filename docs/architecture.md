@@ -243,6 +243,7 @@ internal/terminal/ghostty        the Ghostty driver, through AppleScript
 internal/terminal/iterm2         the iTerm2 driver, through AppleScript
 internal/terminal/locate         where a process runs: its tty, and the terminal app above it
 internal/terminal/rex            the Rex driver, through Rex's CLI
+internal/terminal/tty            which process group a terminal's keys signal: how the board lends its terminal
 internal/termtest                test support: what a terminal could have shown as programs wrote to it
 internal/textutil                making outside strings safe to store, log and draw
 internal/tokens                  the daemon's token reader, for the stats
