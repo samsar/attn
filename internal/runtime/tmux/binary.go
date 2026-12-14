@@ -106,6 +106,10 @@ func (s *Server) Survey(ctx context.Context) model.HostTmux {
 		t.Why = fmt.Sprintf("too old for attn to start agents (%s or later)", minVersion)
 	case errors.Is(err, ErrNotInstalled):
 		t.Why = fmt.Sprintf("not installed: attn starts agents in tmux %s or later", minVersion)
+	case mine != nil:
+		// In short, which leaves room for why attn's own won't do; the doctor
+		// says each in full.
+		t.Why = mine.Own
 	default:
 		t.Why = err.Error()
 	}
@@ -146,7 +150,7 @@ func (s *Server) ownTmux(ctx context.Context, old Binary, err error) *Candidate 
 		c.Own = "the system's can't run"
 	}
 	if c.Path, err = s.unpackOwn(t); err != nil {
-		c.Why = "can't be unpacked: " + err.Error()
+		c.Why = "can't be unpacked: " + causeFirst(err)
 		return c
 	}
 	b, tooOld, err := s.inspect(ctx, c.Path)
@@ -156,11 +160,24 @@ func (s *Server) ownTmux(ctx context.Context, old Binary, err error) *Candidate 
 	case err != nil:
 		c.Why = "can't run: " + err.Error()
 	case tooOld != "":
-		c.Why = "can't run: " + tooOld
+		c.Why = "can't run: it " + strings.TrimPrefix(tooOld, c.Path+" ")
 	default:
 		c.Version = b.Version
 	}
 	return c
+}
+
+// causeFirst is err as its cause, then the one file it names: no space left
+// on device (write /home/dev/.attn/…). So the cause outlives the cut a
+// host's words may get on their way to the Mac, however long the path.
+func causeFirst(err error) string {
+	if e, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Sprintf("%v (%s %s)", e.Err, e.Op, e.Path)
+	}
+	if e, ok := errors.AsType[*os.LinkError](err); ok {
+		return fmt.Sprintf("%v (%s %s)", e.Err, e.Op, e.New)
+	}
+	return err.Error()
 }
 
 // unpackOwn puts t in the server's directory, which it makes where the
@@ -193,7 +210,7 @@ func (s *Server) Candidates(ctx context.Context) []Candidate {
 		b, tooOld, err := s.inspect(ctx, resolved)
 		c := Candidate{Path: resolved, Version: b.Version, Why: tooOld}
 		if err != nil {
-			c.Why = err.Error()
+			c.Why = cantAsk(resolved, err).Error()
 		}
 		out = append(out, c)
 	}
@@ -235,6 +252,7 @@ func (s *Server) find(ctx context.Context) (b, old Binary, err error) {
 		b, reason, err := s.inspect(ctx, resolved)
 		switch {
 		case err != nil:
+			err = cantAsk(resolved, err)
 			refused, failed = append(refused, err.Error()), append(failed, err)
 		case reason != "":
 			refused = append(refused, reason)
@@ -267,12 +285,19 @@ func (s *Server) fix(tooOld []string) string {
 	return "install Homebrew's with brew install tmux"
 }
 
+// cantAsk is err, which inspect failed with, naming the tmux at path.
+func cantAsk(path string, err error) error { return fmt.Errorf("ask %s its version: %w", path, err) }
+
 // inspect runs tmux -V at path. tooOld is set when the version is below
-// minVersion or unreadable; b then holds what it read.
+// minVersion or unreadable; b then holds what it read. An error leaves path
+// to the caller, which a start that failed would name twice more.
 func (s *Server) inspect(ctx context.Context, path string) (b Binary, tooOld string, err error) {
 	out, err := s.opts.Run(ctx, procutil.Cmd{Path: path, Args: []string{"-V"}, Env: s.env, Timeout: commandTimeout, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
 	if err != nil {
-		return Binary{}, "", fmt.Errorf("ask %s its version: %w", path, err)
+		if e, ok := errors.AsType[*fs.PathError](err); ok {
+			err = e.Err
+		}
+		return Binary{}, "", err
 	}
 	v, ok := parseVersion(string(out))
 	switch {

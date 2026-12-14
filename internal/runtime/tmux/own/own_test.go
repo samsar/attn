@@ -168,7 +168,7 @@ func TestUnpackRefuses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "own")
 	b := fake(t, "3.8a", "mine")
 	b.SHA256 = strings.Repeat("0", 64)
-	if path, err := b.Unpack(dir); err == nil || !strings.Contains(err.Error(), "not "+b.SHA256) {
+	if path, err := b.Unpack(dir); err == nil || !strings.Contains(err.Error(), "not "+b.SHA256[:12]) {
 		t.Errorf("unpacked at %q: %v", path, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, b.name(), "tmux")); !errors.Is(err, fs.ErrNotExist) {

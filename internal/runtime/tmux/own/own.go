@@ -115,7 +115,7 @@ func (t Tmux) write(dir string) (path string, err error) {
 	_, cerr := io.Copy(io.MultiWriter(f, h), z) //nolint:gosec // G110: what is unpacked is this build's own, of a size known as it was built
 	err = errors.Join(cerr, f.Chmod(0o700), f.Close())
 	if got := hex.EncodeToString(h.Sum(nil)); err == nil && got != t.SHA256 {
-		err = fmt.Errorf("it hashes to %s, not %s", got, t.SHA256)
+		err = fmt.Errorf("it hashes to %.12s…, not %.12s…", got, t.SHA256)
 	}
 	if err != nil {
 		return "", errors.Join(err, os.Remove(f.Name()))

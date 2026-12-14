@@ -16,21 +16,27 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux/own"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // carried is a build that carries a tmux of version: a script that says so.
 func carried(t *testing.T, version string) func() (own.Tmux, bool) {
 	t.Helper()
-	exe := []byte("#!/bin/sh\necho 'tmux " + version + "'\n")
+	return carriedAs(t, version, "#!/bin/sh\necho 'tmux "+version+"'\n")
+}
+
+// carriedAs is an attn's own tmux of version whose executable is exe.
+func carriedAs(t *testing.T, version, exe string) func() (own.Tmux, bool) {
+	t.Helper()
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
-	if _, err := z.Write(exe); err != nil {
+	if _, err := z.Write([]byte(exe)); err != nil {
 		t.Fatal(err)
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	h := sha256.Sum256(exe)
+	h := sha256.Sum256([]byte(exe))
 	return func() (own.Tmux, bool) {
 		return own.Tmux{Version: version, SHA256: hex.EncodeToString(h[:]), Gzip: b.Bytes()}, true
 	}
@@ -115,6 +121,19 @@ func TestAttnsOwnTmuxCantRun(t *testing.T) {
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	broken := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brokenReal, err := filepath.EvalSymlinks(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := carried(t, "3.8a")()
+	taken := filepath.Join(home, "f", ownName, "3.8a-"+mine.SHA256[:12], "tmux")
+	if err := os.MkdirAll(taken, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name, dir string
 		path      func(string) []string
@@ -134,17 +153,26 @@ func TestAttnsOwnTmuxCantRun(t *testing.T) {
 			"can't run: the system runs no program from " + filepath.Join(home, "b") + " (is it mounted noexec?)",
 			model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
 		{"another tmux than it says", filepath.Join(home, "c"), notOnPath, nil, carried(t, "master"), ErrNotInstalled,
-			"tmux isn't installed", `says it is "tmux master", which isn't a version attn knows`,
+			"tmux isn't installed", `can't run: it says it is "tmux master", which isn't a version attn knows`,
 			model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
 		{"nowhere to unpack it", blocked, notOnPath, nil, carried(t, "3.8a"), ErrNotInstalled,
-			"tmux isn't installed", "can't be unpacked: mkdir " + blocked + "/own: not a directory",
+			"tmux isn't installed", "can't be unpacked: not a directory (mkdir " + blocked + "/own)",
 			model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
+		{"a folder where it goes", filepath.Join(home, "f"), notOnPath, nil, carried(t, "3.8a"), ErrNotInstalled,
+			"tmux isn't installed", "can't be unpacked: file exists (rename " + taken + ")",
+			model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
+		{"no program this system runs", filepath.Join(home, "d"), notOnPath, nil, carriedAs(t, "3.8a", "\x7fELF of another kind\n"), ErrNotInstalled,
+			"tmux isn't installed", "can't run: exec format error",
+			model.HostTmux{Why: "not installed: attn starts agents in tmux 3.5 or later"}},
+		{"nor does the system's run", filepath.Join(home, "e"), found(broken), nil, carriedAs(t, "3.8a", "\x7fELF of another kind\n"), nil,
+			"ask " + brokenReal + " its version: exit status 3", "can't run: exec format error",
+			model.HostTmux{Why: "the system's can't run"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := New(tt.dir, Options{LookPaths: tt.path, Homebrew: []string{}, Run: tt.run, Own: tt.own})
 			mine, _ := tt.own()
 			_, err := s.Find(t.Context())
-			if !errors.Is(err, tt.is) || !strings.HasPrefix(err.Error(), tt.says) ||
+			if tt.is != nil && !errors.Is(err, tt.is) || !strings.HasPrefix(err.Error(), tt.says) ||
 				!strings.Contains(err.Error(), "; attn's own, "+mine.Version+", ") || !strings.HasSuffix(err.Error(), tt.why) {
 				t.Errorf("Find: %v", err)
 			}
@@ -152,6 +180,10 @@ func TestAttnsOwnTmuxCantRun(t *testing.T) {
 			if got.Version != tt.survey.Version || got.Starts || got.Own != "" ||
 				!strings.HasPrefix(got.Why, tt.survey.Why+"; attn's own, "+mine.Version+", ") || !strings.HasSuffix(got.Why, tt.why) {
 				t.Errorf("Survey = %+v", got)
+			}
+			// A host's words are cut to 200 on their way to the Mac.
+			if cause, _, _ := strings.Cut(tt.why, "/"); !strings.Contains(textutil.Clean(got.Why, 200), cause) || strings.Count(got.Why, "/tmux") > 1 {
+				t.Errorf("cut, it doesn't say %q, or it names a file twice: %s", cause, got.Why)
 			}
 			c := s.Candidates(t.Context())
 			if last := c[len(c)-1]; last.Own == "" || !strings.HasSuffix(last.Why, tt.why) || last.Version.Name != mine.Version {
