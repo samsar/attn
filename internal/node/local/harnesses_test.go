@@ -458,6 +458,71 @@ func TestNotYetIsNeitherSuccessNorFailure(t *testing.T) {
 	})
 }
 
+// A harness that can't be observed yet, as it has just started, is warming
+// until the time it gives, and the observation after it, which may come an
+// interval later. One still not observed past that isn't, nor one whose
+// observation failed, nor one that doesn't say how long it waits.
+func TestWarming(t *testing.T) {
+	const wait = 12 * time.Second
+	for _, c := range []struct {
+		name  string
+		fails func(until time.Time) []error
+		warm  []bool // after each observation, an interval apart
+	}{
+		{"then observed", func(until time.Time) []error { return []error{&harness.NotYet{Why: "waiting", Until: until}} }, []bool{true, false}},
+		{"then not yet still", func(until time.Time) []error {
+			notYet := &harness.NotYet{Why: "waiting", Until: until}
+			return []error{notYet, notYet}
+		}, []bool{true, false}},
+		{"then failing", func(until time.Time) []error {
+			return []error{&harness.NotYet{Why: "waiting", Until: until.Add(time.Hour)}, errors.New("no database")}
+		}, []bool{true, false}},
+		{"waiting for who knows how long", func(time.Time) []error { return []error{&harness.NotYet{Why: "waiting"}} }, []bool{false, false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &plugin{}
+				p.fail(c.fails(time.Now().Add(wait))...)
+				n := startTwo(t, &fakeObserver{}, p, Options{})
+				for i, want := range c.warm {
+					synctest.Wait()
+					if h := n.Snapshot().Health.Harness(pluginID); h.Warming != want {
+						t.Errorf("observation %d: %+v, want warming %v", i+1, h, want)
+					}
+					time.Sleep(idleInterval - time.Second)
+					synctest.Wait()
+					if h := n.Snapshot().Health.Harness(pluginID); h.Warming != want {
+						t.Errorf("just before observation %d: %+v, want warming %v", i+2, h, want)
+					}
+					time.Sleep(time.Second)
+				}
+			})
+		})
+	}
+}
+
+// Where no observation ends, what a harness waited for at its last says
+// nothing for long.
+func TestWarmingWhileNoObservationEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const wait = 12 * time.Second
+		p, obs := &plugin{}, &fakeObserver{}
+		p.fail(&harness.NotYet{Why: "waiting", Until: time.Now().Add(wait)})
+		n := startTwo(t, obs, p, Options{})
+		synctest.Wait()
+		obs.hold()
+		for _, c := range []struct {
+			after time.Duration
+			want  bool
+		}{{wait + staleAfter(idleInterval) - time.Second, true}, {time.Second, false}} {
+			time.Sleep(c.after)
+			if h := n.Snapshot().Health.Harness(pluginID); h.Warming != c.want {
+				t.Errorf("%+v, want warming %v", h, c.want)
+			}
+		}
+	})
+}
+
 // When the harness says how a run ended, the run ends at once as it says,
 // whatever its hooks, with no hold for an exit to come.
 func TestTheHarnessSaysHowItsRunsEnded(t *testing.T) {

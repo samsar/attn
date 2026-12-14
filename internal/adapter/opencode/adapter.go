@@ -442,8 +442,8 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 		a.mu.Unlock()
 		return obs, nil
 	}
-	if a.cfg.Now().Sub(a.started) < a.cfg.Warmup {
-		return obs, &harness.NotYet{Why: "waiting for attn's plugins in OpenCode to report, as attn has just started"}
+	if warm := a.started.Add(a.cfg.Warmup); a.cfg.Now().Before(warm) {
+		return obs, &harness.NotYet{Why: "waiting for attn's plugins in OpenCode to report, as attn has just started", Until: warm}
 	}
 	a.mu.Lock()
 	a.prune()

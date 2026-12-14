@@ -295,7 +295,7 @@ func TestOpenCodeObserved(t *testing.T) {
 	if err := json.Unmarshal(get(t, h, "/v1/status"), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Trust.Summary != "opencode agents not seen yet: waiting for attn's plugins in OpenCode to report, as attn has just started" {
+	if st.Trust.Level != model.TrustOK || !strings.HasSuffix(st.Trust.Summary, "opencode agents not seen yet: waiting for attn's plugins in OpenCode to report, as attn has just started") {
 		t.Errorf("trust as the daemon starts: %+v", st.Trust)
 	}
 	awaitObserved(t, h)

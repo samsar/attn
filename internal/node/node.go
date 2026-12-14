@@ -493,6 +493,13 @@ type HarnessHealth struct {
 	Skipped             int
 	Ignored             int
 	LastError           string
+	// WarmingUntil is when the harness, which can't be observed yet as it
+	// last said (LastError), expects to be; zero for one that has been, that
+	// failed, or that doesn't say. Warming says it still may: that time, and
+	// the next observation after it, isn't long past. Only then is a harness
+	// never observed a wait and not a problem.
+	WarmingUntil time.Time
+	Warming      bool
 	// Path is the harness executable the node observes and starts runs
 	// with, and Version its installed version; each empty when unknown.
 	Path    string

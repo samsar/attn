@@ -2,7 +2,9 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,22 +104,78 @@ func TestOpenCodeAgentsAreObservedOnly(t *testing.T) {
 	}
 }
 
-// While OpenCode's adapter waits for attn's plugins as the daemon starts, the
-// trust verdict says so in words that don't change by the second, and Claude's
-// agents go on.
+// While OpenCode's adapter waits for attn's plugins as the daemon starts, its
+// agents not seen yet are no problem: the trust verdict is ok, saying so in
+// words that don't change by the second, and counts as reporting only the
+// agents that do; those restored of OpenCode's stay unknown on the board.
+// Anything else wrong still shows, and so does OpenCode once it should have
+// been seen.
 func TestTrustWhileOpenCodeIsNotSeenYet(t *testing.T) {
-	f := openCodeFixture(t)
 	const why = "waiting for attn's plugins in OpenCode to report, as attn has just started"
-	health := node.Health{Interval: 15 * time.Second, Harnesses: []node.HarnessHealth{
-		{Harness: "claude", LastAttempt: t0, LastSuccess: t0},
-		{Harness: model.HarnessOpenCode, LastAttempt: t0, LastError: why},
-	}}
-	f.Apply(node.Snapshot{Runs: []node.Run{run("pid:42:1", model.ActivityRunning, "")}, Health: health}, t0)
-	if st := f.Status(t0); st.Trust.Level != model.TrustDegraded || st.Trust.Summary != "opencode agents not seen yet: "+why {
-		t.Errorf("trust %+v", st.Trust)
+	const notSeen = "opencode agents not seen yet: " + why
+	claude := node.HarnessHealth{Harness: "claude", LastAttempt: t0, LastSuccess: t0}
+	warming := node.HarnessHealth{Harness: model.HarnessOpenCode, LastAttempt: t0, LastError: why, Warming: true}
+	late := warming
+	late.Warming = false
+	failing := claude
+	failing.LastSuccess, failing.Stale, failing.ConsecutiveFailures, failing.FailingSince, failing.LastError = time.Time{}, true, 2, t0, "claude exited"
+	working := run("pid:42:1", model.ActivityRunning, "")
+	lost := run("pid:43:1", model.ActivityUnknown, "")
+	lost.Detail = "unknown: no status"
+	for _, c := range []struct {
+		name      string
+		harnesses []node.HarnessHealth
+		runs      []node.Run
+		restored  int // OpenCode agents the daemon before this one knew
+		level     model.TrustLevel
+		says      string
+	}{
+		{"no agents", []node.HarnessHealth{claude, warming}, nil, 0, model.TrustOK, notSeen},
+		{"Claude's agents", []node.HarnessHealth{claude, warming}, []node.Run{working}, 0, model.TrustOK, "1 agent reporting; " + notSeen},
+		{"and OpenCode's from before", []node.HarnessHealth{claude, warming}, []node.Run{working, run("pid:44:1", model.ActivityRunning, "")}, 2, model.TrustOK, "2 agents reporting; " + notSeen},
+		{"OpenCode's from before alone", []node.HarnessHealth{claude, warming}, nil, 1, model.TrustOK, notSeen},
+		{"one of Claude's unknown", []node.HarnessHealth{claude, warming}, []node.Run{working, lost}, 1, model.TrustDegraded, "1 of 3 agents unknown: no status"},
+		{"Claude failing", []node.HarnessHealth{warming, failing}, nil, 0, model.TrustDegraded, "claude agents failing since " + clock(t0) + ": claude exited"},
+		{"past its time", []node.HarnessHealth{claude, late}, []node.Run{working}, 0, model.TrustDegraded, notSeen},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := openCodeFixture(t)
+			before := make([]node.Run, 0, c.restored)
+			for i := range c.restored {
+				before = append(before, openCodeRun(fmt.Sprintf("ses_%d", i), model.ActivityRunning, ""))
+			}
+			f.Apply(node.Snapshot{Runs: before, Health: openCodeObserved}, t0)
+			f.restart()
+			f.Apply(node.Snapshot{Runs: c.runs, Health: node.Health{Interval: 15 * time.Second, Harnesses: c.harnesses}}, t0.Add(time.Second))
+			st := f.Status(t0.Add(time.Second))
+			if st.Trust.Level != c.level || st.Trust.Summary != c.says {
+				t.Errorf("trust %+v, want %s: %s", st.Trust, c.level, c.says)
+			}
+			if want := len(c.runs) + c.restored; st.Agents.Total != want || st.Agents.Unknown < c.restored {
+				t.Errorf("agents %+v, want %d, OpenCode's %d unknown", st.Agents, want, c.restored)
+			}
+			for _, r := range before {
+				if a, ok := f.find(r.Key); !ok || a.Activity != model.ActivityUnknown {
+					t.Errorf("%s: %+v, %v; want it on the board, unknown", r.Key, a, ok)
+				}
+			}
+		})
 	}
-	if a, ok := f.find("pid:42:1"); !ok || a.Activity != model.ActivityRunning {
-		t.Errorf("Claude's agent: %+v, %v", a, ok)
+}
+
+// This Mac's OpenCode waiting to be seen says nothing of one on a host that
+// doesn't answer: its agent's unknown still shows.
+func TestTrustWhileOpenCodeIsNotSeenYetHere(t *testing.T) {
+	f := openCodeFixture(t)
+	there := openCodeRun("ses_box", model.ActivityRunning, "")
+	there.Key, there.Host = node.OnHost("box", there.Key), "box"
+	f.Apply(onBox(node.Host{Answering: true, Harnesses: []string{"claude", model.HarnessOpenCode}}, there), t0)
+	away := onBox(notAnsweringSince(t0))
+	away.Health = node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastAttempt: t0, LastSuccess: t0},
+		{Harness: model.HarnessOpenCode, LastAttempt: t0, LastError: "waiting", Warming: true}}}
+	f.Apply(away, t0.Add(time.Second))
+	if st := f.Status(t0.Add(time.Second)); st.Trust.Level != model.TrustDegraded || !strings.HasPrefix(st.Trust.Summary, "1 of 1 agents unknown: box offline since") {
+		t.Errorf("trust %+v", st.Trust)
 	}
 }
 

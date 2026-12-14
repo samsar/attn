@@ -36,8 +36,12 @@ type Harness interface {
 // NotYet is returned by an observation the harness can't make yet, such as
 // OpenCode before its plugins have reported. It is neither success nor
 // failure: the node keeps no view of the harness's runs, and judges none of
-// them, until an observation succeeds.
-type NotYet struct{ Why string }
+// them, until an observation succeeds. Until is when one is expected to, for
+// a wait that begins as attn starts; zero where nothing says.
+type NotYet struct {
+	Why   string
+	Until time.Time
+}
 
 func (e *NotYet) Error() string { return e.Why }
 

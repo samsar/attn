@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"iter"
 	"strings"
 	"time"
 
@@ -80,9 +81,11 @@ func (s *State) harnesses(now time.Time) []model.HarnessStatus {
 func (s *State) DefaultHarness() string { return s.opts.DefaultHarness }
 
 // judgeTrust judges the state's view, without Since: the node judges each
-// harness, and the state adds whether writes work and what the agents say.
-// Summaries name clock times so the text doesn't change every second. Callers
-// hold mu.
+// harness, and the state adds whether writes work and what the agents say. A
+// harness that is only waiting to be seen, as the daemon has just started, is
+// no problem: the summary says so after what stands, its agents, unknown
+// until then, left out of that. Summaries name clock times so the text
+// doesn't change every second. Callers hold mu.
 func (s *State) judgeTrust() model.Trust {
 	if why := s.quiet(); why != "" {
 		return degraded(why)
@@ -92,9 +95,16 @@ func (s *State) judgeTrust() model.Trust {
 	}
 
 	total, unknown, reason := s.reporting()
-	switch {
+	warming, awaited := s.warming()
+	switch total, unknown = total-awaited, unknown-awaited; {
 	case unknown > 0:
-		return degraded(fmt.Sprintf("%d of %d agents unknown: %s", unknown, total, reason))
+		return degraded(fmt.Sprintf("%d of %d agents unknown: %s", unknown, total+awaited, reason))
+	case warming != "" && total == 0:
+		return ok(warming)
+	case warming != "" && total == 1:
+		return ok("1 agent reporting; " + warming)
+	case warming != "":
+		return ok(fmt.Sprintf("%d agents reporting; %s", total, warming))
 	case total == 0:
 		return ok("no agents running")
 	case total == 1:
@@ -104,39 +114,77 @@ func (s *State) judgeTrust() model.Trust {
 }
 
 // reporting counts the board's agents whose runs are live and, of those, the
-// ones whose activity is unknown, with the reason of the longest unknown. Jobs
-// under the agent that started them aren't on the board. Callers hold mu.
+// ones whose activity is unknown, with the reason of the longest unknown but
+// for those of a harness still waiting to be seen. Callers hold mu.
 func (s *State) reporting() (total, unknown int, reason string) {
 	var longest time.Time
-	for _, v := range s.sorted() {
-		a := s.agents[v.ID]
-		if !v.State.OnBoard() || a.activity == model.ActivityEnded || s.underParent(v) {
+	for v, activity := range s.live() {
+		total++
+		if activity != model.ActivityUnknown {
 			continue
 		}
-		total++
-		if a.activity == model.ActivityUnknown {
-			if unknown == 0 || v.Since.Before(longest) {
-				reason, longest = strings.TrimPrefix(a.detail, "unknown: "), v.Since
-			}
-			unknown++
+		unknown++
+		if !s.awaits(v) && (reason == "" || v.Since.Before(longest)) {
+			reason, longest = strings.TrimPrefix(s.agents[v.ID].detail, "unknown: "), v.Since
 		}
 	}
 	return total, unknown, reason
 }
 
+// live yields the board's agents whose runs are live, and what each is doing.
+// Jobs under the agent that started them aren't on the board. Callers hold mu.
+func (s *State) live() iter.Seq2[model.Agent, model.Activity] {
+	return func(yield func(model.Agent, model.Activity) bool) {
+		for _, v := range s.sorted() {
+			a := s.agents[v.ID]
+			if v.State.OnBoard() && a.activity != model.ActivityEnded && !s.underParent(v) && !yield(v, a.activity) {
+				return
+			}
+		}
+	}
+}
+
+// warming says which harness is waiting to be seen, as the daemon has just
+// started, and what it waits for, "" for none; awaited is how many live
+// agents on the board are unknown for that alone. Callers hold mu.
+func (s *State) warming() (words string, awaited int) {
+	for h := range s.harnessHealths() {
+		if h.Warming && words == "" {
+			words = notSeenYet(h)
+		}
+	}
+	for v, activity := range s.live() {
+		if activity == model.ActivityUnknown && s.awaits(v) {
+			awaited++
+		}
+	}
+	return words, awaited
+}
+
+// awaits reports whether this node's harness that v runs is only waiting to
+// be seen. Callers hold mu.
+func (s *State) awaits(v model.Agent) bool {
+	return !v.Remote() && s.healthOf(v.Harness).Warming
+}
+
+func notSeenYet(h node.HarnessHealth) string {
+	return h.Harness + " agents not seen yet: " + h.LastError
+}
+
 // quiet says why the node's view of the first such harness doesn't stand
 // (observations failing, too old, or none yet, with the harness's reason), or
-// "" while every one stands. Callers hold mu.
+// "" while every one stands, or is only waiting for its first (warming).
+// Callers hold mu.
 func (s *State) quiet() string {
 	listed := false
 	for h := range s.harnessHealths() {
 		listed = true
 		switch {
-		case !h.LastSuccess.IsZero() && !h.Stale:
+		case !h.LastSuccess.IsZero() && !h.Stale, h.Warming:
 		case h.ConsecutiveFailures > 0:
 			return fmt.Sprintf("%s agents failing since %s: %s", h.Harness, clock(h.FailingSince), h.LastError)
 		case h.LastSuccess.IsZero() && h.LastError != "":
-			return h.Harness + " agents not seen yet: " + h.LastError
+			return notSeenYet(h)
 		case h.LastSuccess.IsZero():
 			return "no poll result since " + clock(s.opts.Start)
 		default:

@@ -412,8 +412,8 @@ func TestWithoutThePluginAndBeforeItReports(t *testing.T) {
 	}
 	if _, err := b.Observe(t.Context()); err == nil || err.Error() != "waiting for attn's plugins in OpenCode to report, as attn has just started" {
 		t.Errorf("Observe as it starts: %v, want it not yet, saying why", err)
-	} else if _, ok := errors.AsType[*harness.NotYet](err); !ok {
-		t.Errorf("Observe as it starts: %T, want *harness.NotYet", err)
+	} else if notYet, ok := errors.AsType[*harness.NotYet](err); !ok || !notYet.Until.Equal(now.Add(PluginBeat)) {
+		t.Errorf("Observe as it starts: %#v, want *harness.NotYet until a beat on", err)
 	}
 	now = now.Add(PluginBeat)
 	if _, err := b.Observe(t.Context()); err != nil {

@@ -502,10 +502,11 @@ func (w *watch) take(l look) {
 	h.LastAttempt, h.LastDuration = l.end, l.end.Sub(l.start)
 	if notYet, ok := errors.AsType[*harness.NotYet](l.err); ok {
 		// Shown in the status, though no failure is counted.
-		h.LastError = firstLine(notYet.Why)
+		h.LastError, h.WarmingUntil = firstLine(notYet.Why), notYet.Until
 		w.log.Debug("not observed yet", "harness", w.h.ID(), "why", notYet.Why)
 		return
 	}
+	h.WarmingUntil = time.Time{}
 	wasFailing := h.ConsecutiveFailures > 0
 	if l.err == nil {
 		h.LastSuccess, h.ConsecutiveFailures, h.FailingSince, h.LastError = l.end, 0, time.Time{}, ""
@@ -583,6 +584,7 @@ func (w *watch) snapshot(now time.Time, staleAfter time.Duration) ([]node.Run, n
 
 	h.Stale = (h.LastSuccess.IsZero() && h.ConsecutiveFailures > 0) ||
 		(!h.LastSuccess.IsZero() && now.Sub(h.LastSuccess) > staleAfter)
+	h.Warming = h.LastAttempt.Before(h.WarmingUntil) && now.Before(h.WarmingUntil.Add(staleAfter))
 	if !h.Stale {
 		h.Hooks.Quiet = w.mergeHooks(runs, now)
 		for i := range runs {
