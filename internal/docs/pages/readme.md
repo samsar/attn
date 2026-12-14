@@ -43,7 +43,7 @@ attn is terminal-first and terminal-only. It is not a harness, and instead track
 
 - **macOS.** A Linux machine your ssh reaches can run agents for a Mac's board, as a host: attn starts them there, and the board enters, replies to and resumes them. The board itself is macOS-only for now.
 - **Claude Code,** a current one (`claude update`).
-- **tmux 3.5 or later,** for the agents attn starts. Homebrew installs it with attn.
+- **tmux 3.5 or later,** for the agents attn starts. Homebrew installs it with attn; a Linux host needs none, as attn brings its own where the host's is missing or older.
 
 ## Install
 
@@ -130,4 +130,4 @@ Early. I use it every day, with fifteen or so agents at a time. Expect rough edg
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](LICENSE). The Linux builds carry a tmux, whose licences are in [LICENSES-tmux.txt](internal/runtime/tmux/own/LICENSES-tmux.txt).
