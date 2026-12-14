@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,6 +198,7 @@ type inTerminal struct {
 	drawn chan struct{}
 	out   lockedBuffer
 	view  latestView
+	quits *atomic.Bool
 }
 
 type lockedBuffer struct {
@@ -339,7 +341,7 @@ func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers termin
 	// context kills the board, closing its input while the reader still runs.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	m := clocked{Model: newModel(ctx, b.api, apps(&fakeTerminal{}), here, func() time.Time { return testNow }), view: &b.view}
-	m.out = newScreen(tty)
+	m.out, b.quits = newScreen(tty), m.quits
 	env := []string{"TERM=xterm-256color"}
 	if answers.token != "" {
 		env = append(env, ansi.ProgramResumeTokenEnv+"="+answers.token)
@@ -619,6 +621,38 @@ func TestTerminalShowsAnAgentInTheBoardsPlace(t *testing.T) {
 	}
 	if bytes.Contains(b.written(), []byte("[detached")) {
 		t.Error("what attn attach printed reached the terminal")
+	}
+}
+
+// A ctrl+c taken in once Enter's agent is ready to be shown, but before it
+// is, leaves the terminal to the board, which quits: the agent is never
+// attached to it.
+func TestTerminalIsntLentAsTheBoardQuits(t *testing.T) {
+	here := &fakeOpener{app: model.TerminalITerm2, attach: []string{"/bin/sh", "-c", `printf 'FAKE-ATTACH %s' "$0" >&0`}}
+	b := startIn(t, hostedFixture(t), 120, 32, here, terminalAnswers{syncs: true})
+	here.mu.Lock()
+	here.handing = func() { b.quits.Store(true) }
+	here.mu.Unlock()
+	b.waitForView(t, "the first frame")
+	b.typeKeys(t, "j", "⏎  open here")
+	since := len(b.written())
+	if _, err := b.pty.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	b.waitForWritten(t, "the board back", func(out []byte) bool {
+		left := bytes.Index(out[since:], []byte("\x1b[?1049l"))
+		return left >= 0 && bytes.Contains(out[since+left:], []byte("\x1b[?1049h"))
+	})
+	if _, err := b.pty.Write([]byte{3}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the board didn't quit")
+	}
+	if b.runErr != nil || bytes.Contains(b.written(), []byte("FAKE-ATTACH")) {
+		t.Errorf("ended with %v, having written:\n%q", b.runErr, b.written()[since:])
 	}
 }
 

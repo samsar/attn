@@ -197,8 +197,13 @@ func (d *hostRunner) cutOff(say func(string)) error {
 }
 
 // cutOff interrupts the add, so its command cleans up and says where it
-// stands, and kills it if it hasn't exited after cutOffWait.
+// stands, and kills it if it hasn't exited after cutOffWait. One that ended
+// by itself, which the board quit before taking in, only says how.
 func (r *addRun) cutOff(say func(string)) error {
+	if r.over() {
+		say(r.endedWords())
+		return nil
+	}
 	err, killed := r.child.Interrupt(), false
 	if !r.await(cutOffWait, nil, func() { say("stopping the add of " + r.host.name + ", which may take " + cutOffWait.String()) }) {
 		err, killed = errors.Join(err, r.child.Kill()), true
@@ -231,6 +236,23 @@ func (r *childRun) await(limit time.Duration, enough func(heard) bool, slow func
 			return false
 		}
 	}
+}
+
+// endedWords says how an add that ended by itself went, as its toast would.
+func (r *addRun) endedWords() string {
+	name, said := r.host.name, r.said.read()
+	switch {
+	case r.err == nil:
+		return name + " was added"
+	case said.holding():
+		return name + " was added, but isn't connected yet: " + r.failure(said)
+	}
+	return "couldn't add " + name + ": " + r.failure(said)
+}
+
+// failure is why the add failed, its command having ended and said said.
+func (r *addRun) failure(said heard) string {
+	return cmp.Or(said.notConnected(), said.cutOff(), said.why, "attn host new ended: "+cleanErr(r.err))
 }
 
 // leftWords says where a command cut off left its add: sb3 was being added
@@ -351,7 +373,7 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastOK, m.addedWords(name, said))
 		return m, m.requestFetch()
 	}
-	why := cmp.Or(said.notConnected(), said.cutOff(), said.why, "attn host new ended: "+cleanErr(run.err))
+	why := run.failure(said)
 	ended, held := "Couldn't add "+name, msg.err == nil && m.holds(name)
 	if held {
 		m.adds = without(m.adds, name)

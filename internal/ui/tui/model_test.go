@@ -834,6 +834,8 @@ type fakeOpener struct {
 	signIns []*terminal.Handover
 	// synced records whether each handover was asked to hold the frame.
 	synced []bool
+	// handing, unless nil, is called as a handover is asked for.
+	handing func()
 	// lines, views and hosts are the status line settings, views and agents'
 	// hosts Split was asked with.
 	lines []model.StatusLine
@@ -879,6 +881,9 @@ func (f *fakeOpener) Handover(ctx context.Context, id string, synced bool) (*ter
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, "here "+id)
 	f.synced = append(f.synced, synced)
+	if f.handing != nil {
+		f.handing()
+	}
 	if f.inAttnTmux {
 		return nil, terminal.ErrCantOpen
 	}

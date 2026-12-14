@@ -9,6 +9,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -149,6 +150,8 @@ type Model struct {
 	hostForm *hostForm
 	act      *hostAct
 	runs     *hostRunner
+	// quits is termBg.quitting as a handover sees it (unlessQuitting).
+	quits *atomic.Bool
 	// destroying is nil while nothing is asked.
 	destroying *hostAct
 	// providers is what the daemon's providers can make, nil before they were
@@ -260,7 +263,7 @@ type Model struct {
 // and the default theme (auto).
 func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
 	m := Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
-		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, runs: &hostRunner{}}
+		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, runs: &hostRunner{}, quits: &atomic.Bool{}}
 	if here != nil {
 		m.relaunch = here.Relaunch()
 	}

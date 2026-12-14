@@ -5,6 +5,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -102,6 +103,9 @@ func (b background) off() string {
 // the board switched from dark or light to auto and owes a query, schedules
 // it.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.termBg.quitting && !takenQuitting(msg) {
+		return m, nil
+	}
 	canvas := m.onCanvas()
 	next, cmd := m.updateStar(msg)
 	n, ok := next.(Model)
@@ -165,11 +169,27 @@ func (m Model) unheard() Model {
 
 // quit ends the board once the terminal has sent all it will: it turns the
 // notices off, asks for DA1, and quits on that answer and any outstanding
-// query, or after askWait; it ignores keys meanwhile (onKey).
+// query, or after askWait. Meanwhile it takes little else
+// (takenQuitting), and lends its terminal to nothing (unlessQuitting).
 func (m Model) quit() (tea.Model, tea.Cmd) {
 	off := m.termBg.off()
 	m.termBg.quitting = true
+	m.quits.Store(true)
 	return m, tea.Batch(tea.Raw(off+ansi.RequestPrimaryDeviceAttributes), m.later(askWait, quitMsg{}))
+}
+
+// takenQuitting reports whether a board that is quitting still takes msg:
+// what its terminal says, and the quit's own. A key, a click or what a
+// command brought back could open something, start an agent or take the
+// terminal; and a host's add, pause, resume or destroy that ended then is
+// left for hostRunner.cutOff to tell of, as no one would read its toast.
+func takenQuitting(msg tea.Msg) bool {
+	switch msg.(type) {
+	case uv.PrimaryDeviceAttributesEvent, tea.BackgroundColorMsg, unansweredMsg, quitMsg, uv.DarkColorSchemeEvent, uv.LightColorSchemeEvent,
+		tea.WindowSizeMsg, tea.ModeReportMsg, tea.EnvMsg, tea.ColorProfileMsg, tea.ProgramStatusSupportMsg, redrawnMsg:
+		return true
+	}
+	return false
 }
 
 // onAttributes takes the DA1 answer a quit waits for; the board asks for it

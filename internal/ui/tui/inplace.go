@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"errors"
+	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -44,6 +45,20 @@ type heldBack struct {
 
 func (h heldBack) Run() error {
 	return errors.Join(h.Handover.Run(), h.out.holdBack())
+}
+
+// unlessQuitting is a handover that does nothing where the board quits
+// before it begins, as it can by a ctrl+c right behind what asked for it.
+type unlessQuitting struct {
+	tea.ExecCommand
+	quits *atomic.Bool
+}
+
+func (u unlessQuitting) Run() error {
+	if u.quits.Load() {
+		return nil
+	}
+	return u.ExecCommand.Run()
 }
 
 // showHere hands the board's terminal to attn attach on id (a's, its run's,
@@ -89,7 +104,7 @@ func (m Model) lend(h *terminal.Handover, what string, held bool, back func(erro
 		h.Back = m.lastFrame()
 		run = heldBack{Handover: h, out: m.out}
 	}
-	return m, tea.Exec(run, back)
+	return m, tea.Exec(unlessQuitting{run, m.quits}, back)
 }
 
 // takeBack takes the terminal back from what it was lent to: clock and

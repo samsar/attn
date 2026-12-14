@@ -348,18 +348,14 @@ func badConfigText(c model.ConfigFile) string {
 	return text + ". Your keys and settings stay as they were"
 }
 
-// onKey handles a key, ignoring all while the board waits to quit (quit).
-// ctrl+c always quits, except while the keys overlay waits for a new key,
-// where it is refused with a reason. Then, in order: the open overlay (the
-// palette first), the agent view, Archived, the board's search box while
-// typing, the board's own keys (Esc clears a kept search), and finally the
-// shared keys (Enter, ?, and the registry's actions). Keys are resolved per
-// view from the daemon's keymap; anything else is ignored.
+// onKey handles a key. ctrl+c always quits, except while the keys overlay
+// waits for a new key, where it is refused with a reason. Then, in order: the
+// open overlay (the palette first), the agent view, Archived, the board's
+// search box while typing, the board's own keys (Esc clears a kept search),
+// and finally the shared keys (Enter, ?, and the registry's actions). Keys
+// are resolved per view from the daemon's keymap; anything else is ignored.
 func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch {
-	case m.termBg.quitting:
-		return m, nil
-	case msg.String() == keys.CtrlC && !m.recording():
+	if msg.String() == keys.CtrlC && !m.recording() {
 		return m.quit()
 	}
 	switch {
