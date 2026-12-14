@@ -164,7 +164,15 @@ func TestHostActFailed(t *testing.T) {
 			}
 		})
 	}
+	// A destroy whose provider listed no such machine may be one asked through
+	// another account, its machine still there: it isn't said to be destroyed.
 	m, _, attn := actModel(t, 120, 32)
+	m, cmd := acts(t, press(t, onHost(t, m, "sb7"), "X"), "y", "sb7")
+	attn.last().say(t, "sb7: out of config.yaml; restarted the daemon; exe lists no sb7-3fa9c2, gone already or another account's")
+	if m = endsAct(t, m, cmd, attn, nil); lastToast(m) != "sb7 is off attn, but exe listed no sb7-3fa9c2 to destroy: it's gone, or another account's" {
+		t.Errorf("a machine not listed: %q", lastToast(m))
+	}
+	m, _, attn = actModel(t, 120, 32)
 	attn.err = errExit1
 	if m = press(t, onHost(t, m, "sb7"), "p"); lastToast(m) != "Couldn't pause sb7: exit status 1" || m.act != nil {
 		t.Errorf("a command that can't start: %q, doing %+v", lastToast(m), m.act)
@@ -209,6 +217,7 @@ func TestDestroyAHost(t *testing.T) {
 	api.mu.Lock()
 	api.hosts = api.hosts[:len(api.hosts)-1]
 	api.mu.Unlock()
+	attn.last().say(t, "sb7: out of config.yaml; restarted the daemon; exe's machine sb7-3fa9c2 destroyed")
 	at = endsAct(t, at, cmd, attn, nil)
 	if lastToast(at) != "sb7 destroyed" || at.holds("sb7") || strings.Contains(ansi.Strip(at.hostsBody(120, 20)), "sb7") {
 		t.Errorf("destroyed: %q\n%s", lastToast(at), ansi.Strip(at.View().Content))
@@ -333,8 +342,10 @@ func TestHostActCutOff(t *testing.T) {
 			[]string{"interrupt", "kill"}, 12 * time.Second},
 		{"the pause hangs, another daemon noticed", "sb7", "p", "", "attn: the daemon (pid 7) is another attn", 0, nil, false,
 			[]string{slow, "sb7 was being paused and was cut off: attn host list says how it stands"}, []string{"interrupt"}, 10 * time.Second},
-		{"the destroy ends by itself", "sb7", "X", "", "", 4 * time.Second, nil, false,
+		{"the destroy ends by itself", "sb7", "X", "out of config.yaml; restarted the daemon; exe's machine sb7-3fa9c2 destroyed", "", 4 * time.Second, nil, false,
 			[]string{"destroying sb7, which may take 10s", "sb7 was destroyed"}, nil, 4 * time.Second},
+		{"the destroy finds no machine", "sb7", "X", "out of config.yaml; restarted the daemon; exe lists no sb7-3fa9c2, gone already or another account's", "", time.Second, nil, false,
+			[]string{"destroying sb7, which may take 10s", "sb7 is off attn, but exe listed no sb7-3fa9c2 to destroy: it's gone, or another account's"}, nil, time.Second},
 		{"the destroy hangs", "sb7", "X", "", "", 0, nil, false,
 			[]string{"destroying sb7, which may take 10s", "sb7 was being destroyed and was cut off: attn host destroy sb7 again finishes it"}, []string{"interrupt"}, 10 * time.Second},
 	} {

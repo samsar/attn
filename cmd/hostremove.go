@@ -242,7 +242,7 @@ func (d deps) finishRemove(ctx context.Context, h home.Home, name string) error 
 	if _, err := d.heldHost(ctx, name); err != nil {
 		return err
 	}
-	return d.dropHeld(ctx, h, name)
+	return d.dropHeld(ctx, h, name, "")
 }
 
 // heldHost is host name as the daemon holds it. This Mac, which it always
@@ -267,11 +267,11 @@ func (d deps) heldHost(ctx context.Context, name string) (model.Host, error) {
 }
 
 // dropHeld restarts the daemon, which holds host name though config.yaml
-// no longer names it.
-func (d deps) dropHeld(ctx context.Context, h home.Home, name string) error {
+// no longer names it, then says so, and did.
+func (d deps) dropHeld(ctx context.Context, h home.Home, name, did string) error {
 	if _, err := d.restartDaemon(ctx, h); err != nil {
 		return fmt.Errorf("%s: restarting the daemon: %w", name, err)
 	}
-	fmt.Fprintf(d.stdout, "%s: out of config.yaml already; restarted the daemon\n", name)
+	fmt.Fprintf(d.stdout, "%s: out of config.yaml already; restarted the daemon%s\n", name, did)
 	return nil
 }

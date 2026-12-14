@@ -357,9 +357,15 @@ func (d deps) destroyHost(ctx context.Context, name string, how destroying) erro
 	log.Info("host destroyed", "host", name, "provider", host.Provider, "listed", !gone, "took", time.Since(start).Round(time.Millisecond).String())
 	did := "; " + host.Provider + "'s machine " + host.Machine + " destroyed"
 	if gone {
-		did = "; " + host.Provider + " listed no " + host.Machine + " already"
+		did = "; " + unlistedWords(host)
 	}
 	return d.unhold(ctx, h, name, nil, lock, did)
+}
+
+// unlistedWords says what a list without host's machine can mean: the
+// provider lists only those of the account it was asked through.
+func unlistedWords(host config.Host) string {
+	return host.Provider + " lists no " + host.Machine + ", gone already or another account's"
 }
 
 // finishDestroy finishes a destroy cut off once config.yaml named host name
@@ -399,7 +405,7 @@ func (d deps) finishDestroy(ctx context.Context, h home.Home, name string, how d
 	log, closeHostLog := hostLog(h)
 	defer closeHostLog()
 	log.Info("host destroy finished", "host", name, "provider", host.Provider)
-	return d.dropHeld(ctx, h, name)
+	return d.dropHeld(ctx, h, name, "; "+unlistedWords(host))
 }
 
 // hostedOn is the agents attn started that run on host.

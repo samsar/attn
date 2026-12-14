@@ -143,6 +143,8 @@ func (r *childRun) over() bool {
 // left its host; cut is whether it was cut off, and so didn't get to say.
 func (a hostAct) leftWords(said heard, err error, cut bool) string {
 	switch {
+	case err == nil && a.verb == destroyVerb && !said.destroyed():
+		return a.unlisted()
 	case err == nil:
 		return a.host + " was " + a.verb.done
 	case a.taken(said) && a.verb == resumeVerb:
@@ -340,6 +342,10 @@ func (m Model) onActHeld(msg actHeldMsg) (tea.Model, tea.Cmd) {
 	m.runs.act, m.act = nil, nil
 	m.takeRead(msg.hostsRead)
 	said := run.said.read()
+	if run.err == nil && a.verb == destroyVerb && !said.destroyed() {
+		m.addToast(toastErr, a.unlisted())
+		return m, m.requestFetch()
+	}
 	if run.err == nil {
 		m.addToast(toastOK, m.doneWords(a))
 		return m, m.requestFetch()
@@ -355,6 +361,16 @@ func (m Model) onActHeld(msg actHeldMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastErr, a.host+" "+a.verb.done+", but it isn't "+a.standsAs()+" yet: "+said.last)
 	}
 	return m, m.requestFetch()
+}
+
+// destroyed reports whether a destroy that is done said the provider
+// destroyed the machine.
+func (h heard) destroyed() bool { return strings.HasSuffix(h.last, " destroyed") }
+
+// unlisted is what is said of a destroy whose provider listed no such
+// machine, as it doesn't asked through another account.
+func (a hostAct) unlisted() string {
+	return a.host + " is off attn, but " + a.provider + " listed no " + a.machine + " to destroy: it's gone, or another account's"
 }
 
 // standsAs is how a's host stands once a is done.

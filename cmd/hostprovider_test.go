@@ -791,7 +791,7 @@ func TestHostDestroy(t *testing.T) {
 		c.stderr.String() != "attn: sb1 is exe's machine sb1-0a1b2c, not sb1-ffffff: nothing is destroyed\n" {
 		t.Errorf("out of config.yaml, another machine asked about: exit %d, %s", code, c.stderr.String())
 	}
-	if code := c.run("host", "destroy", "sb1", "--yes"); code != 0 || c.restarts != 2 || c.stdout.String() != "sb1: out of config.yaml already; restarted the daemon\n" {
+	if code := c.run("host", "destroy", "sb1", "--yes"); code != 0 || c.restarts != 2 || c.stdout.String() != "sb1: out of config.yaml already; restarted the daemon; exe lists no sb1-0a1b2c, gone already or another account's\n" {
 		t.Errorf("one cut off, again: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	for _, verb := range []string{"destroy", "remove"} {
@@ -813,7 +813,7 @@ func TestHostDestroy(t *testing.T) {
 		t.Errorf("another machine asked about: exit %d, %s", code, c.stderr.String())
 	}
 	if code := c.run("host", "destroy", "sb1", "--yes", "--machine", "sb1-0a1b2c"); code != 0 ||
-		c.stdout.String() != "sb1: out of config.yaml; restarted the daemon; exe listed no sb1-0a1b2c already\n" {
+		c.stdout.String() != "sb1: out of config.yaml; restarted the daemon; exe lists no sb1-0a1b2c, gone already or another account's\n" {
 		t.Errorf("a machine gone already: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 
