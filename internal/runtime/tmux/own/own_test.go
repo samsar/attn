@@ -140,7 +140,7 @@ func TestUnpack(t *testing.T) {
 			t.Errorf("%s is %v (%v), want %v", p, info.Mode(), err, mode)
 		}
 	}
-	first := stat(t, path)
+	first, aside := stat(t, path), filepath.Join(t.TempDir(), "tmux")
 	if again, err := b.Unpack(dir); err != nil || again != path || !os.SameFile(first, stat(t, path)) {
 		t.Errorf("unpacked again, at %s: %v", again, err)
 	}
@@ -148,9 +148,10 @@ func TestUnpack(t *testing.T) {
 		"other bytes": func() error { return os.WriteFile(path, []byte("#!/bin/sh\necho not mine\n"), 0o700) },
 		"cut short":   func() error { return os.Truncate(path, 4) },
 		"not to run":  func() error { return os.Chmod(path, 0o600) },
-		"a FIFO":      func() error { return errors.Join(os.Remove(path), unix.Mkfifo(path, 0o700)) },
+		// The file before goes aside, not away: the next one could get its inode,
+		// by which it would seem to be the same file.
+		"a FIFO": func() error { return errors.Join(os.Rename(path, aside), unix.Mkfifo(path, 0o700)) },
 		"a link to the same bytes": func() error {
-			aside := filepath.Join(t.TempDir(), "tmux")
 			return errors.Join(os.Rename(path, aside), os.Symlink(aside, path))
 		},
 	} {
