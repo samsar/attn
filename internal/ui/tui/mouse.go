@@ -35,7 +35,7 @@ func (m Model) bodyTop() int {
 
 // onClick acts on a left click at the screen's cell (x, y).
 func (m Model) onClick(at tea.Mouse) (tea.Model, tea.Cmd) {
-	if m.mouse != model.MouseOn || at.Button != tea.MouseLeft || m.overlaid() || m.w < minWidth || m.h < minHeight {
+	if m.mouse != model.MouseOn || at.Button != tea.MouseLeft || m.overlaid() || m.tooSmall() {
 		return m, nil
 	}
 	x, y := at.X-1, at.Y-m.bodyTop()

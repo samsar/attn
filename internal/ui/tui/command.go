@@ -131,8 +131,10 @@ type commandPalette struct {
 	searching bool
 	again     bool
 	// target is the agent selected on the board or in Archived when the palette
-	// opened, which its actions act on (paletteAgent).
+	// opened, which its actions act on (paletteAgent), and host the host that
+	// was in Hosts, which its verbs act on (paletteHost).
 	target model.Agent
+	host   string
 }
 
 func (c commandPalette) selected() (paletteItem, bool) {
@@ -178,6 +180,7 @@ func (m *Model) openPalette() {
 	if m.open.id == "" {
 		m.command.target, _ = m.current()
 	}
+	m.command.host = m.paletteHost()
 	m.refreshPalette()
 }
 
@@ -956,14 +959,16 @@ func (m Model) onPaletteArchived(msg paletteArchivedMsg) (tea.Model, tea.Cmd) {
 // setting as below. Inapplicable rows do nothing. Rows follow the board as
 // it changes, but an action on the palette's agent rechecks that the
 // selection is still on it, since its key acts on the selected agent:
-// acting on another is the one thing it must not do.
+// acting on another is the one thing it must not do. So does one on its
+// host.
 func (m Model) runPalette() (tea.Model, tea.Cmd) {
 	it, ok := m.command.selected()
 	if !ok || it.why != "" {
 		return m, nil
 	}
 	target, _, gone := m.paletteAgent()
-	if gone && it.ofAgent {
+	_, ofHost := verbNamed(it.name)
+	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host {
 		m.refreshPalette()
 		return m, nil
 	}

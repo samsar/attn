@@ -94,8 +94,11 @@ func (m Model) density() (d density, columnH int) {
 	return d, columnH
 }
 
+// tooSmall reports whether the window is too small to show anything in.
+func (m Model) tooSmall() bool { return m.w < minWidth || m.h < minHeight }
+
 func (m Model) render() string {
-	if m.w < minWidth || m.h < minHeight {
+	if m.tooSmall() {
 		return "attn: window too small"
 	}
 	screen := m.screen()

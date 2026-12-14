@@ -41,9 +41,10 @@ type problem struct {
 
 // Resolve returns defaults with the entries' keys in place of theirs, or
 // every problem with the entries, by position: an unknown or repeated
-// name, a key attn doesn't accept, a reserved key, a key repeated in one
-// binding, or a key two bindings take in one view. With any problem, the
-// returned bindings must not be used.
+// name, a key attn doesn't accept, a reserved key, the key that answers the
+// binding's own question, a key repeated in one binding, or a key two
+// bindings take in one view. With any problem, the returned bindings must
+// not be used.
 func Resolve(defaults []model.Binding, entries []Entry) ([]model.Binding, []model.ConfigProblem) {
 	out := make([]model.Binding, len(defaults))
 	for i, b := range defaults {
@@ -94,6 +95,8 @@ func entryKeys(e Entry) ([]string, []problem) {
 		case Reserved(key) && alwaysHas[key] == e.Name:
 		case Reserved(key):
 			problems = append(problems, problem{k.At, e.Name + ": " + reservedWhy(key)})
+		case answers[e.Name] == key:
+			problems = append(problems, problem{k.At, e.Name + ": " + answersWhy(key)})
 		case slices.Contains(keys, key):
 			problems = append(problems, problem{k.At, fmt.Sprintf("%s: %s is given twice", e.Name, key)})
 		default:
@@ -110,6 +113,14 @@ func reservedWhy(key string) string {
 	}
 	return "esc always goes back, so nothing else takes it"
 }
+
+// answers maps a binding that asks before it acts, where nothing undoes
+// it, to the key that says yes. The binding can't take that key: held down,
+// it would answer its own question.
+var answers = map[string]string{DestroyHost: "y"}
+
+// answersWhy says why a binding can't take the key that answers it.
+func answersWhy(key string) string { return key + " says yes to what it asks, so it can't ask it too" }
 
 // gone maps bindings attn removed to what does their job now. A
 // config.yaml still naming one is refused whole, as for any unknown name,
@@ -358,8 +369,8 @@ var ErrRebind = errors.New("can't rebind")
 // name's keys, minus its unshifted ones (the chief's `), and, when one
 // other binding has key where name acts, that binding's keys, which take
 // name's old first key in its place (or lose key if name had none); other
-// is that swap's binding. It fails with ErrRebind for a reserved key, a
-// key name already has first, a key two others have, or a swap that would
+// is that swap's binding. It fails with ErrRebind for a reserved key, the
+// key that answers name's question, a key name already has first, a key two others have, or a swap that would
 // bind another key twice.
 func Rebinding(bindings []model.Binding, name, key string) (set map[string][]string, other *Use, err error) {
 	b, ok := find(bindings, name)
@@ -368,6 +379,8 @@ func Rebinding(bindings []model.Binding, name, key string) (set map[string][]str
 		return nil, nil, fmt.Errorf("%w: there is no %q", ErrRebind, name)
 	case Reserved(key):
 		return nil, nil, fmt.Errorf("%w: %s", ErrRebind, reservedWhy(key))
+	case answers[name] == key:
+		return nil, nil, fmt.Errorf("%w: %s", ErrRebind, answersWhy(key))
 	case len(b.Keys) > 0 && b.Keys[0] == key:
 		return nil, nil, fmt.Errorf("%w: %s is already %s's key", ErrRebind, key, b.Label)
 	}

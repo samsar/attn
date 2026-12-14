@@ -367,7 +367,7 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onPickerKey(msg)
 	case m.hostForm != nil:
 		return m.onHostFormKey(msg)
-	case m.destroying != "":
+	case m.destroying != nil:
 		return m.onDestroyKey(msg)
 	case m.form != nil:
 		return m.onFormKey(msg)

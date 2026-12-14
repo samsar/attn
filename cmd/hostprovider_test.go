@@ -762,7 +762,8 @@ func TestPausedWords(t *testing.T) {
 // attn host destroy asks first, refuses a machine attn didn't make unless
 // --force, then destroys it, takes the host out of config.yaml and
 // restarts the daemon; one cut off before that restart does it when run
-// again. Only agents attn started, still running, are ended first.
+// again, its machine gone. Only agents attn started, still running, are
+// ended first.
 func TestHostDestroy(t *testing.T) {
 	fleet := &machinesFleet{hosts: []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")}}
 	exe := newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning, Ours: true})
@@ -776,13 +777,44 @@ func TestHostDestroy(t *testing.T) {
 		c.stdout.String() != "sb1: out of config.yaml; restarted the daemon; exe's machine sb1-0a1b2c destroyed\n" {
 		t.Errorf("destroy: exit %d\n%s%s\n%s", code, c.stdout.String(), c.stderr.String(), readConfigFile(t, path))
 	}
-	// One cut off before its restart left the daemon holding the host.
+	// The daemon still holds the host, config.yaml no more. With the machine
+	// listed all the same, it was taken out by hand and nothing is destroyed;
+	// with it gone, a destroy was cut off there, and is finished.
+	asked := len(exe.Asked())
+	if code := c.run("host", "destroy", "sb1", "--yes", "--end", "--force"); code == 0 || c.restarts != 1 || slices.Contains(exe.Asked()[asked:], provider.VerbDestroy) ||
+		c.stderr.String() != "attn: config.yaml names no host sb1, so exe's machine sb1-0a1b2c isn't destroyed: "+
+			"attn daemon restart takes sb1 off attn, and ssh exe.dev rm sb1-0a1b2c removes it\n" {
+		t.Errorf("out of config.yaml, its machine there: exit %d, %d restarts\n%s%s", code, c.restarts, c.stdout.String(), c.stderr.String())
+	}
+	exe.Set(nil, nil)
+	if code := c.run("host", "destroy", "sb1", "--yes", "--machine", "sb1-ffffff"); code == 0 || c.restarts != 1 ||
+		c.stderr.String() != "attn: sb1 is exe's machine sb1-0a1b2c, not sb1-ffffff: nothing is destroyed\n" {
+		t.Errorf("out of config.yaml, another machine asked about: exit %d, %s", code, c.stderr.String())
+	}
 	if code := c.run("host", "destroy", "sb1", "--yes"); code != 0 || c.restarts != 2 || c.stdout.String() != "sb1: out of config.yaml already; restarted the daemon\n" {
-		t.Errorf("destroyed again, the daemon holding it: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+		t.Errorf("one cut off, again: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	for _, verb := range []string{"destroy", "remove"} {
+		if code := c.run("host", verb, "local", "--yes"); code == 0 || c.restarts != 2 || c.stderr.String() != "attn: local is this Mac, which attn always holds\n" {
+			t.Errorf("%s local: exit %d, %d restarts, %q", verb, code, c.restarts, c.stderr.String())
+		}
 	}
 	c, _ = providerCLI(t, "hosts:\n  box:\n    ssh: dev@box\n", &machinesFleet{}, exe, newFakeSide())
 	if code := c.run("host", "destroy", "sb1", "--yes"); code == 0 || c.stderr.String() != "attn: attn holds no host sb1\n" || c.restarts != 0 {
 		t.Errorf("a host attn doesn't hold: exit %d, %q", code, c.stderr.String())
+	}
+
+	// --machine destroys that machine or none; a machine gone already is said
+	// to be.
+	exe = newExeFake()
+	c, path = providerCLI(t, sb1Config, fleet, exe, newFakeSide())
+	if code := c.run("host", "destroy", "sb1", "--yes", "--machine", "sb1-ffffff"); code == 0 || len(exe.Asked()) != 0 || readConfigFile(t, path) != sb1Config ||
+		c.stderr.String() != "attn: sb1 is exe's machine sb1-0a1b2c, not sb1-ffffff: nothing is destroyed\n" {
+		t.Errorf("another machine asked about: exit %d, %s", code, c.stderr.String())
+	}
+	if code := c.run("host", "destroy", "sb1", "--yes", "--machine", "sb1-0a1b2c"); code != 0 ||
+		c.stdout.String() != "sb1: out of config.yaml; restarted the daemon; exe listed no sb1-0a1b2c already\n" {
+		t.Errorf("a machine gone already: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 
 	notOurs := newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning})
@@ -825,6 +857,36 @@ type destroyWatch struct {
 func (d destroyWatch) Destroy(ctx context.Context, id string) error {
 	d.before()
 	return d.exeFake.Destroy(ctx, id)
+}
+
+// listWatch is exe whose List runs after once it has answered.
+type listWatch struct {
+	exeFake
+	after func()
+}
+
+func (l listWatch) List(ctx context.Context) ([]provider.Machine, error) {
+	defer l.after()
+	return l.exeFake.List(ctx)
+}
+
+// A host moved to another machine as attn host destroy looked is left
+// alone, both its machines too: nobody was asked about the new one.
+func TestHostDestroyMovedMeanwhile(t *testing.T) {
+	fleet := &machinesFleet{hosts: []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")}}
+	moved := strings.Replace(sb1Config, "sb1-0a1b2c", "sb1-ffffff", 1)
+	var path string
+	exe := listWatch{exeFake: newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning, Ours: true}), after: func() {
+		if err := os.WriteFile(path, []byte(moved), 0o600); err != nil {
+			t.Error(err)
+		}
+	}}
+	c, at := providerCLI(t, sb1Config, fleet, exe, newFakeSide())
+	path = at
+	if code := c.run("host", "destroy", "sb1", "--yes"); code == 0 || slices.Contains(exe.Asked(), provider.VerbDestroy) || readConfigFile(t, path) != moved || c.restarts != 0 ||
+		c.stderr.String() != "attn: sb1 is no longer exe's machine sb1-0a1b2c in config.yaml: nothing is destroyed\n" {
+		t.Errorf("moved meanwhile: exit %d, %q; asked %q", code, c.stderr.String(), exe.Asked())
+	}
 }
 
 // attn host destroy refuses while an agent attn started runs on the host,

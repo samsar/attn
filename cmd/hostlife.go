@@ -238,7 +238,7 @@ func standing(h model.Host) string {
 }
 
 func newHostDestroyCmd(d deps) *cobra.Command {
-	var yes, end, force bool
+	var how destroying
 	cmd := &cobra.Command{
 		Use:   "destroy <name>",
 		Short: "Destroy a provider host's machine, and take the host out of config.yaml",
@@ -247,41 +247,63 @@ the host out of config.yaml and restart the daemon: everything on the
 machine goes, transcripts included, and its agents end. It asks first
 (--yes answers yes). It refuses while agents attn started run there
 (--end ends them first) and for a machine attn didn't make, such as one
-you moved onto a provider (--force destroys it all the same).`,
+you moved onto a provider (--force destroys it all the same). With
+--machine it destroys that machine or none. One cut off goes on from
+where it stopped when run again.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return d.destroyHost(cmd.Context(), args[0], yes, end, force)
+			return d.destroyHost(cmd.Context(), args[0], how)
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "destroy it without asking")
-	cmd.Flags().BoolVar(&end, "end", false, "end the agents attn started there first; their transcripts go with the machine")
-	cmd.Flags().BoolVar(&force, "force", false, "destroy a machine attn didn't make")
+	cmd.Flags().StringVar(&how.machine, "machine", "", "the machine to destroy, refused where it isn't the host's")
+	cmd.Flags().BoolVar(&how.yes, "yes", false, "destroy it without asking")
+	cmd.Flags().BoolVar(&how.end, "end", false, "end the agents attn started there first; their transcripts go with the machine")
+	cmd.Flags().BoolVar(&how.force, "force", false, "destroy a machine attn didn't make")
 	return cmd
 }
 
+// destroying is how a host is destroyed: its machine where one was asked
+// about ("" for whichever it is), and the questions answered already.
+type destroying struct {
+	machine         string
+	yes, end, force bool
+}
+
+// allows refuses host name's machine, at provider from, where it isn't the
+// one asked about.
+func (w destroying) allows(name, from, machine string) error {
+	if w.machine == "" || w.machine == machine {
+		return nil
+	}
+	return fmt.Errorf("%s is %s's machine %s, not %s: nothing is destroyed", name, from, machine, w.machine)
+}
+
 // destroyHost destroys host name's machine, after the checks that touch
-// nothing, then takes the host off this Mac. One cut off is finished from
-// where it stopped, its machine gone already or config.yaml naming it no
-// more.
-func (d deps) destroyHost(ctx context.Context, name string, yes, end, force bool) error {
+// nothing, then takes the host off this Mac. One cut off goes on from where
+// it stopped, its machine gone already or config.yaml naming it no more
+// (finishDestroy).
+func (d deps) destroyHost(ctx context.Context, name string, how destroying) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
 	host, calls, closeLog, err := d.providerHost(h, name)
 	if _, out := errors.AsType[*noHostError](err); out {
-		return d.finishRemove(ctx, h, name)
+		return d.finishDestroy(ctx, h, name, how)
 	}
 	if err != nil {
 		return err
 	}
 	defer closeLog()
+	if err := how.allows(name, host.Provider, host.Machine); err != nil {
+		return err
+	}
 	m, err := machineOf(ctx, calls, host)
 	_, gone := errors.AsType[*notRunningError](err)
 	switch {
 	case err != nil && !gone:
 		return err
-	case !gone && !m.Ours && !force:
+	case !gone && !m.Ours && !how.force:
 		return fmt.Errorf("%s's machine %s isn't one attn made: attn host destroy destroys only those (--force destroys it all the same)", host.Provider, host.Machine)
 	}
 	_, c, err := d.connect(ctx)
@@ -292,7 +314,7 @@ func (d deps) destroyHost(ctx context.Context, name string, yes, end, force bool
 	if err != nil {
 		return err
 	}
-	if len(live) > 0 && !end {
+	if len(live) > 0 && !how.end {
 		return fmt.Errorf("%s runs %s attn started: attn host destroy %s --end ends them first, and their transcripts go with the machine",
 			name, plural(len(live), "agent", "agents"), name)
 	}
@@ -301,19 +323,30 @@ func (d deps) destroyHost(ctx context.Context, name string, yes, end, force bool
 		question = fmt.Sprintf("attn host destroy %s ends %s there, then destroys %s's machine %s and everything on it, their transcripts too. Destroy it?",
 			name, plural(len(live), "agent", "agents"), host.Provider, host.Machine)
 	}
-	if err := d.confirm(question, yes, "attn host destroy"); err != nil {
+	if err := d.confirm(question, how.yes, "attn host destroy"); err != nil {
 		return err
-	}
-	for _, a := range live {
-		if _, err := c.Act(ctx, a.ID, model.ActionDrop, model.ActionRequest{Process: model.ProcessEnd}, "destroy:"+name+":"+a.ID); err != nil {
-			return fmt.Errorf("%s: ending %s: %w", name, a.ID, err)
-		}
 	}
 	lock, err := d.lockHost(ctx, h, name)
 	if err != nil {
 		return err
 	}
 	defer lock.Release()
+	// Another command may have moved the host to another machine meanwhile,
+	// which nobody was asked about; none can while the lock is held.
+	_, file, err := configIn(h)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(file.Hosts, func(x config.Host) bool {
+		return x.Name == name && x.Provider == host.Provider && x.Machine == host.Machine
+	}) {
+		return fmt.Errorf("%s is no longer %s's machine %s in config.yaml: nothing is destroyed", name, host.Provider, host.Machine)
+	}
+	for _, a := range live {
+		if _, err := c.Act(ctx, a.ID, model.ActionDrop, model.ActionRequest{Process: model.ProcessEnd}, "destroy:"+name+":"+a.ID); err != nil {
+			return fmt.Errorf("%s: ending %s: %w", name, a.ID, err)
+		}
+	}
 	log, closeHostLog := hostLog(h)
 	defer closeHostLog()
 	start := time.Now()
@@ -321,8 +354,52 @@ func (d deps) destroyHost(ctx context.Context, name string, yes, end, force bool
 		log.Warn("host destroy failed", "host", name, "provider", host.Provider, "error_type", string(provider.TypeOf(err)))
 		return fmt.Errorf("%s: %s didn't destroy its machine %s: %w", name, host.Provider, host.Machine, err)
 	}
-	log.Info("host destroyed", "host", name, "provider", host.Provider, "took", time.Since(start).Round(time.Millisecond).String())
-	return d.unhold(ctx, h, name, nil, lock, "; "+host.Provider+"'s machine "+host.Machine+" destroyed")
+	log.Info("host destroyed", "host", name, "provider", host.Provider, "listed", !gone, "took", time.Since(start).Round(time.Millisecond).String())
+	did := "; " + host.Provider + "'s machine " + host.Machine + " destroyed"
+	if gone {
+		did = "; " + host.Provider + " listed no " + host.Machine + " already"
+	}
+	return d.unhold(ctx, h, name, nil, lock, did)
+}
+
+// finishDestroy finishes a destroy cut off once config.yaml named host name
+// no more and before the daemon, which still holds it, restarted. Its
+// machine is gone then: one its provider still lists was never destroyed,
+// as where the host was taken out of config.yaml by hand.
+func (d deps) finishDestroy(ctx context.Context, h home.Home, name string, how destroying) error {
+	held, err := d.heldHost(ctx, name)
+	if err != nil {
+		return err
+	}
+	if held.Provider == "" {
+		return fmt.Errorf("config.yaml names no host %s, and the one the daemon holds isn't a provider's machine: attn host remove %s takes it off", name, name)
+	}
+	if err := how.allows(name, held.Provider, held.Machine); err != nil {
+		return err
+	}
+	id, err := daemon.AttnID(h)
+	if err != nil {
+		return err
+	}
+	host := config.Host{Name: name, Provider: held.Provider, Machine: held.Machine}
+	calls, closeLog := d.callsOf(h, host.Provider, id)
+	defer closeLog()
+	if calls == nil {
+		return &lackingError{host: host}
+	}
+	_, err = machineOf(ctx, calls, host)
+	_, gone := errors.AsType[*notRunningError](err)
+	switch {
+	case err != nil && !gone:
+		return err
+	case !gone:
+		return fmt.Errorf("config.yaml names no host %s, so %s's machine %s isn't destroyed: attn daemon restart takes %s off attn, and %s",
+			name, host.Provider, host.Machine, name, model.RemovalWords(host.Provider, host.Machine))
+	}
+	log, closeHostLog := hostLog(h)
+	defer closeHostLog()
+	log.Info("host destroy finished", "host", name, "provider", host.Provider)
+	return d.dropHeld(ctx, h, name)
 }
 
 // hostedOn is the agents attn started that run on host.

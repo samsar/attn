@@ -479,15 +479,18 @@ the host out of config.yaml and restart the daemon: everything on the
 machine goes, transcripts included, and its agents end. It asks first
 (--yes answers yes). It refuses while agents attn started run there
 (--end ends them first) and for a machine attn didn't make, such as one
-you moved onto a provider (--force destroys it all the same).
+you moved onto a provider (--force destroys it all the same). With
+--machine it destroys that machine or none. One cut off goes on from
+where it stopped when run again.
 ```
 
 Flags:
 
 ```text
-      --end     end the agents attn started there first; their transcripts go with the machine
-      --force   destroy a machine attn didn't make
-      --yes     destroy it without asking
+      --end              end the agents attn started there first; their transcripts go with the machine
+      --force            destroy a machine attn didn't make
+      --machine string   the machine to destroy, refused where it isn't the host's
+      --yes              destroy it without asking
 ```
 
 ## attn host forget

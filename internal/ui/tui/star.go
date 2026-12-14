@@ -96,7 +96,7 @@ func (m Model) starDue(msg tea.Msg) bool {
 // and answering, and room to draw it.
 func (m Model) atRest() bool {
 	return m.open.id == "" && !m.chiefOpen && !m.archived.open && !m.hostView.open && !m.agentsView.open && !m.overlaid() && !m.search.typing && m.opening == nil &&
-		m.disconnectedAt.IsZero() && m.fetchErr == "" && m.w >= minWidth && m.h >= minHeight
+		m.disconnectedAt.IsZero() && m.fetchErr == "" && !m.tooSmall()
 }
 
 // asksStar reports whether the status bar is the ask now.

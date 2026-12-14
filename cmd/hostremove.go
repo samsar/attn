@@ -239,17 +239,36 @@ func (d deps) unhold(ctx context.Context, h home.Home, name string, side hostSid
 // finishRemove restarts a daemon that holds a host config.yaml no longer
 // names, as a removal cut off before its restart leaves it.
 func (d deps) finishRemove(ctx context.Context, h home.Home, name string) error {
+	if _, err := d.heldHost(ctx, name); err != nil {
+		return err
+	}
+	return d.dropHeld(ctx, h, name)
+}
+
+// heldHost is host name as the daemon holds it. This Mac, which it always
+// holds and config.yaml never names, is none to take off.
+func (d deps) heldHost(ctx context.Context, name string) (model.Host, error) {
+	if name == model.HostLocal {
+		return model.Host{}, fmt.Errorf("%s is this Mac, which attn always holds", name)
+	}
 	_, c, err := d.connect(ctx)
 	if err != nil {
-		return err
+		return model.Host{}, err
 	}
 	held, err := c.Hosts(ctx)
 	if err != nil {
-		return err
+		return model.Host{}, err
 	}
-	if !slices.ContainsFunc(held.Hosts, func(x model.Host) bool { return x.Name == name }) {
-		return fmt.Errorf("attn holds no host %s", name)
+	i := slices.IndexFunc(held.Hosts, func(x model.Host) bool { return x.Name == name })
+	if i < 0 {
+		return model.Host{}, fmt.Errorf("attn holds no host %s", name)
 	}
+	return held.Hosts[i], nil
+}
+
+// dropHeld restarts the daemon, which holds host name though config.yaml
+// no longer names it.
+func (d deps) dropHeld(ctx context.Context, h home.Home, name string) error {
 	if _, err := d.restartDaemon(ctx, h); err != nil {
 		return fmt.Errorf("%s: restarting the daemon: %w", name, err)
 	}

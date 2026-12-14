@@ -149,8 +149,8 @@ type Model struct {
 	hostForm *hostForm
 	act      *hostAct
 	runs     *hostRunner
-	// destroying is "" while nothing is asked.
-	destroying string
+	// destroying is nil while nothing is asked.
+	destroying *hostAct
 	// providers is what the daemon's providers can make, nil before they were
 	// read, and providersErr why the last read failed. They are read once per
 	// connection (providersRead), as another daemon may have others.

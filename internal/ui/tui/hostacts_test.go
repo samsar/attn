@@ -146,8 +146,10 @@ func TestHostActFailed(t *testing.T) {
 			"sb7 paused, but it isn't asleep yet: running; connected", ""},
 		{"never connected", "sb1", "u", []string{"sb1: starting; attn connects once it runs", "sb1: running; offline since 10:42: no route"}, "",
 			"sb1 resumed, but it isn't connected yet: running; offline since 10:42: no route", ""},
+		{"still starting", "sb1", "u", []string{"sb1: starting; attn connects once it runs", "sb1: starting since 10:42, as exe says"}, "",
+			"sb1 resumed, but it isn't connected yet: starting since 10:42, as exe says", ""},
 		{"the daemon gone after exe took it", "sb1", "u", []string{"sb1: starting; attn connects once it runs"}, "attn: the daemon isn't answering",
-			"Couldn't resume sb1: the daemon isn't answering", ""},
+			"sb1 resumed, but attn can't tell whether it's connected: the daemon isn't answering", ""},
 		{"without a word", "sb1", "u", nil, "", "Couldn't resume sb1: attn host start ended: exit status 1", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,24 +178,27 @@ func TestHostActFailed(t *testing.T) {
 func TestDestroyAHost(t *testing.T) {
 	m, api, attn := actModel(t, 120, 32)
 	asked := press(t, press(t, onHost(t, m, "sb7"), "d"), "X")
-	box := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(asked.destroyBox("sb7")), "▌", " ")), " ")
-	if want := "Destroy a host sb7 Destroy sb7, exe's machine sb7-3fa9c2? Its 2 agents end, and everything on it goes, transcripts included. " +
-		"Nothing brings it back. y destroy n/esc cancel"; asked.destroying != "sb7" || box != want {
-		t.Errorf("X asks about %q:\n%s\nwant\n%s", asked.destroying, box, want)
+	if asked.destroying == nil {
+		t.Fatalf("X asks nothing: %q", toastTexts(asked))
 	}
-	if box := ansi.Strip(asked.destroyBox("sb1")); !strings.Contains(box, "Everything on it goes") {
+	box := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(asked.destroyBox(*asked.destroying)), "▌", " ")), " ")
+	if want := "Destroy a host sb7 Destroy sb7, exe's machine sb7-3fa9c2? Its 2 agents end, and everything on it goes, transcripts included. " +
+		"Nothing brings it back. y destroy n/esc cancel"; asked.destroying.host != "sb7" || box != want {
+		t.Errorf("X asks about %q:\n%s\nwant\n%s", asked.destroying.host, box, want)
+	}
+	if box := ansi.Strip(asked.destroyBox(hostAct{host: "sb1", provider: "exe", machine: "sb1-3fa9c2"})); !strings.Contains(box, "Everything on it goes") {
 		t.Errorf("with no agents:\n%s", box)
 	}
 	for key, open := range map[string]bool{"enter": true, "X": true, "space": true, "j": true, "n": false, "q": false, "esc": false} {
 		at := press(t, asked, key)
-		if (at.destroying != "") != open || len(attn.ran) != 0 || at.hostSelected().Name != "sb7" {
-			t.Errorf("%s: asking about %q, %d commands ran, on %s", key, at.destroying, len(attn.ran), at.hostSelected().Name)
+		if (at.destroying != nil) != open || len(attn.ran) != 0 || at.hostSelected().Name != "sb7" {
+			t.Errorf("%s: asking about %+v, %d commands ran, on %s", key, at.destroying, len(attn.ran), at.hostSelected().Name)
 		}
 	}
 
 	at, cmd := acts(t, asked, "y", "sb7")
-	if got := strings.Join(attn.last().args, " "); got != "host destroy sb7 --yes --end" || at.destroying != "" || at.hostView.level != hostsLevel {
-		t.Errorf("y ran attn %s; asking about %q, level %d", got, at.destroying, at.hostView.level)
+	if got := strings.Join(attn.last().args, " "); got != "host destroy sb7 --machine=sb7-3fa9c2 --yes --end" || at.destroying != nil || at.hostView.level != hostsLevel {
+		t.Errorf("y ran attn %s; asking about %+v, level %d", got, at.destroying, at.hostView.level)
 	}
 	if row := rowLine(t, at, "sb7"); !strings.HasPrefix(row, "sb7 destroying 0s 2 ") || !strings.Contains(row, " destroying exe's machine") {
 		t.Errorf("destroying: %s", row)
@@ -209,9 +214,28 @@ func TestDestroyAHost(t *testing.T) {
 		t.Errorf("destroyed: %q\n%s", lastToast(at), ansi.Strip(at.View().Content))
 	}
 
-	gone := serve(t, asked, api, func() {})
-	if gone = press(t, gone, "y"); lastToast(gone) != "attn holds no sb7 any more" || len(attn.ran) != 1 {
-		t.Errorf("y once it left the hosts: %q, %d commands ran", lastToast(gone), len(attn.ran))
+}
+
+// The question is about the machine it names. Once the host leaves, or is
+// another machine, it closes, saying so; on a screen too small to show it, y
+// answers nothing.
+func TestDestroyQuestionGoesStale(t *testing.T) {
+	m, api, attn := actModel(t, 120, 32)
+	asked := press(t, onHost(t, m, "sb7"), "X")
+	small := send(t, asked, tea.WindowSizeMsg{Width: minWidth - 1, Height: 32})
+	if small = press(t, small, "y"); small.destroying == nil || small.act != nil || len(attn.ran) != 0 {
+		t.Errorf("y on a screen too small: asking about %+v, %d commands ran", small.destroying, len(attn.ran))
+	}
+	if same := serve(t, asked, api, func() {}); same.destroying == nil {
+		t.Errorf("closed as the hosts were read, unchanged: %q", toastTexts(same))
+	}
+	moved := serve(t, asked, api, func() { api.hosts = slices.Clone(api.hosts); api.hosts[len(api.hosts)-1].Machine = "sb7-0a1b2c" })
+	if y := press(t, moved, "y"); moved.destroying != nil || lastToast(moved) != "sb7 is another machine now, sb7-0a1b2c: nothing is destroyed" || len(attn.ran) != 0 {
+		t.Errorf("another machine: asking about %+v, %q; y ran %d commands, %q", moved.destroying, lastToast(moved), len(attn.ran), lastToast(y))
+	}
+	left := serve(t, asked, api, func() { api.hosts = api.hosts[:len(api.hosts)-1] })
+	if y := press(t, left, "y"); left.destroying != nil || lastToast(left) != "attn holds no sb7 any more" || len(attn.ran) != 0 || y.act != nil {
+		t.Errorf("the host left: asking about %+v, %q; y ran %d commands", left.destroying, lastToast(left), len(attn.ran))
 	}
 }
 
@@ -225,6 +249,9 @@ func TestHostActRefused(t *testing.T) {
 	m = serve(t, m, api, func() { api.hosts, api.unheld = append(api.hosts, lab), someUnheld() })
 	stopOnly := m
 	stopOnly.providers = []model.Provider{{Name: "exe", Capabilities: []string{"start", "destroy"}}}
+	unlisted := m
+	unlisted.hosts = slices.Clone(m.hosts)
+	unlisted.hosts[slices.IndexFunc(m.hosts, func(h model.Host) bool { return h.Name == "fx" })].MachineUnlisted = true
 	away, old := m, m
 	away.disconnectedAt, old.oldBuild = testNow, true
 	for _, c := range []struct {
@@ -241,6 +268,7 @@ func TestHostActRefused(t *testing.T) {
 		{"running", m, "sb7", "u", "sb7 is running already"},
 		{"starting", m, "sb3", "u", "sb3 is starting already"},
 		{"missing", m, "sb4", "X", "exe lists no sb4: attn host forget sb4 once it's gone"},
+		{"not listed", unlisted, "fx", "X", "exe lists no fx-3fa9c2: attn host remove fx --forget once it's gone"},
 		{"not attn's", m, "box", "X", "attn didn't make box's machine: attn host destroy box --force destroys it all the same"},
 		{"no host's, paused", m, "sb9-0a1b2c", "p", "No host holds sb9-0a1b2c: A goes on with it"},
 		{"no host's, destroyed", m, "sb9-0a1b2c", "X", "No host holds sb9-0a1b2c: ssh exe.dev rm sb9-0a1b2c removes it"},
@@ -248,8 +276,8 @@ func TestHostActRefused(t *testing.T) {
 		{"the daemon out of reach", away, "sb7", "p", "The daemon is out of reach: p works once it's back"},
 		{"an outdated board", old, "sb7", "X", "attn was upgraded: quit and reopen the board to destroy a host"},
 	} {
-		if at := press(t, onHost(t, c.m, c.host), c.key); lastToast(at) != c.says || at.act != nil || at.destroying != "" {
-			t.Errorf("%s: %q, want %q; doing %+v, asking about %q", c.name, lastToast(at), c.says, at.act, at.destroying)
+		if at := press(t, onHost(t, c.m, c.host), c.key); lastToast(at) != c.says || at.act != nil || at.destroying != nil {
+			t.Errorf("%s: %q, want %q; doing %+v, asking about %+v", c.name, lastToast(at), c.says, at.act, at.destroying)
 		}
 	}
 	if len(attn.ran) != 0 {
@@ -266,7 +294,7 @@ func TestOneHostAtATime(t *testing.T) {
 	m, _, _ := actModel(t, 120, 32)
 	pausing, _ := acts(t, onHost(t, m, "sb7"), "p", "sb7")
 	for _, key := range []string{"p", "u", "X", "A"} {
-		if at := press(t, onHost(t, press(t, pausing, "g"), "sb1"), key); lastToast(at) != "Still pausing sb7: one host at a time" || at.hostForm != nil || at.destroying != "" {
+		if at := press(t, onHost(t, press(t, pausing, "g"), "sb1"), key); lastToast(at) != "Still pausing sb7: one host at a time" || at.hostForm != nil || at.destroying != nil {
 			t.Errorf("%s while pausing: %q", key, lastToast(at))
 		}
 	}
@@ -303,6 +331,8 @@ func TestHostActCutOff(t *testing.T) {
 			[]string{"couldn't pause sb7: exe didn't pause its machine: no"}, nil, 500 * time.Millisecond},
 		{"the pause hangs", "sb7", "p", "", "", 0, nil, true, []string{slow, "sb7 was being paused and was cut off: attn host list says how it stands"},
 			[]string{"interrupt", "kill"}, 12 * time.Second},
+		{"the pause hangs, another daemon noticed", "sb7", "p", "", "attn: the daemon (pid 7) is another attn", 0, nil, false,
+			[]string{slow, "sb7 was being paused and was cut off: attn host list says how it stands"}, []string{"interrupt"}, 10 * time.Second},
 		{"the destroy ends by itself", "sb7", "X", "", "", 4 * time.Second, nil, false,
 			[]string{"destroying sb7, which may take 10s", "sb7 was destroyed"}, nil, 4 * time.Second},
 		{"the destroy hangs", "sb7", "X", "", "", 0, nil, false,
@@ -321,13 +351,16 @@ func TestHostActCutOff(t *testing.T) {
 				if c.said != "" {
 					child.say(t, c.host+": "+c.said)
 				}
-				if c.ends > 0 {
+				switch {
+				case c.ends > 0:
 					time.AfterFunc(c.ends, func() {
 						if c.err != "" {
 							child.sayErr(t, c.err)
 						}
 						child.ended <- c.exit
 					})
+				case c.err != "":
+					child.sayErr(t, c.err)
 				}
 				if c.stuck {
 					child.killed = func() { child.ended <- errExit1 }
@@ -351,7 +384,7 @@ func TestHostActCutOff(t *testing.T) {
 // has a row for each in Hosts alone, the ones that can't saying why; each is
 // rebound as any key is.
 func TestHostVerbKeys(t *testing.T) {
-	m, _, _ := actModel(t, 200, 40)
+	m, api, _ := actModel(t, 200, 40)
 	for host, want := range map[string][]string{
 		"local": nil, "sb7": {"p pause", "X destroy"}, "sb1": {"u resume", "X destroy"}, "sb3": {"X destroy"}, "box": {"p pause"}, "sb4": nil,
 	} {
@@ -375,8 +408,25 @@ func TestHostVerbKeys(t *testing.T) {
 	if at := press(t, typePalette(t, on, "wake"), "enter"); at.act == nil || at.act.verb != resumeVerb {
 		t.Errorf("wake in the palette: %+v, %q", at.act, toastTexts(at))
 	}
-	if at := press(t, typePalette(t, press(t, onHost(t, m, "sb7"), ":"), "destroy"), "enter"); at.destroying != "sb7" {
-		t.Errorf("destroy in the palette asks about %q", at.destroying)
+	if at := press(t, typePalette(t, press(t, onHost(t, m, "sb7"), ":"), "destroy"), "enter"); at.destroying == nil || at.destroying.host != "sb7" {
+		t.Errorf("destroy in the palette asks about %+v", at.destroying)
+	}
+	// The palette's rows stay the host's it opened on, and once that is gone
+	// act on no other.
+	sb7, api2, attn := actModel(t, 120, 32)
+	sb7 = typePalette(t, press(t, onHost(t, sb7, "sb7"), ":"), "pause")
+	left := press(t, serve(t, sb7, api2, func() { api2.hosts = api2.hosts[:len(api2.hosts)-1] }), "enter")
+	i := slices.IndexFunc(left.paletteItems(), func(it paletteItem) bool { return it.label == "Pause sb7" })
+	if i < 0 || left.paletteItems()[i].why != "it is no longer selected" || left.act != nil || len(attn.ran) != 0 {
+		t.Errorf("Enter on Pause sb7 once it left: doing %+v, %d commands ran, its row %d", left.act, len(attn.ran), i)
+	}
+	// Until its provider has listed it, whose a machine is isn't known: no hint.
+	unsaid := serve(t, m, api, func() {
+		api.hosts = slices.Clone(api.hosts)
+		api.hosts[len(api.hosts)-1].MachineState, api.hosts[len(api.hosts)-1].Ours = "", false
+	})
+	if bar := ansi.Strip(onHost(t, press(t, unsaid, "g"), "sb7").View().Content); strings.Contains(bar, "destroy") {
+		t.Errorf("a machine not listed yet:\n%s", bar)
 	}
 	board := switchBy(t, m, "1")
 	if slices.ContainsFunc(press(t, board, ":").paletteItems(), func(it paletteItem) bool { return it.name == keys.DestroyHost }) {

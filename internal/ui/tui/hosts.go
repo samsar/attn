@@ -174,10 +174,11 @@ func (m Model) holds(name string) bool {
 
 // takeHosts keeps the hosts the daemon holds, and the machines attn made
 // that none holds, as read now. A failed add whose host it holds after all
-// is over.
+// is over, and a question about a host that changed is closed.
 func (m *Model) takeHosts(hosts []model.Host, kept []model.KeptMachine) {
 	m.hosts, m.unheld, m.hostsErr = hosts, kept, ""
 	m.adds = slices.DeleteFunc(slices.Clone(m.adds), func(a hostAdd) bool { return a.failed != "" && m.holds(a.name) })
+	m.closeStaleQuestion()
 }
 
 // hostRows is the rows of Hosts, which the selection follows by key.
