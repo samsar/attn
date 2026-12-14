@@ -1,25 +1,38 @@
 name: tmux
 
 # attn's Linux builds carry a tmux of attn's own, built by
-# internal/runtime/tmux/own/Dockerfile and kept in the repo. Where that
-# folder changes, this builds it again from its pinned sources and fails
-# unless it makes the same bytes.
+# internal/runtime/tmux/own/Dockerfile and kept in the repo. Where the
+# recipe or what it made changes, this builds it again from its pinned
+# sources and fails unless it makes the same bytes.
 on:
   push:
     branches: [main]
     paths:
-      - "internal/runtime/tmux/own/**"
+      - "internal/runtime/tmux/own/Dockerfile"
+      - "internal/runtime/tmux/own/build.sh"
+      - "internal/runtime/tmux/own/linux-*"
       - ".github/workflows/tmux.yml"
   pull_request:
     paths:
-      - "internal/runtime/tmux/own/**"
+      - "internal/runtime/tmux/own/Dockerfile"
+      - "internal/runtime/tmux/own/build.sh"
+      - "internal/runtime/tmux/own/linux-*"
       - ".github/workflows/tmux.yml"
+  # release.yml runs it as a gate before a release.
+  workflow_call:
+    inputs:
+      # Build only what differs from the last release's. Alpine drops a
+      # pinned package once it has a newer one, and that must not hold up a
+      # release whose tmux was built and compared before.
+      changed-since-release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: tmux-${{ github.ref }}
+  group: tmux-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,7 +49,28 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the last release's tag, to compare with
+      # The last release published, rather than the last tag: a tag whose
+      # gate failed here published nothing. Without one, or where it can't be
+      # told, it is built.
+      - name: compare with the last release
+        id: release
+        if: inputs.changed-since-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh release view --json tagName --jq .tagName || true)
+          cd internal/runtime/tmux/own
+          if [ -n "$last" ] && git diff --quiet "refs/tags/$last" HEAD -- Dockerfile build.sh 'linux-*'; then
+            echo "attn's own tmux is $last's: not built again"
+            echo "same=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "attn's own tmux changed since ${last:-the last release, if there was one}: building it"
+          fi
       - name: build it from its sources
+        if: steps.release.outputs.same != 'true'
         run: make tmux-linux-${{ matrix.arch }}
       - name: compare with the repo's
+        if: steps.release.outputs.same != 'true'
         run: git diff --exit-code --stat -- internal/runtime/tmux/own

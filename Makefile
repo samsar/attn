@@ -71,12 +71,13 @@ build:
 ## tmux-linux: rebuild the tmux attn's Linux builds carry, arm64 then amd64 (tmux-linux-<arch> for one); needs Docker
 # Run after changing its Dockerfile, which pins the sources and the
 # compiler: the same recipe makes the same bytes, and the tmux workflow
-# fails where the repo's differ.
+# fails where the repo's differ. The command is in build.sh there, so that
+# workflow needn't follow this file too.
 .PHONY: tmux-linux $(LINUX_ARCHS:%=tmux-linux-%)
 tmux-linux: $(LINUX_ARCHS:%=tmux-linux-%)
 
 $(LINUX_ARCHS:%=tmux-linux-%): tmux-linux-%:
-	docker build --platform linux/$* --output $(OWN_TMUX) - < $(OWN_TMUX)/Dockerfile
+	$(OWN_TMUX)/build.sh $*
 
 ## test: run unit tests under -race (no network, never the real claude), and the providers' again with the fake provider built in
 .PHONY: test

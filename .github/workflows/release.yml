@@ -18,9 +18,16 @@ jobs:
     name: CI gate
     uses: ./.github/workflows/ci.yml
 
+  # attn's own tmux, built again where it changed since the last release.
+  tmux:
+    name: tmux gate
+    uses: ./.github/workflows/tmux.yml
+    with:
+      changed-since-release: true
+
   release:
     name: publish
-    needs: ci
+    needs: [ci, tmux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
