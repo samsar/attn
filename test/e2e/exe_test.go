@@ -216,7 +216,7 @@ func TestAnExeHost(t *testing.T) {
 	if got := e.logins(t, "dev"); got != logins {
 		t.Errorf("box was dialed %d times asleep", got-logins)
 	}
-	if out, code := e.attn(t, "host", "start", "box"); code != 0 || out != "box: running; connected\n" {
+	if out, code := e.attn(t, "host", "start", "box"); code != 0 || out != "box: starting; attn connects once it runs\nbox: running; connected\n" {
 		t.Fatalf("attn host start box: exit %d\n%s", code, out)
 	}
 	e.connectedAs(t, "box", node)
