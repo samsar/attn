@@ -133,6 +133,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onAddEnded(msg)
 	case addHeldMsg:
 		return m.onAddHeld(msg)
+	case actSaidMsg:
+		return m.onActSaid(msg)
+	case actEndedMsg:
+		return m.onActEnded(msg)
+	case actHeldMsg:
+		return m.onActHeld(msg)
 	case chiefStartedMsg:
 		return m.onChiefStarted(msg)
 	case openSlowMsg:
@@ -361,6 +367,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onPickerKey(msg)
 	case m.hostForm != nil:
 		return m.onHostFormKey(msg)
+	case m.destroying != "":
+		return m.onDestroyKey(msg)
 	case m.form != nil:
 		return m.onFormKey(msg)
 	case m.moving != nil:
@@ -425,7 +433,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // onSharedKey handles the bindings shared by the board and views: Enter, a
-// tab, a split, a new agent, a new host, the chief's desk, switching views,
+// tab, a split, a new agent, a new host, pausing, resuming and destroying
+// one, the chief's desk, switching views,
 // the keys, the palette, the zen view, and the agent's actions; resume also
 // shows the pick-up panel for an agent the daemon can't bring back.
 func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
@@ -464,6 +473,9 @@ func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keys.Zen:
 		return m.switchView()
+	}
+	if v, ok := verbNamed(name); ok {
+		return m.onHostVerb(v)
 	}
 	if a, ok := m.current(); ok && name == model.ActionResume {
 		switch {

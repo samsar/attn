@@ -31,7 +31,7 @@ attn is terminal-first and terminal-only. It is not a harness, and instead track
 
 ![Agents: a table of all twelve agents with each one's state, what it's doing and how long it has been at it](docs/images/agents.png)
 
-**Hosts.** `3` shows this Mac and each Linux host, whether it's connected, and how many agents run on it. `A` there makes a new exe.dev machine and puts attn on it.
+**Hosts.** `3` shows this Mac and each Linux host, whether it's connected, and how many agents run on it. `A` there makes a new exe.dev machine and puts attn on it, `p` pauses it, `u` resumes it and `X` destroys it.
 
 ![Hosts: this Mac and five Linux hosts, four connected and one offline, with each one's agents](docs/images/hosts.png)
 

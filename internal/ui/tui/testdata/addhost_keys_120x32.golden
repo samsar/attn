@@ -9,9 +9,9 @@
  ▕▌                                         ⏎         its agents →                                                    ▏ 
  ▕▌                                         d         its details →                                                   ▏ 
  ▕▌                                         A         add a host                                                      ▏ 
-  ▌                                                                                                                     
-  ▌                                                                                                                     
- ▕▌                                                                                                                   ▏ 
+  ▌                                         p         pause it                                                          
+  ▌                                         u         resume it                                                         
+ ▕▌                                         X         destroy it (asks first)                                         ▏ 
  ▕▌                                                                                                                   ▏ 
  ▕▌                                                                                                                   ▏ 
   ▌                                                                                                                     

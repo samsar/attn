@@ -10,7 +10,7 @@
  ▕▌   g home  first                         5         the chief's memory          k ↑        scroll up                ▏ 
  ▕▌   G end   last                                                                ctrl+f ⇟   page down                ▏ 
   ▌   !       next that needs you         IN A TRANSCRIPT                         ctrl+b ⇞   page up                    
-  ▌   p       details →  yours              ⏎         whole output                tab        next tab                   
+  ▌   d       details →                     ⏎         whole output                tab        next tab                   
  ▕▌   t       its transcript →              F         follow it again             shift+tab  previous tab             ▏ 
  ▕▌   a       archived →                    t         timestamps                  1          Overview                 ▏ 
  ▕▌   /       search as you type            g home    first                       2 l        Transcript               ▏ 
@@ -21,12 +21,12 @@
  ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         ctrl+f ⇟  page down                 ANYWHERE                                
   ▌   ⏎       open here, zoom, go to ↗      ctrl+b ⇞  page up                     ?          these keys                 
   ▌   o       open in a tab ↗               u         bring it back               : ctrl+k   the command palette        
- ▕▌   b       open beside the board ↗       p         details →  yours            ctrl+z     show less                  
- ▕▌   s       shell beside the board ↗      t         its transcript →            esc        back ←, always             
- ▕▌ › d       park  yours                   q         back ←                      ctrl+c     quit, always               
+ ▕▌   b       open beside the board ↗       d         details →                   ctrl+z     show less                  
+ ▕▌   p       shell beside the board ↗…     t         its transcript →            esc        back ←, always             
+ ▕▌ › s       park  yours                   q         back ←                      ctrl+c     quit, always               
   ▌ ▼ 14 more lines                                                                                                     
   ▌                                                                                                                     
-  ▌ p is Details now: put both back to default?                                                                         
+  ▌ p is Shell beside the board now: put both back to default?                                                          
   ▌  y  put both back   n  keep them                                                                                    
  ─▌                                                                                                                   ─ 
   ▌                                                                                                                   s 

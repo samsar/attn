@@ -27,7 +27,8 @@ const (
 // overlaid reports whether an overlay is open over the screen, taking its
 // keys.
 func (m Model) overlaid() bool {
-	return m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.pickUp != nil || m.help.open
+	return m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.destroying != "" || m.pickUp != nil ||
+		m.help.open
 }
 
 // compose draws the open overlay over the screen, dimmed behind it unless the
@@ -45,6 +46,8 @@ func (m Model) compose(screen string) string {
 		box = m.pickerBox(*m.picker)
 	case m.hostForm != nil:
 		box = m.hostFormBox(*m.hostForm)
+	case m.destroying != "":
+		box = m.destroyBox(m.destroying)
 	case m.form != nil:
 		box = m.formBox(*m.form)
 	case m.moving != nil:

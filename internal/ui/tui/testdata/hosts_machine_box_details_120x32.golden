@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   N  new agent on box   esc  hosts ←                                     ?  keys    ctrl+z  show less 
+  ⏎  its agents →   N  new agent on box   p  pause   esc  hosts ←                          ?  keys    ctrl+z  show less 

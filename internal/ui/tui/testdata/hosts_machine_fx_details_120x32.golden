@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   N  new agent on fx   esc  hosts ←                                      ?  keys    ctrl+z  show less 
+  ⏎  its agents →   N  new agent on fx   p  pause   X  destroy   esc  hosts ←              ?  keys    ctrl+z  show less 

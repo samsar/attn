@@ -140,12 +140,17 @@ type Model struct {
 	hostsErr string
 	// unheld is the machines attn made at a provider that no host holds, read
 	// with the hosts. adds is the hosts this board is adding, or failed to,
-	// oldest first, adder what runs their command (hostadds.go), and hostForm
-	// the form that asks for one while it is open (addhost.go).
+	// oldest first, and hostForm the form that asks for one while it is open
+	// (addhost.go). act is what it does to a host the daemon holds now, nil
+	// for nothing, and destroying the host it asks whether to destroy
+	// (hostacts.go). runs runs the command of either (hostadds.go).
 	unheld   []model.KeptMachine
 	adds     []hostAdd
-	adder    *adder
 	hostForm *hostForm
+	act      *hostAct
+	runs     *hostRunner
+	// destroying is "" while nothing is asked.
+	destroying string
 	// providers is what the daemon's providers can make, nil before they were
 	// read, and providersErr why the last read failed. They are read once per
 	// connection (providersRead), as another daemon may have others.
@@ -255,7 +260,7 @@ type Model struct {
 // and the default theme (auto).
 func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
 	m := Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
-		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, adder: &adder{}}
+		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, runs: &hostRunner{}}
 	if here != nil {
 		m.relaunch = here.Relaunch()
 	}

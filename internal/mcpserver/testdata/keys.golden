@@ -37,6 +37,9 @@ shell (Shell beside the board): s
 new (New agent): N
 host_agents (The host's agents): enter
 add_host (Add a host): A
+pause_host (Pause the host): p
+resume_host (Resume the host): u
+destroy_host (Destroy the host): X
 sort_title (Sort by title): T
 sort_folder (Sort by folder): W
 sort_host (Sort by host): H
@@ -357,6 +360,27 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "Add a host",
       "name": "add_host"
+    },
+    {
+      "keys": [
+        "p"
+      ],
+      "label": "Pause the host",
+      "name": "pause_host"
+    },
+    {
+      "keys": [
+        "u"
+      ],
+      "label": "Resume the host",
+      "name": "resume_host"
+    },
+    {
+      "keys": [
+        "X"
+      ],
+      "label": "Destroy the host",
+      "name": "destroy_host"
     },
     {
       "keys": [

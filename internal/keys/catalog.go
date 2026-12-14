@@ -101,6 +101,12 @@ const (
 	// AddHost opens the form in Hosts that makes a machine at a provider and
 	// puts attn on it, like attn host new.
 	AddHost = "add_host"
+	// PauseHost, ResumeHost and DestroyHost pause, start and destroy the
+	// machine of the host selected in Hosts, a provider's, like attn host
+	// pause, start and destroy; destroying asks first.
+	PauseHost   = "pause_host"
+	ResumeHost  = "resume_host"
+	DestroyHost = "destroy_host"
 	// SortTitle, SortFolder, SortHost, SortSince, SortAge and SortContext
 	// sort a table of agents by that column, again the other way; SortOff
 	// puts it back in attention order.
@@ -183,7 +189,9 @@ var (
 //   - Every agent's table takes a row's keys from the board, with search,
 //     paging and q back.
 //   - In Hosts, Enter shows the host's agents and d its details, one level
-//     in; N starts a new agent on the host selected and A adds a host.
+//     in; N starts a new agent on the host selected and A adds a host. p
+//     pauses the host selected, u resumes it and X destroys it, as they
+//     park, resume and drop an agent elsewhere.
 //   - A table of agents sorts by a column on its capital (T title, W where
 //     its folder is, H host, S since, A age, C context), the same key again
 //     reversing it, and 0 puts it back in attention order.
@@ -229,6 +237,9 @@ var board = []model.Binding{
 	{Name: New, Label: "New agent", Defaults: []string{"N"}, Views: slices.Concat(onBoard, inAgents, inHosts)},
 	{Name: HostAgents, Label: "The host's agents", Defaults: []string{"enter"}, Views: inHosts},
 	{Name: AddHost, Label: "Add a host", Defaults: []string{"A"}, Views: inHosts},
+	{Name: PauseHost, Label: "Pause the host", Defaults: []string{"p"}, Views: inHosts},
+	{Name: ResumeHost, Label: "Resume the host", Defaults: []string{"u"}, Views: inHosts},
+	{Name: DestroyHost, Label: "Destroy the host", Defaults: []string{"X"}, Views: inHosts},
 	{Name: SortTitle, Label: "Sort by title", Defaults: []string{"T"}, Views: inAgents},
 	{Name: SortFolder, Label: "Sort by folder", Defaults: []string{"W"}, Views: inAgents},
 	{Name: SortHost, Label: "Sort by host", Defaults: []string{"H"}, Views: inAgents},

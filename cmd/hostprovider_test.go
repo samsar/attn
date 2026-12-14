@@ -692,7 +692,8 @@ func TestHostLifecycle(t *testing.T) {
 		t.Errorf("pause: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	fleet.looked = func(string) { fleet.set(sb1Host(model.HostConnected, model.MachineRunning, "")) }
-	if code := c.run("host", "start", "sb1"); code != 0 || c.stdout.String() != "sb1: running; connected\n" {
+	if code := c.run("host", "start", "sb1"); code != 0 ||
+		c.stdout.String() != "sb1: starting; attn connects once it runs\nsb1: running; connected\n" {
 		t.Errorf("start: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	if asked := exe.Asked(); !slices.Contains(asked, provider.VerbPause) || !slices.Contains(asked, provider.VerbStart) {
@@ -715,7 +716,8 @@ func TestHostLifecycle(t *testing.T) {
 	fleet.looked = nil
 	fleet.set(sb1Host(model.HostOffline, model.MachineStarting, "sb1 is starting"))
 	paused := len(c.paused)
-	if code := c.run("host", "start", "sb1"); code != 1 || c.stdout.String() != "sb1: starting since "+since+", as exe says\n" || len(c.paused) <= paused {
+	if code := c.run("host", "start", "sb1"); code != 1 ||
+		c.stdout.String() != "sb1: starting; attn connects once it runs\nsb1: starting since "+since+", as exe says\n" || len(c.paused) <= paused {
 		t.Errorf("a start that doesn't stand: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
 	}
 
@@ -759,8 +761,8 @@ func TestPausedWords(t *testing.T) {
 
 // attn host destroy asks first, refuses a machine attn didn't make unless
 // --force, then destroys it, takes the host out of config.yaml and
-// restarts the daemon. Only agents attn started, still running, are
-// ended first.
+// restarts the daemon; one cut off before that restart does it when run
+// again. Only agents attn started, still running, are ended first.
 func TestHostDestroy(t *testing.T) {
 	fleet := &machinesFleet{hosts: []model.Host{sb1Host(model.HostConnected, model.MachineRunning, "")}}
 	exe := newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning, Ours: true})
@@ -773,6 +775,14 @@ func TestHostDestroy(t *testing.T) {
 		readConfigFile(t, path) != "hosts:\n  box:\n    ssh: dev@box\n" || c.restarts != 1 ||
 		c.stdout.String() != "sb1: out of config.yaml; restarted the daemon; exe's machine sb1-0a1b2c destroyed\n" {
 		t.Errorf("destroy: exit %d\n%s%s\n%s", code, c.stdout.String(), c.stderr.String(), readConfigFile(t, path))
+	}
+	// One cut off before its restart left the daemon holding the host.
+	if code := c.run("host", "destroy", "sb1", "--yes"); code != 0 || c.restarts != 2 || c.stdout.String() != "sb1: out of config.yaml already; restarted the daemon\n" {
+		t.Errorf("destroyed again, the daemon holding it: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	c, _ = providerCLI(t, "hosts:\n  box:\n    ssh: dev@box\n", &machinesFleet{}, exe, newFakeSide())
+	if code := c.run("host", "destroy", "sb1", "--yes"); code == 0 || c.stderr.String() != "attn: attn holds no host sb1\n" || c.restarts != 0 {
+		t.Errorf("a host attn doesn't hold: exit %d, %q", code, c.stderr.String())
 	}
 
 	notOurs := newExeFake(provider.Machine{ID: "sb1-0a1b2c", State: model.MachineRunning})

@@ -440,7 +440,9 @@ func (m Model) paletteItems() []paletteItem {
 	}
 	items = append(items, m.restartItems(a, ok)...)
 	items = append(items, moveItems(a, ok)...)
-	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]), m.addHostItem())
+	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
+	items = append(items, m.hostVerbItems()...)
+	items = append(items, m.addHostItem())
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
 	items = append(items, m.zenItem(), starItem())
 	items = append(items, m.sortItems()...)
@@ -468,6 +470,9 @@ var (
 		keys.Shell:         {"terminal", "split", "pane", "folder", "directory", "cd"},
 		keys.New:           {"start", "launch", "spawn", "create", "claude", "folder", "session"},
 		keys.AddHost:       {"new", "host", "machine", "vm", "create", "provider"},
+		keys.PauseHost:     {"host", "machine", "vm", "sleep", "suspend", "freeze"},
+		keys.ResumeHost:    {"host", "machine", "vm", "start", "wake", "unpause"},
+		keys.DestroyHost:   {"host", "machine", "vm", "delete", "remove", "kill"},
 		keys.Chief:         {"chief", "staff", "desk", "assistant", "brief", "ask"},
 		keys.Zen:           {"zen", "view", "full", "minimal", "details", "keys", "more", "less"},
 		model.ActionPark:   {"pause", "snooze", "hold", "later", "shelve"},

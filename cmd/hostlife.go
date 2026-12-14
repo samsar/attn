@@ -135,9 +135,7 @@ func (d deps) lifecycle(ctx context.Context, name string, verb provider.Verb) er
 		return fmt.Errorf("%s: %s didn't %s its machine %s: %w", name, host.Provider, verb, host.Machine, err)
 	}
 	log.Info("host "+string(verb), "host", name, "provider", host.Provider, "took", time.Since(start).Round(time.Millisecond).String())
-	if verb == provider.VerbPause {
-		fmt.Fprintf(d.stdout, "%s: %s\n", name, paused)
-	}
+	fmt.Fprintf(d.stdout, "%s: %s\n", name, cmp.Or(paused, tookWords[verb]))
 	st, err := d.awaitMachine(ctx, c, name, verb)
 	if err != nil {
 		return err
@@ -147,6 +145,15 @@ func (d deps) lifecycle(ctx context.Context, name string, verb provider.Verb) er
 		return exitCode(1)
 	}
 	return nil
+}
+
+// tookWords is said once a provider took a verb, before the wait for the
+// host to stand as asked: the board, which runs these commands, tells by it
+// that quitting cuts off no more than the wait. A pause says its own
+// (pausedWords).
+var tookWords = map[provider.Verb]string{
+	provider.VerbStart: "starting; attn connects once it runs",
+	provider.VerbStop:  "stopping",
 }
 
 // instead is what a provider's verbs offer for verb, which it lacks.
@@ -253,13 +260,18 @@ you moved onto a provider (--force destroys it all the same).`,
 }
 
 // destroyHost destroys host name's machine, after the checks that touch
-// nothing, then takes the host off this Mac.
+// nothing, then takes the host off this Mac. One cut off is finished from
+// where it stopped, its machine gone already or config.yaml naming it no
+// more.
 func (d deps) destroyHost(ctx context.Context, name string, yes, end, force bool) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
 	host, calls, closeLog, err := d.providerHost(h, name)
+	if _, out := errors.AsType[*noHostError](err); out {
+		return d.finishRemove(ctx, h, name)
+	}
 	if err != nil {
 		return err
 	}

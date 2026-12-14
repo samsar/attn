@@ -19,8 +19,8 @@ import (
 )
 
 // Adding a host (docs/ui.md, Hosts): the board runs attn host new itself,
-// as its child, one at a time, so a host is added by the one command that
-// knows how, however it was asked for. The host's row in Hosts says what
+// as its child, one command about a host at a time, so a host is added by
+// the one command that knows how, however it was asked for. The host's row in Hosts says what
 // the command last said; a toast says how it ended, and a failure stays as
 // a row until an add of that name succeeds. Quitting cuts the command off
 // and says where it left things.
@@ -43,6 +43,8 @@ const (
 	// before the terminal, the board gone from it, says so.
 	cutOffWait  = 10 * time.Second
 	cutOffQuiet = time.Second
+	// cutOffLook is how often what a command says is looked at meanwhile.
+	cutOffLook = 50 * time.Millisecond
 )
 
 // Child is one of attn's own commands, running.
@@ -97,21 +99,28 @@ type hostAdd struct {
 	failed string
 }
 
-// adder runs the board's adds, one at a time. Only Update and, once the
-// board has ended, cutOff touch it.
-type adder struct {
-	attn    RunAttn
-	running *addRun
+// hostRunner runs the board's commands that change a host, one at a time:
+// an add, or a pause, a resume or a destroy (hostacts.go). Only Update and,
+// once the board has ended, cutOff touch it.
+type hostRunner struct {
+	attn RunAttn
+	add  *addRun
+	act  *actRun
 }
 
-// addRun is the command that adds host, running or ended but not yet taken
-// in.
-type addRun struct {
-	host  hostToAdd
+// childRun is one of those commands, about host name, running or ended but
+// not yet taken in.
+type childRun struct {
 	child Child
 	said  *saidSoFar
 	ended chan struct{} // closed once it ended, err how
 	err   error
+}
+
+// addRun is the command that adds host.
+type addRun struct {
+	*childRun
+	host hostToAdd
 }
 
 type (
@@ -119,25 +128,39 @@ type (
 	addSaidMsg struct{ run *addRun }
 	// addEndedMsg: run's command ended.
 	addEndedMsg struct{ run *addRun }
-	// addHeldMsg is the hosts as the daemon holds them once run's command
-	// ended, or why they couldn't be read.
+	// addHeldMsg is the hosts read once run's command ended.
 	addHeldMsg struct {
-		run   *addRun
-		hosts model.Hosts
-		err   error
+		run *addRun
+		hostsRead
 	}
 )
 
-// start runs the command that adds h.
-func (d *adder) start(h hostToAdd) (*addRun, error) {
-	said := &saidSoFar{name: h.name, news: make(chan struct{}, 1)}
-	stdout, stderr := &saidLines{to: said}, &saidLines{to: said, stderr: true}
-	child, err := d.attn(h.args(), stdout, stderr)
+// hostsRead is the hosts as the daemon holds them, or why they couldn't be
+// read.
+type hostsRead struct {
+	hosts model.Hosts
+	err   error
+}
+
+// startAdd runs the command that adds h.
+func (d *hostRunner) startAdd(h hostToAdd) (*addRun, error) {
+	run, err := d.start(h.name, h.args())
 	if err != nil {
 		return nil, err
 	}
-	run := &addRun{host: h, child: child, said: said, ended: make(chan struct{})}
-	d.running = run
+	d.add = &addRun{childRun: run, host: h}
+	return d.add, nil
+}
+
+// start runs attn with args, a command about host name.
+func (d *hostRunner) start(name string, args []string) (*childRun, error) {
+	said := &saidSoFar{name: name, news: make(chan struct{}, 1)}
+	stdout, stderr := &saidLines{to: said}, &saidLines{to: said, stderr: true}
+	child, err := d.attn(args, stdout, stderr)
+	if err != nil {
+		return nil, err
+	}
+	run := &childRun{child: child, said: said, ended: make(chan struct{})}
 	go func() {
 		defer close(run.ended)
 		run.err = child.Wait()
@@ -157,31 +180,56 @@ func (r *addRun) next() tea.Msg {
 	}
 }
 
-// cutOff ends the add still running, if one is, once the board has ended:
-// it is interrupted, so the command cleans up and says where it stands,
-// and killed if it hasn't exited after cutOffWait. say is told that this
-// takes a while, where it does, and then where the add was left.
-func (d *adder) cutOff(say func(string)) error {
-	r := d.running
-	if r == nil {
-		return nil
+// cutOff ends the command still running, if one is, once the board has
+// ended. say is told that this takes a while, where it does, and then where
+// the command left its host.
+func (d *hostRunner) cutOff(say func(string)) error {
+	add, act := d.add, d.act
+	d.add, d.act = nil, nil
+	switch {
+	case add != nil:
+		return add.cutOff(say)
+	case act != nil:
+		return act.cutOff(say)
 	}
-	d.running = nil
+	return nil
+}
+
+// cutOff interrupts the add, so its command cleans up and says where it
+// stands, and kills it if it hasn't exited after cutOffWait.
+func (r *addRun) cutOff(say func(string)) error {
 	err, killed := r.child.Interrupt(), false
-	quiet, limit := time.After(cutOffQuiet), time.After(cutOffWait)
-	for ended := false; !ended; {
-		select {
-		case <-r.ended:
-			ended = true
-		case <-quiet:
-			say("stopping the add of " + r.host.name + ", which may take " + cutOffWait.String())
-		case <-limit:
-			err, killed, ended = errors.Join(err, r.child.Kill()), true, true
-			<-r.ended
-		}
+	if !r.await(cutOffWait, nil, func() { say("stopping the add of " + r.host.name + ", which may take " + cutOffWait.String()) }) {
+		err, killed = errors.Join(err, r.child.Kill()), true
+		<-r.ended
 	}
 	say(r.leftWords(killed))
 	return err
+}
+
+// await waits for r to end, or for what it has said to be enough (nil:
+// nothing is), for limit at most, calling slow once that goes on past
+// cutOffQuiet. It reports whether either came. What r says is looked at
+// rather than waited for: the board's own wait for it, left behind as the
+// board ended, may take the news.
+func (r *childRun) await(limit time.Duration, enough func(heard) bool, slow func()) bool {
+	quiet, over := time.After(cutOffQuiet), time.After(limit)
+	look := time.NewTicker(cutOffLook)
+	defer look.Stop()
+	for {
+		if enough != nil && enough(r.said.read()) {
+			return true
+		}
+		select {
+		case <-r.ended:
+			return true
+		case <-quiet:
+			slow()
+		case <-look.C:
+		case <-over:
+			return false
+		}
+	}
 }
 
 // leftWords says where a command cut off left its add: sb3 was being added
@@ -212,7 +260,7 @@ func (r *addRun) leftWords(killed bool) string {
 // selected, in place of an earlier add of that name that failed.
 func (m Model) startAdd(h hostToAdd) (tea.Model, tea.Cmd) {
 	a := hostAdd{hostToAdd: h, since: m.now}
-	run, err := m.adder.start(h)
+	run, err := m.runs.startAdd(h)
 	if err != nil {
 		a.failed = cleanErr(err)
 	}
@@ -262,12 +310,24 @@ func (m Model) onAddSaid(msg addSaidMsg) (tea.Model, tea.Cmd) {
 // the add ended.
 func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
 	m.changeAdd(msg.run.host.name, func(a *hostAdd) { a.said = msg.run.said.read() })
-	ctx, api, run := m.ctx, m.api, msg.run
-	return m, func() tea.Msg {
+	return m, m.readHosts(func(read hostsRead) tea.Msg { return addHeldMsg{msg.run, read} })
+}
+
+// readHosts reads the hosts now and hands them on.
+func (m Model) readHosts(then func(hostsRead) tea.Msg) tea.Cmd {
+	ctx, api := m.ctx, m.api
+	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 		defer cancel()
 		hosts, err := api.Hosts(ctx)
-		return addHeldMsg{run: run, hosts: hosts, err: err}
+		return then(hostsRead{hosts, err})
+	}
+}
+
+// takeRead takes in the hosts read, if they could be.
+func (m *Model) takeRead(read hostsRead) {
+	if read.err == nil {
+		m.takeHosts(cleanHosts(read.hosts.Hosts), cleanKept(read.hosts.Kept))
 	}
 }
 
@@ -277,10 +337,8 @@ func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
 // why.
 func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	run, name, said := msg.run, msg.run.host.name, msg.run.said.read()
-	m.adder.running = nil
-	if msg.err == nil {
-		m.takeHosts(cleanHosts(msg.hosts.Hosts), cleanKept(msg.hosts.Kept))
-	}
+	m.runs.add = nil
+	m.takeRead(msg.hostsRead)
 	if run.err == nil {
 		m.adds = without(m.adds, name)
 		m.addToast(toastOK, name+" added: connected"+said.findings(name))

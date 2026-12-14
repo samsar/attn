@@ -95,7 +95,7 @@ func addModel(t *testing.T, w, h int) (Model, *fakeAPI, *fakeAttn) {
 	t.Helper()
 	m, api := hostsModel(t, w, h, false)
 	attn := &fakeAttn{}
-	m.adder.attn = attn.run
+	m.runs.attn = attn.run
 	return switchBy(t, m, "3"), api, attn
 }
 
@@ -561,7 +561,7 @@ func TestAddHostCantStart(t *testing.T) {
 func TestAddHostRefused(t *testing.T) {
 	board, api := hostsModel(t, 120, 32, false)
 	hosts := switchBy(t, board, "3")
-	hosts.adder.attn = (&fakeAttn{}).run
+	hosts.runs.attn = (&fakeAttn{}).run
 	adding, _ := adds(t, typedIn(t, switchBy(t, hosts, "A"), "sb3"), "sb3")
 	lost := send(t, hosts, disconnectedMsg{err: "EOF", at: testNow})
 	old := hosts
@@ -629,7 +629,7 @@ func TestAddHostRowHasNoAgents(t *testing.T) {
 // form says it is looking until they are, and why where they can't be.
 func TestAddHostProviders(t *testing.T) {
 	m, api := viewsModel(t, 120, 32)
-	m.adder.attn = (&fakeAttn{}).run
+	m.runs.attn = (&fakeAttn{}).run
 	api.providersErr = errors.New("404 Not Found")
 	m = switchBy(t, m, "3")
 	m = press(t, m, "A")
@@ -733,14 +733,14 @@ func TestAddHostCutOff(t *testing.T) {
 				start := time.Now()
 				var said []string
 				say := func(words string) { said = append(said, words) }
-				if err := m.adder.cutOff(say); err != nil || !slices.Equal(said, want) || !slices.Equal(child.signals, c.signals) {
+				if err := m.runs.cutOff(say); err != nil || !slices.Equal(said, want) || !slices.Equal(child.signals, c.signals) {
 					t.Errorf("said %q after %q, %v; want %q", said, child.signals, err, want)
 				}
 				if took := time.Since(start); c.stuck && took != cutOffWait || !c.stuck && took != 0 {
 					t.Errorf("took %s", took)
 				}
 				said = nil
-				if err := m.adder.cutOff(say); said != nil || err != nil {
+				if err := m.runs.cutOff(say); said != nil || err != nil {
 					t.Errorf("cut off again: %q, %v", said, err)
 				}
 			})
@@ -748,7 +748,7 @@ func TestAddHostCutOff(t *testing.T) {
 	}
 	m, _, attn := addModel(t, 120, 32)
 	m = failedAdd(t, m, attn)
-	if err := m.adder.cutOff(func(words string) { t.Errorf("with none running: %q", words) }); err != nil {
+	if err := m.runs.cutOff(func(words string) { t.Errorf("with none running: %q", words) }); err != nil {
 		t.Errorf("with none running: %v", err)
 	}
 }

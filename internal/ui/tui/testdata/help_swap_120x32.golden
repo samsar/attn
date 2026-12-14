@@ -26,7 +26,7 @@
  ▕▌ › p       park                          q         back ←                      ctrl+c     quit, always               
   ▌ ▼ 14 more lines                                                                                                     
   ▌                                                                                                                     
-  ▌ d is already Details on the board, in Agents and in Archived: swap them?                                            
+  ▌ s is already Shell beside the board on the board, in Agents, in Archived and in an agent's view: swap them?         
   ▌  y  swap   n  keep them                                                                                             
  ─▌                                                                                                                   ─ 
   ▌                                                                                                                   s 

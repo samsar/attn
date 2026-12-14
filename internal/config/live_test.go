@@ -325,11 +325,11 @@ func TestChange(t *testing.T) {
 	if k.Reload() {
 		t.Error("the change was read again as news")
 	}
-	m, err = k.Change(model.KeyChange{Set: map[string][]string{model.ActionPark: {"d"}, keys.Details: {"p"}}})
-	if err != nil || keyOf(m, model.ActionPark) != "d" || keyOf(m, keys.Details) != "p" {
+	m, err = k.Change(model.KeyChange{Set: map[string][]string{model.ActionPark: {"s"}, keys.Shell: {"p"}}})
+	if err != nil || keyOf(m, model.ActionPark) != "s" || keyOf(m, keys.Shell) != "p" {
 		t.Errorf("swap: %v, %+v", err, m)
 	}
-	m, err = k.Change(model.KeyChange{Set: map[string][]string{model.ActionPark: {"p"}, keys.Details: {"d"}}, Reset: []string{model.ActionDone}})
+	m, err = k.Change(model.KeyChange{Set: map[string][]string{model.ActionPark: {"p"}, keys.Shell: {"s"}}, Reset: []string{model.ActionDone}})
 	if err != nil || read(t, path) != "# mine\nkeys:\n  archived: A\n" || m.Config.Yours != 1 {
 		t.Errorf("back to the defaults: %v, file\n%s", err, read(t, path))
 	}
@@ -399,15 +399,15 @@ func TestChangeAGoneBinding(t *testing.T) {
 // either alone is refused, since it binds its default twice, and writes
 // nothing.
 func TestResetASwap(t *testing.T) {
-	const file = "# mine\nkeys:\n  park: d\n  details: p   # swapped\n  archived: A\n"
+	const file = "# mine\nkeys:\n  park: s\n  shell: p   # swapped\n  archived: A\n"
 	k, path := load(t, file)
-	for _, name := range []string{model.ActionPark, keys.Details} {
+	for _, name := range []string{model.ActionPark, keys.Shell} {
 		if _, err := k.Change(model.KeyChange{Reset: []string{name}}); !errors.Is(err, ErrRefused) || read(t, path) != file {
 			t.Errorf("%s alone: %v, file\n%s", name, err, read(t, path))
 		}
 	}
-	m, err := k.Change(model.KeyChange{Reset: []string{model.ActionPark, keys.Details}})
-	if err != nil || keyOf(m, model.ActionPark) != "p" || keyOf(m, keys.Details) != "d" || m.Config.Yours != 1 {
+	m, err := k.Change(model.KeyChange{Reset: []string{model.ActionPark, keys.Shell}})
+	if err != nil || keyOf(m, model.ActionPark) != "p" || keyOf(m, keys.Shell) != "s" || m.Config.Yours != 1 {
 		t.Fatalf("both: %v, %+v", err, m)
 	}
 	if got := read(t, path); got != "# mine\nkeys:\n  archived: A\n" {

@@ -232,7 +232,9 @@ AGENTS is the board's agents on the host, the total and each state's count. STAT
 
 A machine attn made that no host holds, as a failed or cut-off add leaves one, shows under the hosts as `kept`, since it may bill: `A` on it goes on with it, and `d` names the command that removes it. Adding a Linux host you reach by ssh (`attn host add <name> ssh <destination>`), removing, taking and signing in a host, and `attn doctor --host` are commands.
 
-An exe.dev host's STATE is its VM's while it isn't running, for how long (`asleep 1h`, faint; `missing` in the needs-you color; `error` in the error color), and LOCATION is where exe.dev says the VM is (`exe sb1-3fa9c2 (lon)`). STATUS says what wakes a sleeping one (`attn host start sb1 wakes it`), `provider failing: …` while exe.dev doesn't answer, `missing: exe lists no sb1 since 10:42`, and `exe lists no sbx-3fa9c2` for a VM no list names, whose name in `config.yaml` may be wrong. Its details say whose VM it is (`exe sb1-3fa9c2 (lon) · standalone · attn's`) and the command that fixes it (`attn host start sb1`, `attn host forget sb1`).
+On an exe.dev host, `p` pauses its VM, keeping its memory, so its agents go on where they were once `u` resumes it. `X` destroys the VM, after asking: its agents end and everything on it goes, transcripts included, so `y` alone is yes. The host's row says what goes on (`pausing 3s`, `exe paused it; waiting for it to be asleep`) and a toast how it ended. One command about a host runs at a time, an add included. What can't be done says why and what works instead: a VM attn didn't make takes `attn host destroy --force`, and a host that isn't a provider's `attn host remove`. Quitting meanwhile waits for exe.dev to take the pause or the resume, or to finish the destroy, 10 seconds at most, and says in your terminal where the host stands.
+
+An exe.dev host's STATE is its VM's while it isn't running, for how long (`asleep 1h`, faint; `missing` in the needs-you color; `error` in the error color), and LOCATION is where exe.dev says the VM is (`exe sb1-3fa9c2 (lon)`). STATUS says what resumes a sleeping one (`u resumes it`), `provider failing: …` while exe.dev doesn't answer, `missing: exe lists no sb1 since 10:42`, and `exe lists no sbx-3fa9c2` for a VM no list names, whose name in `config.yaml` may be wrong. Its details say whose VM it is (`exe sb1-3fa9c2 (lon) · standalone · attn's`) and what fixes it (`u resumes it, as attn host start sb1 does`, `attn host forget sb1`).
 
 ## Keys
 
@@ -258,6 +260,9 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `/` | board, Agents, Archived, Memory, keys | Search |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected |
 | `A` | Hosts | Add a host: a new machine at a provider |
+| `p` | Hosts | Pause the host, an exe.dev VM |
+| `u` | Hosts | Resume it |
+| `X` | Hosts | Destroy it, after asking |
 | `T` `W` `H` `S` `A` `C` | Agents | Sort by title, folder, host, time in its state, age, context; again, the other way |
 | `0` | Agents | Back to the board's order |
 | `~` `` ` `` | board, chief's view | Chief of staff |

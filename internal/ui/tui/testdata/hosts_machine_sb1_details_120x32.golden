@@ -4,7 +4,7 @@
                                                                                                                         
  ╭─ sb1 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │                                                                                                                    │ 
- │  fix       attn host start sb1                                                                                     │ 
+ │  fix       u resumes it, as attn host start sb1 does                                                               │ 
  │  state     asleep since 11:00, as exe says                                                                         │ 
  │  location  exe sb1-3fa9c2 (lon) · standalone · attn's                                                              │ 
  │  machine   – · –                                                                                                   │ 
@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   N  new agent on sb1   esc  hosts ←                                     ?  keys    ctrl+z  show less 
+  ⏎  its agents →   N  new agent on sb1   u  resume   X  destroy   esc  hosts ←            ?  keys    ctrl+z  show less 

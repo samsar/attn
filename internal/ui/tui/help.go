@@ -128,7 +128,8 @@ func (m Model) keySections() []keySection {
 	archived.rows = append(archived.rows, keyRow{name: keys.Details, does: "details →"}, keyRow{name: keys.Transcript, does: "its transcript →"},
 		keyRow{name: keys.Back, does: "back ←"})
 	hosts := keySection{"IN HOSTS", []keyRow{{name: keys.HostAgents, does: "its agents →"}, {name: keys.Details, does: "its details →"},
-		{name: keys.AddHost, does: "add a host"}}}
+		{name: keys.AddHost, does: "add a host"}, {name: keys.PauseHost, does: "pause it"}, {name: keys.ResumeHost, does: "resume it"},
+		{name: keys.DestroyHost, does: "destroy it (asks first)"}}}
 	agents := keySection{"IN AGENTS", []keyRow{
 		{name: keys.SortTitle, does: "sort by title ↑↓"}, {name: keys.SortFolder, does: "by folder ↑↓"},
 		{name: keys.SortHost, does: "by host ↑↓"}, {name: keys.SortSince, does: "by time in state ↑↓"},

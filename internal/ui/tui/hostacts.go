@@ -1,0 +1,430 @@
+package tui
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+)
+
+// Pausing, resuming and destroying a host (docs/ui.md, Hosts): the machine
+// of a provider's host selected in Hosts, by attn host pause, start and
+// destroy, which the board runs as it runs an add, one command about a host
+// at a time. The host's row says what goes on, and a toast how it ended.
+// Destroying asks first, here: the command is told yes.
+
+// hostVerb is one of them: its binding, the command it runs, the provider's
+// capability it needs, and its words.
+type hostVerb struct {
+	name, command string
+	label         string
+	doing, done   string
+	// took begins what the command says once the provider took the verb, the
+	// wait for the host to stand as asked being all that is left; "" for a
+	// command that says nothing until it is done.
+	took string
+}
+
+var (
+	pauseVerb   = hostVerb{name: keys.PauseHost, command: "pause", label: "Pause", doing: "pausing", done: "paused", took: "paused"}
+	resumeVerb  = hostVerb{name: keys.ResumeHost, command: "start", label: "Resume", doing: "resuming", done: "resumed", took: "starting"}
+	destroyVerb = hostVerb{name: keys.DestroyHost, command: "destroy", label: "Destroy", doing: "destroying", done: "destroyed"}
+	hostVerbs   = []hostVerb{pauseVerb, resumeVerb, destroyVerb}
+)
+
+// cutOffGrace is how long a command other than an add has to exit once it
+// is interrupted: it has nothing to clean up.
+const cutOffGrace = 2 * time.Second
+
+// hostAct is what the board does to a host now: since when, what its
+// command has said, the provider and machine, and how many agents were
+// working there as it began.
+type hostAct struct {
+	verb              hostVerb
+	host              string
+	provider, machine string
+	since             time.Time
+	working           int
+	said              heard
+}
+
+// actRun is its command.
+type actRun struct {
+	*childRun
+	act hostAct
+}
+
+type (
+	// actSaidMsg: run's command has said more.
+	actSaidMsg struct{ run *actRun }
+	// actEndedMsg: run's command ended.
+	actEndedMsg struct{ run *actRun }
+	// actHeldMsg is the hosts read once run's command ended.
+	actHeldMsg struct {
+		run *actRun
+		hostsRead
+	}
+)
+
+// next waits for run's command to say more or end.
+func (r *actRun) next() tea.Msg {
+	select {
+	case <-r.ended:
+		return actEndedMsg{r}
+	case <-r.said.news:
+		return actSaidMsg{r}
+	}
+}
+
+// args is the attn command that does a. The board has asked already whether
+// to destroy a machine, agents and all.
+func (a hostAct) args() []string {
+	args := []string{"host", a.verb.command, a.host}
+	if a.verb == destroyVerb {
+		args = append(args, "--yes", "--end")
+	}
+	return args
+}
+
+// taken reports whether the provider took a's verb, so cutting its command
+// off loses no more than the wait.
+func (a hostAct) taken(s heard) bool {
+	return a.verb.took != "" && slices.ContainsFunc(s.lines, func(l string) bool { return strings.HasPrefix(l, a.verb.took) })
+}
+
+// startAct runs the command that does a.
+func (d *hostRunner) startAct(a hostAct) (*actRun, error) {
+	run, err := d.start(a.host, a.args())
+	if err != nil {
+		return nil, err
+	}
+	d.act = &actRun{childRun: run, act: a}
+	return d.act, nil
+}
+
+// cutOff lets the command finish, for cutOffWait at most, and only until the
+// provider took its verb where a wait is all that is left; then it is
+// interrupted, and killed if it still runs after cutOffGrace.
+func (r *actRun) cutOff(say func(string)) error {
+	a := r.act
+	var err error
+	r.await(cutOffWait, a.taken, func() { say(a.verb.doing + " " + a.host + ", which may take " + cutOffWait.String()) })
+	if !r.over() {
+		err = r.child.Interrupt()
+		if !r.await(cutOffGrace, nil, func() {}) {
+			err = errors.Join(err, r.child.Kill())
+			<-r.ended
+		}
+	}
+	say(a.leftWords(r.said.read(), r.err))
+	return err
+}
+
+// over reports whether r has ended.
+func (r *childRun) over() bool {
+	select {
+	case <-r.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// leftWords says where a's command, which ended with err as the board did,
+// left its host.
+func (a hostAct) leftWords(said heard, err error) string {
+	switch {
+	case err == nil:
+		return a.host + " was " + a.verb.done
+	case a.taken(said) && a.verb == resumeVerb:
+		return a.host + " is starting: attn host list says once it's connected"
+	case a.taken(said):
+		return a.host + " was " + a.verb.done
+	case said.why != "":
+		return "couldn't " + strings.ToLower(a.verb.label) + " " + a.host + ": " + said.why
+	case a.verb == destroyVerb:
+		return a.host + " was being destroyed and was cut off: attn host destroy " + a.host + " again finishes it"
+	}
+	return a.host + " was being " + a.verb.done + " and was cut off: attn host list says how it stands"
+}
+
+// ── Asking ──────────────────────────────────────────────────────────────
+
+// cantChangeHosts says why the board can't change any host now, "" where it
+// can: the board is an older build than the daemon, which its commands
+// would be too; a command about a host runs; or the daemon is out of reach.
+// do is what was asked for (add a host), key what asks for it.
+func (m Model) cantChangeHosts(do, key string) string {
+	switch adding := m.adding(); {
+	case m.oldBuild:
+		return "attn was upgraded: quit and reopen the board to " + do
+	case adding != "":
+		return "Still adding " + adding + ": one host at a time"
+	case m.act != nil:
+		return "Still " + m.act.verb.doing + " " + m.act.host + ": one host at a time"
+	case !m.disconnectedAt.IsZero():
+		return "The daemon is out of reach: " + key + " works once it's back"
+	}
+	return ""
+}
+
+// cantAct says why v can't be done to r, "" where it can be tried: it is no
+// provider's machine, or one its provider or attn won't do v to.
+func (m Model) cantAct(v hostVerb, r hostRow) string {
+	do := strings.ToLower(v.label)
+	if why := m.cantChangeHosts(do+" a host", cmp.Or(m.keys.cap(v.name), v.label+" in the palette")); why != "" {
+		return why
+	}
+	switch h := r.Host; {
+	case r.unheld != nil && v == destroyVerb:
+		return "No host holds " + r.Name + ": " + model.RemovalWords(r.Provider, r.unheld.Machine)
+	case r.unheld != nil:
+		return "No host holds " + r.Name + ": " + m.addKey() + " goes on with it"
+	case r.add != nil:
+		return "Can't " + do + " " + r.Name + ": " + r.notHeld()
+	case h.Kind == model.HostKindLocal:
+		return "attn can't " + do + " this Mac"
+	case h.Provider == "" && v == destroyVerb:
+		return "attn can't destroy " + h.Name + ", which isn't a provider's machine: attn host remove " + h.Name + " takes attn off it"
+	case h.Provider == "":
+		return "attn can't " + do + " " + h.Name + ", which isn't a provider's machine"
+	case h.MachineState == model.MachineMissing:
+		return h.Provider + " lists no " + h.Name + ": attn host forget " + h.Name + " once it's gone"
+	case !m.canDo(h.Provider, v):
+		return h.Provider + " can't " + v.command + " a machine"
+	case v == pauseVerb && (h.MachineState == model.MachineAsleep || h.MachineState == model.MachineStopped):
+		return h.Name + " is " + string(h.MachineState) + " already"
+	case v == resumeVerb && (h.MachineState == model.MachineRunning || h.MachineState == model.MachineStarting):
+		return h.Name + " is " + string(h.MachineState) + " already"
+	case v == destroyVerb && !h.Ours && h.MachineState != "" && h.MachineState != model.MachineUnknown:
+		return "attn didn't make " + h.Name + "'s machine: attn host destroy " + h.Name + " --force destroys it all the same"
+	}
+	return ""
+}
+
+// canDo reports whether provider has what v runs, as far as the board knows:
+// one the daemon's answer doesn't name, or not read yet, is asked by the
+// command.
+func (m Model) canDo(provider string, v hostVerb) bool {
+	i := slices.IndexFunc(m.providers, func(p model.Provider) bool { return p.Name == provider })
+	return i < 0 || slices.Contains(m.providers[i].Capabilities, v.command)
+}
+
+// verbNamed is the verb of binding name.
+func verbNamed(name string) (hostVerb, bool) {
+	i := slices.IndexFunc(hostVerbs, func(v hostVerb) bool { return v.name == name })
+	if i < 0 {
+		return hostVerb{}, false
+	}
+	return hostVerbs[i], true
+}
+
+// onHostVerb does v to the host selected, destroying once asked; a toast
+// says why where it can't be.
+func (m Model) onHostVerb(v hostVerb) (tea.Model, tea.Cmd) {
+	r := m.hostRowSelected()
+	if why := m.cantAct(v, r); why != "" {
+		m.addToast(toastErr, why)
+		return m, nil
+	}
+	if v == destroyVerb {
+		m.destroying = r.Name
+		return m, nil
+	}
+	return m.startAct(v, r.Host)
+}
+
+// onDestroyKey takes y alone as yes, as nothing brings a machine back; n, q
+// or Esc as no. The host is looked at again: the hosts may have changed
+// under the question.
+func (m Model) onDestroyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	name := m.destroying
+	switch msg.String() {
+	case "y":
+	case "n", "q", "esc":
+		m.destroying = ""
+		return m, nil
+	default:
+		return m, nil
+	}
+	m.destroying = ""
+	r, ok := m.hostNamed(name)
+	if !ok {
+		m.addToast(toastErr, "attn holds no "+name+" any more")
+		return m, nil
+	}
+	if why := m.cantAct(destroyVerb, r); why != "" {
+		m.addToast(toastErr, why)
+		return m, nil
+	}
+	return m.startAct(destroyVerb, r.Host)
+}
+
+// hostNamed is the row of the host the daemon holds as name.
+func (m Model) hostNamed(name string) (hostRow, bool) {
+	rows := m.hostsShown()
+	i := slices.IndexFunc(rows, func(r hostRow) bool { return r.Name == name && r.add == nil && r.unheld == nil })
+	if i < 0 {
+		return hostRow{}, false
+	}
+	return rows[i], true
+}
+
+// ── Running ─────────────────────────────────────────────────────────────
+
+// startAct does v to h: its command starts, and its row says so. A host
+// destroyed leaves the hosts, so its agents and details give way to them.
+func (m Model) startAct(v hostVerb, h model.Host) (tea.Model, tea.Cmd) {
+	a := hostAct{verb: v, host: h.Name, provider: h.Provider, machine: h.Machine, since: m.now, working: tally(m.agentsOn(h.Name)).Running}
+	run, err := m.runs.startAct(a)
+	if err != nil {
+		m.addToast(toastErr, "Couldn't "+strings.ToLower(v.label)+" "+h.Name+": "+cleanErr(err))
+		return m, nil
+	}
+	m.act = &a
+	if v == destroyVerb {
+		m.hostView.level = hostsLevel
+	}
+	return m, run.next
+}
+
+// onActSaid takes in what run's command has said by now.
+func (m Model) onActSaid(msg actSaidMsg) (tea.Model, tea.Cmd) {
+	a := msg.run.act
+	a.said = msg.run.said.read()
+	m.act = &a
+	return m, msg.run.next
+}
+
+// onActEnded reads the hosts once run's command ended, so the host's row
+// goes from what was done to how it stands; at once rather than with the
+// board's reconnect, as destroying a host restarts the daemon.
+func (m Model) onActEnded(msg actEndedMsg) (tea.Model, tea.Cmd) {
+	return m, m.readHosts(func(read hostsRead) tea.Msg { return actHeldMsg{msg.run, read} })
+}
+
+// onActHeld ends what run did: a toast says how.
+func (m Model) onActHeld(msg actHeldMsg) (tea.Model, tea.Cmd) {
+	run, a := msg.run, msg.run.act
+	m.runs.act, m.act = nil, nil
+	m.takeRead(msg.hostsRead)
+	said := run.said.read()
+	if run.err == nil {
+		m.addToast(toastOK, m.doneWords(a))
+		return m, m.requestFetch()
+	}
+	do := "Couldn't " + strings.ToLower(a.verb.label) + " " + a.host + ": "
+	switch {
+	case a.taken(said) && !strings.HasPrefix(said.last, a.verb.took):
+		// The provider took it, and the command's last word is how the host
+		// stands instead.
+		m.addToast(toastErr, a.host+" "+a.verb.done+", but it isn't "+a.standsAs()+" yet: "+said.last)
+	default:
+		m.addToast(toastErr, do+cmp.Or(said.why, "attn host "+a.verb.command+" ended: "+cleanErr(run.err)))
+	}
+	return m, m.requestFetch()
+}
+
+// standsAs is how a's host stands once a is done.
+func (a hostAct) standsAs() string {
+	if a.verb == resumeVerb {
+		return "connected"
+	}
+	return "asleep"
+}
+
+// doneWords is the toast of a done: box paused, 2 agents frozen mid-turn: u
+// resumes it.
+func (m Model) doneWords(a hostAct) string {
+	switch a.verb {
+	case pauseVerb:
+		words := a.host + " paused"
+		if a.working > 0 {
+			words += ", " + countOf(a.working, "agent") + " frozen mid-turn"
+		}
+		return words + ": " + m.resumesIt(a.host, "resumes it")
+	case resumeVerb:
+		return a.host + " resumed: connected"
+	}
+	return a.host + " " + a.verb.done
+}
+
+// resumesIt is what resumes host, and does: its key here, else the command.
+func (m Model) resumesIt(host, does string) string {
+	return cmp.Or(m.keys.cap(keys.ResumeHost), "attn host start "+host) + " " + does
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────
+
+// status is what goes on with a's host, for its STATUS.
+func (a hostAct) status() string {
+	switch {
+	case a.verb == destroyVerb:
+		return "destroying " + a.provider + "'s machine " + a.machine
+	case a.taken(a.said) && a.verb == pauseVerb:
+		return a.provider + " paused it; waiting for it to be asleep"
+	case a.taken(a.said):
+		return a.provider + " started it; waiting for it to connect"
+	}
+	return cmp.Or(a.said.last, "asking "+a.provider+" to "+strings.ToLower(a.verb.label)+" it")
+}
+
+// destroyBox asks whether to destroy host name: what goes with it, its
+// agents as the board shows them now, and that nothing brings it back.
+func (m Model) destroyBox(name string) string {
+	w := min(maxFormWidth, m.w-4)
+	text, subtle := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle)
+	r, _ := m.hostNamed(name)
+	goes := "Everything on it goes, transcripts included."
+	switch n := len(m.agentsOn(name)); {
+	case n == 1:
+		goes = "Its agent ends, and everything on it goes, transcripts included."
+	case n > 1:
+		goes = fmt.Sprintf("Its %d agents end, and everything on it goes, transcripts included.", n)
+	}
+	return m.panel(slices.Concat(
+		[]string{lipgloss.NewStyle().Foreground(m.pal.errored).Bold(true).Render("Destroy a host") + "  " + text.Render(name), ""},
+		wrapped(text, "Destroy "+name+", "+r.Provider+"'s machine "+r.Machine+"?", w-2),
+		wrapped(subtle, goes+" Nothing brings it back.", w-2),
+		[]string{"", m.pal.keyHints("y", "destroy", "n/esc", "cancel")},
+	), w, m.pal.errored)
+}
+
+// hostVerbKeys are the status bar's keys of the verbs that can be done to r
+// now: pause for a machine that runs, resume for one that doesn't, and
+// destroy for one attn made.
+func (m Model) hostVerbKeys(r hostRow) []string {
+	var pairs []string
+	if r.act != nil {
+		return nil
+	}
+	for _, v := range hostVerbs {
+		if r.Provider != "" && m.cantAct(v, r) == "" && (v != pauseVerb || r.MachineState == model.MachineRunning) {
+			pairs = append(pairs, m.keys.pair(v.name, strings.ToLower(v.label))...)
+		}
+	}
+	return pairs
+}
+
+// hostVerbItems are the palette's rows of the verbs for the host selected,
+// in Hosts; one that can't be done now says why.
+func (m Model) hostVerbItems() []paletteItem {
+	r := m.hostRowSelected()
+	if !m.onHosts() || r.Provider == "" || r.notHeld() != "" {
+		return nil
+	}
+	items := make([]paletteItem, len(hostVerbs))
+	for i, v := range hostVerbs {
+		items[i] = newItem(kindAction, v.name, v.label+" "+r.Name, v.name, actionSynonyms[v.name])
+		items[i].why = m.cantAct(v, r)
+	}
+	return items
+}

@@ -96,17 +96,12 @@ func flagsOf(p model.Provider) []model.ProviderOption {
 const noMakers = "No provider here makes machines: attn host add <name> ssh <destination> adds one you have"
 
 // cantAdd says why no host can be added from the board now, "" where one
-// can: the board is an older build than the daemon, which the command would
-// be too; it is adding one; or the daemon is out of reach.
+// can: it can't change any (cantChangeHosts), or no provider makes machines.
 func (m Model) cantAdd() string {
-	switch adding := m.adding(); {
-	case m.oldBuild:
-		return "attn was upgraded: quit and reopen the board to add a host"
-	case adding != "":
-		return "Still adding " + adding + ": one host at a time"
-	case !m.disconnectedAt.IsZero():
-		return "The daemon is out of reach: " + m.addKey() + " works once it's back"
-	case m.providers != nil && len(m.makers()) == 0:
+	if why := m.cantChangeHosts("add a host", m.addKey()); why != "" {
+		return why
+	}
+	if m.providers != nil && len(m.makers()) == 0 {
 		return noMakers
 	}
 	return ""

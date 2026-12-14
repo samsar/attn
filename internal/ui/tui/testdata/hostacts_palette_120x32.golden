@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                  ▌                                                                                                     
+ ╭─ hosts (10) ───▌ : sb7                                             ↑ ↓  move   ⏎  run   esc  close ────────────────╮ 
+ │  NAME    STATE ▌                                                                                                   │ 
+ │  local   connec▌ › action    Pause sb7                                                          p                  │ 
+ │  sb1     asleep▌   action    Destroy sb7                                                        X                  │ 
+ │  sb2     stoppe▌   action    Resume sb7                                     sb7 is running already                 │ 
+ │  sb3     starti▌                                                                                   t once it runs  │ 
+ │  sb4     missin▌                                                                                    lists no sb4 … │ 
+ │  sb5     error ▌                                                                                   sk full         │ 
+ │  sb6     unknow▌                                                                                   ernating        │ 
+ │  box     connec▌                                                                                                   │ 
+ │  fx      offlin▌                                                                                   ling: exe.dev … │ 
+ │▌ sb7     connec▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   N  new agent on sb7   p  pause   esc  board ←           ?  keys    ctrl+z  show less 

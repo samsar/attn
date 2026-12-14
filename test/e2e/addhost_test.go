@@ -17,10 +17,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/provider/fakeprov"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 // A in Hosts adds a machine the fake provider makes, the board running
@@ -238,19 +241,32 @@ func (r *rented) install(t *testing.T, version string) {
 	}
 }
 
-// dial is the argv that reaches host name's node, in a throwaway home.
+// dial is the argv that reaches host name's node, in a throwaway home whose
+// Claude has attn's hooks, so an agent can start there; its tmux ends with
+// the test.
 func (r *rented) dial(t *testing.T, name string) []string {
 	t.Helper()
-	there := shortHome(t)
+	there, config := shortHome(t), t.TempDir()
 	stopNodeAtEnd(t, there)
+	server := tmux.New(there.Tmux(), tmux.Options{Env: os.Environ()})
+	if installed, err := server.Find(t.Context()); err == nil {
+		t.Cleanup(func() { killTmux(t, there, server, installed) })
+	}
+	hooked, err := settings.AddHooks(nil, claude.SettingsHooks(r.bin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "settings.json"), hooked, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r.homes = append(r.homes, there.Path)
 	wrapper := filepath.Join(r.dir, name)
 	script := fmt.Sprintf("#!/bin/sh\necho dialed >> '%s.dials'\nexec \"$@\"\n", wrapper)
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return []string{wrapper, "/usr/bin/env", "ATTN_HOME=" + there.Path, "ATTN_CLAUDE_BIN=" + r.self, "CLAUDE_CONFIG_DIR=" + t.TempDir(),
-		agentsEnv + "=" + writeAgents(t, nil), "PATH=" + filepath.Dir(r.bin) + ":/usr/bin:/bin", r.bin, "node", "dial-stdio"}
+	return []string{wrapper, "/usr/bin/env", "ATTN_HOME=" + there.Path, "ATTN_CLAUDE_BIN=" + r.self, "CLAUDE_CONFIG_DIR=" + config,
+		agentsEnv + "=" + writeAgents(t, nil), hostedEnv + "=" + t.TempDir(), "PATH=" + filepath.Dir(r.bin) + ":/usr/bin:/bin", r.bin, "node", "dial-stdio"}
 }
 
 // dials counts the times host name was dialed.

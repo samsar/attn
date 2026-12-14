@@ -192,7 +192,7 @@ func TestKeysKeepOneSize(t *testing.T) {
 			recording := press(t, selectRow(t, base, keys.Details), "r")
 			same("recording", recording)
 			same("a refusal", send(t, recording, tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt}))
-			same("asking", press(t, selectRow(t, base, model.ActionPark), "r", "d"))
+			same("asking", press(t, selectRow(t, base, model.ActionPark), "r", "s"))
 			same("typing", press(t, base, "/"))
 			same("searched", keysSearched(t, base, "page"))
 			same("kept", press(t, keysSearched(t, base, "page"), "enter"))
@@ -577,8 +577,8 @@ func TestRebindToAFreeKey(t *testing.T) {
 func TestRebindToATakenKeySwaps(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = selectRow(t, press(t, m, "?"), model.ActionPark)
-	m = press(t, m, "r", "d")
-	if m.help.stage != asking || !strings.Contains(words(m), "d is already Details on the board, in Agents and in Archived: swap them?") || !strings.Contains(words(m), "y swap n keep them") {
+	m = press(t, m, "r", "s")
+	if m.help.stage != asking || !strings.Contains(words(m), "s is already Shell beside the board on the board, in Agents, in Archived and in an agent's view: swap them?") || !strings.Contains(words(m), "y swap n keep them") {
 		t.Fatalf("stage %d:\n%s", m.help.stage, words(m))
 	}
 	golden(t, "help_swap_120x32", m)
@@ -593,10 +593,10 @@ func TestRebindToATakenKeySwaps(t *testing.T) {
 		t.Fatalf("changes %+v", api.changes)
 	}
 	set := api.changes[0].Set
-	if strings.Join(set[model.ActionPark], " ") != "d" || strings.Join(set[keys.Details], " ") != "p" || len(set) != 2 {
+	if strings.Join(set[model.ActionPark], " ") != "s" || strings.Join(set[keys.Shell], " ") != "p" || len(set) != 2 {
 		t.Errorf("swap set %v", set)
 	}
-	if len(m.toasts) != 1 || m.toasts[0].text != "Park is d now, and Details p, saved in config.yaml" {
+	if len(m.toasts) != 1 || m.toasts[0].text != "Park is s now, and Shell beside the board p, saved in config.yaml" {
 		t.Errorf("toasts %+v", m.toasts)
 	}
 }
@@ -703,9 +703,9 @@ func TestResetToDefault(t *testing.T) {
 // both: y resets both in one change; n or esc keeps them.
 func TestResetASwap(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
-	m = withKeys(t, m, yourKeys(map[string][]string{model.ActionPark: {"d"}, keys.Details: {"p"}}))
+	m = withKeys(t, m, yourKeys(map[string][]string{model.ActionPark: {"s"}, keys.Shell: {"p"}}))
 	m = press(t, selectRow(t, press(t, m, "?"), model.ActionPark), "backspace")
-	if m.help.stage != asking || len(api.changes) != 0 || !strings.Contains(words(m), "p is Details now: put both back to default?") || !strings.Contains(words(m), "y put both back n keep them") {
+	if m.help.stage != asking || len(api.changes) != 0 || !strings.Contains(words(m), "p is Shell beside the board now: put both back to default?") || !strings.Contains(words(m), "y put both back n keep them") {
 		t.Fatalf("stage %d, changes %d:\n%s", m.help.stage, len(api.changes), words(m))
 	}
 	golden(t, "help_reset_swap_120x32", m)
@@ -716,13 +716,13 @@ func TestResetASwap(t *testing.T) {
 	}
 	m, cmd := pressCmd(t, m, "y")
 	m = run(t, m, cmd)
-	if len(api.changes) != 1 || strings.Join(api.changes[0].Reset, " ") != model.ActionPark+" "+keys.Details || len(api.changes[0].Set) != 0 {
+	if len(api.changes) != 1 || strings.Join(api.changes[0].Reset, " ") != model.ActionPark+" "+keys.Shell || len(api.changes[0].Set) != 0 {
 		t.Fatalf("changes %+v", api.changes)
 	}
-	if m.keys.cap(model.ActionPark) != "p" || m.keys.cap(keys.Details) != "d" || m.help.stage != browsing {
-		t.Errorf("after: park %q, details %q, stage %d", m.keys.cap(model.ActionPark), m.keys.cap(keys.Details), m.help.stage)
+	if m.keys.cap(model.ActionPark) != "p" || m.keys.cap(keys.Shell) != "s" || m.help.stage != browsing {
+		t.Errorf("after: park %q, shell %q, stage %d", m.keys.cap(model.ActionPark), m.keys.cap(keys.Shell), m.help.stage)
 	}
-	if len(m.toasts) != 1 || m.toasts[0].text != "Park is p again, and Details d, back to default; config.yaml no longer sets them" {
+	if len(m.toasts) != 1 || m.toasts[0].text != "Park is p again, and Shell beside the board s, back to default; config.yaml no longer sets them" {
 		t.Errorf("toasts %+v", m.toasts)
 	}
 }

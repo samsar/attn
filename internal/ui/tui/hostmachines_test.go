@@ -83,9 +83,9 @@ func TestHostsMachines(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"sb1", []string{"fix       attn host start sb1", "state     asleep since " + since + ", as exe says",
+		{"sb1", []string{"fix       u resumes it, as attn host start sb1 does", "state     asleep since " + since + ", as exe says",
 			"location  exe sb1-3fa9c2 (lon) · standalone · attn's", "idle      keep: attn pauses and stops no machine by itself"}, []string{"why "}},
-		{"sb2", []string{"fix       attn host start sb2", "state     stopped since " + since + ", as exe says"}, nil},
+		{"sb2", []string{"fix       u resumes it, as attn host start sb2 does", "state     stopped since " + since + ", as exe says"}, nil},
 		{"sb3", []string{"state     starting since " + since + ", as exe says"}, []string{"fix "}},
 		{"sb4", []string{"why       missing: exe lists no sb4 since " + since, "fix       attn host forget sb4"}, nil},
 		{"sb5", []string{"why       exe says sb5 is in error: disk full", "fix       attn doctor --host sb5"}, nil},

@@ -3,20 +3,20 @@
  ─▌ / search keys, what they do, where they act                               ─ 
   ▌                                                                           s 
   ▌ ▲ 25 more lines                                                           
-  ▌ › X       drop (asks first)             ⏎          transcript or output →   
+  ▌ › X       drop (asks first)             ⏎          its transcript →         
  ━▌   e       edit card                                                       ━ 
-  ▌                                       IN THE AGENT VIEW                     
- ▕▌ IN AGENTS                               q          back ←                 ▏ 
- ▕▌   T       sort by title ↑↓              [          previous agent         ▏ 
- ▕▌   W       by folder ↑↓                  ]          next agent             ▏ 
-  ▌   H       by host ↑↓                    j ↓        scroll down              
-  ▌   S       by time in state ↑↓           k ↑        scroll up                
- ▕▌   A       by age ↑↓                     ctrl+f ⇟   page down              ▏ 
- ▕▌   C       by context ↑↓                 ctrl+b ⇞   page up                ▏ 
- ▕▌   0       attention order               tab        next tab               ▏ 
-  ▌                                         shift+tab  previous tab             
-  ▌ OUTSIDE AN AGENT'S VIEW                 1          Overview                 
-  ▌ ▼ 19 more lines                                                             
+  ▌                                       ON THE BACKGROUND TAB                 
+ ▕▌ IN AGENTS                               ⏎          transcript or output → ▏ 
+ ▕▌   T       sort by title ↑↓                                                ▏ 
+ ▕▌   W       by folder ↑↓                IN THE AGENT VIEW                   ▏ 
+  ▌   H       by host ↑↓                    q          back ←                   
+  ▌   S       by time in state ↑↓           [          previous agent           
+ ▕▌   A       by age ↑↓                     ]          next agent             ▏ 
+ ▕▌   C       by context ↑↓                 j ↓        scroll down            ▏ 
+ ▕▌   0       attention order               k ↑        scroll up              ▏ 
+  ▌                                         ctrl+f ⇟   page down                
+  ▌ OUTSIDE AN AGENT'S VIEW                 ctrl+b ⇞   page up                  
+  ▌ ▼ 22 more lines                                                             
   ▌                                                                             
   ▌ Drop · on the board, in Agents, in Archived and in an agent's view ·        
   ▌ default                                                                     
