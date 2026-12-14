@@ -36,7 +36,8 @@ import (
 // with it, making no other. The machines attn made that no host holds show
 // from the moment attn made one here, not before. exe, the other provider,
 // is never asked: exe.dev is out of reach here in any case. Where the host's
-// Claude isn't signed in, the toast says N does that. attn is linked as
+// Claude isn't signed in, the board goes on to signing it in by itself, which
+// attn host signin refuses on a host reached by a command. attn is linked as
 // Homebrew links it, and an upgrade still replaces the daemon the adds
 // restarted.
 func TestAddAHostFromHosts(t *testing.T) {
@@ -124,7 +125,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.send(t, "\x1b")
 	r.edit(t, func(f *rentedFile) { f.run(sb3) })
 	b.waitRow(t, "sb3", "connected", "fake "+sb3)
-	b.waitFor(t, "the toast, and what is next there", showsAll("sb3 connected: N signs Claude in there"))
+	b.waitFor(t, "a sign-in there, asked for by itself and refused", showsAll("Couldn't sign Claude in on sb3: "))
 	b.waitFor(t, "its kept row gone, b-000000's left", func(s string) bool { return !strings.Contains(s, "▌ "+sb3) && strings.Contains(s, "b-000000") })
 	ids := make([]string, 0, 3)
 	for _, m := range r.read(t).Machines {

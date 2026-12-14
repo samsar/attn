@@ -335,13 +335,19 @@ func (m *Model) takeRead(read hostsRead) {
 // onAddHeld ends run's add: the daemon's row takes its place where the
 // daemon holds the host, which the command added, connected or not yet, or
 // was refused, as another had; else it failed, and its row stays, saying
-// why.
+// why. One that ended well goes on to sign Claude in where that is next and
+// you are still there (signInAfter), else a toast says what is next.
 func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	run, name, said := msg.run, msg.run.host.name, msg.run.said.read()
 	m.runs.add = nil
 	m.takeRead(msg.hostsRead)
 	if run.err == nil {
 		m.adds = without(m.adds, name)
+		if s, ok := m.signInAfter(run); ok && msg.err == nil {
+			if next, cmd, why := m.lendToSignIn(s); why == "" {
+				return next, cmd
+			}
+		}
 		m.addToast(toastOK, m.addedWords(name, said))
 		return m, m.requestFetch()
 	}
@@ -367,7 +373,7 @@ func (m Model) addedWords(name string, said heard) string {
 	switch {
 	case tmuxStartsNone(r.Host):
 		return name + " connected: " + r.Tmux.Words() + said.findings(name, isTmux)
-	case r.SignedOut(model.HarnessClaude) || slices.ContainsFunc(said.toLook, isSignedOut):
+	case r.SignedOut(model.HarnessClaude) || said.signedOut():
 		return name + " connected: " + cmp.Or(m.keys.cap(keys.New), "attn host signin "+name) + " " + signsClaudeIn + said.findings(name, isSignedOut)
 	}
 	return name + " added: connected" + said.findings(name, nil)
@@ -426,6 +432,10 @@ func (s heard) findings(name string, said func(string) bool) string {
 	}
 	return "; attn doctor --host " + name + " has " + countOf(n, "thing") + " to look at"
 }
+
+// signedOut reports whether the host's doctor says Claude there isn't
+// signed in, which its node may not have said yet.
+func (s heard) signedOut() bool { return slices.ContainsFunc(s.toLook, isSignedOut) }
 
 // isTmux reports whether finding, a line of a host's doctor (✗ tmux …), is
 // about its tmux; isSignedOut, that Claude there isn't signed in.

@@ -570,13 +570,171 @@ func TestSignInWords(t *testing.T) {
 	has(provider, "d", "fix       N signs it in, as attn host signin fresh does")
 }
 
-// An add's toast says what is next there: N signs Claude in, by the key as
-// you bound it, or the command where it has none; or the tmux there, which
-// starts no agents, promising none. What the toast says already isn't a
-// thing left to look at.
+// What a host's doctor says of one whose Claude isn't signed in, and whose
+// tmux is too old.
+const (
+	foundSignedOut = "✗ claude  claude 2.1.328 at /home/exedev/.local/bin/claude, not signed in: attn host signin sb3 signs it in"
+	foundTooOld    = "✗ tmux    tmux 3.4 at /usr/bin/tmux is too old for attn to start agents (3.5 or later)"
+)
+
+// addedWith has the daemon hold sb3, with tmux and its Claude signed in as in
+// says, and the add under way say it ended well, its doctor finding found.
+func addedWith(t *testing.T, api *fakeAPI, attn *fakeAttn, tmux *model.HostTmux, in *bool, found ...string) {
+	t.Helper()
+	h := addedHost(model.HostConnected, "")
+	h.Tmux, h.Harnesses = tmux, []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", SignedIn: in, Hooks: true}}
+	api.mu.Lock()
+	api.hosts = append(slices.Clone(api.hosts), h)
+	api.mu.Unlock()
+	attn.last().say(t, append([]string{"sb3: added to config.yaml; restarted the daemon; sb3 connected", "on sb3:"}, found...)...)
+}
+
+// An add that ends well goes straight to signing Claude in on its host, as N
+// there would, then to the folder picker; left, you are back in Hosts. What
+// else its doctor found is said once the terminal is back. The daemon
+// answered, so a board that hasn't reconnected since the add restarted it
+// goes on all the same.
+func TestAddHostSignsClaudeIn(t *testing.T) {
+	newTmux, out := &model.HostTmux{Version: "3.5a", Starts: true}, false
+	for _, c := range []struct {
+		name  string
+		level string // the key pressed in Hosts before A
+		in    *bool
+		found []string
+		left  []string // the toasts of a sign-in left
+	}{
+		{"signed out", "", &out, []string{foundSignedOut}, []string{"Claude still isn't signed in on sb3"}},
+		{"by its doctor alone yet", "", nil, []string{foundSignedOut}, []string{"Claude still isn't signed in on sb3"}},
+		{"by its node alone", "", &out, nil, []string{"Claude still isn't signed in on sb3"}},
+		{"from a host's details", "d", &out, []string{foundSignedOut}, []string{"Claude still isn't signed in on sb3"}},
+		{"and more to look at", "", &out, []string{foundSignedOut, "! git  none"},
+			[]string{"sb3 added: connected; attn doctor --host sb3 has 1 thing to look at", "Claude still isn't signed in on sb3"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, attn := addModel(t, 160, 40)
+			if c.level != "" {
+				m = press(t, m, c.level)
+			}
+			m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
+			addedWith(t, api, attn, newTmux, c.in, c.found...)
+			m.disconnectedAt = testNow
+			run, here := m.runs.add, openerOf(m)
+			m = ends(t, m, cmd, attn, nil)
+			if len(here.signIns) != 1 || here.opened[len(here.opened)-1] != "sign in sb3" || m.opening == nil || m.opening.what != "Signing Claude in on sb3" || len(m.toasts) != 0 {
+				t.Fatalf("opened %q, opening %+v, toasts %q", here.opened, m.opening, toastTexts(m))
+			}
+			lent := m
+			lent.opening = nil
+			s, _ := lent.signInAfter(run)
+			ended := func(m Model, err error) Model {
+				next, cmd := m.Update(signedInMsg{signIn: s, err: err})
+				for _, msg := range msgsOf(cmd) {
+					if _, ok := msg.(signInReadMsg); ok {
+						next, _ = next.Update(msg)
+					}
+				}
+				return next.(Model)
+			}
+			left := ended(m, &terminal.HandoverError{Left: true, Err: errors.New("exit status 1")})
+			if left.picker != nil || !left.onHosts() || left.hostSelected().Name != "sb3" || !slices.Equal(toastTexts(left), c.left) {
+				t.Errorf("left: picker %v, in Hosts %v, on %s, toasts %q, want %q", left.picker != nil, left.onHosts(), left.hostSelected().Name, toastTexts(left), c.left)
+			}
+			api.mu.Lock()
+			in, h := true, &api.hosts[len(api.hosts)-1]
+			h.Harnesses = []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", SignedIn: &in, Hooks: true}}
+			api.mu.Unlock()
+			if picks := ended(m, nil); picks.picker == nil || picks.picker.host != "sb3" || !slices.Equal(toastTexts(picks), c.left[:len(c.left)-1]) {
+				t.Errorf("signed in: picker %+v, toasts %q", picks.picker, toastTexts(picks))
+			}
+		})
+	}
+}
+
+// The terminal is never taken from what you went on to since: only where you
+// are still on the host you added, as you were, nothing open, typed or begun
+// since. Elsewhere, and where no sign-in helps, a toast says what is next.
+func TestAddHostSignsInOnlyWhereAsked(t *testing.T) {
+	newTmux, oldTmux := &model.HostTmux{Version: "3.5a", Starts: true}, &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}
+	const next = "sb3 connected: N signs Claude in there"
+	in, out := true, false
+	does := func(pressed ...string) func(t *testing.T, m Model) Model {
+		return func(t *testing.T, m Model) Model {
+			for _, key := range pressed {
+				m = press(t, m, key)
+			}
+			return m
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		since func(t *testing.T, m Model) Model
+		tmux  *model.HostTmux
+		in    *bool
+		toast string // "" where Claude is signed in there
+		found []string
+	}{
+		{"nothing", does(), newTmux, &out, "", nil},
+		{"away and back", does("k", "j"), newTmux, &out, "", nil},
+		{"another host selected", does("k"), newTmux, &out, next, nil},
+		{"its details, shown since", does("d"), newTmux, &out, next, nil},
+		{"its details and back", does("d", "esc"), newTmux, &out, "", nil},
+		{"its agents, a search being typed", does("enter", "/", "f"), newTmux, &out, next, nil},
+		{"the board", does("esc"), newTmux, &out, next, nil},
+		{"the palette", does(":"), newTmux, &out, next, nil},
+		{"the keys", does("?"), newTmux, &out, next, nil},
+		{"an agent being opened", func(_ *testing.T, m Model) Model {
+			m.opening = &opening{what: "Going to “token refresh”"}
+			return m
+		}, newTmux, &out, next, nil},
+		{"a board in attn's own tmux", func(_ *testing.T, m Model) Model {
+			openerOf(m).inAttnTmux = true
+			return m
+		}, newTmux, &out, next, nil},
+		{"signed in already", does(), newTmux, &in, "sb3 added: connected", nil},
+		{"a tmux that starts none", does(), oldTmux, &out, "sb3 connected: tmux 3.4 there is too old for attn to start agents (3.5 or later)", nil},
+		{"a tmux that starts none, its Claude signed out by its doctor alone yet", does(), oldTmux, nil,
+			"sb3 connected: tmux 3.4 there is too old for attn to start agents (3.5 or later); attn doctor --host sb3 has 1 thing to look at", []string{foundSignedOut}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, attn := addModel(t, 160, 40)
+			m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
+			m = c.since(t, m)
+			addedWith(t, api, attn, c.tmux, c.in, c.found...)
+			_, _, _, typing := m.typing()
+			was := m.opening
+			m = ends(t, m, cmd, attn, nil)
+			if signs := len(openerOf(m).signIns) == 1; signs != (c.toast == "") || lastToast(m) != c.toast {
+				t.Errorf("signs in %v, toasts %q, want %q", signs, toastTexts(m), c.toast)
+			}
+			if _, _, _, still := m.typing(); still != typing || c.toast != "" && m.opening != was {
+				t.Errorf("a search being typed %v, was %v; opening %+v", still, typing, m.opening)
+			}
+		})
+	}
+}
+
+// The hosts as they were read before the daemon went don't say how Claude
+// stands on the host added: the toast says what its doctor did.
+func TestAddHostDaemonGone(t *testing.T) {
+	out := false
+	m, api, attn := addModel(t, 160, 40)
+	m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
+	addedWith(t, api, attn, &model.HostTmux{Version: "3.5a", Starts: true}, &out, foundSignedOut)
+	m = serve(t, m, api, func() {})
+	api.mu.Lock()
+	api.hostsErr = errors.New("the daemon is gone")
+	api.mu.Unlock()
+	if m = ends(t, m, cmd, attn, nil); len(openerOf(m).signIns) != 0 || lastToast(m) != "sb3 connected: N signs Claude in there" {
+		t.Errorf("%d sign-ins, toasts %q", len(openerOf(m).signIns), toastTexts(m))
+	}
+}
+
+// Where you went on to something else, an add's toast says what is next
+// there: N signs Claude in, by the key as you bound it, or the command where
+// it has none; or the tmux there, which starts no agents, promising none.
+// What the toast says already isn't a thing left to look at.
 func TestAddHostSaysWhatIsNext(t *testing.T) {
-	const signedOut, tooOld = "✗ claude  claude 2.1.328 at /home/exedev/.local/bin/claude, not signed in: attn host signin sb3 signs it in",
-		"✗ tmux    tmux 3.4 at /usr/bin/tmux is too old for attn to start agents (3.5 or later)"
+	const signedOut, tooOld = foundSignedOut, foundTooOld
 	newTmux, oldTmux := &model.HostTmux{Version: "3.5a", Starts: true}, &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"}
 	in, out := true, false
 	for _, c := range []struct {
@@ -603,12 +761,8 @@ func TestAddHostSaysWhatIsNext(t *testing.T) {
 				m = serve(t, m, api, func() { api.keys = yourKeys(c.keys) })
 			}
 			m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
-			h := addedHost(model.HostConnected, "")
-			h.Tmux, h.Harnesses = c.tmux, []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", SignedIn: c.in, Hooks: true}}
-			api.mu.Lock()
-			api.hosts = append(slices.Clone(api.hosts), h)
-			api.mu.Unlock()
-			attn.last().say(t, append([]string{"sb3: added to config.yaml; restarted the daemon; sb3 connected", "on sb3:"}, c.found...)...)
+			m = press(t, m, "k")
+			addedWith(t, api, attn, c.tmux, c.in, c.found...)
 			if m = ends(t, m, cmd, attn, nil); lastToast(m) != c.toast || m.toasts[len(m.toasts)-1].kind != toastOK {
 				t.Errorf("toasts %q, want %q", toastTexts(m), c.toast)
 			}

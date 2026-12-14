@@ -21,7 +21,8 @@ import (
 // hands its terminal to attn host signin, as Enter does to attn attach,
 // where Claude's own sign-in there prints a link and takes the code you
 // paste. N in Hosts does it on a host whose Claude says it isn't signed in,
-// then goes on to the folder picker; so does Enter in the picker, then
+// then goes on to the folder picker; so does an add that ended well, for the
+// host it added, where you still are on it; so does Enter in the picker, then
 // starting the agent; and a palette row does it alone. Once it ends, the
 // board reads the hosts until that one says how its Claude stands. Of what
 // the sign-in prints, the board keeps at most the line that says why it
@@ -48,10 +49,12 @@ const (
 )
 
 // signIn is a sign-in of Claude on host, asked for that far into Hosts.
+// added is what is still to say of the add it came from, "" for nothing.
 type signIn struct {
 	host  string
 	then  signInFor
 	level hostLevel
+	added string
 }
 
 type (
@@ -84,6 +87,11 @@ func (m Model) signClaudeIn(s signIn) (next Model, cmd tea.Cmd, why string) {
 	if !m.disconnectedAt.IsZero() {
 		return m, nil, "The daemon is out of reach: " + cmp.Or(m.keys.says(keys.New, "works"), "signing in works") + " once it's back"
 	}
+	return m.lendToSignIn(s)
+}
+
+// lendToSignIn is signClaudeIn, the daemon known to answer.
+func (m Model) lendToSignIn(s signIn) (next Model, cmd tea.Cmd, why string) {
 	h, err := m.here.SignIn(m.ctx, s.host)
 	switch {
 	case errors.Is(err, terminal.ErrCantOpen):
@@ -114,6 +122,27 @@ func (m Model) signInAlone(host string) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
+// signInAfter is the sign-in that run goes on to, as N on the host it added
+// would, its command having ended well and the hosts read since: where that
+// is what Claude there needs, as its node or its doctor says, an agent could
+// start there after, and you are still on it among the hosts, where its add
+// left you, with nothing else begun. Elsewhere there is none (false): the
+// terminal is never taken from what you went on to.
+func (m Model) signInAfter(run *addRun) (signIn, bool) {
+	s := signIn{host: run.host.name, then: signInToPick, level: hostsLevel}
+	if m.opening != nil || !m.stillOn(s) {
+		return signIn{}, false
+	}
+	h, said := m.hostSelected(), run.said.read()
+	if !signsIn(h) && (h.SignedIn(model.HarnessClaude) || !said.signedOut()) || tmuxStartsNone(h) {
+		return signIn{}, false
+	}
+	if left := said.findings(s.host, isSignedOut); left != "" {
+		s.added = s.host + " added: connected" + left
+	}
+	return s, true
+}
+
 // signInScreen begins the sign-in's screen: the alternate one, so nothing of
 // it stays in the terminal's scrollback, saying where you are and the way
 // back.
@@ -127,6 +156,9 @@ func signInScreen(host string) string {
 // host's Claude stands.
 func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
 	fetch := m.takeBack(msg.held)
+	if msg.added != "" {
+		m.addToast(toastOK, msg.added)
+	}
 	next, read := m.begin("Seeing whether Claude is signed in on "+msg.host, m.readSignIn(msg.signIn, msg.err))
 	return next, tea.Batch(fetch, read)
 }
