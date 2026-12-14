@@ -394,7 +394,7 @@ func TestHostsNewAgent(t *testing.T) {
 		{"lab", "No agent can start on lab: lab offline since 10:42:07 (ssh: connect to host lab.example port 22: Operation timed out)"},
 		{"gpu", "No agent can start on gpu: gpu refused (upgrading attn on gpu failed starting the new node: the node exited at once (exit status 1))"},
 		{"edge", "No agent can start on edge: edge upgrading (upgrading attn there)"},
-		{"fresh", "No agent can start on fresh: Claude Code on fresh isn't signed in: attn host signin fresh signs it in"},
+		{"fresh", "No agent can start on fresh: tmux 3.4 there is too old for attn to start agents (3.5 or later)"},
 	} {
 		at, cmd := pressCmd(t, onHost(t, m, c.host), "N")
 		if texts := toastTexts(at); at.picker != nil || cmd != nil || len(texts) == 0 || texts[len(texts)-1] != c.why {

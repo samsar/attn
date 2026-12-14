@@ -47,7 +47,8 @@ daemon restart reads it again.`,
 }
 
 func newHostSignInCmd(d deps) *cobra.Command {
-	return &cobra.Command{
+	var board bool
+	cmd := &cobra.Command{
 		Use:   "signin <name>",
 		Short: "Sign Claude in on an ssh host, in this terminal",
 		Long: `Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
@@ -55,17 +56,21 @@ Claude's own sign-in (claude auth login), the claude attn starts agents
 with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once. attn
-never reads or copies a credential. ctrl+c leaves it.`,
+never reads or copies a credential. ctrl+c leaves it. N in the board's
+Hosts does this first on a host whose Claude isn't signed in.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return signIn(cmd.Context(), d, args[0])
+			return signIn(cmd.Context(), d, args[0], board)
 		},
 	}
+	cmd.Flags().BoolVar(&board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
+	return cmd
 }
 
 // signIn replaces this process with ssh -t to host name, running attn node
-// sign-in claude there.
-func signIn(ctx context.Context, d deps, name string) error {
+// sign-in claude there. The board (board) gives it the terminal as stdin
+// alone, showing what it prints there itself.
+func signIn(ctx context.Context, d deps, name string, board bool) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
@@ -78,7 +83,7 @@ func signIn(ctx context.Context, d deps, name string) error {
 	if err != nil {
 		return err
 	}
-	if !d.isTerminal() {
+	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
 		return fmt.Errorf("attn host signin %s signs Claude in in this terminal, and this isn't one: run it in a terminal", name)
 	}
 	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})

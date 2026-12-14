@@ -324,7 +324,7 @@ func TestAddHostHears(t *testing.T) {
 	}
 	stdout.end()
 	got = s.read()
-	if got.toLook != 2 || got.why != "exe didn't make sb3-3fa9c2: no credit" || got.last != "[31mred[0m" || got.lines[len(got.lines)-1] != "a line cut short" {
+	if len(got.toLook) != 2 || got.why != "exe didn't make sb3-3fa9c2: no credit" || got.last != "[31mred[0m" || got.lines[len(got.lines)-1] != "a line cut short" {
 		t.Errorf("heard %+v", got)
 	}
 

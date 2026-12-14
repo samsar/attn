@@ -135,12 +135,10 @@ func (h *Here) Relaunch() []string {
 // terminal's frame as tmux takes it and gives it back (--synced). The
 // process inherits the board's environment, ATTN_HOME included.
 func (h *Here) Handover(ctx context.Context, id string, synced bool) (*Handover, error) {
-	switch {
-	case h.Attn == "":
-		return nil, fmt.Errorf("%w: %w", ErrCantOpen, errNoAttn)
-	case h.InAttnTmux:
-		return nil, fmt.Errorf("%w: %w", ErrCantOpen, errInAttnTmux)
-	case !madeID.MatchString(id):
+	if err := h.handsOver(); err != nil {
+		return nil, err
+	}
+	if !madeID.MatchString(id) {
 		return nil, fmt.Errorf("%q isn't an id attn made", id)
 	}
 	argv := []string{h.Attn, string(Attach), boardFlag}
@@ -148,6 +146,18 @@ func (h *Here) Handover(ctx context.Context, id string, synced bool) (*Handover,
 		argv = append(argv, syncedFlag)
 	}
 	return NewHandover(ctx, append(argv, id)), nil
+}
+
+// handsOver says why the board can't hand its own terminal over, an
+// ErrCantOpen, where it can't (InPlace).
+func (h *Here) handsOver() error {
+	switch {
+	case h.Attn == "":
+		return fmt.Errorf("%w: %w", ErrCantOpen, errNoAttn)
+	case h.InAttnTmux:
+		return fmt.Errorf("%w: %w", ErrCantOpen, errInAttnTmux)
+	}
+	return nil
 }
 
 // Enter is o on a, a hosted agent: it brings the terminal showing it (a

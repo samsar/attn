@@ -119,6 +119,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return next, tea.Batch(cmd, m.wentTo(msg.agent, msg.err))
 	case backMsg:
 		return m.onBack(msg)
+	case signedInMsg:
+		return m.onSignedIn(msg)
+	case signInReadMsg:
+		return m.onSignInRead(msg)
 	case besideMsg:
 		return m.onBesideOpened(msg)
 	case pickerFoldersMsg:

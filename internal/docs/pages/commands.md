@@ -630,7 +630,7 @@ Flags:
 Sign Claude in on an ssh host, in this terminal
 
 ```text
-attn host signin <name>
+attn host signin <name> [flags]
 ```
 
 ```text
@@ -639,7 +639,14 @@ Claude's own sign-in (claude auth login), the claude attn starts agents
 with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once. attn
-never reads or copies a credential. ctrl+c leaves it.
+never reads or copies a credential. ctrl+c leaves it. N in the board's
+Hosts does this first on a host whose Claude isn't signed in.
+```
+
+Flags:
+
+```text
+      --board   run by the board in its own terminal, which it hands over until the sign-in ends
 ```
 
 ## attn host start

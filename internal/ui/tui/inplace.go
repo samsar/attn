@@ -67,9 +67,19 @@ func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model,
 		m.addToast(m.openFallback(cleanAgent(asOpened(a)), terminal.Attach, false, err))
 		return m, nil
 	}
-	h.Before, h.After = ansi.ResetModeLightDark+m.scroll.restore(), m.scroll.resend()+ansi.SetModeLightDark+m.titledAgain()
+	return m.lend(h, "Opening "+quote(cleanAgent(a).Title)+" here", held, func(err error) tea.Msg { return backMsg{agent: a, err: err, zoomed: zoomed, held: held} })
+}
+
+// lend hands the board's terminal to h, which does what, until it ends
+// (back): the board's modes are the terminal's meanwhile, then the board's
+// again, with its title, around what h writes itself. held has the terminal
+// keep the board's frame until h's first ends that update, and h draw the
+// board back.
+func (m Model) lend(h *terminal.Handover, what string, held bool, back func(error) tea.Msg) (Model, tea.Cmd) {
+	h.Before = ansi.ResetModeLightDark + m.scroll.restore() + h.Before
+	h.After += m.scroll.resend() + ansi.SetModeLightDark + m.titledAgain()
 	m.openings++
-	m.opening = &opening{seq: m.openings, what: "Opening " + quote(cleanAgent(a).Title) + " here"}
+	m.opening = &opening{seq: m.openings, what: what}
 	var run tea.ExecCommand = h
 	if held {
 		m.out.hold()
@@ -78,27 +88,34 @@ func (m Model) handOver(a model.Agent, id string, zoomed, held bool) (tea.Model,
 		h.Back = m.lastFrame()
 		run = heldBack{Handover: h, out: m.out}
 	}
-	return m, tea.Exec(run, func(err error) tea.Msg { return backMsg{agent: a, err: err, zoomed: zoomed, held: held} })
+	return m, tea.Exec(run, back)
 }
 
-// onBack takes the terminal back: the board as it was, the agent selected,
-// clock and toasts brought to now, changes fetched at once rather than
-// waiting for the watch stream, and the terminal background queried again
-// since the scheme may have changed while notices were off (scheme.go). A
-// failed attach says why. Back from a zoom, the board's split reopens on the
-// agent as b does (beside), so zooming out undoes the zoom; Split checks
-// whether the run still runs and opens nothing for an ended one.
-func (m Model) onBack(msg backMsg) (tea.Model, tea.Cmd) {
+// takeBack takes the terminal back from what it was lent to: clock and
+// toasts brought to now, changes fetched at once rather than waiting for the
+// watch stream, and the terminal background queried again since the scheme
+// may have changed while notices were off (scheme.go).
+func (m *Model) takeBack(held bool) tea.Cmd {
 	m.endOpening()
 	m.now = m.clock()
 	m.expireToasts()
-	if msg.err != nil {
-		m.addToast(toastErr, notShown(cleanAgent(msg.agent), msg.err))
-	}
 	m.termBg.owed = true
 	fetch := tea.Batch(m.requestFetch(), m.askSoon())
-	if msg.held {
+	if held {
 		fetch = tea.Batch(fetch, func() tea.Msg { return redrawnMsg{} })
+	}
+	return fetch
+}
+
+// onBack takes the terminal back (takeBack): the board as it was, the agent
+// selected. A failed attach says why. Back from a zoom, the board's split
+// reopens on the agent as b does (beside), so zooming out undoes the zoom;
+// Split checks whether the run still runs and opens nothing for an ended
+// one.
+func (m Model) onBack(msg backMsg) (tea.Model, tea.Cmd) {
+	fetch := m.takeBack(msg.held)
+	if msg.err != nil {
+		m.addToast(toastErr, notShown(cleanAgent(msg.agent), msg.err))
 	}
 	if !msg.zoomed {
 		return m, fetch

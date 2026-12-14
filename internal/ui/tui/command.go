@@ -133,8 +133,10 @@ type commandPalette struct {
 	// target is the agent selected on the board or in Archived when the palette
 	// opened, which its actions act on (paletteAgent), and host the host that
 	// was in Hosts, which its verbs act on (paletteHost).
+	// signIn is the host whose Claude it signs in (hostToSignIn).
 	target model.Agent
 	host   string
+	signIn string
 }
 
 func (c commandPalette) selected() (paletteItem, bool) {
@@ -180,7 +182,7 @@ func (m *Model) openPalette() {
 	if m.open.id == "" {
 		m.command.target, _ = m.current()
 	}
-	m.command.host = m.paletteHost()
+	m.command.host, m.command.signIn = m.paletteHost(), m.hostToSignIn()
 	m.refreshPalette()
 }
 
@@ -444,6 +446,7 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(items, m.restartItems(a, ok)...)
 	items = append(items, moveItems(a, ok)...)
 	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
+	items = append(items, m.signInItems()...)
 	items = append(items, m.hostVerbItems()...)
 	items = append(items, m.addHostItem())
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
@@ -968,7 +971,8 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 	}
 	target, _, gone := m.paletteAgent()
 	_, ofHost := verbNamed(it.name)
-	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host {
+	signs := m.command.signIn
+	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host || it.name == signInRow && m.hostToSignIn() != signs {
 		m.refreshPalette()
 		return m, nil
 	}
@@ -991,6 +995,9 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 		}
 		if it.name == starRow {
 			return m.starAttn()
+		}
+		if it.name == signInRow {
+			return m.signInAlone(signs)
 		}
 		return m.onSharedKey(it.name)
 	case kindView:

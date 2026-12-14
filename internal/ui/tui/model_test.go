@@ -828,6 +828,10 @@ type fakeOpener struct {
 	stuck      chan struct{}
 	attach     []string
 	handovers  []*terminal.Handover
+	// signs is the script SignIn hands over to, as /bin/sh's, or "" for one
+	// that ends at once; signIns are its handovers.
+	signs   string
+	signIns []*terminal.Handover
 	// synced records whether each handover was asked to hold the frame.
 	synced []bool
 	// lines, views and hosts are the status line settings, views and agents'
@@ -888,6 +892,18 @@ func (f *fakeOpener) Handover(ctx context.Context, id string, synced bool) (*ter
 	}
 	h := terminal.NewHandover(ctx, argv)
 	f.handovers = append(f.handovers, h)
+	return h, nil
+}
+
+func (f *fakeOpener) SignIn(ctx context.Context, host string) (*terminal.Handover, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = append(f.opened, "sign in "+host)
+	if f.inAttnTmux {
+		return nil, terminal.ErrCantOpen
+	}
+	h := terminal.NewSignIn(ctx, []string{"/bin/sh", "-c", f.signs})
+	f.signIns = append(f.signIns, h)
 	return h, nil
 }
 

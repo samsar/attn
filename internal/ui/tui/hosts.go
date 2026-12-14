@@ -25,11 +25,12 @@ import (
 // Enter on a host shows its agents and d its details, one level in, where
 // Esc goes back to the hosts; from the hosts, Esc goes to the board. N
 // starts an agent on the host selected, as N then tab does on the board,
-// A adds a host at a provider (addhost.go), and p, u and X pause, resume
-// and destroy the one selected, a provider's (hostacts.go).
+// signing Claude in there first where it isn't (signin.go), A adds a host at
+// a provider (addhost.go), and p, u and X pause, resume and destroy the one
+// selected, a provider's (hostacts.go).
 // It draws what the board's refresh reads already (GET /v1/hosts and the
-// board's agents). Removing, taking and signing in a host, and the doctor,
-// stay commands, named in its details.
+// board's agents). Removing and taking a host, and the doctor, stay
+// commands, named in its details.
 // Switching away keeps the host selected.
 
 // viewHosts is the palette's row that opens Hosts, and its name in the
@@ -254,9 +255,11 @@ func (m *Model) showHostAgents() {
 	m.hostView.agents = tableState{sorted: m.hostView.agents.sorted, desc: m.hostView.agents.desc}
 }
 
-// cantStartOn says why no agent can start on h now, in the words the
-// daemon refuses one with: a host whose node isn't connected, or a Claude
-// there that says it isn't signed in; "" where one can, this Mac always.
+// cantStartOn says why no agent can start on h now: its node isn't
+// connected, as the daemon would refuse it; or Claude there says it isn't
+// signed in, and either the tmux there, as its node found it when it
+// connected, starts none, or a sign-in isn't the board's to do. "" where one
+// can, this Mac always, or could once the board signed Claude in (signsIn).
 func cantStartOn(h model.Host) string {
 	switch {
 	case h.Name == model.HostLocal:
@@ -267,12 +270,21 @@ func cantStartOn(h model.Host) string {
 			words += " (" + h.Why + ")"
 		}
 		return words
-	case h.SignedOut(model.HarnessClaude):
+	case !h.SignedOut(model.HarnessClaude):
+		return ""
+	case tmuxStartsNone(h):
+		return h.Tmux.Words()
+	case !signsIn(h):
 		c, _ := harnessOn(h, model.HarnessClaude)
-		return fmt.Sprintf("%s on %s isn't signed in: attn host signin %s signs it in", cmp.Or(c.Name, "Claude"), h.Name, h.Name)
+		return fmt.Sprintf("%s on %s isn't signed in: run claude auth login there, as attn reaches %s by its command alone", cmp.Or(c.Name, "Claude"), h.Name, h.Name)
 	}
 	return ""
 }
+
+// tmuxStartsNone reports whether the tmux h's node found as it connected
+// starts no agents. It may have been replaced since, which the node sees as
+// it is asked to start one.
+func tmuxStartsNone(h model.Host) bool { return h.Tmux != nil && !h.Tmux.Starts }
 
 // harnessOn is harness id on h as its node last said, if it said.
 func harnessOn(h model.Host, id string) (model.HostHarness, bool) {
@@ -702,15 +714,20 @@ func locationOf(h model.Host) string {
 }
 
 // hostAgents is the agents of the host selected, as Agents' table has them
-// but for the host; with none, that an agent can start there, if one can.
+// but for the host; with none, what N does there, if one can start by then.
 func (m Model) hostAgents() table[model.Agent] {
 	r := m.hostRowSelected()
 	t := m.agentsTable(m.agentsAt(r), false)
-	none, canStart := "no agents on "+r.Name+" yet", cantStartOn(r.Host) == ""
-	if why := r.notHeld(); why != "" {
-		none, canStart = "no agents on "+r.Name+": "+why, false
+	none, starts := "no agents on "+r.Name+" yet", startsOne
+	switch why := r.notHeld(); {
+	case why != "":
+		none, starts = "no agents on "+r.Name+": "+why, ""
+	case cantStartOn(r.Host) != "", tmuxStartsNone(r.Host):
+		starts = ""
+	case signsIn(r.Host):
+		starts = signsClaudeIn
 	}
-	t.empty = m.noAgents(m.hostView.agents.search, none, canStart)
+	t.empty = m.noAgents(m.hostView.agents.search, none, starts)
 	return t
 }
 
@@ -1010,13 +1027,14 @@ func (m Model) hostFixes(h model.Host) []string {
 	case h.State == model.HostOffline || h.State == model.HostRefused:
 		fixes = append(fixes, "attn doctor --host "+h.Name)
 	}
-	if h.SSH == "" || !known {
-		return fixes
+	if signsIn(h) {
+		fix := "attn host signin " + h.Name
+		if key := m.keys.cap(keys.New); key != "" && cantStartOn(h) == "" {
+			fix = key + " signs it in, as " + fix + " does"
+		}
+		fixes = append(fixes, fix)
 	}
-	if h.SignedOut(model.HarnessClaude) {
-		fixes = append(fixes, "attn host signin "+h.Name)
-	}
-	if !c.Hooks {
+	if h.SSH != "" && known && !c.Hooks {
 		fixes = append(fixes, "attn host add "+h.Name+" --hooks")
 	}
 	return fixes

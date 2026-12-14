@@ -35,8 +35,9 @@ import (
 // again shows that machine, as attn host list does, and A on it goes on
 // with it, making no other. The machines attn made that no host holds show
 // from the moment attn made one here, not before. exe, the other provider,
-// is never asked: exe.dev is out of reach here in any case. attn is linked
-// as Homebrew links it, and an upgrade still replaces the daemon the adds
+// is never asked: exe.dev is out of reach here in any case. Where the host's
+// Claude isn't signed in, the toast says N does that. attn is linked as
+// Homebrew links it, and an upgrade still replaces the daemon the adds
 // restarted.
 func TestAddAHostFromHosts(t *testing.T) {
 	boardOnMacOS(t)
@@ -83,10 +84,10 @@ func TestAddAHostFromHosts(t *testing.T) {
 		t.Errorf("the machines after a refused add: %+v", f.Machines)
 	}
 
-	// Cut off by quitting, with room for one more.
+	// Cut off by quitting, with room for one more, whose Claude isn't signed in.
 	r.edit(t, func(f *rentedFile) {
 		f.Machines = slices.DeleteFunc(f.Machines, func(m rentedMachine) bool { return m.ID == "a-000000" })
-		f.New.Dial = r.dial(t, "sb3")
+		f.New.Dial = slices.Insert(r.dial(t, "sb3"), 2, authEnv+"="+filepath.Join(r.dir, "auth.json"))
 	})
 	b.send(t, "A")
 	b.waitFor(t, "the form as the failed add was", showsAll("Add a host", "fake makes sb2-<6 hex>"))
@@ -123,6 +124,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.send(t, "\x1b")
 	r.edit(t, func(f *rentedFile) { f.run(sb3) })
 	b.waitRow(t, "sb3", "connected", "fake "+sb3)
+	b.waitFor(t, "the toast, and what is next there", showsAll("sb3 connected: N signs Claude in there"))
 	b.waitFor(t, "its kept row gone, b-000000's left", func(s string) bool { return !strings.Contains(s, "▌ "+sb3) && strings.Contains(s, "b-000000") })
 	ids := make([]string, 0, 3)
 	for _, m := range r.read(t).Machines {

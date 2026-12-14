@@ -244,7 +244,8 @@ over ssh -t. attn never reads or copies a credential.`,
 			}
 			told, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), signedInWait)
 			defer cancel()
-			if err := wire.SignedIn(told, h.NodeSocket()); err != nil {
+			// Left or failed, it changed nothing the node would be late to see.
+			if err := wire.SignedIn(told, h.NodeSocket()); err != nil && code == 0 {
 				fmt.Fprintf(d.stderr, "attn: the node here sees the sign-in within 10 minutes: %v\n", err)
 			}
 			if code != 0 {

@@ -126,13 +126,24 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 		t.Errorf("attn new signed out: exit %d\n%s", code, out)
 	}
 
-	// 3. Sign-in, in a terminal.
-	signin := runIn(t, exec.Command(s.bin, "host", "signin", "box"), withTerm(s.env, "xterm-256color"))
-	for deadline := time.Now().Add(30 * time.Second); !signin.wrote("Paste code here"); time.Sleep(100 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("Claude's login there didn't ask for the code; the terminal shows:\n%s", signin.written())
+	// 3. Sign-in, in a terminal: as the board has it first, which reads what it
+	// says through a pipe, with a code that fails.
+	asked := func(a *attached) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); !a.wrote("Paste code here"); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("Claude's login there didn't ask for the code; the terminal shows:\n%s", a.written())
+			}
 		}
 	}
+	signin := runIn(t, exec.Command("/bin/sh", "-c", `"$0" host signin --board -- box 2>&1 | cat`, s.bin), withTerm(s.env, "xterm-256color"))
+	asked(signin)
+	signin.send(t, "wrong\r")
+	if err := signin.exited(t); err != nil || !signin.wrote("OAuth error: invalid code") {
+		t.Errorf("attn host signin --board, the code wrong: %v\n%s", err, signin.written())
+	}
+	signin = runIn(t, exec.Command(s.bin, "host", "signin", "box"), withTerm(s.env, "xterm-256color"))
+	asked(signin)
 	signin.send(t, loginCode+"\r")
 	if err := signin.exited(t); err != nil {
 		t.Fatalf("attn host signin: %v\n%s", err, signin.written())

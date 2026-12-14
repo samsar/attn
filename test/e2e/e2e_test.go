@@ -39,7 +39,7 @@ import (
 // The test binary doubles as the fake claude and as the helper processes
 // that stand in for Claude sessions.
 const (
-	modeEnv   = "ATTN_E2E_MODE"   // "claude", "helper", "hooks" or "opencode"
+	modeEnv   = "ATTN_E2E_MODE"   // "claude", "helper", "hooks", "opencode" or "signin"
 	agentsEnv = "ATTN_E2E_AGENTS" // the fake claude prints this file
 	// A "hooks" helper runs the hooks it reads from hooksEnv's FIFO, one
 	// "<event> <input JSON>" line each, as Claude runs a command hook, and
@@ -63,6 +63,9 @@ const (
 	// With authHangsEnv, the fake claude's auth status writes its pid to
 	// that file and never answers.
 	authHangsEnv = "ATTN_E2E_AUTH_HANGS"
+	// With authEnv, its auth status and login are a host's (hostclaude_test.go),
+	// its sign-in that file.
+	authEnv = "ATTN_E2E_AUTH"
 )
 
 func TestMain(m *testing.M) {
@@ -86,6 +89,8 @@ func TestMain(m *testing.M) {
 		os.Exit(runHooks())
 	case "opencode":
 		os.Exit(runOpenCode())
+	case "signin":
+		os.Exit(fakeHostSignIn())
 	}
 	// Clear the test terminal's own variables: attn's hooks and attn attach
 	// would read your session's id or Rex pane and pass it on. Each test sets
@@ -176,6 +181,9 @@ func fakeClaude() int {
 	case slices.Equal(args, []string{"agents", "--json"}):
 		return fakeAgents()
 	case slices.Equal(args, []string{"auth", "status", "--json"}):
+		if path := os.Getenv(authEnv); path != "" {
+			return fakeAuthStatus(path)
+		}
 		return fakeMacAuth()
 	case len(args) > 0 && args[0] == "-p" && slices.Contains(args, "--json-schema") && os.Getenv(errandsEnv) != "":
 		return fakeErrand(args)

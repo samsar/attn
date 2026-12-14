@@ -127,6 +127,9 @@ type Opener interface {
 	// (synced).
 	InPlace() bool
 	Handover(ctx context.Context, id string, synced bool) (*terminal.Handover, error)
+	// SignIn is attn host signin on host there, which shows what it prints,
+	// ending with ctx; where Handover can't open, nor can it.
+	SignIn(ctx context.Context, host string) (*terminal.Handover, error)
 	// Enter is o on a hosted agent: it goes to the terminal showing it or
 	// opens a new tab. GoTo is Enter on one when the board shows agents in
 	// its place: it goes to the terminal showing it, moving nothing, but

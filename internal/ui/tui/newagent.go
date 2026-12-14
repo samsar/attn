@@ -28,7 +28,9 @@ import (
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
 // Where the daemon holds hosts, tab picks the host it starts on, listing
 // the folders agents ran in there, ~ its home. N in Hosts opens the picker
-// on the host selected, or says why no agent can start there now.
+// on the host selected, or says why no agent can start there now. Where
+// Claude on the host isn't signed in, both N and Enter sign it in first, in
+// the board's own terminal (signin.go).
 
 const (
 	maxPickerWidth = 76
@@ -71,10 +73,12 @@ type folderPicker struct {
 	row, start int
 	// note says why the last Enter started nothing; looking: the picked folder
 	// is being checked and only Esc acts meanwhile; look is that check's number
-	// (Model.looks), which its answer carries.
+	// (Model.looks), which its answer carries. signing: Claude is being signed
+	// in on host, and only Esc acts meanwhile too.
 	note    string
 	looking bool
 	look    int
+	signing bool
 }
 
 // newFolderPicker is the picker on this Mac, whose home is home, over the
@@ -249,23 +253,34 @@ type startedMsg struct {
 
 // onNew opens the folder picker over the screen with the board's folders and
 // reads the archived agents' folders: on this Mac, or, in Hosts (at any
-// level), on the host selected, as tab would pick it; a host no agent can
-// start on now opens nothing, a toast saying why. While an Enter, b or s is
-// in flight it opens nothing and says so, since the new agent opens one at a
-// time with them.
+// level), on the host selected, as tab would pick it, once Claude is signed
+// in there where it isn't; a host no agent can start on now opens nothing, a
+// toast saying why. While an Enter, b or s is in flight it opens nothing and
+// says so, since the new agent opens one at a time with them.
 func (m Model) onNew() (tea.Model, tea.Cmd) {
 	if m.opening != nil {
 		return m.stillOpening()
 	}
-	host := model.HostLocal
-	if m.onHosts() {
-		r := m.hostRowSelected()
-		if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
-			m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
-			return m, nil
-		}
-		host = r.Name
+	if !m.onHosts() {
+		return m.newAgentOn(model.HostLocal)
 	}
+	r := m.hostRowSelected()
+	if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
+		m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
+		return m, nil
+	}
+	if !signsIn(r.Host) {
+		return m.newAgentOn(r.Name)
+	}
+	next, cmd, why := m.signClaudeIn(signIn{host: r.Name, then: signInToPick})
+	if why != "" {
+		next.addToast(toastErr, why)
+	}
+	return next, cmd
+}
+
+// newAgentOn opens the folder picker on host.
+func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
 	if host != model.HostLocal {
 		m.picker.pickHost(host, m.board, m.homeDir)
@@ -319,15 +334,15 @@ func (m Model) onPickerFolders(msg pickerFoldersMsg) (tea.Model, tea.Cmd) {
 
 // onPickerKey handles a key in the picker: Esc closes it; Enter starts an
 // agent in the selected folder once it is checked; ↑/↓ (and ctrl+p/ctrl+n)
-// move; every other key edits the text. While a folder is being checked,
-// only Esc acts.
+// move; every other key edits the text. While a folder is being checked, or
+// Claude signed in, only Esc acts.
 func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := *m.picker
 	switch k := msg.String(); {
 	case k == keys.Esc:
 		m.picker = nil
 		return m, nil
-	case p.looking:
+	case p.looking, p.signing:
 		return m, nil
 	case k == "enter":
 		return m.pickFolder(p)
@@ -349,7 +364,7 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // onPickerPaste pastes into the text, on one line.
 func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
 	p := *m.picker
-	if !p.looking && p.text.paste(text) {
+	if !p.looking && !p.signing && p.text.paste(text) {
 		p.narrow()
 	}
 	m.picker = &p
@@ -358,9 +373,12 @@ func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
 
 // pickFolder checks the selected folder (a stat, off the Update loop) before
 // an agent starts there; a host's folder is its node's to check, as it
-// starts. With none selected, the picker says what it takes.
+// starts, once Claude is signed in there. With none selected, the picker
+// says what it takes.
 func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	switch typed := strings.TrimSpace(p.text.value()); {
+	case p.row < len(p.rows) && m.needsSignIn(p.host):
+		return m.signInThenStart(p)
 	case p.row < len(p.rows) && p.host != model.HostLocal:
 		m.picker = nil
 		dir := p.rows[p.row].path
@@ -388,6 +406,29 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	p.looking, p.look, p.note = true, look, ""
 	m.picker = &p
 	return m, func() tea.Msg { return lookedMsg{look: look, dir: dir, err: lookAt(stat, dir)} }
+}
+
+// needsSignIn reports whether Claude on host, as the board's last read of
+// the hosts has it, says it isn't signed in.
+func (m Model) needsSignIn(host string) bool {
+	r, ok := m.hostNamed(host)
+	return ok && r.State == model.HostConnected && r.SignedOut(model.HarnessClaude)
+}
+
+// signInThenStart signs Claude in on p's host before an agent starts there
+// (onSignInRead), the picker kept as it is; where that can't be, or no agent
+// could start there all the same, the picker says why.
+func (m Model) signInThenStart(p folderPicker) (tea.Model, tea.Cmd) {
+	r, _ := m.hostNamed(p.host)
+	next, cmd, why := m, tea.Cmd(nil), cantStartOn(r.Host)
+	if why != "" {
+		why = "No agent can start on " + p.host + ": " + why
+	} else {
+		next, cmd, why = m.signClaudeIn(signIn{host: p.host, then: signInToStart})
+	}
+	p.note, p.signing = why, why == ""
+	next.picker = &p
+	return next, cmd
 }
 
 // lookAt says why dir can't hold a new agent: gone, not a folder, or
@@ -527,6 +568,8 @@ func (m Model) pickerBox(p folderPicker) string {
 	switch {
 	case p.looking:
 		lines = append(lines, "", subtle.Render("Looking at the folder…"))
+	case p.signing:
+		lines = append(lines, "", subtle.Render("Signing Claude in on "+p.host+"…"))
 	case p.note != "":
 		lines = append(lines, "")
 		for l := range strings.SplitSeq(ansi.Wrap(p.note, w-4, ""), "\n") {

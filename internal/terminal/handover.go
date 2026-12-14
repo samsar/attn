@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,9 @@ import (
 // as it exits on SIGTERM.
 const handoverStop = 2 * time.Second
 
+// attachWords is what a Handover runs, but for a sign-in.
+const attachWords = "attn attach"
+
 // maxSaid caps what the board keeps of attn attach's and tmux's output: a
 // line or two, the last saying why an attach failed.
 const maxSaid = 4 << 10
@@ -45,13 +49,18 @@ const maxSaid = 4 << 10
 // handover, written before After if the terminal is still the size it was
 // drawn at; a terminal resized meanwhile would wrap it, so it gets only
 // the board's next frame, at its new size.
+//
+// One that signs Claude in on a host (SignIn) is the exception: what it
+// prints is for the terminal, which shows it (shown).
 type Handover struct {
 	Before, After string
 	Back          Frame
 
-	cmd  *exec.Cmd
-	out  io.Writer
-	said said
+	what  string // what it runs, for its failure
+	cmd   *exec.Cmd
+	out   io.Writer
+	said  said
+	shown *shown // nil but for a sign-in
 }
 
 // Frame is the sequence that draws a whole frame on a W×H terminal.
@@ -66,7 +75,7 @@ func NewHandover(ctx context.Context, argv []string) *Handover {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: attn's own path and an id attn made, run without a shell
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = handoverStop
-	h := &Handover{cmd: cmd}
+	h := &Handover{what: attachWords, cmd: cmd}
 	cmd.Stdout, cmd.Stderr = &h.said, &h.said
 	return h
 }
@@ -88,13 +97,25 @@ func (h *Handover) Run() error {
 	if err := h.write(h.Before); err != nil {
 		return err
 	}
+	if h.shown != nil {
+		h.shown.out = h.out
+		h.cmd.Stdout, h.cmd.Stderr = h.shown.streams()
+	}
 	loud := quiet(h.cmd.Stdin)
 	ran := h.cmd.Run()
 	err := errors.Join(loud(), h.write(h.back()+h.After))
 	if ran != nil {
-		return errors.Join(&HandoverError{Said: h.said.last(), Err: ran}, err)
+		return errors.Join(&HandoverError{What: h.what, Said: h.why(ran), Err: ran}, err)
 	}
 	return err
+}
+
+// why is what it said last, ending with err, that says why it failed.
+func (h *Handover) why(err error) string {
+	if h.shown != nil {
+		return h.shown.why(err)
+	}
+	return h.said.last()
 }
 
 // quiet stops the terminal r, if it is one, from turning keys into signals
@@ -153,19 +174,21 @@ func (h *Handover) write(seq string) error {
 	return nil
 }
 
-// HandoverError is a failed attn attach in the board's own terminal: Said,
-// the last thing it said (its own words or tmux's), and Err, how it
-// exited.
+// HandoverError is a failed attn attach in the board's own terminal, or
+// the sign-in What names: Said, the last thing it said (its own words,
+// tmux's, ssh's or Claude's), and Err, how it exited.
 type HandoverError struct {
+	What string
 	Said string
 	Err  error
 }
 
 func (e *HandoverError) Error() string {
+	ended := cmp.Or(e.What, attachWords) + ": " + e.Err.Error()
 	if e.Said == "" {
-		return "attn attach: " + e.Err.Error()
+		return ended
 	}
-	return "attn attach: " + e.Err.Error() + ": " + e.Said
+	return ended + ": " + e.Said
 }
 
 func (e *HandoverError) Unwrap() error { return e.Err }

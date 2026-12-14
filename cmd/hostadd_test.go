@@ -606,16 +606,27 @@ func TestDoctorOfAHost(t *testing.T) {
 }
 
 // attn host signin becomes ssh -t to the host, running attn node sign-in
-// claude there, in a terminal alone; an exec host, or a host config.yaml
-// doesn't name, is refused.
+// claude there, in a terminal alone, which for the board (--board) is stdin:
+// it shows what the sign-in prints itself. An exec host, or a host
+// config.yaml doesn't name, is refused.
 func TestHostSignIn(t *testing.T) {
 	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", newFakeSide())
 	if code := c.run("host", "signin", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "run it in a terminal") || len(c.execs) != 0 {
 		t.Errorf("no terminal: exit %d, %s, ran %+v", code, c.stderr.String(), c.execs)
 	}
-	c.term = true
-	if code := c.run("host", "signin", "vm"); code != 0 || len(c.execs) != 1 || c.execs[0].path != "/usr/bin/ssh" ||
-		!slices.Equal(c.execs[0].argv, []string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn", "node", "sign-in", "claude"}) {
+	if code := c.run("host", "signin", "--board", "vm"); code == 0 || len(c.execs) != 0 {
+		t.Errorf("--board, no terminal: exit %d, ran %+v", code, c.execs)
+	}
+	ssh := []string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn", "node", "sign-in", "claude"}
+	c.stdinTerm = true
+	if code := c.run("host", "signin", "vm"); code == 0 || len(c.execs) != 0 {
+		t.Errorf("a terminal for stdin alone: exit %d, ran %+v", code, c.execs)
+	}
+	if code := c.run("host", "signin", "--board", "--", "vm"); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, ssh) {
+		t.Errorf("--board: exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
+	}
+	c.term, c.execs = true, nil
+	if code := c.run("host", "signin", "vm"); code != 0 || len(c.execs) != 1 || c.execs[0].path != ssh[0] || !slices.Equal(c.execs[0].argv, ssh) {
 		t.Errorf("exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
 	}
 	for host, says := range map[string]string{"box": "box is an exec host", "nowhere": "config.yaml names no host nowhere"} {

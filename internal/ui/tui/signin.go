@@ -1,0 +1,253 @@
+package tui
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+// Signing Claude in on a host from the board (docs/ui.md, Hosts): the board
+// hands its terminal to attn host signin, as Enter does to attn attach,
+// where Claude's own sign-in there prints a link and takes the code you
+// paste. N in Hosts does it on a host whose Claude says it isn't signed in,
+// then goes on to the folder picker; so does Enter in the picker, then
+// starting the agent; and a palette row does it alone. Once it ends, the
+// board reads the hosts until that one says how its Claude stands. Of what
+// the sign-in prints, the board keeps at most the line that says why it
+// failed, for its toast.
+
+// signInRow is the palette's row that signs Claude in on the host selected.
+const signInRow = "sign_in"
+
+const (
+	// signInSettles bounds the wait, once a sign-in ended well, for the host
+	// to say so: its node asks Claude again then, which takes a moment there.
+	signInSettles = 10 * time.Second
+	// signInEvery is how often the hosts are read meanwhile.
+	signInEvery = 300 * time.Millisecond
+)
+
+// signInFor is what a sign-in goes on to.
+type signInFor int
+
+const (
+	signInAlone   signInFor = iota
+	signInToPick            // the folder picker, on the host
+	signInToStart           // an agent, in the folder picked
+)
+
+// signIn is a sign-in of Claude on host.
+type signIn struct {
+	host string
+	then signInFor
+}
+
+type (
+	// signedInMsg: the board has its terminal back from the sign-in; err is
+	// why it failed, or that it was left, and held as backMsg's.
+	signedInMsg struct {
+		signIn
+		err  error
+		held bool
+	}
+	// signInReadMsg is the hosts read once it ended with err, as soon as its
+	// host no longer said it was signed out, or the last read of the wait.
+	signInReadMsg struct {
+		signIn
+		hostsRead
+		ended error
+	}
+)
+
+// signsIn reports whether a sign-in from the board is what h's Claude
+// needs: it says it isn't signed in, on a host with a terminal to do it in,
+// which one config.yaml reaches by exec: lacks.
+func signsIn(h model.Host) bool {
+	return h.State == model.HostConnected && h.SignedOut(model.HarnessClaude) && (h.Kind != model.HostKindExec || h.Provider != "")
+}
+
+// signClaudeIn hands the board's terminal to s, one at a time with Enter,
+// o, b, s and N. Where it can't, why says so, and nothing is handed over.
+func (m Model) signClaudeIn(s signIn) (next Model, cmd tea.Cmd, why string) {
+	if !m.disconnectedAt.IsZero() {
+		return m, nil, "The daemon is out of reach: " + cmp.Or(m.keys.says(keys.New, "works"), "signing in works") + " once it's back"
+	}
+	h, err := m.here.SignIn(m.ctx, s.host)
+	switch {
+	case errors.Is(err, terminal.ErrCantOpen):
+		return m, nil, "attn host signin " + s.host + " signs Claude in there: run it in another terminal, as the board can't hand over this one"
+	case err != nil:
+		return m, nil, "Couldn't sign Claude in on " + s.host + ": " + cleanErr(err)
+	}
+	held := m.syncs && m.out != nil
+	h.Before, h.After = signInScreen(s.host), ""
+	if held {
+		h.Before += ansi.ResetModeSynchronizedOutput // the board's frame was held until this one
+	} else {
+		h.After = ansi.ResetModeAltScreenSaveCursor
+	}
+	next, cmd = m.lend(h, "Signing Claude in on "+s.host, held, func(err error) tea.Msg { return signedInMsg{signIn: s, err: err, held: held} })
+	return next, cmd, ""
+}
+
+// signInAlone signs Claude in on host and goes on to nothing.
+func (m Model) signInAlone(host string) (tea.Model, tea.Cmd) {
+	if m.opening != nil {
+		return m.stillOpening()
+	}
+	next, cmd, why := m.signClaudeIn(signIn{host: host, then: signInAlone})
+	if why != "" {
+		next.addToast(toastErr, why)
+	}
+	return next, cmd
+}
+
+// signInScreen begins the sign-in's screen: the alternate one, so nothing of
+// it stays in the terminal's scrollback, saying where you are and the way
+// back.
+func signInScreen(host string) string {
+	return ansi.SetModeAltScreenSaveCursor + ansi.EraseEntireScreen + ansi.CursorHomePosition +
+		ansi.NewStyle().Bold().Styled("Signing Claude in on "+host) + "\r\n" +
+		"Open the link in your browser, then paste the code it gives you here. ctrl+c goes back to the board.\r\n\r\n"
+}
+
+// onSignedIn takes the terminal back, as onBack does, and sees how the
+// host's Claude stands.
+func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
+	fetch := m.takeBack(msg.held)
+	next, read := m.begin("Seeing whether Claude is signed in on "+msg.host, m.readSignIn(msg.signIn, msg.err))
+	return next, tea.Batch(fetch, read)
+}
+
+// readSignIn reads the hosts once s ended: until its host no longer says its
+// Claude is signed out, for signInSettles at most, or, where the sign-in
+// failed or was left (ended), once.
+func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
+	ctx, api := m.ctx, m.api
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, signInSettles)
+		defer cancel()
+		read := hostsRead{err: context.DeadlineExceeded}
+		for {
+			hosts, err := api.Hosts(ctx)
+			if err == nil || read.err != nil {
+				read = hostsRead{hosts, err}
+			}
+			if ended != nil || err == nil && !signedOutOn(hosts.Hosts, s.host) {
+				return signInReadMsg{s, read, ended}
+			}
+			select {
+			case <-ctx.Done():
+				return signInReadMsg{s, read, ended}
+			case <-time.After(signInEvery):
+			}
+		}
+	}
+}
+
+// signedOutOn reports whether host, of hosts, says its Claude isn't signed
+// in.
+func signedOutOn(hosts []model.Host, host string) bool {
+	for _, h := range hosts {
+		if h.Name == host {
+			return h.SignedOut(model.HarnessClaude)
+		}
+	}
+	return false
+}
+
+// onSignInRead goes on to what the sign-in was for, where its host's Claude
+// is signed in now; else you are where you were, told why.
+func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
+	m.endOpening()
+	m.takeRead(msg.hostsRead)
+	var picking *folderPicker
+	if m.picker != nil && m.picker.signing {
+		p := *m.picker
+		p.signing = false
+		picking, m.picker = &p, &p
+	}
+	if kind, why := m.notSignedIn(msg); why != "" {
+		if picking != nil {
+			picking.note = why
+		} else {
+			m.addToast(kind, why)
+		}
+		return m, nil
+	}
+	switch {
+	case msg.then == signInToStart && picking != nil:
+		return m.pickFolder(*picking)
+	case msg.then == signInToPick && m.onHosts() && !m.overlaid():
+		return m.newAgentOn(msg.host)
+	}
+	m.addToast(toastOK, "Claude is signed in on "+msg.host)
+	return m, nil
+}
+
+// notSignedIn says why the host's Claude isn't signed in after msg's
+// sign-in, the hosts read since taken in, or why attn can't tell; "" where it
+// is, or no longer says it isn't.
+func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
+	const cantTell = "attn can't tell whether Claude is signed in on "
+	r, held := m.hostNamed(msg.host)
+	switch {
+	case msg.err != nil && msg.ended == nil:
+		return toastErr, cantTell + msg.host + ": " + cleanErr(msg.err)
+	case msg.err != nil:
+	case !held:
+		return toastErr, "attn holds no " + msg.host + " any more"
+	case r.State != model.HostConnected:
+		return toastErr, cantTell + msg.host + ": " + cantStartOn(r.Host)
+	case !r.SignedOut(model.HarnessClaude):
+		return toastOK, ""
+	case msg.ended == nil:
+		return toastErr, fmt.Sprintf("Claude's sign-in ended well, but %s still says it isn't signed in: attn doctor --host %s says more", msg.host, msg.host)
+	}
+	if h, ok := errors.AsType[*terminal.HandoverError](msg.ended); ok && h.Said != "" {
+		return toastErr, "Couldn't sign Claude in on " + msg.host + ": " + textutil.Clean(h.Said, 200)
+	}
+	return toastInfo, "Claude still isn't signed in on " + msg.host
+}
+
+// ── The palette ─────────────────────────────────────────────────────────
+
+// hostToSignIn is the host the palette signs Claude in on: the one selected
+// in Hosts as it opens, where its Claude needs it, else "".
+func (m Model) hostToSignIn() string {
+	if r := m.hostRowSelected(); m.onHosts() && r.notHeld() == "" && signsIn(r.Host) {
+		return r.Name
+	}
+	return ""
+}
+
+// signInItems is the palette's row that signs Claude in on the host that
+// needed it as the palette opened; none where it needs none. Once the
+// selection has moved off it, or it needs it no more, the row says so.
+func (m Model) signInItems() []paletteItem {
+	name := m.command.signIn
+	if name == "" {
+		return nil
+	}
+	it := newItem(kindAction, signInRow, "Sign in Claude on "+name, "", []string{"login", "log in", "auth", "signin", "account", "host"})
+	it.detail = "here, as attn host signin " + name
+	switch r := m.hostRowSelected(); {
+	case !m.onHosts() || r.Name != name:
+		it.why = "it is no longer selected"
+	case r.State != model.HostConnected:
+		it.why = "it is " + r.StateWords()
+	case m.hostToSignIn() != name:
+		it.why = "Claude no longer says it needs it"
+	}
+	return []paletteItem{it}
+}

@@ -93,21 +93,27 @@ func (m Model) openAgents() (Model, tea.Cmd) {
 func (m Model) everyAgent() table[model.Agent] {
 	rows := m.boardOrder()
 	t := m.agentsTable(rows, slices.ContainsFunc(rows, model.Agent.Remote))
-	t.empty = m.noAgents(m.agentsView.table.search, "no agents yet", true)
+	t.empty = m.noAgents(m.agentsView.table.search, "no agents yet", startsOne)
 	return t
 }
 
+// What N does, as a table of agents with none to show says it.
+const (
+	startsOne     = "starts one"
+	signsClaudeIn = "signs Claude in there"
+)
+
 // noAgents is what a table of agents says with none to show: that its
 // search s matches none, or that the board's search kept does, else none,
-// and, if one can start, how to start one.
-func (m Model) noAgents(s search, none string, canStart bool) string {
+// and what N does, "" where it starts none.
+func (m Model) noAgents(s search, none, starts string) string {
 	switch {
 	case s.on():
 		return "no agents match “" + strings.TrimSpace(s.words()) + "”"
 	case m.searched():
 		return "no agents match the board's search"
 	}
-	if says := m.keys.says(keys.New, "starts one"); canStart && says != "" {
+	if says := m.keys.says(keys.New, starts); starts != "" && says != "" {
 		return none + ": " + says
 	}
 	return none

@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
 )
@@ -341,7 +342,7 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	m.takeRead(msg.hostsRead)
 	if run.err == nil {
 		m.adds = without(m.adds, name)
-		m.addToast(toastOK, name+" added: connected"+said.findings(name))
+		m.addToast(toastOK, m.addedWords(name, said))
 		return m, m.requestFetch()
 	}
 	why := cmp.Or(said.notConnected(), said.cutOff(), said.why, "attn host new ended: "+cleanErr(run.err))
@@ -358,17 +359,31 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	return m, m.requestFetch()
 }
 
+// addedWords is the toast that host name was added, its command having said
+// said, and what is next there: the tmux that starts no agents, else signing
+// Claude in; then what else its doctor found.
+func (m Model) addedWords(name string, said heard) string {
+	r, _ := m.hostNamed(name)
+	switch {
+	case tmuxStartsNone(r.Host):
+		return name + " connected: " + r.Tmux.Words() + said.findings(name, isTmux)
+	case r.SignedOut(model.HarnessClaude) || slices.ContainsFunc(said.toLook, isSignedOut):
+		return name + " connected: " + cmp.Or(m.keys.cap(keys.New), "attn host signin "+name) + " " + signsClaudeIn + said.findings(name, isSignedOut)
+	}
+	return name + " added: connected" + said.findings(name, nil)
+}
+
 // ── What a command says ─────────────────────────────────────────────────
 
 // heard is what an add's command has said by now: its last lines, the host's
 // name taken off those that begin with it; the last of those (last); why it
-// failed (why), its last line as attn's error; and how many of the host's
-// doctor's findings want a look.
+// failed (why), its last line as attn's error; and the host's doctor's
+// findings that want a look.
 type heard struct {
 	lines  []string
 	last   string
 	why    string
-	toLook int
+	toLook []string
 }
 
 // notConnected is why the host isn't connected, where the command ended
@@ -399,12 +414,30 @@ func (s heard) cutOff() string {
 }
 
 // findings is what the toast that host name was added says of its doctor's
-// findings, "" for none to look at.
-func (s heard) findings(name string) string {
-	if s.toLook == 0 {
+// findings, less those it says itself (said, nil for none), "" for none to
+// look at.
+func (s heard) findings(name string, said func(string) bool) string {
+	n := len(s.toLook)
+	if said != nil {
+		n = len(slices.DeleteFunc(slices.Clone(s.toLook), said))
+	}
+	if n == 0 {
 		return ""
 	}
-	return "; attn doctor --host " + name + " has " + countOf(s.toLook, "thing") + " to look at"
+	return "; attn doctor --host " + name + " has " + countOf(n, "thing") + " to look at"
+}
+
+// isTmux reports whether finding, a line of a host's doctor (✗ tmux …), is
+// about its tmux; isSignedOut, that Claude there isn't signed in.
+func isTmux(finding string) bool { return isAbout(finding, "tmux") }
+
+func isSignedOut(finding string) bool {
+	return isAbout(finding, model.HarnessClaude) && strings.Contains(finding, "not signed in")
+}
+
+func isAbout(finding, topic string) bool {
+	words := strings.Fields(finding)
+	return len(words) > 1 && words[1] == topic
 }
 
 // saidSoFar is what an add's command has said, as it says it; news holds
@@ -420,7 +453,7 @@ func (s *saidSoFar) read() heard {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.said
-	out.lines = slices.Clone(out.lines)
+	out.lines, out.toLook = slices.Clone(out.lines), slices.Clone(out.toLook)
 	return out
 }
 
@@ -438,8 +471,8 @@ func (s *saidSoFar) hear(raw []byte, stderr bool) {
 	if own, ok := strings.CutPrefix(line, s.name+": "); ok {
 		line, s.said.last = own, own
 	}
-	if strings.HasPrefix(line, "! ") || strings.HasPrefix(line, "✗ ") {
-		s.said.toLook++
+	if (strings.HasPrefix(line, "! ") || strings.HasPrefix(line, "✗ ")) && len(s.said.toLook) < maxSaid {
+		s.said.toLook = append(s.said.toLook, line)
 	}
 	s.said.lines = append(s.said.lines, line)
 	if over := len(s.said.lines) - maxSaid; over > 0 {
