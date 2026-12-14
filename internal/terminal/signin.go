@@ -2,12 +2,12 @@ package terminal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,12 +19,9 @@ import (
 // Claude's own sign-in. What that prints is yours to read (the link to open,
 // the code asked for), so the terminal shows it as it comes, on the
 // alternate screen, which keeps it out of the terminal's scrollback. Of it
-// the board keeps the last line alone, in memory until the sign-in ends,
-// and tells you it only where it says why the sign-in failed.
-
-// sshFailed is the status ssh exits with for a failure of its own, rather
-// than that of what it ran.
-const sshFailed = 255
+// the board keeps the last line, and attn's own near the end, in memory
+// until the sign-in ends, and tells you one only where it says why the
+// sign-in failed.
 
 // hostName is a host as config.yaml may name it.
 var hostName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -40,20 +37,24 @@ func (h *Here) SignIn(ctx context.Context, host string) (*Handover, error) {
 	if !hostName.MatchString(host) {
 		return nil, fmt.Errorf("%q isn't a host's name", host)
 	}
-	return NewSignIn(ctx, []string{h.Attn, "host", "signin", boardFlag, "--", host}), nil
+	return NewSignIn(ctx, host, []string{h.Attn, "host", "signin", boardFlag, "--", host}), nil
 }
 
-// NewSignIn returns a Handover running argv, a sign-in, whose output the
-// terminal shows.
-func NewSignIn(ctx context.Context, argv []string) *Handover {
+// NewSignIn returns a Handover running argv, a sign-in on host, whose output
+// the terminal shows.
+func NewSignIn(ctx context.Context, host string, argv []string) *Handover {
 	h := NewHandover(ctx, argv)
-	h.what, h.shown = "attn host signin", &shown{}
+	h.shown = &shown{host: host}
 	return h
 }
 
-// shown writes a sign-in's output to the terminal (out), keeping the last
-// line of what each of its stdout and stderr said.
+// signInWords is what a sign-in on a host runs, for its failure.
+const signInWords = "attn host signin"
+
+// shown writes the output of a sign-in on host to the terminal (out),
+// keeping of each of its stdout and stderr what may say why it failed.
 type shown struct {
+	host           string
 	mu             sync.Mutex // its stdout and stderr are written each in a goroutine
 	out            io.Writer
 	stdout, stderr lastLine
@@ -83,42 +84,62 @@ func (s *shown) streams() (stdout, stderr io.Writer) {
 	return stream{s, &s.stdout}, stream{s, &s.stderr}
 }
 
-// why says why the sign-in ended with err: ssh's own last word, where ssh
-// failed; attn's, here or there; or Claude's, where it reads as a failure.
-// "" where none does, as when you left it.
-func (s *shown) why(err error) string {
+// failed is the sign-in's failure, having ended with err: why, in words
+// that are the board's to show, or that you left it.
+func (s *shown) failed(err error) *HandoverError {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	here, there := s.stderr.text(), s.stdout.text()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == sshFailed && here != "" {
-		return here
+	e := &HandoverError{What: signInWords, Err: err}
+	s.stdout.end()
+	s.stderr.end()
+	claude := plain(s.stdout.last)
+	switch own := cmp.Or(s.stderr.own(), s.stdout.own()); {
+	case exitOf(err) == sshFailed:
+		e.Said = sshWhy(s.host, plain(s.stderr.last))
+	case own != "":
+		e.Said = own
+	case failure.MatchString(claude) && wordsAlone(claude):
+		e.Said = claude
+	case failure.MatchString(claude):
+		e.Said = "Claude said why in words that may hold your code or a link: " + s.again() + " shows them"
+	case left(err):
+		e.Left = true
+	default:
+		e.Said = ended(err) + ": " + s.again() + " shows more"
 	}
-	for _, line := range []string{here, there} {
-		if own, ok := strings.CutPrefix(line, "attn: "); ok {
-			return own
-		}
-	}
-	if saysWhy(there) {
-		return there
-	}
-	return ""
+	return e
 }
 
-// failure matches a line that says something failed; private one that may
-// hold a link, an address or what you pasted at a prompt, which the board
-// repeats nowhere.
-var (
-	failure = regexp.MustCompile(`(?i)\b(error|fail(s|ed|ure)?|invalid|expired|denied|refused|rejected|timed out|unable|couldn't|can't|cannot)\b`)
-	private = regexp.MustCompile(`://|@|> |#`)
-)
+// again is the sign-in as you run it yourself, where all it prints stays.
+func (s *shown) again() string { return signInWords + " " + s.host + " in a terminal" }
 
-// saysWhy reports whether line, the last Claude printed, says why its
-// sign-in failed, and nothing private.
-func saysWhy(line string) bool { return failure.MatchString(line) && !private.MatchString(line) }
+// failure matches a line that says something failed.
+var failure = regexp.MustCompile(`(?i)\b(error|fail(s|ed|ure)?|invalid|expired|denied|refused|rejected|timed out|unable|couldn't|can't|cannot)\b`)
 
-// lastLine is the last line of an output that isn't blank, as far as
-// maxSaid.
-type lastLine struct{ last, line []byte }
+// word is a word of a sentence, or a short number: nothing long enough to
+// be a code or a token, nor with what a link, an address or a path has in
+// it.
+var word = regexp.MustCompile(`^["'“‘(]*([A-Za-z][A-Za-z'’-]{0,15}|[0-9]{1,4})["'”’),.:;!?]*$`)
+
+// wordsAlone reports whether line is words alone, which the board may
+// repeat. What Claude's sign-in prints may hold its link, the code pasted at
+// it or your account, in any form: a line with anything else in it stays on
+// the terminal.
+func wordsAlone(line string) bool {
+	return !slices.ContainsFunc(strings.Fields(line), func(w string) bool { return !word.MatchString(w) })
+}
+
+// ownLines is how many lines after one of attn's own it still says why:
+// attn ends a usage error with a line on its help.
+const ownLines = 3
+
+// lastLine is the last line of an output that isn't blank, and the last of
+// attn's own (attn: …) with how many came since, each as far as maxSaid.
+type lastLine struct {
+	last, line []byte
+	attns      string
+	since      int
+}
 
 func (l *lastLine) take(p []byte) {
 	for len(p) > 0 {
@@ -137,18 +158,22 @@ func (l *lastLine) add(p []byte) { l.line = append(l.line, p[:min(len(p), maxSai
 
 // end ends the line, which is the last unless it is blank.
 func (l *lastLine) end() {
-	if plain(l.line) != "" {
+	if said := plain(l.line); said != "" {
 		l.last = append(l.last[:0], l.line...)
+		l.since++
+		if own, ok := strings.CutPrefix(said, "attn: "); ok {
+			l.attns, l.since = own, 0
+		}
 	}
 	l.line = l.line[:0]
 }
 
-// text is the last line, plain: the one not ended yet, unless it is blank.
-func (l *lastLine) text() string {
-	if line := plain(l.line); line != "" {
-		return line
+// own is attn's own last line, if it is among the last few, else "".
+func (l *lastLine) own() string {
+	if l.since > ownLines {
+		return ""
 	}
-	return plain(l.last)
+	return l.attns
 }
 
 // plain is line without escape sequences or space around it.

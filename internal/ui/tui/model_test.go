@@ -902,7 +902,7 @@ func (f *fakeOpener) SignIn(ctx context.Context, host string) (*terminal.Handove
 	if f.inAttnTmux {
 		return nil, terminal.ErrCantOpen
 	}
-	h := terminal.NewSignIn(ctx, []string{"/bin/sh", "-c", f.signs})
+	h := terminal.NewSignIn(ctx, host, []string{"/bin/sh", "-c", f.signs})
 	f.signIns = append(f.signIns, h)
 	return h, nil
 }

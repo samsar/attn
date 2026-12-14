@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -192,6 +193,23 @@ func TestBackFromTheAgent(t *testing.T) {
 		}
 	}
 	golden(t, "back_refused_80x24", send(t, send(t, m, backMsg{agent: race, err: &terminal.HandoverError{Said: "lost server", Err: errors.New("exit status 1")}}), tea.WindowSizeMsg{Width: 80, Height: 24}))
+}
+
+// An agent on a host that ssh didn't reach says so of the host, not how ssh
+// reaches it, as ssh's own line does; one here is told as attn attach said.
+func TestNotShownNamesTheHost(t *testing.T) {
+	h := terminal.NewHandover(t.Context(), []string{"/bin/sh", "-c", `echo "k3y-s3cret@vm.example.invalid: Permission denied (publickey)."; exit 255`})
+	h.SetStdin(strings.NewReader(""))
+	h.SetStdout(&bytes.Buffer{})
+	err := h.Run()
+	for host, want := range map[string]string{
+		"sb6":           "Couldn't show “tidy” here: ssh can't log in to sb6 by itself",
+		model.HostLocal: "Couldn't show “tidy” here: k3y-s3cret@vm.example.invalid: Permission denied (publickey).",
+	} {
+		if got := notShown(model.Agent{Title: "tidy", Host: host}, err); got != want {
+			t.Errorf("on %s: %q, want %q", host, got, want)
+		}
+	}
 }
 
 // placedModel is hostedModel with its agent in place, as the daemon last

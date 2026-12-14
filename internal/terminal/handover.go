@@ -14,6 +14,8 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"golang.org/x/sys/unix"
+
+	"github.com/samsar/attn/internal/terminal/tty"
 )
 
 // The board shows a hosted agent in its own terminal, in place of itself
@@ -56,7 +58,6 @@ type Handover struct {
 	Before, After string
 	Back          Frame
 
-	what  string // what it runs, for its failure
 	cmd   *exec.Cmd
 	out   io.Writer
 	said  said
@@ -75,7 +76,7 @@ func NewHandover(ctx context.Context, argv []string) *Handover {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: attn's own path and an id attn made, run without a shell
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = handoverStop
-	h := &Handover{what: attachWords, cmd: cmd}
+	h := &Handover{cmd: cmd}
 	cmd.Stdout, cmd.Stderr = &h.said, &h.said
 	return h
 }
@@ -93,29 +94,52 @@ func (*Handover) SetStderr(io.Writer) {}
 // it fits and After, whatever attn attach did, keeping the terminal quiet
 // meanwhile (quiet). A failure is a *HandoverError with what it said last
 // and anything that failed after.
+//
+// What you type as attn attach ends is the board's, as a key after ctrl+\
+// is meant to be. What you type as a sign-in ends was typed at it, and is
+// discarded: the board has keys that destroy.
 func (h *Handover) Run() error {
 	if err := h.write(h.Before); err != nil {
 		return err
 	}
+	loud, ran := h.run()
+	err := h.write(h.back() + h.After)
+	if h.shown != nil {
+		discardTyped(h.cmd.Stdin)
+	}
+	err = errors.Join(err, loud())
+	switch {
+	case ran == nil:
+		return err
+	case h.shown != nil:
+		return errors.Join(h.shown.failed(ran), err)
+	}
+	return errors.Join(&HandoverError{Said: h.said.last(), Err: ran}, err)
+}
+
+// run runs attn attach, or the sign-in in the terminal's foreground where
+// the board is in it, until it ends, leaving the terminal quiet until loud.
+func (h *Handover) run() (loud func() error, ran error) {
 	if h.shown != nil {
 		h.shown.out = h.out
 		h.cmd.Stdout, h.cmd.Stderr = h.shown.streams()
+		if f, ok := foregroundOf(h.cmd.Stdin); ok {
+			return f.run(h.cmd)
+		}
 	}
-	loud := quiet(h.cmd.Stdin)
-	ran := h.cmd.Run()
-	err := errors.Join(loud(), h.write(h.back()+h.After))
-	if ran != nil {
-		return errors.Join(&HandoverError{What: h.what, Said: h.why(ran), Err: ran}, err)
-	}
-	return err
+	loud = quiet(h.cmd.Stdin)
+	ran = h.cmd.Run()
+	return loud, ran
 }
 
-// why is what it said last, ending with err, that says why it failed.
-func (h *Handover) why(err error) string {
-	if h.shown != nil {
-		return h.shown.why(err)
+// discardTyped discards what was typed at terminal r, if it is one, and not
+// read yet.
+func discardTyped(r io.Reader) {
+	if f, ok := r.(interface{ Fd() uintptr }); ok {
+		// Where it can't be, r is no terminal, or one that is gone, which loud
+		// says.
+		_ = tty.DiscardInput(f.Fd())
 	}
-	return h.said.last()
 }
 
 // quiet stops the terminal r, if it is one, from turning keys into signals
@@ -135,17 +159,26 @@ func quiet(r io.Reader) (loud func() error) {
 	if err != nil { // not a terminal
 		return noop
 	}
-	q := *found
-	q.Lflag &^= unix.ISIG | unix.ECHO
+	q := quieted(found)
 	if err := term.SetState(f.Fd(), &q); err != nil {
 		return noop
 	}
-	return func() error {
-		if err := term.SetState(f.Fd(), found); err != nil {
-			return fmt.Errorf("put the board's terminal back: %w", err)
-		}
-		return nil
+	return func() error { return restore(f.Fd(), found) }
+}
+
+// quieted is found with no key a signal, and none echoed.
+func quieted(found *term.State) term.State {
+	q := *found
+	q.Lflag &^= unix.ISIG | unix.ECHO
+	return q
+}
+
+// restore puts terminal fd's modes back as found.
+func restore(fd uintptr, found *term.State) error {
+	if err := term.SetState(fd, found); err != nil {
+		return fmt.Errorf("put the board's terminal back: %w", err)
 	}
+	return nil
 }
 
 // back returns Back's frame if the terminal is still the size it was drawn
@@ -176,11 +209,24 @@ func (h *Handover) write(seq string) error {
 
 // HandoverError is a failed attn attach in the board's own terminal, or
 // the sign-in What names: Said, the last thing it said (its own words,
-// tmux's, ssh's or Claude's), and Err, how it exited.
+// tmux's or ssh's), and Err, how it exited. For a sign-in, Said is why it
+// failed, in words that are the board's to show, and is never empty but for
+// one you left (Left).
 type HandoverError struct {
 	What string
 	Said string
+	Left bool
 	Err  error
+}
+
+// Why is why attn attach failed, as the board may say it of an agent on
+// host ("" on this Mac): Said, but for ssh's words, which name the host as
+// ssh reaches it (sshWhy).
+func (e *HandoverError) Why(host string) string {
+	if host != "" && exitOf(e.Err) == sshFailed {
+		return sshWhy(host, e.Said)
+	}
+	return e.Said
 }
 
 func (e *HandoverError) Error() string {

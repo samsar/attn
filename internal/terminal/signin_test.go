@@ -3,7 +3,8 @@ package terminal
 import (
 	"bytes"
 	"errors"
-	"os/exec"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -38,31 +39,45 @@ func TestHereSignIn(t *testing.T) {
 }
 
 // The terminal shows what a sign-in prints, as it prints it, between Before
-// and After. Why it failed is attn's own word, there or here, ssh's where
-// ssh failed, or Claude's last line where it reads as a failure; nothing
+// and After. Why it failed is attn's own word, there or here, why ssh failed,
+// how it ended, or Claude's last line where that is words alone; nothing
 // else Claude printed comes to the board: not its link, its prompt, the code
 // pasted at it, nor an address.
 func TestSignInHandover(t *testing.T) {
-	const link, code = "https://claude.invalid/oauth/authorize?e2e", "pasted-code"
+	const link, code = "https://claude.invalid/oauth/authorize?e2e", "Zm9vYmFyYmF6cXV4#c3RhdGU"
+	const again = "attn host signin sb6 in a terminal"
+	const withheld = "Claude said why in words that may hold your code or a link: " + again + " shows them"
 	asks := `printf 'Use the url below to sign in:\r\n\r\n` + link + `\r\n\r\nPaste code here if prompted > '; `
 	for _, tt := range []struct {
 		name, script, said string
-		exit               int
+		left               bool
 	}{
-		{"signed in", asks + `printf '` + code + `\r\n\r\nLogin successful.\r\n'`, "", 0},
-		{"left at the prompt", asks + `exit 1`, "", 1},
-		{"left, the code typed", asks + `printf '` + code + `\r\n'; exit 130`, "", 130},
-		{"a code that failed", asks + `printf '` + code + `\r\n\r\n\033[31mOAuth error: invalid code\033[39m\r\n'; exit 1`, "OAuth error: invalid code", 1},
-		{"a failure not ended by a line", asks + `printf 'x\r\nLogin failed'; exit 1`, "Login failed", 1},
-		{"a failure naming a link", `echo "couldn't open ` + link + `"; exit 1`, "", 1},
-		{"a failure naming an address", `echo "someone@example.invalid was denied"; exit 1`, "", 1},
-		{"no claude there", `printf "attn: claude isn't on the login PATH here: install Claude Code\r\n"; exit 1`, "claude isn't on the login PATH here: install Claude Code", 1},
-		{"attn's refusal here", `echo "attn: sb6: asleep since 10:42" >&2; exit 1`, "sb6: asleep since 10:42", 1},
-		{"ssh failing", asks + `echo "client_loop: send disconnect: Broken pipe" >&2; exit 255`, "client_loop: send disconnect: Broken pipe", 255},
-		{"ssh's aside, then left", `echo "mux_client_request_session: session request failed" >&2; ` + asks + `exit 1`, "", 1},
+		{"signed in", asks + `printf '` + code + `\r\n\r\nLogin successful.\r\n'`, "", false},
+		{"left at the prompt", asks + `exit 1`, "", true},
+		{"left, the code typed", asks + `printf '` + code + `\r\n'; exit 130`, "", true},
+		{"left by a signal", asks + `kill -INT $$`, "", true},
+		{"ssh's aside, then left", `echo "mux_client_request_session: session request failed" >&2; ` + asks + `exit 1`, "", true},
+		{"a code that failed", asks + `printf '` + code + `\r\n\r\n\033[31mOAuth error: invalid code\033[39m\r\n'; exit 1`, "OAuth error: invalid code", false},
+		{"a failure in a sentence", `echo "Login failed: Request failed with status code 400 (it's expired)."; exit 1`, "Login failed: Request failed with status code 400 (it's expired).", false},
+		{"a failure not ended by a line", asks + `printf 'x\r\nLogin failed'; exit 1`, "Login failed", false},
+		{"a failure naming a link", `echo "couldn't open ` + link + `"; exit 1`, withheld, false},
+		{"a failure naming a link without its scheme", `echo "couldn't open claude.invalid/oauth/authorize?code=e2e"; exit 1`, withheld, false},
+		{"a failure naming a query", `echo "invalid request: code=e2e"; exit 1`, withheld, false},
+		{"a failure naming the code", `echo "Invalid code: ` + code + `"; exit 1`, withheld, false},
+		{"a failure naming a long word", `echo "Invalid code: ABCDEFGHIJKLMNOPQRSTUVWXYZ"; exit 1`, withheld, false},
+		{"a failure naming a number too long to be a status", `echo "Invalid code: 12345678"; exit 1`, withheld, false},
+		{"a failure naming an address", `echo "someone@example.invalid was denied"; exit 1`, withheld, false},
+		{"no claude there", `printf "attn: claude isn't on the login PATH here: install Claude Code\r\n"; exit 1`, "claude isn't on the login PATH here: install Claude Code", false},
+		{"attn's refusal here", `echo "attn: sb6: asleep since 10:42" >&2; exit 1`, "sb6: asleep since 10:42", false},
+		{"attn's refusal, and its help", `printf "attn: unknown flag: --board\nRun 'attn host signin --help' for usage.\n" >&2; exit 2`, "unknown flag: --board", false},
+		{"attn's word long before", `echo "attn: one"; ` + asks + `echo two; echo three; exit 1`, "", true},
+		{"another status", asks + `exit 127`, "it ended with exit status 127: " + again + " shows more", false},
+		{"ended by a signal", asks + `kill -KILL $$`, "it was ended by a signal (killed): " + again + " shows more", false},
+		{"ssh failing", asks + `echo "client_loop: send disconnect: Broken pipe" >&2; exit 255`, "ssh lost its connection to sb6", false},
+		{"ssh failing, saying nothing", asks + `exit 255`, "ssh to sb6 failed: attn doctor --host sb6 looks into it", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewSignIn(t.Context(), []string{"/bin/sh", "-c", tt.script})
+			h := NewSignIn(t.Context(), "sb6", []string{"/bin/sh", "-c", tt.script})
 			h.Before, h.After = "<before>", "<after>"
 			var out bytes.Buffer
 			h.SetStdin(strings.NewReader(""))
@@ -74,21 +89,82 @@ func TestSignInHandover(t *testing.T) {
 			if !began || !ended || strings.Contains(tt.script, link) && !strings.Contains(shown, link) {
 				t.Errorf("the terminal shows %q", out.String())
 			}
-			if tt.exit == 0 {
+			if tt.said == "" && !tt.left {
 				if err != nil {
 					t.Errorf("Run = %v", err)
 				}
 				return
 			}
 			herr, ok := errors.AsType[*HandoverError](err)
-			exit, exited := errors.AsType[*exec.ExitError](err)
-			if !ok || herr.Said != tt.said || !exited || exit.ExitCode() != tt.exit || !strings.HasPrefix(err.Error(), "attn host signin: ") {
-				t.Errorf("Run = %v, want why %q and exit %d", err, tt.said, tt.exit)
+			if !ok || herr.Said != tt.said || herr.Left != tt.left || !strings.HasPrefix(err.Error(), "attn host signin: ") {
+				t.Fatalf("Run = %v, want why %q, left %v", err, tt.said, tt.left)
 			}
-			if words := err.Error(); strings.Contains(words, link) || strings.Contains(words, code) {
-				t.Errorf("the error tells what Claude printed: %q", words)
+			if strings.ContainsAny(herr.Said, "@=?#/") || strings.Contains(herr.Said, code) {
+				t.Errorf("the board is told what Claude printed: %q", herr.Said)
 			}
 		})
+	}
+}
+
+// A sign-in that never ran says so.
+func TestSignInCantStart(t *testing.T) {
+	h := NewSignIn(t.Context(), "sb6", []string{filepath.Join(t.TempDir(), "attn"), "host", "signin"})
+	var out bytes.Buffer
+	h.After = "<after>"
+	h.SetStdin(strings.NewReader(""))
+	h.SetStdout(&out)
+	herr, ok := errors.AsType[*HandoverError](h.Run())
+	if !ok || herr.Left || !strings.HasPrefix(herr.Said, "it didn't start: ") || !strings.Contains(herr.Said, "no such file or directory") || !errors.Is(herr, fs.ErrNotExist) {
+		t.Errorf("Run = %+v", herr)
+	}
+	if out.String() != "<after>" {
+		t.Errorf("the terminal shows %q", out.String())
+	}
+}
+
+// Why ssh failed is told of the host as attn names it: ssh's own line names
+// it by its destination, or the address that stands for, which is never
+// shown of a provider's machine. attn attach's, of an agent there, is told
+// the same way, and otherwise as attn or tmux said it.
+func TestSSHWhy(t *testing.T) {
+	const user, addr = "k3y-s3cret", "vm-0a1b2c.example.invalid"
+	for said, want := range map[string]string{
+		user + "@" + addr + ": Permission denied (publickey).":                                 "ssh can't log in to sb6 by itself",
+		"Received disconnect from 192.0.2.7 port 22:2: Too many authentication failures":       "ssh can't log in to sb6 by itself",
+		"ssh: Could not resolve hostname " + addr + ": nodename nor servname provided":         "ssh couldn't reach sb6: no such address",
+		"ssh: connect to host " + addr + " port 22: Connection refused":                        "ssh couldn't reach sb6: the connection was refused",
+		"ssh: connect to host " + addr + " port 22: Operation timed out":                       "ssh couldn't reach sb6: it didn't answer in time",
+		"ssh: connect to host closed.example.invalid port 22: Operation timed out":             "ssh couldn't reach sb6: it didn't answer in time",
+		"ssh: connect to host " + addr + " port 22: No route to host":                          "ssh couldn't reach sb6: no way there from this network",
+		"ssh: connect to host " + addr + " port 22: Network is unreachable":                    "ssh couldn't reach sb6: no way there from this network",
+		"Host key verification failed.":                                                        "ssh won't take sb6's host key, new to it or changed",
+		"No ED25519 host key is known for " + addr + " and you have requested strict checking": "ssh won't take sb6's host key, new to it or changed",
+		"Connection closed by 192.0.2.7 port 22":                                               "ssh lost its connection to sb6",
+		"Timeout, server " + addr + " not responding.":                                         "ssh lost its connection to sb6",
+		"client_loop: send disconnect: Broken pipe":                                            "ssh lost its connection to sb6",
+		"Bad owner or permissions on /Users/" + user + "/.ssh/config":                          "ssh to sb6 failed: attn doctor --host sb6 looks into it",
+		"": "ssh to sb6 failed: attn doctor --host sb6 looks into it",
+	} {
+		h := NewSignIn(t.Context(), "sb6", []string{"/bin/sh", "-c", `printf '%s\r\n' "$0" >&2; exit 255`, said})
+		h.SetStdin(strings.NewReader(""))
+		h.SetStdout(&bytes.Buffer{})
+		h.SetStderr(&bytes.Buffer{})
+		herr, ok := errors.AsType[*HandoverError](h.Run())
+		if !ok || herr.Said != want || strings.Contains(herr.Error(), user) || strings.Contains(herr.Error(), addr) {
+			t.Errorf("a sign-in, ssh saying %q: %v, want %q", said, herr, want)
+		}
+
+		a := NewHandover(t.Context(), []string{"/bin/sh", "-c", `printf '%s\r\n' "$0"; exit 255`, said})
+		a.SetStdin(strings.NewReader(""))
+		a.SetStdout(&bytes.Buffer{})
+		herr, ok = errors.AsType[*HandoverError](a.Run())
+		if !ok || herr.Why("sb6") != want || herr.Why("") != herr.Said {
+			t.Errorf("attn attach, ssh saying %q: %q, want %q", said, herr.Why("sb6"), want)
+		}
+	}
+	own := &HandoverError{Said: "a-000000000002 has ended", Err: errors.New("exit status 1")}
+	if got := own.Why("sb6"); got != own.Said {
+		t.Errorf("attn's own words on sb6: %q", got)
 	}
 }
 
@@ -108,7 +184,7 @@ func TestSignInKeepsALine(t *testing.T) {
 	if _, err := stdout.Write([]byte("\nfirst\n\n  \nlast\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.stdout.text(); got != "last" || len(s.stdout.line) != 0 {
+	if got := plain(s.stdout.last); got != "last" || len(s.stdout.line) != 0 {
 		t.Errorf("the last line is %q", got)
 	}
 }

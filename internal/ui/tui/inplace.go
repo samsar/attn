@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 
 	tea "charm.land/bubbletea/v2"
@@ -136,11 +137,15 @@ func (m Model) onRedrawn() (tea.Model, tea.Cmd) {
 }
 
 // notShown says why the board couldn't show a in its place: attn attach's
-// last words (its own or tmux's), else how it ended.
+// last words (its own or tmux's), or why ssh to its host failed, else how it
+// ended.
 func notShown(a model.Agent, err error) string {
-	why := cleanErr(err)
-	if h, ok := errors.AsType[*terminal.HandoverError](err); ok && h.Said != "" {
-		why = textutil.Clean(h.Said, 200)
+	why, host := cleanErr(err), ""
+	if a.Remote() {
+		host = a.Host
+	}
+	if h, ok := errors.AsType[*terminal.HandoverError](err); ok {
+		why = cmp.Or(textutil.Clean(h.Why(host), 200), why)
 	}
 	return "Couldn't show " + quote(a.Title) + " here: " + why
 }
