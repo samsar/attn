@@ -3,3 +3,6 @@ standalone on: host new sb3 exe --option standalone=true --hooks
 standalone on, hooks off: host new sb3 exe --option standalone=true
 at the fake provider: host new sb3 fake --hooks
 standalone turned on at exe, then the fake provider: host new sb3 fake --hooks
+by ssh: host add vm ssh dev@vm.example --hooks
+by ssh, hooks off: host add vm ssh dev@vm.example
+standalone turned on at exe, then by ssh: host add vm ssh ssh://dev@vm.example:2222 --hooks

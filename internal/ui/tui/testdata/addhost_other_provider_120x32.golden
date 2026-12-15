@@ -6,11 +6,11 @@
  │  NAME    STATE     ▌                                                                                               │ 
  │▌ local   connected ▌ Add a host  a new machine, with attn put on it                                                │ 
  │  box     connected ▌                                                                           s log               │ 
- │  lab     offline 1h▌ name        sb3                                                           t to host lab.exam… │ 
+ │  lab     offline 1h▌ name         sb3                                                          t to host lab.exam… │ 
  │  gpu     refused   ▌                                                                           led: the node exit… │ 
- │  edge    upgrading ▌ machine     ‹ a new one at fake ›                                          build              │ 
- │  fresh   connected ▌ hooks       ◼ attn's hooks in Claude's settings there, so each turn       signed in · tmux 3… │ 
- │  ci      connected ▌               reaches the board at once                                                       │ 
+ │  edge    upgrading ▌ machine      ‹ a new one at fake ›                                         build              │ 
+ │  fresh   connected ▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn      signed in · tmux 3… │ 
+ │  ci      connected ▌                reaches the board at once                                                      │ 
  │  vm      connected ▌                                                                                               │ 
  │                    ▌ fake makes sb3-<6 hex>, tagged as attn's (3 at most), and attn puts                           │ 
  │                    ▌ itself there                                                                                  │ 

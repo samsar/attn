@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
 	_ "modernc.org/sqlite"
 
 	"github.com/samsar/attn/internal/home"
@@ -51,7 +53,8 @@ const (
 // take from another home moves the node to it, this home's daemon then
 // refused, and back; attn host remove asks first, then leaves nothing of
 // attn's there, the rest of the home byte for byte as it was, and nothing
-// of the host on this Mac.
+// of the host on this Mac. Then A in the board's Hosts adds it again by
+// ssh, once ssh knows its host key (addFromHosts).
 func TestAnSSHHost(t *testing.T) {
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
@@ -145,6 +148,94 @@ func TestAnSSHHost(t *testing.T) {
 	}
 	s.connectedOn(t, s.linux)
 	s.remove(t, before)
+	s.addFromHosts(t)
+}
+
+// addFromHosts adds vm, reached as dev@box, with attn's hooks, from the
+// board's Hosts: while ssh doesn't know box's host key, the add fails, its
+// why naming ssh dev@box once, and leaves nothing there or here; with the
+// key known again, A on its row tries again, and vm is connected, attn's
+// hooks in Claude's settings there. attn host remove then leaves the home,
+// those settings included, as it was.
+func (s *sshBox) addFromHosts(t *testing.T) {
+	t.Helper()
+	const settings = "/home/dev/.claude/settings.json"
+	appendTo(t, s.config, "Host exe.dev *.exe.xyz\n  ProxyCommand false\n")
+	s.box.run(t, "install", "-d", "-m", "700", "-o", "dev", "-g", "dev", filepath.Dir(settings))
+	s.box.write(t, settings, "{\n  \"theme\": \"dark\"\n}\n")
+	s.box.run(t, "sh", "-c", "chown dev:dev "+settings+" && chmod 600 "+settings)
+	before, claude := s.homeListing(t), s.box.run(t, "cat", settings)
+	known, err := os.ReadFile(s.known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.known, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b.waitFor(t, "the board", showsAll("? keys"))
+	b.send(t, "3")
+	b.waitRow(t, model.HostLocal, "connected")
+	b.send(t, "A")
+	b.waitFor(t, "the form", showsAll("Add a host", "‹ a new one at exe ›"))
+	b.send(t, "vm\t\x1b[C\tdev@box")
+	b.waitFor(t, "the form by ssh", showsAll("‹ one you reach by ssh ›", "destination dev@box", "attn puts itself on dev@box over your ssh, and holds it as vm"))
+	b.send(t, "\r")
+	b.waitRow(t, "vm", "failed", "dev@box", "looking at the host: needs you")
+	b.waitFor(t, "the toast to go", func(screen string) bool { return !strings.Contains(screen, "Couldn't add vm") })
+	b.send(t, "d")
+	b.waitFor(t, "its details", showsAll("fix A, with vm selected, tries again", "machine one you reach by ssh", "location ssh dev@box"))
+	_, details, _ := strings.Cut(detailsText(ansi.Strip(b.emu.Render())), " why ")
+	why, _, _ := strings.Cut(details, " fix ")
+	if !strings.Contains(why, "ssh doesn't know dev@box's host key") || !strings.HasSuffix(why, "run ssh dev@box once by hand to check and accept it") ||
+		strings.Count(why, "ssh dev@box") != 1 {
+		t.Errorf("the failed add's why: %q", why)
+	}
+	s.noAttnThere(t, before)
+	if got, err := os.ReadFile(s.h.Config()); err != nil || strings.Contains(string(got), "vm") {
+		t.Errorf("config.yaml after the add failed: %q, %v", got, err)
+	}
+
+	if err := os.WriteFile(s.known, known, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, "\x1b")
+	b.waitRow(t, "vm", "failed")
+	b.send(t, "A")
+	b.waitFor(t, "the form again", showsAll("name vm", "‹ one you reach by ssh ›", "destination dev@box", "hooks ◼"))
+	b.send(t, "\r")
+	b.waitRow(t, "vm", "adding", "dev@box")
+	if h := hostWithin(t, s.bin, s.env, "vm", model.HostConnected, 3*time.Minute); h.Kind != model.HostKindSSH || h.SSH != "dev@box" {
+		t.Errorf("vm added from Hosts: %+v", h)
+	}
+	b.waitRow(t, "vm", "connected", "dev@box")
+	b.waitFor(t, "the toast", showsAll("vm added: connected"))
+	b.send(t, "\x03")
+	if err := b.exited(t); err != nil {
+		t.Errorf("the board ended: %v", err)
+	}
+	if hooks := s.box.run(t, "cat", settings); !strings.Contains(hooks, `"theme": "dark"`) || !strings.Contains(hooks, "/home/dev/.attn/bin/attn hook Stop") {
+		t.Errorf("Claude's settings on vm:\n%s", hooks)
+	}
+
+	if out, code := s.attn(t, "host", "remove", "vm", "--yes"); code != 0 || !strings.Contains(out, "vm: attn's hooks taken out of "+settings) {
+		t.Fatalf("attn host remove vm: exit %d\n%s", code, out)
+	}
+	if got := s.box.run(t, "cat", settings); got != claude {
+		t.Errorf("Claude's settings after the remove:\n%s\nwere\n%s", got, claude)
+	}
+	s.noAttnThere(t, before)
+}
+
+// detailsText is a details screen's text inside its box, its lines joined
+// by a space, runs of spaces one.
+func detailsText(screen string) string {
+	var lines []string
+	for line := range strings.SplitSeq(screen, "\n") {
+		lines = append(lines, strings.Trim(line, " │"))
+	}
+	return oneSpace(strings.Join(lines, " "))
 }
 
 // The same container with systemd as its init, lingering on and no user

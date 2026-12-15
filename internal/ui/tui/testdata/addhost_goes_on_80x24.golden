@@ -4,13 +4,13 @@
   ▌                                                                             
  ╭▌ Add a host  a new machine, with attn put on it                            ╮ 
  │▌                                                                           │ 
- │▌ name        sb9                                                           │ 
+ │▌ name         sb9                                                          │ 
  │▌                                                                           │ 
- │▌ machine     a new one at exe                                              │ 
- │▌ standalone  ◻ billed by the second while it runs, not for CPU and memory  │ 
- │▌               while paused; your plan must allow it                       │ 
- │▌ hooks       ◼ attn's hooks in Claude's settings there, so each turn       │ 
- │▌               reaches the board at once                                   │ 
+ │▌ machine      ‹ a new one at exe ›                                         │ 
+ │▌ standalone   ◻ billed by the second while it runs, not for CPU and        │ 
+ │▌                memory while paused; your plan must allow it               │ 
+ │▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn      │ 
+ │▌                reaches the board at once                                  │ 
  │▌                                                                           │ 
  │▌ exe's sb9-0a1b2c, which attn made before, goes on: nothing new is made    │ 
  │▌                                                                           │ 

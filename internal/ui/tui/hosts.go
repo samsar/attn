@@ -512,18 +512,18 @@ func (m Model) hostsFoot() []string {
 	return nil
 }
 
-// howToAdd is what adds a host, from here and as a command.
+// howToAdd is what adds a host from here, and which.
 func (m Model) howToAdd() string {
 	makers := m.makers()
 	names := make([]string, len(makers))
 	for i, p := range makers {
 		names[i] = p.Name
 	}
-	if len(names) == 0 {
-		return "attn host add <name> ssh <destination> puts attn on a Linux host"
+	which := bySSH
+	if len(names) > 0 {
+		which = "a new machine at " + strings.Join(names, " or ") + ", or " + bySSH
 	}
-	return m.addKey() + " makes a new machine at " + strings.Join(names, " or ") +
-		" and puts attn there · attn host add <name> ssh <destination> puts attn on one you have"
+	return m.addKey() + " adds a host: " + which
 }
 
 // agentsAt is the board's agents on r, none on one the daemon doesn't hold:
@@ -667,22 +667,22 @@ func (m Model) rowStatus(r hostRow) string {
 	case r.add != nil && r.add.failed != "":
 		return lipgloss.NewStyle().Foreground(m.pal.errored).Render(r.add.failed)
 	case r.add != nil:
-		return subtle.Render(cmp.Or(r.add.said.last, "starting attn host new"))
+		return subtle.Render(cmp.Or(r.add.said.last, "starting "+r.add.command()))
 	case r.act != nil:
 		return subtle.Render(r.act.status())
 	}
 	return m.hostStatus(r.Host)
 }
 
-// rowLocation is r's LOCATION: a host's (locationOf); an add's provider;
-// the provider of a machine no host holds and where it says it is, less the
-// machine's name, which is its row's.
+// rowLocation is r's LOCATION: a host's (locationOf); an add's provider or
+// destination; the provider of a machine no host holds and where it says it
+// is, less the machine's name, which is its row's.
 func rowLocation(r hostRow) string {
 	switch {
 	case r.unheld != nil:
 		return strings.TrimSpace(r.Provider + " " + strings.TrimSpace(strings.TrimPrefix(r.unheld.Location, r.unheld.Machine)))
 	case r.add != nil:
-		return r.Provider
+		return r.add.location()
 	}
 	return locationOf(r.Host)
 }
@@ -773,18 +773,28 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 	d := m.newDetails(w)
 	text, subtle := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle)
 	if a.failed != "" {
+		fix := fmt.Sprintf("%s, with %s selected, tries again", m.addKey(), a.name)
+		if a.dest == "" {
+			fix += ", taking up a machine " + a.provider + " made for it"
+		}
 		d.add("why", a.failed, lipgloss.NewStyle().Foreground(m.pal.errored))
-		d.add("fix", fmt.Sprintf("%s, with %s selected, tries again, taking up a machine %s made for it", m.addKey(), a.name, a.provider), text)
+		d.add("fix", fix, text)
 	} else {
 		d.add("state", "adding since "+clock(a.since), subtle)
 	}
 	machine := "a new one at " + a.provider
-	if a.goesOn != "" {
+	switch {
+	case a.dest != "":
+		machine = bySSH
+	case a.goesOn != "":
 		machine = a.provider + "'s " + a.goesOn + ", which attn made before"
-	} else if len(a.flags) > 0 {
+	case len(a.flags) > 0:
 		machine += " · " + strings.Join(a.flags, " · ")
 	}
 	d.add("machine", machine, text)
+	if a.dest != "" {
+		d.add("location", "ssh "+a.dest, text)
+	}
 	hooks := "no"
 	if a.hooks {
 		hooks = "yes"

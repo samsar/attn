@@ -285,6 +285,8 @@ vm: kept by systemd (attn-node.service); lingering is on
 vm: added to config.yaml; restarted the daemon; vm connected
 ```
 
+On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the destination, and the board runs `attn host add`, the host's row saying each step and, should it fail, why and what to do first.
+
 - **The destination** is as ssh takes it: an alias of your `~/.ssh/config`, `user@host`, or `ssh://user@host:port`. Your ssh config's ProxyJump, keys and Tailscale names apply. A `+` in the user is fine as `user@host` (`vm+box@vm.exe.xyz`, as exe.dev gives it); in the `ssh://` form ssh reads a `+` as a space. The host is Linux on x86_64 or aarch64.
 - **attn's ssh** is `/usr/bin/ssh` in batch mode, through a ControlMaster of attn's (`~/.attn/ssh/`). It never asks for a password or passphrase and never accepts a host key for you: run `ssh <destination>` once by hand first, or add your key to your agent. The one exception is a provider's VM attn made itself, below. It forwards nothing (no agent, X11, ports or environment) and asks for no tty.
 - **What it puts there:** `~/.attn` (0700): the build, pushed gzipped and checked by its SHA-256 there, in `builds/<16 hex>/`, `bin/attn` linking to it, the node's own state, and `node/install.json`. Nothing outside `~/.attn` but lingering, if you say yes. It refuses a `~/.attn` that isn't attn's, another OS or architecture, too little room, a node another host already reaches, and a node another attn put there (`attn host take` makes it this Mac's). Run again, it puts right what it finds wrong.

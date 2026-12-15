@@ -4,11 +4,11 @@
   ▌                                                                             
  ╭▌ Add a host  a new machine, with attn put on it                            ╮ 
  │▌                                                                           │ 
- │▌ name        sb3                                                           │ 
+ │▌ name         sb3                                                          │ 
  │▌                                                                           │ 
- │▌ machine     ‹ a new one at fake ›                                         │ 
- │▌ hooks       ◼ attn's hooks in Claude's settings there, so each turn       │ 
- │▌               reaches the board at once                                   │ 
+ │▌ machine      ‹ a new one at fake ›                                        │ 
+ │▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn      │ 
+ │▌                reaches the board at once                                  │ 
  │▌                                                                           │ 
  │▌ fake makes sb3-<6 hex>, tagged as attn's (3 at most), and attn puts       │ 
  │▌ itself there                                                              │ 

@@ -6,13 +6,13 @@
  │  NAME    STATE     ▌                                                                                               │ 
  │▌ local   connected ▌ Add a host  a new machine, with attn put on it                                                │ 
  │  box     connected ▌                                                                           s log               │ 
- │  lab     offline 1h▌ name          lower-case letters, digits and -                            t to host lab.exam… │ 
+ │  lab     offline 1h▌ name           lower-case letters, digits and -                           t to host lab.exam… │ 
  │  gpu     refused   ▌                                                                           led: the node exit… │ 
- │  edge    upgrading ▌ machine     a new one at exe                                               build              │ 
- │  fresh   connected ▌ standalone  ◻ billed by the second while it runs, not for CPU and memory  signed in · tmux 3… │ 
- │  ci      connected ▌               while paused; your plan must allow it                                           │ 
- │  vm      connected ▌ hooks       ◼ attn's hooks in Claude's settings there, so each turn                           │ 
- │                    ▌               reaches the board at once                                                       │ 
+ │  edge    upgrading ▌ machine      ‹ a new one at exe ›                                          build              │ 
+ │  fresh   connected ▌ standalone   ◻ billed by the second while it runs, not for CPU and        signed in · tmux 3… │ 
+ │  ci      connected ▌                memory while paused; your plan must allow it                                   │ 
+ │  vm      connected ▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn                          │ 
+ │                    ▌                reaches the board at once                                                      │ 
  │                    ▌                                                                                               │ 
  │                    ▌ exe makes <name>-<6 hex>, tagged as attn's (3 at most), and attn puts                         │ 
  │                    ▌ itself there                                                                                  │ 

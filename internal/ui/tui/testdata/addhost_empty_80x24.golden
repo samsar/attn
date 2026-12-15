@@ -4,13 +4,13 @@
   ▌                                                                             
  ╭▌ Add a host  a new machine, with attn put on it                            ╮ 
  │▌                                                                           │ 
- │▌ name          lower-case letters, digits and -                            │ 
+ │▌ name           lower-case letters, digits and -                           │ 
  │▌                                                                           │ 
- │▌ machine     a new one at exe                                              │ 
- │▌ standalone  ◻ billed by the second while it runs, not for CPU and memory  │ 
- │▌               while paused; your plan must allow it                       │ 
- │▌ hooks       ◼ attn's hooks in Claude's settings there, so each turn       │ 
- │▌               reaches the board at once                                   │ 
+ │▌ machine      ‹ a new one at exe ›                                         │ 
+ │▌ standalone   ◻ billed by the second while it runs, not for CPU and        │ 
+ │▌                memory while paused; your plan must allow it               │ 
+ │▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn      │ 
+ │▌                reaches the board at once                                  │ 
  │▌                                                                           │ 
  │▌ exe makes <name>-<6 hex>, tagged as attn's (3 at most), and attn puts     │ 
  │▌ itself there                                                              │ 

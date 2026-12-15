@@ -16,22 +16,31 @@ import (
 )
 
 // The form that adds a host (docs/ui.md, Hosts): A in Hosts, or the
-// palette's Add a host, asks for a new machine at a provider, every field
-// in sight at once, and Enter has attn host new make it and put attn there
-// (hostadds.go). A name that can't be one says why as it is typed. With a
+// palette's Add a host, asks for a new machine at a provider or one your
+// ssh reaches, every field in sight at once, and Enter has attn host new
+// make it, or attn host add take it, and put attn there (hostadds.go). A
+// name or destination that can't be one says why as it is typed. With a
 // failed add's row selected the form is as that add was; with a machine
 // attn made that no host holds, it is for going on with that one.
 
 const (
 	// maxNameRunes caps the name's field: past a name's 32, so a longer one
-	// says why it is refused.
+	// says why it is refused; maxDestRunes the destination's, past its 255.
 	maxNameRunes = 64
-	// hostFormLabel is the width of the form's labels, at least.
-	hostFormLabel = 12
+	maxDestRunes = 300
+	// hostFormLabel is the width of the form's labels, at least: the
+	// longest, the destination's, and a gap.
+	hostFormLabel = len(destLabel) + 2
 	// longestName is as long as a host's name goes, which the form keeps
-	// room for.
+	// room for; shownDest as much of a destination as the line saying what
+	// Enter does shows, so that line is no taller than a provider's.
 	longestName = 32
+	shownDest   = 40
 	nameRule    = "lower-case letters, digits and -"
+	destLabel   = "destination"
+	destRule    = "letters, digits and ._-+@:[]/, no leading -, at most 255"
+	destHint    = "a ~/.ssh/config alias, user@host, or ssh://user@host:port"
+	bySSH       = "one you reach by ssh"
 )
 
 // formField is a row of the add form: its kind and, for a flag, its name.
@@ -46,15 +55,19 @@ const (
 	nameField fieldKind = iota
 	machineField
 	flagField
+	destField
 	hooksField
 )
 
-// hostForm is the add form while it is open: the name, the provider chosen
-// ("" for the first), its flags that are on, whether attn's hooks go in,
-// and the row the keys act on.
+// hostForm is the add form while it is open: the name; the machine asked
+// for, the provider chosen ("" for the first) or, with ssh, one reached by
+// ssh at dest; the provider's flags that are on; whether attn's hooks go
+// in; and the row the keys act on.
 type hostForm struct {
 	name     field
 	provider string
+	ssh      bool
+	dest     field
 	flags    []string
 	hooks    bool
 	at       formField
@@ -91,21 +104,15 @@ func flagsOf(p model.Provider) []model.ProviderOption {
 	return out
 }
 
-// noMakers says no provider of the daemon's makes machines, and what adds a
-// host all the same.
-const noMakers = "No provider here makes machines: attn host add <name> ssh <destination> adds one you have"
+// viaSSH reports whether f asks for a machine reached by ssh: chosen, or the
+// one choice once the providers are read and none makes machines.
+func (m Model) viaSSH(f hostForm) bool {
+	return f.ssh || m.providers != nil && len(m.makers()) == 0
+}
 
 // cantAdd says why no host can be added from the board now, "" where one
-// can: it can't change any (cantChangeHosts), or no provider makes machines.
-func (m Model) cantAdd() string {
-	if why := m.cantChangeHosts("add a host", m.addKey()); why != "" {
-		return why
-	}
-	if m.providers != nil && len(m.makers()) == 0 {
-		return noMakers
-	}
-	return ""
-}
+// can.
+func (m Model) cantAdd() string { return m.cantChangeHosts("add a host", m.addKey()) }
 
 // addKey names what opens the form: its key, or the palette's row where it
 // has none.
@@ -129,10 +136,11 @@ func (m Model) onAddHost() (tea.Model, tea.Cmd) {
 
 // newHostForm is the form with r selected, its name the row in use.
 func newHostForm(r hostRow) *hostForm {
-	f := &hostForm{name: newField("", maxNameRunes), hooks: true}
+	f := &hostForm{name: newField("", maxNameRunes), dest: newField("", maxDestRunes), hooks: true}
 	switch {
 	case r.add != nil:
 		f.name, f.provider, f.flags, f.hooks = newField(r.add.name, maxNameRunes), r.add.provider, r.add.flags, r.add.hooks
+		f.ssh, f.dest = r.add.dest != "", newField(r.add.dest, maxDestRunes)
 	case r.unheld != nil:
 		f.name, f.provider = newField(r.unheld.Name, maxNameRunes), r.unheld.Provider
 	}
@@ -157,6 +165,23 @@ func (m Model) nameWhy(name string) string {
 	return ""
 }
 
+// destWhy says why dest can't be an ssh host's destination, "" for one that
+// can or none typed. ssh reads a + in an ssh:// destination's user as a
+// space, so that user would be another than the one typed.
+func destWhy(dest string) string {
+	uri, isURI := strings.CutPrefix(dest, "ssh://")
+	at := strings.LastIndex(uri, "@")
+	switch {
+	case dest == "":
+		return ""
+	case !config.ValidDestination(dest):
+		return destRule
+	case isURI && at >= 0 && strings.Contains(uri[:at], "+"):
+		return "ssh reads + in an ssh:// user as a space: write user@host"
+	}
+	return ""
+}
+
 // goesOn is the machine attn made for name with provider that no host
 // holds, which an add of that name goes on with; "" for none.
 func (m Model) goesOn(name, provider string) string {
@@ -168,13 +193,16 @@ func (m Model) goesOn(name, provider string) string {
 	return ""
 }
 
-// hostFields are the rows of f the keys stop at: not the provider's flags
-// where the add goes on with a machine made before, as they are for a new
-// one.
+// hostFields are the rows of f the keys stop at: the destination for a
+// machine reached by ssh; for a new one, the provider's flags, which a
+// machine made before that the add goes on with has not.
 func (m Model) hostFields(f hostForm) []formField {
 	p := f.maker(m.makers())
 	out := []formField{{kind: nameField}, {kind: machineField}}
-	if m.goesOn(f.name.value(), p.Name) == "" {
+	switch {
+	case m.viaSSH(f):
+		out = append(out, formField{kind: destField})
+	case m.goesOn(f.name.value(), p.Name) == "":
 		for _, o := range flagsOf(p) {
 			out = append(out, formField{flagField, o.Name})
 		}
@@ -183,9 +211,9 @@ func (m Model) hostFields(f hostForm) []formField {
 }
 
 // onHostFormKey handles a key in the add form: Esc closes it; Enter adds
-// the host once its name can be one; tab and ↓, shift+tab and ↑ go between
-// the rows; ←/→ choose the provider and space toggles, on their rows; on
-// the name, every other key edits it.
+// the host once every row is right; tab and ↓, shift+tab and ↑ go between
+// the rows; ←/→ choose the machine and space toggles, on their rows; on
+// the name and the destination, every other key edits it.
 func (m Model) onHostFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	f := *m.hostForm
 	switch k := msg.String(); {
@@ -200,10 +228,12 @@ func (m Model) onHostFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		f.step(m.hostFields(f), -1)
 	case f.at.kind == nameField:
 		f.name.key(msg)
+	case f.at.kind == destField:
+		f.dest.key(msg)
 	case f.at.kind == machineField && k == "left":
-		f.choose(m.makers(), -1)
+		m.choose(&f, -1)
 	case f.at.kind == machineField && k == "right":
-		f.choose(m.makers(), 1)
+		m.choose(&f, 1)
 	case k == "space":
 		f.toggle()
 	}
@@ -211,12 +241,17 @@ func (m Model) onHostFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// onHostFormPaste pastes into the name, the form's one text, and goes to
-// it.
+// onHostFormPaste pastes into the destination while it is the row typed
+// on, as a destination is often copied from elsewhere; else into the name,
+// going to it.
 func (m Model) onHostFormPaste(text string) (tea.Model, tea.Cmd) {
 	f := *m.hostForm
-	f.at = formField{kind: nameField}
-	f.name.paste(text)
+	if f.at.kind == destField {
+		f.dest.paste(text)
+	} else {
+		f.at = formField{kind: nameField}
+		f.name.paste(text)
+	}
 	m.hostForm = &f
 	return m, nil
 }
@@ -226,14 +261,21 @@ func (f *hostForm) step(fields []formField, d int) {
 	f.at = fields[(max(slices.Index(fields, f.at), 0)+d+len(fields))%len(fields)]
 }
 
-// choose moves the choice d providers on among makers, wrapping around.
-func (f *hostForm) choose(makers []model.Provider, d int) {
-	if len(makers) == 0 {
-		return
+// choose moves f's machine d choices on, wrapping around: a new one at each
+// provider that makes machines, then one reached by ssh.
+func (m Model) choose(f *hostForm, d int) {
+	makers := m.makers()
+	n := len(makers) + 1 // the last is ssh
+	i := n - 1
+	if !m.viaSSH(*f) {
+		chosen := f.maker(makers).Name
+		i = max(slices.IndexFunc(makers, func(p model.Provider) bool { return p.Name == chosen }), 0)
 	}
-	chosen := f.maker(makers).Name
-	i := slices.IndexFunc(makers, func(p model.Provider) bool { return p.Name == chosen })
-	f.provider = makers[(i+d+len(makers))%len(makers)].Name
+	i = (i + d + n) % n
+	f.ssh = i == n-1
+	if !f.ssh {
+		f.provider = makers[i].Name
+	}
 }
 
 // toggle turns the flag or the hooks the keys are on on or off.
@@ -247,44 +289,53 @@ func (f *hostForm) toggle() {
 		if !on {
 			f.flags = append(f.flags, f.at.flag)
 		}
-	case nameField, machineField:
+	case nameField, machineField, destField:
 	}
 }
 
-// submitHostForm adds the host f asks for, once its name can be one and the
-// daemon has said who makes machines; a toast says why where none can be
-// added any more.
+// submitHostForm adds the host f asks for, once every row is right and, for
+// a new machine, the daemon has said who makes them; a toast says why where
+// none can be added any more.
 func (m Model) submitHostForm(f hostForm) (tea.Model, tea.Cmd) {
-	name, p := f.name.value(), f.maker(m.makers())
-	if name == "" || m.nameWhy(name) != "" || p.Name == "" {
+	h, ok := m.toAdd(f)
+	if !ok {
 		return m, nil
 	}
 	if why := m.cantAdd(); why != "" {
 		m.addToast(toastErr, why)
 		return m, nil
 	}
+	m.hostForm = nil
+	return m.startAdd(h)
+}
+
+// toAdd is the host f asks for, and whether every row of f is right.
+func (m Model) toAdd(f hostForm) (hostToAdd, bool) {
+	name := f.name.value()
+	if name == "" || m.nameWhy(name) != "" {
+		return hostToAdd{}, false
+	}
+	if m.viaSSH(f) {
+		dest := f.dest.value()
+		return hostToAdd{name: name, dest: dest, hooks: f.hooks}, dest != "" && destWhy(dest) == ""
+	}
+	p := f.maker(m.makers())
 	h := hostToAdd{name: name, provider: p.Name, hooks: f.hooks, goesOn: m.goesOn(name, p.Name)}
 	for _, o := range flagsOf(p) {
 		if slices.Contains(f.flags, o.Name) {
 			h.flags = append(h.flags, o.Name)
 		}
 	}
-	m.hostForm = nil
-	return m.startAdd(h)
+	return h, p.Name != ""
 }
 
-// takeProviders keeps the providers the daemon serves, closing the form
-// where none of them makes machines.
+// takeProviders keeps the providers the daemon serves.
 func (m *Model) takeProviders(served []model.Provider, err error) {
 	switch {
 	case err != nil:
 		m.providersErr = cleanErr(err)
 	case served != nil:
 		m.providers, m.providersErr, m.providersRead = served, "", true
-		if m.hostForm != nil && len(m.makers()) == 0 {
-			m.hostForm = nil
-			m.addToast(toastErr, noMakers)
-		}
 	}
 }
 
@@ -302,11 +353,11 @@ func (m Model) addHostItem() paletteItem {
 
 // hostFormBox draws the form: its title, its rows, what Enter does, and its
 // keys. It is as tall whatever is typed or chosen, so nothing moves: a line
-// is kept for what is wrong with the name, and as many as the provider with
-// the most flags and the longest name take.
+// is kept under each text for what is wrong with it, and as many as the
+// machine with the most rows of its own and the longest words take.
 func (m Model) hostFormBox(f hostForm) string {
 	w := min(maxPickerWidth, m.w-4)
-	makers := m.makers()
+	makers, ssh := m.makers(), m.viaSSH(f)
 	p := f.maker(makers)
 	label := hostFormLabel
 	for _, p := range makers {
@@ -314,27 +365,35 @@ func (m Model) hostFormBox(f hostForm) string {
 			label = max(label, lipgloss.Width(o.Name)+2)
 		}
 	}
-	d := hostFormDraw{Model: m, form: f, goesOn: m.goesOn(f.name.value(), p.Name), label: label, room: max(w-4-label, 1)}
+	d := hostFormDraw{Model: m, form: f, label: label, room: max(w-4-label, 1)}
+	what := "a new machine, with attn put on it"
+	if ssh {
+		what = "a machine you reach by ssh, with attn put on it"
+	} else {
+		d.goesOn = m.goesOn(f.name.value(), p.Name)
+	}
 	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	lines := []string{accent.Render("Add a host") + "  " + lipgloss.NewStyle().Foreground(m.pal.subtle).Render("a new machine, with attn put on it"), ""}
-	lines = append(lines, d.nameLines()...)
-	lines = append(lines, d.row(formField{kind: machineField}, "machine", d.machineWords(makers, p)))
-	flags, most := d.flagLines(p), 0
+	lines := []string{accent.Render("Add a host") + "  " + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(what), ""}
+	lines = append(lines, d.textLines(formField{kind: nameField}, "name", f.name, nameRule, m.nameWhy(f.name.value()))...)
+	lines = append(lines, d.row(formField{kind: machineField}, "machine", d.machineWords(makers, p, ssh)))
+	// The machine's own rows: the destination, or the provider's flags.
+	own := d.textLines(formField{kind: destField}, destLabel, f.dest, destHint, destWhy(f.dest.value()))
+	most := len(own)
 	for _, p := range makers {
 		most = max(most, len(d.flagLines(p)))
 	}
-	lines = append(lines, flags...)
-	lines = append(lines, d.toggle(formField{kind: hooksField}, "hooks", "attn's hooks in Claude's settings there, so each turn reaches the board at once", f.hooks)...)
-	does := wrapped(faint, makesWords(p, cmp.Or(m.rightName(f), "<name>")), w-4)
-	if d.goesOn != "" {
-		does = wrapped(faint, p.Name+"'s "+d.goesOn+", which attn made before, goes on: nothing new is made", w-4)
+	if !ssh {
+		own = d.flagLines(p)
 	}
-	tall := len(does)
+	lines = append(lines, own...)
+	lines = append(lines, d.toggle(formField{kind: hooksField}, "hooks", "attn's hooks in Claude's settings there, so each turn reaches the board at once", f.hooks)...)
+	does := wrapped(faint, d.doesWords(p, ssh), w-4)
+	tall := max(len(does), len(wrapped(faint, sshWords(strings.Repeat("x", shownDest), strings.Repeat("x", longestName)), w-4)))
 	for _, p := range makers {
 		tall = max(tall, len(wrapped(faint, makesWords(p, strings.Repeat("x", longestName)), w-4)))
 	}
-	does = append(does, slices.Repeat([]string{""}, most-len(flags)+tall-len(does))...)
+	does = append(does, slices.Repeat([]string{""}, most-len(own)+tall-len(does))...)
 	lines = append(append(lines, ""), does...)
 	return m.panel(append(lines, m.pal.keyHints("enter", "add", "tab", "next", "space", "toggle", "esc", "close")), w, m.pal.accent)
 }
@@ -345,6 +404,33 @@ func (m Model) rightName(f hostForm) string {
 		return name
 	}
 	return ""
+}
+
+// rightDest is the destination typed in f, cut to shownDest cells, "" where
+// it can't be one.
+func rightDest(f hostForm) string {
+	if dest := f.dest.value(); destWhy(dest) == "" {
+		return ansi.Truncate(dest, shownDest, "…")
+	}
+	return ""
+}
+
+// doesWords is what Enter does, as the form stands: puts attn on a machine
+// reached by ssh, goes on with one p made before, or has p make one.
+func (d hostFormDraw) doesWords(p model.Provider, ssh bool) string {
+	name := cmp.Or(d.rightName(d.form), "<name>")
+	switch {
+	case ssh:
+		return sshWords(cmp.Or(rightDest(d.form), "<destination>"), name)
+	case d.goesOn != "":
+		return p.Name + "'s " + d.goesOn + ", which attn made before, goes on: nothing new is made"
+	}
+	return makesWords(p, name)
+}
+
+// sshWords is what Enter does for host name reached by ssh at dest.
+func sshWords(dest, name string) string {
+	return "attn puts itself on " + dest + " over your ssh, and holds it as " + name
 }
 
 // makesWords is what Enter does for a new host name at p, "" while no
@@ -379,40 +465,46 @@ func (d hostFormDraw) row(at formField, label, value string) string {
 	return style.Render(fit(label, d.label)) + value
 }
 
-// nameLines are the name, and under it what is wrong with it, if anything.
-func (d hostFormDraw) nameLines() []string {
-	text, style := d.form.name, d.pal.fieldStyle(d.pal.text)
-	typing := d.form.at.kind == nameField
-	hint := lipgloss.NewStyle().Foreground(d.pal.faint).Render(nameRule)
+// textLines are text's row, the hint in it while it is empty, and under it
+// why, what is wrong with it, if anything.
+func (d hostFormDraw) textLines(at formField, label string, text field, hint, why string) []string {
+	style := d.pal.fieldStyle(d.pal.text)
+	typing := d.form.at == at
+	faint := lipgloss.NewStyle().Foreground(d.pal.faint)
 	var value string
 	switch {
 	case typing && text.empty():
-		value = text.line(1, style) + " " + hint
+		value = text.line(1, style) + " " + faint.Render(ansi.Truncate(hint, d.room-2, "…"))
 	case typing:
 		value = text.line(d.room, style)
 	case text.empty():
-		value = hint
+		value = faint.Render(ansi.Truncate(hint, d.room, "…"))
 	default:
 		value = style.text.Render(ansi.Truncate(text.value(), d.room, "…"))
 	}
-	why := lipgloss.NewStyle().Foreground(d.pal.errored).Render(fit(d.nameWhy(text.value()), d.room))
-	return []string{d.row(formField{kind: nameField}, "name", value), strings.Repeat(" ", d.label) + why}
+	wrong := lipgloss.NewStyle().Foreground(d.pal.errored).Render(fit(why, d.room))
+	return []string{d.row(at, label, value), strings.Repeat(" ", d.label) + wrong}
 }
 
-// machineWords is the machine asked for, a new one at p, between ‹ › where
-// there are others to choose; or that the providers aren't read yet.
-func (d hostFormDraw) machineWords(makers []model.Provider, p model.Provider) string {
-	text := lipgloss.NewStyle().Foreground(d.pal.text)
+// machineWords is the machine asked for, a new one at p or one reached by
+// ssh, between ‹ › where there are others to choose; or that the providers
+// aren't read yet.
+func (d hostFormDraw) machineWords(makers []model.Provider, p model.Provider, ssh bool) string {
+	words := "a new one at " + p.Name
 	switch {
+	case ssh:
+		words = bySSH
 	case p.Name == "" && d.providersErr != "":
 		return lipgloss.NewStyle().Foreground(d.pal.errored).Render(fit("attn couldn't read the providers: "+d.providersErr, d.room))
 	case p.Name == "":
 		return lipgloss.NewStyle().Foreground(d.pal.subtle).Render("looking at the providers…")
-	case len(makers) > 1:
-		turn := lipgloss.NewStyle().Foreground(d.pal.accent)
-		return turn.Render("‹ ") + text.Render("a new one at "+p.Name) + turn.Render(" ›")
 	}
-	return text.Render("a new one at " + p.Name)
+	text := lipgloss.NewStyle().Foreground(d.pal.text)
+	if len(makers) == 0 {
+		return text.Render(words)
+	}
+	turn := lipgloss.NewStyle().Foreground(d.pal.accent)
+	return turn.Render("‹ ") + text.Render(words) + turn.Render(" ›")
 }
 
 // flagLines are p's flags, a toggle each, faint where the add goes on with

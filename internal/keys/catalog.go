@@ -98,8 +98,8 @@ const (
 	// HostAgents shows the agents of the host selected in Hosts, one level
 	// in.
 	HostAgents = "host_agents"
-	// AddHost opens the form in Hosts that makes a machine at a provider and
-	// puts attn on it, like attn host new.
+	// AddHost opens the form in Hosts that puts attn on a machine, a new one
+	// at a provider or one ssh reaches, like attn host new and attn host add.
 	AddHost = "add_host"
 	// PauseHost, ResumeHost and DestroyHost pause, start and destroy the
 	// machine of the host selected in Hosts, a provider's, like attn host

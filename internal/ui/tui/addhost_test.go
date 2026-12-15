@@ -218,10 +218,19 @@ func TestAddHostNames(t *testing.T) {
 	}
 }
 
+// chosen is the machine m's form asks for: a provider's name, or ssh.
+func chosen(m Model) string {
+	if m.viaSSH(*m.hostForm) {
+		return "ssh"
+	}
+	return m.hostForm.maker(m.makers()).Name
+}
+
 // tab and ↓ go down the form's rows, shift+tab and ↑ up, wrapping; space
 // toggles where there is a toggle; ←/→ choose among the providers that make
-// machines; a paste goes into the name from any row; Esc closes it, making
-// nothing.
+// machines, then one reached by ssh, whose destination takes the flags'
+// place; a paste goes into the name from any row but the destination; Esc
+// closes it, making nothing.
 func TestAddHostFormKeys(t *testing.T) {
 	m, api, attn := addModel(t, 120, 32)
 	asleep := model.Provider{Name: "rented", Capabilities: []string{"start", "pause"}}
@@ -231,68 +240,104 @@ func TestAddHostFormKeys(t *testing.T) {
 	}
 	two = run(t, two, two.fetchCmd())
 	name, machine, standalone, hooks := formField{}, formField{kind: machineField}, formField{flagField, "standalone"}, formField{kind: hooksField}
+	dest := formField{kind: destField}
 	at := two
 	for i, step := range []struct {
 		key  string
 		want formField
 	}{
 		{"tab", machine}, {"down", standalone}, {"tab", hooks}, {"tab", name}, {"up", hooks}, {"shift+tab", standalone}, {"up", machine}, {"up", name},
+		{"tab", machine}, {"left", machine}, {"down", dest}, {"tab", hooks}, {"tab", name}, {"shift+tab", hooks}, {"up", dest}, {"up", machine}, {"right", machine}, {"up", name},
 	} {
 		if at = press(t, at, step.key); at.hostForm.at != step.want {
 			t.Fatalf("%d: %s went to %+v, want %+v", i, step.key, at.hostForm.at, step.want)
 		}
 	}
 	for i, step := range []struct {
-		keys     string
-		provider string
-		flags    []string
-		hooks    bool
+		keys    string
+		machine string
+		flags   []string
+		hooks   bool
 	}{
 		{"tab right", "fake", nil, true},
+		{"right", "ssh", nil, true},
 		{"right", "exe", nil, true},
+		{"left", "ssh", nil, true},
 		{"left", "fake", nil, true},
 		{"left space", "exe", nil, true},
 		{"tab space", "exe", []string{"standalone"}, true},
 		{"right x space", "exe", nil, true},
 		{"space", "exe", []string{"standalone"}, true},
 		{"tab space", "exe", []string{"standalone"}, false},
+		{"up up left", "ssh", []string{"standalone"}, false},
+		{"tab space", "ssh", []string{"standalone"}, false},
 	} {
 		at = press(t, at, strings.Fields(step.keys)...)
-		if f := at.hostForm; f.maker(at.makers()).Name != step.provider || !slices.Equal(f.flags, step.flags) || f.hooks != step.hooks {
-			t.Fatalf("%d: %s: %+v, want %+v", i, step.keys, *f, step)
+		if f := at.hostForm; chosen(at) != step.machine || !slices.Equal(f.flags, step.flags) || f.hooks != step.hooks {
+			t.Fatalf("%d: %s: %s, %+v, want %+v", i, step.keys, chosen(at), *f, step)
 		}
 	}
-	if one := press(t, switchBy(t, m, "A"), "tab", "right"); one.hostForm.maker(one.makers()).Name != "exe" {
-		t.Errorf("→ with one provider chose %q", one.hostForm.maker(one.makers()).Name)
+	if f := at.hostForm; f.at != dest || f.dest.value() != " " {
+		t.Errorf("space on the destination: on %+v, %q", f.at, f.dest.value())
+	}
+	at = send(t, press(t, at, "backspace"), tea.PasteMsg{Content: "dev@vm.example\n"})
+	if f := at.hostForm; f.dest.value() != "dev@vm.example " || !f.name.empty() || f.at != dest {
+		t.Errorf("a paste on the destination: destination %q, name %q, on %+v", f.dest.value(), f.name.value(), f.at)
+	}
+	for _, key := range []string{"right", "left", "home"} {
+		if moved := press(t, at, key); chosen(moved) != "ssh" || moved.hostForm.dest.value() != "dev@vm.example " {
+			t.Errorf("%s on the destination: %s, %q", key, chosen(moved), moved.hostForm.dest.value())
+		}
+	}
+	at = press(t, at, "tab")
+	if f := at.hostForm; f.at != hooks {
+		t.Errorf("tab from the destination went to %+v", f.at)
+	}
+	if one := press(t, switchBy(t, m, "A"), "tab", "right"); chosen(one) != "ssh" || chosen(press(t, one, "right")) != "exe" {
+		t.Errorf("→ with one provider chose %q", chosen(one))
 	}
 	at = send(t, at, tea.PasteMsg{Content: "sb3\n"})
-	if f := at.hostForm; f.name.value() != "sb3 " || f.at != name {
-		t.Errorf("a paste on hooks: name %q, on %+v", f.name.value(), f.at)
+	if f := at.hostForm; f.name.value() != "sb3 " || f.at != name || f.dest.value() != "dev@vm.example " {
+		t.Errorf("a paste on hooks: name %q, destination %q, on %+v", f.name.value(), f.dest.value(), f.at)
 	}
 	if closed := press(t, at, "backspace", "esc"); closed.hostForm != nil || len(closed.adds) != 0 || len(attn.ran) != 0 {
 		t.Errorf("Esc: form %+v, adds %+v, %d commands ran", closed.hostForm, closed.adds, len(attn.ran))
 	}
 }
 
+// sshModel is addModel without the host vm, which the ssh tests add.
+func sshModel(t *testing.T, w, h int) (Model, *fakeAPI, *fakeAttn) {
+	t.Helper()
+	m, api, attn := addModel(t, w, h)
+	return serve(t, m, api, func() {
+		api.hosts = slices.DeleteFunc(slices.Clone(api.hosts), func(h model.Host) bool { return h.Name == "vm" })
+	}), api, attn
+}
+
 // Each add's command is attn host new with the name, the provider, its
-// flags that are on and the hooks, and nothing else.
+// flags that are on and the hooks, or attn host add with the name, ssh, the
+// destination and the hooks, and nothing else.
 func TestAddHostArgs(t *testing.T) {
 	var all strings.Builder
 	for _, c := range []struct {
-		name string
-		keys string
+		name       string
+		host, keys string
+		dest       string
 	}{
-		{"a name alone", ""},
-		{"standalone on", "tab tab space"},
-		{"standalone on, hooks off", "tab tab space tab space"},
-		{"at the fake provider", "tab right"},
-		{"standalone turned on at exe, then the fake provider", "tab tab space up right"},
+		{"a name alone", "sb3", "", ""},
+		{"standalone on", "sb3", "tab tab space", ""},
+		{"standalone on, hooks off", "sb3", "tab tab space tab space", ""},
+		{"at the fake provider", "sb3", "tab right", ""},
+		{"standalone turned on at exe, then the fake provider", "sb3", "tab tab space up right", ""},
+		{"by ssh", "vm", "tab left tab", "dev@vm.example"},
+		{"by ssh, hooks off", "vm", "tab left tab tab space up", "dev@vm.example"},
+		{"standalone turned on at exe, then by ssh", "vm", "tab tab space up left tab", "ssh://dev@vm.example:2222"},
 	} {
-		m, api, attn := addModel(t, 120, 32)
+		m, api, attn := sshModel(t, 120, 32)
 		m.providersRead = false
 		m = serve(t, m, api, func() { api.providers = []model.Provider{exeProvider, fakeProvider} })
-		m = press(t, typedIn(t, switchBy(t, m, "A"), "sb3"), strings.Fields(c.keys)...)
-		m, _ = adds(t, m, "sb3")
+		m = typedIn(t, press(t, typedIn(t, switchBy(t, m, "A"), c.host), strings.Fields(c.keys)...), c.dest)
+		m, _ = adds(t, m, c.host)
 		fmt.Fprintf(&all, "%s: %s\n", c.name, strings.Join(attn.last().args, " "))
 		if len(m.toasts) != 0 {
 			t.Errorf("%s: toasts %q", c.name, toastTexts(m))
@@ -556,8 +601,9 @@ func TestAddHostCantStart(t *testing.T) {
 }
 
 // No second add starts while one runs; none starts from an outdated board,
-// while the daemon is out of reach, or where no provider makes machines. A
-// toast says so, and neither Hosts nor the form opens.
+// or while the daemon is out of reach. A toast says so, and neither Hosts
+// nor the form opens. Where no provider makes machines, the form asks for
+// one reached by ssh alone.
 func TestAddHostRefused(t *testing.T) {
 	board, api := hostsModel(t, 120, 32, false)
 	hosts := switchBy(t, board, "3")
@@ -580,12 +626,15 @@ func TestAddHostRefused(t *testing.T) {
 		{"an outdated board", old, "A", "attn was upgraded: quit and reopen the board to add a host"},
 		{"no daemon", lost, "A", "The daemon is out of reach: A works once it's back"},
 		{"no daemon, the key rebound", rebound, "a", "The daemon is out of reach: a works once it's back"},
-		{"no provider that makes machines", none, "A", "No provider here makes machines: attn host add <name> ssh <destination> adds one you have"},
 	} {
 		at, cmd := pressCmd(t, c.m, c.key)
 		if at.hostForm != nil || cmd != nil || lastToast(at) != c.want {
 			t.Errorf("%s: form %+v, toasts %q, want %q", c.name, at.hostForm, toastTexts(at), c.want)
 		}
+	}
+	if at := press(t, none, "A"); at.hostForm == nil || chosen(at) != "ssh" || len(at.toasts) != 0 ||
+		!strings.Contains(formWords(at), " machine one you reach by ssh destination ") {
+		t.Errorf("no provider that makes machines: %q, toasts %q", formWords(at), toastTexts(at))
 	}
 	board.oldBuild = true
 	board = typePalette(t, press(t, board, ":"), "add a host")
@@ -643,7 +692,7 @@ func TestAddHostProviders(t *testing.T) {
 	reads := api.providerReads
 	m = serve(t, m, api, func() { api.providersErr = nil })
 	m = run(t, m, m.fetchCmd())
-	if !strings.Contains(formWords(m), " name sb3 machine a new one at exe standalone ") || api.providerReads != reads+1 {
+	if !strings.Contains(formWords(m), " name sb3 machine ‹ a new one at exe › standalone ") || api.providerReads != reads+1 {
 		t.Errorf("read, after %d more: %q", api.providerReads-reads, formWords(m))
 	}
 	m = send(t, m, connectedMsg{})
@@ -653,8 +702,8 @@ func TestAddHostProviders(t *testing.T) {
 	}
 	m.providersRead = false
 	m = serve(t, m, api, func() { api.providers = []model.Provider{} })
-	if m.hostForm != nil || lastToast(m) != noMakers {
-		t.Errorf("no provider any more: form %+v, toasts %q", m.hostForm, toastTexts(m))
+	if m.hostForm == nil || !strings.Contains(formWords(m), " machine one you reach by ssh destination ") {
+		t.Errorf("no provider any more: %q, toasts %q", formWords(m), toastTexts(m))
 	}
 }
 
@@ -881,5 +930,266 @@ func TestAddHostGolden(t *testing.T) {
 		board, _ := hostsModel(t, w, h, false)
 		golden(t, at("palette"), typePalette(t, press(t, board, ":"), "add host"))
 		golden(t, at("keys"), typedIn(t, press(t, board, "?", "/"), "host"))
+	}
+}
+
+// sshForm is m's form for vm reached by ssh, the keys on its destination.
+func sshForm(t *testing.T, m Model) Model {
+	t.Helper()
+	m = press(t, typedIn(t, switchBy(t, m, "A"), "vm"), "tab", "left", "tab")
+	if f := m.hostForm; f == nil || chosen(m) != "ssh" || f.at.kind != destField {
+		t.Fatalf("the form by ssh: %+v", f)
+	}
+	return m
+}
+
+// lineUnder is the line of m's form under its row label, its words one space
+// apart.
+func lineUnder(t *testing.T, m Model, label string) string {
+	t.Helper()
+	box := strings.Split(ansi.Strip(m.hostFormBox(*m.hostForm)), "\n")
+	i := slices.IndexFunc(box, func(l string) bool { return strings.HasPrefix(l, "▌ "+label+" ") })
+	if i < 0 {
+		t.Fatalf("no %s row:\n%s", label, strings.Join(box, "\n"))
+	}
+	return strings.Join(strings.Fields(strings.TrimPrefix(box[i+1], "▌")), " ")
+}
+
+// The destination is taken as attn host add takes it, saying under it why
+// one can't be as it is typed, and that ssh would read a + in an ssh://
+// user as a space; Enter does nothing until it can be, and the form is as
+// tall as for a new machine. What Enter does is said with the destination
+// in it, cut where it is long.
+func TestAddHostDestinations(t *testing.T) {
+	m, _, attn := sshModel(t, 120, 32)
+	const rule = "letters, digits and ._-+@:[]/, no leading -, at most 255"
+	for _, c := range []struct{ dest, why string }{
+		{"", ""},
+		{"dev@vm.example", ""},
+		{"box", ""},
+		{"vm+box@vm.exe.xyz", ""},
+		{"ssh://dev@vm.example:2222", ""},
+		{"ssh://dev@[::1]:22", ""},
+		{"ssh://vm+box@vm.exe.xyz", "ssh reads + in an ssh:// user as a space: write user@host"},
+		{"ssh://vm+box@vm.exe.xyz:22", "ssh reads + in an ssh:// user as a space: write user@host"},
+		{"-oProxyCommand=sh", rule},
+		{"dev vm", rule},
+		{"dev@vm;sh", rule},
+		{strings.Repeat("a", 256), rule},
+	} {
+		at := typedIn(t, sshForm(t, m), c.dest)
+		if got := at.hostForm.dest.value(); got != c.dest {
+			t.Fatalf("typed %q, the destination is %q", c.dest, got)
+		}
+		if why := lineUnder(t, at, destLabel); why != c.why {
+			t.Errorf("%q: %q under it, want %q", c.dest, why, c.why)
+		}
+		if h := len(strings.Split(at.hostFormBox(*at.hostForm), "\n")); h != 15 {
+			t.Errorf("%q: the form is %d rows tall, want 15 as for a new machine", c.dest, h)
+		}
+		ran := len(attn.ran)
+		entered, cmd := pressCmd(t, at, "enter")
+		if valid := c.dest != "" && c.why == ""; (entered.hostForm == nil) != valid || (cmd != nil) != valid || (len(attn.ran) > ran) != valid {
+			t.Errorf("Enter on %q: form %+v, command %v", c.dest, entered.hostForm, cmd != nil)
+		}
+	}
+	at := sshForm(t, m)
+	if words := formWords(at); !strings.Contains(words, "Add a host a machine you reach by ssh, with attn put on it ") ||
+		!strings.Contains(words, " machine ‹ one you reach by ssh › destination a ~/.ssh/config alias, user@host, or ssh://user@host:port hooks ") ||
+		!strings.Contains(words, " attn puts itself on <destination> over your ssh, and holds it as vm ") {
+		t.Errorf("the form by ssh, empty: %q", words)
+	}
+	if words := formWords(typedIn(t, at, "dev@vm.example")); !strings.Contains(words, " attn puts itself on dev@vm.example over your ssh, and holds it as vm ") {
+		t.Errorf("the form by ssh, filled: %q", words)
+	}
+	long := strings.Repeat("d", 200) + "@vm.example"
+	if words := formWords(typedIn(t, at, long)); !strings.Contains(words, " attn puts itself on "+strings.Repeat("d", shownDest-1)+"… over your ssh") {
+		t.Errorf("a long destination: %q", words)
+	}
+	if words := formWords(press(t, typedIn(t, at, "dev@vm.example"), "shift+tab", "shift+tab", "backspace", "backspace")); !strings.Contains(words, " and holds it as <name> ") {
+		t.Errorf("with no name: %q", words)
+	}
+}
+
+// An add by ssh runs attn host add, its row at the hosts' end saying where
+// it is (the destination) and what the command says as it goes; once it
+// ends, the daemon's row takes its place, with a toast.
+func TestAddHostBySSH(t *testing.T) {
+	m, api, attn := sshModel(t, 240, 40)
+	m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+	m.now = testNow.Add(2 * time.Minute)
+	if got := rowLine(t, m, "vm"); got != "vm adding 2m 0 – dev@vm.example starting attn host add" {
+		t.Errorf("the row before the command's first word: %q", got)
+	}
+	for _, step := range []string{
+		"Linux x86_64 (bash); nothing of attn's there yet", "pushing attn dev (55cfe8f) for linux/amd64",
+		"pushing attn dev (55cfe8f) for linux/amd64: 9.8 MB … 3.1 s", "checked (sha256 6abdffedcd664c1b), in place at ~/.attn/builds/6abdffedcd664c1b",
+		"kept detached: no systemd there", "attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first", "holding it: restarting the daemon",
+	} {
+		attn.last().say(t, "vm: "+step)
+		if m, cmd = hears(t, m, cmd); rowLine(t, m, "vm") != "vm adding 2m 0 – dev@vm.example "+step {
+			t.Errorf("the row %q, want %q", rowLine(t, m, "vm"), step)
+		}
+	}
+	if screen := words(press(t, m, "d")); !strings.Contains(screen, "machine one you reach by ssh") || !strings.Contains(screen, "location ssh dev@vm.example") ||
+		!strings.Contains(screen, "hooks yes") || !strings.Contains(screen, "state adding since") {
+		t.Errorf("its details: %s", screen)
+	}
+	vm := model.Host{Name: "vm", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@vm.example"}
+	serve(t, m, api, func() { api.hosts = append(slices.Clone(api.hosts), vm) })
+	attn.last().say(t, "vm: added to config.yaml; restarted the daemon; vm connected", "on vm:", "✓ tmux  3.5a")
+	m = ends(t, m, cmd, attn, nil)
+	if got := rowLine(t, m, "vm"); !strings.HasPrefix(got, "vm connected 0 – dev@vm.example") || m.hostSelected().Name != "vm" || len(m.adds) != 0 {
+		t.Errorf("added: %q, on %s, adds %+v", got, m.hostSelected().Name, m.adds)
+	}
+	if lastToast(m) != "vm added: connected" {
+		t.Errorf("toasts %q", toastTexts(m))
+	}
+}
+
+// failedSSHAdd is m with an add of vm by ssh that failed as ssh didn't know
+// the host's key.
+func failedSSHAdd(t *testing.T, m Model, attn *fakeAttn) Model {
+	t.Helper()
+	m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+	attn.last().sayErr(t, "attn: vm: looking at the host: needs you: ssh doesn't know dev@vm.example's host key "+
+		"(No ED25519 host key is known for vm.example and you have requested strict checking. Host key verification failed.): "+
+		"run ssh dev@vm.example once by hand to check and accept it")
+	return ends(t, m, cmd, attn, errExit1)
+}
+
+// An add by ssh that the command refused is a failed row, its why the
+// command's, which names its next step; its details say that A tries again,
+// and A on it opens the form as that add was. The host key's why names ssh
+// to the destination once.
+func TestAddHostBySSHFailed(t *testing.T) {
+	m, _, attn := sshModel(t, 160, 40)
+	failed := failedSSHAdd(t, m, attn)
+	const why = "looking at the host: needs you: ssh doesn't know dev@vm.example's host key " +
+		"(No ED25519 host key is known for vm.example and you have requested strict checking. Host key verification failed.): " +
+		"run ssh dev@vm.example once by hand to check and accept it"
+	if a := failed.adds; len(a) != 1 || a[0].failed != why || strings.Count(a[0].failed, "ssh dev@vm.example") != 1 {
+		t.Errorf("adds %+v", a)
+	}
+	if got := rowLine(t, failed, "vm"); !strings.HasPrefix(got, "vm failed 0 – dev@vm.example looking at the host: needs you") {
+		t.Errorf("the row %q", got)
+	}
+	if toast := lastToast(failed); toast != "Couldn't add vm: "+why {
+		t.Errorf("the toast %q", toast)
+	}
+	screen := strings.ReplaceAll(words(press(t, failed, "d")), " │ │ ", " ")
+	for _, w := range []string{"why looking at the host", "fix A, with vm selected, tries again machine", "machine one you reach by ssh", "location ssh dev@vm.example", "hooks yes"} {
+		if !strings.Contains(screen, w) {
+			t.Errorf("its details lack %q: %s", w, screen)
+		}
+	}
+	again := press(t, failed, "A")
+	if f := again.hostForm; f == nil || f.name.value() != "vm" || chosen(again) != "ssh" || f.dest.value() != "dev@vm.example" || !f.hooks {
+		t.Fatalf("A on the failed add: %+v", f)
+	}
+	if again, _ = adds(t, again, "vm"); strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" || len(again.hostsShown()) != 8 {
+		t.Errorf("tried again: %q among %d rows", attn.last().args, len(again.hostsShown()))
+	}
+
+	for _, c := range []struct{ said, why string }{
+		{"attn: refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this Mac",
+			"refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this Mac"},
+		{"attn: refused: vm runs Darwin; attn puts itself on Linux alone", "refused: vm runs Darwin; attn puts itself on Linux alone"},
+		{"attn: refused: vm has a ~/.attn that isn't attn's (no .attn-home in it): move it aside, and attn makes its own",
+			"refused: vm has a ~/.attn that isn't attn's (no .attn-home in it): move it aside, and attn makes its own"},
+		{"attn: vm: pushing the build: interrupted; it took away the ~/.attn it made there", "pushing the build: interrupted; it took away the ~/.attn it made there"},
+		{"", "attn host add ended: exit status 1"},
+	} {
+		m, _, attn := sshModel(t, 160, 40)
+		m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+		if c.said != "" {
+			attn.last().sayErr(t, c.said)
+		}
+		if m = ends(t, m, cmd, attn, errExit1); len(m.adds) != 1 || m.adds[0].failed != c.why {
+			t.Errorf("%s: adds %+v", c.said, m.adds)
+		}
+	}
+}
+
+// Quitting while an add by ssh runs says where it left the host: in the
+// command's words, or, where it was killed before it said any, that what it
+// put there is left, and the command that goes on with it.
+func TestAddHostBySSHCutOff(t *testing.T) {
+	for _, c := range []struct {
+		name, said, want string
+		stuck            bool
+	}{
+		{"saying so", "cut off; the ~/.attn it made there is left: the same attn host add again goes on with it",
+			"vm was being added and was cut off: the ~/.attn it made there is left: the same attn host add again goes on with it", false},
+		{"killed", "", "vm was being added and was cut off: any ~/.attn it made there is left: attn host add vm ssh dev@vm.example --hooks again goes on with it", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, _, attn := sshModel(t, 120, 32)
+				m, _ = adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+				child := attn.last()
+				end := func() { child.ended <- errExit1 }
+				child.interrupted = func() {
+					if c.said != "" {
+						child.say(t, "vm: "+c.said)
+					}
+					if !c.stuck {
+						end()
+					}
+				}
+				child.killed = end
+				var said []string
+				if err := m.runs.cutOff(func(words string) { said = append(said, words) }); err != nil || said[len(said)-1] != c.want {
+					t.Errorf("said %q, %v; want %q", said, err, c.want)
+				}
+			})
+		})
+	}
+}
+
+// With this Mac alone, the hosts say what A adds: a new machine at each
+// provider that makes them, or one reached by ssh; that alone where none
+// does.
+func TestAddHostFoot(t *testing.T) {
+	m, api := viewsModel(t, 120, 32)
+	m.providersRead = false
+	for _, c := range []struct {
+		providers []model.Provider
+		want      string
+	}{
+		{[]model.Provider{exeProvider, fakeProvider}, "A adds a host: a new machine at exe or fake, or one you reach by ssh"},
+		{[]model.Provider{{Name: "rented", Capabilities: []string{"start"}}}, "A adds a host: one you reach by ssh"},
+	} {
+		at := serve(t, m, api, func() { api.providers = c.providers })
+		if got := strings.Join(at.hostsFoot(), " "); !strings.Contains(ansi.Strip(got), c.want) {
+			t.Errorf("%q, want %q", ansi.Strip(got), c.want)
+		}
+	}
+}
+
+// The form by ssh, empty, filled and with a destination ssh would misread;
+// an add by ssh under way, failed, and its details; at 120×32 and 80×24.
+func TestAddHostBySSHGolden(t *testing.T) {
+	for _, size := range [][2]int{{120, 32}, {80, 24}} {
+		w, h := size[0], size[1]
+		at := func(name string) string { return fmt.Sprintf("addhost_ssh_%s_%dx%d", name, w, h) }
+		m, _, attn := sshModel(t, w, h)
+		form := sshForm(t, m)
+		golden(t, at("empty"), form)
+		golden(t, at("filled"), typedIn(t, form, "dev@vm.example"))
+		golden(t, at("wrong_destination"), typedIn(t, form, "ssh://vm+box@vm.exe.xyz"))
+
+		adding, cmd := adds(t, typedIn(t, form, "dev@vm.example"), "vm")
+		attn.last().say(t, "vm: Linux x86_64 (bash); nothing of attn's there yet", "vm: pushing attn dev (55cfe8f) for linux/amd64")
+		adding, _ = hears(t, adding, cmd)
+		adding.now = testNow.Add(time.Minute)
+		golden(t, at("adding"), adding)
+		golden(t, at("adding_details"), press(t, adding, "d"))
+
+		m, _, attn = sshModel(t, w, h)
+		failed := failedSSHAdd(t, m, attn)
+		failed.toasts = nil
+		golden(t, at("failed"), failed)
+		golden(t, at("failed_details"), press(t, failed, "d"))
 	}
 }

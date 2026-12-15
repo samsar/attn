@@ -63,33 +63,50 @@ type Child interface {
 // environment. What it writes goes to stdout and stderr, which never block.
 type RunAttn func(args []string, stdout, stderr io.Writer) (Child, error)
 
-// hostToAdd is a host as the add form asks for it: its name, the provider
-// to make its machine, that provider's flags that are on, and whether
-// attn's hooks go in there. goesOn is the machine attn made for that name
-// before, which the add goes on with; "" for a new one.
+// hostToAdd is a host as the add form asks for it: its name; the provider
+// to make its machine and that provider's flags that are on, or dest, the
+// ssh destination of a machine attn puts itself on; and whether attn's
+// hooks go in there. goesOn is the machine attn made for that name before,
+// which the add goes on with; "" for a new one.
 type hostToAdd struct {
 	name, provider string
 	flags          []string
+	dest           string
 	hooks          bool
 	goesOn         string
 }
 
-// args is the attn command that adds h. One that goes on with a machine
-// names it and takes no option, so it makes no other where that one is gone.
+// args is the attn command that adds h.
 func (h hostToAdd) args() []string {
-	args := []string{"host", "new", h.name, h.provider}
-	if h.goesOn != "" {
-		args = append(args, "--machine", h.goesOn)
-	} else {
-		for _, flag := range h.flags {
-			args = append(args, "--option", flag+"=true")
-		}
-	}
+	args := h.machineArgs()
 	if h.hooks {
 		args = append(args, "--hooks")
 	}
 	return args
 }
+
+// machineArgs is the attn command that puts attn on h's machine, without
+// the hooks. One that goes on with a machine names it and takes no option,
+// so it makes no other where that one is gone.
+func (h hostToAdd) machineArgs() []string {
+	switch {
+	case h.dest != "":
+		return []string{"host", "add", h.name, "ssh", h.dest}
+	case h.goesOn != "":
+		return []string{"host", "new", h.name, h.provider, "--machine", h.goesOn}
+	}
+	args := []string{"host", "new", h.name, h.provider}
+	for _, flag := range h.flags {
+		args = append(args, "--option", flag+"=true")
+	}
+	return args
+}
+
+// command is the attn command that adds h, as its words name it.
+func (h hostToAdd) command() string { return "attn " + strings.Join(h.args()[:2], " ") }
+
+// location is where h is to be: its destination, or its provider.
+func (h hostToAdd) location() string { return cmp.Or(h.dest, h.provider) }
 
 // hostAdd is an add this board ran: the host asked for, since when, what
 // its command said as last read, and why it failed, "" while it runs.
@@ -252,12 +269,13 @@ func (r *addRun) endedWords() string {
 
 // failure is why the add failed, its command having ended and said said.
 func (r *addRun) failure(said heard) string {
-	return cmp.Or(said.notConnected(), said.cutOff(), said.why, "attn host new ended: "+cleanErr(r.err))
+	return cmp.Or(said.notConnected(), said.cutOff(), said.why, r.host.command()+" ended: "+cleanErr(r.err))
 }
 
 // leftWords says where a command cut off left its add: sb3 was being added
 // and was cut off: exe's machine sb3-3fa9c2 is kept, … One killed before it
-// said so may have made a machine all the same, so that is said for it.
+// said so may have made a machine, or a ~/.attn on the host, all the same,
+// so that is said for it.
 func (r *addRun) leftWords(killed bool) string {
 	h, said := r.host, r.said.read()
 	words := h.name + " was being added and was cut off"
@@ -270,6 +288,8 @@ func (r *addRun) leftWords(killed bool) string {
 			rest = ": " + next
 		}
 		return words + rest
+	case killed && h.dest != "":
+		return fmt.Sprintf("%s: any ~/.attn it made there is left: %s again goes on with it", words, strings.Join(append([]string{"attn"}, h.args()...), " "))
 	case killed:
 		return fmt.Sprintf("%s: any machine %s made for it is kept, attn's: attn host new %s %s again goes on with it, and attn host list names it",
 			words, h.provider, h.name, h.provider)

@@ -475,7 +475,7 @@ var (
 		keys.Split:         {"split", "pane", "answer", "approve", "attach", "side"},
 		keys.Shell:         {"terminal", "split", "pane", "folder", "directory", "cd"},
 		keys.New:           {"start", "launch", "spawn", "create", "claude", "folder", "session"},
-		keys.AddHost:       {"new", "host", "machine", "vm", "create", "provider"},
+		keys.AddHost:       {"new", "host", "machine", "vm", "create", "provider", "ssh"},
 		keys.PauseHost:     {"host", "machine", "vm", "sleep", "suspend", "freeze"},
 		keys.ResumeHost:    {"host", "machine", "vm", "start", "wake", "unpause"},
 		keys.DestroyHost:   {"host", "machine", "vm", "delete", "remove", "kill"},
