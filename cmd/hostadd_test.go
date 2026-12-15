@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/version"
 )
@@ -50,6 +52,43 @@ type fakeSide struct {
 	// Remove are asked.
 	onInstall, onRemove func()
 	removeErr           error
+	// probeErr, where set, is the probe's failure. key is vm's host key,
+	// which ssh doesn't know while unknown is set, the probe failing so,
+	// until TrustKey is given its fingerprint; later, where set, is the key
+	// every fetch after the first finds.
+	probeErr error
+	key      sshconn.HostKey
+	unknown  bool
+	later    *sshconn.HostKey
+	fetches  int
+}
+
+// unknownKey is ssh's failure for vm's host key, which it doesn't know.
+type unknownKey struct{}
+
+func (unknownKey) Error() string {
+	return "needs you: ssh doesn't know dev@vm.example's host key (Host key verification failed.): run ssh dev@vm.example once by hand to check and accept it"
+}
+
+func (unknownKey) Unwrap() []error { return []error{wire.ErrNeedsYou, sshconn.ErrUnknownKey} }
+
+func (f *fakeSide) HostKey(context.Context) (sshconn.HostKey, error) {
+	f.steps = append(f.steps, "fetch key")
+	f.fetches++
+	if f.later != nil && f.fetches > 1 {
+		return *f.later, nil
+	}
+	return f.key, nil
+}
+
+func (f *fakeSide) TrustKey(ctx context.Context, fingerprint string) (sshconn.Trusted, error) {
+	key, _ := f.HostKey(ctx)
+	f.steps[len(f.steps)-1] = "trust key"
+	if key.Fingerprint != fingerprint {
+		return sshconn.Trusted{Key: key}, &sshconn.OtherKeyError{Key: key, Want: fingerprint}
+	}
+	f.unknown = false
+	return sshconn.Trusted{Key: key, File: "/Users/dev/.ssh/known_hosts", Shown: "~/.ssh/known_hosts"}, nil
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
@@ -94,6 +133,12 @@ func (f *fakeSide) Doctor(context.Context) (hostinstall.Diagnosis, error) {
 
 func (f *fakeSide) Probe(context.Context) (hostinstall.Probe, error) {
 	f.steps = append(f.steps, "probe")
+	switch {
+	case f.probeErr != nil:
+		return hostinstall.Probe{}, f.probeErr
+	case f.unknown:
+		return hostinstall.Probe{}, unknownKey{}
+	}
 	return f.probe, nil
 }
 
@@ -391,6 +436,102 @@ func TestHostAddLingering(t *testing.T) {
 		if !c.want && !strings.Contains(cli.stdout.String(), "vm: kept detached; lingering is off, so systemd can't keep it: sudo loginctl enable-linger dev there turns it on\n") {
 			t.Errorf("%s:\n%s", c.name, cli.stdout.String())
 		}
+	}
+}
+
+// vmKey is vm's host key, as a fetch finds it.
+var vmKey = sshconn.HostKey{Lines: []string{"vm.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOFw"}, Type: "ED25519",
+	Fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"}
+
+// A host key ssh doesn't know is fetched and shown: in a terminal attn
+// asks whether to trust it, --host-key trusts that key alone, and with
+// neither it needs you, naming the key and the flag; --yes trusts none.
+// Trusted, its line is added and the add goes on; a key other than the one
+// shown, at the fetch or as it is trusted, is refused, nothing written. A
+// key that changed is refused as before, nothing fetched.
+func TestHostAddTrustsANewHostKey(t *testing.T) {
+	const (
+		newKey  = "vm: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s\n"
+		asks    = "vm: trust it and go on, as ssh's own yes would? [y/N] "
+		trusted = "vm: dev@vm.example's ED25519 key trusted: its line added to ~/.ssh/known_hosts\n"
+		other   = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		refused = "attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s; " +
+			"if it is the host's, --host-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s trusts it\n"
+	)
+	otherKey := sshconn.HostKey{Lines: []string{"vm.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBad"}, Type: "ED25519", Fingerprint: other}
+	trusts := []string{"probe", "fetch key", "trust key", "probe", "push"}
+	for _, c := range []struct {
+		name   string
+		args   []string
+		term   bool
+		answer string
+		later  *sshconn.HostKey
+		steps  []string
+		said   string // the start of what it says on stdout
+		err    string // on stderr, "" for an add that goes on
+	}{
+		{"asked, yes", nil, true, "y\n", nil, trusts, newKey + asks + trusted + "vm: Linux x86_64", ""},
+		{"asked, no", nil, true, "\n", nil, []string{"probe", "fetch key"}, newKey + asks, "attn: nothing changed\n"},
+		{"no terminal", nil, false, "", nil, []string{"probe", "fetch key"}, "", refused},
+		{"--host-key", []string{"--host-key", vmKey.Fingerprint}, false, "", nil, trusts, trusted + "vm: Linux x86_64", ""},
+		{"--host-key, in a terminal", []string{"--host-key", vmKey.Fingerprint}, true, "", nil, trusts, trusted + "vm: Linux x86_64", ""},
+		{"--host-key of another key", []string{"--host-key", other}, false, "", nil, []string{"probe", "fetch key"}, "",
+			"attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s, not " + other +
+				", which you said to trust; if it is the host's, --host-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s trusts it\n"},
+		{"another key as it is trusted", nil, true, "y\n", &otherKey, []string{"probe", "fetch key", "trust key"}, newKey + asks,
+			"attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 " + other + ", not SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s" +
+				", which you said to trust; if it is the host's, --host-key " + other + " trusts it\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			side := newFakeSide()
+			side.key, side.unknown, side.later = vmKey, true, c.later
+			cli, config := hostsCLI(t, "", side)
+			cli.term, cli.stdin = c.term, c.answer
+			code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
+			if (code == 0) != (c.err == "") || cli.stderr.String() != c.err || !strings.HasPrefix(cli.stdout.String(), c.said) ||
+				!slices.Equal(side.steps[:min(len(side.steps), len(c.steps))], c.steps) || side.unknown != (c.err != "") {
+				t.Errorf("exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
+			}
+			if c.err != "" && (readConfigFile(t, config) != "" || len(side.steps) != len(c.steps)) {
+				t.Errorf("refused: config.yaml %q, steps %q", readConfigFile(t, config), side.steps)
+			}
+		})
+	}
+
+	for _, c := range []struct {
+		name string
+		args []string
+		says string
+	}{
+		{"take --yes", []string{"host", "take", "vm", "ssh", "dev@vm.example", "--yes"}, refused},
+		{"a fingerprint that isn't one", []string{"host", "add", "vm", "ssh", "dev@vm.example", "--host-key", "uNiVztks"},
+			`attn: --host-key takes a key's fingerprint as ssh-keygen -l prints it, SHA256: and 43 characters, not "uNiVztks"` + "\n"},
+		{"a provider's machine", []string{"host", "add", "vm", "exe", "vm-3fa9c2", "--host-key", vmKey.Fingerprint},
+			"attn: --host-key trusts the key of a host you reach by ssh: attn host add vm ssh <destination> --host-key " + vmKey.Fingerprint + "\n"},
+	} {
+		side := newFakeSide()
+		side.key, side.unknown = vmKey, true
+		cli, _ := hostsCLI(t, "", side)
+		if code := cli.run(c.args...); code == 0 || cli.stderr.String() != c.says || slices.Contains(side.steps, "trust key") || side.took {
+			t.Errorf("%s: exit %d, steps %q\n%s%s", c.name, code, side.steps, cli.stdout.String(), cli.stderr.String())
+		}
+	}
+	side := newFakeSide()
+	side.key, side.unknown = vmKey, true
+	side.probe.Attn, side.probe.Follows, side.probe.Has = hostinstall.HomeAttn, "c-ba9876543210", []string{"6abdffedcd664c1b"}
+	cli, _ := hostsCLI(t, "", side)
+	if code := cli.run("host", "take", "vm", "ssh", "dev@vm.example", "--yes", "--host-key", vmKey.Fingerprint); code != 0 || !side.took ||
+		!slices.Equal(side.steps[:4], []string{"probe", "fetch key", "trust key", "probe"}) {
+		t.Errorf("take --yes --host-key: exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
+	}
+
+	side = newFakeSide()
+	side.key, side.probeErr = vmKey, fmt.Errorf("%w: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand", wire.ErrNeedsYou)
+	cli, _ = hostsCLI(t, "", side)
+	cli.term, cli.stdin = true, "y\n"
+	if code := cli.run("host", "add", "vm", "ssh", "dev@vm.example", "--host-key", vmKey.Fingerprint); code == 0 || !slices.Equal(side.steps, []string{"probe"}) ||
+		cli.stderr.String() != "attn: vm: looking at the host: needs you: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand\n" {
+		t.Errorf("a changed key: exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
 	}
 }
 

@@ -120,11 +120,20 @@ func (m Model) addKey() string { return cmp.Or(m.keys.cap(keys.AddHost), "Add a 
 
 // onAddHost opens the add form over the hosts, empty, as a failed add
 // selected was, or for the machine selected that no host holds; a toast
-// says why where no host can be added now.
+// says why where no host can be added now. On a failed add whose why shows
+// a host key new to ssh, in Hosts, it runs that add again at once,
+// trusting that key, on the hosts.
 func (m Model) onAddHost() (tea.Model, tea.Cmd) {
 	if why := m.cantAdd(); why != "" {
 		m.addToast(toastErr, why)
 		return m, nil
+	}
+	if r := m.hostRowSelected(); m.onHosts() && r.add != nil && r.add.failed != "" && r.add.newKey != "" {
+		h := r.add.hostToAdd
+		h.hostKey = r.add.newKey
+		m, cmd := m.openHosts()
+		next, started := m.startAdd(h)
+		return next, tea.Batch(cmd, started)
 	}
 	m, cmd := m.openHosts()
 	m.form, m.hostForm = nil, newHostForm(m.hostRowSelected())

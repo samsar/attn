@@ -431,8 +431,12 @@ attn host add <name> [ssh <destination> | <provider> <machine>] [flags]
 Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
 hold it beside this Mac. The destination is as ssh takes it: an alias of
 your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
-mode: it never asks for a password or passphrase, nor accepts a host key
-for you, so run ssh <destination> once by hand first if it would.
+mode: it never asks for a password or passphrase, so add your key to your
+agent first if it would. A host key ssh doesn't know yet, attn fetches,
+logging in nowhere, and shows (ED25519 SHA256:…): in a terminal it asks
+whether to trust it, as ssh's own yes would, and --host-key SHA256:…
+trusts that key alone. Trusted, its line goes in your known hosts file as
+ssh writes it. A host key that changed is refused.
 
 attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
@@ -461,9 +465,10 @@ the provider's way in.
 Flags:
 
 ```text
-      --force    move the host onto the machine though ssh: doesn't resolve to it
-      --hooks    put attn's hooks in Claude's settings there without asking
-      --linger   turn lingering on there without asking
+      --force             move the host onto the machine though ssh: doesn't resolve to it
+      --hooks             put attn's hooks in Claude's settings there without asking
+      --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
+      --linger            turn lingering on there without asking
 ```
 
 ## attn host destroy
@@ -691,15 +696,17 @@ Follow a host's node that another attn (another Mac's, or another home's)
 follows: attn stops that node and removes its log, so the other attn
 loses what it hadn't read, then goes on as attn host add does. The host
 is the one config.yaml names, or a new one given as add takes it. It asks
-first (--yes answers yes).
+first (--yes answers yes). A host key ssh doesn't know yet is asked about
+as add asks, which --yes doesn't answer: --host-key does.
 ```
 
 Flags:
 
 ```text
-      --hooks    put attn's hooks in Claude's settings there without asking
-      --linger   turn lingering on there without asking
-      --yes      take it without asking
+      --hooks             put attn's hooks in Claude's settings there without asking
+      --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
+      --linger            turn lingering on there without asking
+      --yes               take it without asking
 ```
 
 ## attn install

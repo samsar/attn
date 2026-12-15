@@ -774,7 +774,10 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 	text, subtle := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle)
 	if a.failed != "" {
 		fix := fmt.Sprintf("%s, with %s selected, tries again", m.addKey(), a.name)
-		if a.dest == "" {
+		switch {
+		case a.newKey != "":
+			fix = fmt.Sprintf("%s, with %s selected, trusts this key and tries again", m.addKey(), a.name)
+		case a.dest == "":
 			fix += ", taking up a machine " + a.provider + " made for it"
 		}
 		d.add("why", a.failed, lipgloss.NewStyle().Foreground(m.pal.errored))
@@ -801,7 +804,7 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 	}
 	d.add("hooks", hooks, text)
 	lines := a.said.lines
-	if last := len(lines) - 1; a.failed != "" && last >= 0 && strings.HasSuffix(lines[last], a.failed) {
+	if last := len(lines) - 1; a.failed != "" && last >= 0 && strings.Contains(lines[last], a.failed) {
 		lines = lines[:last] // the why, above
 	}
 	said := m.newDetails(w)
@@ -1080,7 +1083,8 @@ func (m Model) hostsLocation() string {
 
 // hostsKeys are Hosts' status-bar keys at its level: on the hosts, in, its
 // details, a new agent on the host selected, pausing or resuming and
-// destroying it where it is a provider's, adding a host, moving, then Esc to
+// destroying it where it is a provider's, adding a host (on a failed add
+// whose why shows a host key new to ssh, trusting it), moving, then Esc to
 // the board; on a host's agents, a table of agents' keys; in its details, its
 // agents, a new agent there, the same three, and Esc back to the hosts. A row
 // the daemon doesn't hold offers no new agent, and a machine no host holds
@@ -1101,7 +1105,11 @@ func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 		return slices.Concat(its, newOne, m.hostVerbKeys(r), []string{keys.Esc, viewHosts + " ←"})
 	case hostsLevel:
 	}
-	pairs := slices.Concat(its, m.keys.pair(keys.Details, "details →"), newOne, m.hostVerbKeys(r), m.keys.pair(keys.AddHost, "add a host"))
+	add := m.keys.pair(keys.AddHost, "add a host")
+	if r.add != nil && r.add.failed != "" && r.add.newKey != "" {
+		add = m.keys.pair(keys.AddHost, "trust its key")
+	}
+	pairs := slices.Concat(its, m.keys.pair(keys.Details, "details →"), newOne, m.hostVerbKeys(r), add)
 	pairs = append(pairs, m.keys.moves(keys.MoveDown, keys.MoveUp)...)
 	return append(pairs, keys.Esc, "board ←")
 }

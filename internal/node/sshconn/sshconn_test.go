@@ -193,7 +193,8 @@ func TestExecBounded(t *testing.T) {
 }
 
 // What ssh says as it exits 255 tells a login or a host key, which need
-// you, from the network; 127 is no attn there, 126 one that can't run.
+// you, from the network, a host key ssh doesn't know (not one that
+// changed) from the rest; 127 is no attn there, 126 one that can't run.
 // Each is told apart as well when ssh closes its stdout first and exits a
 // moment later, as a real one does once the remote command ends.
 func TestWhatNeedsYou(t *testing.T) {
@@ -225,6 +226,9 @@ func TestWhatNeedsYou(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), c.says) || (c.is != nil && !errors.Is(err, c.is)) ||
 						(c.is == nil && (errors.Is(err, wire.ErrNeedsYou) || errors.Is(err, wire.ErrNoAttn))) {
 						t.Errorf("%q: %v; want %v saying %q", first, err, c.is, c.says)
+					}
+					if unknown := c.name == "an unknown host key"; errors.Is(err, ErrUnknownKey) != unknown {
+						t.Errorf("%q: %v is ErrUnknownKey %v, want %v", first, err, !unknown, unknown)
 					}
 				}
 			}

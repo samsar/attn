@@ -54,7 +54,7 @@ const (
 // refused, and back; attn host remove asks first, then leaves nothing of
 // attn's there, the rest of the home byte for byte as it was, and nothing
 // of the host on this Mac. Then A in the board's Hosts adds it again by
-// ssh, once ssh knows its host key (addFromHosts).
+// ssh, trusting its host key, new to ssh, in attn (addFromHosts).
 func TestAnSSHHost(t *testing.T) {
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
@@ -152,11 +152,13 @@ func TestAnSSHHost(t *testing.T) {
 }
 
 // addFromHosts adds vm, reached as dev@box, with attn's hooks, from the
-// board's Hosts: while ssh doesn't know box's host key, the add fails, its
-// why naming ssh dev@box once, and leaves nothing there or here; with the
-// key known again, A on its row tries again, and vm is connected, attn's
-// hooks in Claude's settings there. attn host remove then leaves the home,
-// those settings included, as it was.
+// board's Hosts, its known hosts file empty: the add fails, its why the
+// container's key and fingerprint as sshd's own ssh-keygen -l says them,
+// and leaves nothing there or here; A on its row trusts that key, and vm
+// is connected, attn's hooks in Claude's settings there, the file holding
+// the key's line alone. Before it, attn host add with another fingerprint
+// for --host-key is refused, the file untouched. attn host remove then
+// leaves the home, those settings included, as it was.
 func (s *sshBox) addFromHosts(t *testing.T) {
 	t.Helper()
 	const settings = "/home/dev/.claude/settings.json"
@@ -172,6 +174,21 @@ func (s *sshBox) addFromHosts(t *testing.T) {
 	if err := os.WriteFile(s.known, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	listed := strings.Fields(s.box.run(t, "ssh-keygen", "-l", "-f", "/etc/ssh/ssh_host_ed25519_key.pub"))
+	if len(listed) < 2 || !strings.HasPrefix(listed[1], "SHA256:") {
+		t.Fatalf("sshd's ssh-keygen -l: %q", listed)
+	}
+	fingerprint, newKey := listed[1], "needs you: dev@box's host key is new to ssh: ED25519 "+listed[1]
+
+	wrong := "SHA256:" + strings.Repeat("A", 43)
+	if out, code := s.attn(t, "host", "add", "vm", "ssh", "dev@box", "--host-key", wrong); code == 0 ||
+		!strings.Contains(out, "attn: vm: "+newKey+", not "+wrong+", which you said to trust; if it is the host's, --host-key "+fingerprint+" trusts it\n") {
+		t.Errorf("another key's --host-key: exit %d\n%s", code, out)
+	}
+	if got, err := os.ReadFile(s.known); err != nil || len(got) != 0 {
+		t.Errorf("the known hosts file after another key's --host-key: %q, %v", got, err)
+	}
+	s.noAttnThere(t, before)
 
 	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
@@ -182,29 +199,26 @@ func (s *sshBox) addFromHosts(t *testing.T) {
 	b.send(t, "vm\t\x1b[C\tdev@box")
 	b.waitFor(t, "the form by ssh", showsAll("‹ one you reach by ssh ›", "destination dev@box", "attn puts itself on dev@box over your ssh, and holds it as vm"))
 	b.send(t, "\r")
-	b.waitRow(t, "vm", "failed", "dev@box", "looking at the host: needs you")
+	b.waitRow(t, "vm", "failed", "dev@box", "needs you: dev@box's host key")
 	b.waitFor(t, "the toast to go", func(screen string) bool { return !strings.Contains(screen, "Couldn't add vm") })
+	b.waitFor(t, "the status bar", showsAll("A trust its key"))
 	b.send(t, "d")
-	b.waitFor(t, "its details", showsAll("fix A, with vm selected, tries again", "machine one you reach by ssh", "location ssh dev@box"))
+	b.waitFor(t, "its details", showsAll("fix A, with vm selected, trusts this key and tries again", "machine one you reach by ssh", "location ssh dev@box"))
 	_, details, _ := strings.Cut(detailsText(ansi.Strip(b.emu.Render())), " why ")
-	why, _, _ := strings.Cut(details, " fix ")
-	if !strings.Contains(why, "ssh doesn't know dev@box's host key") || !strings.HasSuffix(why, "run ssh dev@box once by hand to check and accept it") ||
-		strings.Count(why, "ssh dev@box") != 1 {
-		t.Errorf("the failed add's why: %q", why)
+	if why, _, _ := strings.Cut(details, " fix "); why != newKey {
+		t.Errorf("the failed add's why: %q, want %q", why, newKey)
 	}
 	s.noAttnThere(t, before)
 	if got, err := os.ReadFile(s.h.Config()); err != nil || strings.Contains(string(got), "vm") {
 		t.Errorf("config.yaml after the add failed: %q, %v", got, err)
 	}
-
-	if err := os.WriteFile(s.known, known, 0o600); err != nil {
-		t.Fatal(err)
+	if got, err := os.ReadFile(s.known); err != nil || len(got) != 0 {
+		t.Errorf("the known hosts file after the add failed: %q, %v", got, err)
 	}
+
 	b.send(t, "\x1b")
 	b.waitRow(t, "vm", "failed")
 	b.send(t, "A")
-	b.waitFor(t, "the form again", showsAll("name vm", "‹ one you reach by ssh ›", "destination dev@box", "hooks ◼"))
-	b.send(t, "\r")
 	b.waitRow(t, "vm", "adding", "dev@box")
 	if h := hostWithin(t, s.bin, s.env, "vm", model.HostConnected, 3*time.Minute); h.Kind != model.HostKindSSH || h.SSH != "dev@box" {
 		t.Errorf("vm added from Hosts: %+v", h)
@@ -217,6 +231,9 @@ func (s *sshBox) addFromHosts(t *testing.T) {
 	}
 	if hooks := s.box.run(t, "cat", settings); !strings.Contains(hooks, `"theme": "dark"`) || !strings.Contains(hooks, "/home/dev/.attn/bin/attn hook Stop") {
 		t.Errorf("Claude's settings on vm:\n%s", hooks)
+	}
+	if got, err := os.ReadFile(s.known); err != nil || string(got) != string(known) {
+		t.Errorf("the known hosts file after A trusted the key:\n%q, %v\nwant\n%q", got, err, known)
 	}
 
 	if out, code := s.attn(t, "host", "remove", "vm", "--yes"); code != 0 || !strings.Contains(out, "vm: attn's hooks taken out of "+settings) {

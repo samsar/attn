@@ -1047,48 +1047,94 @@ func TestAddHostBySSH(t *testing.T) {
 	}
 }
 
+// vmKey is vm's host key, new to ssh, as attn host add shows it.
+const vmKey = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+
 // failedSSHAdd is m with an add of vm by ssh that failed as ssh didn't know
-// the host's key.
+// the host's key, which the command shows.
 func failedSSHAdd(t *testing.T, m Model, attn *fakeAttn) Model {
 	t.Helper()
 	m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
-	attn.last().sayErr(t, "attn: vm: looking at the host: needs you: ssh doesn't know dev@vm.example's host key "+
-		"(No ED25519 host key is known for vm.example and you have requested strict checking. Host key verification failed.): "+
-		"run ssh dev@vm.example once by hand to check and accept it")
+	attn.last().sayErr(t, "attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 "+vmKey+"; if it is the host's, --host-key "+vmKey+" trusts it")
 	return ends(t, m, cmd, attn, errExit1)
 }
 
 // An add by ssh that the command refused is a failed row, its why the
 // command's, which names its next step; its details say that A tries again,
-// and A on it opens the form as that add was. The host key's why names ssh
-// to the destination once.
+// and A on it opens the form as that add was. A host key new to ssh is the
+// why less the command's word on --host-key: the details show its whole
+// fingerprint and say that A trusts it, and A on the row, in Hosts, runs
+// the add again at once with --host-key and that fingerprint, its status
+// bar saying so. Another key on that try is the why then, which A trusts.
 func TestAddHostBySSHFailed(t *testing.T) {
 	m, _, attn := sshModel(t, 160, 40)
 	failed := failedSSHAdd(t, m, attn)
-	const why = "looking at the host: needs you: ssh doesn't know dev@vm.example's host key " +
-		"(No ED25519 host key is known for vm.example and you have requested strict checking. Host key verification failed.): " +
-		"run ssh dev@vm.example once by hand to check and accept it"
-	if a := failed.adds; len(a) != 1 || a[0].failed != why || strings.Count(a[0].failed, "ssh dev@vm.example") != 1 {
+	const why = "needs you: dev@vm.example's host key is new to ssh: ED25519 " + vmKey
+	if a := failed.adds; len(a) != 1 || a[0].failed != why || a[0].newKey != vmKey {
 		t.Errorf("adds %+v", a)
 	}
-	if got := rowLine(t, failed, "vm"); !strings.HasPrefix(got, "vm failed 0 – dev@vm.example looking at the host: needs you") {
+	if got := rowLine(t, failed, "vm"); !strings.HasPrefix(got, "vm failed 0 – dev@vm.example needs you: dev@vm.example's host key") {
 		t.Errorf("the row %q", got)
 	}
 	if toast := lastToast(failed); toast != "Couldn't add vm: "+why {
 		t.Errorf("the toast %q", toast)
 	}
-	screen := strings.ReplaceAll(words(press(t, failed, "d")), " │ │ ", " ")
-	for _, w := range []string{"why looking at the host", "fix A, with vm selected, tries again machine", "machine one you reach by ssh", "location ssh dev@vm.example", "hooks yes"} {
+	if foot := words(failed); !strings.Contains(foot, " A trust its key ") || strings.Contains(foot, "add a host") {
+		t.Errorf("the status bar: %s", foot)
+	}
+	details := press(t, failed, "d")
+	screen := strings.ReplaceAll(words(details), " │ │ ", " ")
+	for _, w := range []string{"why " + why + " fix", "fix A, with vm selected, trusts this key and tries again machine", "machine one you reach by ssh",
+		"location ssh dev@vm.example", "hooks yes"} {
 		if !strings.Contains(screen, w) {
 			t.Errorf("its details lack %q: %s", w, screen)
 		}
 	}
-	again := press(t, failed, "A")
-	if f := again.hostForm; f == nil || f.name.value() != "vm" || chosen(again) != "ssh" || f.dest.value() != "dev@vm.example" || !f.hooks {
-		t.Fatalf("A on the failed add: %+v", f)
+	if strings.Contains(screen, "--host-key") || strings.Contains(screen, "said") {
+		t.Errorf("its details say the command's word on --host-key: %s", screen)
 	}
-	if again, _ = adds(t, again, "vm"); strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" || len(again.hostsShown()) != 8 {
-		t.Errorf("tried again: %q among %d rows", attn.last().args, len(again.hostsShown()))
+	for at, sel := range map[string]Model{"the hosts": failed, "its details": details} {
+		ran := len(attn.ran)
+		again, cmd := pressCmd(t, sel, "A")
+		if again.hostForm != nil || cmd == nil || len(attn.ran) != ran+1 ||
+			strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks --host-key "+vmKey || again.adding() != "vm" {
+			t.Errorf("A in %s: form %+v, ran %q", at, again.hostForm, attn.last().args)
+		}
+		if got := rowLine(t, again, "vm"); !strings.HasPrefix(got, "vm adding") {
+			t.Errorf("A in %s: the row %q", at, got)
+		}
+	}
+	const other = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	again, cmd := pressCmd(t, failed, "A")
+	attn.last().sayErr(t, "attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 "+other+", not "+vmKey+
+		", which you said to trust; if it is the host's, --host-key "+other+" trusts it")
+	again = ends(t, again, cmd, attn, errExit1)
+	if a := again.adds; len(a) != 1 || a[0].newKey != other ||
+		a[0].failed != "needs you: dev@vm.example's host key is new to ssh: ED25519 "+other+", not "+vmKey+", which you said to trust" {
+		t.Errorf("another key: adds %+v", a)
+	}
+
+	for _, c := range []struct{ said, why string }{
+		{"attn: vm: looking at the host: needs you: ssh doesn't know dev@vm.example's host key (Host key verification failed.): run ssh dev@vm.example once by hand to check and accept it",
+			"looking at the host: needs you: ssh doesn't know dev@vm.example's host key (Host key verification failed.): run ssh dev@vm.example once by hand to check and accept it"},
+		{"attn: vm: needs you: dev@box's host key is new to ssh: ED25519 " + vmKey + "; if it is the host's, --host-key " + vmKey + " trusts it",
+			"needs you: dev@box's host key is new to ssh: ED25519 " + vmKey + "; if it is the host's, --host-key " + vmKey + " trusts it"},
+		{"attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:short; if it is the host's, --host-key SHA256:short trusts it",
+			"needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:short; if it is the host's, --host-key SHA256:short trusts it"},
+	} {
+		m, _, attn := sshModel(t, 160, 40)
+		m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+		attn.last().sayErr(t, c.said)
+		if m = ends(t, m, cmd, attn, errExit1); len(m.adds) != 1 || m.adds[0].failed != c.why || m.adds[0].newKey != "" {
+			t.Errorf("%s: adds %+v", c.said, m.adds)
+		}
+		again := press(t, m, "A")
+		if f := again.hostForm; f == nil || f.name.value() != "vm" || chosen(again) != "ssh" || f.dest.value() != "dev@vm.example" || !f.hooks {
+			t.Fatalf("%s: A opened %+v", c.said, f)
+		}
+		if again, _ = adds(t, again, "vm"); strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" {
+			t.Errorf("%s: tried again: %q", c.said, attn.last().args)
+		}
 	}
 
 	for _, c := range []struct{ said, why string }{

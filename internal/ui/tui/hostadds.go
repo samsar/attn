@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -67,13 +68,16 @@ type RunAttn func(args []string, stdout, stderr io.Writer) (Child, error)
 // to make its machine and that provider's flags that are on, or dest, the
 // ssh destination of a machine attn puts itself on; and whether attn's
 // hooks go in there. goesOn is the machine attn made for that name before,
-// which the add goes on with; "" for a new one.
+// which the add goes on with; "" for a new one. hostKey is the fingerprint
+// of dest's host key, new to ssh, that the add trusts, as a failed add's
+// why showed it.
 type hostToAdd struct {
 	name, provider string
 	flags          []string
 	dest           string
 	hooks          bool
 	goesOn         string
+	hostKey        string
 }
 
 // args is the attn command that adds h.
@@ -81,6 +85,9 @@ func (h hostToAdd) args() []string {
 	args := h.machineArgs()
 	if h.hooks {
 		args = append(args, "--hooks")
+	}
+	if h.hostKey != "" {
+		args = append(args, "--host-key", h.hostKey)
 	}
 	return args
 }
@@ -109,13 +116,39 @@ func (h hostToAdd) command() string { return "attn " + strings.Join(h.args()[:2]
 func (h hostToAdd) location() string { return cmp.Or(h.dest, h.provider) }
 
 // hostAdd is an add this board ran: the host asked for, since when, what
-// its command said as last read, and why it failed, "" while it runs.
+// its command said as last read, and why it failed, "" while it runs;
+// newKey is the fingerprint of the host key new to ssh that why shows,
+// which A trusts.
 type hostAdd struct {
 	hostToAdd
 	since  time.Time
 	said   heard
 	failed string
+	newKey string
 }
+
+// newKeyOf reads why, attn host add's failure for dest, for a host key
+// new to ssh that it shows (needs you: dev@vm's host key is new to ssh:
+// ED25519 SHA256:…): its fingerprint, and why less the command's word on
+// --host-key, which here is A. A why that shows none is as it was, with
+// no fingerprint.
+func newKeyOf(why, dest string) (fingerprint, shown string) {
+	rest, ok := strings.CutPrefix(why, "needs you: "+dest+"'s host key is new to ssh: ")
+	key := shownKey.FindStringSubmatch(rest)
+	if !ok || dest == "" || key == nil {
+		return "", why
+	}
+	if i := strings.Index(why, trustsIt); i >= 0 {
+		why = why[:i]
+	}
+	return key[1], why
+}
+
+// shownKey is a key's type and fingerprint as attn host add shows a host
+// key new to ssh, and trustsIt what it says after them of --host-key.
+var shownKey = regexp.MustCompile(`^[A-Z0-9-]+ (SHA256:[A-Za-z0-9+/]{43})(?:[,;]|$)`)
+
+const trustsIt = "; if it is the host's, --host-key "
 
 // hostRunner runs the board's commands that change a host, one at a time:
 // an add, or a pause, a resume or a destroy (hostacts.go). Only Update and,
@@ -393,12 +426,12 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastOK, m.addedWords(name, said))
 		return m, m.requestFetch()
 	}
-	why := run.failure(said)
+	key, why := newKeyOf(run.failure(said), run.host.dest)
 	ended, held := "Couldn't add "+name, msg.err == nil && m.holds(name)
 	if held {
 		m.adds = without(m.adds, name)
 	} else {
-		m.changeAdd(name, func(a *hostAdd) { a.failed = why })
+		m.changeAdd(name, func(a *hostAdd) { a.failed, a.newKey = why, key })
 	}
 	if held && said.holding() {
 		ended = name + " added, not connected yet"

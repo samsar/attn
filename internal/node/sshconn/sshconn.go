@@ -3,7 +3,9 @@
 // fixed scripts there, before a node exists. Every call goes through a
 // ControlMaster of attn's, in batch mode: ssh never prompts, accepts no
 // host key but a new one of a machine attn made, where asked, and carries
-// nothing of the Mac's but the stream.
+// nothing of the Mac's but the stream. A host key ssh doesn't know, attn
+// fetches for a person to check, and adds to known_hosts only where they
+// trust it (hostkey.go).
 package sshconn
 
 import (
@@ -390,6 +392,21 @@ func (c *Conn) Exit(ctx context.Context) error {
 // ControlSocket is the master's socket for the host, as ssh expands its
 // control path for it (ssh -G, which connects nowhere).
 func (c *Conn) ControlSocket(ctx context.Context) (string, error) {
+	out, err := c.resolved(ctx)
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if path, ok := strings.CutPrefix(line, "controlpath "); ok && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {
+			return path, nil
+		}
+	}
+	return "", errors.New("ssh -G names no control socket of attn's")
+}
+
+// resolved is what ssh -G says of the host with every call's options, its
+// config resolved for it, connecting nowhere.
+func (c *Conn) resolved(ctx context.Context) (string, error) {
 	argv := c.Argv("")
 	argv = append(append([]string{argv[0], "-G"}, argv[1:len(argv)-2]...), argv[len(argv)-2:]...)
 	out, code, words, err := c.run(ctx, argv, nil, controlWait)
@@ -399,12 +416,7 @@ func (c *Conn) ControlSocket(ctx context.Context) (string, error) {
 	case code != 0:
 		return "", fmt.Errorf("ssh -G %s: exit status %d: %s", c.shown(), code, words)
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if path, ok := strings.CutPrefix(line, "controlpath "); ok && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {
-			return path, nil
-		}
-	}
-	return "", errors.New("ssh -G names no control socket of attn's")
+	return string(out), nil
 }
 
 // control is ssh's argv for -O cmd.
@@ -426,7 +438,8 @@ func (c *Conn) ensureControlDir() error {
 
 // inWords says why ssh to dest failed, given its exit code and stderr's
 // last lines: a login or host key it won't use by itself needs you (exit
-// 255, but for the network), saying what to do by hand, and 127 and 126
+// 255, but for the network), saying what to do by hand, a key it doesn't
+// know being ErrUnknownKey too, and 127 and 126
 // are the host's shell finding no attn, or one it can't run. Anything else
 // is err. The lines are read whole, as a long known_hosts path ahead of
 // ssh's last words would cut them off the words a failure shows.
@@ -438,7 +451,7 @@ func inWords(dest string, by remedy, code int, words string, err error) error {
 		code == 255 && strings.Contains(said, "has changed and you have requested strict checking"):
 		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: %s", wire.ErrNeedsYou, dest, by.keyChanged)
 	case code == 255 && strings.Contains(said, "Host key verification failed"):
-		return fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, dest, words, by.ssh)
+		return unknownKey{fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, dest, words, by.ssh)}
 	case code == 255 && strings.Contains(said, "Permission denied"):
 		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or %s", wire.ErrNeedsYou, dest, words, by.ssh)
 	case code == 255:

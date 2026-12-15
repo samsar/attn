@@ -11,7 +11,7 @@
  │  edge    upgrading    0                        pushing the build           │ 
  │  fresh   connected    0                        claude not signed in · tmu… │ 
  │  ci      connected    0                        no hooks                    │ 
- │▌ vm      failed       0                        looking at the host: needs… │ 
+ │▌ vm      failed       0                        needs you: dev@vm.example'… │ 
  │                                                                            │ 
  │                                                                            │ 
  │                                                                            │ 
