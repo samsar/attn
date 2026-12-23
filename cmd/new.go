@@ -21,7 +21,7 @@ import (
 
 func newNewCmd(d deps) *cobra.Command {
 	var (
-		asJSON             bool
+		asJSON, hooks      bool
 		host, dir, harness string
 	)
 	cmd := &cobra.Command{
@@ -47,8 +47,10 @@ nothing else.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude the one that shell finds: --dir names the folder
-there, absolute or from ~ (that host's home).`,
+along), its claude or opencode the one that shell finds: --dir names the
+folder there, absolute or from ~ (that host's home). OpenCode there needs
+attn's plugin in it: where it isn't, a terminal asks to put it in
+(--hooks answers yes), and attn host remove takes it out.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			dirs, _ := splitAtDash(cmd, args)
 			switch {
@@ -56,6 +58,8 @@ there, absolute or from ~ (that host's home).`,
 				return fmt.Errorf("attn new takes one directory, then -- and its harness's arguments, not %q", dirs)
 			case len(dirs) == 1 && dir != "":
 				return errors.New("attn new takes its directory once: as an argument, or --dir")
+			case hooks && host == "":
+				return errors.New("--hooks puts attn's hooks in on a host (--host): on this Mac, attn install hooks does")
 			case host != "" && len(dirs) == 0 && dir == "":
 				return fmt.Errorf("attn new --host %s takes --dir, the folder on %s", host, host)
 			}
@@ -67,7 +71,7 @@ there, absolute or from ~ (that host's home).`,
 				dir = dirs[0]
 			}
 			if host != "" {
-				return startAgentOn(cmd.Context(), d, model.RunRequest{Host: host, Harness: harness, Dir: dir, Args: harnessArgs}, asJSON)
+				return startAgentOn(cmd.Context(), d, model.RunRequest{Host: host, Harness: harness, Dir: dir, Hooks: hooks, Args: harnessArgs}, asJSON)
 			}
 			return startAgent(cmd.Context(), d, model.RunRequest{Harness: harness, Dir: cmp.Or(dir, "."), Args: harnessArgs}, asJSON)
 		},
@@ -75,6 +79,7 @@ there, absolute or from ~ (that host's home).`,
 	cmd.Flags().StringVar(&harness, "harness", "", "the harness to start, by its id (claude, opencode); config.yaml's default when absent")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the run, and its agent, as the API serves them")
 	cmd.Flags().StringVar(&host, "host", "", "start it on this host, by its name in config.yaml")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "on a host, first put attn's hooks in the harness there, where they aren't, without asking")
 	cmd.Flags().StringVar(&dir, "dir", "", "the folder to start it in; on a host, absolute or from ~")
 	return cmd
 }
@@ -117,7 +122,8 @@ func startAgent(ctx context.Context, d deps, req model.RunRequest, asJSON bool) 
 // startAgentOn has the daemon start req's harness on its host in its
 // folder there, absolute or from ~ (the host's home), with its arguments,
 // in the host's own login shell's environment: no environment of this
-// shell's is sent.
+// shell's is sent. A harness that lacks the hooks its runs report by gets
+// them where you say so, in a terminal.
 func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool) error {
 	host, dir := req.Host, req.Dir
 	_, c, err := d.connect(ctx)
@@ -140,6 +146,16 @@ func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool
 	}
 	req.Dir = filepath.Clean(dir)
 	res, err := c.StartRun(ctx, req, client.NewIdempotencyKey())
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Type == model.ProblemNoHooks && d.isTerminal() && !asJSON {
+		// Claude's agents need no hooks, so a default harness is another.
+		name := model.HarnessWord(cmp.Or(req.Harness, model.HarnessOpenCode))
+		question := fmt.Sprintf("%s: put attn's plugin in %s there, so its agents reach the board? attn host remove takes it out", host, name)
+		if err := d.confirm(question, false, ""); err != nil {
+			return err
+		}
+		req.Hooks = true
+		res, err = c.StartRun(ctx, req, client.NewIdempotencyKey())
+	}
 	return started(ctx, d, c, res, err, asJSON)
 }
 

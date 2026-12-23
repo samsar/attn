@@ -48,29 +48,37 @@ daemon restart reads it again.`,
 
 func newHostSignInCmd(d deps) *cobra.Command {
 	var board bool
+	var harness string
 	cmd := &cobra.Command{
 		Use:   "signin <name>",
-		Short: "Sign Claude in on an ssh host, in this terminal",
+		Short: "Sign Claude in on an ssh host, or connect an account in OpenCode there, in this terminal",
 		Long: `Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
 Claude's own sign-in (claude auth login), the claude attn starts agents
 with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
-node asks Claude again, so attn host list says signed in at once. attn
-never reads or copies a credential. ctrl+c leaves it. N in the board's
-Hosts does this first on a host whose Claude isn't signed in.`,
+node asks Claude again, so attn host list says signed in at once.
+--harness opencode runs OpenCode's own there instead (opencode auth
+login), which connects an account in it: which one, it asks. attn never
+reads or copies a credential. ctrl+c leaves it. N in the board's Hosts
+does this first for a harness there that isn't signed in, or an OpenCode
+with no model to run.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return signIn(cmd.Context(), d, args[0], board)
+			if _, ok := logins[harness]; !ok {
+				return fmt.Errorf("--harness takes claude or opencode, not %q", harness)
+			}
+			return signIn(cmd.Context(), d, args[0], harness, board)
 		},
 	}
+	cmd.Flags().StringVar(&harness, "harness", model.HarnessClaude, "the harness to sign in: claude or opencode")
 	cmd.Flags().BoolVar(&board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
 	return cmd
 }
 
 // signIn replaces this process with ssh -t to host name, running attn node
-// sign-in claude there. The board (board) gives it the terminal as stdin
+// sign-in harness there. The board (board) gives it the terminal as stdin
 // alone, showing what it prints there itself.
-func signIn(ctx context.Context, d deps, name string, board bool) error {
+func signIn(ctx context.Context, d deps, name, harness string, board bool) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
@@ -84,13 +92,13 @@ func signIn(ctx context.Context, d deps, name string, board bool) error {
 		return err
 	}
 	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
-		return fmt.Errorf("attn host signin %s signs Claude in in this terminal, and this isn't one: run it in a terminal", name)
+		return fmt.Errorf("%s signs %s in in this terminal, and this isn't one: run it in a terminal", model.SignInCommand(name, harness), logins[harness].name)
 	}
 	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		return err
 	}
-	argv, err := side.Terminal("node", "sign-in", "claude")
+	argv, err := side.Terminal("node", "sign-in", harness)
 	if err != nil {
 		return err
 	}

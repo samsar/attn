@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -698,27 +699,32 @@ func TestRemovalRefusesASession(t *testing.T) {
 	}
 }
 
-// attn node hooks' answer is read strictly: attn, theirs or off, absolute
-// paths, nothing else.
+// attn node hooks' answer is read strictly, OpenCode's part with Claude's or
+// without: attn, theirs or off, absolute paths, nothing else.
 func TestTheHooksAnswer(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)
 	for _, c := range []struct {
 		answer string
-		want   Hooked
+		want   HookedAll
 		ok     bool
 	}{
 		{`{"changed":true,"path":"/home/dev/.claude/settings.json","backup":"/home/dev/.attn/backups/settings-1.json","hooks":"attn"}`,
-			Hooked{Changed: true, Path: "/home/dev/.claude/settings.json", Backup: "/home/dev/.attn/backups/settings-1.json", Hooks: HooksAttn}, true},
-		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"theirs"}`, Hooked{Path: "/home/dev/.claude/settings.json", Hooks: HooksTheirs}, true},
-		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"off"}`, Hooked{Path: "/home/dev/.claude/settings.json", Hooks: HooksOff}, true},
-		{`{"changed":false,"path":"settings.json","hooks":"off"}`, Hooked{}, false},
-		{`{"changed":false,"path":"/s.json","hooks":"some"}`, Hooked{}, false},
-		{`{"changed":false,"path":"/s.json","hooks":"off","email":"x"}`, Hooked{}, false},
+			HookedAll{Changed: true, Path: "/home/dev/.claude/settings.json", Backup: "/home/dev/.attn/backups/settings-1.json", Hooks: HooksAttn}, true},
+		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"off","opencode":{"changed":true,"path":"/home/dev/.config/opencode/plugins/attn","hooks":"attn"}}`,
+			HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: HooksOff,
+				OpenCode: &Hooked{Changed: true, Path: "/home/dev/.config/opencode/plugins/attn", Hooks: HooksAttn}}, true},
+		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"theirs"}`, HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: HooksTheirs}, true},
+		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"off"}`, HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: HooksOff}, true},
+		{`{"changed":false,"path":"settings.json","hooks":"off"}`, HookedAll{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"some"}`, HookedAll{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"off","email":"x"}`, HookedAll{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"off","opencode":{"changed":false,"path":"plugins","hooks":"off"}}`, HookedAll{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"off","opencode":{"changed":false,"path":"/p","hooks":"off","key":"x"}}`, HookedAll{}, false},
 	} {
 		b := newBox(t)
-		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\n[ \"$*\" = \"node hooks install\" ] || exit 9\necho '"+c.answer+"'\n", 0o700)
-		got, err := b.host(t, builds).Hooks(t.Context(), true)
-		if (err == nil) != c.ok || got != c.want {
+		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\n[ \"$*\" = \"node hooks install --claude\" ] || exit 9\necho '"+c.answer+"'\n", 0o700)
+		got, err := b.host(t, builds).Hooks(t.Context(), HooksInstall, true)
+		if (err == nil) != c.ok || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, %v", c.answer, got, err)
 		}
 	}

@@ -133,11 +133,11 @@ b=$1
 shift
 exec "$ATTN_HOME/builds/$b/attn" node install "$@"`
 
-// hooksScript runs attn node hooks $1 (install or uninstall) in ~/.attn,
-// by its current build.
+// hooksScript runs attn node hooks with the arguments given in ~/.attn, by
+// its current build.
 const hooksScript = `ATTN_HOME=$HOME/.attn
 export ATTN_HOME
-exec "$ATTN_HOME/bin/attn" node hooks "$1"`
+exec "$ATTN_HOME/bin/attn" node hooks "$@"`
 
 // HomeTmuxScopes matches the scopes ~/.attn's tmux servers run in where
 // systemd keeps its node: attn-tmux- and 8 characters of each server's

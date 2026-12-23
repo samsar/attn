@@ -903,14 +903,18 @@ func (f *fakeOpener) Handover(ctx context.Context, id string, synced bool) (*ter
 	return h, nil
 }
 
-func (f *fakeOpener) SignIn(ctx context.Context, host string) (*terminal.Handover, error) {
+func (f *fakeOpener) SignIn(ctx context.Context, host, harness string) (*terminal.Handover, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.opened = append(f.opened, "sign in "+host)
+	opened := "sign in " + host
+	if harness != model.HarnessClaude {
+		opened += " " + harness
+	}
+	f.opened = append(f.opened, opened)
 	if f.inAttnTmux {
 		return nil, terminal.ErrCantOpen
 	}
-	h := terminal.NewSignIn(ctx, host, []string{"/bin/sh", "-c", f.signs})
+	h := terminal.NewSignIn(ctx, host, harness, []string{"/bin/sh", "-c", f.signs})
 	f.signIns = append(f.signIns, h)
 	return h, nil
 }

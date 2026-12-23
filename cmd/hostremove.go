@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
@@ -25,10 +26,10 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 		Short: "Take attn off a host, and the host out of config.yaml",
 		Long: `Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, ~/.attn there is removed, and
-the host leaves config.yaml, attn's ssh master for it closed and the
-daemon restarted. Claude's files there stay, and so do the sessions of
-the agents that leave the board. It refuses while attn's tmux there holds
+settings there come out, and its plugin in OpenCode, ~/.attn there is
+removed, and the host leaves config.yaml, attn's ssh master for it closed
+and the daemon restarted. Claude's and OpenCode's files there stay, and so
+do the sessions of the agents that leave the board. It refuses while attn's tmux there holds
 a session. It asks first (--yes answers yes). --forget takes the host
 off this Mac alone, for one attn can't reach, saying what stays there.
 An exec host only leaves config.yaml, as attn put nothing there. Run
@@ -132,8 +133,8 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	}
 	log, closeLog := hostLog(h)
 	defer closeLog()
-	if probe.Record != nil && probe.Record.Hooks == hostinstall.HooksAttn {
-		takeHooksOut(ctx, d, side, name, probe.Record.Settings)
+	if in := hooksIn(probe.Record); len(in) > 0 {
+		takeHooksOut(ctx, d, side, name, in)
 	}
 	r, err := side.Remove(ctx)
 	if err != nil {
@@ -144,18 +145,34 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	return d.unhold(ctx, h, name, side, lock, removedWords(r))
 }
 
-// takeHooksOut takes the hooks attn put in Claude's settings on host name
-// out, before the rest of attn goes. Where it can't, it says what stays,
-// and the removal goes on: each hook left runs an attn that is gone, and
-// exits 0 printing nothing.
-func takeHooksOut(ctx context.Context, d deps, side hostSide, name, settings string) {
-	hooked, err := side.Hooks(ctx, false)
-	switch {
-	case err != nil:
-		fmt.Fprintf(d.stdout, "%s: attn's hooks stay in %s (%s); without attn each exits 0 and prints nothing: edit them out there by hand\n",
-			name, settings, textutil.Clean(err.Error(), 200))
-	case hooked.Changed:
+// hooksIn is where rec says attn put its hooks on a host: Claude's settings,
+// its plugin's folder in OpenCode.
+func hooksIn(rec *hostinstall.Record) []string {
+	var in []string
+	if rec != nil && rec.Hooks == hostinstall.HooksAttn {
+		in = append(in, rec.Settings)
+	}
+	if rec != nil && rec.Plugin == hostinstall.HooksAttn {
+		in = append(in, opencode.PluginDir(rec.PluginIn))
+	}
+	return in
+}
+
+// takeHooksOut takes the hooks attn put on host name out of in, before the
+// rest of attn goes. Where it can't, it says what may stay, and the removal
+// goes on: each hook left runs an attn that is gone, and prints nothing.
+func takeHooksOut(ctx context.Context, d deps, side hostSide, name string, in []string) {
+	hooked, err := side.Hooks(ctx, hostinstall.HooksUninstall, false)
+	if err != nil {
+		fmt.Fprintf(d.stdout, "%s: attn's hooks may stay in %s (%s); without attn each does nothing: take them out there by hand\n",
+			name, strings.Join(in, " and "), textutil.Clean(err.Error(), 200))
+		return
+	}
+	if hooked.Changed {
 		fmt.Fprintf(d.stdout, "%s: attn's hooks taken out of %s\n", name, hooked.Path)
+	}
+	if plugin := hooked.OpenCode; plugin != nil && plugin.Changed {
+		fmt.Fprintf(d.stdout, "%s: attn's plugin taken out of OpenCode (%s)\n", name, plugin.Path)
 	}
 }
 
@@ -169,8 +186,8 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 	if probe.Record != nil && probe.Record.Linger == hostinstall.LingerAttn {
 		goes = append(goes, "lingering, which attn turned on")
 	}
-	if probe.Record != nil && probe.Record.Hooks == hostinstall.HooksAttn {
-		goes = append(goes, "attn's hooks in "+probe.Record.Settings)
+	for _, in := range hooksIn(probe.Record) {
+		goes = append(goes, "attn's hooks in "+in)
 	}
 	agents := "No agent there is on the board."
 	if list, err := c.Agents(ctx); err == nil {
@@ -187,7 +204,7 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 			agents = fmt.Sprintf("%d agents there leave the board, their sessions running on.", n)
 		}
 	}
-	return fmt.Sprintf("attn host remove %s takes off %s: %s. Claude's files there stay, and the node's lines in the journal. %s Remove %s?",
+	return fmt.Sprintf("attn host remove %s takes off %s: %s. Claude's and OpenCode's files there stay, and the node's lines in the journal. %s Remove %s?",
 		name, name, strings.Join(goes, "; "), agents, name)
 }
 

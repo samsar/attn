@@ -153,12 +153,18 @@ func InstallNode(ctx context.Context, o NodeInstallOptions) (hostinstall.Install
 	next := hostinstall.Record{Build: o.Build, Previous: previous, At: o.now().UTC(), By: o.Attn, Linger: linger}
 	if rec != nil {
 		// attn node hooks keeps these; an install leaves them as they are.
-		next.Hooks, next.Settings = rec.Hooks, rec.Settings
+		next.Hooks, next.Settings, next.Plugin, next.PluginIn = rec.Hooks, rec.Settings, rec.Plugin, rec.PluginIn
 	}
 	if rec == nil || rec.Build != next.Build || rec.Previous != next.Previous || rec.By != next.By || rec.Linger != next.Linger {
 		if err := writeRecord(h, next); err != nil {
 			return hostinstall.Installed{}, err
 		}
+	}
+	switch changed, err := refreshPlugin(h, rec); {
+	case err != nil:
+		note("couldn't bring attn's plugin in OpenCode up to this build: %v", err)
+	case changed:
+		note("brought attn's plugin in OpenCode up to this build")
 	}
 	in.Linger, in.Kept = linger, model.HostKept{By: model.KeptDetached}
 	if o.systemd.keeps() {

@@ -38,7 +38,8 @@ const (
 // host, a harness that says it isn't signed in (409 signed-out) or a host
 // that isn't answering (503 host-not-answering), with nothing recorded. A
 // harness that can't start now says why (503 can't-start: OpenCode missing,
-// or attn's plugin in it), its run recorded and ended unstarted.
+// or attn's plugin in it, on a host 409 no-hooks, where a request may have
+// it put in first), its run recorded and ended unstarted.
 // A run on a host starts in its own login shell's environment: a request
 // carrying one is refused, and its folder is the host's to check. A folder
 // that isn't there is made where the request says create, once nothing else
@@ -93,7 +94,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if host != model.HostLocal {
 		id = node.OnHost(host, id)
 	}
-	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env, Create: req.Create && host != model.HostLocal})
+	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env, Hooks: req.Hooks, Create: req.Create && host != model.HostLocal})
+	err = s.wordStart(err, harness, host)
 	switch {
 	case errors.Is(err, node.ErrNoHarness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
@@ -106,6 +108,9 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, node.ErrNotAnswering):
 		s.notAnswering(w, r, err)
+		return
+	case errors.Is(err, node.ErrNoHooks) && host != model.HostLocal:
+		writeProblem(w, r, http.StatusConflict, problemNoHooks, err.Error())
 		return
 	case errors.Is(err, node.ErrCantStart):
 		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart, err.Error())
@@ -144,11 +149,35 @@ func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness 
 	case !s.runsOn(host, harness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
 	case on.SignedOut(harness):
-		writeProblem(w, r, http.StatusConflict, problemSignedOut, signedOutWords(host, s.harnessName(harness)))
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on, harness))
 	default:
 		return true
 	}
 	return false
+}
+
+// startError is a failure to start on a host in words that say how to put it
+// right there, which the node, not knowing its host's name, can't; it wraps
+// the node's.
+type startError struct {
+	words string
+	err   error
+}
+
+func (e *startError) Error() string { return e.words }
+func (e *startError) Unwrap() error { return e.err }
+
+// wordStart is err, of a start of harness on host, saying how to put right
+// what the harness lacks there; any other as it is.
+func (s *Server) wordStart(err error, harness, host string) error {
+	name := s.harnessName(harness)
+	switch {
+	case errors.Is(err, node.ErrNotInstalled):
+		return &startError{model.HostHarness{ID: harness, Name: name}.MissingWords(host), err}
+	case errors.Is(err, node.ErrNoHooks):
+		return &startError{fmt.Sprintf("attn's plugin isn't in %s on %s, so attn wouldn't see its agents: attn new --host %s --harness %s --hooks puts it in", name, host, host, harness), err}
+	}
+	return err
 }
 
 // hostStatus is host as GET /v1/hosts shows it; false for a host the daemon
@@ -172,10 +201,14 @@ func offlineWords(h model.Host) string {
 	return words
 }
 
-// signedOutWords says a harness on host says it isn't signed in, and how
-// to sign it in.
-func signedOutWords(host, name string) string {
-	return fmt.Sprintf("%s on %s isn't signed in: attn host signin %s signs it in", name, host, host)
+// signedOutWords says that harness on host says it isn't signed in, or has no
+// model to run, and what signs it in.
+func (s *Server) signedOutWords(host model.Host, harness string) string {
+	command := model.SignInCommand(host.Name, harness)
+	if hh, ok := host.Harness(harness); ok && hh.Accounts != nil {
+		return fmt.Sprintf("%s on %s has no account connected, and no model to run: %s connects one", s.harnessName(harness), host.Name, command)
+	}
+	return fmt.Sprintf("%s on %s isn't signed in: %s signs it in", s.harnessName(harness), host.Name, command)
 }
 
 // onHostWords names host after "in a terminal", where it isn't this Mac.
@@ -204,10 +237,12 @@ func (s *Server) startHosted(ctx context.Context, run node.RunSpec) (node.Starte
 }
 
 // replacing says whether a start of harness on host replaces its running
-// server, as this Mac's status says (a host's node runs Claude alone).
+// server, as this Mac's status says, or the host's node.
 func (s *Server) replacing(host, harness string) (model.ServerReplaced, bool) {
 	if host != model.HostLocal {
-		return model.ServerReplaced{}, false
+		on, _ := s.hostStatus(host)
+		there, _ := on.Harness(harness)
+		return there.Replacing()
 	}
 	for _, h := range s.opts.State.Status(s.opts.Now()).Harnesses {
 		if h.ID == harness {
@@ -229,7 +264,8 @@ func (s *Server) runsOn(host, id string) bool {
 		return s.runs(id)
 	}
 	on, _ := s.hostStatus(host)
-	return slices.ContainsFunc(on.Harnesses, func(h model.HostHarness) bool { return h.ID == id })
+	_, ok := on.Harness(id)
+	return ok
 }
 
 // harnessName is the node's name for harness id, or id when the node runs no
@@ -276,7 +312,7 @@ func checkEnv(env []string) error {
 // that isn't an absolute path, or, on this Mac, an existing one (tmux would
 // silently start in the home directory instead) or one to create; an environment entry that
 // isn't NAME=value, or any on a host, whose runs start in its own login
-// shell's.
+// shell's; hooks to put in on this Mac.
 func checkRun(req model.RunRequest, host string) error {
 	if !filepath.IsAbs(req.Dir) {
 		return fmt.Errorf("dir must be an absolute directory, not %q", req.Dir)
@@ -286,6 +322,8 @@ func checkRun(req model.RunRequest, host string) error {
 		return fmt.Errorf("host %q isn't a host's name", host)
 	case host != model.HostLocal && len(req.Env) > 0:
 		return fmt.Errorf("a run on %s starts in its login shell's environment there: send no env", host)
+	case host == model.HostLocal && req.Hooks:
+		return errors.New("hooks puts attn's hooks in a harness on a host: on this Mac, attn install hooks does")
 	case host == model.HostLocal:
 		switch info, err := os.Stat(req.Dir); {
 		case req.Create && errors.Is(err, fs.ErrNotExist):

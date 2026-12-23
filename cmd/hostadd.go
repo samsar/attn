@@ -56,7 +56,7 @@ type hostSide interface {
 	Build(arch string) (hostinstall.Build, error)
 	Push(ctx context.Context, p hostinstall.Probe, b hostinstall.Build, progress func(sent int64)) (hostinstall.Pushed, error)
 	Install(ctx context.Context, b hostinstall.Build, take, linger bool) (hostinstall.Installed, error)
-	Hooks(ctx context.Context, install bool) (hostinstall.Hooked, error)
+	Hooks(ctx context.Context, do hostinstall.HooksDo, claude bool) (hostinstall.HookedAll, error)
 	Doctor(ctx context.Context) (hostinstall.Diagnosis, error)
 	Remove(ctx context.Context) (hostinstall.Removed, error)
 	// Hello dials the host's node and returns its handshake.
@@ -188,9 +188,11 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
-It asks to put attn's hooks in Claude's settings there, so each agent's
-turn reaches the board at once (--hooks answers yes; with no terminal the
-answer is no); attn host remove takes out exactly what it put in. Last,
+It asks to put attn's hooks in Claude's settings there, and attn's plugin
+in OpenCode where that is there and on in config.yaml here, so each
+agent's turn reaches the board at once (--hooks answers yes; with no
+terminal the answer is no); attn host remove takes out exactly what it put
+in. Last,
 it says what the host has for agents, as attn doctor --host does.
 Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
 if you say so. Run again, it puts right what it finds wrong: for a host
@@ -227,7 +229,7 @@ the provider's way in.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
 	cmd.Flags().BoolVar(&force, "force", false, "move the host onto the machine though ssh: doesn't resolve to it")
 	cmd.Flags().StringVar(&hostKey, "host-key", "", "trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)")
 	return cmd
@@ -270,7 +272,7 @@ as add asks, which --yes doesn't answer: --host-key does.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
 	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
 	cmd.Flags().StringVar(&hostKey, "host-key", "", "trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)")
 	return cmd
@@ -650,27 +652,53 @@ func hostDoctor(ctx context.Context, side hostSide) []finding {
 // verdictOf is each verdict a host's doctor says, as attn doctor shows it.
 var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
 
-// putHooks has attn's hooks put in Claude's settings there where you say
-// so: a terminal asks (--hooks answers yes; without one the answer is
-// no), unless they are there already, attn's or someone else's, which an
-// add again puts right without asking. The answer is recorded there; a
-// failure leaves the add going on without them, saying so.
+// putHooks has attn's hooks put in Claude's settings there, and attn's
+// plugin in OpenCode, where that is there and config.yaml turns it on here,
+// where you say so: a terminal asks once for both (--hooks answers yes;
+// without one the answer is no), unless Claude's are there already, attn's or
+// someone else's, which an add again puts right without asking. A yes to
+// Claude's alone, before OpenCode was there, is none to OpenCode's: its first
+// start there asks. The answer is recorded there; a failure leaves the add
+// going on without them, saying so.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
-	install := p.hooks
-	if rec := probe.Record; rec != nil && (rec.Hooks == hostinstall.HooksAttn || rec.Hooks == hostinstall.HooksTheirs) {
-		install = true
+	var rec hostinstall.Record
+	if probe.Record != nil {
+		rec = *probe.Record
 	}
+	install := p.hooks || rec.Hooks == hostinstall.HooksAttn || rec.Hooks == hostinstall.HooksTheirs
+	openCode := harnessesOf(p.h).OpenCodeEnabled && (p.hooks || rec.Plugin == hostinstall.HooksAttn)
 	if !install && d.isTerminal() {
-		install = d.confirm(fmt.Sprintf("%s: put attn's hooks in Claude's settings there, so each agent's turn reaches the board at once? attn host remove takes them out", p.name), false, "") == nil
+		what := "attn's hooks in Claude's settings there"
+		if harnessesOf(p.h).OpenCodeEnabled {
+			// Unanswered, the question is Claude's alone.
+			if stand, err := p.side.Hooks(ctx, hostinstall.HooksStatus, false); err == nil && stand.OpenCode != nil {
+				openCode = true
+				what = "attn's hooks in Claude's settings there, and its plugin in OpenCode"
+			}
+		}
+		install = d.confirm(fmt.Sprintf("%s: put %s, so each agent's turn reaches the board at once? attn host remove takes them out", p.name, what), false, "") == nil
 	}
-	hooked, err := p.side.Hooks(ctx, install)
+	do := hostinstall.HooksInstall
+	if !install {
+		do, openCode = hostinstall.HooksUninstall, false
+	}
+	hooked, err := p.side.Hooks(ctx, do, !openCode)
+	if err != nil {
+		p.say("attn's hooks didn't all go in there: %s; attn host add %s again puts them there", textutil.Clean(err.Error(), 200), p.name)
+		return
+	}
 	switch {
-	case err != nil:
-		p.say("attn's hooks aren't in Claude's settings there: %s; attn host add %s again puts them there", textutil.Clean(err.Error(), 200), p.name)
 	case hooked.Changed && hooked.Hooks == hostinstall.HooksAttn:
 		p.say("attn's hooks put in %s, which attn backed up first", hooked.Path)
 	case hooked.Changed:
 		p.say("attn's hooks taken out of %s", hooked.Path)
+	}
+	switch plugin := hooked.OpenCode; {
+	case plugin == nil:
+	case plugin.Hooks == hostinstall.HooksTheirs:
+		p.say("%s holds a plugin this attn didn't write, which attn left alone", plugin.Path)
+	case plugin.Changed:
+		p.say("attn's plugin put in OpenCode, at %s", plugin.Path)
 	}
 }
 

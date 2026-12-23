@@ -1387,7 +1387,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
+          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
           content:
             application/problem+json:
               schema:
@@ -1399,7 +1399,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing or another attn's, OpenCode's server failing to start, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
+          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing (on this Mac) or another attn's, OpenCode's server failing to start, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
           content:
             application/problem+json:
               schema:
@@ -3116,6 +3116,7 @@ components:
             - urn:attn:problem:cant-start-chief
             - urn:attn:problem:host-not-answering
             - urn:attn:problem:signed-out
+            - urn:attn:problem:no-hooks
             - urn:attn:problem:bad-stats
             - urn:attn:problem:sql-refused
             - urn:attn:problem:sql-error
@@ -3643,6 +3644,9 @@ components:
         dir:
           type: string
           description: The absolute directory Claude starts in.
+        hooks:
+          type: boolean
+          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin. Refused for a run on this Mac.
         args:
           type: array
           description: Claude's arguments, after its executable.
@@ -5471,20 +5475,40 @@ components:
       properties:
         id:
           type: string
-          description: The harness's id (`claude`).
+          description: The harness's id (`claude`, `opencode`).
         name:
           type: string
-          description: Its name (`Claude Code`).
+          description: Its name (`Claude Code`, `OpenCode`).
+        missing:
+          type: boolean
+          description: It isn't on the host's login PATH; absent where it is.
         version:
           type: string
           description: Its installed version, where the node can tell.
+        server_version:
+          type: string
+          description: The version of its running server, for a harness whose sessions live in one (OpenCode); absent while none reports.
         signed_in:
           type: boolean
           description: |
             Whether it says it is signed in there (Claude's `claude auth
-            status`); absent where the node can't tell. Starting or
-            resuming an agent there is refused while it is false, naming
+            status`), or, for a harness with `accounts`, has a model to
+            run; absent where the node can't tell. Starting or resuming an
+            agent there is refused while it is false, naming
             `attn host signin <host>`.
+        accounts:
+          type: object
+          description: The accounts connected in a harness that works through any it is given (OpenCode); absent for any other, or where the node can't tell. None stops nothing while it has a model of its own.
+          required: [count]
+          properties:
+            count:
+              type: integer
+              description: How many are connected.
+            to:
+              type: array
+              description: What they are connected to (`anthropic`, `openai`).
+              items:
+                type: string
         method:
           type: string
           description: How it is signed in, in its own word (`claude.ai`, `console`).

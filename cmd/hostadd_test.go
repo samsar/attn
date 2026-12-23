@@ -42,11 +42,13 @@ type fakeSide struct {
 	install   error
 	hello     wire.Hello
 	removed   hostinstall.Removed
-	// took and lingered are what Install was asked, hooks each Hooks call's
-	// install, which answers hooked or hooksErr.
+	// took and lingered are what Install was asked, hooks each Hooks call as
+	// attn node hooks takes it, which answers hooked, else as asked, with
+	// OpenCode's part where openCode has it there, or hooksErr.
 	took, lingered bool
-	hooks          []bool
-	hooked         hostinstall.Hooked
+	hooks          []string
+	hooked         hostinstall.HookedAll
+	openCode       bool
 	hooksErr       error
 	diagnosis      hostinstall.Diagnosis
 	// onInstall and onRemove, where set, are what happens as Install and
@@ -115,15 +117,24 @@ func newFakeSide() *fakeSide {
 	}
 }
 
-func (f *fakeSide) Hooks(_ context.Context, install bool) (hostinstall.Hooked, error) {
+func (f *fakeSide) Hooks(_ context.Context, do hostinstall.HooksDo, claude bool) (hostinstall.HookedAll, error) {
 	f.steps = append(f.steps, "hooks")
-	f.hooks = append(f.hooks, install)
-	hooked := f.hooked
-	if hooked.Hooks == "" {
-		hooked = hostinstall.Hooked{Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksOff}
-		if install {
-			hooked.Changed, hooked.Hooks = true, hostinstall.HooksAttn
-		}
+	asked := string(do)
+	if claude {
+		asked += " --claude"
+	}
+	f.hooks = append(f.hooks, asked)
+	if f.hooked.Hooks != "" {
+		return f.hooked, f.hooksErr
+	}
+	stand := hostinstall.Hooked{Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksOff}
+	if do == hostinstall.HooksInstall {
+		stand.Changed, stand.Hooks = true, hostinstall.HooksAttn
+	}
+	hooked := hostinstall.HookedAll{Hooked: stand}
+	if f.openCode && !claude {
+		stand.Path = "/home/dev/.config/opencode/plugins/attn"
+		hooked.OpenCode = &stand
 	}
 	return hooked, f.hooksErr
 }
@@ -285,7 +296,7 @@ func TestHostAdd(t *testing.T) {
 		t.Errorf("config.yaml:\n%s", got)
 	}
 	if !slices.Equal(side.steps, []string{"probe", "push", "install", "hooks", "hello", "close", "restart", "doctor"}) || side.took || side.lingered ||
-		!slices.Equal(side.hooks, []bool{false}) {
+		!slices.Equal(side.hooks, []string{"uninstall --claude"}) {
 		t.Errorf("steps %q, take %v, linger %v, hooks %v", side.steps, side.took, side.lingered, side.hooks)
 	}
 
@@ -298,7 +309,7 @@ func TestHostAdd(t *testing.T) {
 	side.steps = nil
 	c.run("host", "add", "vm", "--hooks")
 	if !strings.Contains(c.stdout.String(), "vm: in config.yaml already; vm connected\non vm:\n") ||
-		!slices.Equal(side.steps, []string{"probe", "install", "hooks", "hello", "close", "doctor"}) || !slices.Equal(side.hooks, []bool{false, false, true}) {
+		!slices.Equal(side.steps, []string{"probe", "install", "hooks", "hello", "close", "doctor"}) || !slices.Equal(side.hooks, []string{"uninstall --claude", "uninstall --claude", "install --claude"}) {
 		t.Errorf("a repair by the name alone: %s%s; steps %q, hooks %v", c.stdout.String(), c.stderr.String(), side.steps, side.hooks)
 	}
 	side.steps = nil
@@ -622,7 +633,7 @@ func TestHostRemove(t *testing.T) {
 		t.Errorf("no terminal: exit %d, %s, steps %q", code, c.stderr.String(), side.steps)
 	}
 	c.term, c.stdin = true, "\n"
-	if code := c.run("host", "remove", "vm"); code == 0 || !strings.Contains(c.stdout.String(), "takes off vm: its node; ~/.attn (25.6 MB: the builds, the node's log). Claude's files there stay") ||
+	if code := c.run("host", "remove", "vm"); code == 0 || !strings.Contains(c.stdout.String(), "takes off vm: its node; ~/.attn (25.6 MB: the builds, the node's log). Claude's and OpenCode's files there stay") ||
 		readConfigFile(t, config) != both {
 		t.Errorf("declined: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
@@ -680,75 +691,120 @@ func TestHostTake(t *testing.T) {
 }
 
 // attn host add asks before putting attn's hooks in Claude's settings
-// there: on a terminal, yes puts them in, as --hooks does; with no
-// terminal, or no, they stay out, recorded off. Hooks of attn's there
-// already, as the record says, are put right without asking. A failure
-// leaves the add done, saying how to try again.
+// there, and its plugin in OpenCode where that is there and on here: on a
+// terminal, one yes puts both in, as --hooks does; with no terminal, or no,
+// they stay out, recorded off. Hooks of attn's there already, as the record
+// says, are put right without asking, each alone. A failure leaves the add
+// done, saying how to try again.
 func TestHostAddAsksAboutHooks(t *testing.T) {
-	const put = "vm: attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first\n"
+	const (
+		put      = "vm: attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first\n"
+		plugin   = "vm: attn's plugin put in OpenCode, at /home/dev/.config/opencode/plugins/attn\n"
+		openCode = "harnesses:\n  opencode:\n    enabled: true\n"
+		claude   = "vm: put attn's hooks in Claude's settings there, so each agent's turn"
+		both     = "vm: put attn's hooks in Claude's settings there, and its plugin in OpenCode, so each agent's turn"
+	)
+	attns, theirs, off := hostinstall.Record{Hooks: hostinstall.HooksAttn}, hostinstall.Record{Hooks: hostinstall.HooksTheirs}, hostinstall.Record{Hooks: hostinstall.HooksOff}
+	pluginToo := hostinstall.Record{Hooks: hostinstall.HooksAttn, Plugin: hostinstall.HooksAttn, PluginIn: "/home/dev/.config/opencode"}
 	for _, c := range []struct {
-		name   string
-		args   []string
-		term   bool
-		answer string
-		record string
-		err    error
-		want   []bool
-		says   string
+		name         string
+		args         []string
+		term         bool
+		answer       string
+		record       *hostinstall.Record
+		config       string
+		there        bool // OpenCode, on the host
+		err          error
+		want         []string
+		asks, says   string
+		plugin, none bool
 	}{
-		{"--hooks", []string{"--hooks"}, false, "", "", nil, []bool{true}, put},
-		{"yes", nil, true, "y\n", "", nil, []bool{true}, put},
-		{"no", nil, true, "\n", "", nil, []bool{false}, ""},
-		{"no terminal", nil, false, "", "", nil, []bool{false}, ""},
-		{"attn's already", nil, false, "", hostinstall.HooksAttn, nil, []bool{true}, put},
-		{"theirs", nil, false, "", hostinstall.HooksTheirs, nil, []bool{true}, put},
-		{"off, asked again", nil, true, "y\n", hostinstall.HooksOff, nil, []bool{true}, put},
-		{"failing", []string{"--hooks"}, false, "", "", errors.New("attn node hooks refused: an install runs here"), []bool{true},
-			"vm: attn's hooks aren't in Claude's settings there: attn node hooks refused: an install runs here; attn host add vm again puts them there\n"},
+		{name: "--hooks", args: []string{"--hooks"}, want: []string{"install --claude"}, says: put},
+		{name: "yes", term: true, answer: "y\n", want: []string{"install --claude"}, asks: claude, says: put},
+		{name: "no", term: true, answer: "\n", want: []string{"uninstall --claude"}, asks: claude, none: true},
+		{name: "no terminal", want: []string{"uninstall --claude"}, none: true},
+		{name: "attn's already", record: &attns, want: []string{"install --claude"}, says: put},
+		{name: "theirs", record: &theirs, want: []string{"install --claude"}, says: put},
+		{name: "off, asked again", term: true, answer: "y\n", record: &off, want: []string{"install --claude"}, asks: claude, says: put},
+		{name: "failing", args: []string{"--hooks"}, err: errors.New("attn node hooks refused: an install runs here"), want: []string{"install --claude"},
+			says: "vm: attn's hooks didn't all go in there: attn node hooks refused: an install runs here; attn host add vm again puts them there\n"},
+
+		{name: "OpenCode there, off here", args: []string{"--hooks"}, there: true, want: []string{"install --claude"}, says: put},
+		{name: "both, --hooks", args: []string{"--hooks"}, config: openCode, there: true, want: []string{"install"}, says: put, plugin: true},
+		{name: "both, yes", term: true, answer: "y\n", config: openCode, there: true, want: []string{"status", "install"}, asks: both, says: put, plugin: true},
+		{name: "both, no", term: true, answer: "n\n", config: openCode, there: true, want: []string{"status", "uninstall --claude"}, asks: both, none: true},
+		{name: "OpenCode on here, not there", term: true, answer: "y\n", config: openCode, want: []string{"status", "install --claude"}, asks: claude, says: put},
+		{name: "OpenCode there since a yes to Claude's", record: &attns, config: openCode, there: true, want: []string{"install --claude"}, says: put},
+		{name: "both already", record: &pluginToo, config: openCode, there: true, want: []string{"install"}, says: put, plugin: true},
 	} {
-		side := newFakeSide()
-		side.hooksErr = c.err
-		if c.record != "" {
-			side.probe.Attn, side.probe.Has = hostinstall.HomeAttn, []string{"6abdffedcd664c1b"}
-			side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.record}
-		}
-		cli, _ := hostsCLI(t, "", side)
-		cli.term, cli.stdin = c.term, c.answer
-		code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
-		out := cli.stdout.String()
-		if code != 0 || !slices.Equal(side.hooks, c.want) || (c.says != "" && !strings.Contains(out, c.says)) || (c.says == "" && strings.Contains(out, "hooks put")) {
-			t.Errorf("%s: exit %d, hooks %v\n%s%s", c.name, code, side.hooks, out, cli.stderr.String())
-		}
+		t.Run(c.name, func(t *testing.T) {
+			side := newFakeSide()
+			side.hooksErr, side.openCode = c.err, c.there
+			if c.record != nil {
+				rec := *c.record
+				rec.Build, rec.By, rec.Linger = vmHash, "c-0123456789ab", hostinstall.LingerTheirs
+				side.probe.Attn, side.probe.Has, side.probe.Record = hostinstall.HomeAttn, []string{"6abdffedcd664c1b"}, &rec
+			}
+			cli, _ := hostsCLI(t, c.config, side)
+			cli.term, cli.stdin = c.term, c.answer
+			code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
+			out := cli.stdout.String()
+			if code != 0 || !slices.Equal(side.hooks, c.want) || !strings.Contains(out, c.says) || c.none && strings.Contains(out, "hooks put") ||
+				strings.Contains(out, plugin) != c.plugin || !strings.Contains(out, c.asks) || c.asks == "" && strings.Contains(out, "[y/N]") {
+				t.Errorf("exit %d, hooks %q\n%s%s", code, side.hooks, out, cli.stderr.String())
+			}
+		})
+	}
+}
+
+// A plugin folder in OpenCode there that this attn didn't write is left
+// alone, and the add says so.
+func TestHostAddLeavesAnothersPlugin(t *testing.T) {
+	side := newFakeSide()
+	side.hooked = hostinstall.HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksAttn,
+		OpenCode: &hostinstall.Hooked{Path: "/home/dev/.config/opencode/plugins/attn", Hooks: hostinstall.HooksTheirs}}
+	cli, _ := hostsCLI(t, "harnesses:\n  opencode:\n    enabled: true\n", side)
+	const says = "vm: /home/dev/.config/opencode/plugins/attn holds a plugin this attn didn't write, which attn left alone\n"
+	if code := cli.run("host", "add", "vm", "ssh", "dev@vm.example", "--hooks"); code != 0 || !strings.Contains(cli.stdout.String(), says) {
+		t.Errorf("exit %d\n%s%s", code, cli.stdout.String(), cli.stderr.String())
 	}
 }
 
 // attn host remove takes out the hooks attn put there before the rest,
-// saying so, and leaves others' alone; hooks that won't come out are named
-// as staying, and the removal goes on.
+// Claude's and OpenCode's, naming each, and leaves others' alone; hooks that
+// won't come out are named as staying, and the removal goes on.
 func TestHostRemoveTakesTheHooksOut(t *testing.T) {
+	const settings, config = "/home/dev/.claude/settings.json", "/home/dev/.config/opencode"
+	gone := hostinstall.Hooked{Changed: true, Path: settings, Hooks: hostinstall.HooksOff}
+	goneToo := &hostinstall.Hooked{Changed: true, Path: config + "/plugins/attn", Hooks: hostinstall.HooksOff}
 	for _, c := range []struct {
-		name, record string
-		err          error
-		want         []bool
-		says         string
+		name          string
+		hooks, plugin string
+		hooked        hostinstall.HookedAll
+		err           error
+		want          []string
+		says          string
 	}{
-		{"attn's", hostinstall.HooksAttn, nil, []bool{false}, "vm: attn's hooks taken out of /home/dev/.claude/settings.json\n"},
-		{"theirs", hostinstall.HooksTheirs, nil, nil, ""},
-		{"off", hostinstall.HooksOff, nil, nil, ""},
-		{"failing", hostinstall.HooksAttn, errors.New("exit status 4"), []bool{false},
-			"vm: attn's hooks stay in /home/dev/.claude/settings.json (exit status 4); without attn each exits 0 and prints nothing: edit them out there by hand\n"},
+		{"attn's", hostinstall.HooksAttn, "", hostinstall.HookedAll{Hooked: gone}, nil, []string{"uninstall"}, "vm: attn's hooks taken out of " + settings + "\n"},
+		{"theirs", hostinstall.HooksTheirs, hostinstall.HooksTheirs, hostinstall.HookedAll{}, nil, nil, ""},
+		{"off", hostinstall.HooksOff, "", hostinstall.HookedAll{}, nil, nil, ""},
+		{"both", hostinstall.HooksAttn, hostinstall.HooksAttn, hostinstall.HookedAll{Hooked: gone, OpenCode: goneToo}, nil, []string{"uninstall"},
+			"vm: attn's hooks taken out of " + settings + "\nvm: attn's plugin taken out of OpenCode (" + config + "/plugins/attn)\n"},
+		{"OpenCode's alone", hostinstall.HooksOff, hostinstall.HooksAttn, hostinstall.HookedAll{Path: settings, Hooks: hostinstall.HooksOff, OpenCode: goneToo},
+			nil, []string{"uninstall"}, "vm: attn's plugin taken out of OpenCode (" + config + "/plugins/attn)\n"},
+		{"failing", hostinstall.HooksAttn, hostinstall.HooksAttn, hostinstall.HookedAll{}, errors.New("exit status 4"), []string{"uninstall"},
+			"vm: attn's hooks may stay in " + settings + " and " + config + "/plugins/attn (exit status 4); without attn each does nothing: take them out there by hand\n"},
 	} {
 		side := newFakeSide()
 		side.probe.Attn = hostinstall.HomeAttn
-		side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.record, Settings: "/home/dev/.claude/settings.json"}
-		side.hooked = hostinstall.Hooked{Changed: true, Path: "/home/dev/.claude/settings.json", Hooks: hostinstall.HooksOff}
-		side.hooksErr = c.err
+		side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.hooks, Settings: settings, Plugin: c.plugin, PluginIn: config}
+		side.hooked, side.hooksErr = c.hooked, c.err
 		side.removed = hostinstall.Removed{Gone: true}
 		cli, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
 		code := cli.run("host", "remove", "vm", "--yes")
 		out := cli.stdout.String()
-		if code != 0 || !slices.Equal(side.hooks, c.want) || !strings.HasPrefix(out, c.says) || !slices.Contains(side.steps, "remove") {
-			t.Errorf("%s: exit %d, hooks %v, steps %q\n%s%s", c.name, code, side.hooks, side.steps, out, cli.stderr.String())
+		if code != 0 || !slices.Equal(side.hooks, c.want) || !strings.HasPrefix(out, c.says) || c.says == "" && strings.Contains(out, "taken out") || !slices.Contains(side.steps, "remove") {
+			t.Errorf("%s: exit %d, hooks %q, steps %q\n%s%s", c.name, code, side.hooks, side.steps, out, cli.stderr.String())
 		}
 	}
 }
@@ -775,9 +831,10 @@ func TestDoctorOfAHost(t *testing.T) {
 }
 
 // attn host signin becomes ssh -t to the host, running attn node sign-in
-// claude there, in a terminal alone, which for the board (--board) is stdin:
-// it shows what the sign-in prints itself. An exec host, or a host
-// config.yaml doesn't name, is refused.
+// claude there, or opencode (--harness opencode), in a terminal alone, which
+// for the board (--board) is stdin: it shows what the sign-in prints itself.
+// An exec host, a host config.yaml doesn't name, or another harness is
+// refused.
 func TestHostSignIn(t *testing.T) {
 	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", newFakeSide())
 	if code := c.run("host", "signin", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "run it in a terminal") || len(c.execs) != 0 {
@@ -797,6 +854,13 @@ func TestHostSignIn(t *testing.T) {
 	c.term, c.execs = true, nil
 	if code := c.run("host", "signin", "vm"); code != 0 || len(c.execs) != 1 || c.execs[0].path != ssh[0] || !slices.Equal(c.execs[0].argv, ssh) {
 		t.Errorf("exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
+	}
+	c.execs = nil
+	if code := c.run("host", "signin", "vm", "--harness", "opencode"); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, append(ssh[:len(ssh)-1:len(ssh)-1], "opencode")) {
+		t.Errorf("OpenCode's: exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
+	}
+	if code := c.run("host", "signin", "vm", "--harness", "codex"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude or opencode, not "codex"`) {
+		t.Errorf("another's: exit %d, %s", code, c.stderr.String())
 	}
 	for host, says := range map[string]string{"box": "box is an exec host", "nowhere": "config.yaml names no host nowhere"} {
 		if code := c.run("host", "signin", host); code == 0 || !strings.Contains(c.stderr.String(), says) {

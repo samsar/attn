@@ -28,12 +28,14 @@ import (
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
 // Where the daemon holds hosts, tab picks the host it starts on, listing
-// the folders agents ran in there, ~ its home. Where more than one harness
-// can start agents on the host selected, shift+tab picks the harness,
-// starting at config.yaml's default each time. N in Hosts opens the picker
-// on the host selected, or says why no agent can start there now. Where
-// Claude on the host isn't signed in, both N and Enter sign it in first, in
-// the board's own terminal (signin.go).
+// the folders agents ran in there, ~ its home. Where the host selected may
+// have more than one harness, shift+tab picks it, starting at config.yaml's
+// default each time; one the host lacks is named, and Enter says how it gets
+// there. One there without attn's hooks has them put in as its agent starts,
+// which the picker says before you press Enter. N in Hosts opens the picker
+// on the host selected, or says why no agent can start there now. Where the
+// harness isn't signed in there, Enter signs it in first, in the board's own
+// terminal (signin.go); so does N where none there is.
 
 const (
 	maxPickerWidth = 76
@@ -61,8 +63,8 @@ type folder struct {
 
 type folderPicker struct {
 	text field
-	// harness is the id of the harness the agent starts on, harnesses those
-	// that can start on host, in the daemon's order.
+	// harness is the id of the harness the agent starts on, harnesses those of
+	// host (startHarnesses), in the daemon's order.
 	harness   string
 	harnesses []string
 	// host is where the agent starts, hosts every host it may (this Mac
@@ -80,8 +82,8 @@ type folderPicker struct {
 	row, start int
 	// note says why the last Enter started nothing; looking: the picked folder
 	// is being checked and only Esc acts meanwhile; look is that check's number
-	// (Model.looks), which its answer carries. signing: Claude is being signed
-	// in on host, and only Esc acts meanwhile too.
+	// (Model.looks), which its answer carries. signing: the harness is being
+	// signed in on host, and only Esc acts meanwhile too.
 	note    string
 	looking bool
 	look    int
@@ -274,8 +276,8 @@ type startedMsg struct {
 
 // onNew opens the folder picker over the screen with the board's folders and
 // reads the archived agents' folders: on this Mac, or, in Hosts (at any
-// level), on the host selected, as tab would pick it, once Claude is signed
-// in there where it isn't; a host no agent can start on now opens nothing, a
+// level), on the host selected, as tab would pick it, once a harness is signed
+// in there where none is; a host no agent can start on now opens nothing, a
 // toast saying why. While an Enter, b or s is in flight it opens nothing and
 // says so, since the new agent opens one at a time with them.
 func (m Model) onNew() (tea.Model, tea.Cmd) {
@@ -293,10 +295,11 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 		m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
 		return m, nil
 	}
-	if !signsIn(r.Host) {
+	harness := toSignIn(r.Host)
+	if harness == "" {
 		return m.newAgentOn(r.Name)
 	}
-	next, cmd, why := m.signClaudeIn(signIn{host: r.Name, then: signInToPick, level: m.hostView.level})
+	next, cmd, why := m.signInFirst(signIn{host: r.Name, harness: harness, then: signInToPick, level: m.hostView.level})
 	if why != "" {
 		next.addToast(toastErr, why)
 	}
@@ -310,7 +313,7 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 		m.picker.pickHost(host, m.board, m.homeDir)
 	}
 	m.picker.harnesses = m.startHarnesses(m.picker.host)
-	m.picker.harness = m.defaultHarness(m.picker.harnesses)
+	m.picker.harness = m.defaultHarness(m.picker.host, m.picker.harnesses)
 	ctx, api := m.ctx, m.api
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -320,9 +323,9 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 	}
 }
 
-// startHarnesses are the ids of the harnesses that can start agents on
-// host: this Mac's from the daemon's status, a host's from its node's
-// handshake; Claude alone where neither says.
+// startHarnesses are the ids of the harnesses the picker offers on host: this
+// Mac's from the daemon's status, a host's from its node's handshake, one it
+// lacks among them (harnessThere); Claude alone where neither says.
 func (m Model) startHarnesses(host string) []string {
 	var ids []string
 	if host == model.HostLocal {
@@ -340,15 +343,32 @@ func (m Model) startHarnesses(host string) []string {
 	return ids
 }
 
-// defaultHarness is the daemon's default harness where ids has it, else
-// the first of ids.
-func (m Model) defaultHarness(ids []string) string {
+// harnessThere is harness id on host as its node says; false on this Mac,
+// whose harnesses the daemon's status says, or where the node hasn't.
+func (m Model) harnessThere(host, id string) (model.HostHarness, bool) {
+	r, ok := m.hostNamed(host)
+	if !ok || host == model.HostLocal {
+		return model.HostHarness{}, false
+	}
+	return r.Harness(id)
+}
+
+// defaultHarness is the daemon's default harness where ids has it and host
+// does, else the first of ids that is there, or the first.
+func (m Model) defaultHarness(host string, ids []string) string {
+	there := slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		hh, _ := m.harnessThere(host, id)
+		return hh.Missing
+	})
+	if len(there) == 0 {
+		return ids[0]
+	}
 	for _, h := range m.status.Harnesses {
-		if h.Default && slices.Contains(ids, h.ID) {
+		if h.Default && slices.Contains(there, h.ID) {
 			return h.ID
 		}
 	}
-	return ids[0]
+	return there[0]
 }
 
 // startHosts is where N may start an agent: this Mac, then each host the
@@ -392,7 +412,7 @@ func (m Model) onPickerFolders(msg pickerFoldersMsg) (tea.Model, tea.Cmd) {
 // onPickerKey handles a key in the picker: Esc closes it; Enter starts an
 // agent in the selected folder once it is checked; ↑/↓ (and ctrl+p/ctrl+n)
 // move; every other key edits the text. While a folder is being checked, or
-// Claude signed in, only Esc acts.
+// the harness signed in, only Esc acts.
 func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := *m.picker
 	switch k := msg.String(); {
@@ -405,11 +425,13 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.pickFolder(p)
 	case k == "tab" && len(p.hosts) > 1:
 		p.switchHost(m.board, m.homeDir)
-		if p.harnesses = m.startHarnesses(p.host); !slices.Contains(p.harnesses, p.harness) {
-			p.harness = m.defaultHarness(p.harnesses)
+		p.harnesses = m.startHarnesses(p.host)
+		if there, _ := m.harnessThere(p.host, p.harness); there.Missing || !slices.Contains(p.harnesses, p.harness) {
+			p.harness = m.defaultHarness(p.host, p.harnesses)
 		}
 	case k == "shift+tab" && len(p.harnesses) > 1:
 		p.switchHarness()
+		p.note = ""
 	case k == "up", k == "ctrl+p":
 		p.move(-1, m.pickerRows())
 	case k == "down", k == "ctrl+n":
@@ -435,11 +457,17 @@ func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
 
 // pickFolder checks the selected folder (a stat, off the Update loop) before
 // an agent starts there; a host's folder is its node's to check, as it
-// starts, once Claude is signed in there. With none selected, the picker
-// says what it takes.
+// starts, once the harness is there and signed in. With none selected, the
+// picker says what it takes.
 func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
+	r, _ := m.hostNamed(p.host)
+	there, _ := m.harnessThere(p.host, p.harness)
 	switch typed := strings.TrimSpace(p.text.value()); {
-	case p.row < len(p.rows) && m.needsSignIn(p.host):
+	case p.row < len(p.rows) && there.Missing:
+		p.note = there.MissingWords(p.host)
+		m.picker = &p
+		return m, nil
+	case p.row < len(p.rows) && there.NoModel() && r.State == model.HostConnected:
 		return m.signInThenStart(p)
 	case p.row < len(p.rows) && p.host != model.HostLocal:
 		m.picker = nil
@@ -470,23 +498,16 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	return m, func() tea.Msg { return lookedMsg{look: look, dir: dir, err: lookAt(stat, dir)} }
 }
 
-// needsSignIn reports whether Claude on host, as the board's last read of
-// the hosts has it, says it isn't signed in.
-func (m Model) needsSignIn(host string) bool {
-	r, ok := m.hostNamed(host)
-	return ok && r.State == model.HostConnected && r.SignedOut(model.HarnessClaude)
-}
-
-// signInThenStart signs Claude in on p's host before an agent starts there
-// (onSignInRead), the picker kept as it is; where that can't be, or no agent
-// could start there all the same, the picker says why.
+// signInThenStart signs p's harness in on its host before an agent starts
+// there (onSignInRead), the picker kept as it is; where that can't be, or no
+// agent could start there all the same, the picker says why.
 func (m Model) signInThenStart(p folderPicker) (tea.Model, tea.Cmd) {
 	r, _ := m.hostNamed(p.host)
-	next, cmd, why := m, tea.Cmd(nil), cantStartOn(r.Host)
+	next, cmd, why := m, tea.Cmd(nil), cantStart(r.Host, p.harness)
 	if why != "" {
 		why = "No agent can start on " + p.host + ": " + why
 	} else {
-		next, cmd, why = m.signClaudeIn(signIn{host: p.host, then: signInToStart})
+		next, cmd, why = m.signInFirst(signIn{host: p.host, harness: p.harness, then: signInToStart})
 	}
 	p.note, p.signing = why, why == ""
 	next.picker = &p
@@ -547,15 +568,16 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 
 // startCmd has the daemon start harness (the daemon's default where "") on
 // host in dir, made first where it isn't there if create says so, as attn
-// new does: on this Mac with the board's environment, on a host in its own.
-// The client bounds the request, since the daemon waits for the harness to
+// new does: on this Mac with the board's environment, on a host in its own,
+// attn's hooks first put in the harness there where they aren't. The client bounds the request, since the daemon waits for the harness to
 // show the run.
 func (m Model) startCmd(host, harness, dir string, create bool) tea.Cmd {
 	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir, Harness: harness, Create: create}
 	if host == model.HostLocal {
 		req.Env = m.environ()
 	} else {
-		req.Host = host
+		there, known := m.harnessThere(host, harness)
+		req.Host, req.Hooks = host, known && there.LacksHooks()
 	}
 	return func() tea.Msg {
 		res, err := api.StartRun(ctx, req, client.NewIdempotencyKey())
@@ -630,11 +652,16 @@ func (m Model) pickerBox(p folderPicker) string {
 	}
 	title = ansi.Truncate(title, w-4, "…")
 	lines := []string{accent.Render(title) + "  " + subtle.Render(ansi.Truncate(does, max(w-6-lipgloss.Width(title), 0), "…"))}
-	if r, ok := m.replacing(p.host, p.harness); ok {
-		replaces := name + " " + r.To + " replaces its running server, " + r.From + ", for every session"
-		for l := range strings.SplitSeq(ansi.Wrap(replaces, w-4, ""), "\n") {
-			lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.waiting).Render(l))
+	say := func(words string, style lipgloss.Style) {
+		for l := range strings.SplitSeq(ansi.Wrap(words, w-4, ""), "\n") {
+			lines = append(lines, style.Render(l))
 		}
+	}
+	if there, known := m.harnessThere(p.host, p.harness); known && there.LacksHooks() {
+		say("puts attn's plugin in "+name+" on "+p.host+", which attn host remove takes out", subtle)
+	}
+	if r, ok := m.replacing(p.host, p.harness); ok {
+		say(name+" "+r.To+" replaces its running server, "+r.From+", for every session", lipgloss.NewStyle().Foreground(m.pal.waiting))
 	}
 	lines = append(lines, "")
 	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
@@ -647,12 +674,10 @@ func (m Model) pickerBox(p folderPicker) string {
 	case p.looking:
 		lines = append(lines, "", subtle.Render("Looking at the folder…"))
 	case p.signing:
-		lines = append(lines, "", subtle.Render("Signing Claude in on "+p.host+"…"))
+		lines = append(lines, "", subtle.Render(signIn{host: p.host, harness: p.harness}.doing()+"…"))
 	case p.note != "":
 		lines = append(lines, "")
-		for l := range strings.SplitSeq(ansi.Wrap(p.note, w-4, ""), "\n") {
-			lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.errored).Render(l))
-		}
+		say(p.note, lipgloss.NewStyle().Foreground(m.pal.errored))
 	}
 	hints := []string{"enter", "start it there", "↑/↓", "pick"}
 	if len(p.hosts) > 1 {
@@ -666,10 +691,11 @@ func (m Model) pickerBox(p folderPicker) string {
 }
 
 // replacing says whether a start of harness on host replaces its running
-// server, as the daemon's status says (this Mac's alone).
+// server, as the daemon's status says of this Mac's, or a host's node of its.
 func (m Model) replacing(host, harness string) (model.ServerReplaced, bool) {
 	if host != model.HostLocal {
-		return model.ServerReplaced{}, false
+		there, _ := m.harnessThere(host, harness)
+		return there.Replacing()
 	}
 	for _, h := range m.status.Harnesses {
 		if h.ID == harness {

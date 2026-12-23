@@ -12,11 +12,13 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/samsar/attn/internal/model"
 )
 
-// The board signs Claude in on a host in its own terminal too: it hands the
+// The board signs a harness in on a host in its own terminal too: it hands the
 // terminal to attn host signin --board, which becomes ssh -t there, running
-// Claude's own sign-in. What that prints is yours to read (the link to open,
+// the harness's own sign-in. What that prints is yours to read (the link to open,
 // the code asked for), so the terminal shows it as it comes, on the
 // alternate screen, which keeps it out of the terminal's scrollback. Of it
 // the board keeps the last line, and attn's own near the end, in memory
@@ -26,36 +28,39 @@ import (
 // hostName is a host as config.yaml may name it.
 var hostName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
-// SignIn returns attn host signin --board on host for the board to hand its
-// own terminal to until Claude's sign-in there ends, ending with ctx. It
+// SignIn returns attn host signin --board of harness on host for the board to
+// hand its own terminal to until the sign-in there ends, ending with ctx. It
 // returns ErrCantOpen where Handover would. The process inherits the board's
 // environment, ATTN_HOME included.
-func (h *Here) SignIn(ctx context.Context, host string) (*Handover, error) {
+func (h *Here) SignIn(ctx context.Context, host, harness string) (*Handover, error) {
 	if err := h.handsOver(); err != nil {
 		return nil, err
 	}
 	if !hostName.MatchString(host) {
 		return nil, fmt.Errorf("%q isn't a host's name", host)
 	}
-	return NewSignIn(ctx, host, []string{h.Attn, "host", "signin", boardFlag, "--", host}), nil
+	argv := []string{h.Attn, "host", "signin", boardFlag}
+	if harness != model.HarnessClaude {
+		argv = append(argv, "--harness", harness)
+	}
+	return NewSignIn(ctx, host, harness, append(argv, "--", host)), nil
 }
 
-// NewSignIn returns a Handover running argv, a sign-in on host, whose output
-// the terminal shows.
-func NewSignIn(ctx context.Context, host string, argv []string) *Handover {
+// NewSignIn returns a Handover running argv, a sign-in of harness on host,
+// whose output the terminal shows.
+func NewSignIn(ctx context.Context, host, harness string, argv []string) *Handover {
 	h := NewHandover(ctx, argv)
-	const signIn = "attn host signin"
-	h.shown = &shown{what: signIn, run: signIn + " " + host, sshWhy: func(said string) string { return sshWhy(host, said) }}
+	h.shown = &shown{what: "attn host signin", by: model.HarnessWord(harness), run: model.SignInCommand(host, harness), sshWhy: func(said string) string { return sshWhy(host, said) }}
 	return h
 }
 
 // shown writes the output of a sign-in on a host, or a login of one
 // (login.go), to the terminal (out), keeping of each of its stdout and
 // stderr what may say why it failed. what names the command in its failure,
-// run is it as you run it yourself, and sshWhy why ssh failed, its last line
-// said.
+// by the harness that prints there, run is it as you run it yourself, and
+// sshWhy why ssh failed, its last line said.
 type shown struct {
-	what, run      string
+	what, by, run  string
 	sshWhy         func(said string) string
 	mu             sync.Mutex // its stdout and stderr are written each in a goroutine
 	out            io.Writer
@@ -94,16 +99,16 @@ func (s *shown) failed(err error) *HandoverError {
 	e := &HandoverError{What: s.what, Err: err}
 	s.stdout.end()
 	s.stderr.end()
-	claude := plain(s.stdout.last)
+	theirs := plain(s.stdout.last)
 	switch own := cmp.Or(s.stderr.own(), s.stdout.own()); {
 	case exitOf(err) == sshFailed:
 		e.Said = s.sshWhy(plain(s.stderr.last))
 	case own != "":
 		e.Said = own
-	case failure.MatchString(claude) && wordsAlone(claude):
-		e.Said = claude
-	case failure.MatchString(claude):
-		e.Said = "Claude said why in words that may hold your code or a link: " + s.again() + " shows them"
+	case failure.MatchString(theirs) && wordsAlone(theirs):
+		e.Said = theirs
+	case failure.MatchString(theirs):
+		e.Said = s.by + " said why in words that may hold your code or a link: " + s.again() + " shows them"
 	case left(err):
 		e.Left = true
 	default:
@@ -124,7 +129,7 @@ var failure = regexp.MustCompile(`(?i)\b(error|fail(s|ed|ure)?|invalid|expired|d
 var word = regexp.MustCompile(`^["'“‘(]*([A-Za-z][A-Za-z'’-]{0,15}|[0-9]{1,4})["'”’),.:;!?]*$`)
 
 // wordsAlone reports whether line is words alone, which the board may
-// repeat. What Claude's sign-in prints may hold its link, the code pasted at
+// repeat. What a sign-in prints may hold its link, the code pasted at
 // it or your account, in any form: a line with anything else in it stays on
 // the terminal.
 func wordsAlone(line string) bool {

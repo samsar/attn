@@ -261,23 +261,35 @@ func (h *Host) Install(ctx context.Context, b Build, take, linger bool) (Install
 	return in, nil
 }
 
-// Hooks has attn node hooks put attn's hooks in Claude's settings there,
-// or take them out (install false), and reads its answer strictly.
-func (h *Host) Hooks(ctx context.Context, install bool) (Hooked, error) {
-	verb := "uninstall"
-	if install {
-		verb = "install"
+// HooksDo is what attn node hooks does there.
+type HooksDo string
+
+const (
+	// HooksInstall puts attn's hooks in Claude's settings, and its plugin in
+	// OpenCode where that is there; HooksUninstall takes out what attn put
+	// in; HooksStatus says how they stand, changing nothing.
+	HooksInstall   HooksDo = "install"
+	HooksUninstall HooksDo = "uninstall"
+	HooksStatus    HooksDo = "status"
+)
+
+// Hooks has attn node hooks do as do says there, for Claude alone (claude) or
+// for OpenCode too, and reads its answer strictly.
+func (h *Host) Hooks(ctx context.Context, do HooksDo, claude bool) (HookedAll, error) {
+	args := []string{string(do)}
+	if claude {
+		args = append(args, "--claude")
 	}
-	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: hooksScript, Args: []string{verb}, Timeout: hooksWait})
+	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: hooksScript, Args: args, Timeout: hooksWait})
 	if err != nil {
-		return Hooked{}, err
+		return HookedAll{}, err
 	}
-	var hooked Hooked
+	var hooked HookedAll
 	if err := strictJSON(out, &hooked); err != nil {
-		return Hooked{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
+		return HookedAll{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
 	}
 	if err := hooked.valid(); err != nil {
-		return Hooked{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
+		return HookedAll{}, fmt.Errorf("%w: attn node hooks says: %w", errAnswer, err)
 	}
 	return hooked, nil
 }

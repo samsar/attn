@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -83,7 +84,8 @@ its handshake.`,
 			err = daemon.ServeNode(cmd.Context(), daemon.NodeOptions{
 				Home: h, Log: log, Executable: m.exe.Path, Tmux: tmuxSurvey(h),
 				NewNode: func(log *slog.Logger, kept model.HostKept) node.Node {
-					return m.node(log, &local.Served{LoginEnv: daemon.HostLoginEnv}, daemon.TmuxScope(h, kept))
+					served := &local.Served{LoginEnv: daemon.HostLoginEnv, PutHooks: daemon.StartHooks(h)}
+					return m.node(log, served, daemon.TmuxScope(h, kept))
 				},
 			})
 			switch {
@@ -172,27 +174,32 @@ outlives it.`,
 }
 
 func newNodeHooksCmd(d deps) *cobra.Command {
+	var claudeAlone bool
 	cmd := &cobra.Command{
 		Use:   "hooks",
-		Short: "Put attn's hooks in Claude's settings here, or take them out (attn host add and remove run it)",
+		Short: "Put attn's hooks in Claude and OpenCode here, or take them out (attn host add and remove run it)",
 		Long: `Put attn's hooks in the settings of the Claude your login shell runs here
-(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), or take them out,
-as attn on a Mac runs it over ssh when you say yes to attn host add, and
-again at attn host remove. Each hook runs this home's bin/attn by its
-absolute path. The file is backed up into the home first and replaced
-whole, only if Claude hasn't rewritten it meanwhile; every other key and
-hook stays as it was. Hooks of attn's there already that attn didn't put
-there are left alone, as someone else's, and uninstall takes out only
-the hooks attn put there. node/install.json records which. It answers
-in JSON, and refuses on a Mac and in a daemon's home.`,
+(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), and attn's plugin
+in the OpenCode it runs, where it runs one (plugins/attn in OpenCode's
+config folder), or take them out, as attn on a Mac runs it over ssh when
+you say yes to attn host add, and again at attn host remove. Each hook,
+and the plugin, runs this home's bin/attn by its absolute path. Claude's
+file is backed up into the home first and replaced whole, only if Claude
+hasn't rewritten it meanwhile; every other key and hook stays as it was.
+Hooks of attn's there already that attn didn't put there are left alone,
+as someone else's, as is a plugins/attn with files attn didn't write, and
+uninstall takes out only what attn put there. node/install.json records
+which. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 	}
+	cmd.PersistentFlags().BoolVar(&claudeAlone, "claude", false, "Claude's hooks alone, not OpenCode's plugin")
 	for _, c := range []struct {
 		use, short string
-		edit       func(context.Context, daemon.HooksOptions) (hostinstall.Hooked, error)
+		do         func(context.Context, daemon.HooksOptions) (hostinstall.HookedAll, error)
 	}{
-		{"install", "Put attn's hooks in Claude's settings here", daemon.InstallHooks},
-		{"uninstall", "Take the hooks attn put in Claude's settings here out", daemon.UninstallHooks},
+		{"install", "Put attn's hooks in Claude's settings here, and its plugin in OpenCode", daemon.InstallHooks},
+		{"uninstall", "Take what attn put in Claude's settings and OpenCode here out", daemon.UninstallHooks},
+		{"status", "Say how attn's hooks stand here, changing nothing", daemon.LookAtHooks},
 	} {
 		cmd.AddCommand(&cobra.Command{
 			Use:   c.use,
@@ -203,7 +210,11 @@ in JSON, and refuses on a Mac and in a daemon's home.`,
 				if err != nil {
 					return err
 				}
-				hooked, err := c.edit(cmd.Context(), daemon.HooksOptions{Home: h, LoginEnv: daemon.HostLoginEnv})
+				o := daemon.HooksOptions{Home: h, LoginEnv: daemon.HostLoginEnv}
+				if claudeAlone {
+					o.Harnesses = []string{claude.ID}
+				}
+				hooked, err := c.do(cmd.Context(), o)
 				if err != nil {
 					return err
 				}
@@ -219,26 +230,29 @@ const signedInWait = 2 * time.Second
 
 func newNodeSignInCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "sign-in claude",
-		Short: "Sign Claude in here, in this terminal (attn host signin runs it over ssh -t)",
-		Long: `Run Claude's own sign-in here, claude auth login, in this terminal: the
-claude your login shell finds, which the node starts agents with, in that
-shell's environment. Once it exits, the node asks Claude again whether
-it is signed in, so the Mac sees it at once. attn host signin runs it
-over ssh -t. attn never reads or copies a credential.`,
+		Use:   "sign-in <claude|opencode>",
+		Short: "Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
+		Long: `Run a harness's own sign-in here, in this terminal: claude auth login, or
+opencode auth login, which connects an account in OpenCode. It is the one
+your login shell finds, which the node starts agents with, in that
+shell's environment. Once it exits, the node asks the harness again
+whether it is signed in, or which accounts it has connected, so the Mac
+sees it at once. attn host signin runs it over ssh -t. attn never reads
+or copies a credential.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] != claude.ID {
-				return fmt.Errorf("attn node sign-in signs Claude in (claude), not %q", args[0])
+			login, ok := logins[args[0]]
+			if !ok {
+				return fmt.Errorf("attn node sign-in takes claude or opencode, not %q", args[0])
 			}
 			if runtime.GOOS == "darwin" {
-				return errors.New("on a Mac, claude auth login signs Claude in")
+				return fmt.Errorf("on a Mac, %s auth login signs %s in", args[0], login.name)
 			}
 			h, err := home.Resolve()
 			if err != nil {
 				return err
 			}
-			code, err := claudeLogin(cmd.Context(), d)
+			code, err := login.run(cmd.Context(), d)
 			if err != nil {
 				return err
 			}
@@ -249,6 +263,18 @@ over ssh -t. attn never reads or copies a credential.`,
 			return nil
 		},
 	}
+}
+
+// login is a harness's own sign-in, <command> auth login, and where to get
+// the harness where it is missing.
+type login struct {
+	command, name, install string
+}
+
+// logins are the sign-ins attn runs on a host, by harness id.
+var logins = map[string]login{
+	claude.ID:   {"claude", "Claude", "install Claude Code (" + model.HarnessSite(claude.ID) + ")"},
+	opencode.ID: {"opencode", opencode.Name, "install it there (" + model.HarnessSite(opencode.ID) + ")"},
 }
 
 // tellSignedIn tells h's node that a sign-in ended with code, and you where
@@ -262,22 +288,22 @@ func tellSignedIn(ctx context.Context, d deps, h home.Home, code int) {
 	}
 }
 
-// claudeLogin runs claude auth login in this terminal, in the login shell's
-// environment, and returns its exit code. A ctrl+c reaches claude, which
-// ends its sign-in; attn waits for it.
-func claudeLogin(ctx context.Context, d deps) (int, error) {
+// run runs l in this terminal, in the login shell's environment, and
+// returns its exit code. A ctrl+c reaches the harness, which ends its
+// sign-in; attn waits for it.
+func (l login) run(ctx context.Context, d deps) (int, error) {
 	env, err := daemon.HostLoginEnv(ctx)
 	if err != nil {
 		return 0, err
 	}
-	found := tmux.OnPath(lookupEnvIn(env, "PATH"), "claude")
+	found := tmux.OnPath(lookupEnvIn(env, "PATH"), l.command)
 	if len(found) == 0 {
-		return 0, errors.New("claude isn't on the login PATH here: install Claude Code (https://code.claude.com/docs/en/setup)")
+		return 0, fmt.Errorf("%s isn't on the login PATH here: %s", l.command, l.install)
 	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	login := exec.Command(found[0], "auth", "login") //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the claude on the login PATH
+	login := exec.Command(found[0], "auth", "login") //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the harness on the login PATH
 	login.Env, login.Stdin, login.Stdout, login.Stderr = env, d.stdin, d.stdout, d.stderr
 	err = login.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {

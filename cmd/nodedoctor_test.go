@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
@@ -37,7 +38,9 @@ func theVM() hostLook {
 // from starting: no login shell, no tmux new enough, attn's own neither
 // (naming the fix), no claude, Claude signed out (naming attn host signin); a ! for less than
 // it could be: under 4 GB, replies off below tmux 3.7, no hooks, no git,
-// little disk, lingering off.
+// little disk, lingering off, an OpenCode attn can start nothing in. No
+// OpenCode there, or one with no account or without attn's plugin yet, is
+// nothing to fix.
 func TestTheNodeDoctorsFindings(t *testing.T) {
 	// What it says, each run of spaces one, as columns of any width.
 	said := func(l hostLook) string {
@@ -47,6 +50,8 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		}
 		return oneSpace(b.String())
 	}
+	there := openCodeLook{path: "/home/dev/.opencode/bin/opencode", version: "2.6.7", accounts: harness.Accounts{Models: true},
+		plugins: "/home/dev/.config/opencode/plugins/attn"}
 	got := said(theVM())
 	for _, want := range []string{
 		"✓ system    " + runtime.GOOS + "/" + runtime.GOARCH + "\n",
@@ -59,6 +64,7 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		"✓ git       git 2.43.0\n",
 		"✓ disk      20.0 GB free in /home/dev\n",
 		"✓ node      kept by systemd (attn-node.service), lingering on; attn's tmux runs in a scope of its own (attn-tmux-*.scope)\n",
+		"✓ opencode  not on the login PATH: https://opencode.ai says how to install it, for its agents here\n",
 	} {
 		if !strings.Contains(got, oneSpace(want)) {
 			t.Errorf("no %q in\n%s", want, got)
@@ -101,8 +107,24 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		{"lingering off", func(l *hostLook) { l.keeping.Lingers, l.keeping.Keeps, l.keeping.Running = false, false, false },
 			"! node      lingering is off, so systemd keeps no node: it runs detached; sudo loginctl enable-linger dev there turns it on"},
 		{"no systemd", func(l *hostLook) { l.keeping = daemon.Keeping{} }, "✓ node      no systemd: the node runs detached"},
-		{"OpenCode", func(l *hostLook) { l.opencode = "/home/dev/.opencode/bin/opencode" },
-			"✓ opencode  installed at /home/dev/.opencode/bin/opencode; attn observes it on this Mac only, for now"},
+		{"OpenCode", func(l *hostLook) { l.opencode = there },
+			"✓ opencode  opencode 2.6.7 at /home/dev/.opencode/bin/opencode; no account connected; attn's plugin goes in as an agent starts\n"},
+		{"OpenCode with attn's plugin", func(l *hostLook) {
+			l.opencode = there
+			l.opencode.accounts, l.opencode.plugin = harness.Accounts{Count: 2, To: []string{"anthropic", "openai"}, Models: true}, opencode.PluginCurrent
+		}, "✓ opencode  opencode 2.6.7 at /home/dev/.opencode/bin/opencode; 2 accounts connected (anthropic, openai); attn's plugin in it\n"},
+		{"OpenCode 1", func(l *hostLook) { l.opencode = there; l.opencode.version = "1.4.2" },
+			"! opencode  opencode 1.4.2 at /home/dev/.opencode/bin/opencode isn't OpenCode 2, which attn supports alone: upgrade it\n"},
+		{"OpenCode with no model", func(l *hostLook) { l.opencode = there; l.opencode.accounts = harness.Accounts{} },
+			"! opencode  opencode 2.6.7 at /home/dev/.opencode/bin/opencode; no account connected, and no model to run: attn host signin box --harness opencode connects one;"},
+		{"OpenCode that won't answer", func(l *hostLook) {
+			l.opencode = there
+			l.opencode.versionErr, l.opencode.accountsErr = errors.New("it timed out"), errors.New("opencode auth exited with status 1")
+		}, "! opencode  /home/dev/.opencode/bin/opencode, which didn't say its version (it timed out); attn can't tell what it has connected: opencode auth exited with status 1;"},
+		{"another's plugin in OpenCode", func(l *hostLook) { l.opencode = there; l.opencode.plugin = opencode.PluginForeign },
+			"; /home/dev/.config/opencode/plugins/attn holds files attn didn't write, which attn leaves alone: no agent of it starts until they are moved away\n"},
+		{"another attn's plugin in OpenCode", func(l *hostLook) { l.opencode = there; l.opencode.plugin = opencode.PluginOther },
+			"; another attn's plugin in /home/dev/.config/opencode/plugins/attn: attn host add box --hooks writes this one's where that was attn's own\n"},
 	} {
 		l := theVM()
 		c.set(&l)
@@ -110,7 +132,7 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 			t.Errorf("%s: no %q in\n%s", c.name, c.want, got)
 		}
 	}
-	if d := diagnosisOf(theVM().findings()); len(d.Findings) != 10 || d.Findings[1].Verdict != "warn" || d.Findings[3].Topic != "tmux" {
+	if d := diagnosisOf(theVM().findings()); len(d.Findings) != 11 || d.Findings[1].Verdict != "warn" || d.Findings[3].Topic != "tmux" {
 		t.Errorf("--json: %+v", d)
 	}
 }

@@ -292,7 +292,11 @@ func thisMachine(h home.Home, log *slog.Logger) (machine, error) {
 // served set, a host's as attn node serve serves it, its tmux server
 // starting in scope where that is set.
 func (m machine) node(log *slog.Logger, served *local.Served, scope *tmux.Scope) node.Node {
-	return local.New(daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log), local.Options{
+	harnesses := daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
+	if served != nil {
+		harnesses = hostHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
+	}
+	return local.New(harnesses, local.Options{
 		Host: m.host, Log: log, Spool: m.h.HookSpool(), Served: served,
 		Runtime: tmux.New(m.h.Tmux(), tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}, Scope: scope}),
 	})

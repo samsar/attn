@@ -101,6 +101,7 @@ func (m Model) everyAgent() table[model.Agent] {
 const (
 	startsOne     = "starts one"
 	signsClaudeIn = "signs Claude in there"
+	connectsOne   = "connects an account in OpenCode there"
 	logsIn        = "logs in there"
 )
 

@@ -133,12 +133,14 @@ type commandPalette struct {
 	// target is the agent selected on the board or in Archived when the palette
 	// opened, which its actions act on (paletteAgent), and host the host that
 	// was in Hosts, which its verbs act on (paletteHost).
-	// signIn is the host whose Claude it signs in (hostToSignIn), and logIn
-	// the one it logs ssh in to (hostToLogIn).
-	target model.Agent
-	host   string
-	signIn string
-	logIn  string
+	// signIn is the host whose Claude it signs in (hostToSignIn), connect the
+	// one it connects an account in OpenCode on (hostToConnect), and logIn the
+	// one it logs ssh in to (hostToLogIn).
+	target  model.Agent
+	host    string
+	signIn  string
+	connect string
+	logIn   string
 }
 
 func (c commandPalette) selected() (paletteItem, bool) {
@@ -184,7 +186,8 @@ func (m *Model) openPalette() {
 	if m.open.id == "" {
 		m.command.target, _ = m.current()
 	}
-	m.command.host, m.command.signIn, m.command.logIn = m.paletteHost(), m.hostToSignIn(), m.hostToLogIn()
+	m.command.host, m.command.logIn = m.paletteHost(), m.hostToLogIn()
+	m.command.signIn, m.command.connect = m.hostToSignIn(), m.hostToConnect()
 	m.refreshPalette()
 }
 
@@ -973,9 +976,10 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 	}
 	target, _, gone := m.paletteAgent()
 	_, ofHost := verbNamed(it.name)
-	signs, logs := m.command.signIn, m.command.logIn
+	signs, connects, logs := m.command.signIn, m.command.connect, m.command.logIn
 	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host ||
-		it.name == signInRow && m.hostToSignIn() != signs || it.name == logInRow && m.hostToLogIn() != logs {
+		it.name == signInRow && m.hostToSignIn() != signs || it.name == connectRow && m.hostToConnect() != connects ||
+		it.name == logInRow && m.hostToLogIn() != logs {
 		m.refreshPalette()
 		return m, nil
 	}
@@ -1000,7 +1004,10 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 			return m.starAttn()
 		}
 		if it.name == signInRow {
-			return m.signInAlone(signs)
+			return m.signInAlone(signs, model.HarnessClaude)
+		}
+		if it.name == connectRow {
+			return m.signInAlone(connects, model.HarnessOpenCode)
 		}
 		if it.name == logInRow {
 			return m.logInTo(logIn{host: logs})

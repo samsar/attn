@@ -35,31 +35,43 @@ func claudeInstall(h home.Home, getenv func(string) string) (config.Install, err
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log)}
 	if cfg.OpenCodeEnabled {
-		hs = append(hs, openCodeAdapter(cfg.OpenCode(getenv, userHome), getenv, userHome, log))
+		cc := openCodeHere(cfg, getenv, userHome, log)
+		attn, err := os.Executable()
+		if err != nil {
+			// With no executable to compare, Launch takes the plugin for
+			// another attn's and says so as it refuses.
+			log.Warn("can't find attn's own executable, so attn can't start OpenCode agents", "err", err)
+		}
+		cc.Attn = attn
+		hs = append(hs, opencode.New(cc))
 	}
 	return harness.NewRegistry(hs...)
 }
 
-// openCodeAdapter configures OpenCode's adapter: the opencode binary inst
-// names (else the one on PATH), OpenCode's database and config paths from
-// its environment variables, a wait for attn's plugins to report, and this
-// attn's executable, which the plugin of an agent attn starts must run.
-func openCodeAdapter(inst config.Install, getenv func(string) string, userHome string, log *slog.Logger) *opencode.Adapter {
-	attn, err := os.Executable()
-	if err != nil {
-		// With no executable to compare, Launch takes the plugin for
-		// another attn's and says so as it refuses.
-		log.Warn("can't find attn's own executable, so attn can't start OpenCode agents", "err", err)
-	}
-	return opencode.New(opencode.Config{
-		Bin:       inst.Path,
-		Attn:      attn,
+// hostHarnesses is the harnesses a host's node runs: Claude's and
+// OpenCode's, each where the login shell finds it. Whether to take OpenCode's
+// is the Mac's config.yaml's to say, so no host needs one. The plugin of an
+// OpenCode agent there runs the home's bin/attn, which outlives this build.
+func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
+	cc := openCodeHere(cfg, getenv, userHome, log)
+	cc.OnHost, cc.Attn, cc.WorkDir = true, h.Bin(), h.Path
+	return harness.NewRegistry(claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log), opencode.New(cc))
+}
+
+// openCodeHere configures OpenCode's adapter for this machine: the opencode
+// binary cfg names (else the one on PATH), OpenCode's database and config
+// paths from its environment variables, and a wait for attn's plugins to
+// report. Attn, the attn whose plugin an agent it starts must run, is the
+// caller's to set.
+func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome string, log *slog.Logger) opencode.Config {
+	return opencode.Config{
+		Bin:       cfg.OpenCode(getenv, userHome).Path,
 		Env:       os.Environ(),
 		Database:  opencode.DatabasePath(getenv, userHome),
 		ConfigDir: opencode.ConfigDir(getenv, userHome),
 		Warmup:    opencode.Warmup,
 		Log:       log,
-	})
+	}
 }
 
 // claudeAdapter configures Claude Code's adapter. With no binary in inst

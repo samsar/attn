@@ -119,9 +119,9 @@ const (
 	LingerOff    = "off"
 )
 
-// Hooks, as install.json records them: attn put its hooks in Claude's
-// settings there, they were there already as someone else's (theirs), or
-// attn put none (off).
+// Hooks, as install.json records them for each harness: attn put its hooks in
+// Claude's settings there, or its plugin in OpenCode, they were there already
+// as someone else's (theirs), or attn put none (off).
 const (
 	HooksAttn   = "attn"
 	HooksTheirs = "theirs"
@@ -132,7 +132,9 @@ const (
 // Build is the current build's SHA-256, Previous the name of the one
 // before (its directory under builds/); By is the attn that installed it.
 // Hooks is how attn's hooks stand in Claude's settings file there,
-// Settings (empty until attn node hooks first ran).
+// Settings (empty until attn node hooks first ran), and Plugin how its plugin
+// stands in OpenCode's config folder there, PluginIn (empty until attn put it
+// in, or found another's).
 type Record struct {
 	Build    string    `json:"build"`
 	Previous string    `json:"previous,omitempty"`
@@ -141,6 +143,8 @@ type Record struct {
 	Linger   string    `json:"linger"`
 	Hooks    string    `json:"hooks,omitempty"`
 	Settings string    `json:"settings,omitempty"`
+	Plugin   string    `json:"plugin,omitempty"`
+	PluginIn string    `json:"plugin_in,omitempty"`
 }
 
 // valid checks each of r's fields by its pattern.
@@ -154,17 +158,46 @@ func (r Record) valid() error {
 		return errors.New("it names no attn")
 	case r.Linger != LingerAttn && r.Linger != LingerTheirs && r.Linger != LingerOff:
 		return fmt.Errorf("lingering %q isn't attn, theirs or off", clean(r.Linger))
-	case r.Hooks != "" && r.Hooks != HooksAttn && r.Hooks != HooksTheirs && r.Hooks != HooksOff:
+	case r.Hooks != "" && !hooksStand(r.Hooks):
 		return fmt.Errorf("hooks %q isn't attn, theirs or off", clean(r.Hooks))
 	case r.Settings != "" && !absPath.MatchString(r.Settings):
 		return errors.New("its settings file isn't an absolute path")
+	case r.Plugin != "" && !hooksStand(r.Plugin):
+		return fmt.Errorf("plugin %q isn't attn, theirs or off", clean(r.Plugin))
+	case r.PluginIn != "" && !absPath.MatchString(r.PluginIn):
+		return errors.New("its plugin's folder isn't an absolute path")
 	}
 	return nil
 }
 
-// Hooked is attn node hooks' answer: whether it changed Claude's settings
-// file there, which file, the copy it kept of it first, and how attn's
-// hooks stand in it now (HooksAttn, HooksTheirs or HooksOff).
+// hooksStand reports whether s is a way hooks stand.
+func hooksStand(s string) bool { return s == HooksAttn || s == HooksTheirs || s == HooksOff }
+
+// HookedAll is attn node hooks' answer: how it left Claude's hooks, and
+// OpenCode's, nil where OpenCode isn't there or wasn't asked about.
+type HookedAll struct {
+	Hooked
+	OpenCode *Hooked `json:"opencode,omitempty"`
+}
+
+// valid checks each part of h, as a host's answer.
+func (h HookedAll) valid() error {
+	if err := h.Hooked.valid(); err != nil {
+		return err
+	}
+	if h.OpenCode == nil {
+		return nil
+	}
+	if err := h.OpenCode.valid(); err != nil {
+		return fmt.Errorf("OpenCode's: %w", err)
+	}
+	return nil
+}
+
+// Hooked is how attn node hooks left one harness's hooks there: whether it
+// changed them, the file they are in (Claude's settings, or attn's plugin's
+// folder in OpenCode), the copy it kept of it first, and how they stand in it
+// now (HooksAttn, HooksTheirs or HooksOff).
 type Hooked struct {
 	Changed bool   `json:"changed"`
 	Path    string `json:"path"`
@@ -176,10 +209,10 @@ type Hooked struct {
 func (h Hooked) valid() error {
 	switch {
 	case !absPath.MatchString(h.Path) || len(h.Path) > maxValue:
-		return errors.New("its settings file isn't an absolute path")
+		return errors.New("its hooks' file isn't an absolute path")
 	case h.Backup != "" && (!absPath.MatchString(h.Backup) || len(h.Backup) > maxValue):
 		return errors.New("its backup isn't an absolute path")
-	case h.Hooks != HooksAttn && h.Hooks != HooksTheirs && h.Hooks != HooksOff:
+	case !hooksStand(h.Hooks):
 		return fmt.Errorf("hooks %q isn't attn, theirs or off", clean(h.Hooks))
 	}
 	return nil

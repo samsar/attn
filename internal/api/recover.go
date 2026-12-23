@@ -371,7 +371,7 @@ func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []str
 	}
 	started, err := s.opts.Node.Start(ctx, spec)
 	s.opts.State.StartedOn(res.Op.Run, started.Server, s.opts.Now())
-	return res.Op, spec, true, err
+	return res.Op, spec, true, s.wordStart(err, res.Harness, res.Host)
 }
 
 // cutShort reports whether ctx was canceled. Only the daemon stopping
@@ -545,7 +545,7 @@ func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host stri
 		on.Name = host
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
 	case on.SignedOut(d.Agent.Harness):
-		writeProblem(w, r, http.StatusConflict, problemSignedOut, signedOutWords(host, s.harnessName(d.Agent.Harness)))
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on, d.Agent.Harness))
 	default:
 		return true
 	}
@@ -553,7 +553,7 @@ func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host stri
 }
 
 // cantHostRefusal says why attn can't resume agent id on host (err from
-// its node: tmux missing or too old, or no claude), and how to pick it up
+// its node: tmux missing or too old, or its harness), and how to pick it up
 // yourself there.
 func (s *Server) cantHostRefusal(id, host string, err error) string {
 	why := strings.TrimPrefix(firstLine(err.Error()), node.ErrCantStart.Error()+": ")
@@ -565,8 +565,8 @@ func (s *Server) cantHostRefusal(id, host string, err error) string {
 	if host != model.HostLocal {
 		where = "on " + host
 	}
-	return fmt.Sprintf("its process has ended, and attn can't start Claude %s (%s); to pick it up, run this in a terminal%s: %s",
-		where, why, onHostWords(host), strings.Join(d.Agent.PickUp(), " && "))
+	return fmt.Sprintf("its process has ended, and attn can't start %s %s (%s); to pick it up, run this in a terminal%s: %s",
+		model.HarnessWord(d.Agent.Harness), where, why, onHostWords(host), strings.Join(d.Agent.PickUp(), " && "))
 }
 
 // firstLine is the first line of s, as a problem or a card quotes an error.

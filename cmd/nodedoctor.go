@@ -14,16 +14,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -37,6 +40,9 @@ const (
 	enoughDisk   = 1 << 30
 	// toolWait bounds asking git its version.
 	toolWait = 5 * time.Second
+	// openCodeWait bounds all that is asked of OpenCode, so that a slow one
+	// never costs the Mac the rest of what the doctor says.
+	openCodeWait = 15 * time.Second
 )
 
 func newNodeDoctorCmd(d deps) *cobra.Command {
@@ -53,7 +59,8 @@ shell's environment, as they start in it: the system, its CPUs and memory
 version and the one attn uses (3.5 or later, else attn's own; replies
 need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
-OpenCode. attn doctor --host runs it over ssh; --host names the host as
+OpenCode, where it is there: its version, the accounts connected in it,
+and attn's plugin in its config. attn doctor --host runs it over ssh; --host names the host as
 the Mac does, for the commands it says to run there. --json answers in
 JSON. It changes nothing outside attn's home, where it unpacks attn's own
 tmux if the host needs it, and refuses on a Mac and in a daemon's home.`,
@@ -126,7 +133,20 @@ type hostLook struct {
 	git      string
 	gitErr   error
 	keeping  daemon.Keeping
-	opencode string
+	opencode openCodeLook
+}
+
+// openCodeLook is OpenCode on the host: where it is ("" where it isn't) and
+// its version; the accounts connected in it; and attn's plugin, the home's,
+// in its config folder.
+type openCodeLook struct {
+	path, version string
+	versionErr    error
+	accounts      harness.Accounts
+	accountsErr   error
+	plugins       string
+	plugin        opencode.PluginState
+	pluginErr     error
 }
 
 // lookAtHost reads what this host has for agents, host being its name on
@@ -147,15 +167,17 @@ func lookAtHost(ctx context.Context, h home.Home, host string) hostLook {
 	if homeErr != nil {
 		l.freeErr = homeErr
 	}
+	env := l.env
+	if env == nil {
+		env = os.Environ()
+	}
+	var looking sync.WaitGroup
+	looking.Go(func() { l.opencode = lookAtOpenCode(ctx, h, l.path, env, l.userHome) })
 	l.tmux = tmux.New(h.Tmux(), tmux.Options{Env: l.env, Homebrew: []string{},
 		LookPaths: func(file string) []string { return tmux.OnPath(l.path, file) }}).Candidates(ctx)
 	if found := tmux.OnPath(l.path, "claude"); len(found) > 0 {
 		l.claude = found[0]
 		l.version = claude.InstalledVersion(l.claude)
-		env := l.env
-		if env == nil {
-			env = os.Environ()
-		}
 		l.auth, l.authErr = claude.AuthOf(ctx, procutil.Run, l.claude, env, h.Path)
 	}
 	dir := filepath.Join(l.userHome, ".claude")
@@ -171,9 +193,32 @@ func lookAtHost(ctx context.Context, h home.Home, host string) hostLook {
 		out, err := procutil.Run(ctx, procutil.Cmd{Path: found[0], Args: []string{"--version"}, Env: l.env, Timeout: toolWait, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
 		l.git, l.gitErr = strings.TrimSpace(strings.TrimPrefix(string(out), "git version ")), err
 	}
-	if found := tmux.OnPath(l.path, "opencode"); len(found) > 0 {
-		l.opencode = found[0]
+	looking.Wait()
+	return l
+}
+
+// lookAtOpenCode reads the OpenCode on path, the login PATH, in env, starting
+// no server of its and making it no database.
+func lookAtOpenCode(ctx context.Context, h home.Home, path string, env []string, userHome string) openCodeLook {
+	found := tmux.OnPath(path, "opencode")
+	if len(found) == 0 {
+		return openCodeLook{}
 	}
+	ctx, cancel := context.WithTimeout(ctx, openCodeWait)
+	defer cancel()
+	getenv := func(name string) string { return lookupEnvIn(env, name) }
+	l := openCodeLook{path: found[0]}
+	if l.version, l.versionErr = opencode.VersionOf(ctx, procutil.Run, l.path); l.versionErr != nil || opencode.V2(l.version) {
+		l.accounts, l.accountsErr = opencode.AccountsOf(ctx, procutil.Run,
+			opencode.Asking{Path: l.path, Env: env, Dir: h.Path, Database: opencode.DatabasePath(getenv, userHome)})
+	}
+	folder := opencode.ConfigDir(getenv, userHome)
+	l.plugins = opencode.PluginDir(folder)
+	files, err := opencode.PluginFiles(h.Bin())
+	if err == nil {
+		l.plugin, err = opencode.InspectPlugin(folder, files)
+	}
+	l.pluginErr = err
 	return l
 }
 
@@ -187,10 +232,44 @@ func (l hostLook) findings() []finding {
 	out = append(out, l.tmuxFindings()...)
 	out = append(out, l.claudeFinding(), hooksFinding(l.settings, l.doc, l.docErr, l.fix("attn host add", "--hooks")), l.gitFinding(),
 		l.diskFinding(), l.nodeFinding())
-	if l.opencode != "" {
-		out = append(out, finding{pass, "opencode", "installed at " + l.opencode + "; attn observes it on this Mac only, for now"})
+	return append(out, l.openCodeFinding())
+}
+
+// openCodeFinding says what an OpenCode agent finds here. That none is
+// installed, no account is connected or attn's plugin isn't in it yet is
+// nothing to fix: it blocks no agent of Claude's, and one of OpenCode's
+// starts all the same.
+func (l hostLook) openCodeFinding() finding {
+	o := l.opencode
+	where := "opencode " + o.version + " at " + o.path
+	switch {
+	case o.path == "":
+		return finding{pass, "opencode", "not on the login PATH: " + model.HarnessSite(opencode.ID) + " says how to install it, for its agents here"}
+	case o.versionErr != nil:
+		where = fmt.Sprintf("%s, which didn't say its version (%v)", o.path, o.versionErr)
+	case !opencode.V2(o.version):
+		return finding{warn, "opencode", where + " isn't OpenCode 2, which attn supports alone: upgrade it"}
 	}
-	return out
+	v, accounts := pass, model.HostAccounts{Count: o.accounts.Count, To: o.accounts.To}.Words()
+	switch {
+	case o.accountsErr != nil:
+		v, accounts = warn, fmt.Sprintf("attn can't tell what it has connected: %v", o.accountsErr)
+	case !o.accounts.Models:
+		v, accounts = warn, fmt.Sprintf("%s, and no model to run: %s connects one", accounts, l.fix("attn host signin", "--harness opencode"))
+	}
+	plugin := "attn's plugin in it"
+	switch {
+	case o.pluginErr != nil:
+		v, plugin = warn, fmt.Sprintf("attn can't read its plugins: %v", o.pluginErr)
+	case o.plugin == opencode.PluginAbsent:
+		plugin = "attn's plugin goes in as an agent starts"
+	case o.plugin == opencode.PluginForeign:
+		v, plugin = warn, o.plugins+" holds files attn didn't write, which attn leaves alone: no agent of it starts until they are moved away"
+	case o.plugin == opencode.PluginOther:
+		v, plugin = warn, fmt.Sprintf("another attn's plugin in %s: %s writes this one's where that was attn's own", o.plugins, l.fix("attn host add", "--hooks"))
+	case o.plugin == opencode.PluginCurrent:
+	}
+	return finding{v, "opencode", where + "; " + accounts + "; " + plugin}
 }
 
 // fix is command for this host, as the Mac names it: attn host signin box.

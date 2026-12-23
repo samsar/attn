@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/samsar/attn/internal/model"
 )
 
 // The board hands its terminal to attn host signin --board, by attn's path
@@ -15,12 +17,16 @@ import (
 // anything runs, where Handover would be, and for what is no host's name.
 func TestHereSignIn(t *testing.T) {
 	h := &Here{Attn: attnPath}
-	ho, err := h.SignIn(t.Context(), "sb6")
+	ho, err := h.SignIn(t.Context(), "sb6", model.HarnessClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{attnPath, "host", "signin", "--board", "--", "sb6"}; !slices.Equal(ho.cmd.Args, want) || ho.cmd.Path != attnPath || ho.cmd.Env != nil {
 		t.Errorf("runs %q in %v, want %q in the board's environment", ho.cmd.Args, ho.cmd.Env, want)
+	}
+	if ho, err = h.SignIn(t.Context(), "sb6", model.HarnessOpenCode); err != nil ||
+		!slices.Equal(ho.cmd.Args, []string{attnPath, "host", "signin", "--board", "--harness", "opencode", "--", "sb6"}) {
+		t.Errorf("OpenCode's runs %q, %v", ho.cmd.Args, err)
 	}
 	for name, tt := range map[string]struct {
 		h       *Here
@@ -32,7 +38,7 @@ func TestHereSignIn(t *testing.T) {
 		"no host's name":      {h, "sb6; rm -rf ~", false},
 		"none":                {h, "", false},
 	} {
-		if _, err := tt.h.SignIn(t.Context(), tt.host); err == nil || errors.Is(err, ErrCantOpen) != tt.cantRun {
+		if _, err := tt.h.SignIn(t.Context(), tt.host, model.HarnessClaude); err == nil || errors.Is(err, ErrCantOpen) != tt.cantRun {
 			t.Errorf("%s: %v, ErrCantOpen %v", name, err, tt.cantRun)
 		}
 	}
@@ -77,7 +83,7 @@ func TestSignInHandover(t *testing.T) {
 		{"ssh failing, saying nothing", asks + `exit 255`, "ssh to sb6 failed: attn doctor --host sb6 looks into it", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewSignIn(t.Context(), "sb6", []string{"/bin/sh", "-c", tt.script})
+			h := NewSignIn(t.Context(), "sb6", model.HarnessClaude, []string{"/bin/sh", "-c", tt.script})
 			h.Before, h.After = "<before>", "<after>"
 			var out bytes.Buffer
 			h.SetStdin(strings.NewReader(""))
@@ -106,9 +112,27 @@ func TestSignInHandover(t *testing.T) {
 	}
 }
 
+// OpenCode's sign-in failing is told as Claude's is: by OpenCode's name, and
+// how to run it again for OpenCode.
+func TestOpenCodesSignInFailing(t *testing.T) {
+	const again = "attn host signin sb6 --harness opencode in a terminal"
+	for script, want := range map[string]string{
+		`echo "Invalid key: sk-0123456789"; exit 1`: "OpenCode said why in words that may hold your code or a link: " + again + " shows them",
+		`exit 7`: "it ended with exit status 7: " + again + " shows more",
+	} {
+		h := NewSignIn(t.Context(), "sb6", model.HarnessOpenCode, []string{"/bin/sh", "-c", script})
+		h.SetStdin(strings.NewReader(""))
+		h.SetStdout(&bytes.Buffer{})
+		h.SetStderr(&bytes.Buffer{})
+		if herr, ok := errors.AsType[*HandoverError](h.Run()); !ok || herr.Said != want {
+			t.Errorf("%s: %v, want %q", script, herr, want)
+		}
+	}
+}
+
 // A sign-in that never ran says so.
 func TestSignInCantStart(t *testing.T) {
-	h := NewSignIn(t.Context(), "sb6", []string{filepath.Join(t.TempDir(), "attn"), "host", "signin"})
+	h := NewSignIn(t.Context(), "sb6", model.HarnessClaude, []string{filepath.Join(t.TempDir(), "attn"), "host", "signin"})
 	var out bytes.Buffer
 	h.After = "<after>"
 	h.SetStdin(strings.NewReader(""))
@@ -145,7 +169,7 @@ func TestSSHWhy(t *testing.T) {
 		"Bad owner or permissions on /Users/" + user + "/.ssh/config":                          "ssh to sb6 failed: attn doctor --host sb6 looks into it",
 		"": "ssh to sb6 failed: attn doctor --host sb6 looks into it",
 	} {
-		h := NewSignIn(t.Context(), "sb6", []string{"/bin/sh", "-c", `printf '%s\r\n' "$0" >&2; exit 255`, said})
+		h := NewSignIn(t.Context(), "sb6", model.HarnessClaude, []string{"/bin/sh", "-c", `printf '%s\r\n' "$0" >&2; exit 255`, said})
 		h.SetStdin(strings.NewReader(""))
 		h.SetStdout(&bytes.Buffer{})
 		h.SetStderr(&bytes.Buffer{})

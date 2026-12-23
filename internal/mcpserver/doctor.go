@@ -109,7 +109,7 @@ func hostFindings(hosts []model.Host, name string) (doctorOut, error) {
 		found = append(found, model.Finding{Verdict: verdict, Topic: "tmux", Text: h.Tmux.Words()})
 	}
 	for _, hh := range h.Harnesses {
-		found = append(found, harnessFinding(h, hh))
+		found = append(found, h.HarnessFinding(hh))
 	}
 	if u := h.Upgrade; u != nil {
 		text := "upgrading attn there to " + u.To + ": " + u.Step
@@ -127,24 +127,6 @@ func hostFindings(hosts []model.Host, name string) (doctorOut, error) {
 		out.Findings = append(out.Findings, findingOut{Verdict: f.Verdict, Topic: f.Topic, Text: f.Text})
 	}
 	return out, nil
-}
-
-// harnessFinding is a host's harness: its version and sign-in, and whether
-// attn's hooks run there; signed out fails, no hooks warns.
-func harnessFinding(h model.Host, hh model.HostHarness) model.Finding {
-	text, verdict := hh.Words(h.Name), model.VerdictPass
-	switch {
-	case hh.Hooks:
-		text += " · attn's hooks there"
-	case h.Kind == model.HostKindExec:
-		text, verdict = text+" · attn's hooks not there: attn install hooks, run there in its node's home, puts them there", model.VerdictWarn
-	default:
-		text, verdict = text+" · attn's hooks not there: attn host add "+h.Name+" --hooks puts them there", model.VerdictWarn
-	}
-	if hh.SignedIn != nil && !*hh.SignedIn {
-		verdict = model.VerdictFail
-	}
-	return model.Finding{Verdict: verdict, Topic: hh.ID, Text: text}
 }
 
 // noHost is the error for a host attn doesn't hold, naming those it does.

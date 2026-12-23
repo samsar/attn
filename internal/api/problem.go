@@ -43,6 +43,7 @@ const (
 	problemCantStartChief   = model.ProblemCantStartChief
 	problemHostNotAnswering = "urn:attn:problem:host-not-answering"
 	problemSignedOut        = "urn:attn:problem:signed-out"
+	problemNoHooks          = model.ProblemNoHooks
 	problemBadStats         = model.ProblemBadStats
 	problemSQLRefused       = model.ProblemSQLRefused
 	problemSQLError         = model.ProblemSQLError
@@ -95,6 +96,7 @@ var problemTitles = map[string]string{
 	problemCantStartChief:   "attn won't start the chief now",
 	problemHostNotAnswering: "its host isn't answering",
 	problemSignedOut:        "its harness there isn't signed in",
+	problemNoHooks:          "attn's hooks aren't in its harness there",
 	problemBadStats:         "the stats don't take that range or key",
 	problemSQLRefused:       "attn runs one SELECT or WITH statement, nothing else",
 	problemSQLError:         "SQLite didn't run the statement",

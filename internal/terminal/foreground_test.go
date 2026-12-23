@@ -22,6 +22,7 @@ import (
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/terminal/tty"
 )
 
@@ -46,7 +47,7 @@ func lendTerminal(argv []string) int {
 		fmt.Println("stty tostop:", err)
 		return 1
 	}
-	h := NewSignIn(ctx, "sb6", argv)
+	h := NewSignIn(ctx, "sb6", model.HarnessClaude, argv)
 	h.SetStdin(os.Stdin)
 	h.SetStdout(os.Stdout)
 	h.SetStderr(os.Stderr)
@@ -257,7 +258,9 @@ func TestHandoverDiscards(t *testing.T) {
 		lend func(ctx context.Context, argv []string) *Handover
 		left string
 	}{
-		{"a sign-in", func(ctx context.Context, argv []string) *Handover { return NewSignIn(ctx, "sb6", argv) }, ""},
+		{"a sign-in", func(ctx context.Context, argv []string) *Handover {
+			return NewSignIn(ctx, "sb6", model.HarnessClaude, argv)
+		}, ""},
 		{"attn attach", NewHandover, "Xy"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

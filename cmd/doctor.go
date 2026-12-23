@@ -72,7 +72,8 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why). It changes nothing, though on Linux it may unpack attn's own tmux
+why), with its OpenCode where this Mac's is on: its version, accounts
+connected and attn's plugin. It changes nothing, though on Linux it may unpack attn's own tmux
 into attn's home, and never starts the daemon, a tmux server or
 OpenCode. It exits 1 when something is broken.
 
@@ -84,7 +85,8 @@ daemon runs it so for attn mcp's doctor.
 --host <name> checks a host instead: how attn reaches it, its node's
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
-login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).`,
+login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
+OpenCode with its accounts and attn's plugin).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON && host != "" {
@@ -219,7 +221,7 @@ func diagnose(ctx context.Context, d deps) []finding {
 	installed, server := checkTmux(ctx, d.tmux(h))
 	c := d.newClient(h.Socket())
 	desk, errands := checkChief(ctx, c, running)
-	return []finding{
+	return append([]finding{
 		checkPath(d),
 		checkHooks(filepath.Join(inst.Home, "settings.json")),
 		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running),
@@ -235,8 +237,7 @@ func diagnose(ctx context.Context, d deps) []finding {
 		server,
 		desk,
 		errands,
-		checkHosts(ctx, c, running),
-	}
+	}, checkHosts(ctx, c, running)...)
 }
 
 // checkTmux checks the tmux attn new runs agents in, and attn's own tmux
@@ -843,34 +844,39 @@ const (
 )
 
 // checkHosts says, where the daemon runs, whether each host config.yaml
-// names is connected, and of each that isn't its state and why; nothing
-// with none.
-func checkHosts(ctx context.Context, c *client.Client, running bool) finding {
+// names is connected, and of each that isn't its state and why; then the
+// OpenCode of each connected, where this Mac takes it. Nothing with none.
+func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	if !running {
-		return finding{}
+		return nil
 	}
 	held, err := c.Hosts(ctx)
 	if err != nil {
-		return finding{warn, "hosts", "the daemon didn't say: " + err.Error()}
+		return []finding{{warn, "hosts", "the daemon didn't say: " + err.Error()}}
 	}
 	var up []string
 	var down []model.Host
+	var openCodes []finding
 	for _, h := range held.Hosts {
 		switch {
 		case h.Kind == model.HostKindLocal:
 		case h.State == model.HostConnected:
 			up = append(up, h.Name+" connected")
+			if hh, ok := h.Harness(opencode.ID); ok {
+				f := h.HarnessFinding(hh)
+				openCodes = append(openCodes, finding{verdictOf[f.Verdict], f.Topic, h.Name + ": " + f.Text})
+			}
 		default:
 			down = append(down, h)
 		}
 	}
 	switch {
 	case len(down) > 0:
-		return finding{warn, "hosts", hostsDown(down)}
+		return append([]finding{{warn, "hosts", hostsDown(down)}}, openCodes...)
 	case len(up) == 0:
-		return finding{}
+		return nil
 	}
-	return finding{pass, "hosts", strings.Join(up, "; ")}
+	return append([]finding{{pass, "hosts", strings.Join(up, "; ")}}, openCodes...)
 }
 
 // hostsDown names the hosts down, up to maxHostsNamed, each with its state

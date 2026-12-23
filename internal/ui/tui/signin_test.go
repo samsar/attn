@@ -63,7 +63,7 @@ func signsInBy(t *testing.T, m Model, here *fakeOpener, key string) Model {
 // on.
 func signedBack(t *testing.T, m Model, then signInFor, err error, meanwhile ...func(Model) Model) (Model, tea.Cmd) {
 	t.Helper()
-	next, cmd := m.Update(signedInMsg{host: "fresh", then: then, level: m.hostView.level, err: err})
+	next, cmd := m.Update(signedInMsg{host: "fresh", harness: model.HarnessClaude, then: then, level: m.hostView.level, err: err})
 	m = next.(Model)
 	if cmd == nil || m.opening == nil || m.opening.what != "Seeing whether Claude is signed in on fresh" {
 		t.Fatalf("back: opening %+v", m.opening)

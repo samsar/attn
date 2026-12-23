@@ -13,7 +13,7 @@ import (
 )
 
 // doctorWait bounds a host's doctor: its login shell (5 s), claude auth
-// status (10 s), each tmux's version and git's.
+// status (10 s) with OpenCode beside it (15 s), each tmux's version and git's.
 const doctorWait = 30 * time.Second
 
 // Bounds on what attn reads of a host's doctor: findings, and each one's

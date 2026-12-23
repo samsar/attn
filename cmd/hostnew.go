@@ -70,7 +70,7 @@ names the one to go on with: where it is gone, nothing is made.`,
 	cmd.Flags().StringArrayVar(&options, "option", nil, "a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)")
 	cmd.Flags().StringVar(&machine, "machine", "", "go on with this machine, which attn made for <name> before, and make none")
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
 	cmd.MarkFlagsMutuallyExclusive("option", "machine") // an option is for a new machine
 	return cmd
 }

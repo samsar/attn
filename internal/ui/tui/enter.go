@@ -127,9 +127,9 @@ type Opener interface {
 	// (synced).
 	InPlace() bool
 	Handover(ctx context.Context, id string, synced bool) (*terminal.Handover, error)
-	// SignIn is attn host signin on host there, which shows what it prints,
-	// ending with ctx; where Handover can't open, nor can it.
-	SignIn(ctx context.Context, host string) (*terminal.Handover, error)
+	// SignIn is attn host signin of harness on host there, which shows what it
+	// prints, ending with ctx; where Handover can't open, nor can it.
+	SignIn(ctx context.Context, host, harness string) (*terminal.Handover, error)
 	// Login is attn host login on host there, as SignIn is a sign-in: of a
 	// host attn doesn't hold yet, by dest, where ssh reaches it, else "".
 	Login(ctx context.Context, host, dest string) (*terminal.Handover, error)

@@ -148,8 +148,8 @@ func (m Model) connectedWords(h model.Host) string {
 	switch {
 	case cantStartOn(h) != "", tmuxStartsNone(h):
 		next = ""
-	case signsIn(h):
-		next = m.keys.says(keys.New, signsClaudeIn)
+	case toSignIn(h) != "":
+		next = m.keys.says(keys.New, signsInWords(toSignIn(h)))
 	}
 	if next == "" {
 		return h.Name + " connected"
