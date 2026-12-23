@@ -666,8 +666,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	recordRec(http.MethodGet, "/v1/hosts", fleet.do(t, http.MethodGet, "/v1/hosts", nil))
 	recordRec(http.MethodGet, "/v1/providers", fleet.do(t, http.MethodGet, "/v1/providers", nil))
 	// A provider host's machine: its reach while it runs, none while it
-	// sleeps, none for an ssh: host, this Mac or no host; a look; and
-	// forget, for a machine missing and one that isn't.
+	// sleeps, none for an ssh: host, this Mac or no host; a look; a dial of
+	// any host; and forget, for a machine missing and one that isn't.
 	for _, host := range []string{"sb2", "fx", "sb", "lab", "local", "nosuch"} {
 		reach := "/v1/hosts/" + host + "/reach"
 		recordRec(http.MethodGet, reach, fleet.do(t, http.MethodGet, reach, nil))
@@ -675,6 +675,10 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	for _, host := range []string{"sb2", "lab", "local", "ghost", "nosuch"} {
 		look := "/v1/hosts/" + host + "/look"
 		recordRec(http.MethodPost, look, fleet.do(t, http.MethodPost, look, nil))
+	}
+	for _, host := range []string{"key", "local", "nosuch"} {
+		dial := "/v1/hosts/" + host + "/dial"
+		recordRec(http.MethodPost, dial, fleet.do(t, http.MethodPost, dial, nil))
 	}
 	for _, host := range []string{"gone", "sb", "nosuch"} {
 		forget := "/v1/hosts/" + host + "/forget"
@@ -747,7 +751,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 // in what attn read of its log, an ssh host kept by systemd, its tmux too
 // old to start agents, being upgraded, one whose agents run in attn's own
 // tmux, and a provider's machine, asleep since the test began, that will be
-// stopped by its provider in two hours.
+// stopped by its provider in two hours, and an ssh host that needs you to
+// log in.
 type specHosts struct{}
 
 func (specHosts) For(string) (node.Node, bool) { return nil, false }
@@ -776,6 +781,8 @@ func (specHosts) Hosts() []model.Host {
 			ProviderFailing: "exe.dev unreachable"},
 		{Name: "gone", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow, Why: "exe lists no gone since 10:42: attn host forget gone once it's gone",
 			Provider: "exe", Machine: "gone", MachineState: model.MachineMissing, MachineSince: testStart},
+		{Name: "key", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, SSH: "dev@key.example", NeedsLogin: true,
+			Why: "needs you: ssh can't log in to dev@key.example by itself (dev@key.example: Permission denied (password).): attn host login key asks you"},
 		{Name: "typo", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow,
 			Why:      "exe lists no tpyo, typo's machine: check its name in config.yaml, or attn host remove typo --forget once it's gone",
 			Provider: "exe", Machine: "tpyo", MachineState: model.MachineUnknown, MachineSince: testStart, MachineUnlisted: true},

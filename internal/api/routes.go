@@ -66,6 +66,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/usage", s.usage},
 		{http.MethodGet, "/v1/hosts", s.hosts},
 		{http.MethodGet, "/v1/hosts/{name}/reach", s.hostReach},
+		{http.MethodPost, "/v1/hosts/{name}/dial", s.dialHost},
 		{http.MethodPost, "/v1/hosts/{name}/look", s.lookHost},
 		{http.MethodPost, "/v1/hosts/{name}/forget", s.forgetHost},
 		{http.MethodGet, "/v1/providers", s.providers},

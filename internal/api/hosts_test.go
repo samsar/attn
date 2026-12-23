@@ -362,30 +362,63 @@ func signedIn(signed *bool) *model.Host {
 		Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", SignedIn: signed}}}
 }
 
-// A host whose Claude is signed in or out tells the watch streams, as Hosts
-// shows it: nothing of the agents changed. A sync that finds it as it was
-// tells them nothing.
-func TestSignInIsPublished(t *testing.T) {
+// A host whose Claude is signed in or out, or that comes to need a login or
+// needs it no more, tells the watch streams, as Hosts shows it: nothing of
+// the agents changed. A sync that finds it as it was tells them nothing.
+func TestLoginsArePublished(t *testing.T) {
 	box := signedIn(new(false))
 	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box} })
 	f.srv.Sync()
 	for _, tt := range []struct {
 		name   string
 		signed *bool
+		login  bool
 		tells  bool
 	}{
-		{"as it was", new(false), false},
-		{"signed in", new(true), true},
-		{"still signed in", new(true), false},
-		{"can't tell", nil, true},
-		{"signed out", new(false), true},
+		{"as it was", new(false), false, false},
+		{"signed in", new(true), false, true},
+		{"still signed in", new(true), false, false},
+		{"can't tell", nil, false, true},
+		{"needing a login", nil, true, true},
+		{"still needing one", nil, true, false},
+		{"logged in", nil, false, true},
+		{"signed out", new(false), false, true},
 	} {
 		*box = *signedIn(tt.signed)
+		box.NeedsLogin = tt.login
 		was := f.srv.hub.seq
 		f.srv.Sync()
 		if got := f.srv.hub.seq; (got > was) != tt.tells || got != f.srv.opts.State.Seq() {
 			t.Errorf("%s: published %d after %d, the state at %d; want it told: %v", tt.name, got, was, f.srv.opts.State.Seq(), tt.tells)
 		}
+	}
+}
+
+// redialed is a node that counts the dials asked of it.
+type redialed struct {
+	*fakeNode
+	asks int
+}
+
+func (r *redialed) Redial() { r.asks++ }
+
+// Dialing a host asks its node to be dialed now; this Mac's is never dialed,
+// and a host attn doesn't hold is none.
+func TestDialHost(t *testing.T) {
+	box := &redialed{fakeNode: newFakeNode()}
+	f := newFixture(t, func(o *Options) {
+		o.Hosts = boxHosts{local: o.Node, box: box, status: &model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostOffline, NeedsLogin: true}}
+	})
+	for _, c := range []struct {
+		host       string
+		code, asks int
+	}{{"box", http.StatusAccepted, 1}, {model.HostLocal, http.StatusAccepted, 1}, {"nosuch", http.StatusNotFound, 1}, {"box", http.StatusAccepted, 2}} {
+		if rec := f.do(t, http.MethodPost, "/v1/hosts/"+c.host+"/dial", nil); rec.Code != c.code || box.asks != c.asks {
+			t.Errorf("dialing %s: %d, %d asked; want %d, %d: %s", c.host, rec.Code, box.asks, c.code, c.asks, rec.Body)
+		}
+	}
+	if rec := f.do(t, http.MethodGet, "/v1/hosts", nil); !strings.Contains(rec.Body.String(), `"needs_login":true`) {
+		t.Errorf("the hosts don't say box needs a login: %s", rec.Body)
 	}
 }
 

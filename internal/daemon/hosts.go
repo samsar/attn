@@ -188,7 +188,7 @@ func (r *remotes) offline(h config.Host, kind model.HostKind, why error) *wire.R
 // host's lock.
 func (r *remotes) ssh(h config.Host, dest string) *wire.Remote {
 	conn := sshconn.New(sshconn.Options{
-		Destination: dest, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
+		Destination: dest, Login: logIn(h), ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
 		Log: r.log.With("host", h.Name),
 	})
 	if ok, why := conn.Multiplexed(); !ok {
@@ -205,6 +205,10 @@ func (r *remotes) ssh(h config.Host, dest string) *wire.Remote {
 	o.Expect = expect(builds)
 	return wire.NewRemote(o)
 }
+
+// logIn is the command that has ssh ask you for a login to h it can't do by
+// itself.
+func logIn(h config.Host) string { return "attn host login " + h.Name }
 
 // upgrade puts this Mac's build on host by inst, under the host's lock.
 func (r *remotes) upgrade(host string, inst *hostinstall.Host) func(ctx context.Context, step func(string)) error {

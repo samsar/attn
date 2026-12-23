@@ -168,12 +168,11 @@ func (c *Conn) KnownHosts(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for line := range strings.SplitSeq(out, "\n") {
-		if files, ok := strings.CutPrefix(line, "userknownhostsfile "); ok {
-			return firstKnownHosts(files, c.home())
-		}
+	files := option(out, "userknownhostsfile")
+	if files == "" {
+		return "", errors.New("ssh -G names no known hosts file")
 	}
-	return "", errors.New("ssh -G names no known hosts file")
+	return firstKnownHosts(files, c.home())
 }
 
 // home is the home ssh's ~ stands for: the HOME it runs with, else this

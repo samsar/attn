@@ -2349,6 +2349,30 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/dial:
+    post:
+      operationId: dialHost
+      summary: Dial a host now
+      description: |
+        Has the daemon dial the host at once, where it waits to: a host that
+        needs you is asked again only after 15 minutes, and `attn host login`
+        asks this once you logged ssh in to it. A connected host, this Mac
+        (`local`) among them, is left as it is, as is one attn holds for its
+        machine. Asks made while one waits are one. How the dial went shows
+        in `GET /v1/hosts`.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "202":
+          description: Asked; the hosts show how it went once it has.
+        "404":
+          description: No such host.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/hosts/{name}/look:
     post:
       operationId: lookHost
@@ -5344,7 +5368,8 @@ components:
             How its node is answering: `connecting` until attn first reaches
             it, `connected`, `offline` once it stopped (or attn couldn't
             reach it; a login or host key ssh won't use by itself is asked
-            again every 15 minutes), `refused` for a node attn won't use
+            again every 15 minutes, and at `POST /v1/hosts/{name}/dial`),
+            `refused` for a node attn won't use
             (another build of attn on an exec host, one another host reaches
             already, one whose log follows another attn, or an ssh host
             whose upgrade failed), asked again every minute, and
@@ -5357,6 +5382,9 @@ components:
         why:
           type: string
           description: Why it isn't connected; absent while it is.
+        needs_login:
+          type: boolean
+          description: It isn't connected as ssh can't log in there by itself, while a password, a key's passphrase or a one-time code may let it in; `attn host login` has ssh ask you for it, in a terminal. Absent otherwise.
         node:
           $ref: "#/components/schemas/HostNode"
         gap:

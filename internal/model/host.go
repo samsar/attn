@@ -94,6 +94,9 @@ type Host struct {
 	// Why says why it isn't connected.
 	Since time.Time `json:"since,omitzero"`
 	Why   string    `json:"why,omitempty"`
+	// NeedsLogin says it isn't connected as ssh can't log in there by
+	// itself: attn host login has ssh ask you, in a terminal.
+	NeedsLogin bool `json:"needs_login,omitempty"`
 	// Node is what its last handshake said; absent before any.
 	Node *HostNode `json:"node,omitempty"`
 	// Gap is the last gap in what attn read of the node's log, kept until

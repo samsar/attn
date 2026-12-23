@@ -230,6 +230,9 @@ func TestWhatNeedsYou(t *testing.T) {
 					if unknown := c.name == "an unknown host key"; errors.Is(err, ErrUnknownKey) != unknown {
 						t.Errorf("%q: %v is ErrUnknownKey %v, want %v", first, err, !unknown, unknown)
 					}
+					if login := c.name == "a login"; errors.Is(err, wire.ErrLogin) != login {
+						t.Errorf("%q: %v is ErrLogin %v, want %v", first, err, !login, login)
+					}
 				}
 			}
 		})

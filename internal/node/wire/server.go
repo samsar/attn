@@ -479,3 +479,11 @@ func signal(ch chan struct{}) {
 	default:
 	}
 }
+
+// drain takes ch's pending signal, if it holds one.
+func drain(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+	}
+}

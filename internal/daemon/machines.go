@@ -154,8 +154,8 @@ func (r *remotes) machine(g *gate, h config.Host) *machineHost {
 	conn := &machineConn{host: h, machines: g.machines, holds: func() bool { return g.watcher.Holds(h.Name) }, env: r.env,
 		log: r.log.With("host", h.Name), ssh: func(dest string, newKey bool) *sshconn.Conn {
 			return sshconn.New(sshconn.Options{
-				Destination: dest, Shown: h.Provider + "'s " + h.Machine, AcceptNewKey: newKey, ControlDir: r.opts.Home.SSHDir(),
-				Config: os.Getenv(sshconn.ConfigEnv), Env: r.env, Log: r.log.With("host", h.Name),
+				Destination: dest, Shown: h.Provider + "'s " + h.Machine, AcceptNewKey: newKey, Login: logIn(h),
+				ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env, Log: r.log.With("host", h.Name),
 			})
 		}}
 	builds := r.linuxBuilds()
@@ -459,7 +459,8 @@ func (m *machineHost) Run(ctx context.Context) error {
 // forward signals Changed at each change of the Remote's or the
 // machine's, and notes when the host leaves connected, for the gate and
 // the watcher. The Remote redials no sooner than its backoff's first
-// second after a drop, long after this notes it.
+// second after a drop, long after this notes it, but where you log in to
+// the host in between.
 func (m *machineHost) forward(ctx context.Context) {
 	name := m.Name()
 	connected := false

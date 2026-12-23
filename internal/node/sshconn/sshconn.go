@@ -5,7 +5,8 @@
 // host key but a new one of a machine attn made, where asked, and carries
 // nothing of the Mac's but the stream. A host key ssh doesn't know, attn
 // fetches for a person to check, and adds to known_hosts only where they
-// trust it (hostkey.go).
+// trust it (hostkey.go). A login that needs a person, they do in their own
+// terminal (login.go).
 package sshconn
 
 import (
@@ -81,6 +82,10 @@ type Options struct {
 	// still refusing one that changed: for a machine attn made through its
 	// provider's own login, whose key nothing else could vouch for.
 	AcceptNewKey bool
+	// Login is the command that has ssh ask you for a login it can't do by
+	// itself (attn host login box), which a failure for one names; empty, it
+	// has you ssh there by hand.
+	Login string
 	// ControlDir holds attn's control sockets (0700); Config is the file
 	// for -F, empty for ssh's own.
 	ControlDir, Config string
@@ -237,27 +242,31 @@ func (c *Conn) inWords(code int, words string, err error) error {
 	if c.opts.Shown != "" {
 		words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
 	}
-	return inWords(c.shown(), c.byHand(), code, words, err)
+	return inWords(c.shown(), c.remedy(), code, words, err)
 }
 
-// remedy is what a failure that needs you has you do by hand: ssh to the
-// host once, and, for a host key that changed, what follows finding out
-// why.
-type remedy struct{ ssh, keyChanged string }
+// remedy is what a failure that needs you has you do: ssh to the host once
+// by hand; for a host key that changed, what follows finding out why; and,
+// for a login, Login's command, or ssh by hand where there is none.
+type remedy struct{ ssh, keyChanged, login string }
 
-// byHand is c's remedy: ssh to its destination, where a changed key's
-// warning says the rest; where Shown stands for the destination, which
-// attn doesn't show, ssh to it at the one its provider names, a changed
-// key's old line taken out by ssh-keygen -R first, and after that ssh
-// takes the new one by itself where AcceptNewKey says.
-func (c *Conn) byHand() remedy {
-	if c.opts.Shown == "" {
-		ssh := "run ssh " + c.opts.Destination + " once by hand"
-		return remedy{ssh: ssh, keyChanged: "find out why, then " + ssh}
+// remedy is c's: ssh to its destination, where a changed key's warning
+// says the rest; where Shown stands for the destination, which attn
+// doesn't show, ssh to it at the one its provider names, a changed key's
+// old line taken out by ssh-keygen -R first, and after that ssh takes the
+// new one by itself where AcceptNewKey says.
+func (c *Conn) remedy() remedy {
+	ssh := "run ssh " + c.opts.Destination + " once by hand"
+	by := remedy{ssh: ssh, keyChanged: "find out why, then " + ssh}
+	if c.opts.Shown != "" {
+		by = remedy{ssh: "ssh to it once by hand", keyChanged: "find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"}
+		if c.opts.AcceptNewKey {
+			by.keyChanged = "find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"
+		}
 	}
-	by := remedy{ssh: "ssh to it once by hand", keyChanged: "find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"}
-	if c.opts.AcceptNewKey {
-		by.keyChanged = "find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"
+	by.login = "add your key to your agent (ssh-add), or " + by.ssh
+	if c.opts.Login != "" {
+		by.login = c.opts.Login + " asks you"
 	}
 	return by
 }
@@ -396,10 +405,8 @@ func (c *Conn) ControlSocket(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for line := range strings.SplitSeq(out, "\n") {
-		if path, ok := strings.CutPrefix(line, "controlpath "); ok && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {
-			return path, nil
-		}
+	if path := option(out, "controlpath"); path != "" && filepath.Dir(path) == filepath.Clean(c.opts.ControlDir) {
+		return path, nil
 	}
 	return "", errors.New("ssh -G names no control socket of attn's")
 }
@@ -438,11 +445,11 @@ func (c *Conn) ensureControlDir() error {
 
 // inWords says why ssh to dest failed, given its exit code and stderr's
 // last lines: a login or host key it won't use by itself needs you (exit
-// 255, but for the network), saying what to do by hand, a key it doesn't
-// know being ErrUnknownKey too, and 127 and 126
-// are the host's shell finding no attn, or one it can't run. Anything else
-// is err. The lines are read whole, as a long known_hosts path ahead of
-// ssh's last words would cut them off the words a failure shows.
+// 255, but for the network), saying what to do, a login being wire.ErrLogin
+// too and a key it doesn't know ErrUnknownKey, and 127 and 126 are the
+// host's shell finding no attn, or one it can't run. Anything else is err.
+// The lines are read whole, as a long known_hosts path ahead of ssh's last
+// words would cut them off the words a failure shows.
 func inWords(dest string, by remedy, code int, words string, err error) error {
 	said := textutil.OneLine(words)
 	words = textutil.Clean(words, 200)
@@ -453,7 +460,7 @@ func inWords(dest string, by remedy, code int, words string, err error) error {
 	case code == 255 && strings.Contains(said, "Host key verification failed"):
 		return unknownKey{fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, dest, words, by.ssh)}
 	case code == 255 && strings.Contains(said, "Permission denied"):
-		return fmt.Errorf("%w: ssh can't log in to %s by itself (%s): add your key to your agent (ssh-add), or %s", wire.ErrNeedsYou, dest, words, by.ssh)
+		return needsLogin{fmt.Errorf("%w: ssh can't log in to %s by itself (%s): %s", wire.ErrNeedsYou, dest, words, by.login)}
 	case code == 255:
 		return fmt.Errorf("ssh couldn't reach %s: %s", dest, words)
 	case code == 127:

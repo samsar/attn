@@ -191,6 +191,28 @@ func (s *Server) lookHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+// dialHost is POST /v1/hosts/{name}/dial: dial the host now where the
+// daemon waits to, as once you logged ssh in to it. A connected host, this
+// Mac among them, is left as it is, and asks while one waits are one.
+func (s *Server) dialHost(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slices.ContainsFunc(s.hostList(), func(h model.Host) bool { return h.Name == name }) {
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn holds no host "+name)
+		return
+	}
+	if s.opts.Hosts != nil {
+		n, _ := s.opts.Hosts.For(name)
+		if waits, ok := n.(redialer); ok {
+			waits.Redial()
+		}
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// redialer is a node the daemon dials, and may wait to dial again: a
+// remote host's (wire.Remote).
+type redialer interface{ Redial() }
+
 // thisMac answers a route on a host's machine for local, this Mac, which
 // is no provider's, and reports whether it did.
 func thisMac(w http.ResponseWriter, r *http.Request, name string) bool {

@@ -113,9 +113,9 @@ type Server struct {
 	stopping context.Context
 
 	syncMu sync.Mutex // one Sync at a time, so notices go out in order
-	// signIns is each host's harnesses' sign-ins as the last Sync had them
-	// (signInsOf), which syncMu guards.
-	signIns string
+	// logins is each host's logins, ssh's and its harnesses', as the last
+	// Sync had them (loginsOf), which syncMu guards.
+	logins string
 
 	// starts holds each host's start lock (startLock), held shared while a
 	// run starts in its runtime and exclusively while its hosted runs are
@@ -211,12 +211,12 @@ func (s *Server) Sync() {
 	logs, holds := s.opts.Node.(node.HostLogs)
 	changed := holds && s.takeRecords(logs)
 	changed = s.opts.State.Apply(s.opts.Node.Snapshot(), s.opts.Now()) || changed
-	was := s.signIns
-	s.signIns = signInsOf(s.hostList())
+	was := s.logins
+	s.logins = loginsOf(s.hostList())
 	switch {
 	case changed:
 		s.hub.publish(s.opts.State.Seq())
-	case s.signIns != was:
+	case s.logins != was:
 		// The state doesn't hold it, and Hosts shows it.
 		s.hub.publish(s.opts.State.Touch())
 	}
@@ -228,11 +228,15 @@ func (s *Server) Sync() {
 	}
 }
 
-// signInsOf is which harnesses on hosts say they are signed in, and which
-// that they aren't, to tell one moment's from the next's.
-func signInsOf(hosts []model.Host) string {
+// loginsOf is which hosts need you to log ssh in, which harnesses on them
+// say they are signed in, and which that they aren't, to tell one moment's
+// from the next's.
+func loginsOf(hosts []model.Host) string {
 	var b strings.Builder
 	for _, h := range hosts {
+		if h.NeedsLogin {
+			fmt.Fprintf(&b, "%s ssh\n", h.Name)
+		}
 		for _, hh := range h.Harnesses {
 			if hh.SignedIn != nil {
 				fmt.Fprintf(&b, "%s %s %t\n", h.Name, hh.ID, *hh.SignedIn)

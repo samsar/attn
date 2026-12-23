@@ -29,6 +29,9 @@ import (
 	"github.com/samsar/attn/internal/version"
 )
 
+// The API's dial route reaches a provider host's Remote too.
+var _ interface{ Redial() } = (*machineHost)(nil)
+
 // counting is a connection that counts its dials.
 type counting struct {
 	wire.Connection

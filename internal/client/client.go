@@ -203,6 +203,11 @@ func (c *Client) LookHost(ctx context.Context, name string) error {
 	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/look", nil)
 }
 
+// DialHost asks the daemon to dial host name now, where it waits to.
+func (c *Client) DialHost(ctx context.Context, name string) error {
+	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/dial", nil)
+}
+
 // ForgetHost confirms host name's missing machine gone, which ends its
 // agents.
 func (c *Client) ForgetHost(ctx context.Context, name string) (model.HostForgotten, error) {
