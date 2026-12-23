@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -154,8 +155,10 @@ type watch struct {
 	transcripts harness.Transcripts
 	rules       harness.Rules
 	log         *slog.Logger
-	// signIn asks a served node to read the harness's sign-in again.
+	// signIn asks a served node to read the harness's sign-in again, and
+	// taken says the Mac following it takes the harness (SetTakes).
 	signIn chan struct{}
+	taken  atomic.Bool
 
 	// health excludes staleness and hook health, which Snapshot judges.
 	health node.HarnessHealth

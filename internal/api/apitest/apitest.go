@@ -473,7 +473,7 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	start := n.start
 	n.mu.Unlock()
 	if start == nil {
-		return node.Started{ID: spec.ID}, nil
+		return node.Started{ID: spec.ID, Server: "4242@1792400000"}, nil
 	}
 	return start(ctx, spec)
 }

@@ -235,10 +235,13 @@ func (n *fakeNode) Start(ctx context.Context, spec node.RunSpec) (node.Started, 
 	n.starts = append(n.starts, spec)
 	start := n.start
 	n.mu.Unlock()
-	if start == nil {
-		return node.Started{ID: spec.ID}, nil
+	switch {
+	case start != nil:
+		return start(ctx, spec)
+	case runHost(spec.ID) != model.HostLocal:
+		return node.Started{ID: spec.ID, Server: server1}, nil // a host's node says at least where
 	}
-	return start(ctx, spec)
+	return node.Started{ID: spec.ID}, nil
 }
 
 func (n *fakeNode) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {

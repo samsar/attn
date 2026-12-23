@@ -58,11 +58,13 @@ type Server struct {
 	// logged is n as a node.Logged, or nil.
 	logged node.Logged
 	// installer names the attn that installed the node, survey what its
-	// runtime makes of the tmux there, and signedIn asks the node to look
-	// at its sign-in again; each asked per call, nil for none.
+	// runtime makes of the tmux there, signedIn asks the node to look at its
+	// sign-in again, and takes tells it which harnesses the Mac takes; each
+	// asked per call, nil for none.
 	installer func() string
 	survey    func(ctx context.Context) model.HostTmux
 	signedIn  func()
+	takes     func(ids []string)
 
 	mu       sync.Mutex
 	watchers map[chan struct{}]bool // each open watch, and whether it watches
@@ -135,7 +137,8 @@ func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 // starting adapts a start or restart, whose run spec is spec's, to a
 // handler that refuses a spec carrying an environment as a bad request: a
 // host's runs start in its own login shell's, and nothing of the Mac's
-// goes along.
+// goes along. A caller that says how long it waits (within) is answered by
+// then, with the run as far as it is.
 func starting[Req any](s *Server, spec func(Req) node.RunSpec, call func(context.Context, Req) (node.Started, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req Req
@@ -146,7 +149,18 @@ func starting[Req any](s *Server, spec func(Req) node.RunSpec, call func(context
 			badRequest(w, "a run here starts in its login shell's environment, never one sent")
 			return
 		}
-		started, err := call(r.Context(), req)
+		ctx := r.Context()
+		if v := r.URL.Query().Get("within"); v != "" {
+			wait, err := time.ParseDuration(v)
+			if err != nil {
+				badRequest(w, "within is how long to answer in")
+				return
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, wait)
+			defer cancel()
+		}
+		started, err := call(ctx, req)
 		s.reply(w, r, started, err)
 	}
 }
@@ -255,6 +269,9 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, leave := s.join(watched)
 	defer leave()
+	if s.takes != nil {
+		s.takes(r.URL.Query()["takes"])
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -287,6 +304,11 @@ func (s *Server) SetSurvey(survey func(ctx context.Context) model.HostTmux) { s.
 // as attn node sign-in does once a sign-in there ends. Call it before
 // Serve; without it the call does nothing.
 func (s *Server) SetSignedIn(look func()) { s.signedIn = look }
+
+// SetTakes has each watch tell the node which harnesses, by id, the Mac that
+// opened it takes from the node, which hold until the next. Call it before
+// Serve.
+func (s *Server) SetTakes(takes func(ids []string)) { s.takes = takes }
 
 // handshake answers hello with the current clock, log position, installer
 // and tmux.

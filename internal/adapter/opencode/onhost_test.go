@@ -60,23 +60,27 @@ func installs(t *testing.T, path, body string) {
 // opencode, asking o.
 func onHost(t *testing.T, o *fakeCLI) Config {
 	t.Helper()
-	attn := filepath.Join(t.TempDir(), "bin", "attn")
+	attn, userHome := filepath.Join(t.TempDir(), "bin", "attn"), t.TempDir()
 	installs(t, attn, "")
+	unset := func(string) string { return "" }
 	return Config{
-		OnHost: true, Attn: attn, WorkDir: t.TempDir(), ConfigDir: filepath.Join(t.TempDir(), "opencode"),
-		Database: filepath.Join(t.TempDir(), "opencode.db"), Run: o.run,
+		OnHost: true, Attn: attn, WorkDir: t.TempDir(), UserHome: userHome,
+		ConfigDir: ConfigDir(unset, userHome), Database: DatabasePath(unset, userHome), Run: o.run,
 		LookPath: func(string) (string, error) { return "", errors.New("not found") },
 	}
 }
 
 // A host's OpenCode is the one its login shell finds, one installed since
-// the node started with it. Each file is asked its version once, in a home
+// the node started with it, and before any on the node's own PATH, which is
+// it only where the login shell finds none. Each file is asked its version once, in a home
 // of its own that is gone after; one replaced is asked again.
 func TestAHostsOpenCode(t *testing.T) {
 	o := &fakeCLI{answers: map[string]string{"--version": "opencode v2.6.6\n"}}
-	a := New(onHost(t, o))
+	cfg := onHost(t, o)
+	a := New(cfg)
 	bin := filepath.Join(t.TempDir(), "bin")
 	env := []string{"PATH=relative:" + bin, "HOME=/home/dev"}
+	a.Login(env)
 	if _, err := a.Accounts(t.Context(), env); !errors.Is(err, node.ErrNotInstalled) || a.Path() != "" {
 		t.Fatalf("before any install: %v, at %q", err, a.Path())
 	}
@@ -104,6 +108,66 @@ func TestAHostsOpenCode(t *testing.T) {
 	}
 	if v := a.InstalledVersion(filepath.Join(bin, "none")); v != "" {
 		t.Errorf("of no file: %q", v)
+	}
+
+	own := filepath.Join(t.TempDir(), "opencode")
+	installs(t, own, "the node's own")
+	cfg.LookPath = func(string) (string, error) { return own, nil }
+	a = New(cfg)
+	if a.Path() != own {
+		t.Errorf("before the login shell is read: at %q, want the node's own", a.Path())
+	}
+	a.Login(env)
+	if a.Path() != path {
+		t.Errorf("both PATHs have one: at %q, want the login shell's", a.Path())
+	}
+	if _, _, err := PutPlugin(cfg.ConfigDir, cfg.Attn); err != nil {
+		t.Fatal(err)
+	}
+	if cmd, err := a.Launch(node.RunSpec{Begin: minted, Env: env}); err != nil || cmd.Argv[0] != path {
+		t.Errorf("both PATHs have one: Launch = %q, %v; want the login shell's", cmd.Argv, err)
+	}
+	o.answers, o.ran = map[string]string{"auth list --standalone --format json": "[]", "models --standalone": "opencode/one"}, nil
+	if _, err := a.Accounts(t.Context(), env); err != nil || o.ran[0].Path != path {
+		t.Errorf("both PATHs have one: asked %+v, %v; want the login shell's", o.ran, err)
+	}
+}
+
+// What a host's login shell says of where OpenCode keeps its files is read
+// as the node last read that shell, not as it began.
+func TestAHostsOpenCodeMoves(t *testing.T) {
+	o := &fakeCLI{answers: map[string]string{"--version": "2.6.7"}}
+	cfg := onHost(t, o)
+	bin, moved := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
+	installs(t, filepath.Join(bin, "opencode"), "x")
+	a := New(cfg)
+	if _, _, err := PutPlugin(cfg.ConfigDir, cfg.Attn); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	a.Login(env)
+	if !a.HooksInstalled() {
+		t.Fatal("the plugin isn't seen where it is")
+	}
+	env = append(env, "OPENCODE_CONFIG_DIR="+moved, DatabaseEnv+"="+filepath.Join(moved, "db"))
+	a.Login(env)
+	if _, err := a.Launch(node.RunSpec{Begin: minted, Env: env}); a.HooksInstalled() || !errors.Is(err, node.ErrNoHooks) {
+		t.Errorf("its config moved: hooks installed %v, Launch = %v", a.HooksInstalled(), err)
+	}
+	if got := a.database().path; got != filepath.Join(moved, "db") {
+		t.Errorf("its database moved: read at %q", got)
+	}
+	if _, _, err := PutPlugin(moved, cfg.Attn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Launch(node.RunSpec{Begin: minted, Env: env}); !a.HooksInstalled() || err != nil {
+		t.Errorf("put in there: hooks installed %v, Launch = %v", a.HooksInstalled(), err)
+	}
+
+	here := New(Config{ConfigDir: cfg.ConfigDir, LookPath: cfg.LookPath})
+	here.Login(env)
+	if here.Path() != "" || !here.HooksInstalled() {
+		t.Error("this Mac's took a host's login shell")
 	}
 }
 
@@ -216,6 +280,7 @@ func TestAskingLeavesAHostAsItWas(t *testing.T) {
 	cfg := onHost(t, o)
 	a := New(cfg)
 	env := []string{"PATH=" + bin, "ANTHROPIC_API_KEY=yours", "OPENCODE_PASSWORD=PLANTED", `OPENCODE_CONFIG_CONTENT={"provider":{"mine":{}}}`}
+	a.Login(env)
 	if _, err := a.Accounts(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +298,9 @@ func TestAskingLeavesAHostAsItWas(t *testing.T) {
 		}
 	}
 
+	if err := os.MkdirAll(filepath.Dir(cfg.Database), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(cfg.Database, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +326,7 @@ func TestLaunchOnAHost(t *testing.T) {
 	spec := node.RunSpec{Begin: minted, Env: []string{"PATH=" + filepath.Dir(bin)}}
 	starts := func(want error) {
 		t.Helper()
+		a.Login(spec.Env)
 		cmd, err := a.Launch(spec)
 		if !errors.Is(err, want) || want == nil && !slices.Equal(cmd.Argv, []string{bin, "--session", minted}) {
 			t.Errorf("Launch = %q, %v; want %v", cmd.Argv, err, want)

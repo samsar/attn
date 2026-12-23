@@ -197,6 +197,9 @@ func startBeside(t *testing.T, obs *fakeObserver, h harness.Harness, opts Option
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
 	n := New(harness.NewRegistry(obs, h), opts)
+	if opts.Served != nil {
+		n.SetTakes(n.Info().HarnessIDs())
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

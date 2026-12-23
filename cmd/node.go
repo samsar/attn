@@ -84,8 +84,10 @@ its handshake.`,
 			err = daemon.ServeNode(cmd.Context(), daemon.NodeOptions{
 				Home: h, Log: log, Executable: m.exe.Path, Tmux: tmuxSurvey(h),
 				NewNode: func(log *slog.Logger, kept model.HostKept) node.Node {
-					served := &local.Served{LoginEnv: daemon.HostLoginEnv, PutHooks: daemon.StartHooks(h)}
-					return m.node(log, served, daemon.TmuxScope(h, kept))
+					return m.node(log, &hostNode{
+						served: &local.Served{LoginEnv: daemon.HostLoginEnv, PutHooks: daemon.StartHooks(h)},
+						tmux:   daemon.TmuxScope(h, kept), openCode: daemon.OpenCodeScope(h, kept), installed: daemon.Installed(h),
+					})
 				},
 			})
 			switch {
@@ -266,15 +268,18 @@ or copies a credential.`,
 }
 
 // login is a harness's own sign-in, <command> auth login, and where to get
-// the harness where it is missing.
+// the harness where it is missing. OpenCode's starts its shared server, which
+// must keep nothing of attn's.
 type login struct {
 	command, name, install string
+	// env is what it runs in, of the login shell's environment; nil, all of it.
+	env func([]string) []string
 }
 
 // logins are the sign-ins attn runs on a host, by harness id.
 var logins = map[string]login{
-	claude.ID:   {"claude", "Claude", "install Claude Code (" + model.HarnessSite(claude.ID) + ")"},
-	opencode.ID: {"opencode", opencode.Name, "install it there (" + model.HarnessSite(opencode.ID) + ")"},
+	claude.ID:   {"claude", "Claude", "install Claude Code (" + model.HarnessSite(claude.ID) + ")", nil},
+	opencode.ID: {"opencode", opencode.Name, "install it there (" + model.HarnessSite(opencode.ID) + ")", opencode.ServerEnv},
 }
 
 // tellSignedIn tells h's node that a sign-in ended with code, and you where
@@ -304,6 +309,9 @@ func (l login) run(ctx context.Context, d deps) (int, error) {
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
 	login := exec.Command(found[0], "auth", "login") //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the harness on the login PATH
+	if l.env != nil {
+		env = l.env(env)
+	}
 	login.Env, login.Stdin, login.Stdout, login.Stderr = env, d.stdin, d.stdout, d.stderr
 	err = login.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {

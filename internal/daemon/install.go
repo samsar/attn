@@ -237,6 +237,10 @@ func installedBy(h home.Home) string {
 	return ""
 }
 
+// Installed reports whether attn put itself in h, a host's home, as
+// install.json records.
+func Installed(h home.Home) bool { return readRecord(h) != nil }
+
 // readRecord is the home's install.json; nil for none, or one it can't
 // read, which the install then writes anew.
 func readRecord(h home.Home) *hostinstall.Record {

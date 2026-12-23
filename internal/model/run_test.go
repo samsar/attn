@@ -18,6 +18,15 @@ func TestRunRequestCommand(t *testing.T) {
 	}
 }
 
+// The attn new that asks for a run names its host, harness and folder, each
+// quoted for a shell.
+func TestRunRequestNewCommand(t *testing.T) {
+	r := RunRequest{Host: "box", Harness: HarnessOpenCode, Dir: "/home/dev/my proj", Hooks: true}
+	if got, want := r.NewCommand(), "attn new --host box --harness opencode --dir '/home/dev/my proj' --hooks"; got != want {
+		t.Errorf("NewCommand() = %q, want %q", got, want)
+	}
+}
+
 // A start replaces a running server of any other version, older or newer;
 // none runs, or the same version, and it replaces nothing.
 func TestReplacing(t *testing.T) {

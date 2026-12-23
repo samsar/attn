@@ -51,11 +51,17 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 // hostHarnesses is the harnesses a host's node runs: Claude's and
 // OpenCode's, each where the login shell finds it. Whether to take OpenCode's
 // is the Mac's config.yaml's to say, so no host needs one. The plugin of an
-// OpenCode agent there runs the home's bin/attn, which outlives this build.
-func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
-	cc := openCodeHere(cfg, getenv, userHome, log)
-	cc.OnHost, cc.Attn, cc.WorkDir = true, h.Bin(), h.Path
-	return harness.NewRegistry(claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log), opencode.New(cc))
+// OpenCode agent there runs the home's bin/attn, which outlives this build:
+// where attn didn't put itself, as on a host reached by a command of yours,
+// there is none for it to run, and Claude's agents alone.
+func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, on *hostNode, log *slog.Logger) *harness.Registry {
+	hs := []harness.Harness{claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log)}
+	if on.installed {
+		cc := openCodeHere(cfg, getenv, userHome, log)
+		cc.OnHost, cc.UserHome, cc.Attn, cc.WorkDir, cc.Scope = true, userHome, h.Bin(), h.Path, on.openCode
+		hs = append(hs, opencode.New(cc))
+	}
+	return harness.NewRegistry(hs...)
 }
 
 // openCodeHere configures OpenCode's adapter for this machine: the opencode

@@ -111,6 +111,9 @@ type RemoteOptions struct {
 	Provider     string
 	Machine      string
 	MachineState model.MachineState
+	// Takes is the ids of the harnesses this Mac takes from the host, told to
+	// its node, which asks no other for its sign-in.
+	Takes []string
 	// Version and Commit are this Mac's build, which the node's must match.
 	Version, Commit string
 	// Claims may be nil, to claim nothing.
@@ -662,7 +665,7 @@ func (r *Remote) release() {
 // or ctx ends. It also acks the control plane's commits, and reopens the
 // watch when SetWatched changes.
 func (r *Remote) follow(ctx context.Context, conn *Conn) error {
-	w, err := conn.Watch(ctx, r.isWatched())
+	w, err := conn.Watch(ctx, r.isWatched(), r.opts.Takes)
 	if err != nil {
 		return err
 	}
@@ -682,7 +685,7 @@ func (r *Remote) follow(ctx context.Context, conn *Conn) error {
 			return w.Err()
 		case <-r.rewatch:
 			w.Close()
-			again, err := conn.Watch(ctx, r.isWatched())
+			again, err := conn.Watch(ctx, r.isWatched(), r.opts.Takes)
 			if err != nil {
 				return err
 			}
@@ -940,8 +943,9 @@ func (r *Remote) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, err
 }
 
 // Start is retried once if the stream drops, since the node starts a run
-// id once. If ctx ends first it returns the run without its key, per the
-// contract, which says nothing of whether it started.
+// id once. The node answers a little before ctx ends, with the run as far as
+// it is; an answer lost all the same returns the run with neither key nor
+// server, which says nothing of whether it started.
 func (r *Remote) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
 	var s node.Started
 	err := r.retried(ctx, func(c *Conn) error {

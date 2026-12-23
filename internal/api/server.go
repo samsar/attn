@@ -231,8 +231,8 @@ func (s *Server) Sync() {
 
 // loginsOf is which hosts need you to log ssh in, and how each harness on
 // them stands for a start: there or not, signed in or not, the accounts it
-// has connected, attn's hooks in it, its server's version; to tell one
-// moment's from the next's.
+// has connected, attn's hooks in it, its version and its server's; to tell
+// one moment's from the next's.
 func loginsOf(hosts []model.Host) string {
 	var b strings.Builder
 	for _, h := range hosts {
@@ -247,7 +247,7 @@ func loginsOf(hosts []model.Host) string {
 			if hh.Accounts != nil {
 				accounts = hh.Accounts.Words()
 			}
-			fmt.Fprintf(&b, "%s %s %t %s %s %t %s\n", h.Name, hh.ID, hh.Missing, signedIn, accounts, hh.Hooks, hh.ServerVersion)
+			fmt.Fprintf(&b, "%s %s %t %s %s %t %s %s\n", h.Name, hh.ID, hh.Missing, signedIn, accounts, hh.Hooks, hh.Version, hh.ServerVersion)
 		}
 	}
 	return b.String()

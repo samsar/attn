@@ -143,15 +143,30 @@ func (c *Conn) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error
 	return f, err
 }
 
+// answerMargin is how long before a start's caller stops waiting the node is
+// to answer it, for the answer to come back in.
+const answerMargin = time.Second
+
+// within has the node answer a start or a restart before ctx ends, so that
+// its caller hears how far it came rather than cut the call off.
+func within(ctx context.Context) url.Values {
+	by, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	left := time.Until(by)
+	return url.Values{"within": {(left - min(answerMargin, left/8)).String()}}
+}
+
 func (c *Conn) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
 	var s node.Started
-	_, err := c.call(ctx, http.MethodPost, "start", nil, spec, &s, maxAnswer)
+	_, err := c.call(ctx, http.MethodPost, "start", within(ctx), spec, &s, maxAnswer)
 	return s, err
 }
 
 func (c *Conn) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {
 	var s node.Started
-	_, err := c.call(ctx, http.MethodPost, "restart", nil, spec, &s, maxAnswer)
+	_, err := c.call(ctx, http.MethodPost, "restart", within(ctx), spec, &s, maxAnswer)
 	return s, err
 }
 
@@ -311,14 +326,15 @@ type Watch struct {
 	cancel  context.CancelFunc
 }
 
-// Watch opens a watch on the node; the node counts as watched while an
-// open watch says watched. A healthy watch begins at once, so one that
+// Watch opens a watch on the node, for a Mac that takes the harnesses takes
+// names, by id; the node counts as watched while an open watch says watched.
+// A healthy watch begins at once, so one that
 // hasn't within callWait means a frozen stream, which the pings would
 // take 30 s to detect.
-func (c *Conn) Watch(ctx context.Context, watched bool) (*Watch, error) {
+func (c *Conn) Watch(ctx context.Context, watched bool, takes []string) (*Watch, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	late := time.AfterFunc(callWait, func() { cancel(errLateWatch) })
-	resp, err := c.send(ctx, http.MethodGet, "watch", url.Values{"watched": {strconv.FormatBool(watched)}}, nil)
+	resp, err := c.send(ctx, http.MethodGet, "watch", url.Values{"watched": {strconv.FormatBool(watched)}, "takes": takes}, nil)
 	late.Stop()
 	switch {
 	case err != nil && errors.Is(context.Cause(ctx), errLateWatch):

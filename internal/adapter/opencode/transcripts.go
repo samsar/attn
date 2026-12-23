@@ -313,11 +313,11 @@ func (a *Adapter) warnBusy() {
 	}
 }
 
-// within is a.db.within for a view's read. A locked database is logged at
+// within is the database's within for a view's read. A locked database is logged at
 // most once per busyWarnEvery, since each open view retries until it frees;
 // the poll reports it on its own.
 func (a *Adapter) within(ctx context.Context, read func(*sql.Tx) error) error {
-	err := a.db.within(ctx, read)
+	err := a.database().within(ctx, read)
 	if errors.Is(err, node.ErrLocked) && due(&a.lockWarned) {
 		a.cfg.Log.Warn("OpenCode's database is locked: reads of its sessions fail until it frees", "err", err)
 	}

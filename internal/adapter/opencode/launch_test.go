@@ -364,6 +364,34 @@ func TestReady(t *testing.T) {
 	}
 }
 
+// Where attn runs in a unit, OpenCode's server starts in a scope of its own.
+// The scope failing starts nothing and says so; a start too slow in it, or
+// failing, says what it would outside one.
+func TestReadyInItsScope(t *testing.T) {
+	_, cfg := hosted(t, standIn(t))
+	cfg.Scope = &procutil.Scope{Argv: func() []string { return []string{"/usr/bin/systemd-run", "--scope", "--"} }, Env: []string{"XDG_RUNTIME_DIR=/run/user/501"}}
+	var ran procutil.Cmd
+	for _, tt := range []struct {
+		fail error
+		says string
+	}{
+		{nil, ""},
+		{&procutil.ExitError{Code: 1, Stderr: "Failed to connect to user scope bus"}, "OpenCode's server can't start in a scope of its own (systemd-run): exit status 1: Failed to connect to user scope bus"},
+		{fmt.Errorf("%w after 5s: %w", procutil.ErrTimeout, context.DeadlineExceeded), "OpenCode's server took longer than 5s to start: try again in a moment"},
+		{&procutil.ExitError{Code: 1, Stderr: "Invalid service config at"}, "OpenCode's server didn't start: Invalid service config at"},
+	} {
+		cfg.Run = func(_ context.Context, c procutil.Cmd) ([]byte, error) { ran = c; return nil, tt.fail }
+		err := New(cfg).Ready(t.Context(), node.RunSpec{Begin: minted, Env: []string{"HOME=/home/dev", "ATTN_HOME=/x"}})
+		if tt.says == "" && err != nil || tt.says != "" && (!errors.Is(err, node.ErrCantStart) || !strings.HasSuffix(err.Error(), ": "+tt.says)) {
+			t.Errorf("failing with %v: %v; want %q", tt.fail, err, tt.says)
+		}
+		if ran.Path != "/usr/bin/systemd-run" || !slices.Equal(ran.Args[2:], []string{cfg.Bin, "service", "start"}) ||
+			!slices.Equal(ran.Env, []string{"HOME=/home/dev", "XDG_RUNTIME_DIR=/run/user/501"}) {
+			t.Errorf("ran %+v", ran)
+		}
+	}
+}
+
 // Interrupt asks OpenCode's API to stop the session's turn, only while a
 // server reports, and reads whether it did; anything else is an error in
 // OpenCode's words, whose cause the log names without them.

@@ -53,12 +53,11 @@ type Asking struct {
 // Accounts asks OpenCode which accounts are connected (harness.Connected);
 // node.ErrNotInstalled where it isn't there.
 func (a *Adapter) Accounts(ctx context.Context, env []string) (harness.Accounts, error) {
-	a.noteLogin(env)
 	path := a.Path()
 	if path == "" {
 		return harness.Accounts{}, node.ErrNotInstalled
 	}
-	return AccountsOf(ctx, a.cfg.Run, Asking{Path: path, Env: env, Dir: a.cfg.WorkDir, Database: a.cfg.Database})
+	return AccountsOf(ctx, a.cfg.Run, Asking{Path: path, Env: env, Dir: a.cfg.WorkDir, Database: a.placed.Load().database})
 }
 
 // AccountsOf asks the OpenCode at q which accounts are connected, and, with
@@ -122,7 +121,7 @@ func ask(ctx context.Context, run runner, q Asking, maxStdout int64, args ...str
 // one, with attn's plugin hushed (attn hook hands nothing on), automations
 // off and, where it has no database, one in memory.
 func askEnv(q Asking) []string {
-	env := append(serverEnv(q.Env), "ATTN_INTERNAL=1")
+	env := append(ServerEnv(q.Env), "ATTN_INTERNAL=1")
 	if content, ok := automationsOff(valueIn(env, configContentEnv)); ok {
 		env = append(env, configContentEnv+"="+content)
 	}

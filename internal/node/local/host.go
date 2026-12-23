@@ -12,6 +12,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -51,41 +52,72 @@ type Runtime interface {
 // registered the session. A harness that begins conversations under an id
 // of its own shape (harness.Begins) is given one where spec names none,
 // and one whose runs need something running first (harness.Readies) gets
-// it ready once its command is known.
+// it ready once its command is known, all within readyIn.
 func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
 	if n.runtime == nil {
 		return node.Started{}, fmt.Errorf("%w: this node has no runtime", node.ErrCantStart)
 	}
-	spec, err := n.inPlace(ctx, spec)
-	if err != nil {
+	began := time.Now()
+	readying, done := readyIn(ctx)
+	spec, run, err := n.ready(readying, spec)
+	late := err != nil && readying.Err() != nil && ctx.Err() == nil
+	done()
+	switch {
+	case late:
+		took := time.Since(began).Round(time.Second)
+		n.log.Warn("a run didn't start: its harness took too long to get ready", "run", spec.ID, "harness", spec.Harness, "took", took)
+		return node.Started{}, fmt.Errorf("%w: %s wasn't ready to start after %s: try again in a moment", node.ErrCantStart, n.nameOf(spec.Harness), took)
+	case err != nil:
+		n.log.Debug("a run didn't start: its harness wasn't ready", "run", spec.ID, "harness", spec.Harness)
 		return node.Started{}, err
-	}
-	if b, ok := part[harness.Begins](n, spec.Harness); ok && spec.Resume == "" && spec.Begin == "" {
-		spec.Begin = b.NewSession()
-	}
-	if err := n.putHooks(ctx, spec); err != nil {
-		return node.Started{}, err
-	}
-	run, err := n.runSpec(spec)
-	if err != nil {
-		return node.Started{}, err
-	}
-	if r, ok := part[harness.Readies](n, spec.Harness); ok {
-		if err := r.Ready(ctx, spec); err != nil {
-			n.log.Debug("its harness wasn't ready", "run", spec.ID, "harness", spec.Harness)
-			return node.Started{}, err
-		}
-		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
 	}
 	host, err := n.runtime.Create(ctx, run)
 	switch {
-	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld), errors.Is(err, tmux.ErrNoScope):
+	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld), errors.Is(err, procutil.ErrNoScope):
 		return node.Started{}, fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	case err != nil:
 		return node.Started{}, err
 	}
 	n.log.Info("started a run in attn's tmux", "run", spec.ID, "harness", spec.Harness, "resume", spec.Resume != "", "afresh", spec.Begin != "")
 	return n.awaitRun(ctx, spec.ID, host, "", n.nameOf(spec.Harness))
+}
+
+// readyIn is ctx with three quarters of the time it has left, for a run to be
+// got ready in, so that one that takes too long is refused, and the caller
+// hears it, before anything starts in the runtime; ctx itself with no
+// deadline.
+func readyIn(ctx context.Context) (context.Context, context.CancelFunc) {
+	by, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(by)*3/4)
+}
+
+// ready gets spec's run ready to start in the runtime: what it starts as.
+func (n *Node) ready(ctx context.Context, spec node.RunSpec) (node.RunSpec, tmux.Spec, error) {
+	placed, err := n.inPlace(ctx, spec)
+	if err != nil {
+		return spec, tmux.Spec{}, err
+	}
+	spec = placed
+	if b, ok := part[harness.Begins](n, spec.Harness); ok && spec.Resume == "" && spec.Begin == "" {
+		spec.Begin = b.NewSession()
+	}
+	if err := n.putHooks(ctx, spec); err != nil {
+		return spec, tmux.Spec{}, err
+	}
+	run, err := n.runSpec(spec)
+	if err != nil {
+		return spec, tmux.Spec{}, err
+	}
+	if r, ok := part[harness.Readies](n, spec.Harness); ok {
+		if err := r.Ready(ctx, spec); err != nil {
+			return spec, tmux.Spec{}, err
+		}
+		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
+	}
+	return spec, run, nil
 }
 
 // runSpec builds the runtime spec from the command spec's harness launches.

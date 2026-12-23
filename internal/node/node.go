@@ -137,8 +137,8 @@ type Carrier interface {
 
 // Started is a run a node started: its run id, its key once the node has
 // seen its process (empty until then), and the runtime server it started
-// on, named as Hosting names it. An empty Server may only mean the start
-// missed the name.
+// on, named as Hosting names it. With neither, the node's answer was lost,
+// which says nothing of whether the run started.
 type Started struct {
 	ID     string
 	Key    string

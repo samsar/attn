@@ -21,7 +21,6 @@ import (
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
-	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 // NodeUnit is the transient systemd user unit that keeps the node of a
@@ -60,25 +59,42 @@ const tmuxUnit = "attn-tmux"
 // another home than ~/.attn with 8 hex characters of its path before them,
 // as nodeUnit names units. nil elsewhere: the server then runs detached,
 // as the node does.
-func TmuxScope(h home.Home, kept model.HostKept) *tmux.Scope {
+func TmuxScope(h home.Home, kept model.HostKept) *procutil.Scope {
+	return keptScope(h, kept, tmuxUnit)
+}
+
+// openCodeUnit begins the name of the scope OpenCode's shared server starts
+// in, which TmuxScopes doesn't match: the server is OpenCode's, your own
+// sessions' too, and outlives attn's node, its upgrades and its removal.
+const openCodeUnit = "attn-opencode"
+
+// OpenCodeScope is the scope OpenCode's shared server starts in where kept
+// says a systemd unit keeps h's node, named as TmuxScope's is; nil elsewhere.
+func OpenCodeScope(h home.Home, kept model.HostKept) *procutil.Scope {
+	return keptScope(h, kept, openCodeUnit)
+}
+
+// keptScope is this machine's scope of h's called base, nil where no systemd
+// unit keeps h's node.
+func keptScope(h home.Home, kept model.HostKept, base string) *procutil.Scope {
 	sd := thisSystemd()
 	if kept.By != model.KeptBySystemd || sd.lookPath == nil {
 		return nil
 	}
-	return sd.tmuxScope(h)
+	return sd.scope(h, base)
 }
 
-// tmuxScope is the scope each of h's tmux servers starts in, by s. Each
-// has a name of its own: a process an agent left running keeps its
-// server's scope after the server ends, and systemd starts no second unit
-// of that name meanwhile.
-func (s *systemd) tmuxScope(h home.Home) *tmux.Scope {
+// scope is the scope each of h's servers called base starts in, by s. Each
+// has a name of its own: a process a server left running keeps its scope
+// after the server ends, and systemd starts no second unit of that name
+// meanwhile.
+func (s *systemd) scope(h home.Home, base string) *procutil.Scope {
 	run, err := s.lookPath("systemd-run")
 	if err != nil {
 		run = "/usr/bin/systemd-run" // the start then fails, naming it
 	}
-	unit := homeUnit(h, tmuxUnit)
-	return &tmux.Scope{
+	unit := homeUnit(h, base)
+	return &procutil.Scope{
 		Argv: func() []string {
 			return []string{run, "--user", "--scope", "--collect", "--quiet", "--unit", unit + "-" + strings.ToLower(rand.Text()[:8]), "--"}
 		},

@@ -78,9 +78,6 @@ var (
 	// ErrNoClient means the target terminal is no longer attached to
 	// attn's tmux.
 	ErrNoClient = errors.New("that terminal no longer shows attn's tmux")
-	// ErrNoScope means the server couldn't start in its scope
-	// (Options.Scope). Nothing started.
-	ErrNoScope = errors.New("attn's tmux server can't start in a scope of its own")
 )
 
 // Options configure a Server. The function fields are test seams; New
@@ -110,19 +107,7 @@ type Options struct {
 	// Scope, where set, is the command the server starts under, so it
 	// lives in a cgroup of its own and outlives what started it; nil
 	// starts it as a child of this process's session.
-	Scope *Scope
-}
-
-// Scope is a command that starts tmux's server in a scope of its own, as
-// systemd-run --user --scope does: what Argv returns, beginning with an
-// absolute path, goes before tmux's own, and runs in tmux's environment
-// plus Env. Argv is asked anew for each server, since a scope outlives its
-// server while any process the server started does, and its name can't be
-// taken again until then. The command says its own failures as
-// systemd-run does, its stderr beginning "Failed to"; any other is tmux's.
-type Scope struct {
-	Argv func() []string
-	Env  []string
+	Scope *procutil.Scope
 }
 
 // Server is attn's tmux server, kept in dir with its socket, configuration
@@ -272,38 +257,22 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 }
 
 // scoped runs a tmux command that starts the server under Options.Scope:
-// the scope's own failure is ErrNoScope, naming why; tmux's is as tmux
-// said it.
+// the scope's own failure is procutil.ErrNoScope, with nothing started;
+// tmux's is as tmux said it.
 func (s *Server) scoped(ctx context.Context, bin string, command ...string) ([]byte, error) {
-	sc := s.opts.Scope
-	argv := sc.Argv()
-	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
-		return nil, fmt.Errorf("%w: its command must begin with an absolute path", ErrNoScope)
-	}
-	out, err := s.opts.Run(ctx, procutil.Cmd{
-		Path:      argv[0],
-		Args:      append(append(slices.Clone(argv[1:]), bin), s.args(command...)...),
-		Env:       append(slices.Clone(s.env), sc.Env...),
+	out, err := s.opts.Scope.Run(ctx, s.opts.Run, procutil.Cmd{
+		Path:      bin,
+		Args:      s.args(command...),
+		Env:       s.env,
 		Dir:       s.dir,
 		Timeout:   scopeTimeout,
 		MaxStdout: maxStdout,
 		MaxStderr: maxStderr,
 	})
-	switch {
-	case err == nil:
-		return out, nil
-	case scopeFailed(err):
-		return nil, fmt.Errorf("%w (%s): %w", ErrNoScope, filepath.Base(argv[0]), err)
+	if errors.Is(err, procutil.ErrNoScope) {
+		return nil, fmt.Errorf("attn's tmux server %w", err)
 	}
-	return nil, err
-}
-
-// scopeFailed reports whether err, a scoped start's, is the scope
-// command's own: it didn't run or finish, or said so as systemd-run does
-// (Scope).
-func scopeFailed(err error) bool {
-	exit, ok := errors.AsType[*procutil.ExitError](err)
-	return !ok || strings.HasPrefix(exit.Stderr, "Failed to ")
+	return out, err
 }
 
 // hosting returns the server bin reaches and whether it hosts a session

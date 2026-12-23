@@ -1544,7 +1544,7 @@ func TestTmuxInItsScope(t *testing.T) {
 	const scope = `if grep -q "^$1 " "$0" 2>/dev/null; then echo "Failed to start transient scope unit: Unit $1.scope was already loaded" >&2; exit 1; fi
 echo "$1 $SCOPED $2" >> "$0"; shift; exec "$@"`
 	servers := 0
-	s.opts.Scope = &Scope{
+	s.opts.Scope = &procutil.Scope{
 		Argv: func() []string {
 			servers++
 			return []string{"/bin/sh", "-c", scope, log, "attn-tmux-" + strconv.Itoa(servers)}
@@ -1573,11 +1573,11 @@ echo "$1 $SCOPED $2" >> "$0"; shift; exec "$@"`
 
 	scoped := func(script string) *Server {
 		return New(shortDir(t), Options{Env: os.Environ(), Exec: []string{self, execRun},
-			Scope: &Scope{Argv: func() []string { return []string{"/bin/sh", "-c", script} }}})
+			Scope: &procutil.Scope{Argv: func() []string { return []string{"/bin/sh", "-c", script} }}})
 	}
 	failing := scoped("echo Failed to connect to user scope bus >&2; exit 1")
 	_, err = failing.Create(t.Context(), Spec{ID: "r-000000000004", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
-	if !errors.Is(err, ErrNoScope) || !strings.Contains(err.Error(), "Failed to connect") {
+	if !errors.Is(err, procutil.ErrNoScope) || !strings.Contains(err.Error(), "attn's tmux server can't start in a scope of its own (sh): exit status 1: Failed to connect") {
 		t.Errorf("a scope that fails: %v; want ErrNoScope, saying why", err)
 	}
 	if _, err := failing.List(t.Context()); !errors.Is(err, ErrNoServer) {
@@ -1588,7 +1588,7 @@ echo "$1 $SCOPED $2" >> "$0"; shift; exec "$@"`
 	}
 
 	_, err = scoped("echo duplicate session: r-000000000005 >&2; exit 1").Create(t.Context(), Spec{ID: "r-000000000005", Dir: t.TempDir(), Argv: []string{self}, Env: agentEnv()})
-	if err == nil || errors.Is(err, ErrNoScope) || !strings.Contains(err.Error(), "duplicate session") {
+	if err == nil || errors.Is(err, procutil.ErrNoScope) || !strings.Contains(err.Error(), "duplicate session") {
 		t.Errorf("tmux failing in its scope: %v; want tmux's own error", err)
 	}
 }

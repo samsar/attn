@@ -27,16 +27,30 @@ const (
 	// lists its session within a second or two, and the node polls every 2s
 	// while it waits. It stays under the client's request timeout.
 	startWait = 8 * time.Second
+	// hostStartWait is startWait on a host, whose node also reads its login
+	// shell's environment (5s at most), may put attn's hooks in, and has
+	// OpenCode's server started first. It too stays under the client's.
+	hostStartWait = 13 * time.Second
 )
+
+// waitOn is how long a start on host waits for its node to see it.
+func waitOn(host string) time.Duration {
+	if host == model.HostLocal {
+		return startWait
+	}
+	return hostStartWait
+}
 
 // startRun starts a harness (the one asked for, else the default) in the
 // runtime of the host asked for (this Mac where none is) as a run attn
 // hosts, and answers once the node sees its process, with the agent, or
-// after startWait without it, and whether to ask for a star, as the board
-// says it. A harness the host doesn't run is refused (409 no-harness), as
+// after startWait (hostStartWait on a host) without it, and whether to ask
+// for a star, as the board says it. A harness the host doesn't run is refused (409 no-harness), as
 // are arguments the harness can't start with (400 bad-request), and, on a
 // host, a harness that says it isn't signed in (409 signed-out) or a host
-// that isn't answering (503 host-not-answering), with nothing recorded. A
+// that isn't answering (503 host-not-answering), with nothing recorded; one
+// that stops answering meanwhile is that too, its run recorded, since it may
+// have started. A
 // harness that can't start now says why (503 can't-start: OpenCode missing,
 // or attn's plugin in it, on a host 409 no-hooks, where a request may have
 // it put in first), its run recorded and ended unstarted.
@@ -69,7 +83,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	s.looked(r)
 	// The wait ends when its client leaves, or when the daemon begins to stop,
 	// which would otherwise wait it out.
-	ctx, cancel := context.WithTimeout(r.Context(), startWait)
+	ctx, cancel := context.WithTimeout(r.Context(), waitOn(host))
 	defer cancel()
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
@@ -95,7 +109,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		id = node.OnHost(host, id)
 	}
 	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env, Hooks: req.Hooks, Create: req.Create && host != model.HostLocal})
-	err = s.wordStart(err, harness, host)
+	err = s.wordStart(err, harness, host, req.Dir)
 	switch {
 	case errors.Is(err, node.ErrNoHarness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
@@ -168,14 +182,19 @@ func (e *startError) Error() string { return e.words }
 func (e *startError) Unwrap() error { return e.err }
 
 // wordStart is err, of a start of harness on host, saying how to put right
-// what the harness lacks there; any other as it is.
-func (s *Server) wordStart(err error, harness, host string) error {
+// what the harness lacks there: a new agent's in dir, or, with dir "", a
+// resume's, which has no command that puts hooks in; any other as it is.
+func (s *Server) wordStart(err error, harness, host, dir string) error {
 	name := s.harnessName(harness)
 	switch {
 	case errors.Is(err, node.ErrNotInstalled):
 		return &startError{model.HostHarness{ID: harness, Name: name}.MissingWords(host), err}
 	case errors.Is(err, node.ErrNoHooks):
-		return &startError{fmt.Sprintf("attn's plugin isn't in %s on %s, so attn wouldn't see its agents: attn new --host %s --harness %s --hooks puts it in", name, host, host, harness), err}
+		command := fmt.Sprintf("attn host add %s --hooks", host)
+		if dir != "" {
+			command = model.RunRequest{Host: host, Harness: harness, Dir: dir, Hooks: true}.NewCommand()
+		}
+		return &startError{fmt.Sprintf("attn's plugin isn't in %s on %s, so attn wouldn't see its agents: %s puts it in", name, host, command), err}
 	}
 	return err
 }
@@ -233,6 +252,9 @@ func (s *Server) startHosted(ctx context.Context, run node.RunSpec) (node.Starte
 	}
 	started, err := s.opts.Node.Start(ctx, run)
 	s.opts.State.StartedOn(run.ID, started.Server, s.opts.Now())
+	if host := runHost(run.ID); err == nil && host != model.HostLocal && started.Server == "" && started.Key == "" {
+		return started, fmt.Errorf("%w: %s didn't say within %s whether the agent started; the board shows it if it did", node.ErrNotAnswering, host, waitOn(host))
+	}
 	return started, err
 }
 

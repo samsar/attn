@@ -91,7 +91,7 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 	if err := knownNodes(ctx, db, f); err != nil {
 		return nil, nil, nil, err
 	}
-	r := remotes{opts: opts, attn: id, env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
+	r := remotes{opts: opts, attn: id, takes: n.Info().HarnessIDs(), env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
 	for _, h := range hosts {
 		_, lacks := set.Lacking(h.Name)
 		switch {
@@ -123,6 +123,7 @@ func lacking(set *provider.Set, hosts []config.Host) []string {
 type remotes struct {
 	opts      Options
 	attn      string
+	takes     []string
 	env       []string
 	claims    wire.Claims
 	positions wire.Positions
@@ -138,7 +139,7 @@ type remotes struct {
 func (r *remotes) base(h config.Host, kind model.HostKind, conn wire.Connection) wire.RemoteOptions {
 	o := wire.RemoteOptions{
 		Name: h.Name, Kind: kind, Conn: conn,
-		Version: version.Version, Commit: version.Commit, Claims: r.claims, Attn: r.attn, Positions: r.positions, Log: r.log,
+		Version: version.Version, Commit: version.Commit, Claims: r.claims, Attn: r.attn, Takes: r.takes, Positions: r.positions, Log: r.log,
 	}
 	if h.Provider != "" {
 		o.Provider, o.Machine, o.MachineState = h.Provider, h.Machine, model.MachineUnknown

@@ -56,6 +56,7 @@ var (
 	_ harness.Transcripts = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Connected   = (*Adapter)(nil)
+	_ harness.InLogin     = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New
@@ -76,9 +77,15 @@ type Config struct {
 	// report before saying what sessions are doing. Zero waits for none.
 	Warmup time.Duration
 	// OnHost says attn serves a host's agents here: its OpenCode is the one
-	// the login shell finds, whose version is asked for where its path names
-	// none, and what a start lacks is for the Mac to say how to put right.
-	OnHost bool
+	// the login shell finds (Login), whose version is asked for where its path
+	// names none, and what a start lacks is for the Mac to say how to put
+	// right. UserHome is the user's home there, under which OpenCode keeps what
+	// the login shell doesn't place.
+	OnHost   bool
+	UserHome string
+	// Scope, where set, is the scope OpenCode's shared server starts in, so
+	// that it outlives the unit attn runs in.
+	Scope *procutil.Scope
 	// WorkDir is a folder of attn's, which commands not about a project run
 	// in.
 	WorkDir string
@@ -108,8 +115,9 @@ type Adapter struct {
 	cfg      Config
 	db       reader
 	versions versions
-	// loginPath is the login shell's PATH as last given (OnHost).
-	loginPath atomic.Pointer[string]
+	// placed is what the login shell last said of OpenCode here; on this Mac,
+	// what Config says.
+	placed atomic.Pointer[places]
 
 	// mu guards what the plugins reported and the last observation's view
 	// of it.
@@ -203,6 +211,14 @@ type run struct {
 	waiting bool
 }
 
+// places is where OpenCode is and keeps what attn reads: the PATH it is
+// looked for on first ("" for none but the daemon's own), its config folder
+// and database, and the environment its commands run in.
+type places struct {
+	path, config, database string
+	env                    []string
+}
+
 // New returns an adapter for cfg.
 func New(cfg Config) *Adapter {
 	if cfg.LookPath == nil {
@@ -229,7 +245,7 @@ func New(cfg Config) *Adapter {
 	if cfg.ProcFile == nil {
 		cfg.ProcFile = func(pid int) (fs.FileInfo, error) { return os.Stat(fmt.Sprintf("/proc/%d/exe", pid)) }
 	}
-	return &Adapter{
+	a := &Adapter{
 		cfg:      cfg,
 		versions: versions{run: cfg.Run, now: cfg.Now},
 		db:       reader{path: cfg.Database, log: cfg.Statements},
@@ -245,6 +261,8 @@ func New(cfg Config) *Adapter {
 		servedBy: map[string]string{},
 		facts:    map[string]factsRead{},
 	}
+	a.placed.Store(&places{config: cfg.ConfigDir, database: cfg.Database, env: cfg.Env})
+	return a
 }
 
 func (*Adapter) ID() string { return ID }
@@ -272,21 +290,21 @@ func (a *Adapter) InstalledVersion(path string) string {
 	return a.versions.of(path)
 }
 
-// Path is the configured OpenCode executable, else opencode on PATH, else,
-// on a host, on the login shell's as last read, which an install since attn
-// started may have added to; "" if none.
+// Path is the configured OpenCode executable, else, on a host, the first on
+// the login shell's PATH as last read, else opencode on attn's own; "" if
+// none.
 func (a *Adapter) Path() string {
 	if a.cfg.Bin != "" {
 		return a.cfg.Bin
 	}
-	path, err := a.cfg.LookPath("opencode")
-	if err == nil {
+	if path := onPath(a.placed.Load().path, "opencode"); path != "" {
 		return path
 	}
-	if login := a.loginPath.Load(); login != nil {
-		return onPath(*login, "opencode")
+	path, err := a.cfg.LookPath("opencode")
+	if err != nil {
+		return ""
 	}
-	return ""
+	return path
 }
 
 // onPath is the first executable name in the folders of path, a PATH; ""
@@ -304,14 +322,26 @@ func onPath(path, name string) string {
 	return ""
 }
 
-// noteLogin keeps the PATH of env, the login shell's environment on a host.
-func (a *Adapter) noteLogin(env []string) {
+// Login takes where OpenCode is and keeps its files from env, the login
+// shell's environment on a host as just read (harness.InLogin), which may have
+// changed since attn started.
+func (a *Adapter) Login(env []string) {
 	if !a.cfg.OnHost {
 		return
 	}
-	if path := valueIn(env, "PATH"); path != "" {
-		a.loginPath.Store(&path)
+	getenv := func(name string) string { return valueIn(env, name) }
+	now := &places{path: getenv("PATH"), config: ConfigDir(getenv, a.cfg.UserHome), database: DatabasePath(getenv, a.cfg.UserHome), env: env}
+	was := a.placed.Swap(now)
+	if was.config != now.config || was.database != now.database {
+		a.cfg.Log.Info("the login shell keeps OpenCode's files elsewhere now", "config_moved", was.config != now.config, "database_moved", was.database != now.database)
 	}
+}
+
+// database reads OpenCode's database where it is now.
+func (a *Adapter) database() reader {
+	r := a.db
+	r.path = a.placed.Load().database
+	return r
 }
 
 // HooksInstalled reports whether OpenCode's config holds attn's plugin, from
@@ -327,9 +357,10 @@ func (a *Adapter) HooksInstalled() bool {
 func (a *Adapter) plugin() (installed, current bool) {
 	a.pluginMu.Lock()
 	defer a.pluginMu.Unlock()
+	dir := PluginDir(a.placed.Load().config)
 	seen := make([]fs.FileInfo, len(pluginNames))
 	for i, name := range pluginNames {
-		info, err := os.Stat(filepath.Join(PluginDir(a.cfg.ConfigDir), name))
+		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				a.cfg.Log.Debug("can't read attn's plugin in OpenCode", "err", err)
@@ -344,16 +375,16 @@ func (a *Adapter) plugin() (installed, current bool) {
 	}
 	a.installed = true
 	for _, name := range pluginNames {
-		a.installed = a.installed && beginsAsAttns(filepath.Join(PluginDir(a.cfg.ConfigDir), name))
+		a.installed = a.installed && beginsAsAttns(filepath.Join(dir, name))
 	}
 	a.current = a.installed && a.pluginCurrent() == nil
 	a.pluginSeen = seen
 	return a.installed, a.current
 }
 
-// sameFile reports whether info matches seen by size and modification time.
-func sameFile(seen, info fs.FileInfo) bool {
-	return seen != nil && info != nil && seen.ModTime().Equal(info.ModTime()) && seen.Size() == info.Size()
+// sameFile reports whether a and b are one file, not written since.
+func sameFile(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }
 
 // Take takes e as it arrives (harness.Reported). Plugin reports are kept
@@ -544,12 +575,12 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	a.learned = map[string]string{}
 	a.mu.Unlock()
 
-	got, err := a.db.read(ctx, want)
+	got, err := a.database().read(ctx, want)
 	switch {
 	case errors.Is(err, ErrNoDatabase) && expected:
 		// The database moved or went while TUIs show sessions; that
 		// says nothing of how they ended.
-		return obs, fmt.Errorf("%w at %s, though attn's plugins in OpenCode report sessions", err, a.cfg.Database)
+		return obs, fmt.Errorf("%w at %s, though attn's plugins in OpenCode report sessions", err, a.placed.Load().database)
 	case errors.Is(err, ErrNoDatabase):
 		got = sessions{rows: map[string]session{}, root: map[string]string{}, usage: map[string]usage{}}
 	case err != nil:

@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -146,7 +147,10 @@ type connecting struct {
 	accounts  harness.Accounts
 	err       error
 	gate      chan struct{}
-	asked     [][]string // the environment of each ask
+	asked     [][]string    // the environment of each ask
+	unseen    bool          // no observation says it is installed
+	login     []string      // the login shell's environment as last told
+	slow      time.Duration // how long Ready takes, unless its context ends first
 }
 
 func (*connecting) ID() string            { return model.HarnessOpenCode }
@@ -163,7 +167,7 @@ func (c *connecting) Launch(node.RunSpec) (harness.Command, error) {
 func (c *connecting) Observe(context.Context) (harness.Observation, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.installed {
+	if !c.installed || c.unseen {
 		return harness.Observation{}, nil
 	}
 	return harness.Observation{Path: "/usr/local/bin/opencode"}, nil
@@ -195,6 +199,17 @@ func (c *connecting) HooksInstalled() bool {
 	return c.hooks
 }
 
+func (c *connecting) Login(env []string) { c.set(func(c *connecting) { c.login = env }) }
+
+func (c *connecting) Ready(ctx context.Context, _ node.RunSpec) error {
+	select {
+	case <-time.After(c.slow):
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%w: its words: %w", node.ErrCantStart, ctx.Err())
+	}
+}
+
 func (*connecting) Interpret(model.HookEvent) harness.Signal { return harness.Signal{} }
 func (*connecting) Recheck(string)                           {}
 func (*connecting) Rules() harness.Rules                     { return harness.Rules{} }
@@ -208,6 +223,8 @@ func (c *connecting) set(change func(*connecting)) {
 var (
 	_ harness.Connected = (*connecting)(nil)
 	_ harness.Hooked    = (*connecting)(nil)
+	_ harness.InLogin   = (*connecting)(nil)
+	_ harness.Readies   = (*connecting)(nil)
 )
 
 // loginEnv is what the served nodes of these tests read of the login shell.
@@ -264,6 +281,60 @@ func TestAHostsAccounts(t *testing.T) {
 	})
 }
 
+// A harness that isn't there is looked for every minute, one that is asked
+// every 10, so an install that puts its folder on the login shell's PATH is
+// seen without a word to the node.
+func TestAHarnessInstalledSince(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		oc := &connecting{accounts: harness.Accounts{Models: true}}
+		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}, oc, Options{Runtime: &fakeRuntime{}, Served: served(nil)})
+		asked := func() int {
+			oc.mu.Lock()
+			defer oc.mu.Unlock()
+			return len(oc.asked)
+		}
+		time.Sleep(missingEvery)
+		synctest.Wait()
+		if got := asked(); got != 2 {
+			t.Errorf("missing, asked %d times in a minute, want 2", got)
+		}
+		oc.set(func(c *connecting) { c.installed, c.unseen = true, true })
+		time.Sleep(missingEvery)
+		synctest.Wait()
+		if h := n.Snapshot().Health.Harness(model.HarnessOpenCode); h.SignedIn == nil || !*h.SignedIn {
+			t.Errorf("a minute after its install: %+v", h)
+		}
+		time.Sleep(signInEvery - time.Second)
+		synctest.Wait()
+		if got := asked(); got != 3 {
+			t.Errorf("there, asked %d times, want 3", got)
+		}
+	})
+}
+
+// A served node asks for the sign-in only of the harnesses the Mac takes, at
+// once of one taken anew, and tells each harness of its login shell first.
+func TestOnlyWhatTheMacTakesIsAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		oc := &connecting{installed: true, accounts: harness.Accounts{Models: true}}
+		obs := &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}
+		n := startBeside(t, obs, oc, Options{Runtime: &fakeRuntime{}, Served: served(nil)})
+		n.SetTakes([]string{"claude"})
+		oc.asked, oc.login = nil, nil
+		n.LookAtSignIn()
+		time.Sleep(signInEvery)
+		synctest.Wait()
+		if len(oc.asked) != 0 || obs.asked < 2 {
+			t.Errorf("asked OpenCode, which isn't taken, %d times, and Claude %d", len(oc.asked), obs.asked)
+		}
+		n.SetTakes([]string{"claude", model.HarnessOpenCode})
+		synctest.Wait()
+		if len(oc.asked) != 1 || !slices.Equal(oc.login, loginEnv) {
+			t.Errorf("taken anew, asked %d times, its login shell %q", len(oc.asked), oc.login)
+		}
+	})
+}
+
 // An OpenCode slow to answer for its accounts holds up neither Claude's
 // answer nor any run's.
 func TestASlowHarnessHoldsUpNoOther(t *testing.T) {
@@ -282,6 +353,35 @@ func TestASlowHarnessHoldsUpNoOther(t *testing.T) {
 		synctest.Wait()
 		if h := n.Snapshot().Health.Harness(model.HarnessOpenCode); h.SignedIn == nil || h.Accounts == nil {
 			t.Errorf("once it answers: %+v", h)
+		}
+	})
+}
+
+// A run whose login shell and harness take too long to get ready is refused,
+// saying so, before its caller stops waiting and with nothing started; one
+// that is ready in time starts.
+func TestASlowStartIsRefusedInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
+		oc := &connecting{installed: true, hooks: true, accounts: harness.Accounts{Models: true}}
+		shell := 4 * time.Second
+		slow := &Served{LoginEnv: func(context.Context) ([]string, error) { time.Sleep(shell); return loginEnv, nil }}
+		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{}}}, oc, Options{Runtime: rt, Served: slow})
+		start := func(ready time.Duration) (time.Duration, error) {
+			oc.slow = ready
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			began := time.Now()
+			_, err := n.Start(ctx, node.RunSpec{ID: "r-1", Harness: model.HarnessOpenCode, Dir: t.TempDir()})
+			return time.Since(began), err
+		}
+		took, err := start(time.Minute)
+		if !errors.Is(err, node.ErrCantStart) || !strings.HasSuffix(err.Error(), ": OpenCode wasn't ready to start after 9s: try again in a moment") || took != 9*time.Second || len(rt.created) != 0 {
+			t.Errorf("too slow: %v after %s, started %d", err, took, len(rt.created))
+		}
+		if took, err := start(4 * time.Second); err != nil || took < 8*time.Second || len(rt.created) != 1 {
+			t.Errorf("in time: %v after %s, started %d", err, took, len(rt.created))
 		}
 	})
 }

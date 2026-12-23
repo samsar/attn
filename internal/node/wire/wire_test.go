@@ -182,6 +182,8 @@ type linkOptions struct {
 	log, remoteLog *slog.Logger
 	attn           string
 	positions      wire.Positions
+	takes          []string // the Mac's harnesses
+	told           func(ids []string)
 }
 
 func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
@@ -190,10 +192,11 @@ func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
 	var opts wire.RemoteOptions
 	opts.Name, opts.Kind, opts.Log = "box", model.HostKindExec, cmp.Or(o.remoteLog, discard)
 	opts.Version, opts.Commit = version.Version, version.Commit
-	opts.Attn, opts.Positions = o.attn, o.positions
+	opts.Attn, opts.Positions, opts.Takes = o.attn, o.positions, o.takes
 	opts.Conn = l
 	l.remote = wire.NewRemote(opts)
 	srv := wire.NewServer(n, h, cmp.Or(o.log, discard))
+	srv.SetTakes(o.told)
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	if o.wrap == nil {
@@ -745,6 +748,55 @@ func TestWatchedRidesOnTheWatch(t *testing.T) {
 		synctest.Wait()
 		if got := n.watches(); len(got) != 2 || !got[0] || got[1] {
 			t.Errorf("the node was told %v, want watched then not", got)
+		}
+	})
+}
+
+// Each watch tells the node which harnesses the Mac takes from it.
+func TestTheWatchSaysWhatTheMacTakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		var told [][]string
+		l := serveWith(t, n, hello(n), linkOptions{takes: []string{"claude", "opencode"}, told: func(ids []string) { told = append(told, ids) }})
+		awaitState(t, l.remote, model.HostConnected)
+		synctest.Wait()
+		if len(told) == 0 || !slices.Equal(told[len(told)-1], []string{"claude", "opencode"}) {
+			t.Errorf("the node was told %q", told)
+		}
+	})
+}
+
+// A start is answered by the node a little before its caller stops waiting,
+// so the caller hears why it took so long; and, where the node says nothing,
+// as a run that names no server.
+func TestAStartIsAnsweredInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		deaf := make(chan struct{})
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		start := func() (node.Started, time.Duration, error) {
+			ctx, cancel := context.WithTimeout(t.Context(), 13*time.Second)
+			defer cancel()
+			began := time.Now()
+			s, err := l.remote.Start(ctx, node.RunSpec{ID: "r-000000000001", Harness: "claude", Dir: "/home/dev"})
+			return s, time.Since(began), err
+		}
+		n.start = func(ctx context.Context, id string) (node.Started, error) {
+			<-ctx.Done()
+			return node.Started{ID: id, Server: "7@1"}, nil
+		}
+		if s, took, err := start(); err != nil || s.Server != "7@1" || took != 12*time.Second {
+			t.Errorf("answered %+v, %v after %s; want its server after 12s", s, err, took)
+		}
+		n.start = func(context.Context, string) (node.Started, error) {
+			<-deaf
+			return node.Started{}, nil
+		}
+		s, took, err := start()
+		close(deaf)
+		if err != nil || s != (node.Started{ID: "r-000000000001"}) || took != 13*time.Second {
+			t.Errorf("no answer: %+v, %v after %s; want the run alone", s, err, took)
 		}
 	})
 }

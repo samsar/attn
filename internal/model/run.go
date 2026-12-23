@@ -89,6 +89,16 @@ func HarnessSite(id string) string {
 	return ""
 }
 
+// NewCommand is the attn new that asks for r on its host, less the harness's
+// arguments.
+func (r RunRequest) NewCommand() string {
+	words := []string{"attn", "new", "--host", shellQuote(r.Host), "--harness", shellQuote(r.Harness), "--dir", shellQuote(r.Dir)}
+	if r.Hooks {
+		words = append(words, "--hooks")
+	}
+	return strings.Join(words, " ")
+}
+
 // Command is the shell command that does r by hand in a terminal, with the
 // executable of r's harness (claude where it names none).
 func (r RunRequest) Command() string {

@@ -104,6 +104,9 @@ func startWith(t *testing.T, obs *fakeObserver, opts Options) *Node {
 		opts.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	n := newNode(obs, opts)
+	if opts.Served != nil {
+		n.SetTakes(n.Info().HarnessIDs())
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

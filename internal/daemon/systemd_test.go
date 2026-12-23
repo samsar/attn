@@ -308,7 +308,7 @@ func TestTheTmuxScope(t *testing.T) {
 	}
 	other := home.Home{Path: "/srv/attn-home"}
 	for h, unit := range map[home.Home]string{def: "attn-tmux-", other: "attn-tmux-" + strings.TrimPrefix(strings.TrimSuffix(nodeUnit(other), ".service"), "attn-node-") + "-"} {
-		sc := s.tmuxScope(h)
+		sc := s.scope(h, tmuxUnit)
 		first, second := sc.Argv(), sc.Argv()
 		want := []string{"/fake/systemd-run", "--user", "--scope", "--collect", "--quiet", "--unit", first[6], "--"}
 		if !slices.Equal(first, want) || !slices.Equal(sc.Env, []string{"XDG_RUNTIME_DIR=" + s.runtimeDir}) {
@@ -329,8 +329,17 @@ func TestTheTmuxScope(t *testing.T) {
 			t.Errorf("%s: attn host remove stops %s: %v, %v", h.Path, first[6], removed, err)
 		}
 	}
-	if sc := TmuxScope(def, model.HostKept{By: model.KeptDetached}); sc != nil {
-		t.Errorf("a detached node's scope: %+v", sc)
+	detached := model.HostKept{By: model.KeptDetached}
+	if tm, oc := TmuxScope(def, detached), OpenCodeScope(def, detached); tm != nil || oc != nil {
+		t.Errorf("a detached node's scopes: %+v, %+v", tm, oc)
+	}
+
+	// OpenCode's server is no attn's to stop: remove leaves its scope.
+	name := s.scope(def, openCodeUnit).Argv()[6]
+	for _, pattern := range []string{TmuxScopes, hostinstall.HomeTmuxScopes} {
+		if matched, err := filepath.Match(pattern, name+".scope"); err != nil || matched || !strings.HasPrefix(name, "attn-opencode-") {
+			t.Errorf("OpenCode's scope %s, which %s matches: %v, %v", name, pattern, matched, err)
+		}
 	}
 }
 

@@ -321,7 +321,7 @@ func (s *Server) startResume(ctx context.Context, res state.Resume, env []string
 	}
 	s.opts.State.ResumeAfresh(res.Op.ID, afresh, s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
-	starting, cancel := context.WithTimeout(ctx, startWait)
+	starting, cancel := context.WithTimeout(ctx, waitOn(res.Host))
 	defer cancel()
 	op, spec, started, err := s.startResumeRun(starting, res, env, afresh)
 	if !started {
@@ -371,7 +371,7 @@ func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []str
 	}
 	started, err := s.opts.Node.Start(ctx, spec)
 	s.opts.State.StartedOn(res.Op.Run, started.Server, s.opts.Now())
-	return res.Op, spec, true, s.wordStart(err, res.Harness, res.Host)
+	return res.Op, spec, true, s.wordStart(err, res.Harness, res.Host, "")
 }
 
 // cutShort reports whether ctx was canceled. Only the daemon stopping

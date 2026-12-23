@@ -52,8 +52,9 @@ var dropped = []string{
 }
 
 // Bounds on the commands of OpenCode's that attn runs, each within the
-// wait around it: a start waits 8 s for its run, which leaves its TUI time
-// to show, and a client 10 s for done or drop, which interrupts first.
+// wait around it: a start waits 8 s at least for its run, which leaves its
+// TUI time to show, and a client 10 s for done or drop, which interrupts
+// first.
 const (
 	readyTimeout     = 5 * time.Second
 	interruptTimeout = 5 * time.Second
@@ -85,7 +86,6 @@ var (
 // attn's (on a host, wrapping node.ErrNotInstalled and node.ErrNoHooks);
 // and, wrapping node.ErrCantBegin, an id that isn't OpenCode's.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
-	a.noteLogin(spec.Env)
 	path, err := a.startable()
 	if err != nil {
 		return harness.Command{}, err
@@ -136,7 +136,8 @@ func (a *Adapter) startable() (string, error) {
 // those this attn writes for that path, as doctor compares them. Else
 // ErrPluginNotCurrent.
 func (a *Adapter) pluginCurrent() error {
-	attn, err := pluginAttn(a.cfg.ConfigDir)
+	config := a.placed.Load().config
+	attn, err := pluginAttn(config)
 	if err != nil {
 		a.cfg.Log.Debug("can't read which attn the plugin in OpenCode runs", "err", err)
 		return ErrPluginNotCurrent
@@ -145,7 +146,7 @@ func (a *Adapter) pluginCurrent() error {
 	if err != nil {
 		return ErrPluginNotCurrent
 	}
-	state, err := InspectPlugin(a.cfg.ConfigDir, files)
+	state, err := InspectPlugin(config, files)
 	if err != nil || state != PluginCurrent || !samePath(attn, a.cfg.Attn) {
 		return ErrPluginNotCurrent
 	}
@@ -227,10 +228,10 @@ func tabsOff(value string) (overlay []byte, replaced bool) {
 	return out, replaced
 }
 
-// serverEnv returns env as OpenCode's shared server may start in it: as
+// ServerEnv returns env as OpenCode's shared server may start in it: as
 // LaunchEnv drops, plus tmux's variables and attn's own, so no shell
 // OpenCode runs for any session can reach attn's tmux.
-func serverEnv(env []string) []string {
+func ServerEnv(env []string) []string {
 	inherited := Inherited(env)
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -246,8 +247,9 @@ func serverEnv(env []string) []string {
 }
 
 // Ready runs `opencode service start`, which starts OpenCode's shared
-// server where none runs, in spec's folder and environment as serverEnv
-// gives it. Otherwise the first TUI to start the server would pass it the
+// server where none runs, in spec's folder and environment as ServerEnv
+// gives it, and in a scope of its own where attn runs in a unit whose end
+// would end it (Config.Scope). Otherwise the first TUI to start the server would pass it the
 // pane's environment, attn's tmux socket with it, and the server runs every
 // shell command of a session whose environment it has lost in its own.
 func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
@@ -255,14 +257,23 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.cfg.Run(ctx, procutil.Cmd{
-		Path: path, Args: []string{"service", "start"}, Env: serverEnv(spec.Env), Dir: spec.Dir,
+	start := procutil.Cmd{
+		Path: path, Args: []string{"service", "start"}, Env: ServerEnv(spec.Env), Dir: spec.Dir,
 		Timeout: readyTimeout, MaxStdout: maxCmdStdout, MaxStderr: maxCmdStderr,
-	})
-	a.cfg.Log.Debug("readied OpenCode's server", "ok", err == nil)
+	}
+	if a.cfg.Scope != nil {
+		_, err = a.cfg.Scope.Run(ctx, a.cfg.Run, start)
+	} else {
+		_, err = a.cfg.Run(ctx, start)
+	}
+	if err != nil {
+		a.cfg.Log.Warn("OpenCode's server didn't start, so an agent of it didn't", "err", procutil.ExitCause(err))
+	}
 	switch {
 	case errors.Is(err, procutil.ErrTimeout):
 		return fmt.Errorf("%w: OpenCode's server took longer than %s to start: try again in a moment", node.ErrCantStart, readyTimeout)
+	case errors.Is(err, procutil.ErrNoScope):
+		return fmt.Errorf("%w: OpenCode's server %w", node.ErrCantStart, err)
 	case err != nil:
 		return fmt.Errorf("%w: OpenCode's server didn't start: %s", node.ErrCantStart, saidBy(err))
 	}
@@ -285,7 +296,7 @@ func (a *Adapter) Interrupt(ctx context.Context, session string) (bool, error) {
 		return false, fmt.Errorf("%w: attn can't find opencode", node.ErrCantStart)
 	}
 	out, err := a.cfg.Run(ctx, procutil.Cmd{
-		Path: path, Args: []string{"api", "POST", "/api/session/" + session + "/interrupt"}, Env: serverEnv(a.cfg.Env),
+		Path: path, Args: []string{"api", "POST", "/api/session/" + session + "/interrupt"}, Env: ServerEnv(a.placed.Load().env),
 		Timeout: interruptTimeout, MaxStdout: maxCmdStdout, MaxStderr: maxCmdStderr,
 	})
 	if err != nil {

@@ -260,6 +260,13 @@ type Connected interface {
 	Accounts(ctx context.Context, env []string) (Accounts, error)
 }
 
+// InLogin is a harness that, on a host, is where the login shell puts it: its
+// executable on that shell's PATH, its files where its variables say.
+type InLogin interface {
+	// Login takes env, that shell's environment, each time the node reads it.
+	Login(env []string)
+}
+
 // Accounts is what a harness has connected: how many accounts, and to what
 // (anthropic, openai), nothing naming one. Models says it has a model to run,
 // which it may with none connected.

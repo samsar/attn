@@ -14,11 +14,13 @@ import (
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/local"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/version"
 )
@@ -252,7 +254,7 @@ func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
 		Version:         version.Version,
 		Executable:      m.exe,
 		Log:             log,
-		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil, nil) },
+		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil) },
 		ClaudeConfigDir: m.cfg.Claude(os.Getenv, m.userHome).Home,
 		DefaultHarness:  m.cfg.TheDefault(),
 		UserHome:        m.userHome,
@@ -289,15 +291,27 @@ func thisMachine(h home.Home, log *slog.Logger) (machine, error) {
 }
 
 // node is this machine's node, logging to log: the daemon's own, or, with
-// served set, a host's as attn node serve serves it, its tmux server
-// starting in scope where that is set.
-func (m machine) node(log *slog.Logger, served *local.Served, scope *tmux.Scope) node.Node {
-	harnesses := daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
-	if served != nil {
-		harnesses = hostHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
+// on set, a host's as attn node serve serves it.
+func (m machine) node(log *slog.Logger, on *hostNode) node.Node {
+	o := local.Options{Host: m.host, Log: log, Spool: m.h.HookSpool()}
+	t := tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}}
+	var harnesses *harness.Registry
+	if on == nil {
+		harnesses = daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
+	} else {
+		harnesses = hostHarnesses(m.cfg, os.Getenv, m.h, m.userHome, on, log)
+		o.Served, t.Scope = on.served, on.tmux
 	}
-	return local.New(harnesses, local.Options{
-		Host: m.host, Log: log, Spool: m.h.HookSpool(), Served: served,
-		Runtime: tmux.New(m.h.Tmux(), tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}, Scope: scope}),
-	})
+	o.Runtime = tmux.New(m.h.Tmux(), t)
+	return local.New(harnesses, o)
+}
+
+// hostNode is what makes a node a host's: how it serves its runs, and the
+// scopes its tmux server and OpenCode's shared server start in, nil where
+// they start as they are.
+type hostNode struct {
+	served         *local.Served
+	tmux, openCode *procutil.Scope
+	// installed says attn put itself there.
+	installed bool
 }

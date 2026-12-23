@@ -253,7 +253,7 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 	}{
 		{"asked, yes", nil, true, "y\n", 0, []bool{false, true}, true, "started in attn's tmux on vm"},
 		{"asked, no", nil, true, "n\n", exitFailure, []bool{false}, true, ""},
-		{"no terminal", nil, false, "", exitFailure, []bool{false}, false, "attn new --host vm --harness opencode --hooks puts it in"},
+		{"no terminal", nil, false, "", exitFailure, []bool{false}, false, "attn new --host vm --harness opencode --dir /home/dev/projects/keep --hooks puts it in"},
 		{"--hooks", []string{"--hooks"}, false, "", 0, []bool{true}, false, "started in attn's tmux on vm"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -264,7 +264,7 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 				if !spec.Hooks {
 					return node.Started{}, node.ErrNoHooks
 				}
-				return node.Started{ID: spec.ID}, nil
+				return node.Started{ID: spec.ID, Server: "4242@1792400000"}, nil
 			})
 			s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
 				API: func(o *api.Options) { o.Hosts = fleet }})

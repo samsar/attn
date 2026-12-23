@@ -471,6 +471,19 @@ func TestStartOnAHost(t *testing.T) {
 		t.Errorf("refusals started %+v", starts[2:])
 	}
 
+	*box = *signedIn(new(true))
+	var wait time.Duration
+	f.node.start = func(ctx context.Context, spec node.RunSpec) (node.Started, error) {
+		by, _ := ctx.Deadline()
+		wait = time.Until(by)
+		return node.Started{ID: spec.ID}, nil
+	}
+	refused("an answer lost", "k-9", `{"host":"box","dir":"`+folder+`"}`, http.StatusServiceUnavailable, problemHostNotAnswering,
+		"box didn't say within 13s whether the agent started; the board shows it if it did")
+	if wait <= startWait || wait > hostStartWait {
+		t.Errorf("the start waited up to %v, want at most %v", wait, hostStartWait)
+	}
+
 	*box = *signedIn(nil)
 	f.node.start = func(context.Context, node.RunSpec) (node.Started, error) {
 		return node.Started{}, fmt.Errorf("%w: /home/dev/gone isn't there", node.ErrNoFolder)
@@ -601,11 +614,11 @@ func TestStartOpenCodeOnAHost(t *testing.T) {
 
 	var err error
 	f.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
-		return node.Started{ID: spec.ID}, err
+		return node.Started{ID: spec.ID, Server: server1}, err
 	}
 	err = fmt.Errorf("the node's words: %w", node.ErrNoHooks)
 	refused("no plugin", start("k-1", model.RunRequest{}), http.StatusConflict, problemNoHooks,
-		"attn's plugin isn't in OpenCode on box, so attn wouldn't see its agents: attn new --host box --harness opencode --hooks puts it in")
+		"attn's plugin isn't in OpenCode on box, so attn wouldn't see its agents: attn new --host box --harness opencode --dir /home/dev/projects/keep --hooks puts it in")
 	err = fmt.Errorf("the node's words: %w", node.ErrNotInstalled)
 	refused("not installed", start("k-2", model.RunRequest{}), http.StatusServiceUnavailable, problemCantStart,
 		"OpenCode isn't on box's login PATH: install it there (https://opencode.ai)")
@@ -645,6 +658,7 @@ func TestAHostsOpenCodeIsPublished(t *testing.T) {
 	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box} })
 	f.srv.Sync()
 	for _, now := range []model.HostHarness{
+		{Version: "2.6.6"},
 		{Version: "2.6.7"},
 		{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{}},
 		{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}},

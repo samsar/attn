@@ -62,7 +62,7 @@ func (v *versions) of(path string) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for i, r := range v.read {
-		if !sameExecutable(r.file, file) {
+		if !sameFile(r.file, file) {
 			continue
 		}
 		if r.version != "" || v.now().Sub(r.at) < versionRetry {
@@ -87,15 +87,12 @@ func (v *versions) known(file fs.FileInfo) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for _, r := range v.read {
-		if sameExecutable(r.file, file) {
+		if sameFile(r.file, file) {
 			return r.version
 		}
 	}
 	return ""
 }
-
-// sameExecutable reports whether a and b are one file, not written since.
-func sameExecutable(a, b fs.FileInfo) bool { return os.SameFile(a, b) && sameFile(a, b) }
 
 // VersionOf runs `opencode --version`, the OpenCode at path, in a home of
 // its own, and reads the version it says.
