@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/samsar/attn/internal/model"
@@ -16,7 +17,10 @@ import (
 //     the package.json that names @anthropic-ai/claude-code and its version;
 //   - Claude's native installer: claude links to the version's own file,
 //     ~/.local/share/claude/versions/2.1.301, which is how Claude itself
-//     reads its installed version;
+//     reads its installed version. On a Mac that file can be a link in turn,
+//     into an app bundle whose path has no plain version
+//     (bundles/2.1.357@72a7498efce8.8d09546a/claude.app/Contents/MacOS/claude),
+//     so the links on the way are read too;
 //   - Homebrew's cask and version managers: the version names the file's
 //     folder or the one above (Caskroom/claude-code/2.1.301/claude,
 //     installs/claude/2.1.301/bin/claude).
@@ -30,6 +34,8 @@ const (
 	// versionDepth is how many of the resolved path's last elements may name
 	// the version: the file, its folder, and the one above.
 	versionDepth = 3
+	// maxLinks caps the links followed from claude to its file.
+	maxLinks = 16
 )
 
 // InstalledVersion returns the version of the Claude Code at path, as its
@@ -47,6 +53,30 @@ func InstalledVersion(path string) string {
 			return name
 		}
 		resolved = filepath.Dir(resolved)
+	}
+	return linkVersion(path)
+}
+
+// linkVersion returns the version that names one of the links from path to
+// its file, or "". Only a link's own name counts, not its folders': a claude
+// in node/22.1.0/bin is in Node's version, not Claude's.
+func linkVersion(path string) string {
+	for range maxLinks {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return ""
+		}
+		if name := filepath.Base(path); model.IsVersion(name) {
+			return name
+		}
+		if !filepath.IsAbs(target) {
+			dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				return ""
+			}
+			target = filepath.Join(dir, target)
+		}
+		path = target
 	}
 	return ""
 }

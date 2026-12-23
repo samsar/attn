@@ -10,8 +10,8 @@ import (
 
 // The installed version is read from where claude resolves to, per install
 // layout, never by running it: npm's package.json beside the script or a
-// folder above; the native installer's version file; a folder named for
-// the version, or the one above. Anywhere else, attn can't tell.
+// folder above; the native installer's version file, or its link into an
+// app bundle; a folder named for the version, or the one above. Anywhere else, attn can't tell.
 func TestInstalledVersion(t *testing.T) {
 	root := t.TempDir()
 	file := func(rel, content string) string {
@@ -49,10 +49,16 @@ func TestInstalledVersion(t *testing.T) {
 	file("other/lib/node_modules/claudette/package.json", `{"name":"claudette","version":"9.9.9"}`)
 	wrapper := file("wrapper/claude", "#!/bin/sh\nexec ~/.local/bin/claude \"$@\"\n")
 	dangling := link("dangling/claude", filepath.Join(root, "nowhere"))
+	bundle := "bundles/2.1.357@72a7498efce8.8d09546a/claude.app/Contents/MacOS/claude"
+	file(filepath.Join("mac/share/claude/versions", bundle), "binary")
+	bundled := link("mac/bin/claude", link("mac/share/claude/versions/2.1.357", bundle))
+	node := link("node/22.1.0/bin/claude", file("node/22.1.0/lib/node_modules/claudette/cli.js", "#!/usr/bin/env node"))
 	for _, tt := range []struct {
 		name, path, want string
 	}{
 		{"native installer", native, "2.1.301"},
+		{"native installer, an app bundle", bundled, "2.1.357"},
+		{"another package, under Node's version", node, ""},
 		{"homebrew cask", cask, "2.1.292"},
 		{"a version manager", manager, "2.1.300"},
 		{"npm", npmLink, "2.1.299"},
