@@ -66,7 +66,7 @@ func fakeOpenCodeCLI(args []string) int {
 		fmt.Println(ocVersion)
 		return 0
 	case len(args) >= 2 && args[0] == "service" && args[1] == "start":
-		if recordService(dir) != nil {
+		if recordService(dir, "service") != nil {
 			return 1
 		}
 		fmt.Println("http://127.0.0.1:4096")
@@ -81,11 +81,11 @@ func fakeOpenCodeCLI(args []string) int {
 	return fakeOpenCodeTUI(dir, args)
 }
 
-// recordService records what of attn's reached the server service start
-// starts.
-func recordService(dir string) error {
+// recordService records in dir's name what of attn's reached the server a
+// command starts: service start, or, on a host, auth login.
+func recordService(dir, name string) error {
 	attnVar := slices.ContainsFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "ATTN_") })
-	return appendLine(filepath.Join(dir, "service"), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar})
+	return appendLine(filepath.Join(dir, name), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar})
 }
 
 // fakeOpenCodeTUI plays an OpenCode TUI with tabs off on the session its
@@ -93,8 +93,9 @@ func recordService(dir string) error {
 // screen for a session the database doesn't hold yet, else on that
 // session's screen. "prompt" on its FIFO puts it on the session's screen,
 // as the first prompt does; on a host, a line typed there does, its server
-// told of it. On a hangup or SIGTERM it sends its closing report and exits,
-// recording its end.
+// told of it, and it reports every hostBeat too, as the plugin does, so that
+// a node started since hears of it. On a hangup or SIGTERM it sends its
+// closing report and exits, recording its end.
 func fakeOpenCodeTUI(dir string, args []string) int {
 	i := slices.Index(args, "--session")
 	if i < 0 || i+1 >= len(args) {
@@ -144,7 +145,8 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM)
-	if err := report(sessionHeld(database, session), false); err != nil {
+	onScreen := sessionHeld(database, session)
+	if err := report(onScreen, false); err != nil {
 		fmt.Fprintln(os.Stderr, "fake opencode:", err)
 		return 1
 	}
@@ -181,10 +183,17 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 			}
 		}()
 	}
+	var beat <-chan time.Time
+	if onHost {
+		beat = time.Tick(hostBeat)
+	}
 	for {
 		select {
+		case <-beat:
+			_ = report(onScreen, false) // the next beat, where attn is away
 		case <-prompts:
-			if err := report(true, false); err != nil {
+			onScreen = true
+			if err := report(onScreen, false); err != nil {
 				return 1
 			}
 			if appendLine(filepath.Join(dir, session+".acks"), "prompt") != nil {

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,22 +34,9 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 		t.Skip("make test-ssh-linux runs it, in a container of each architecture")
 	}
 	s := newAgentsBox(t, "agents", arch)
-	// No opencode of this Mac's is within the daemon's reach.
-	none := t.TempDir()
-	s.env = append(s.env, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "ATTN_OPENCODE_BIN="+filepath.Join(none, "opencode"))
-	guardOpenCode(t, s.env[len(s.env)-2:], none)
-	if err := os.WriteFile(s.h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	schema, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapter", "opencode", "testdata", "schema-2.4.0.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.box.write(t, "/home/dev/"+ocState+"/schema.sql", string(schema))
-	s.box.run(t, "chown", "-R", "dev:dev", "/home/dev/"+ocState)
+	s.takesOpenCode(t)
 	// The home as it is with OpenCode installed, which it isn't yet.
-	const installed, aside = "~/.local/bin/opencode", "~/" + hostState + "/opencode-aside"
-	s.home(t, `mkdir -p ~/.config/opencode && echo '{"theme": "nord"}' > ~/.config/opencode/opencode.jsonc; cp `+claudeAt+" "+installed)
+	const installed, aside = hostOCAt, "~/" + hostState + "/opencode-aside"
 	before, settings := s.agentsHomeListing(t), s.home(t, "cat ~/.claude/settings.json")
 	s.home(t, "mv "+installed+" "+aside)
 
@@ -185,6 +173,9 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 	if err := signIn(loginCode); err != nil {
 		t.Errorf("attn host signin: %v", err)
 	}
+	if got := jsonLines[ocService](t, "login", s.home(t, "cat "+ocState+"/login")); len(got) != 2 || slices.ContainsFunc(got, func(l ocService) bool { return l.TMUX || l.Attn }) {
+		t.Errorf("OpenCode's own sign-in there: %+v, want twice, with none of attn's variables", got)
+	}
 	says("the account connected", "1 account connected (anthropic)")
 	out, code = s.attn(t, "doctor", "--host", "box")
 	if !strings.Contains(oneSpace(out), "✓ opencode opencode "+hostOCVersion+" at /home/dev/.local/bin/opencode; 1 account connected (anthropic); attn's plugin in it") {
@@ -204,5 +195,100 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 	s.removeAgents(t, before, settings)
 	if got := s.home(t, "ls ~/.local/share/opencode/opencode.db; pgrep -u dev -x opencode >/dev/null && echo its server runs"); !strings.HasSuffix(got, "its server runs\n") {
 		t.Errorf("OpenCode's own after remove: %q", got)
+	}
+}
+
+// hostOCAt is where OpenCode is on a host, on its login PATH.
+const hostOCAt = "~/.local/bin/opencode"
+
+// takesOpenCode has this Mac take OpenCode's agents, with none of its own
+// opencode in the daemon's reach, and puts the fake one on the host, with a
+// config of yours.
+func (s *sshBox) takesOpenCode(t *testing.T) {
+	t.Helper()
+	none := t.TempDir()
+	s.env = append(s.env, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "ATTN_OPENCODE_BIN="+filepath.Join(none, "opencode"))
+	guardOpenCode(t, s.env[len(s.env)-2:], none)
+	if err := os.WriteFile(s.h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapter", "opencode", "testdata", "schema-2.4.0.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.box.write(t, "/home/dev/"+ocState+"/schema.sql", string(schema))
+	s.box.run(t, "chown", "-R", "dev:dev", "/home/dev/"+ocState)
+	s.home(t, `mkdir -p ~/.config/opencode && echo '{"theme": "nord"}' > ~/.config/opencode/opencode.jsonc; cp `+claudeAt+" "+hostOCAt)
+}
+
+// Under systemd, OpenCode's shared server, which its first agent starts, is
+// in a scope of its own with nothing of attn's in its environment: the
+// node's unit stopped, restarted and upgraded, and attn removed from the
+// host, each leave it running, your own sessions there with it.
+func TestOpenCodeOnAnSSHHostUnderSystemd(t *testing.T) {
+	arch := os.Getenv(sshSystemdEnv)
+	if arch == "" {
+		t.Skip("make test-ssh-linux-systemd runs it, in a privileged container")
+	}
+	s := newAgentsBox(t, "systemd", arch)
+	s.takesOpenCode(t)
+	before, settings := s.agentsHomeListing(t), s.home(t, "cat ~/.claude/settings.json")
+	if out, code := s.attn(t, "host", "add", "box", "ssh", "box", "--hooks"); code != 0 || !strings.Contains(out, "kept by systemd (attn-node.service)") {
+		t.Fatalf("attn host add: exit %d\n%s", code, out)
+	}
+	waitUntil(t, "the node to find OpenCode", func() bool {
+		out, _ := s.attn(t, "host", "list")
+		return strings.Contains(out, "box: OpenCode "+hostOCVersion+" · no account connected")
+	})
+	out, code := s.attn(t, "new", "--host", "box", "--harness", "opencode", "--dir", workDir, "--json")
+	var res model.RunResult
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil {
+		t.Fatalf("attn new --host box --harness opencode: exit %d\n%s", code, out)
+	}
+	agent := awaitRows(t, s.bin, s.env, "the agent on box", func(rows []model.Agent) bool {
+		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == res.Run.ID })
+	})[0]
+
+	server := strings.TrimSpace(s.home(t, "pgrep -u dev -f '[o]pencode serve'"))
+	if server == "" || strings.Contains(server, "\n") {
+		t.Fatalf("OpenCode's servers there: %q, want one", server)
+	}
+	if procs := s.unitProcs(t); len(procs) != 1 || procs[0] != s.unitPID(t) {
+		t.Errorf("the node's unit holds %q, want the node alone (%s)", procs, s.unitPID(t))
+	}
+	if got := s.home(t, "cat /proc/"+server+"/cgroup"); !strings.Contains(got, "/attn-opencode-") || !strings.HasSuffix(strings.TrimSpace(got), ".scope") {
+		t.Errorf("its server's cgroup: %q, want a scope of its own", got)
+	}
+	if got := s.home(t, "tr '\\0' '\\n' < /proc/"+server+"/environ | grep -E '^(TMUX|ATTN_)'; true"); got != "" {
+		t.Errorf("its server's environment holds attn's: %q", got)
+	}
+	alive := func(when string) {
+		t.Helper()
+		if got := s.home(t, "pgrep -u dev -f '[o]pencode serve'; true"); strings.TrimSpace(got) != server {
+			t.Errorf("OpenCode's server %s: %q, was %s", when, got, server)
+		}
+	}
+	s.home(t, "systemctl --user stop attn-node.service")
+	alive("with the node's unit stopped")
+	s.connectedOn(t, s.linux)
+	s.home(t, "systemctl --user restart attn-node.service")
+	alive("after the node's unit restarted")
+	s.connectedOn(t, s.linux)
+	s.build(t, "e2e-ssh-2", "2026-11-17T11:00:00Z")
+	s.attn(t, "host", "list")
+	s.connectedOn(t, s.linux)
+	alive("after an upgrade")
+	if a := awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return a.Activity != model.ActivityUnknown }); a.RunID != agent.RunID || a.Activity == model.ActivityEnded {
+		t.Errorf("the agent after an upgrade: %+v", a)
+	}
+
+	if out, code := s.attn(t, "agent", "done", agent.ID, "--end"); code != 0 {
+		t.Errorf("attn agent done: exit %d\n%s", code, out)
+	}
+	waitUntil(t, "attn's tmux there to end, hosting nothing", func() bool { return s.home(t, "pgrep -u dev -x tmux || echo none") == "none\n" })
+	s.removeAgents(t, before, settings)
+	alive("after attn host remove")
+	if got := strings.Fields(s.home(t, "systemctl --user list-units --all --no-legend --plain 'attn-*'")); len(got) == 0 || !strings.HasPrefix(got[0], "attn-opencode-") || strings.Count(strings.Join(got, " "), ".scope ") > 1 {
+		t.Errorf("units left: %q, want OpenCode's server's scope alone", got)
 	}
 }

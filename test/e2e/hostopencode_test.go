@@ -37,6 +37,8 @@ const (
 	// ocServerCtl is the FIFO its server takes commands on: prompt <session>
 	// <folder> and finish <session>.
 	ocServerCtl = "server.ctl"
+	// hostBeat is how often its server and TUIs report, whatever they do.
+	hostBeat = 3 * time.Second
 )
 
 // ocAsked is a question attn asked it: its arguments, with whether the
@@ -82,6 +84,9 @@ func openCodeOnAHost(args []string) int {
 		}
 		return 0
 	case slices.Equal(args, []string{"auth", "login"}):
+		if err := recordService(dir, "login"); err != nil {
+			return fakeFailed(err)
+		}
 		fmt.Print("Which account? Anthropic\r\nPaste your key > ")
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil || strings.TrimSpace(line) != loginCode {
@@ -117,7 +122,7 @@ func fakeFailed(err error) int {
 // startHostServer records what of attn's reached the server, and starts one
 // where none runs.
 func startHostServer(dir string) int {
-	if err := recordService(dir); err != nil {
+	if err := recordService(dir, "service"); err != nil {
 		return fakeFailed(err)
 	}
 	ctl := filepath.Join(dir, ocServerCtl)
@@ -149,7 +154,7 @@ func tellServer(dir, command string) error {
 }
 
 // hostOpenCodeServer runs until it is killed: it opens its database, says
-// through attn's plugin that it runs, and has sessions work and finish as its
+// through attn's plugin that it runs, every hostBeat, and has sessions work and finish as its
 // FIFO says.
 func hostOpenCodeServer(dir, database string) int {
 	if err := os.MkdirAll(filepath.Dir(database), 0o700); err != nil {
@@ -171,6 +176,11 @@ func hostOpenCodeServer(dir, database string) int {
 	if err := hostHook("server", ""); err != nil {
 		return fakeFailed(err)
 	}
+	go func() {
+		for range time.Tick(hostBeat) {
+			_ = hostHook("server", "") // the next beat, where attn is away
+		}
+	}()
 	ctl := filepath.Join(dir, ocServerCtl)
 	if err := syscall.Mkfifo(ctl, 0o600); err != nil {
 		return fakeFailed(err)

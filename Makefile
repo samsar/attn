@@ -138,7 +138,7 @@ $(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
 .PHONY: test-ssh-linux-systemd
 test-ssh-linux-systemd:
 	docker build --quiet --platform linux/arm64 --target systemd -t $(SSH_IMAGE):systemd-arm64 -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_SYSTEMD=arm64 $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHostUnderSystemd|TestAgentsOnAnSSHHostUnderSystemd)$$' ./test/e2e/...
+	ATTN_E2E_SSH_SYSTEMD=arm64 $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHostUnderSystemd|TestAgentsOnAnSSHHostUnderSystemd|TestOpenCodeOnAnSSHHostUnderSystemd)$$' ./test/e2e/...
 
 ## docs: copy the public pages attn mcp's docs serve into internal/docs/pages, and write its page of every command's help
 # Run after changing public/ or a command's help: a test fails while a page
