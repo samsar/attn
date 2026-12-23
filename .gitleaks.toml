@@ -1,0 +1,11 @@
+# gitleaks' own rules, less two strings of the tests that aren't secrets.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "a made-up key, and the fingerprint of GitHub's own host key, which it publishes"
+regexTarget = "line"
+regexes = [
+  '''Invalid key: sk-0123456789"''',
+  '''SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s''',
+]
