@@ -208,9 +208,9 @@ func TestHooksOfOpenCodeToo(t *testing.T) {
 		t.Errorf("install again = %+v (%+v), %v", again, again.OpenCode, err)
 	}
 
-	claude := o
-	claude.Harnesses = []string{"claude"}
-	if gone, err := UninstallHooks(t.Context(), claude); err != nil || !gone.Changed || gone.OpenCode != nil || readRecord(o.Home).Plugin != hostinstall.HooksAttn {
+	alone := o
+	alone.Harnesses = []string{"claude"}
+	if gone, err := UninstallHooks(t.Context(), alone); err != nil || !gone.Changed || gone.OpenCode != nil || readRecord(o.Home).Plugin != hostinstall.HooksAttn {
 		t.Errorf("Claude's alone out = %+v (%+v), %v", gone, gone.OpenCode, err)
 	}
 	gone, err := UninstallHooks(t.Context(), o)
@@ -292,7 +292,7 @@ func TestTheHooksOfAStart(t *testing.T) {
 	}
 	o, path := hookedHome(t, "")
 	config := filepath.Join(openCodeAt(t, &o), "opencode")
-	settings, err := os.ReadFile(path)
+	was, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestTheHooksOfAStart(t *testing.T) {
 	if err := put(t.Context(), opencode.ID, env); err != nil || !opencode.PluginRuns(config, o.Home.Bin()) {
 		t.Fatalf("a first start: %v", err)
 	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != string(settings) || readRecord(o.Home).Hooks != "" {
+	if b, err := os.ReadFile(path); err != nil || string(b) != string(was) || readRecord(o.Home).Hooks != "" {
 		t.Errorf("Claude's settings: %s, %v", b, err)
 	}
 	writeFile(t, filepath.Join(opencode.PluginDir(config), "mine.js"), "export default {}")

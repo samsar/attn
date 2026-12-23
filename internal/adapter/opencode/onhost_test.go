@@ -262,7 +262,7 @@ func TestLaunchOnAHost(t *testing.T) {
 		if !errors.Is(err, want) || want == nil && !slices.Equal(cmd.Argv, []string{bin, "--session", minted}) {
 			t.Errorf("Launch = %q, %v; want %v", cmd.Argv, err, want)
 		}
-		if has := a.HooksInstalled(); want != node.ErrNotInstalled && has != (want == nil) {
+		if has := a.HooksInstalled(); !errors.Is(want, node.ErrNotInstalled) && has != (want == nil) {
 			t.Errorf("hooks installed: %v, starting with %v", has, err)
 		}
 	}

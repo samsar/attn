@@ -186,11 +186,12 @@ func (m Model) signInAlone(host, harness string) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// signInAfter is the sign-in of Claude that run goes on to, its command having ended well and the hosts read since: where that
-// is what Claude there needs, as its node or its doctor says, an agent could
-// start there after, and you are still on it among the hosts, where its add
-// left you, with nothing else begun. Elsewhere there is none (false): the
-// terminal is never taken from what you went on to.
+// signInAfter is the sign-in of Claude that run goes on to, its command
+// having ended well and the hosts read since: where that is what Claude there
+// needs, as its node or its doctor says, an agent could start there after,
+// and you are still on it among the hosts, where its add left you, with
+// nothing else begun. Elsewhere there is none (false): the terminal is never
+// taken from what you went on to.
 func (m Model) signInAfter(run *addRun) (signIn, bool) {
 	s := signIn{host: run.host.name, harness: model.HarnessClaude, then: signInAdded, level: hostsLevel}
 	if m.opening != nil || !m.stillOn(s) {

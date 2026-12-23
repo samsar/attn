@@ -569,8 +569,8 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 // startCmd has the daemon start harness (the daemon's default where "") on
 // host in dir, made first where it isn't there if create says so, as attn
 // new does: on this Mac with the board's environment, on a host in its own,
-// attn's hooks first put in the harness there where they aren't. The client bounds the request, since the daemon waits for the harness to
-// show the run.
+// attn's hooks first put in the harness there where they aren't. The client
+// bounds the request, since the daemon waits for the harness to show the run.
 func (m Model) startCmd(host, harness, dir string, create bool) tea.Cmd {
 	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir, Harness: harness, Create: create}
 	if host == model.HostLocal {

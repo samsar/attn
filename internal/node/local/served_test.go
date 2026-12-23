@@ -213,7 +213,7 @@ var (
 // loginEnv is what the served nodes of these tests read of the login shell.
 var loginEnv = []string{"HOME=/home/dev", "PATH=/usr/local/bin:/usr/bin"}
 
-func served(put func(ctx context.Context, harness string, env []string) error) *Served {
+func served(put func(ctx context.Context, id string, env []string) error) *Served {
 	return &Served{LoginEnv: func(context.Context) ([]string, error) { return loginEnv, nil }, PutHooks: put}
 }
 

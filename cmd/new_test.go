@@ -275,7 +275,7 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 			if code != tt.code || strings.Contains(out, question) != tt.asks || !strings.Contains(out, tt.says) {
 				t.Errorf("exit %d, printed %q; want %d, asked %v, saying %q", code, out, tt.code, tt.asks, tt.says)
 			}
-			var hooks []bool
+			hooks := make([]bool, 0, len(tt.hooks))
 			for _, start := range s.Node.Starts() {
 				hooks = append(hooks, start.Hooks)
 			}

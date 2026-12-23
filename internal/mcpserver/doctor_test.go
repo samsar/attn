@@ -21,13 +21,13 @@ func hostsFixture() model.Hosts {
 		{
 			Name: "vm", Kind: model.HostKindSSH, State: model.HostOffline, Since: now.Add(-20 * time.Minute),
 			Why: "ssh couldn't reach dev@vm.example.com: ssh: connect to host vm.example.com port 22: \x1b[31mConnection refused\x1b[0m", SSH: "dev@vm.example.com", Home: "/home/dev",
-			Node:      &model.HostNode{ID: "n-0123456789ab", Machine: "vm", OS: "linux", Arch: "amd64", Version: "v0.3.0", Commit: "0123456789abcdef", Hash: "6abdffedcd664c1b0000"},
-			Kept:      &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
-			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
+			Node: &model.HostNode{ID: "n-0123456789ab", Machine: "vm", OS: "linux", Arch: "amd64", Version: "v0.3.0", Commit: "0123456789abcdef", Hash: "6abdffedcd664c1b0000"},
+			Kept: &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
+			Tmux: &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
 			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: &signedOut, Hooks: true},
 				{ID: "opencode", Name: "OpenCode", Version: "2.6.7", SignedIn: &signedIn, Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true}},
-			Upgrade:   &model.HostUpgrade{To: "v0.4.0 (55cfe8f)", Step: "pushing", Since: now.Add(-15 * time.Minute), Failed: "no room left in /home/dev/.attn"},
-			Gap:       &model.HostGap{From: now.Add(-time.Hour), To: now.Add(-50 * time.Minute), Records: 12, Why: "its log passed its cap"},
+			Upgrade: &model.HostUpgrade{To: "v0.4.0 (55cfe8f)", Step: "pushing", Since: now.Add(-15 * time.Minute), Failed: "no room left in /home/dev/.attn"},
+			Gap:     &model.HostGap{From: now.Add(-time.Hour), To: now.Add(-50 * time.Minute), Records: 12, Why: "its log passed its cap"},
 		},
 		{
 			Name: "lab", Kind: model.HostKindSSH, State: model.HostOffline, Since: now.Add(-10 * time.Minute), SSH: "lab-alias",
