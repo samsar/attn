@@ -225,16 +225,16 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 		}
 		// A run placed skipped hasn't ended.
 		if a.run != "" && !s.strays[a.run] {
-			on := s.reachOf(a.rec.Host)
+			on := s.reachOf(a.rec.Host, a.rec.Harness)
 			if !on.answers {
 				next[id] = away(a, on.host, s.answeredAt[a.rec.Host])
 				continue
 			}
 			a = a.back()
 			switch {
-			case on.host.Stale:
+			case on.host.StaleFor(a.rec.Harness):
 				// Its node answers but hasn't looked: it just started and shows
-				// no runs yet.
+				// none of the harness's runs yet.
 				next[id] = asUnknown(a, notLooked(on.host))
 				continue
 			case s.observes(a.rec):

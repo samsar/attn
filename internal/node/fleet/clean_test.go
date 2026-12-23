@@ -45,10 +45,17 @@ func TestCleanRun(t *testing.T) {
 	}
 }
 
+// evil is a node that runs a harness of the test's name.
+type evil struct{ node.Node }
+
+func (evil) Info() node.Info {
+	return node.Info{Harnesses: []node.HarnessInfo{{ID: "\x1b[2Jevil"}}}
+}
+
 // named, the one path every remote run takes, cleans the fields the CLI
 // prints, including the ones state copies into an agent.
 func TestNamedCleansRemoteFields(t *testing.T) {
-	f := New(nil, model.Host{Name: "box"}, slog.New(slog.DiscardHandler))
+	f := New(evil{}, model.Host{Name: "box"}, slog.New(slog.DiscardHandler))
 	r := node.Run{
 		Key: "pid:1:1", Harness: "\x1b[2Jevil", Kind: "k\x1b", Name: "n\x1b", Cwd: "/c\x1b", Detail: "d\x1b", Version: "v\x1b",
 		Activity: model.Activity("a\x1b"), Because: model.Because("b\x1b"),

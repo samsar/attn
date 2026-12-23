@@ -136,7 +136,7 @@ func (s *State) cantReply(a agent) string {
 	case a.machine != "":
 		// Shown as it was while its host sleeps, but out of reach: the host's
 		// own words say why.
-		return cmp.Or(s.reachOf(a.rec.Host).host.Why, a.rec.Host+" isn't answering")
+		return cmp.Or(s.reachOf(a.rec.Host, a.rec.Harness).host.Why, a.rec.Host+" isn't answering")
 	case !s.hooked(a.rec) && s.remote(a):
 		return "attn's hooks aren't in Claude's settings on " + a.rec.Host + ", and they are how Claude says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
 	case !s.hooked(a.rec):

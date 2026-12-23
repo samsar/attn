@@ -39,6 +39,8 @@ var contractErrors = []struct {
 	{"no-run", node.ErrNoRun, http.StatusNotFound},
 	{"no-folder", node.ErrNoFolder, http.StatusNotFound},
 	{"no-harness", node.ErrNoHarness, http.StatusConflict},
+	{"not-installed", node.ErrNotInstalled, http.StatusConflict},
+	{"no-hooks", node.ErrNoHooks, http.StatusConflict},
 	{"cant-start", node.ErrCantStart, http.StatusConflict},
 	{"cant-begin", node.ErrCantBegin, http.StatusConflict},
 	{"exited", node.ErrExited, http.StatusConflict},

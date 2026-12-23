@@ -63,6 +63,9 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	if b, ok := part[harness.Begins](n, spec.Harness); ok && spec.Resume == "" && spec.Begin == "" {
 		spec.Begin = b.NewSession()
 	}
+	if err := n.putHooks(ctx, spec); err != nil {
+		return node.Started{}, err
+	}
 	run, err := n.runSpec(spec)
 	if err != nil {
 		return node.Started{}, err

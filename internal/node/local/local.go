@@ -122,10 +122,7 @@ type Node struct {
 	reads     singleflight.Group
 
 	runtime Runtime
-	// served is Options.Served; signIn asks a served node to read each
-	// harness's sign-in again (cap 1).
-	served *Served
-	signIn chan struct{}
+	served  *Served // Options.Served
 	// Only the observation loop touches the fields below (host.go).
 	// hosted maps run key to the runtime's run id, "" for runs it doesn't
 	// host; shown maps run id to where a terminal showed it at the last
@@ -153,9 +150,12 @@ type watch struct {
 	served      harness.Served
 	versioned   harness.Versioned
 	authed      harness.Authed
+	connected   harness.Connected
 	transcripts harness.Transcripts
 	rules       harness.Rules
 	log         *slog.Logger
+	// signIn asks a served node to read the harness's sign-in again.
+	signIn chan struct{}
 
 	// health excludes staleness and hook health, which Snapshot judges.
 	health node.HarnessHealth
@@ -208,12 +208,14 @@ func newWatch(h harness.Harness, log *slog.Logger) *watch {
 		ending:    map[string]ending{},
 		ended:     map[string]ended{},
 		said:      map[string]saidExit{},
+		signIn:    make(chan struct{}, 1),
 	}
 	w.hooked, _ = h.(harness.Hooked)
 	w.reported, _ = h.(harness.Reported)
 	w.served, _ = h.(harness.Served)
 	w.versioned, _ = h.(harness.Versioned)
 	w.authed, _ = h.(harness.Authed)
+	w.connected, _ = h.(harness.Connected)
 	if w.hooked != nil {
 		w.rules = w.hooked.Rules()
 	}
@@ -261,7 +263,6 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		samples:    map[string]sample{},
 		runtime:    opts.Runtime,
 		served:     opts.Served,
-		signIn:     make(chan struct{}, 1),
 		hosted:     map[string]string{},
 		args:       map[string]runArgs{},
 	}
@@ -345,7 +346,7 @@ func (n *Node) Run(ctx context.Context) error {
 	if n.served != nil {
 		var signIns sync.WaitGroup
 		defer signIns.Wait()
-		signIns.Go(func() { n.watchSignIn(ctx) })
+		signIns.Go(func() { n.watchSignIns(ctx) })
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -509,6 +510,9 @@ func (w *watch) take(l look) {
 	h.WarmingUntil = time.Time{}
 	wasFailing := h.ConsecutiveFailures > 0
 	if l.err == nil {
+		if h.Missing() && l.obs.Path != "" {
+			signal(w.signIn) // installed since it was last asked
+		}
 		h.LastSuccess, h.ConsecutiveFailures, h.FailingSince, h.LastError = l.end, 0, time.Time{}, ""
 		h.Skipped, h.Ignored, h.Path, h.Version, h.ServerVersion = l.obs.Skipped, l.obs.Ignored, l.obs.Path, l.version, l.obs.ServerVersion
 		w.follow(l.obs.Runs, l.start)

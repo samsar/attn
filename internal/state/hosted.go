@@ -899,7 +899,7 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 	now = stamp(now)
 	var out []Resume
 	for _, op := range s.openResumes() {
-		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID)).answers {
+		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID), s.hosted[op.RunID].Harness).answers {
 			continue
 		}
 		delete(s.left, op.ID)
@@ -929,7 +929,7 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 // answers now, for OpenResumes to hand out. Callers hold mu.
 func (s *State) leftWaiting() bool {
 	for _, op := range s.resuming {
-		if s.left[op.ID] && s.reachOf(s.hostOfRun(op.RunID)).answers {
+		if s.left[op.ID] && s.reachOf(s.hostOfRun(op.RunID), s.hosted[op.RunID].Harness).answers {
 			return true
 		}
 	}

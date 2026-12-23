@@ -257,12 +257,30 @@ func (r *Remote) harnesses() []model.HostHarness {
 	for _, hi := range r.hello.Info.Harnesses {
 		health := r.snap.Health.Harness(hi.ID)
 		hh := model.HostHarness{ID: hi.ID, Name: hi.Name, Version: textutil.Clean(health.Version, maxWordRunes),
-			Method: textutil.Clean(health.Method, maxWordRunes), Hooks: health.Hooks.Installed}
+			ServerVersion: textutil.Clean(health.ServerVersion, maxWordRunes), Missing: health.Missing(),
+			Method: textutil.Clean(health.Method, maxWordRunes), Accounts: accounts(health.Accounts), Hooks: health.Hooks.Installed}
 		if health.SignedIn != nil {
 			signedIn := *health.SignedIn
 			hh.SignedIn = &signedIn
 		}
 		out = append(out, hh)
+	}
+	return out
+}
+
+// maxConnectedTo caps what a host's accounts are said to be connected to.
+const maxConnectedTo = 32
+
+// accounts is a, as a node said, its words cleaned; nil for none said.
+func accounts(a *model.HostAccounts) *model.HostAccounts {
+	if a == nil {
+		return nil
+	}
+	out := &model.HostAccounts{Count: max(a.Count, 0)}
+	for _, to := range a.To[:min(len(a.To), maxConnectedTo)] {
+		if to = textutil.Clean(to, maxWordRunes); to != "" {
+			out.To = append(out.To, to)
+		}
 	}
 	return out
 }

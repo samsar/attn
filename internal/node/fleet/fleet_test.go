@@ -38,9 +38,14 @@ type fakeNode struct {
 	watched []bool
 }
 
+// newFake is a node of snap; this Mac's runs Claude and OpenCode.
 func newFake(name string, snap node.Snapshot) *fakeNode {
-	return &fakeNode{name: name, snap: snap, changed: make(chan struct{}, 1),
+	f := &fakeNode{name: name, snap: snap, changed: make(chan struct{}, 1),
 		status: model.Host{Name: name, Kind: model.HostKindExec, State: model.HostConnected}}
+	if name == model.HostLocal {
+		f.harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "opencode"}}
+	}
+	return f
 }
 
 func (f *fakeNode) called(call string) {
@@ -179,7 +184,7 @@ func boxRun() node.Run {
 
 func sameHost(a, b node.Host) bool {
 	return a.Name == b.Name && a.Answering == b.Answering && a.Since.Equal(b.Since) && a.Why == b.Why && a.Stale == b.Stale &&
-		slices.Equal(a.Harnesses, b.Harnesses) && a.ReadAt.Equal(b.ReadAt) && a.Provider == b.Provider && a.Machine == b.Machine &&
+		slices.Equal(a.StaleIn, b.StaleIn) && slices.Equal(a.Hooked, b.Hooked) && slices.Equal(a.Harnesses, b.Harnesses) && a.ReadAt.Equal(b.ReadAt) && a.Provider == b.Provider && a.Machine == b.Machine &&
 		a.MachineSince.Equal(b.MachineSince)
 }
 
@@ -227,11 +232,75 @@ func TestSnapshot(t *testing.T) {
 	if snap.Health.Interval != 2*time.Second || len(snap.Usage) != 1 {
 		t.Errorf("health %+v, usage %+v: want the local node's", snap.Health, snap.Usage)
 	}
-	if len(snap.Hosts) != 1 || !sameHost(snap.Hosts[0], node.Host{Name: "box", Answering: true, Stale: true, Harnesses: []string{"claude", "opencode"}}) {
+	if len(snap.Hosts) != 1 || !sameHost(snap.Hosts[0], node.Host{Name: "box", Answering: true, Stale: true, StaleIn: []string{"claude"}, Harnesses: []string{"claude", "opencode"}}) {
 		t.Errorf("hosts %+v", snap.Hosts)
 	}
 	if _, ok := local.snap.Exits["box/pid:42:1791858000000000"]; ok {
 		t.Error("the fleet wrote into the local node's exits")
+	}
+}
+
+// An OpenCode session on a host is taken by its key, and while the host's
+// view of one harness is stale only that one is said to be. Of a harness this
+// Mac's node doesn't run, switched off in config.yaml, attn takes nothing
+// from any host: no run, sign of it, or record.
+func TestAHostsHarnesses(t *testing.T) {
+	looked := time.Unix(1791858000, 0)
+	runs := []node.Run{{Key: "pid:1:1", Harness: "claude"}, {Key: "opencode:ses_0a1B_x", Harness: "opencode"}, {Key: "opencode:ses_../x", Harness: "opencode"}}
+	health := node.Health{Harnesses: []node.HarnessHealth{
+		{Harness: "claude", LastSuccess: looked, Hooks: model.Hooks{Installed: true}},
+		{Harness: "opencode", Hooks: model.Hooks{Installed: true}},
+	}}
+	both := []node.HarnessInfo{{ID: "claude"}, {ID: "opencode"}}
+	tests := []struct {
+		name string
+		here []node.HarnessInfo
+		runs []string
+		want node.Host
+	}{
+		{"both", both, []string{"box/pid:1:1", "box/opencode:ses_0a1B_x"},
+			node.Host{Name: "box", Answering: true, StaleIn: []string{"opencode"}, Harnesses: []string{"claude", "opencode"}, Hooked: []string{"claude", "opencode"}}},
+		{"OpenCode off here", both[:1], []string{"box/pid:1:1"},
+			node.Host{Name: "box", Answering: true, Harnesses: []string{"claude"}, Hooked: []string{"claude"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keys := func(runs []node.Run) (keys []string) {
+				for _, r := range runs {
+					keys = append(keys, r.Key)
+				}
+				return keys
+			}
+			local := newFake(model.HostLocal, node.Snapshot{})
+			local.harnesses = tt.here
+			box := &logging{fakeNode: newFake("box", node.Snapshot{Runs: runs, Health: health})}
+			box.harnesses = both
+			box.status.Harnesses = []model.HostHarness{{ID: "claude"}, {ID: "opencode"}}
+			box.shownAs = node.Host{Name: "box", Answering: true, StaleIn: node.StaleIn(health), Harnesses: []string{"claude", "opencode"}, Hooked: []string{"claude", "opencode"}}
+			box.shownSnap = box.snap
+			box.held = []node.HostRecord{{Runs: runs}}
+			f := fleet.New(local, self, discard)
+			f.Hold(box)
+			snap := f.Snapshot()
+			if got := keys(snap.Runs); !slices.Equal(got, tt.runs) || !sameHost(snap.Hosts[0], tt.want) {
+				t.Errorf("runs %q of %+v, want %q of %+v", got, snap.Hosts[0], tt.runs, tt.want)
+			}
+			rec := f.Pending()[0]
+			if got := keys(rec.Runs); !slices.Equal(got, tt.runs) || !slices.Equal(rec.Harnesses, tt.want.Harnesses) || !slices.Equal(rec.Hooked, tt.want.Hooked) {
+				t.Errorf("record %+v, want the runs %q", rec, tt.runs)
+			}
+			if shown := f.Hosts()[1].Harnesses; len(shown) != len(tt.here) {
+				t.Errorf("the host shows %+v, want %d harnesses", shown, len(tt.here))
+			}
+
+			plain := newFake("box", box.snap)
+			plain.harnesses = both
+			f = fleet.New(local, self, discard)
+			f.Hold(plain)
+			if snap := f.Snapshot(); !slices.Equal(keys(snap.Runs), tt.runs) || !sameHost(snap.Hosts[0], tt.want) {
+				t.Errorf("a host without a log: %+v, want %+v", snap.Hosts[0], tt.want)
+			}
+		})
 	}
 }
 

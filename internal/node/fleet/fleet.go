@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,11 +20,11 @@ import (
 )
 
 // madeByANode matches the run keys a node makes: a process's
-// (node.ProcessKey) and a background job's. Any other key from a host is
-// dropped. madeRunID matches the run ids attn makes (state.RunID); a host's
+// (node.ProcessKey), a background job's and an OpenCode session's. Any other
+// key from a host is dropped. madeRunID matches the run ids attn makes (state.RunID); a host's
 // run with any other is shown as one attn doesn't host.
 var (
-	madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64})$`)
+	madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64}|opencode:ses_[A-Za-z0-9_]{1,100})$`)
 	madeRunID   = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
 )
 
@@ -54,8 +55,11 @@ type logReader interface {
 // Fleet is the local node plus its remote hosts. Call Hold for every host
 // before Run; every other method is safe for concurrent use.
 type Fleet struct {
-	local   node.Node
-	self    model.Host
+	local node.Node
+	self  model.Host
+	// takes is the ids of the harnesses this Mac's node runs: attn takes
+	// nothing of any other from a host, one switched off here included.
+	takes   []string
 	members []Member
 	byName  map[string]Member
 	log     *slog.Logger
@@ -74,7 +78,7 @@ type Fleet struct {
 // as self.
 func New(local node.Node, self model.Host, log *slog.Logger) *Fleet {
 	return &Fleet{
-		local: local, self: self, byName: map[string]Member{}, log: log,
+		local: local, self: self, takes: local.Info().HarnessIDs(), byName: map[string]Member{}, log: log,
 		changed: make(chan struct{}, 1), claims: map[string]string{}, known: map[string]string{}, odd: map[string]bool{},
 	}
 }
@@ -124,14 +128,22 @@ func (f *Fleet) For(host string) (node.Node, bool) {
 	return m, ok
 }
 
-// Hosts returns every host, local first, as GET /v1/hosts shows them.
+// Hosts returns every host, local first, as GET /v1/hosts shows them, each
+// with the harnesses attn takes from it.
 func (f *Fleet) Hosts() []model.Host {
 	hosts := make([]model.Host, 0, 1+len(f.members))
 	hosts = append(hosts, f.self)
 	for _, m := range f.members {
-		hosts = append(hosts, m.Status())
+		h := m.Status()
+		h.Harnesses = slices.DeleteFunc(slices.Clone(h.Harnesses), func(hh model.HostHarness) bool { return !slices.Contains(f.takes, hh.ID) })
+		hosts = append(hosts, h)
 	}
 	return hosts
+}
+
+// taken is those of ids that attn takes from a host.
+func (f *Fleet) taken(ids []string) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !slices.Contains(f.takes, id) })
 }
 
 // Info returns the local node's handshake.
@@ -141,7 +153,8 @@ func (f *Fleet) Info() node.Info { return f.local.Info() }
 // answering host, keys and run ids named with the host's prefix, so a
 // call naming one goes to that host. Health and usage are the local
 // node's. A host with a log answers only once its pending records have
-// been taken, so its runs are never ahead of them.
+// been taken, so its runs are never ahead of them. Each host is shown with
+// the harnesses attn takes from it alone.
 func (f *Fleet) Snapshot() node.Snapshot {
 	snap := f.local.Snapshot()
 	snap.Exits, snap.Prompts = maps.Clone(snap.Exits), maps.Clone(snap.Prompts)
@@ -152,7 +165,7 @@ func (f *Fleet) Snapshot() node.Snapshot {
 		snap.Prompts = map[string][]node.Prompt{}
 	}
 	for _, m := range f.members {
-		h, theirs := shown(m)
+		h, theirs := f.shown(m)
 		if h.Answering {
 			snap.Runs = append(snap.Runs, f.named(m.Name(), theirs.Runs)...)
 			f.exitsOn(m.Name(), theirs.Exits, snap.Exits)
@@ -170,10 +183,12 @@ func (f *Fleet) Snapshot() node.Snapshot {
 // shown returns m's host view and, while it answers, its snapshot, from
 // its log reader if it has one, else from its status and Snapshot. Its
 // provider and machine are always its status's: a member that wraps a log
-// reader may know the machine where the reader doesn't.
-func shown(m Member) (node.Host, node.Snapshot) {
+// reader may know the machine where the reader doesn't. Its harnesses are
+// those attn takes from it.
+func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 	if l, ok := m.(logReader); ok {
 		h, theirs := l.Shown()
+		h.Harnesses, h.Hooked, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Hooked), f.taken(h.StaleIn)
 		st := m.Status()
 		h.Provider, h.Machine, h.MachineSince = st.Provider, st.MachineState, st.MachineSince
 		return h, theirs
@@ -185,18 +200,20 @@ func shown(m Member) (node.Host, node.Snapshot) {
 		return h, node.Snapshot{}
 	}
 	theirs := m.Snapshot()
-	h.Stale, h.Harnesses, h.Hooked = node.Stale(theirs.Health), m.Info().HarnessIDs(), theirs.Health.HookedIn()
+	h.Stale, h.StaleIn = node.Stale(theirs.Health), f.taken(node.StaleIn(theirs.Health))
+	h.Harnesses, h.Hooked = f.taken(m.Info().HarnessIDs()), f.taken(theirs.Health.HookedIn())
 	return h, theirs
 }
 
 // named rewrites host's runs as Snapshot shows them: keys and run ids
 // (including pane and StartedBy) prefixed with the host, fields about this
-// Mac's terminals cleared, runs with keys no node makes dropped, and run
-// ids attn doesn't make cleared, with where they were attached.
+// Mac's terminals cleared, runs with keys no node makes, or of a harness attn
+// doesn't take, dropped, and run ids attn doesn't make cleared, with where
+// they were attached.
 func (f *Fleet) named(host string, runs []node.Run) []node.Run {
 	out := make([]node.Run, 0, len(runs))
 	for _, r := range runs {
-		if !f.made(host, r.Key) {
+		if !slices.Contains(f.takes, r.Harness) || !f.made(host, r.Key) {
 			continue
 		}
 		r.Key, r.Host = node.OnHost(host, r.Key), host
@@ -257,7 +274,7 @@ func (f *Fleet) Pending() []node.HostRecord {
 		if !ok {
 			continue
 		}
-		harnesses, hooked := m.Info().HarnessIDs(), m.Snapshot().Health.HookedIn()
+		harnesses, hooked := f.taken(m.Info().HarnessIDs()), f.taken(m.Snapshot().Health.HookedIn())
 		for _, rec := range l.Pending() {
 			exits := map[string]model.Exit{}
 			f.exitsOn(m.Name(), rec.Exits, exits)

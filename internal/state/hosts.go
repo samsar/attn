@@ -37,51 +37,51 @@ func (s *State) keyOn(host, key string) string {
 	return node.OnHost(host, key)
 }
 
-// reach is how a host's node reaches the state in a snapshot: whether it
-// answers, whether what it shows counts as observed, and what the snapshot
-// says of it.
+// reach is how a host's node reaches the state in a snapshot, for one of its
+// harnesses: whether it answers, whether what it shows of that harness's
+// runs counts as observed, and what the snapshot says of the host.
 type reach struct {
 	answers  bool
 	observed bool
 	host     node.Host
 }
 
-// reachOf returns how host reaches the state in the last snapshot: answering,
-// observed while its view is fresh, or gone from config.yaml, when its runs
+// reachOf returns how host reaches the state for harness in the last
+// snapshot: answering, observed while its node runs harness and its view of it is fresh, or gone from config.yaml, when its runs
 // end. Callers hold mu.
-func (s *State) reachOf(host string) reach {
+func (s *State) reachOf(host, harness string) reach {
 	switch {
 	case host == s.opts.NodeID:
 		return reach{answers: true, observed: true}
 	case s.taking != nil && host == s.taking.Name:
-		return reach{answers: true, observed: true, host: *s.taking}
+		return reach{answers: true, observed: slices.Contains(s.taking.Harnesses, harness), host: *s.taking}
 	}
 	for _, h := range s.hosts {
 		if h.Name == host {
-			return reach{answers: h.Answering, observed: h.Answering && !h.Stale, host: h}
+			return reach{answers: h.Answering, observed: h.Answering && !h.StaleFor(harness) && slices.Contains(h.Harnesses, harness), host: h}
 		}
 	}
 	return reach{answers: true, observed: s.observingAny()}
 }
 
 // observes reports whether the last snapshot observes rec's agent, so what it
-// shows counts as a change: by harness on this Mac (observing), by host view
-// elsewhere (reachOf). Callers hold mu.
+// shows counts as a change: its harness's view on this Mac (observing) or its
+// host (reachOf) is fresh. Callers hold mu.
 func (s *State) observes(rec store.Agent) bool {
 	if rec.Host == s.opts.NodeID {
 		return s.observing(rec.Harness)
 	}
-	return s.reachOf(rec.Host).observed
+	return s.reachOf(rec.Host, rec.Harness).observed
 }
 
 // viewStale reports whether what the last snapshot shows of rec's agent's run
-// stands for no change: its harness's view is stale on this Mac, or its
-// host's view is stale or missing. Callers hold mu.
+// stands for no change: its harness's view is stale, or its host's is
+// missing. Callers hold mu.
 func (s *State) viewStale(rec store.Agent) bool {
 	if rec.Host == s.opts.NodeID {
 		return s.healthOf(rec.Harness).Stale
 	}
-	return !s.reachOf(rec.Host).observed
+	return !s.reachOf(rec.Host, rec.Harness).observed
 }
 
 // runsHarness reports whether host's node runs harness per its handshake:
@@ -109,7 +109,7 @@ func (s *State) hooked(rec store.Agent) bool {
 	if rec.Host == s.opts.NodeID {
 		return s.healthOf(rec.Harness).Hooks.Installed
 	}
-	return slices.Contains(s.reachOf(rec.Host).host.Hooked, rec.Harness)
+	return slices.Contains(s.reachOf(rec.Host, rec.Harness).host.Hooked, rec.Harness)
 }
 
 // asUnknown returns a, an agent its host doesn't show, as shown meanwhile:

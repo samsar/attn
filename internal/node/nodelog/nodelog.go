@@ -8,8 +8,9 @@
 // from a view, and hooks are merged with polling on the node. A record is
 // made when a run appears or goes, gains an exit, or changes in a field the
 // Mac derives events or intents from (Changed); other changes wait for the
-// next record or the snapshot. Only non-stale views are logged (node.Stale),
-// so a stale spell writes nothing and the change across it is logged once.
+// next record or the snapshot. Only non-stale views are logged, each
+// harness's alone (node.StaleIn), so a stale spell writes nothing and the
+// change across it is logged once.
 //
 // The daemon's own node keeps no log: it has no stream to drop.
 package nodelog
@@ -241,14 +242,15 @@ func (l *Log) Snapshot() node.Snapshot {
 }
 
 // take logs snap's view as a record when it isn't stale and differs in a
-// field records are made for. A failed write is warned about once and
+// field records are made for. The runs of a harness whose own view is stale
+// stay as last logged. A failed write is warned about once and
 // retried at the next change while the node keeps serving; the record that
 // finally lands carries the gap. Callers hold mu.
 func (l *Log) take(snap node.Snapshot) {
 	if node.Stale(snap.Health) {
 		return
 	}
-	rec, changed := diff(l.view, snap)
+	rec, changed := diff(l.view, snap, node.StaleIn(snap.Health))
 	if !changed {
 		return
 	}
@@ -276,9 +278,10 @@ func (l *Log) take(snap node.Snapshot) {
 
 // diff is the record that takes view to snap's: each run that appeared,
 // changed (Changed) or gained an exit, whole but without its permission
-// request (lessWants); each run that went; and their exits. changed is false
-// when there is nothing to record.
-func diff(view node.View, snap node.Snapshot) (rec node.Record, changed bool) {
+// request (lessWants); each run that went; and their exits. The runs of the
+// harnesses in stale neither changed nor went. changed is false when there is
+// nothing to record.
+func diff(view node.View, snap node.Snapshot, stale []string) (rec node.Record, changed bool) {
 	was := make(map[string]node.Run, len(view.Runs))
 	for _, r := range view.Runs {
 		was[r.Key] = r
@@ -287,6 +290,9 @@ func diff(view node.View, snap node.Snapshot) (rec node.Record, changed bool) {
 	live := make(map[string]bool, len(snap.Runs))
 	for _, r := range snap.Runs {
 		live[r.Key] = true
+		if slices.Contains(stale, r.Harness) {
+			continue
+		}
 		r = lessWants(r)
 		exit := snap.Exits[r.Key]
 		old, known := was[r.Key]
@@ -299,7 +305,7 @@ func diff(view node.View, snap node.Snapshot) (rec node.Record, changed bool) {
 		}
 	}
 	for _, r := range view.Runs {
-		if live[r.Key] {
+		if live[r.Key] || slices.Contains(stale, r.Harness) {
 			continue
 		}
 		rec.Gone = append(rec.Gone, r.Key)
