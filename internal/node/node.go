@@ -717,24 +717,28 @@ type Page struct {
 // taken, each run that appeared or changed (whole, minus what a permission
 // request asks for, since the log is on disk), each run that went (by key),
 // and the exits its hooks reported for either. A log's first record is the
-// node's whole view. Gap says the node couldn't log for a while before it.
+// node's whole view. Unseen is the harnesses, by id, whose runs the node
+// hasn't read since the log began, so that their absence says nothing. Gap
+// says the node couldn't log for a while before it.
 type Record struct {
-	Seq   uint64
-	At    time.Time
-	Runs  []Run
-	Gone  []string
-	Exits map[string]model.Exit
-	Gap   *Gap
+	Seq    uint64
+	At     time.Time
+	Runs   []Run
+	Gone   []string
+	Exits  map[string]model.Exit
+	Unseen []string `json:",omitempty"`
+	Gap    *Gap
 }
 
 // View is a node's runs as its log has them through record Seq, taken at
 // At: each run as the last record holding it showed it, sorted by key, and
-// their exits.
+// their exits, and the harnesses not seen through it (Record.Unseen).
 type View struct {
-	Seq   uint64
-	At    time.Time
-	Runs  []Run
-	Exits map[string]model.Exit
+	Seq    uint64
+	At     time.Time
+	Runs   []Run
+	Exits  map[string]model.Exit
+	Unseen []string `json:",omitempty"`
 }
 
 // Fold returns v with r applied: r's runs replace theirs, gone runs are
@@ -751,7 +755,7 @@ func (v View) Fold(r Record) View {
 	for _, key := range r.Gone {
 		delete(runs, key)
 	}
-	out := View{Seq: r.Seq, At: r.At, Runs: make([]Run, 0, len(runs)), Exits: map[string]model.Exit{}}
+	out := View{Seq: r.Seq, At: r.At, Runs: make([]Run, 0, len(runs)), Exits: map[string]model.Exit{}, Unseen: r.Unseen}
 	for _, key := range slices.Sorted(maps.Keys(runs)) {
 		out.Runs = append(out.Runs, runs[key])
 	}
@@ -801,11 +805,13 @@ type Position struct {
 // position in its epoch (it lost records, e.g. a restored disk), so this
 // position replaces the committed one though it lies before it. Harnesses
 // lists the host node's harness ids from its handshake, Hooked those that
-// run attn's hooks, as its node last said.
+// run attn's hooks, as its node last said, and StaleIn those the log hadn't
+// seen by this record, whose runs it says nothing of.
 type HostRecord struct {
 	Host      string
 	Harnesses []string
 	Hooked    []string
+	StaleIn   []string
 	Position  Position
 	Base      bool
 	Rewound   bool

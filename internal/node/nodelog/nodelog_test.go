@@ -265,12 +265,49 @@ func TestAHarnessWhoseViewDoesntStand(t *testing.T) {
 		t.Fatalf("%d records, want %d: %+v", len(recs), len(want), recs)
 	}
 	for i, rec := range recs {
+		if unseen := i == 0; slices.Contains(rec.Unseen, model.HarnessOpenCode) != unseen {
+			t.Errorf("record %d: unseen %q; want OpenCode there %v", i, rec.Unseen, unseen)
+		}
 		if !slices.Equal(keys(rec.Runs), want[i]) || len(rec.Gone) != 0 {
 			t.Errorf("record %d: %q, gone %q; want %q", i, keys(rec.Runs), rec.Gone, want[i])
 		}
 	}
 	if len(recs) == 4 && recs[3].Runs[0].Activity != model.ActivityNeedsYou {
 		t.Errorf("once it stands: %+v", recs[3].Runs[0])
+	}
+}
+
+// A harness a log has no view of yet is named in its records and its view
+// until it is first read, which is a record even where nothing of it runs:
+// its runs' absence from the ones before says nothing.
+func TestAHarnessALogHasntSeen(t *testing.T) {
+	n, dir := newFake(), t.TempDir()
+	health := func(opencode node.HarnessHealth) node.Health {
+		opencode.Harness = model.HarnessOpenCode
+		return node.Health{Harnesses: []node.HarnessHealth{looked.Harnesses[0], opencode}}
+	}
+	l := open(t, n, dir, Options{})
+	unread, read := health(node.HarnessHealth{}), health(node.HarnessHealth{LastSuccess: time.Unix(1791858000, 0)})
+	for _, step := range []struct {
+		health node.Health
+		doing  model.Activity
+	}{{unread, model.ActivityRunning}, {unread, model.ActivityNeedsYou}, {read, model.ActivityNeedsYou}, {unread, model.ActivityRunning}} {
+		n.show(nil, run("pid:1:1", step.doing))
+		n.health(step.health)
+		l.Snapshot()
+	}
+	var unseen [][]string
+	for _, rec := range records(t, l, 0) {
+		unseen = append(unseen, rec.Unseen)
+	}
+	if want := [][]string{{model.HarnessOpenCode}, {model.HarnessOpenCode}, nil, nil}; !reflect.DeepEqual(unseen, want) {
+		t.Errorf("unseen in each record: %q, want %q", unseen, want)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if again := open(t, n, dir, Options{}); len(again.view.Unseen) != 0 || again.view.Seq != 4 {
+		t.Errorf("opened again: %+v", again.view)
 	}
 }
 

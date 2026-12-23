@@ -408,3 +408,39 @@ func TestNodeInstallKeepsTheHooks(t *testing.T) {
 		t.Errorf("install.json %+v; want its hooks as %+v", r, before)
 	}
 }
+
+// A plugin of this home's that install.json doesn't name, as one written by
+// an attn that knew no OpenCode doesn't, is recorded and brought up to the
+// build; another attn's is not this one's to record.
+func TestNodeInstallRecordsItsPlugin(t *testing.T) {
+	x := newHostHome(t)
+	sd := (&fakeSystemd{}).systemd(t, false, false)
+	config := filepath.Join(t.TempDir(), "opencode")
+	t.Setenv("OPENCODE_CONFIG_DIR", config)
+	if _, _, err := opencode.PutPlugin(config, "/opt/other/attn"); err != nil {
+		t.Fatal(err)
+	}
+	one := x.build(t, "one")
+	if _, err := InstallNode(t.Context(), x.options(one, sd)); err != nil || x.record(t).Plugin != "" {
+		t.Fatalf("another attn's: %+v, %v", x.record(t), err)
+	}
+	if _, err := opencode.UninstallPlugin(config); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := opencode.PutPlugin(config, x.h.Bin()); err != nil {
+		t.Fatal(err)
+	}
+	server := filepath.Join(opencode.PluginDir(config), "server.js")
+	b, err := os.ReadFile(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, server, string(b)+"// an older build's\n")
+	in, err := InstallNode(t.Context(), x.options(one, sd))
+	if err != nil || !slices.Contains(in.Changed, "brought attn's plugin in OpenCode up to this build") {
+		t.Errorf("install = %+v, %v", in, err)
+	}
+	if r := x.record(t); r.Plugin != hostinstall.HooksAttn || r.PluginIn != config {
+		t.Errorf("install.json %+v; want attn's plugin in %s", r, config)
+	}
+}

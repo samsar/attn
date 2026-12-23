@@ -287,6 +287,20 @@ func TestDaemonHarnesses(t *testing.T) {
 	}
 }
 
+// A host's node runs OpenCode beside Claude where attn installed itself,
+// whose plugin runs the attn there, and Claude alone anywhere else.
+func TestHostHarnesses(t *testing.T) {
+	for _, installed := range []bool{true, false} {
+		reg := hostHarnesses(config.Harnesses{}, func(string) string { return "" }, home.Home{Path: t.TempDir()}, t.TempDir(), &hostNode{installed: installed}, slog.New(slog.DiscardHandler))
+		if _, runs := reg.Get(opencode.ID); runs != installed {
+			t.Errorf("installed %v: runs OpenCode %v", installed, runs)
+		}
+		if _, runs := reg.Get(claude.ID); !runs {
+			t.Errorf("installed %v: doesn't run Claude", installed)
+		}
+	}
+}
+
 // The daemon takes harnesses: whenever that section reads well, even if
 // another doesn't (a typo in keys: leaves claude as configured), and
 // attn's defaults when harnesses: itself has a problem.

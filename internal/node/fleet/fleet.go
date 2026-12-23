@@ -278,7 +278,8 @@ func (f *Fleet) Pending() []node.HostRecord {
 		for _, rec := range l.Pending() {
 			exits := map[string]model.Exit{}
 			f.exitsOn(m.Name(), rec.Exits, exits)
-			rec.Host, rec.Harnesses, rec.Hooked, rec.Runs, rec.Exits = m.Name(), harnesses, hooked, f.named(m.Name(), rec.Runs), exits
+			rec.Host, rec.Harnesses, rec.Hooked, rec.StaleIn = m.Name(), harnesses, hooked, f.taken(rec.StaleIn)
+			rec.Runs, rec.Exits = f.named(m.Name(), rec.Runs), exits
 			out = append(out, rec)
 		}
 	}

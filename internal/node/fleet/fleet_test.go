@@ -278,7 +278,7 @@ func TestAHostsHarnesses(t *testing.T) {
 			box.status.Harnesses = []model.HostHarness{{ID: "claude"}, {ID: "opencode"}}
 			box.shownAs = node.Host{Name: "box", Answering: true, StaleIn: node.StaleIn(health), Harnesses: []string{"claude", "opencode"}, Hooked: []string{"claude", "opencode"}}
 			box.shownSnap = box.snap
-			box.held = []node.HostRecord{{Runs: runs}}
+			box.held = []node.HostRecord{{Runs: runs, StaleIn: node.StaleIn(health)}}
 			f := fleet.New(local, self, discard)
 			f.Hold(box)
 			snap := f.Snapshot()
@@ -286,7 +286,7 @@ func TestAHostsHarnesses(t *testing.T) {
 				t.Errorf("runs %q of %+v, want %q of %+v", got, snap.Hosts[0], tt.runs, tt.want)
 			}
 			rec := f.Pending()[0]
-			if got := keys(rec.Runs); !slices.Equal(got, tt.runs) || !slices.Equal(rec.Harnesses, tt.want.Harnesses) || !slices.Equal(rec.Hooked, tt.want.Hooked) {
+			if got := keys(rec.Runs); !slices.Equal(got, tt.runs) || !slices.Equal(rec.Harnesses, tt.want.Harnesses) || !slices.Equal(rec.Hooked, tt.want.Hooked) || !slices.Equal(rec.StaleIn, tt.want.StaleIn) {
 				t.Errorf("record %+v, want the runs %q", rec, tt.runs)
 			}
 			if shown := f.Hosts()[1].Harnesses; len(shown) != len(tt.here) {

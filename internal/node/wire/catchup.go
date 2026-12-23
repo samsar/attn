@@ -267,7 +267,7 @@ func (r *Remote) hostRecord(v node.View, exits map[string]model.Exit, base bool)
 	maps.Copy(all, exits)
 	return node.HostRecord{
 		Position: node.Position{Node: r.logs.node, Epoch: r.logs.epoch, Seq: v.Seq, At: v.At.Add(-r.skew)},
-		Base:     base, Runs: v.Runs, Exits: all,
+		Base:     base, Runs: v.Runs, Exits: all, StaleIn: v.Unseen,
 	}
 }
 

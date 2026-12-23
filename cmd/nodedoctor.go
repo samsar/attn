@@ -137,10 +137,12 @@ type hostLook struct {
 	opencode openCodeLook
 }
 
-// openCodeLook is OpenCode on the host: where it is ("" where it isn't) and
+// openCodeLook is OpenCode on the host: whether attn runs its agents here,
+// which it does where it installed itself; where it is ("" where it isn't) and
 // its version; the accounts connected in it; and attn's plugin, the home's,
 // in its config folder.
 type openCodeLook struct {
+	installed     bool
 	path, version string
 	versionErr    error
 	accounts      harness.Accounts
@@ -208,7 +210,7 @@ func lookAtOpenCode(ctx context.Context, h home.Home, path string, env []string,
 	ctx, cancel := context.WithTimeout(ctx, openCodeWait)
 	defer cancel()
 	getenv := func(name string) string { return lookupEnvIn(env, name) }
-	l := openCodeLook{path: found[0]}
+	l := openCodeLook{installed: daemon.Installed(h), path: found[0]}
 	if l.version, l.versionErr = opencode.VersionOf(ctx, procutil.Run, l.path); l.versionErr != nil || opencode.V2(l.version) {
 		l.accounts, l.accountsErr = opencode.AccountsOf(ctx, procutil.Run,
 			opencode.Asking{Path: l.path, Env: env, Dir: h.Path, Database: opencode.DatabasePath(getenv, userHome)})
@@ -246,6 +248,8 @@ func (l hostLook) openCodeFinding() finding {
 	switch {
 	case o.path == "":
 		return finding{pass, "opencode", "not on the login PATH: " + model.HarnessSite(opencode.ID) + " says how to install it, for its agents here"}
+	case !o.installed:
+		return finding{pass, "opencode", "at " + o.path + "; attn runs its agents only on a host it installed itself on, as attn host add does"}
 	case o.versionErr != nil:
 		where = fmt.Sprintf("%s, which didn't say its version (%v)", o.path, o.versionErr)
 	case !opencode.V2(o.version):

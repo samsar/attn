@@ -253,6 +253,30 @@ func TestABaseAfterARestart(t *testing.T) {
 	}
 }
 
+// A record of a log that hasn't seen a harness yet, as one begun anew while
+// its node can't read OpenCode, ends none of that harness's agents; the
+// first that has seen it does.
+func TestARecordThatHasntSeenAHarness(t *testing.T) {
+	f := newFixture(t)
+	its, other := ofPi(boxRun("pid:7:7", model.ActivityRunning, "")), boxRun("pid:8:8", model.ActivityRunning, "")
+	first := onBoxAt(5, its, other)
+	first.Hosts[0].Harnesses = []string{"claude", pi}
+	f.Apply(first, t0)
+	id, beside := boxed("pid:7:7"), boxed("pid:8:8")
+	ended := func(id string) int { return len(f.rec.eventsOf(id, store.EventRunEnded)) }
+	rec := boxRecord(1, t0.Add(time.Minute))
+	rec.Harnesses, rec.StaleIn, rec.Position.Epoch = []string{"claude", pi}, []string{pi}, "ffffffff"
+	f.take(rec, t0.Add(time.Minute))
+	if ended(id) != 0 || ended(beside) != 1 {
+		t.Errorf("unseen: %d run ended events, the other harness's %d; want 0 and 1", ended(id), ended(beside))
+	}
+	rec.StaleIn, rec.Position.Seq = nil, 2
+	f.take(rec, t0.Add(2*time.Minute))
+	if ended(id) != 1 {
+		t.Errorf("seen, and gone: %d run ended events, want 1", ended(id))
+	}
+}
+
 // A record saying the host's log went back behind the committed position in
 // its epoch replaces that position, its view taken as across a gap; the
 // records after it are taken instead of being skipped up to the old position.

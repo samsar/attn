@@ -54,7 +54,7 @@ func (s *State) reachOf(host, harness string) reach {
 	case host == s.opts.NodeID:
 		return reach{answers: true, observed: true}
 	case s.taking != nil && host == s.taking.Name:
-		return reach{answers: true, observed: slices.Contains(s.taking.Harnesses, harness), host: *s.taking}
+		return reach{answers: true, observed: !s.taking.StaleFor(harness) && slices.Contains(s.taking.Harnesses, harness), host: *s.taking}
 	}
 	for _, h := range s.hosts {
 		if h.Name == host {

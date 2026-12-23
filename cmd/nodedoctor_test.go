@@ -50,7 +50,7 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 		}
 		return oneSpace(b.String())
 	}
-	there := openCodeLook{path: "/home/dev/.opencode/bin/opencode", version: "2.6.7", accounts: harness.Accounts{Models: true},
+	there := openCodeLook{installed: true, path: "/home/dev/.opencode/bin/opencode", version: "2.6.7", accounts: harness.Accounts{Models: true},
 		plugins: "/home/dev/.config/opencode/plugins/attn"}
 	got := said(theVM())
 	for _, want := range []string{
@@ -113,6 +113,8 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 			l.opencode = there
 			l.opencode.accounts, l.opencode.plugin = harness.Accounts{Count: 2, To: []string{"anthropic", "openai"}, Models: true}, opencode.PluginCurrent
 		}, "✓ opencode  opencode 2.6.7 at /home/dev/.opencode/bin/opencode; 2 accounts connected (anthropic, openai); attn's plugin in it\n"},
+		{"OpenCode where attn didn't install itself", func(l *hostLook) { l.opencode = there; l.opencode.installed = false },
+			"✓ opencode  at /home/dev/.opencode/bin/opencode; attn runs its agents only on a host it installed itself on, as attn host add does\n"},
 		{"OpenCode 1", func(l *hostLook) { l.opencode = there; l.opencode.version = "1.4.2" },
 			"! opencode  opencode 1.4.2 at /home/dev/.opencode/bin/opencode isn't OpenCode 2, which attn supports alone: upgrade it\n"},
 		{"OpenCode with no model", func(l *hostLook) { l.opencode = there; l.opencode.accounts = harness.Accounts{} },

@@ -279,8 +279,9 @@ func (l *Log) take(snap node.Snapshot) {
 // diff is the record that takes view to snap's: each run that appeared,
 // changed (Changed) or gained an exit, whole but without its permission
 // request (lessWants); each run that went; and their exits. The runs of the
-// harnesses in stale neither changed nor went. changed is false when there is
-// nothing to record.
+// harnesses in stale neither changed nor went, and one stale ever since the
+// log began is unseen, until a record says it no longer is. changed is false
+// when there is nothing to record.
 func diff(view node.View, snap node.Snapshot, stale []string) (rec node.Record, changed bool) {
 	was := make(map[string]node.Run, len(view.Runs))
 	for _, r := range view.Runs {
@@ -319,7 +320,11 @@ func diff(view node.View, snap node.Snapshot, stale []string) (rec node.Record, 
 	if len(exits) > 0 {
 		rec.Exits = exits
 	}
-	return rec, len(rec.Runs) > 0 || len(rec.Gone) > 0
+	rec.Unseen = stale
+	if view.Seq > 0 {
+		rec.Unseen = slices.DeleteFunc(slices.Clone(view.Unseen), func(id string) bool { return !slices.Contains(stale, id) })
+	}
+	return rec, len(rec.Runs) > 0 || len(rec.Gone) > 0 || len(rec.Unseen) < len(view.Unseen)
 }
 
 // lessWants strips r's permission request before it goes to disk, since a

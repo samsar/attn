@@ -279,7 +279,7 @@ func (e *hooksEdit) takePluginOut() (*hostinstall.Hooked, error) {
 // where rec says it did and it runs the home's attn still, reporting whether
 // that changed it.
 func refreshPlugin(h home.Home, rec *hostinstall.Record) (bool, error) {
-	if rec == nil || rec.Plugin != hostinstall.HooksAttn || !opencode.PluginRuns(rec.PluginIn, h.Bin()) {
+	if rec.Plugin != hostinstall.HooksAttn || !opencode.PluginRuns(rec.PluginIn, h.Bin()) {
 		return false, nil
 	}
 	_, changed, err := opencode.PutPlugin(rec.PluginIn, h.Bin())

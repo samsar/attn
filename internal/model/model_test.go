@@ -322,7 +322,7 @@ func TestAHostsHarnessWords(t *testing.T) {
 		}
 	}
 	box.Kind = HostKindExec
-	if got := box.HarnessFinding(HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7"}); got.Verdict != VerdictWarn || !strings.Contains(got.Text, "attn install hooks, run there in its node's home") {
+	if got := box.HarnessFinding(HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322"}); got.Verdict != VerdictWarn || !strings.Contains(got.Text, "attn install hooks, run there in its node's home") {
 		t.Errorf("a host attn puts nothing on: %+v", got)
 	}
 }

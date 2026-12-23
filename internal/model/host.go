@@ -570,7 +570,7 @@ func (h Host) HarnessFinding(hh HostHarness) Finding {
 	text, verdict := hh.Words(h.Name), VerdictPass
 	switch {
 	case hh.Missing:
-	case hh.ID != HarnessClaude && h.Kind != HostKindExec:
+	case hh.ID != HarnessClaude:
 		text += " · " + hh.PluginWords()
 	case hh.Hooks:
 		text += " · attn's hooks there"
