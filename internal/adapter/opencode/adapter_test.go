@@ -421,6 +421,26 @@ func TestWithoutThePluginAndBeforeItReports(t *testing.T) {
 	}
 }
 
+// A plugin put in after the adapter looked and found none has no TUI from
+// before to wait for: the first agent there shows at once.
+func TestAPluginPutInSinceItStarted(t *testing.T) {
+	path, _ := openCodeDB(t)
+	now := time.Now()
+	a := New(Config{Database: path, ConfigDir: t.TempDir(), Warmup: PluginBeat, Now: func() time.Time { return now }})
+	observe(t, a)
+	files, err := PluginFiles("/opt/test/attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallPlugin(a.cfg.ConfigDir, files); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if _, err := a.Observe(t.Context()); err != nil {
+		t.Errorf("Observe a second in, the plugin just put in: %v", err)
+	}
+}
+
 // A missing database means OpenCode has never run, unless a TUI shows
 // sessions: then the look fails, naming the path, and ends no run (the runs
 // go unknown as the view goes stale). A database of another shape fails.

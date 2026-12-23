@@ -107,7 +107,6 @@ type Config struct {
 type Adapter struct {
 	cfg      Config
 	db       reader
-	started  time.Time
 	versions versions
 	// loginPath is the login shell's PATH as last given (OnHost).
 	loginPath atomic.Pointer[string]
@@ -115,6 +114,10 @@ type Adapter struct {
 	// mu guards what the plugins reported and the last observation's view
 	// of it.
 	mu sync.Mutex
+	// warm is when the plugins in OpenCode as the adapter started have had
+	// time to report; zero once a look found none in it, since a TUI that
+	// loads one later reports as it starts.
+	warm time.Time
 	// tuis and servers are the reporting processes still alive at the last
 	// look, by process key.
 	tuis    map[string]*tui
@@ -230,7 +233,7 @@ func New(cfg Config) *Adapter {
 		cfg:      cfg,
 		versions: versions{run: cfg.Run, now: cfg.Now},
 		db:       reader{path: cfg.Database, log: cfg.Statements},
-		started:  cfg.Now(),
+		warm:     cfg.Now().Add(cfg.Warmup),
 		tuis:     map[string]*tui{},
 		servers:  map[string]*server{},
 		gone:     map[string]model.Exit{},
@@ -520,21 +523,22 @@ func (a *Adapter) Reporting() model.Reporting {
 // shows is an interactive run there; one whose turn continues after its
 // last TUI let it go is a background run until the turn ends. A session no
 // TUI showed (from opencode run) is never a run; a subagent's belongs to
-// its root. Without attn's plugin it sees nothing, and during warmup it
+// its root. Without attn's plugin it sees nothing, and while warm is ahead it
 // returns harness.NotYet. A missing database is empty unless sessions were
 // expected; then, or if it isn't OpenCode 2's or stays locked, Observe fails.
 func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	obs := harness.Observation{Path: a.Path()}
 	if installed, _ := a.plugin(); !installed {
 		a.mu.Lock()
-		a.runs = map[string]run{}
+		a.runs, a.warm = map[string]run{}, time.Time{}
 		a.mu.Unlock()
 		return obs, nil
 	}
-	if warm := a.started.Add(a.cfg.Warmup); a.cfg.Now().Before(warm) {
-		return obs, &harness.NotYet{Why: "waiting for attn's plugins in OpenCode to report, as attn has just started", Until: warm}
-	}
 	a.mu.Lock()
+	if a.cfg.Now().Before(a.warm) {
+		defer a.mu.Unlock()
+		return obs, &harness.NotYet{Why: "waiting for attn's plugins in OpenCode to report, as attn has just started", Until: a.warm}
+	}
 	a.prune()
 	want, expected := a.wanted(), a.expects()
 	a.learned = map[string]string{}
