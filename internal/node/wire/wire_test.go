@@ -36,6 +36,7 @@ type fakeNode struct {
 	send       func(ctx context.Context, run, text string) error
 	transcript func(ctx context.Context) error
 	interrupt  func(ctx context.Context, spec node.InterruptSpec) (bool, error)
+	also       []node.HarnessInfo // the harnesses it runs beside Claude
 
 	changed chan struct{}
 	mu      sync.Mutex
@@ -48,10 +49,10 @@ type fakeNode struct {
 
 func newFakeNode() *fakeNode { return &fakeNode{changed: make(chan struct{}, 1)} }
 
-func (*fakeNode) Info() node.Info {
-	return node.Info{ID: "local", Host: "box-machine", Capabilities: []string{"runs"}, Harnesses: []node.HarnessInfo{
+func (f *fakeNode) Info() node.Info {
+	return node.Info{ID: "local", Host: "box-machine", Capabilities: []string{"runs"}, Harnesses: append([]node.HarnessInfo{
 		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk"}},
-	}}
+	}, f.also...)}
 }
 
 func (f *fakeNode) Snapshot() node.Snapshot {
@@ -280,6 +281,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
 			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrMaybeTyped, node.ErrNoEnv,
 			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
+			node.ErrNotInstalled, node.ErrNoHooks,
 		} {
 			answer = fmt.Errorf("the node's words: %w", want)
 			err := l.remote.End(t.Context(), "pid:1:1")
@@ -783,6 +785,57 @@ func TestAHostsHarnessesAndHome(t *testing.T) {
 		want := []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322[31m", SignedIn: &signedIn, Hooks: true}}
 		if got.Home != "/home/dev" || !reflect.DeepEqual(got.Harnesses, want) || !got.SignedOut("claude") || got.SignedOut("opencode") {
 			t.Errorf("the host's home %q and harnesses %+v; want %+v", got.Home, got.Harnesses, want)
+		}
+	})
+}
+
+// What a node says of OpenCode comes over whole, its words cleaned: its
+// version and its running server's, whether it is there at all, and how many
+// accounts it has connected, to what. A node of an earlier build names Claude
+// alone and says none of it, and its host is as it was: OpenCode is not on it.
+func TestAHostsOpenCode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at, yes := time.Unix(1791858000, 0), true
+		n := newFakeNode()
+		n.also = []node.HarnessInfo{{ID: "opencode", Name: "OpenCode"}}
+		said := node.HarnessHealth{
+			Harness: "opencode", LastSuccess: at, Path: "/usr/local/bin/opencode", Version: "2.6.7", ServerVersion: "2.6.6\x1b[31m", SignedIn: &yes,
+			Accounts: &model.HostAccounts{Count: 2, To: []string{"anthropic", "open\x1bai", "\x07"}}, Hooks: model.Hooks{Installed: true},
+		}
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, said}}}
+		}
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		got, _ := l.remote.Status().Harness("opencode")
+		want := model.HostHarness{ID: "opencode", Name: "OpenCode", Version: "2.6.7", ServerVersion: "2.6.6[31m", SignedIn: &yes,
+			Accounts: &model.HostAccounts{Count: 2, To: []string{"anthropic", "openai"}}, Hooks: true}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("OpenCode there: %+v; want %+v", got, want)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Unix(1791858000, 0)
+		n := newFakeNode()
+		n.also = []node.HarnessInfo{{ID: "opencode", Name: "OpenCode"}}
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, {Harness: "opencode", LastSuccess: at}}}}
+		}
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		if got, ok := l.remote.Status().Harness("opencode"); !ok || !got.Missing || got.Accounts != nil {
+			t.Errorf("not installed there: %+v (named %v)", got, ok)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		if got, ok := l.remote.Status().Harness("opencode"); ok {
+			t.Errorf("a node of an earlier build: %+v", got)
+		}
+		if host, _ := l.remote.Shown(); !slices.Equal(host.Harnesses, []string{"claude"}) {
+			t.Errorf("a node of an earlier build shows %q", host.Harnesses)
 		}
 	})
 }

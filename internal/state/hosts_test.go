@@ -133,6 +133,39 @@ func TestAHostThatHasntLooked(t *testing.T) {
 	}
 }
 
+// A host whose node can't read one harness holds that harness's agents alone:
+// they are unknown, none ended, and back as they were once it can; the
+// others' go on meanwhile.
+func TestAHostsHarnessStale(t *testing.T) {
+	f := newFixture(t)
+	box := node.Host{Answering: true, Harnesses: []string{"claude", pi}}
+	its, other := ofPi(boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)), boxRun("pid:8:8", model.ActivityRunning, "")
+	f.Apply(onBox(box, its, other), t0)
+	id, beside := boxed("pid:7:7"), boxed("pid:8:8")
+	before, _ := f.agentByID(id)
+	events := len(f.rec.eventsOf(id))
+
+	stale := box
+	stale.StaleIn = []string{pi}
+	f.Apply(onBox(stale), t0.Add(time.Minute))
+	if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown {
+		t.Errorf("while the box can't read its harness: %+v (found %v)", a, ok)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written meanwhile", got-events)
+	}
+	if ended := f.rec.eventsOf(beside, store.EventRunEnded); len(ended) != 1 {
+		t.Errorf("the other harness's run gone meanwhile: %d run ended events, want 1", len(ended))
+	}
+	f.Apply(onBox(box, its), t0.Add(2*time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateNeedsYou || !a.Since.Equal(before.Since) {
+		t.Errorf("once it can: %+v, want as it was, since %v", a, before.Since)
+	}
+	if got := len(f.rec.eventsOf(id)); got != events {
+		t.Errorf("%d events written in all", got-events)
+	}
+}
+
 // As the daemon starts, a host's agents are held that way until it first
 // answers; those of a host config.yaml no longer names end as unseen runs.
 func TestAHostAsTheDaemonStarts(t *testing.T) {

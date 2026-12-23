@@ -3,14 +3,18 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/claude/settings"
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/node/hostinstall"
 )
 
@@ -135,5 +139,253 @@ func TestHooksRefused(t *testing.T) {
 	writeFile(t, o.Home.DB(), "")
 	if _, err := InstallHooks(t.Context(), o); !errors.Is(err, ErrHooksRefused) {
 		t.Errorf("in a daemon's home: %v", err)
+	}
+}
+
+// openCodeAt puts an opencode on the login shell's PATH of o, whose config is
+// in its user's home, and returns that home's .config.
+func openCodeAt(t *testing.T, o *HooksOptions) string {
+	t.Helper()
+	userHome := filepath.Dir(o.Home.Path)
+	bin := filepath.Join(userHome, "bin")
+	writeFile(t, filepath.Join(bin, "opencode"), "")
+	if err := os.Chmod(filepath.Join(bin, "opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o.LoginEnv = func(context.Context) ([]string, error) { return []string{"PATH=" + bin}, nil }
+	writeFile(t, o.Home.Bin(), "")
+	return filepath.Join(userHome, ".config")
+}
+
+// files are the paths under root and their bytes, folders ending in /.
+func files(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		if d.IsDir() {
+			out[strings.TrimPrefix(path, root)+"/"] = ""
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		out[strings.TrimPrefix(path, root)] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// attn node hooks install puts attn's plugin in OpenCode beside Claude's
+// hooks, running the home's attn, where the login shell finds OpenCode, and
+// uninstall takes both out, leaving OpenCode's config as it was. Each is
+// recorded on its own, and either may be asked for alone.
+func TestHooksOfOpenCodeToo(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	config := openCodeAt(t, &o)
+	dir := opencode.PluginDir(filepath.Join(config, "opencode"))
+	writeFile(t, filepath.Join(config, "other.json"), "{}")
+	before := files(t, config)
+
+	stand, err := LookAtHooks(t.Context(), o)
+	if err != nil || stand.Hooks != hostinstall.HooksOff || stand.OpenCode == nil || *stand.OpenCode != (hostinstall.Hooked{Path: dir, Hooks: hostinstall.HooksOff}) || !maps.Equal(files(t, config), before) {
+		t.Fatalf("status = %+v (%+v), %v", stand, stand.OpenCode, err)
+	}
+	put, err := InstallHooks(t.Context(), o)
+	if err != nil || put.Hooks != hostinstall.HooksAttn || put.OpenCode == nil || *put.OpenCode != (hostinstall.Hooked{Changed: true, Path: dir, Hooks: hostinstall.HooksAttn}) {
+		t.Fatalf("install = %+v (%+v), %v", put, put.OpenCode, err)
+	}
+	if !opencode.PluginRuns(filepath.Join(config, "opencode"), o.Home.Bin()) {
+		t.Error("the plugin doesn't run the home's attn")
+	}
+	if rec := readRecord(o.Home); rec.Hooks != hostinstall.HooksAttn || rec.Plugin != hostinstall.HooksAttn || rec.PluginIn != filepath.Join(config, "opencode") {
+		t.Errorf("install.json %+v", rec)
+	}
+	if again, err := InstallHooks(t.Context(), o); err != nil || again.Changed || again.OpenCode.Changed {
+		t.Errorf("install again = %+v (%+v), %v", again, again.OpenCode, err)
+	}
+
+	claude := o
+	claude.Harnesses = []string{"claude"}
+	if gone, err := UninstallHooks(t.Context(), claude); err != nil || !gone.Changed || gone.OpenCode != nil || readRecord(o.Home).Plugin != hostinstall.HooksAttn {
+		t.Errorf("Claude's alone out = %+v (%+v), %v", gone, gone.OpenCode, err)
+	}
+	gone, err := UninstallHooks(t.Context(), o)
+	if err != nil || gone.OpenCode == nil || *gone.OpenCode != (hostinstall.Hooked{Changed: true, Path: dir, Hooks: hostinstall.HooksOff}) {
+		t.Errorf("uninstall = %+v (%+v), %v", gone, gone.OpenCode, err)
+	}
+	if after := files(t, config); !maps.Equal(after, before) {
+		t.Errorf("OpenCode's config after: %v, want %v", after, before)
+	}
+	if rec := readRecord(o.Home); rec.Hooks != hostinstall.HooksOff || rec.Plugin != hostinstall.HooksOff {
+		t.Errorf("install.json %+v", rec)
+	}
+}
+
+// Where the login shell finds no OpenCode, its part goes unsaid and nothing
+// is written for it.
+func TestHooksWithNoOpenCode(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	for name, do := range map[string]func(context.Context, HooksOptions) (hostinstall.HookedAll, error){"status": LookAtHooks, "install": InstallHooks, "uninstall": UninstallHooks} {
+		if got, err := do(t.Context(), o); err != nil || got.OpenCode != nil {
+			t.Errorf("%s = %+v, %v", name, got.OpenCode, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(o.Home.Path), ".config")); !errors.Is(err, fs.ErrNotExist) || readRecord(o.Home).Plugin != "" {
+		t.Errorf("made OpenCode a config: %v", err)
+	}
+}
+
+// A plugin folder this attn didn't write, another attn's or anyone's, is
+// theirs: install leaves it, and uninstall too. One replaced since attn put
+// it in stays as well.
+func TestHooksLeaveAnothersPlugin(t *testing.T) {
+	for name, body := range map[string]string{"someone's": "export default {}", "another attn's": ""} {
+		o, _ := hookedHome(t, "")
+		config := filepath.Join(openCodeAt(t, &o), "opencode")
+		theirs := func() {
+			if body == "" {
+				if _, _, err := opencode.PutPlugin(config, "/opt/other/attn"); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			writeFile(t, filepath.Join(opencode.PluginDir(config), "server.js"), body)
+		}
+		theirs()
+		before := files(t, config)
+		put, err := InstallHooks(t.Context(), o)
+		if err != nil || put.Hooks != hostinstall.HooksAttn || put.OpenCode == nil || put.OpenCode.Changed || put.OpenCode.Hooks != hostinstall.HooksTheirs {
+			t.Errorf("%s: install = %+v (%+v), %v", name, put, put.OpenCode, err)
+		}
+		if gone, err := UninstallHooks(t.Context(), o); err != nil || gone.OpenCode != nil || !maps.Equal(files(t, config), before) {
+			t.Errorf("%s: uninstall = %+v, %v, leaving %v", name, gone.OpenCode, err, files(t, config))
+		}
+	}
+
+	o, _ := hookedHome(t, "")
+	config := filepath.Join(openCodeAt(t, &o), "opencode")
+	if _, err := InstallHooks(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	other, err := opencode.PluginFiles("/opt/other/attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opencode.InstallPlugin(config, other); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := UninstallHooks(t.Context(), o); err != nil || gone.OpenCode == nil || gone.OpenCode.Changed || !opencode.PluginRuns(config, "/opt/other/attn") {
+		t.Errorf("another attn's since: uninstall = %+v, %v", gone.OpenCode, err)
+	}
+}
+
+// The first start of an OpenCode agent on a host puts attn's plugin in, and
+// Claude's hooks stay as they were; one that isn't attn's stops the start,
+// saying how to go on.
+func TestTheHooksOfAStart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a host's node runs on Linux")
+	}
+	o, path := hookedHome(t, "")
+	config := filepath.Join(openCodeAt(t, &o), "opencode")
+	settings, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + filepath.Join(filepath.Dir(o.Home.Path), "bin"), "XDG_CONFIG_HOME=" + filepath.Dir(config)}
+	put := StartHooks(o.Home)
+	if err := put(t.Context(), opencode.ID, env); err != nil || !opencode.PluginRuns(config, o.Home.Bin()) {
+		t.Fatalf("a first start: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != string(settings) || readRecord(o.Home).Hooks != "" {
+		t.Errorf("Claude's settings: %s, %v", b, err)
+	}
+	writeFile(t, filepath.Join(opencode.PluginDir(config), "mine.js"), "export default {}")
+	if err := put(t.Context(), opencode.ID, env); err == nil || !strings.Contains(err.Error(), "which attn leaves alone: move it away") {
+		t.Errorf("someone else's file there: %v", err)
+	}
+}
+
+// One harness's hooks failing leaves the other's done, and says so.
+func TestHooksFailingApart(t *testing.T) {
+	o, path := hookedHome(t, "")
+	config := filepath.Join(openCodeAt(t, &o), "opencode")
+	writeFile(t, path, "not json")
+	if _, err := InstallHooks(t.Context(), o); err == nil || !opencode.PluginRuns(config, o.Home.Bin()) || readRecord(o.Home).Plugin != hostinstall.HooksAttn {
+		t.Errorf("Claude's settings unreadable: %v, install.json %+v", err, readRecord(o.Home))
+	}
+
+	o, path = hookedHome(t, "")
+	config = filepath.Join(openCodeAt(t, &o), "opencode")
+	writeFile(t, config, "a file where its config is")
+	if _, err := InstallHooks(t.Context(), o); err == nil || readRecord(o.Home).Hooks != hostinstall.HooksAttn || readRecord(o.Home).Plugin != "" {
+		t.Errorf("OpenCode's config unwritable: %v, install.json %+v", err, readRecord(o.Home))
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), o.Home.Bin()) {
+		t.Errorf("Claude's settings: %s, %v", b, err)
+	}
+}
+
+// OpenCode's config moved since attn put its plugin in: install takes it out
+// of the folder it was in.
+func TestHooksFollowOpenCodesConfig(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	was := filepath.Join(openCodeAt(t, &o), "opencode")
+	if _, err := InstallHooks(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	now := filepath.Join(filepath.Dir(o.Home.Path), "oc")
+	env, err := o.LoginEnv(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.LoginEnv = func(context.Context) ([]string, error) { return append(env, "OPENCODE_CONFIG_DIR="+now), nil }
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.OpenCode.Path != opencode.PluginDir(now) || readRecord(o.Home).PluginIn != now {
+		t.Errorf("install = %+v, %v", put.OpenCode, err)
+	}
+	if _, err := os.Stat(was); !errors.Is(err, fs.ErrNotExist) || !opencode.PluginRuns(now, o.Home.Bin()) {
+		t.Errorf("the folder it was in: %v", err)
+	}
+}
+
+// An install of another build brings the plugin attn put in up to it, and
+// leaves one another attn has replaced.
+func TestRefreshPlugin(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	config := filepath.Join(openCodeAt(t, &o), "opencode")
+	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil {
+		t.Errorf("none put in: %v, %v", changed, err)
+	}
+	if _, err := InstallHooks(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil {
+		t.Errorf("this build's: %v, %v", changed, err)
+	}
+	tui := filepath.Join(opencode.PluginDir(config), "tui.js")
+	b, err := os.ReadFile(tui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, tui, string(b)+"// older\n")
+	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); !changed || err != nil {
+		t.Errorf("an older build's: %v, %v", changed, err)
+	}
+	if now, err := os.ReadFile(tui); err != nil || string(now) != string(b) {
+		t.Errorf("an older build's, after: %v", err)
+	}
+	other, err := opencode.PluginFiles("/opt/other/attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opencode.InstallPlugin(config, other); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil || !opencode.PluginRuns(config, "/opt/other/attn") {
+		t.Errorf("another attn's: %v, %v", changed, err)
 	}
 }

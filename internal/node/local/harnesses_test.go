@@ -186,11 +186,17 @@ func pluginEvent(id, event, session string, at time.Time) model.HookEvent {
 // startTwo runs a node over Claude's fake and p, in that order.
 func startTwo(t *testing.T, obs *fakeObserver, p *plugin, opts Options) *Node {
 	t.Helper()
+	return startBeside(t, obs, p, opts)
+}
+
+// startBeside runs a node over Claude's fake and h, in that order.
+func startBeside(t *testing.T, obs *fakeObserver, h harness.Harness, opts Options) *Node {
+	t.Helper()
 	opts.Host = "test-mac"
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	n := New(harness.NewRegistry(obs, p), opts)
+	n := New(harness.NewRegistry(obs, h), opts)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

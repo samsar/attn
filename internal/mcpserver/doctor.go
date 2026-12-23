@@ -46,7 +46,7 @@ type findingOut struct {
 }
 
 // macNote ends the doctor tool's answer for this Mac.
-const macNote = "Run by the attn daemon, in its environment: attn doctor in a terminal like this session's also checks that terminal's PATH; a host's own checks (its login shell, tmux, Claude, git, disk) are attn doctor --host <name>, over ssh."
+const macNote = "Run by the attn daemon, in its environment: attn doctor in a terminal like this session's also checks that terminal's PATH; a host's own checks (its login shell, tmux, Claude, OpenCode, git, disk) are attn doctor --host <name>, over ssh."
 
 // hostNotes end a host's answer by its kind, saying what attn doctor
 // --host does for it: for an ssh host, it runs attn node doctor there over
@@ -54,8 +54,8 @@ const macNote = "Run by the attn daemon, in its environment: attn doctor in a te
 // own checks are attn node doctor, run there. hostNote ends any other
 // kind's, saying only what attn doctor --host does for every host.
 var hostNotes = map[model.HostKind]string{
-	model.HostKindSSH:  "What the attn daemon holds of the host, asking it nothing: attn doctor --host %s also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh.",
-	model.HostKindExec: "What the attn daemon holds of the host, asking it nothing. Its own checks (its login shell, tmux, Claude, git, disk) are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host %s runs none there.",
+	model.HostKindSSH:  "What the attn daemon holds of the host, asking it nothing: attn doctor --host %s also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, git, disk), over ssh.",
+	model.HostKindExec: "What the attn daemon holds of the host, asking it nothing. Its own checks (its login shell, tmux, Claude, OpenCode, git, disk) are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host %s runs none there.",
 }
 
 const hostNote = "What the attn daemon holds of the host, asking it nothing: attn doctor --host %s says how this Mac reaches it."

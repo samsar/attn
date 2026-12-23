@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -565,5 +566,101 @@ func TestResumeOnAHost(t *testing.T) {
 	}
 	if n := logins.Load(); n != 0 {
 		t.Errorf("this Mac's login shell read %d times for a host's resumes", n)
+	}
+}
+
+// withOpenCode is box as signedIn has it, with hh its OpenCode.
+func withOpenCode(hh model.HostHarness) *model.Host {
+	box := signedIn(new(true))
+	hh.ID, hh.Name = "opencode", "OpenCode"
+	box.Harnesses = append(box.Harnesses, hh)
+	return box
+}
+
+// A start of OpenCode on a host goes to that host's node, with the hooks it
+// is to put in first where the request says; what OpenCode lacks there is
+// said in words that name the host and what puts it right; and one that
+// replaces its running server says so.
+func TestStartOpenCodeOnAHost(t *testing.T) {
+	box := withOpenCode(model.HostHarness{Version: "2.6.7", ServerVersion: "2.6.7"})
+	f := newFixture(t, func(o *Options) {
+		o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box}
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Harnesses = openCodeHarnesses() })
+	})
+	f.node.harnesses = openCodeHarnesses()
+	start := func(key string, req model.RunRequest) *httptest.ResponseRecorder {
+		req.Host, req.Harness, req.Dir = cmp.Or(req.Host, "box"), "opencode", "/home/dev/projects/keep"
+		return f.startRun(t, key, runBody(t, req))
+	}
+	refused := func(name string, rec *httptest.ResponseRecorder, status int, typ, says string) {
+		t.Helper()
+		if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != status || p.Type != typ || p.Detail != says {
+			t.Errorf("%s: %d %s %q; want %d %s %q", name, rec.Code, p.Type, p.Detail, status, typ, says)
+		}
+	}
+
+	var err error
+	f.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
+		return node.Started{ID: spec.ID}, err
+	}
+	err = fmt.Errorf("the node's words: %w", node.ErrNoHooks)
+	refused("no plugin", start("k-1", model.RunRequest{}), http.StatusConflict, problemNoHooks,
+		"attn's plugin isn't in OpenCode on box, so attn wouldn't see its agents: attn new --host box --harness opencode --hooks puts it in")
+	err = fmt.Errorf("the node's words: %w", node.ErrNotInstalled)
+	refused("not installed", start("k-2", model.RunRequest{}), http.StatusServiceUnavailable, problemCantStart,
+		"OpenCode isn't on box's login PATH: install it there (https://opencode.ai)")
+	err = nil
+	rec := start("k-3", model.RunRequest{Hooks: true})
+	if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != "opencode" || res.Replaces != nil {
+		t.Errorf("started: %d %+v", rec.Code, res)
+	}
+	starts := f.node.Starts()
+	if len(starts) != 3 || starts[0].Hooks || !starts[2].Hooks || starts[2].Harness != "opencode" || starts[2].ID != "box/"+state.RunID("k-3") {
+		t.Errorf("the node was asked for %+v", starts)
+	}
+
+	box.Harnesses[1].ServerVersion = "2.6.6"
+	rec = start("k-4", model.RunRequest{})
+	if res := decode[model.RunResult](t, rec, "application/json"); res.Replaces == nil || *res.Replaces != (model.ServerReplaced{From: "2.6.6", To: "2.6.7"}) {
+		t.Errorf("over another version's server: %d %+v", rec.Code, res.Replaces)
+	}
+
+	box.Harnesses[1].SignedIn, box.Harnesses[1].Accounts = new(false), &model.HostAccounts{}
+	refused("no model", start("k-5", model.RunRequest{}), http.StatusConflict, problemSignedOut,
+		"OpenCode on box has no account connected, and no model to run: attn host signin box --harness opencode connects one")
+	box.Harnesses = box.Harnesses[:1]
+	if rec := start("k-6", model.RunRequest{}); rec.Code != http.StatusConflict || decode[model.Problem](t, rec, "application/problem+json").Type != problemNoHarness {
+		t.Errorf("a host that runs none: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = f.startRun(t, "k-7", runBody(t, model.RunRequest{Harness: "opencode", Dir: t.TempDir(), Hooks: true}))
+	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusBadRequest || !strings.Contains(p.Detail, "on this Mac, attn install hooks does") {
+		t.Errorf("hooks on this Mac: %d %q", rec.Code, p.Detail)
+	}
+}
+
+// What a host's OpenCode says that a start turns on tells the watch streams.
+func TestAHostsOpenCodeIsPublished(t *testing.T) {
+	box := withOpenCode(model.HostHarness{Missing: true})
+	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: newFakeNode(), status: box} })
+	f.srv.Sync()
+	for _, now := range []model.HostHarness{
+		{Version: "2.6.7"},
+		{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{}},
+		{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}},
+		{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true},
+		{Version: "2.6.7", ServerVersion: "2.6.6", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true},
+	} {
+		*box = *withOpenCode(now)
+		was := f.srv.hub.seq
+		f.srv.Sync()
+		if f.srv.hub.seq == was {
+			t.Errorf("%+v: not told", now)
+		}
+		was = f.srv.hub.seq
+		f.srv.Sync()
+		if f.srv.hub.seq != was {
+			t.Errorf("%+v: told again as it was", now)
+		}
 	}
 }

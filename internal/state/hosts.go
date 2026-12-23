@@ -47,8 +47,8 @@ type reach struct {
 }
 
 // reachOf returns how host reaches the state for harness in the last
-// snapshot: answering, observed while its node runs harness and its view of it is fresh, or gone from config.yaml, when its runs
-// end. Callers hold mu.
+// snapshot: answering, observed while its node runs harness and its view of
+// it is fresh, or gone from config.yaml, when its runs end. Callers hold mu.
 func (s *State) reachOf(host, harness string) reach {
 	switch {
 	case host == s.opts.NodeID:

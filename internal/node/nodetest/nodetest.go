@@ -39,6 +39,7 @@ func Run(t *testing.T, wrap Wrap) {
 	}{
 		{"Handshake", handshake},
 		{"SnapshotAfterRefresh", snapshotAfterRefresh},
+		{"TwoHarnesses", twoHarnesses},
 		{"ChangedAfterAnObservation", changedAfterAnObservation},
 		{"SetWatchedSetsTheInterval", setWatchedSetsTheInterval},
 		{"Process", process},
@@ -113,6 +114,7 @@ func paned() node.Run {
 type fixture struct {
 	h      *fakeHarness
 	served *servedHarness // the harness the node runs instead of h, when set
+	second *secondHarness // one the node runs beside it, when set
 	rt     *fakeRuntime
 	procs  *fakeProcesses
 	local  *local.Node
@@ -175,7 +177,11 @@ func (fx *fixture) start(t *testing.T, wrap Wrap) {
 	if fx.served != nil {
 		h = fx.served
 	}
-	fx.local = local.New(harness.NewRegistry(h), opts)
+	harnesses := []harness.Harness{h}
+	if fx.second != nil {
+		harnesses = append(harnesses, fx.second)
+	}
+	fx.local = local.New(harness.NewRegistry(harnesses...), opts)
 	var n node.Node = fx.local
 	if fx.logDir != "" {
 		logged, err := nodelog.Open(fx.local, nodelog.Options{Dir: fx.logDir, Node: logNode, Log: slog.New(slog.DiscardHandler), SegmentSize: 1 << 10})
@@ -267,6 +273,60 @@ func snapshotAfterRefresh(t *testing.T, wrap Wrap) {
 	}
 	if snap.Health.Interval != 15*time.Second {
 		t.Errorf("interval %v, want the idle 15s", snap.Health.Interval)
+	}
+}
+
+// A node of two harnesses names both, and each stands on its own: one that
+// isn't installed is missing and has no runs, which is no failure; installed
+// later, its runs show; failing, it alone goes stale, and a start of it says
+// it isn't there.
+func twoHarnesses(t *testing.T, wrap Wrap) {
+	fx := &fixture{procs: newProcesses(), second: &secondHarness{}}
+	fx.rt = newRuntime(fx.procs)
+	fx.h = newHarness(fx.rt, fx.procs)
+	fx.h.list(listed())
+	fx.start(t, wrap)
+	if got := fx.n.Info().HarnessIDs(); !slices.Equal(got, []string{harnessID, secondID}) {
+		t.Fatalf("Info names %q", got)
+	}
+	look := func() node.Snapshot {
+		t.Helper()
+		time.Sleep(3 * time.Second) // past what Refresh takes for recent
+		if err := fx.n.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return fx.n.Snapshot()
+	}
+	shows := func(snap node.Snapshot, keys ...string) bool {
+		if len(snap.Runs) != len(keys) {
+			return false
+		}
+		return !slices.ContainsFunc(keys, func(k string) bool { _, ok := runOf(snap, k); return !ok })
+	}
+
+	snap := look()
+	if h := snap.Health.Harness(secondID); !h.Missing() || h.ConsecutiveFailures != 0 || len(node.StaleIn(snap.Health)) != 0 || !shows(snap, listed().Key) {
+		t.Errorf("not installed: %+v, runs %+v", h, snap.Runs)
+	}
+	other := spec()
+	other.Harness = secondID
+	_, err := fx.n.Start(t.Context(), other)
+	wantErr(t, "Start of one not installed", err, node.ErrNotInstalled)
+
+	its := node.Run{Key: "second:s1", Harness: secondID, Kind: model.KindInteractive, Cwd: "/work/second", Activity: model.ActivityRunning}
+	fx.second.now(true, nil, its)
+	snap = look()
+	if h := snap.Health.Harness(secondID); h.Missing() || h.Path != "/opt/fake/bin/second" || !shows(snap, listed().Key, its.Key) {
+		t.Errorf("installed since: %+v, runs %+v", h, snap.Runs)
+	}
+
+	fx.second.now(true, errors.New("its database is locked"))
+	eventually(t, "the second goes stale", func() bool { snap = look(); return len(node.StaleIn(snap.Health)) > 0 })
+	if got := node.StaleIn(snap.Health); !slices.Equal(got, []string{secondID}) || node.Stale(snap.Health) {
+		t.Errorf("one failing: stale in %q", got)
+	}
+	if r, ok := runOf(snap, listed().Key); !ok || r.Activity != listed().Activity {
+		t.Errorf("the other's run meanwhile: %+v (found %v)", r, ok)
 	}
 }
 

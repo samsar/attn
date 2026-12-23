@@ -328,3 +328,43 @@ func holdLock(t *testing.T, path string) {
 		}
 	})
 }
+
+// attn doctor says the OpenCode of each host connected, where this Mac takes
+// it: nothing to fix where it isn't installed or has no account, a warning
+// where it has no model to run.
+func TestDoctorHostsOpenCode(t *testing.T) {
+	host := func(name string, hh model.HostHarness) model.Host {
+		hh.ID, hh.Name = "opencode", "OpenCode"
+		return model.Host{Name: name, Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@" + name + ".example",
+			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code"}, hh}}
+	}
+	c := doctorCLI(t)
+	n := apitest.NewNode(node.Snapshot{Runs: boardRuns(), Health: healthy})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+		API: func(o *api.Options) {
+			o.Hosts = heldHosts{
+				{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected},
+				host("vm", model.HostHarness{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true}),
+				host("lab", model.HostHarness{Missing: true}),
+				host("bare", model.HostHarness{Version: "2.6.7", SignedIn: new(false), Accounts: &model.HostAccounts{}}),
+				{Name: "old", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@old.example", Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code"}}},
+			}
+		}})
+	t.Setenv("ATTN_HOME", s.Home)
+	holdLock(t, s.Home)
+	c.run("doctor")
+	var got []string
+	for l := range strings.SplitSeq(c.stdout.String(), "\n") {
+		if strings.Contains(l, " opencode ") {
+			got = append(got, l)
+		}
+	}
+	want := []string{
+		"✓ opencode   vm: OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it",
+		"✓ opencode   lab: OpenCode · not installed",
+		"! opencode   bare: OpenCode 2.6.7 · no account connected, and no model to run: attn host signin bare --harness opencode · attn's plugin goes in as an agent starts",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+}

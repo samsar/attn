@@ -223,3 +223,71 @@ func TestNewOpenCode(t *testing.T) {
 		t.Errorf("exit %d, %q, started %+v", code, c.stderr.String(), n.Starts())
 	}
 }
+
+// openCodeFleet is a homeFleet whose vm runs OpenCode too, as its hh says.
+type openCodeFleet struct {
+	homeFleet
+	hh model.HostHarness
+}
+
+func (f *openCodeFleet) Hosts() []model.Host {
+	hosts := f.homeFleet.Hosts()
+	hosts[1].Harnesses = append(hosts[1].Harnesses, f.hh)
+	return hosts
+}
+
+// attn new --harness opencode on a host whose OpenCode lacks attn's plugin
+// asks in a terminal to put it in, then starts; --hooks answers yes; with no
+// terminal, or answering no, nothing starts and the refusal says how.
+func TestNewOpenCodeOnAHost(t *testing.T) {
+	const question = "vm: put attn's plugin in OpenCode there, so its agents reach the board? attn host remove takes it out [y/N]"
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		term   bool
+		answer string
+		code   int
+		hooks  []bool // of each start asked of the node
+		asks   bool
+		says   string
+	}{
+		{"asked, yes", nil, true, "y\n", 0, []bool{false, true}, true, "started in attn's tmux on vm"},
+		{"asked, no", nil, true, "n\n", exitFailure, []bool{false}, true, ""},
+		{"no terminal", nil, false, "", exitFailure, []bool{false}, false, "attn new --host vm --harness opencode --hooks puts it in"},
+		{"--hooks", []string{"--hooks"}, false, "", 0, []bool{true}, false, "started in attn's tmux on vm"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fleet := &openCodeFleet{homeFleet{vmFleet{vm: model.HostConnected}}, model.HostHarness{ID: "opencode", Name: "OpenCode", Version: "2.6.7", SignedIn: new(true)}}
+			n := apitest.NewNode(node.Snapshot{Health: healthy})
+			n.WithOpenCode()
+			n.SetStart(func(_ context.Context, spec node.RunSpec) (node.Started, error) {
+				if !spec.Hooks {
+					return node.Started{}, node.ErrNoHooks
+				}
+				return node.Started{ID: spec.ID}, nil
+			})
+			s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+				API: func(o *api.Options) { o.Hosts = fleet }})
+			t.Setenv("ATTN_HOME", s.Home)
+			c := &testCLI{t: t, term: tt.term, stdin: tt.answer}
+			code := c.run(append([]string{"new", "--host", "vm", "--harness", "opencode", "--dir", "~/projects/keep"}, tt.args...)...)
+			out := c.stdout.String() + c.stderr.String()
+			if code != tt.code || strings.Contains(out, question) != tt.asks || !strings.Contains(out, tt.says) {
+				t.Errorf("exit %d, printed %q; want %d, asked %v, saying %q", code, out, tt.code, tt.asks, tt.says)
+			}
+			var hooks []bool
+			for _, start := range s.Node.Starts() {
+				hooks = append(hooks, start.Hooks)
+			}
+			if !slices.Equal(hooks, tt.hooks) {
+				t.Errorf("asked the node to start with hooks %v, want %v", hooks, tt.hooks)
+			}
+		})
+	}
+
+	c := &testCLI{t: t}
+	startAPI(t, nil, healthy)
+	if code := c.run("new", "--harness", "opencode", "--hooks", t.TempDir()); code != exitUsage || !strings.Contains(c.stderr.String(), "on this Mac, attn install hooks does") {
+		t.Errorf("--hooks on this Mac: exit %d, %q", code, c.stderr.String())
+	}
+}

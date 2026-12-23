@@ -229,6 +229,51 @@ func TestOnlyAViewThatStands(t *testing.T) {
 	}
 }
 
+// While one harness's view is stale, its runs are logged as they last were,
+// neither changed nor gone, and the other's changes as they come. Once it
+// stands again, what changed meanwhile is one record.
+func TestAHarnessWhoseViewDoesntStand(t *testing.T) {
+	oc := func(a model.Activity) node.Run {
+		r := run("opencode:ses_a", a)
+		r.Harness = model.HarnessOpenCode
+		return r
+	}
+	health := func(opencode node.HarnessHealth) node.Health {
+		opencode.Harness = model.HarnessOpenCode
+		return node.Health{Harnesses: []node.HarnessHealth{looked.Harnesses[0], opencode}}
+	}
+	at := time.Unix(1791858000, 0)
+	n := newFake()
+	l := open(t, n, t.TempDir(), Options{})
+	for _, step := range []struct {
+		opencode node.HarnessHealth
+		runs     []node.Run
+	}{
+		{node.HarnessHealth{}, []node.Run{run("pid:1:1", model.ActivityRunning)}}, // not looked yet
+		{node.HarnessHealth{LastSuccess: at}, []node.Run{run("pid:1:1", model.ActivityRunning), oc(model.ActivityRunning)}},
+		{node.HarnessHealth{LastSuccess: at, Stale: true}, []node.Run{run("pid:1:1", model.ActivityNeedsYou), oc(model.ActivityUnknown)}},
+		{node.HarnessHealth{LastSuccess: at, Stale: true}, []node.Run{run("pid:1:1", model.ActivityNeedsYou)}},
+		{node.HarnessHealth{LastSuccess: at}, []node.Run{run("pid:1:1", model.ActivityNeedsYou), oc(model.ActivityNeedsYou)}},
+	} {
+		n.show(nil, step.runs...)
+		n.health(health(step.opencode))
+		l.Snapshot()
+	}
+	recs := records(t, l, 0)
+	want := [][]string{{"pid:1:1"}, {"opencode:ses_a"}, {"pid:1:1"}, {"opencode:ses_a"}}
+	if len(recs) != len(want) {
+		t.Fatalf("%d records, want %d: %+v", len(recs), len(want), recs)
+	}
+	for i, rec := range recs {
+		if !slices.Equal(keys(rec.Runs), want[i]) || len(rec.Gone) != 0 {
+			t.Errorf("record %d: %q, gone %q; want %q", i, keys(rec.Runs), rec.Gone, want[i])
+		}
+	}
+	if len(recs) == 4 && recs[3].Runs[0].Activity != model.ActivityNeedsYou {
+		t.Errorf("once it stands: %+v", recs[3].Runs[0])
+	}
+}
+
 // A record holds its runs whole except the permission request, which never
 // reaches disk, neither in Pending nor in the detail that repeats it (as the
 // claude adapter words it). A record is on disk once a snapshot reports it.

@@ -24,7 +24,8 @@ func hostsFixture() model.Hosts {
 			Node:      &model.HostNode{ID: "n-0123456789ab", Machine: "vm", OS: "linux", Arch: "amd64", Version: "v0.3.0", Commit: "0123456789abcdef", Hash: "6abdffedcd664c1b0000"},
 			Kept:      &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
 			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
-			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: &signedOut, Hooks: true}},
+			Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code", Version: "2.1.322", SignedIn: &signedOut, Hooks: true},
+				{ID: "opencode", Name: "OpenCode", Version: "2.6.7", SignedIn: &signedIn, Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true}},
 			Upgrade:   &model.HostUpgrade{To: "v0.4.0 (55cfe8f)", Step: "pushing", Since: now.Add(-15 * time.Minute), Failed: "no room left in /home/dev/.attn"},
 			Gap:       &model.HostGap{From: now.Add(-time.Hour), To: now.Add(-50 * time.Minute), Records: 12, Why: "its log passed its cap"},
 		},
@@ -286,7 +287,7 @@ func TestLoginUser(t *testing.T) {
 // node doctor; for a kind it doesn't know, nothing it might not do.
 func TestHostNote(t *testing.T) {
 	for kind, want := range map[model.HostKind]string{
-		model.HostKindSSH:     "attn doctor --host h also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh.",
+		model.HostKindSSH:     "attn doctor --host h also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, git, disk), over ssh.",
 		model.HostKindExec:    "are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host h runs none there.",
 		model.HostKind("new"): "attn doctor --host h says how this Mac reaches it.",
 	} {

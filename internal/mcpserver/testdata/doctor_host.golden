@@ -5,8 +5,9 @@ vm, as attn holds it:
 ! gap         a gap from 11:00:00 to 11:10:00, 12 records: its log passed its cap
 ! tmux        tmux 3.4 there is too old for attn to start agents (3.5 or later)
 ✗ claude      Claude Code 2.1.322 · not signed in: attn host signin vm · attn's hooks there
+✓ opencode    OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it
 ! upgrade     upgrading attn there to v0.4.0 (55cfe8f) failed (pushing): no room left in ~/.attn; attn tries again 10 minutes later
-What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh.
+What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, git, disk), over ssh.
 ---
 {
   "findings": [
@@ -41,11 +42,16 @@ What the attn daemon holds of the host, asking it nothing: attn doctor --host vm
       "verdict": "fail"
     },
     {
+      "text": "OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it",
+      "topic": "opencode",
+      "verdict": "pass"
+    },
+    {
       "text": "upgrading attn there to v0.4.0 (55cfe8f) failed (pushing): no room left in ~/.attn; attn tries again 10 minutes later",
       "topic": "upgrade",
       "verdict": "warn"
     }
   ],
   "host": "vm",
-  "note": "What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, git, disk), over ssh."
+  "note": "What the attn daemon holds of the host, asking it nothing: attn doctor --host vm also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, git, disk), over ssh."
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
@@ -365,5 +366,45 @@ func TestNodeInstallRefuses(t *testing.T) {
 				t.Errorf("bin/attn made: %v", err)
 			}
 		})
+	}
+}
+
+// An install keeps what attn node hooks recorded, and brings the plugin attn
+// put in OpenCode up to the new build, saying so.
+func TestNodeInstallKeepsTheHooks(t *testing.T) {
+	x := newHostHome(t)
+	sd := (&fakeSystemd{}).systemd(t, false, false)
+	if _, err := InstallNode(t.Context(), x.options(x.build(t, "one"), sd)); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "opencode")
+	files, err := opencode.PluginFiles(x.h.Bin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opencode.InstallPlugin(config, files); err != nil {
+		t.Fatal(err)
+	}
+	before := x.record(t)
+	before.Hooks, before.Settings, before.Plugin, before.PluginIn = hostinstall.HooksAttn, "/home/dev/.claude/settings.json", hostinstall.HooksAttn, config
+	if err := writeRecord(x.h, before); err != nil {
+		t.Fatal(err)
+	}
+	server := filepath.Join(opencode.PluginDir(config), "server.js")
+	b, err := os.ReadFile(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, server, string(b)+"// an older build's\n")
+
+	in, err := InstallNode(t.Context(), x.options(x.build(t, "two"), sd))
+	if err != nil || !slices.Contains(in.Changed, "brought attn's plugin in OpenCode up to this build") {
+		t.Errorf("install = %+v, %v", in, err)
+	}
+	if now, err := os.ReadFile(server); err != nil || string(now) != string(b) {
+		t.Errorf("the plugin's server.js isn't this build's: %v", err)
+	}
+	if r := x.record(t); r.Hooks != before.Hooks || r.Settings != before.Settings || r.Plugin != before.Plugin || r.PluginIn != config {
+		t.Errorf("install.json %+v; want its hooks as %+v", r, before)
 	}
 }

@@ -289,3 +289,66 @@ func TestHostWords(t *testing.T) {
 		}
 	}
 }
+
+// What a host's OpenCode says, as Hosts and the doctors word it: no account
+// and no plugin yet are nothing to fix; no model to run is a warning, naming
+// the command that connects an account; Claude signed out still fails.
+func TestAHostsHarnessWords(t *testing.T) {
+	box := Host{Name: "box", Kind: HostKindSSH, State: HostConnected}
+	for _, c := range []struct {
+		name string
+		hh   HostHarness
+		want Finding
+	}{
+		{"not installed", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Missing: true},
+			Finding{VerdictPass, "opencode", "OpenCode · not installed"}},
+		{"not asked yet", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7"},
+			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · attn's plugin goes in as an agent starts"}},
+		{"no account", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{}, Hooks: true},
+			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · no account connected · attn's plugin in it"}},
+		{"one account", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true},
+			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it"}},
+		{"two", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{Count: 2, To: []string{"anthropic", "openai"}}, Hooks: true},
+			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · 2 accounts connected (anthropic, openai) · attn's plugin in it"}},
+		{"no model", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(false), Accounts: &HostAccounts{}, Hooks: true},
+			Finding{VerdictWarn, "opencode", "OpenCode 2.6.7 · no account connected, and no model to run: attn host signin box --harness opencode · attn's plugin in it"}},
+		{"Claude signed out", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(false), Hooks: true},
+			Finding{VerdictFail, "claude", "Claude Code 2.1.322 · not signed in: attn host signin box · attn's hooks there"}},
+		{"Claude without hooks", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai"},
+			Finding{VerdictWarn, "claude", "Claude Code 2.1.322 · signed in (claude.ai) · attn's hooks not there: attn host add box --hooks puts them there"}},
+	} {
+		if got := box.HarnessFinding(c.hh); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+	box.Kind = HostKindExec
+	if got := box.HarnessFinding(HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7"}); got.Verdict != VerdictWarn || !strings.Contains(got.Text, "attn install hooks, run there in its node's home") {
+		t.Errorf("a host attn puts nothing on: %+v", got)
+	}
+}
+
+// Claude's agents start without attn's hooks; any other harness there needs
+// them in it first. One that isn't there says where to get it.
+func TestWhatAHostsHarnessLacks(t *testing.T) {
+	for _, c := range []struct {
+		hh   HostHarness
+		want bool
+	}{
+		{HostHarness{ID: HarnessClaude}, false},
+		{HostHarness{ID: HarnessOpenCode}, true},
+		{HostHarness{ID: HarnessOpenCode, Hooks: true}, false},
+		{HostHarness{ID: HarnessOpenCode, Missing: true}, false},
+	} {
+		if got := c.hh.LacksHooks(); got != c.want {
+			t.Errorf("%+v lacks hooks: %v", c.hh, got)
+		}
+	}
+	for _, c := range []struct{ id, name, want string }{
+		{HarnessOpenCode, "OpenCode", "OpenCode isn't on box's login PATH: install it there (https://opencode.ai)"},
+		{"pi", "pi", "pi isn't on box's login PATH: install it there"},
+	} {
+		if got := (HostHarness{ID: c.id, Name: c.name}).MissingWords("box"); got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
+		}
+	}
+}

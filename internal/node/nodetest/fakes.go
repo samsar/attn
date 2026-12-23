@@ -38,6 +38,44 @@ type fakeHarness struct {
 	slow bool
 }
 
+// secondID is the second harness's id, on a node that runs two.
+const secondID = "second"
+
+// secondHarness is a harness beside the fake one: not installed until
+// installed says so, then listing runs, or failing with err.
+type secondHarness struct {
+	mu        sync.Mutex
+	installed bool
+	runs      []node.Run
+	err       error
+}
+
+func (*secondHarness) ID() string            { return secondID }
+func (*secondHarness) Name() string          { return "Second" }
+func (*secondHarness) Matches([]string) bool { return false }
+
+func (*secondHarness) Launch(node.RunSpec) (harness.Command, error) {
+	return harness.Command{}, node.ErrNotInstalled
+}
+
+func (h *secondHarness) Observe(context.Context) (harness.Observation, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.err != nil:
+		return harness.Observation{}, h.err
+	case !h.installed:
+		return harness.Observation{}, nil
+	}
+	return harness.Observation{Runs: slices.Clone(h.runs), Path: "/opt/fake/bin/second"}, nil
+}
+
+func (h *secondHarness) now(installed bool, err error, runs ...node.Run) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.installed, h.err, h.runs = installed, err, runs
+}
+
 func newHarness(rt *fakeRuntime, procs *fakeProcesses) *fakeHarness {
 	return &fakeHarness{rt: rt, procs: procs, records: map[string][]model.Record{}, appended: make(chan struct{})}
 }
