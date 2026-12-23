@@ -111,6 +111,7 @@ func TestALackingHost(t *testing.T) {
 	}{
 		{[]string{"attach", "ghost/r-0123456789ab"}, "attn: r-0123456789ab runs on ghost: no provider nosuch in this build\n"},
 		{[]string{"host", "signin", "ghost"}, "attn: ghost: no provider nosuch in this build\n"},
+		{[]string{"host", "login", "ghost"}, "attn: ghost: no provider nosuch in this build\n"},
 		{[]string{"host", "remove", "ghost", "--yes"},
 			"attn: ghost: no provider nosuch in this build: attn host remove ghost --forget takes it out of config.yaml alone\n"},
 		{[]string{"host", "add", "ghost", "ssh", "dev@ghost.example"}, "attn: ghost is nosuch's machine m1 in config.yaml: attn host remove ghost --forget first\n"},

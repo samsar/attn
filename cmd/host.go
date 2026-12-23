@@ -41,7 +41,7 @@ forget act on one when you say. The daemon reads hosts: as it starts: attn
 daemon restart reads it again.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d), newHostSignInCmd(d), newHostNewCmd(d))
+	cmd.AddCommand(newHostListCmd(d), newHostAddCmd(d), newHostRemoveCmd(d), newHostTakeCmd(d), newHostLoginCmd(d), newHostSignInCmd(d), newHostNewCmd(d))
 	cmd.AddCommand(newHostLifeCmds(d)...)
 	return cmd
 }

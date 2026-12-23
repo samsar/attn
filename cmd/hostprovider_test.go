@@ -976,6 +976,7 @@ func TestNoSSHToASleepingMachine(t *testing.T) {
 	}{
 		{[]string{"attach", "sb1/r-0123456789ab"}, "attn: r-0123456789ab runs on sb1: " + why + "\n"},
 		{[]string{"host", "signin", "sb1"}, "attn: sb1: " + why + "\n"},
+		{[]string{"host", "login", "sb1"}, "attn: sb1: " + why + "\n"},
 	} {
 		if code := c.run(cmd.args...); code == 0 || c.stderr.String() != cmd.says {
 			t.Errorf("attn %q: exit %d, %q; want %q", cmd.args, code, c.stderr.String(), cmd.says)

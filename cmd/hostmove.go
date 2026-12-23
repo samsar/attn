@@ -42,7 +42,7 @@ func (d deps) onMachine(ctx context.Context, p putting, force bool) error {
 	}
 	p.h, p.out = h, d.stdout
 	if !config.ValidHostName(p.name) {
-		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
+		return notAHostName(p.name)
 	}
 	// The home is made, and its daemon running, before attn's id is written
 	// into it.

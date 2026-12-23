@@ -71,6 +71,12 @@ type hostSide interface {
 	// given (sshconn.Conn.FetchKey and TrustKey).
 	HostKey(ctx context.Context) (sshconn.HostKey, error)
 	TrustKey(ctx context.Context, fingerprint string) (sshconn.Trusted, error)
+	// LogIn runs ssh to the host in this terminal, which asks you for what
+	// it needs, and leaves attn's master up (sshconn.Conn.LogIn). For the
+	// board (board) the terminal is stdin alone. LoggedIn reports whether
+	// attn's master runs.
+	LogIn(ctx context.Context, board bool) error
+	LoggedIn(ctx context.Context) bool
 }
 
 // sshSide is hostSide over the system's ssh.
@@ -81,12 +87,25 @@ type sshSide struct {
 
 // target is a host as attn's ssh reaches it: its destination; shown,
 // where set, naming it in ssh's failures in the destination's place, a
-// provider's machine's never shown; and newKey, set for a machine attn
-// made, ssh taking a host key it hasn't seen, refusing a changed one
-// still.
+// provider's machine's never shown; newKey, set for a machine attn made,
+// ssh taking a host key it hasn't seen, refusing a changed one still; and
+// unheld, set for a host config.yaml doesn't name yet.
 type target struct {
-	dest, shown string
-	newKey      bool
+	dest, shown    string
+	newKey, unheld bool
+}
+
+// login is the command that logs ssh in to host name at to, which a failure
+// for a login names: none for a machine config.yaml doesn't name, as its
+// destination, which the command would take, is never shown.
+func (to target) login(name string) string {
+	switch {
+	case !to.unheld:
+		return "attn host login " + name
+	case to.shown != "":
+		return ""
+	}
+	return "attn host login " + name + " --ssh " + to.dest
 }
 
 // newSSHSide reaches host name as to says with this attn's Linux builds.
@@ -103,8 +122,8 @@ func newSSHSide(h home.Home, name string, to target) (hostSide, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := sshconn.New(sshconn.Options{Destination: to.dest, Shown: to.shown, AcceptNewKey: to.newKey, ControlDir: h.SSHDir(),
-		Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
+	conn := sshconn.New(sshconn.Options{Destination: to.dest, Shown: to.shown, AcceptNewKey: to.newKey, Login: to.login(name),
+		ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
 	return &sshSide{conn: conn, Host: &hostinstall.Host{
 		Name: name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(), Attn: id, Version: version.Version, Commit: version.Commit,
 	}}, nil
@@ -137,6 +156,16 @@ func (s *sshSide) TrustKey(ctx context.Context, fingerprint string) (sshconn.Tru
 	return s.conn.TrustKey(ctx, fingerprint)
 }
 
+func (s *sshSide) LogIn(ctx context.Context, board bool) error {
+	terminal := os.Stderr
+	if board {
+		terminal = os.Stdin
+	}
+	return s.conn.LogIn(ctx, terminal)
+}
+
+func (s *sshSide) LoggedIn(ctx context.Context) bool { return s.conn.Check(ctx) == nil }
+
 func newHostAddCmd(d deps) *cobra.Command {
 	var linger, hooks, force bool
 	var hostKey string
@@ -146,12 +175,13 @@ func newHostAddCmd(d deps) *cobra.Command {
 		Long: `Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
 hold it beside this Mac. The destination is as ssh takes it: an alias of
 your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
-mode: it never asks for a password or passphrase, so add your key to your
-agent first if it would. A host key ssh doesn't know yet, attn fetches,
-logging in nowhere, and shows (ED25519 SHA256:…): in a terminal it asks
-whether to trust it, as ssh's own yes would, and --host-key SHA256:…
-trusts that key alone. Trusted, its line goes in your known hosts file as
-ssh writes it. A host key that changed is refused.
+mode: it never asks for a password, a passphrase or a code, so where it
+would, attn host login <name> --ssh <destination> logs in first. A host
+key ssh doesn't know yet, attn fetches, logging in nowhere, and shows
+(ED25519 SHA256:…): in a terminal it asks whether to trust it, as ssh's
+own yes would, and --host-key SHA256:… trusts that key alone. Trusted, its
+line goes in your known hosts file as ssh writes it. A host key that
+changed is refused.
 
 attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
@@ -251,8 +281,9 @@ as add asks, which --yes doesn't answer: --host-key does.`,
 // (--host-key); for a provider's machine, the provider, its name for it,
 // how a failure names it, never by its destination, and whether attn made
 // it, so ssh takes its host key on first sight; whether config.yaml has the
-// host already (repair), and whether this run made ~/.attn there; the
-// build put there and the bytes sent; the host, this Mac's home and its
+// host already (repair), whether this run made ~/.attn there, and whether
+// attn's ssh was logged in there before it, as attn host login leaves it;
+// the build put there and the bytes sent; the host, this Mac's home and its
 // daemon; how long the host may take to connect once held; and, for attn
 // host new, the machine to go on with, where it is to make none, and
 // what says, once, where the machine is left as it is cut off.
@@ -263,6 +294,7 @@ type putting struct {
 	hostKey                  string
 	take, linger, hooks, yes bool
 	repair, made             bool
+	loggedIn                 bool
 	build                    string
 	sent                     int64
 	side                     hostSide
@@ -332,7 +364,7 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		return err
 	}
 	defer lock.Release()
-	if p.side, err = d.host(h, p.name, target{dest: p.dest, shown: p.shown, newKey: p.newKey}); err != nil {
+	if p.side, err = d.host(h, p.name, target{dest: p.dest, shown: p.shown, newKey: p.newKey, unheld: !p.repair}); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(h)
@@ -405,7 +437,7 @@ func (d deps) lock(ctx context.Context, name, what string, take func(context.Con
 // config.yaml one attn can add it to.
 func (d deps) checkConfig(ctx context.Context, p *putting) error {
 	if !config.ValidHostName(p.name) {
-		return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", p.name)
+		return notAHostName(p.name)
 	}
 	data, file, err := configIn(p.h)
 	if err != nil {
@@ -446,7 +478,7 @@ func (d deps) checkConfig(ctx context.Context, p *putting) error {
 		return fmt.Errorf("config.yaml names no %s: attn host %s %s ssh <destination>", p.name, verb, p.name)
 	}
 	if !config.ValidDestination(p.dest) {
-		return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255", p.dest)
+		return notADestination(p.dest)
 	}
 	if p.hostKey != "" && p.shown != "" {
 		return fmt.Errorf("--host-key trusts the key of a host you reach by ssh <destination>, and %s is %s's machine %s", p.name, p.provider, p.machine)
@@ -459,10 +491,20 @@ func (d deps) checkConfig(ctx context.Context, p *putting) error {
 	return nil
 }
 
+func notAHostName(name string) error {
+	return fmt.Errorf("%q isn't a host's name: lower-case letters, digits and -, at most 32, and not local", name)
+}
+
+func notADestination(dest string) error {
+	return fmt.Errorf("%q isn't a destination attn passes to ssh: letters, digits and ._-+@:[]/, not beginning with -, at most 255", dest)
+}
+
 // putSteps runs the steps on the host, then the writes on this Mac. A host
 // key ssh doesn't know, of a host reached by the destination you gave, is
-// yours to trust first.
+// yours to trust first, and a login ssh can't do by itself yours to do
+// (attn host login), which its failure names.
 func (d deps) putSteps(ctx context.Context, p *putting) error {
+	p.loggedIn = p.side.LoggedIn(ctx)
 	probe, err := p.side.Probe(ctx)
 	if errors.Is(err, sshconn.ErrUnknownKey) && p.shown == "" {
 		switch trustErr := d.trustKey(ctx, p); {
@@ -473,7 +515,10 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 		}
 		probe, err = p.side.Probe(ctx)
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, wire.ErrLogin):
+		return fmt.Errorf("%s: %w", p.name, err)
+	case err != nil:
 		return fmt.Errorf("%s: looking at the host: %w", p.name, err)
 	}
 	p.say("%s %s (%s); %s", probe.OS, probe.Arch, filepath.Base(probe.Shell), homeWords(probe))
@@ -686,12 +731,14 @@ func (d deps) lingers(p *putting, probe hostinstall.Probe) bool {
 		p.name, probe.User), false, "") == nil
 }
 
-// hold writes the host into config.yaml, closes the command's master, where
-// it has one, and restarts the daemon, so the daemon logs in by itself,
-// then waits for the host to be connected and says where it stands. A host
-// config.yaml had already is restarted only where the daemon doesn't hold
-// it connected: one it holds as needing you, or refused after an upgrade
-// failed, would otherwise wait out minutes before it is asked again.
+// hold writes the host into config.yaml, closes the master the command
+// began, where it did, and restarts the daemon, so the daemon logs in by
+// itself; one that ran before may be a login of yours, which the daemon
+// couldn't do again, and stays for it to ride. It then waits for the host to
+// be connected and says where it stands. A host config.yaml had already is
+// restarted only where the daemon doesn't hold it connected: one it holds as
+// needing you, or refused after an upgrade failed, would otherwise wait out
+// minutes before it is asked again.
 func (d deps) hold(ctx context.Context, p *putting) error {
 	did := []string{"in config.yaml already"}
 	restart := true
@@ -710,7 +757,7 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		}
 		did = []string{"added to config.yaml"}
 	}
-	if p.side != nil {
+	if p.side != nil && !p.loggedIn {
 		if err := p.side.Close(ctx); err != nil {
 			return fmt.Errorf("%s: closing attn's ssh master: %w", p.name, err)
 		}

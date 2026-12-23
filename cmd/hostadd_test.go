@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -61,6 +62,12 @@ type fakeSide struct {
 	unknown  bool
 	later    *sshconn.HostKey
 	fetches  int
+	// loggedIn is attn's master running before the command; loginErr, where
+	// set, is how a login ends, and logins is each one asked for, the board's
+	// or not.
+	loggedIn bool
+	loginErr error
+	logins   []bool
 }
 
 // unknownKey is ssh's failure for vm's host key, which it doesn't know.
@@ -175,6 +182,13 @@ func (f *fakeSide) Hello(context.Context) (wire.Hello, error) {
 	return f.hello, nil
 }
 
+func (f *fakeSide) LogIn(_ context.Context, board bool) error {
+	f.logins = append(f.logins, board)
+	return f.loginErr
+}
+
+func (f *fakeSide) LoggedIn(context.Context) bool { return f.loggedIn }
+
 func (f *fakeSide) Close(context.Context) error {
 	f.steps = append(f.steps, "close")
 	return nil
@@ -182,12 +196,27 @@ func (f *fakeSide) Close(context.Context) error {
 
 // vmFleet is the daemon's hosts once vm is held: this Mac, vm (connected
 // until a test sets it otherwise), and box, whose node is n-0123456789ab.
+// dials counts those of vm asked for.
 type vmFleet struct {
-	mu sync.Mutex
-	vm model.HostState
+	mu    sync.Mutex
+	vm    model.HostState
+	dials atomic.Int32
 }
 
-func (*vmFleet) For(string) (node.Node, bool) { return nil, false }
+func (f *vmFleet) For(host string) (node.Node, bool) {
+	if host != "vm" {
+		return nil, false
+	}
+	return dialedNode{dials: &f.dials}, true
+}
+
+// dialedNode is a host's node a daemon can be asked to dial.
+type dialedNode struct {
+	node.Node
+	dials *atomic.Int32
+}
+
+func (n dialedNode) Redial() { n.dials.Add(1) }
 
 func (f *vmFleet) Hosts() []model.Host {
 	f.mu.Lock()

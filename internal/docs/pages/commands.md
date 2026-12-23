@@ -431,12 +431,13 @@ attn host add <name> [ssh <destination> | <provider> <machine>] [flags]
 Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
 hold it beside this Mac. The destination is as ssh takes it: an alias of
 your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
-mode: it never asks for a password or passphrase, so add your key to your
-agent first if it would. A host key ssh doesn't know yet, attn fetches,
-logging in nowhere, and shows (ED25519 SHA256:…): in a terminal it asks
-whether to trust it, as ssh's own yes would, and --host-key SHA256:…
-trusts that key alone. Trusted, its line goes in your known hosts file as
-ssh writes it. A host key that changed is refused.
+mode: it never asks for a password, a passphrase or a code, so where it
+would, attn host login <name> --ssh <destination> logs in first. A host
+key ssh doesn't know yet, attn fetches, logging in nowhere, and shows
+(ED25519 SHA256:…): in a terminal it asks whether to trust it, as ssh's
+own yes would, and --host-key SHA256:… trusts that key alone. Trusted, its
+line goes in your known hosts file as ssh writes it. A host key that
+changed is refused.
 
 attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
@@ -546,6 +547,41 @@ Flags:
 
 ```text
       --json   print the hosts as JSON
+```
+
+## attn host login
+
+Log ssh in to a host that asks for a password or a code, in this terminal
+
+```text
+attn host login <name> [flags]
+```
+
+```text
+Log ssh in to a host that asks you for something: a password, your key's
+passphrase, a one-time code. attn's own calls to a host never ask, so a
+host that would needs you once: this runs ssh there in this terminal,
+where ssh asks you itself. attn never reads, keeps or logs what you type.
+
+The login is attn's for as long as the connection holds: every call of
+attn's to the host rides it, and the daemon dials the host at once. A key
+whose passphrase you type goes to your ssh agent, unless your ssh config
+says otherwise (AddKeysToAgent), so attn logs in by itself from then on,
+while your agent holds it. Once the connection to a host that takes a
+password or a code drops, it needs you again.
+
+--ssh <destination> logs in to a host attn doesn't hold yet, before attn
+host add <name> ssh <destination>, which then asks for nothing. A host key
+new to ssh isn't asked about here: attn host add shows it for you to
+check. ctrl+c leaves it. On the board, N in Hosts does this on a host that
+needs a login, and A on an add that failed for one.
+```
+
+Flags:
+
+```text
+      --board        run by the board in its own terminal, which it hands over until the login ends
+      --ssh string   where ssh reaches a host attn doesn't hold yet
 ```
 
 ## attn host new
