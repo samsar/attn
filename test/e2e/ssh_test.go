@@ -529,11 +529,15 @@ func newSSHBoxWith(t *testing.T, target, arch, claude string) *sshBox {
 		"GORACE=atexit_sleep_ms=0",
 	)
 	// One login before the home is listed, so what a login makes is there:
-	// under systemd, sshd may make its host key before it listens.
+	// under systemd, sshd may make its host key before it listens. Its master
+	// goes, so attn's own logins are the only ones.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		_, err := s.conn().Exec(t.Context(), sshconn.Call{Script: "true", Timeout: time.Minute})
 		if err == nil {
+			if err := s.conn().Exit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			return s
 		}
 		if time.Now().After(deadline) {

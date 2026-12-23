@@ -18,7 +18,8 @@
 # exe is plain as exe.dev for the end-to-end tests: the user exe's every
 # login runs a fake of exe.dev's CLI (the test mounts it at
 # /opt/exe/fakeexe), and vm1, vm2 and vm3 are the homes the VMs the fake
-# makes are reached as.
+# makes are reached as. password is plain taking a password as well, which
+# the test gives dev as it runs: none is in the image.
 FROM ubuntu:24.04 AS plain
 
 RUN apt-get update \
@@ -49,6 +50,10 @@ RUN useradd --create-home --shell /bin/sh exe \
 	&& install -d -m 700 -o vm3 -g vm3 /home/vm3/.ssh \
 	&& install -d -m 755 /opt/exe \
 	&& printf '%s\n' 'Match User exe' '  ForceCommand /opt/exe/fakeexe' >> /etc/ssh/sshd_config.d/attn-test.conf
+
+FROM plain AS password
+RUN sed -i 's/^PasswordAuthentication no$/PasswordAuthentication yes/' /etc/ssh/sshd_config.d/attn-test.conf \
+	&& grep -qx 'PasswordAuthentication yes' /etc/ssh/sshd_config.d/attn-test.conf
 
 FROM plain AS tmux
 ARG TMUX_VERSION=3.8
