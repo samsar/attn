@@ -133,7 +133,8 @@ func (n *Node) watchSignIns(ctx context.Context) {
 }
 
 // watchSignIn asks w's harness, while it is taken, for its sign-in at once,
-// every signInEvery (missingEvery while it isn't there), and whenever
+// every signInEvery (missingEvery while it isn't there, or the login shell
+// that says where can't be read), and whenever
 // w.signIn says to.
 func (n *Node) watchSignIn(ctx context.Context, w *watch) {
 	for {
@@ -142,8 +143,12 @@ func (n *Node) watchSignIn(ctx context.Context, w *watch) {
 		default:
 		}
 		next := signInEvery
-		if w.taken.Load() && errors.Is(n.readSignIn(ctx, w), node.ErrNotInstalled) {
-			next = missingEvery
+		if w.taken.Load() {
+			// A login shell not read may be why it isn't found, as on a machine
+			// still booting.
+			if err := n.readSignIn(ctx, w); errors.Is(err, node.ErrNotInstalled) || errors.Is(err, errNoLoginShell) {
+				next = missingEvery
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -192,6 +197,9 @@ type signIn struct {
 	accounts *model.HostAccounts
 }
 
+// errNoLoginShell is a login shell whose environment couldn't be read.
+var errNoLoginShell = errors.New("read the login shell's environment")
+
 // askSignIn asks w's harness for its sign-in.
 func (n *Node) askSignIn(ctx context.Context, w *watch) (signIn, error) {
 	if w.connected == nil {
@@ -203,7 +211,7 @@ func (n *Node) askSignIn(ctx context.Context, w *watch) (signIn, error) {
 	}
 	env, err := n.login(ctx)
 	if err != nil {
-		return signIn{}, fmt.Errorf("read the login shell's environment: %w", err)
+		return signIn{}, fmt.Errorf("%w: %w", errNoLoginShell, err)
 	}
 	accounts, err := w.connected.Accounts(ctx, env)
 	if err != nil {

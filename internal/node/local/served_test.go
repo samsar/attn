@@ -312,6 +312,30 @@ func TestAHarnessInstalledSince(t *testing.T) {
 	})
 }
 
+// A login shell that couldn't be read once, as while a machine boots, is read
+// again in a minute.
+func TestALoginShellReadAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		oc := &connecting{installed: true, accounts: harness.Accounts{Models: true}}
+		srv, reads := served(nil), 0
+		srv.LoginEnv = func(context.Context) ([]string, error) {
+			if reads++; reads == 1 {
+				return nil, errors.New("your shell took over 5s")
+			}
+			return loginEnv, nil
+		}
+		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}, oc, Options{Runtime: &fakeRuntime{}, Served: srv})
+		if h := n.Snapshot().Health.Harness(model.HarnessOpenCode); h.SignedIn != nil {
+			t.Errorf("no login shell yet: %+v", h)
+		}
+		time.Sleep(missingEvery)
+		synctest.Wait()
+		if h := n.Snapshot().Health.Harness(model.HarnessOpenCode); h.SignedIn == nil || !*h.SignedIn {
+			t.Errorf("a minute later: %+v", h)
+		}
+	})
+}
+
 // A served node asks for the sign-in only of the harnesses the Mac takes, at
 // once of one taken anew, and tells each harness of its login shell first.
 func TestOnlyWhatTheMacTakesIsAsked(t *testing.T) {
