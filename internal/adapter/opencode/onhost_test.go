@@ -144,12 +144,11 @@ func TestAHostsOpenCodeMoves(t *testing.T) {
 	if _, _, err := PutPlugin(cfg.ConfigDir, cfg.Attn); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"PATH=" + bin}
-	a.Login(env)
+	a.Login([]string{"PATH=" + bin})
 	if !a.HooksInstalled() {
 		t.Fatal("the plugin isn't seen where it is")
 	}
-	env = append(env, "OPENCODE_CONFIG_DIR="+moved, DatabaseEnv+"="+filepath.Join(moved, "db"))
+	env := []string{"PATH=" + bin, "OPENCODE_CONFIG_DIR=" + moved, DatabaseEnv + "=" + filepath.Join(moved, "db")}
 	a.Login(env)
 	if _, err := a.Launch(node.RunSpec{Begin: minted, Env: env}); a.HooksInstalled() || !errors.Is(err, node.ErrNoHooks) {
 		t.Errorf("its config moved: hooks installed %v, Launch = %v", a.HooksInstalled(), err)

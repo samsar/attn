@@ -296,8 +296,9 @@ func TestAHarnessALogHasntSeen(t *testing.T) {
 		n.health(step.health)
 		l.Snapshot()
 	}
-	var unseen [][]string
-	for _, rec := range records(t, l, 0) {
+	recs := records(t, l, 0)
+	unseen := make([][]string, 0, len(recs))
+	for _, rec := range recs {
 		unseen = append(unseen, rec.Unseen)
 	}
 	if want := [][]string{{model.HarnessOpenCode}, {model.HarnessOpenCode}, nil, nil}; !reflect.DeepEqual(unseen, want) {
