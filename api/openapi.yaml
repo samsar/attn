@@ -1335,7 +1335,7 @@ paths:
         variables), in a session of attn's tmux server named by the run's
         id, starting the server first when none runs. The answer comes
         once Claude lists the session, with the agent it is, or after 8 s
-        without it, Claude still starting; either way the run goes on, and
+        (13 s on a host) without it, Claude still starting; either way the run goes on, and
         the agent shows on the board once Claude lists it. It needs tmux
         3.5 or later.
 
@@ -1399,7 +1399,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing (on this Mac) or another attn's, OpenCode's server failing to start, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
+          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing (on this Mac) or another attn's, OpenCode's server failing to start, or, on a host, its tmux or OpenCode's server unable to start in a scope of its own, or a harness not ready in time; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when, or didn't say in time whether the run started, which the board shows if it did.
           content:
             application/problem+json:
               schema:

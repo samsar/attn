@@ -411,7 +411,7 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 
 ### OpenCode on a host
 
-With OpenCode enabled on this Mac, a host you added by ssh runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode.
+With OpenCode enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode: once you have, the node finds it within a minute. An `exec:` host runs Claude alone.
 
 ```sh
 attn new --host vm --harness opencode --dir ~/project
@@ -421,7 +421,8 @@ attn host signin vm --harness opencode        # connect an account there
 - **On the board,** `N`, `tab` to the host, then `shift+tab` to OpenCode. Where the host has no OpenCode, Enter says how to get it. An agent there does what one on this Mac does.
 - **attn's plugin** goes in as you first start OpenCode there: the picker says so before Enter, and `attn new` asks, or takes `--hooks`. `attn host add` asks once for Claude's hooks and the plugin. `attn host remove` takes out exactly what attn wrote. attn leaves alone a `plugins/attn` holding files it didn't write, and starts no OpenCode there until you move them.
 - **Accounts:** OpenCode works with none connected, on its free models or a provider set up on the host. Hosts and `attn host list` say how many are connected and to what (`OpenCode 2.6.7 · 1 account connected (anthropic)`), never whose. `attn host signin`, or `Connect an account in OpenCode on vm` in the palette in Hosts, runs `opencode auth login` there in your terminal. A start asks for one first only where OpenCode there has no model to run. attn never reads or copies a credential.
-- **What attn asks of OpenCode there:** its version, `opencode auth list` and `opencode models`, each with `--standalone`, so asking starts no background server and makes no database.
+- **OpenCode's server there** is shared with your own sessions on that host, and attn never ends it: where systemd keeps the node, one attn starts runs in a scope of its own (`attn-opencode-*.scope`), so an upgrade, a restart or `attn host remove` leaves it running.
+- **What attn asks of OpenCode there,** while it is enabled on this Mac: its version, `opencode auth list` and `opencode models`, each with `--standalone`, so asking starts no background server and makes no database.
 - **`attn doctor --host vm`** has an `opencode` line: its version, what is connected, and attn's plugin.
 
 ## The chief of staff
@@ -693,6 +694,8 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `attn's plugin in OpenCode is missing or from another attn` from `attn new --harness opencode` | Run `attn install hooks` with the attn the daemon runs, then try again |
 | `OpenCode isn't on vm's login PATH: install it there` | Install OpenCode 2 on that host, and check that a new login there finds it (`command -v opencode`) |
 | `attn's plugin isn't in OpenCode on vm` | Run the command it names, with `--hooks`, or start it from `N`, which puts the plugin in |
+| `OpenCode wasn't ready to start after 9s` | The host's login shell or OpenCode's server was slow, and nothing started: try again. If it keeps on, see how long a login shell and `opencode service start` take there |
+| `vm didn't say within 13s whether the agent started` | The host's answer was lost. Look at the board before starting it again |
 | `… holds a plugin this attn didn't write` | On that host, move `plugins/attn` out of OpenCode's config folder, then start OpenCode again |
 | `OpenCode's server didn't start: …`, or `took longer than 5s to start` | Run `opencode service start` in a terminal to see why (an invalid `service.json` fails every OpenCode command). A slow first start goes on by itself: try again |
 | `attn starts OpenCode with --auto and --prompt alone: leave out …` | Leave that option out; choose a session's model and agent in its TUI |
