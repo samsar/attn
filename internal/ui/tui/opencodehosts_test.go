@@ -297,3 +297,19 @@ func TestHostsOpenCode(t *testing.T) {
 		golden(t, fmt.Sprintf("hosts_opencode_details_%dx%d", size[0], size[1]), switchBy(t, m, "d"))
 	}
 }
+
+// The add's hooks row names OpenCode's plugin where this Mac has OpenCode
+// on, as its yes puts that in too.
+func TestAddHostNamesThePlugin(t *testing.T) {
+	const plugin = "attn's hooks in Claude's settings there, and its plugin in OpenCode, so each turn reaches the board at once"
+	for _, on := range []bool{false, true} {
+		m, _, _ := addModel(t, 80, 24)
+		if on {
+			m.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessClaude}, {ID: model.HarnessOpenCode}}
+		}
+		m, _ = pressCmd(t, m, "A")
+		if got := strings.Contains(formWords(m), plugin); got != on {
+			t.Errorf("OpenCode on %t: the add names its plugin %t:\n%s", on, got, formWords(m))
+		}
+	}
+}

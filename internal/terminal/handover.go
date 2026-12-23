@@ -52,7 +52,7 @@ const maxSaid = 4 << 10
 // drawn at; a terminal resized meanwhile would wrap it, so it gets only
 // the board's next frame, at its new size.
 //
-// One that signs Claude in on a host (SignIn), or logs ssh in to one
+// One that signs a harness in on a host (SignIn), or logs ssh in to one
 // (Login), is the exception: what it prints is for the terminal, which shows
 // it (shown).
 type Handover struct {

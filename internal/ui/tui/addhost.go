@@ -400,7 +400,7 @@ func (m Model) hostFormBox(f hostForm) string {
 		own = d.flagLines(p)
 	}
 	lines = append(lines, own...)
-	lines = append(lines, d.toggle(formField{kind: hooksField}, "hooks", "attn's hooks in Claude's settings there, so each turn reaches the board at once", f.hooks)...)
+	lines = append(lines, d.toggle(formField{kind: hooksField}, "hooks", m.hooksWords(), f.hooks)...)
 	does := wrapped(faint, d.doesWords(p, ssh), w-4)
 	tall := max(len(does), len(wrapped(faint, sshWords(strings.Repeat("x", shownDest), strings.Repeat("x", longestName)), w-4)))
 	for _, p := range makers {
@@ -409,6 +409,16 @@ func (m Model) hostFormBox(f hostForm) string {
 	does = append(does, slices.Repeat([]string{""}, most-len(own)+tall-len(does))...)
 	lines = append(append(lines, ""), does...)
 	return m.panel(append(lines, m.pal.keyHints("enter", "add", "tab", "next", "space", "toggle", "esc", "close")), w, m.pal.accent)
+}
+
+// hooksWords says what an add's yes to hooks puts in there: OpenCode's plugin
+// too where this Mac has OpenCode on.
+func (m Model) hooksWords() string {
+	what := "attn's hooks in Claude's settings there"
+	if slices.Contains(m.startHarnesses(model.HostLocal), model.HarnessOpenCode) {
+		what += ", and its plugin in OpenCode"
+	}
+	return what + ", so each turn reaches the board at once"
 }
 
 // rightName is the name typed in f, "" where it can't be a host's.
