@@ -22,7 +22,7 @@ import (
 // where Claude's own sign-in there prints a link and takes the code you
 // paste. N in Hosts does it on a host whose Claude says it isn't signed in,
 // then goes on to the folder picker; so does an add that ended well, for the
-// host it added, where you still are on it; so does Enter in the picker, then
+// host it added, where you still are on it, and stops there; so does Enter in the picker, then
 // starting the agent; and a palette row does it alone. Once it ends, the
 // board reads the hosts until that one says how its Claude stands. Of what
 // the sign-in prints, the board keeps at most the line that says why it
@@ -46,6 +46,7 @@ const (
 	signInAlone   signInFor = iota
 	signInToPick            // the folder picker, on the host
 	signInToStart           // an agent, in the folder picked
+	signInAdded             // nothing, on the host just added: a toast says N starts an agent
 )
 
 // signIn is a sign-in of Claude on host, asked for that far into Hosts.
@@ -129,7 +130,7 @@ func (m Model) signInAlone(host string) (tea.Model, tea.Cmd) {
 // left you, with nothing else begun. Elsewhere there is none (false): the
 // terminal is never taken from what you went on to.
 func (m Model) signInAfter(run *addRun) (signIn, bool) {
-	s := signIn{host: run.host.name, then: signInToPick, level: hostsLevel}
+	s := signIn{host: run.host.name, then: signInAdded, level: hostsLevel}
 	if m.opening != nil || !m.stillOn(s) {
 		return signIn{}, false
 	}
@@ -223,6 +224,9 @@ func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
 		return m.pickFolder(*picking)
 	case msg.then == signInToPick && m.stillOn(msg.signIn):
 		return m.newAgentOn(msg.host)
+	case msg.then == signInAdded:
+		m.addToast(toastOK, msg.host+" connected, Claude signed in: "+m.keys.says(keys.New, "starts an agent there"))
+		return m, nil
 	}
 	m.addToast(toastOK, "Claude is signed in on "+msg.host)
 	return m, nil

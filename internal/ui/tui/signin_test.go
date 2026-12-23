@@ -590,7 +590,7 @@ func addedWith(t *testing.T, api *fakeAPI, attn *fakeAttn, tmux *model.HostTmux,
 }
 
 // An add that ends well goes straight to signing Claude in on its host, as N
-// there would, then to the folder picker; left, you are back in Hosts. What
+// there would, then stops there, on the host, a toast saying what starts an agent; left, you are back in Hosts too. What
 // else its doctor found is said once the terminal is back. The daemon
 // answered, so a board that hasn't reconnected since the add restarted it
 // goes on all the same.
@@ -643,8 +643,9 @@ func TestAddHostSignsClaudeIn(t *testing.T) {
 			in, h := true, &api.hosts[len(api.hosts)-1]
 			h.Harnesses = []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", SignedIn: &in, Hooks: true}}
 			api.mu.Unlock()
-			if picks := ended(m, nil); picks.picker == nil || picks.picker.host != "sb3" || !slices.Equal(toastTexts(picks), c.left[:len(c.left)-1]) {
-				t.Errorf("signed in: picker %+v, toasts %q", picks.picker, toastTexts(picks))
+			said := append(slices.Clone(c.left[:len(c.left)-1]), "sb3 connected, Claude signed in: N starts an agent there")
+			if in := ended(m, nil); in.picker != nil || !in.onHosts() || in.hostSelected().Name != "sb3" || !slices.Equal(toastTexts(in), said) {
+				t.Errorf("signed in: picker %+v, in Hosts %v, on %s, toasts %q", in.picker, in.onHosts(), in.hostSelected().Name, toastTexts(in))
 			}
 		})
 	}

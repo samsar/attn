@@ -437,7 +437,7 @@ func TestNewAgentOnAHost(t *testing.T) {
 	m.environ = func() []string { return []string{"HOME=" + pickerHome} }
 	m, cmd := pressCmd(t, m, "N")
 	m = settle(t, m, cmd)
-	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent  on this Mac · Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
+	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent on this Mac  Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
 		t.Errorf("on this Mac:\n%s", first)
 	}
 	golden(t, "new_agent_hosts_120x32", m)

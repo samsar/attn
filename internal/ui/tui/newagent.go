@@ -570,10 +570,12 @@ func (m Model) pickerBox(p folderPicker) string {
 	if !m.here.InPlace() {
 		does = "Claude in attn's tmux"
 	}
+	title := "New agent"
 	if len(p.hosts) > 1 {
-		does = "on " + m.hostWords(p.host) + " · " + does
+		title += " on " + m.hostWords(p.host)
 	}
-	lines := []string{accent.Render("New agent") + "  " + subtle.Render(ansi.Truncate(does, w-15, "…")), ""}
+	title = ansi.Truncate(title, w-4, "…")
+	lines := []string{accent.Render(title) + "  " + subtle.Render(ansi.Truncate(does, max(w-6-lipgloss.Width(title), 0), "…")), ""}
 	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
 	if p.text.empty() {
 		field = p.text.line(1, m.pal.fieldStyle(m.pal.text)) + faint.Render(" a path, or words to narrow the folders")
