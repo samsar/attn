@@ -411,7 +411,7 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 
 ### OpenCode on a host
 
-With OpenCode enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode: once you have, the node finds it within a minute. An `exec:` host runs Claude alone.
+With OpenCode enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode: once you have, the node finds it in about a minute. An `exec:` host runs Claude alone.
 
 ```sh
 attn new --host vm --harness opencode --dir ~/project
