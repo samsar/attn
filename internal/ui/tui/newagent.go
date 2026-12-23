@@ -23,7 +23,8 @@ import (
 
 // Starting an agent from the board (docs/ui.md): N opens a picker over the
 // folders your agents ran in, most recent first. Words narrow the list; a
-// path (from / or ~) becomes its own first row. Enter starts Claude in the
+// path (from / or ~) becomes its own first row, a folder made as the agent
+// starts where nothing is there. Enter starts Claude in the
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
 // Where the daemon holds hosts, tab picks the host it starts on, listing
@@ -209,6 +210,14 @@ func expandPath(text, home string) (string, bool) {
 	return "", false
 }
 
+// named reports whether dir is the path typed, rather than a folder listed
+// for it: one that isn't there is then made, where a listed one that is gone
+// is only said to be.
+func (p *folderPicker) named(dir string) bool {
+	typed, ok := expandPath(strings.TrimSpace(p.text.value()), p.home)
+	return ok && typed == dir
+}
+
 // move moves the selection d rows, wrapping around, scrolling the list to
 // show it in rows lines.
 func (p *folderPicker) move(d, rows int) {
@@ -382,7 +391,7 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	case p.row < len(p.rows) && p.host != model.HostLocal:
 		m.picker = nil
 		dir := p.rows[p.row].path
-		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir))
+		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir, p.named(dir)))
 	case p.row < len(p.rows):
 	case strings.HasPrefix(typed, "~") && p.home == "":
 		p.note = "attn doesn't know " + p.host + "'s home yet: type the whole path"
@@ -431,7 +440,10 @@ func (m Model) signInThenStart(p folderPicker) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// lookAt says why dir can't hold a new agent: gone, not a folder, or
+// errNoFolder says nothing is where a folder was looked for.
+var errNoFolder = errors.New("there is no folder there")
+
+// lookAt says why dir can't hold a new agent: gone (errNoFolder), not a folder, or
 // unreadable, by stat (os.Stat outside tests), within lookTimeout.
 func lookAt(stat func(string) (fs.FileInfo, error), dir string) error {
 	looked := make(chan error, 1) // buffered, so a stat that ends unheard ends
@@ -442,7 +454,7 @@ func lookAt(stat func(string) (fs.FileInfo, error), dir string) error {
 		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			looked <- errors.New("there is no folder there")
+			looked <- errNoFolder
 		case err != nil:
 			looked <- fmt.Errorf("attn can't look at it: %w", err)
 		case !info.IsDir():
@@ -459,7 +471,8 @@ func lookAt(stat func(string) (fs.FileInfo, error), dir string) error {
 	}
 }
 
-// onLooked starts an agent in the picked folder once it checks out: the
+// onLooked starts an agent in the picked folder once it checks out, or, the
+// path typed naming none, in one the daemon makes: the
 // picker closes and the start is under way, toasting after a moment. A bad
 // folder keeps the picker open, saying why. An answer for a closed picker
 // (Esc during a hung stat) is dropped; the open picker waits on its own check.
@@ -469,21 +482,23 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 	}
 	p := *m.picker
 	p.looking = false
-	if msg.err != nil {
+	create := errors.Is(msg.err, errNoFolder) && p.named(msg.dir)
+	if msg.err != nil && !create {
 		p.note = textutil.Tilde(msg.dir, m.homeDir) + ": " + cleanErr(msg.err)
 		m.picker = &p
 		return m, nil
 	}
 	m.picker = nil
-	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir))
+	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir, create))
 }
 
-// startCmd has the daemon start Claude on host in dir, as attn new does:
+// startCmd has the daemon start Claude on host in dir, made first where it
+// isn't there if create says so, as attn new does:
 // on this Mac with the board's environment, on a host in its own. The
 // client bounds the request, since the daemon waits for Claude to list the
 // run.
-func (m Model) startCmd(host, dir string) tea.Cmd {
-	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir}
+func (m Model) startCmd(host, dir string, create bool) tea.Cmd {
+	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir, Create: create}
 	if host == model.HostLocal {
 		req.Env = m.environ()
 	} else {

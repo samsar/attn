@@ -411,6 +411,12 @@ func TestStartOnAHost(t *testing.T) {
 	if len(starts) != 1 || starts[0].ID != "box/"+state.RunID("k-1") || starts[0].Dir != folder || starts[0].Env != nil || res.Run.ID != starts[0].ID {
 		t.Errorf("started %+v, answered %+v", starts, res)
 	}
+	if rec := start("k-1c", `{"host":"box","dir":"/home/dev/new","create":true}`); rec.Code != http.StatusCreated {
+		t.Errorf("start in a folder to make: %d %s", rec.Code, rec.Body)
+	}
+	if starts := f.node.Starts(); len(starts) != 2 || starts[0].Create || !starts[1].Create {
+		t.Errorf("started %+v; want the second's folder the node's to make", starts)
+	}
 	refused := func(name, key, body string, status int, typ, says string) {
 		t.Helper()
 		rec := start(key, body)
@@ -427,8 +433,8 @@ func TestStartOnAHost(t *testing.T) {
 	refused("signed out", "k-6", `{"host":"box","dir":"`+folder+`"}`, http.StatusConflict, problemSignedOut, "attn host signin box")
 	*box = model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, Why: "ssh couldn't reach box"}
 	refused("offline", "k-7", `{"host":"box","dir":"`+folder+`"}`, http.StatusServiceUnavailable, problemHostNotAnswering, "box offline since")
-	if starts := f.node.Starts(); len(starts) != 1 {
-		t.Errorf("refusals started %+v", starts[1:])
+	if starts := f.node.Starts(); len(starts) != 2 {
+		t.Errorf("refusals started %+v", starts[2:])
 	}
 
 	*box = *signedIn(nil)

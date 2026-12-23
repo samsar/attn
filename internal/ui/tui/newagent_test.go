@@ -197,7 +197,38 @@ func TestNewAgentStarts(t *testing.T) {
 	}
 }
 
-// What starts no agent says why: a missing folder, a file, or nothing picked,
+// A path typed where nothing is there starts an agent all the same, the
+// daemon told to make the folder; a folder listed that is gone since starts
+// none, whatever words narrowed to it.
+func TestNewAgentMakesTheFolder(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "new", "app")
+	for typed, create := range map[string]bool{gone: true, gone + "/": true, filepath.Dir(gone): false, "app": false} {
+		m, api := pickerModel(t, 120, 32)
+		p := *m.picker
+		p.recent = []folder{{path: gone, onBoard: true}}
+		p.narrow()
+		m.picker = &p
+		m = typePicker(t, m, typed)
+		if typed == filepath.Dir(gone) {
+			m = press(t, m, "down") // the listed folder under the path typed
+		}
+		m, look := pressCmd(t, m, "enter")
+		next, start := m.Update(look())
+		m = next.(Model)
+		if !create {
+			if m.picker == nil || !strings.HasSuffix(m.picker.note, "there is no folder there") || len(api.starts) != 0 {
+				t.Errorf("%s: picker %+v, started %+v; want it open saying so", typed, m.picker, api.starts)
+			}
+			continue
+		}
+		m = settle(t, m, start)
+		if m.picker != nil || len(api.starts) != 1 || api.starts[0].Dir != gone || !api.starts[0].Create {
+			t.Errorf("%s: picker %v, started %+v; want one in %s, made", typed, m.picker != nil, api.starts, gone)
+		}
+	}
+}
+
+// What starts no agent says why: a file, or nothing picked,
 // in the picker, which stays open with the text; a daemon refusal, in its
 // words, in a toast. Started where the board shows nothing in place (a pane
 // of attn's tmux), a toast says how to open it.
@@ -210,7 +241,6 @@ func TestNewAgentRefused(t *testing.T) {
 	for _, tt := range []struct {
 		name, typed, note string
 	}{
-		{"a folder gone", filepath.Join(dir, "gone"), filepath.Join(dir, "gone") + ": there is no folder there"},
 		{"a file", file, file + ": it isn't a folder"},
 		{"nothing matching", "nothing like it", "Type a folder's path, from / or ~, or words that narrow the folders above"},
 		{"another's home", "~someone/x", "~ stands for your home alone: type ~/… or the whole path"},
@@ -241,7 +271,7 @@ func TestNewAgentRefused(t *testing.T) {
 		here := openerOf(m)
 		here.app, here.inAttnTmux = model.TerminalTmux, tt.inAttnTmux
 		api.started, api.startErr = model.RunResult{Run: model.HostedRun{ID: "r-0000000000aa"}, Agent: &model.Agent{ID: "a-0000000000aa", Title: "new"}}, tt.startErr
-		m = settle(t, press(t, m, "esc"), m.startCmd(model.HostLocal, dir))
+		m = settle(t, press(t, m, "esc"), m.startCmd(model.HostLocal, dir, false))
 		if len(m.toasts) != 1 || m.toasts[0].text != tt.says || len(here.opened) != 0 {
 			t.Errorf("%s: toasts %+v, opened %q; want %q, nothing opened", tt.name, m.toasts, here.opened, tt.says)
 		}
@@ -385,7 +415,7 @@ func TestNewAgentGolden(t *testing.T) {
 	}
 	m, _ := pickerModel(t, 120, 32)
 	golden(t, "new_agent_typed_120x32", typePicker(t, m, "~/projects/"))
-	m = typePicker(t, m, "/nowhere/at/all")
+	m = typePicker(t, m, "/etc/hosts")
 	m, cmd := pressCmd(t, m, "enter")
 	golden(t, "new_agent_gone_120x32", run(t, m, cmd))
 }

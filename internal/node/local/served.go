@@ -17,6 +17,7 @@ const signInEvery = 10 * time.Minute
 
 // Served makes a node a host's, as attn node serve serves it: its runs
 // start in the folder asked, which it checks is there (node.ErrNoFolder),
+// or makes where the run says to (RunSpec.Create),
 // in its login shell's environment, read anew for each, never one sent;
 // it asks each harness whether it is signed in at start, every
 // signInEvery and once a sign-in there ends (LookAtSignIn); and it
@@ -33,6 +34,11 @@ type Served struct {
 func (n *Node) inPlace(ctx context.Context, spec node.RunSpec) (node.RunSpec, error) {
 	if n.served == nil {
 		return spec, nil
+	}
+	if spec.Create {
+		if err := os.MkdirAll(spec.Dir, 0o755); err != nil { //nolint:gosec // a project's folder, as mkdir makes it, less the umask
+			return node.RunSpec{}, fmt.Errorf("%w: attn can't make it: %w", node.ErrNoFolder, err)
+		}
 	}
 	switch info, err := os.Stat(spec.Dir); {
 	case errors.Is(err, fs.ErrNotExist):

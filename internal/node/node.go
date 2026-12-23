@@ -93,6 +93,10 @@ type RunSpec struct {
 	// why attn began or reloaded it); for a restart, once the old process has
 	// exited.
 	Note string `json:",omitempty"`
+	// Create has a host's node make Dir, and its parents, where nothing is
+	// there (ErrNoFolder where it can't). On this Mac Dir is made before the
+	// node is asked.
+	Create bool `json:",omitempty"`
 }
 
 // RestartSpec starts a run again in its own place, usually resuming its

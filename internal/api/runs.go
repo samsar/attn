@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,7 +38,9 @@ const (
 // that says it isn't signed in (409 signed-out) or a host that isn't
 // answering (503 host-not-answering), with nothing recorded.
 // A run on a host starts in its own login shell's environment: a request
-// carrying one is refused, and its folder is the host's to check. The
+// carrying one is refused, and its folder is the host's to check. A folder
+// that isn't there is made where the request says create, once nothing else
+// refuses the start: here on this Mac, by its node on a host. The
 // Idempotency-Key header is required so a client can always retry: a start
 // under an already taken key starts nothing new.
 func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
@@ -71,11 +74,17 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if !s.startsOn(w, r, host, harness) {
 		return
 	}
+	if req.Create && host == model.HostLocal {
+		if err := os.MkdirAll(req.Dir, 0o755); err != nil { //nolint:gosec // a project's folder, as mkdir makes it, less the umask
+			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, "attn can't make the folder: "+err.Error())
+			return
+		}
+	}
 	id := state.RunID(key)
 	if host != model.HostLocal {
 		id = node.OnHost(host, id)
 	}
-	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env})
+	started, err := s.startHosted(ctx, node.RunSpec{ID: id, Harness: harness, Dir: req.Dir, Args: req.Args, Env: req.Env, Create: req.Create && host != model.HostLocal})
 	switch {
 	case errors.Is(err, node.ErrNoHarness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
@@ -244,7 +253,7 @@ func checkEnv(env []string) error {
 
 // checkRun refuses a run attn can't start on host as asked: a directory
 // that isn't an absolute path, or, on this Mac, an existing one (tmux would
-// silently start in the home directory instead); an environment entry that
+// silently start in the home directory instead) or one to create; an environment entry that
 // isn't NAME=value, or any on a host, whose runs start in its own login
 // shell's.
 func checkRun(req model.RunRequest, host string) error {
@@ -258,6 +267,7 @@ func checkRun(req model.RunRequest, host string) error {
 		return fmt.Errorf("a run on %s starts in its login shell's environment there: send no env", host)
 	case host == model.HostLocal:
 		switch info, err := os.Stat(req.Dir); {
+		case req.Create && errors.Is(err, fs.ErrNotExist):
 		case err != nil:
 			return fmt.Errorf("dir: %w", err)
 		case !info.IsDir():

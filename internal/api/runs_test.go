@@ -203,6 +203,33 @@ func TestStartRunOfAnObservedHarness(t *testing.T) {
 	}
 }
 
+// A start that says create has its folder made, parents too, the node asked
+// for no more; refused for anything else, or where it can't be made, it makes
+// nothing and starts nothing.
+func TestStartRunMakesItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, nil)
+	made := filepath.Join(dir, "new", "app")
+	for _, body := range []string{
+		runBody(t, model.RunRequest{Dir: made, Create: true, Env: []string{"HOME"}}),
+		runBody(t, model.RunRequest{Dir: made, Create: true, Harness: "pi"}),
+		runBody(t, model.RunRequest{Dir: filepath.Join(file, "app"), Create: true}),
+	} {
+		rec := f.startRun(t, "k", body)
+		if _, err := os.Stat(filepath.Dir(made)); rec.Code < 400 || !os.IsNotExist(err) || len(f.node.starts) != 0 {
+			t.Errorf("%s: %d, its folder %v, %d started; want nothing made or started", body, rec.Code, err, len(f.node.starts))
+		}
+	}
+	rec := f.startRun(t, "k-1", runBody(t, model.RunRequest{Dir: made, Create: true}))
+	if info, err := os.Stat(made); rec.Code != http.StatusCreated || err != nil || !info.IsDir() || len(f.node.starts) != 1 || f.node.starts[0].Dir != made || f.node.starts[0].Create {
+		t.Errorf("%d %s; the folder %v; started %+v", rec.Code, rec.Body, err, f.node.starts)
+	}
+}
+
 // What the daemon refuses before starting anything, and what a failed start
 // answers.
 func TestStartRunRefused(t *testing.T) {

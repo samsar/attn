@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -59,12 +60,25 @@ func TestAHostRunsLoginEnvironment(t *testing.T) {
 				t.Errorf("in %s: %v; want ErrNoFolder", folder, err)
 			}
 		}
+		made := filepath.Join(dir, "new", "app")
+		spec.ID, spec.Dir, spec.Create = "r-1", made, true
+		if err := start(spec); err != nil || len(rt.created) != 3 || rt.created[2].Dir != made {
+			t.Errorf("in a folder to make: %v; started %+v", err, rt.created)
+		}
+		if info, err := os.Stat(made); err != nil || !info.IsDir() {
+			t.Errorf("the folder made: %v, %v", info, err)
+		}
+		spec.Dir = filepath.Join(file, "app")
+		if err := start(spec); !errors.Is(err, node.ErrNoFolder) || !strings.Contains(err.Error(), "attn can't make it") {
+			t.Errorf("one it can't make: %v; want ErrNoFolder", err)
+		}
+		spec.Create = false
 		spec.Dir, loginErr = dir, errors.New("bash timed out")
 		if err := start(spec); !errors.Is(err, node.ErrCantStart) {
 			t.Errorf("no login shell: %v; want ErrCantStart", err)
 		}
-		if len(rt.created) != 2 {
-			t.Errorf("started %d runs; want none after the first two", len(rt.created))
+		if len(rt.created) != 3 {
+			t.Errorf("started %d runs; want none after the first three", len(rt.created))
 		}
 	})
 }

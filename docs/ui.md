@@ -93,7 +93,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 `e` edits the card: its title, goal, done-when, where it stands, the next step, what it needs from you, decisions and links. Clear the title to get Claude's back.
 
-`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`on vm` in the picker's first line): the folders are that host's, `~` is its home there, and Claude starts on it.
+`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`on vm` in the picker's first line): the folders are that host's, `~` is its home there, and Claude starts on it.
 
 ## Going into an agent
 

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -298,6 +299,22 @@ func TestAgentsOnAnSSHHost(t *testing.T) {
 	s.attn(t, "reply", agent.ID, "/exit", "--command")
 	s.awaitAgent(t, agent.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
 	waitUntil(t, "attn's tmux there to end, hosting nothing", func() bool { return s.home(t, "pgrep -u dev -x tmux || echo none") == "none\n" })
+
+	// 13. As the board's N asks for a path you typed: a folder that isn't
+	// there is made on box, its parents too, and the agent starts in it.
+	made := workDir + "/made/app"
+	in, err := client.New(s.h.Socket()).StartRun(t.Context(), model.RunRequest{Host: "box", Dir: made, Create: true}, client.NewIdempotencyKey())
+	if err != nil {
+		t.Fatalf("start in a folder to make: %v", err)
+	}
+	inMade := awaitRows(t, s.bin, s.env, "the agent in the folder made", func(rows []model.Agent) bool {
+		return slices.ContainsFunc(rows, func(a model.Agent) bool { return a.RunID == in.Run.ID && a.PID > 0 })
+	})[0]
+	if inMade.Cwd != made || s.home(t, "stat -c '%U %a' "+made) != "dev 755\n" {
+		t.Errorf("the agent in the folder made: %+v, the folder %q", inMade, s.home(t, "stat -c '%U %a' "+made))
+	}
+	s.endAgent(t, inMade.ID)
+
 	s.logsHoldNoSecrets(t)
 	s.holdsNoEmail(t)
 	s.removeAgents(t, before, settings)

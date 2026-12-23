@@ -5,11 +5,13 @@ import "strings"
 // RunRequest is POST /v1/runs: start Harness (the default when empty) on
 // Host (this Mac when empty) in the absolute directory Dir, with Args after
 // its executable and Env, the caller's environment, which a run on a host
-// never takes: it starts in that host's login shell's.
+// never takes: it starts in that host's login shell's. Create has Dir made,
+// and its parents, where nothing is there.
 type RunRequest struct {
 	Host    string   `json:"host,omitempty"`
 	Harness string   `json:"harness,omitempty"`
 	Dir     string   `json:"dir"`
+	Create  bool     `json:"create,omitempty"`
 	Args    []string `json:"args,omitempty"`
 	Env     []string `json:"env,omitempty"`
 }
