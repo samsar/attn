@@ -117,7 +117,7 @@ func TestSignInHandover(t *testing.T) {
 func TestOpenCodesSignInFailing(t *testing.T) {
 	const again = "attn host signin sb6 --harness opencode in a terminal"
 	for script, want := range map[string]string{
-		`echo "Invalid key: sk-0123456789"; exit 1`: "OpenCode said why in words that may hold your code or a link: " + again + " shows them",
+		`echo "Invalid: https://example.invalid/?k=1"; exit 1`: "OpenCode said why in words that may hold your code or a link: " + again + " shows them",
 		`exit 7`: "it ended with exit status 7: " + again + " shows more",
 	} {
 		h := NewSignIn(t.Context(), "sb6", model.HarnessOpenCode, []string{"/bin/sh", "-c", script})
