@@ -510,7 +510,7 @@ func (w *watch) take(l look) {
 	wasFailing := h.ConsecutiveFailures > 0
 	if l.err == nil {
 		h.LastSuccess, h.ConsecutiveFailures, h.FailingSince, h.LastError = l.end, 0, time.Time{}, ""
-		h.Skipped, h.Ignored, h.Path, h.Version = l.obs.Skipped, l.obs.Ignored, l.obs.Path, l.version
+		h.Skipped, h.Ignored, h.Path, h.Version, h.ServerVersion = l.obs.Skipped, l.obs.Ignored, l.obs.Path, l.version, l.obs.ServerVersion
 		w.follow(l.obs.Runs, l.start)
 		w.hearExits(l.obs.Exits, l.start)
 		w.expectHooks(l.obs.Runs, l.start, l.end)

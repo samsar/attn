@@ -123,8 +123,8 @@ func (s *State) replying(id, turn string) (agent, error) {
 // mu.
 func (s *State) cantReply(a agent) string {
 	switch {
-	case model.ObservedOnly(a.rec.Harness):
-		return fmt.Sprintf("attn doesn't reply to %s agents yet", s.harnessName(a.rec.Harness))
+	case !s.harnessCan(a.rec.Harness, model.CapReply):
+		return fmt.Sprintf("attn doesn't reply to %s agents yet: %s takes a reply only on its command line, where other processes and its log would read it; reply in its own window", s.harnessName(a.rec.Harness), s.harnessName(a.rec.Harness))
 	case a.run == "" || a.activity == model.ActivityEnded:
 		return "its process has ended"
 	case a.runID == "":

@@ -43,23 +43,34 @@ func TestEnterOnAnOpenCodeSessionNoTUIShows(t *testing.T) {
 	}
 }
 
-// u on an OpenCode agent whose session ended says how to pick it up by its
-// session, and that attn doesn't resume OpenCode agents itself.
+// u on an OpenCode agent whose TUI ended resumes it in attn's tmux where
+// the daemon offers resume, as for Claude; where it doesn't (no tmux here),
+// it says how to pick it up by its session, naming OpenCode.
 func TestPickUpAnOpenCodeAgent(t *testing.T) {
 	f := cardFixture(t)
+	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{ID: model.HarnessOpenCode, Name: "OpenCode",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
 	ended := &f.Board.Columns[0].Rows[2]
 	openCodeSession(ended)
 	ended.Activity, ended.Because = model.ActivityEnded, model.BecauseExited
 	ended.Detail, ended.Display = "ended · its TUI went", model.DisplayFor(model.StateNeedsYou, model.BecauseExited)
+	ended.Actions = slices.DeleteFunc(slices.Clone(ended.Actions), func(s string) bool { return s == model.ActionResume })
 	m := press(t, boardModel(t, f, 120, 32), "j", "j", "u")
 	if m.pickUp == nil || m.pickUp.ID != ended.ID {
 		t.Fatalf("u: %+v", m.pickUp)
 	}
-	if got := pickUpText(*m.pickUp, testNow); got != "Its process has ended. attn doesn't resume OpenCode agents yet: run this in a terminal, and the same agent goes on as its session resumes." {
+	if got := pickUpText(*m.pickUp, m.harnessWord(*m.pickUp), testNow); got != "Its process has ended. attn can't start OpenCode here: run this in a terminal, and the same agent goes on as its conversation resumes." {
 		t.Errorf("text %q", got)
 	}
 	if got := m.pickUp.PickUp(); !slices.Equal(got, []string{"cd /Users/test/projects/proj-1", "opencode --session ses_fakeroot0001"}) {
 		t.Errorf("commands %q", got)
+	}
+
+	ended.Actions = append(ended.Actions, model.ActionResume)
+	m = press(t, boardModel(t, f, 120, 32), "j", "j")
+	m, _ = pressCmd(t, m, "u")
+	if m.pickUp != nil || m.opening == nil || !strings.HasPrefix(m.opening.what, "Resuming ") {
+		t.Errorf("u with resume offered: pick-up %v, under way %+v", m.pickUp != nil, m.opening)
 	}
 }
 
@@ -95,12 +106,12 @@ func TestHarnessCan(t *testing.T) {
 		id, part string
 		want     bool
 	}{
-		{model.HarnessClaude, capTranscripts, true},
-		{"", capTranscripts, true},
-		{model.HarnessOpenCode, capTranscripts, true},
-		{"pi", capTranscripts, false},
+		{model.HarnessClaude, model.CapTranscripts, true},
+		{"", model.CapTranscripts, true},
+		{model.HarnessOpenCode, model.CapTranscripts, true},
+		{"pi", model.CapTranscripts, false},
 		{"pi", "hooks", true},
-		{"codex", capTranscripts, false},
+		{"codex", model.CapTranscripts, false},
 	} {
 		if got := m.harnessCan(tc.id, tc.part); got != tc.want {
 			t.Errorf("%q can %q: %v, want %v", tc.id, tc.part, got, tc.want)
@@ -108,7 +119,7 @@ func TestHarnessCan(t *testing.T) {
 	}
 	m.status.Harnesses = nil
 	for _, id := range []string{model.HarnessClaude, "", "pi"} {
-		if !m.harnessCan(id, capTranscripts) {
+		if !m.harnessCan(id, model.CapTranscripts) {
 			t.Errorf("an older daemon: %q can't read transcripts", id)
 		}
 	}

@@ -30,11 +30,11 @@ SSH_IMAGE     := attn-test-sshd
 # attn's own tmux: its recipe, and the executables it makes.
 OWN_TMUX      := internal/runtime/tmux/own
 
-# go test's -timeout per package. The e2e tests take about 7 minutes and
+# go test's -timeout per package. The e2e tests take about 14 minutes and
 # get their own bound; make test-linux allows longer, since emulation is
 # slower.
 TEST_TIMEOUT       ?= 10m
-E2E_TIMEOUT        ?= 15m
+E2E_TIMEOUT        ?= 25m
 LINUX_TEST_TIMEOUT := 30m
 
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)

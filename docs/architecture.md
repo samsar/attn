@@ -33,7 +33,7 @@ The board runs the terminal drivers itself (iTerm2, Ghostty, Rex), since only it
 
 **Agent.** A row on the board: one harness session, followed across everything that happens to it. attn gives it an id (`a-…`) that stays the same across `/clear`, a resume, a restart of its process and a reboot. An agent is either *adopted* (a session you started in a tab of your own, which attn finds) or *hosted* (one attn started in its own tmux, with `attn new`).
 
-**Harness.** The agent CLI a session runs in: Claude Code (`claude`) or OpenCode (`opencode`). attn reaches each through an adapter behind one interface. attn starts Claude Code sessions; it only observes OpenCode's.
+**Harness.** The agent CLI a session runs in: Claude Code (`claude`) or OpenCode (`opencode`). attn reaches each through an adapter behind one interface. attn starts sessions of both in its own tmux.
 
 **Conversation.** One harness session id and its transcript. An agent goes through a sequence of them: `/clear` starts a new one, a resume continues one.
 
@@ -100,7 +100,7 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 
 ## Harnesses
 
-`internal/harness` defines what a node needs of an agent CLI. Every adapter implements a core: `ID`, `Name`, `Observe` (its sessions, as runs), `Launch` (the command line for a run) and `Matches`. Optional parts are found by type assertion and listed as the harness's capabilities: `Hooked` (reads its hook events into a shared vocabulary), `Transcripts`, `Ending`, `Arguments`, `Metered` (account usage), `Versioned`, `Desk` and `Errands` (the chief of staff), and `Tokens`. The node never reads a harness's own formats; those stay inside its adapter.
+`internal/harness` defines what a node needs of an agent CLI. Every adapter implements a core: `ID`, `Name`, `Observe` (its sessions, as runs), `Launch` (the command line for a run) and `Matches`. Optional parts are found by type assertion and listed as the harness's capabilities: `Hooked` (reads its hook events into a shared vocabulary), `Transcripts`, `Ending`, `Arguments`, `Metered` (account usage), `Versioned`, `Desk` and `Errands` (the chief of staff), `Tokens`, and for starting a harness's runs `Begins` (it names a session it begins), `Interrupts` (it stops a turn apart from its client) and `Readies` (what must run before a start). The control plane offers an agent what its harness's capabilities say, never by the harness's name. The node never reads a harness's own formats; those stay inside its adapter.
 
 **Claude Code** (`internal/adapter/claude`):
 
@@ -110,7 +110,7 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 - reads usage windows from Claude's own cache in `~/.claude.json`, and while a board is open refreshes a stale one with `claude -p "/usage"`, which makes no model call;
 - ignores print and SDK sessions, and every session attn starts for itself (`ATTN_INTERNAL=1`).
 
-**OpenCode** (`internal/adapter/opencode`), turned on with `harnesses: opencode: enabled: true`. Its sessions live in a shared server, not in the TUIs that show them. attn installs a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. attn starts no OpenCode sessions.
+**OpenCode** (`internal/adapter/opencode`), turned on with `harnesses: opencode: enabled: true`. Its sessions live in a shared server, not in the TUIs that show them. attn installs a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. attn starts OpenCode's TUI in its tmux on a session it names (`opencode --session <id>`, OpenCode's tabs off), after `opencode service start` from an environment without attn's tmux, so OpenCode's shared server never carries it; it stops a working agent's turn you end with `opencode api POST /api/session/<id>/interrupt`. Replies, moves and restarts are Claude's alone for now.
 
 ## How attn observes sessions
 
@@ -201,7 +201,7 @@ test/e2e                         end-to-end tests (build tag e2e): the real bina
 test/linux                       the image make test-linux runs the tests in
 internal/adapter/claude          Claude Code behind the harness interface: poll, mapping, hooks, transcripts, usage, desk, errands, tokens
 internal/adapter/claude/settings editing Claude's settings.json as text: attn's hooks in and out
-internal/adapter/opencode        OpenCode observed: its plugin, its events, opencode.db read-only, transcripts
+internal/adapter/opencode        OpenCode: its plugin, its events, opencode.db read-only, transcripts; starting, readying and interrupting it
 internal/agenttext               a conversation cut to prompts, replies and a line per tool call, within a budget
 internal/api                     the HTTP handlers, the watch stream, recovery, restarts, moves, the chief's desk and errands
 internal/api/apitest             test support: the real API served on a temporary socket

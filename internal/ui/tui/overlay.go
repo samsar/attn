@@ -99,7 +99,7 @@ func (m Model) formBox(f form) string {
 	case f.param == nil:
 		body = append(body, wrapped(text, fmt.Sprintf("%s “%s”?", f.action.Label, f.agent.Title), w-2)...)
 		if f.ends {
-			body = append(body, subtle.Render(fit(endsWords, w-2)))
+			body = append(body, subtle.Render(fit(endsWords(m.harnessWord(f.agent)), w-2)))
 		}
 		hints = []string{"y/enter", strings.ToLower(f.action.Label), "n/esc", "cancel"}
 	case f.param.Kind == model.ParamText:
@@ -124,11 +124,13 @@ func (m Model) formBox(f form) string {
 }
 
 // What the done or drop confirmation for an attn-hosted agent adds under its
-// question: that its Claude ends, and that it is archived either way.
-var (
-	endsWords         = "attn ends its Claude; u resumes it later"
-	archivedEitherWay = map[string]string{model.ActionDone: "it's done either way", model.ActionDrop: "it's dropped either way"}
-)
+// question: that its harness (Claude) ends, and that it is archived either
+// way.
+var archivedEitherWay = map[string]string{model.ActionDone: "it's done either way", model.ActionDrop: "it's dropped either way"}
+
+func endsWords(harness string) string {
+	return "attn ends its " + harness + "; u resumes it later"
+}
 
 func wrapped(style lipgloss.Style, s string, w int) []string {
 	lines := strings.Split(ansi.Wrap(s, w, ""), "\n")

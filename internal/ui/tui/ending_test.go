@@ -118,6 +118,33 @@ func TestArchivingAHostedAgentThatWorks(t *testing.T) {
 	}
 }
 
+// Ending an OpenCode agent attn hosts says so in OpenCode's name: X's
+// confirmation, and the toasts of e and l on a working one.
+func TestArchivingAHostedOpenCodeAgent(t *testing.T) {
+	f := hostedFixture(t)
+	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{ID: model.HarnessOpenCode, Name: "OpenCode",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+	race := &f.Board.Columns[0].Rows[1]
+	race.Harness, race.PID = model.HarnessOpenCode, 0
+	m, _ := apiModel(t, f, 120, 32)
+	m = press(t, m, "j", "X")
+	if box := ansi.Strip(m.formBox(*m.form)); !strings.Contains(box, "attn ends its OpenCode; u resumes it later") {
+		t.Errorf("X's confirmation:\n%s", box)
+	}
+	for answer, toast := range map[string]string{keyEndIt: "“token refresh, safely” → done; attn is ending its OpenCode", keyLeaveRunning: "“token refresh, safely” → done; its OpenCode runs on"} {
+		race.Busy = "is working"
+		m, api := apiModel(t, f, 120, 32)
+		api.result = model.ActionResult{Agent: archivedAs(*race, model.ActionDone), Change: 9}
+		if answer == keyEndIt {
+			api.result.Ending = race.RunID
+		}
+		m, cmd := pressCmd(t, press(t, m, "j", "D"), answer)
+		if m = run(t, m, cmd); len(m.toasts) != 1 || m.toasts[0].text != toast {
+			t.Errorf("%s: toasts %+v, want %q", answer, m.toasts, toast)
+		}
+	}
+}
+
 // D on an agent seen at its prompt that has since started working: the
 // daemon refuses it as working and the board then asks, in the daemon's
 // words, over that agent; if you moved on, a toast says why.

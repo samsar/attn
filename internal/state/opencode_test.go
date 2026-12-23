@@ -3,6 +3,9 @@ package state
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,16 +13,17 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // openCodeFixture returns a fixture whose node runs Claude and OpenCode and
-// starts runs; attn only observes OpenCode's.
+// starts runs of both; attn moves, restarts and replies to Claude's alone.
 func openCodeFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: []node.HarnessInfo{
-		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts"}},
-		{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "versions"}},
+		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}},
+		{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}},
 		{ID: pi, Name: "Pi", Capabilities: []string{}},
 	}}
 	f.restart()
@@ -75,9 +79,9 @@ func TestOneTUIThreeAgents(t *testing.T) {
 	}
 }
 
-// attn only observes OpenCode's agents: it offers no resume for one and refuses
-// to resume, move, restart or reply to one, saying so.
-func TestOpenCodeAgentsAreObservedOnly(t *testing.T) {
+// attn resumes OpenCode's agents, and refuses to move, restart or reply to
+// one by its harness's capabilities, saying why in words naming it.
+func TestWhatAttnDoesWithOpenCodeAgents(t *testing.T) {
 	f := openCodeFixture(t)
 	live := openCodeRun("ses_a", model.ActivityNeedsYou, model.BecauseTurnDone)
 	f.Apply(node.Snapshot{Runs: []node.Run{live}, Health: openCodeObserved}, t0)
@@ -85,22 +89,24 @@ func TestOpenCodeAgentsAreObservedOnly(t *testing.T) {
 	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) || err.Error() != "attn doesn't move OpenCode agents into its tmux yet" {
 		t.Errorf("move: %v", err)
 	}
-	if _, _, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != "attn doesn't restart OpenCode agents yet" {
+	if _, _, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != "attn doesn't restart OpenCode agents onto a new version yet" {
 		t.Errorf("restart: %v", err)
 	}
-	if _, err := f.BeginReply(id, model.ReplyRequest{Text: "go on"}, nextKey(), t0.Add(time.Second)); err == nil || err.Error() != "attn doesn't reply to OpenCode agents yet" {
+	if _, err := f.BeginReply(id, model.ReplyRequest{Text: "go on"}, nextKey(), t0.Add(time.Second)); err == nil ||
+		!strings.HasPrefix(err.Error(), "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line") {
 		t.Errorf("reply: %v", err)
 	}
 
-	// Held, it stays on the board as its run ends.
+	// Held, it stays on the board as its run ends, and resumes in attn's tmux.
 	f.act(live.Key, model.ActionPark, model.ActionRequest{}, t0.Add(1500*time.Millisecond))
 	f.Apply(node.Snapshot{Runs: nil, Health: openCodeObserved}, t0.Add(2*time.Second))
 	a, ok := f.find(live.Key)
-	if !ok || a.Activity != model.ActivityEnded || slices.Contains(a.Actions, model.ActionResume) {
-		t.Errorf("ended: %+v, %v; want no resume offered", a, ok)
+	if !ok || a.Activity != model.ActivityEnded || !slices.Contains(a.Actions, model.ActionResume) {
+		t.Errorf("ended: %+v, %v; want resume offered", a, ok)
 	}
-	if _, _, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Second)); !errors.Is(err, ErrEnded) || err.Error() != "attn doesn't resume OpenCode agents yet" {
-		t.Errorf("resume: %v", err)
+	res, started, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Second))
+	if err != nil || !started || res.Harness != model.HarnessOpenCode || res.Session != "ses_a" {
+		t.Errorf("resume: %+v, %v, %v", res, started, err)
 	}
 }
 
@@ -329,4 +335,472 @@ func TestOpenCodeTabsOnAgents(t *testing.T) {
 	f.Apply(node.Snapshot{Runs: []node.Run{tabbed("ses_c", 0, 0)}, Exits: map[string]model.Exit{"opencode:ses_a": model.ExitOnPurpose},
 		Health: openCodeObserved}, t0.Add(5*time.Second))
 	tabs("one tab left", map[string]*model.Tab{"opencode:ses_c": nil})
+}
+
+// hostedOpenCode records run id hosting session in attn's tmux, its TUI
+// showing it there with the activity given.
+func hostedOpenCode(t *testing.T, f *fixture, id, session string, a model.Activity) node.Run {
+	t.Helper()
+	if err := f.BeginHosted(node.RunSpec{ID: id, Harness: model.HarnessOpenCode, Dir: "/Users/test/projects/" + session}, t0); err != nil {
+		t.Fatal(err)
+	}
+	r := openCodeRun(session, a, "")
+	r.Pane = node.Pane{Key: "pid:900:1", PID: 900, RunID: id, Screen: true}
+	r.TTY, r.Terminal, r.RunID = "/dev/ttys010", model.TerminalTmux, id
+	return r
+}
+
+// attn's tmux lost with a hosted OpenCode agent mid-turn: its session goes
+// on in OpenCode's server, a run with no process or pane, and attn resumes
+// it all the same, its card saying it resumed after a restart, never that
+// its turn was cut short (OpenCode's next server resumes the turn). One
+// whose session a pane of attn's tmux still shows isn't resumed.
+func TestRecoveringAHostedOpenCodeAgent(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+
+	bg := openCodeRun("ses_a", model.ActivityRunning, "")
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal = model.KindBackground, node.Pane{}, "", ""
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(time.Minute))
+	j := f.JudgeHosting(node.Hosting{}, t0.Add(2*time.Minute))
+	if len(j.Resumes) != 1 || j.Resumes[0].Session != "ses_a" || j.Resumes[0].Harness != model.HarnessOpenCode || j.Resumes[0].Op.Detail != noteRestarted {
+		t.Fatalf("judged %+v; want ses_a resumed, after a restart", j)
+	}
+
+	g := openCodeFixture(t)
+	shown := hostedOpenCode(t, g, "r-000000000002", "ses_b", model.ActivityRunning)
+	g.Apply(node.Snapshot{Runs: []node.Run{shown}, Health: openCodeObserved}, t0)
+	g.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000002"}}, t0)
+	// The session shown by another pane of attn's tmux, as the first went.
+	again := shown
+	again.Pane.RunID, again.RunID = "r-000000000003", "r-000000000003"
+	g.Apply(node.Snapshot{Runs: []node.Run{again}, Health: openCodeObserved}, t0.Add(time.Minute))
+	if j := g.JudgeHosting(node.Hosting{}, t0.Add(2*time.Minute)); len(j.Resumes) != 0 {
+		t.Errorf("judged %+v; want no resume of a session attn's tmux shows", j)
+	}
+}
+
+// resumeNote never says a served harness's turn was cut short, and says it
+// resumed after a restart only on recovery.
+func TestResumeNote(t *testing.T) {
+	for _, tt := range []struct {
+		key                 string
+		turn, fresh, served bool
+		want                string
+	}{
+		{"k", true, false, false, noteCutShort},
+		{restartKey("r-1"), true, false, false, noteCutShort},
+		{"k", true, false, true, ""},
+		{restartKey("r-1"), true, false, true, noteRestarted},
+		{restartKey("r-1"), false, false, false, noteRestarted},
+		{restartKey("r-1"), false, false, true, noteRestarted},
+		{restartKey("r-1"), false, true, true, noteStartedAgain},
+		{"k", false, false, true, ""},
+	} {
+		if got := resumeNote(tt.key, tt.turn, tt.fresh, tt.served); got != tt.want {
+			t.Errorf("resumeNote(%+v) = %q, want %q", tt, got, tt.want)
+		}
+	}
+}
+
+// Done with process end on a working hosted OpenCode agent names its turn to
+// stop; on an idle one, a Claude, without end, or for a request Act would
+// answer from its key or refuse, none. Its event says what became of its
+// OpenCode, and why its turn goes on where attn couldn't stop it.
+func TestTurnToStop(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	id := AgentID("local", r.Key)
+	end := model.ActionRequest{Process: model.ProcessEnd}
+	spec, run, ok := f.TurnToStop(id, model.ActionDone, end, nextKey())
+	if !ok || spec != (node.InterruptSpec{Harness: model.HarnessOpenCode, Session: "ses_a", Run: r.Key}) || run != "r-000000000001" {
+		t.Errorf("working: %+v, %s, %v", spec, run, ok)
+	}
+	used := nextKey()
+	if _, err := f.Act(id, model.ActionSeen, model.ActionRequest{}, used, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, action string
+		req          model.ActionRequest
+		key          string
+	}{
+		{"keep", model.ActionDone, model.ActionRequest{Process: model.ProcessKeep}, nextKey()},
+		{"no process", model.ActionDone, model.ActionRequest{}, nextKey()},
+		{"park", model.ActionPark, end, nextKey()},
+		{"a key used for seen", model.ActionDone, end, used},
+		{"params done doesn't take", model.ActionDone, model.ActionRequest{Process: model.ProcessEnd, Note: "x"}, nextKey()},
+		{"no such agent", model.ActionDone, end, nextKey()},
+	} {
+		agent := id
+		if tt.name == "no such agent" {
+			agent = "a-000000000000"
+		}
+		if _, _, ok := f.TurnToStop(agent, tt.action, tt.req, tt.key); ok {
+			t.Errorf("%s: a turn to stop", tt.name)
+		}
+	}
+	const why = "its turn goes on in OpenCode's server: attn couldn't stop it (OpenCode's server isn't running)"
+	done := nextKey()
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd, TurnGoesOn: why}, done, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	intents := f.rec.eventsOf(id, store.EventIntent)
+	if len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1]), " · attn ended its OpenCode · "+why) {
+		t.Errorf("events %+v", intents)
+	}
+	if _, _, ok := f.TurnToStop(id, model.ActionDone, end, done); ok {
+		t.Error("done again under its key: a turn to stop")
+	}
+
+	idle := openCodeFixture(t)
+	r = hostedOpenCode(t, idle, "r-000000000001", "ses_a", model.ActivityNeedsYou)
+	r.Because = model.BecauseTurnDone
+	idle.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	if _, _, ok := idle.TurnToStop(AgentID("local", r.Key), model.ActionDone, end, nextKey()); ok {
+		t.Error("an idle agent: a turn to stop")
+	}
+}
+
+// model.ObservedOnly is gone: callers gate on a harness's capabilities.
+func TestNothingGatesOnAHarnessID(t *testing.T) {
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(b), "ObservedOnly") {
+			t.Errorf("%s gates on ObservedOnly", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A hosted OpenCode agent you marked done, resumed: its run keeps its key
+// (its session's), and the run attn resumed it in brings it back to active.
+func TestResumingADoneOpenCodeAgent(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityNeedsYou)
+	r.Because = model.BecauseTurnDone
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	id := f.agent(r.Key).ID
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	f.Apply(node.Snapshot{Health: openCodeObserved}, t0.Add(2*time.Second))
+	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second))
+	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(time.Minute))
+	if err != nil || !ok {
+		t.Fatalf("resume: %v, %v", ok, err)
+	}
+	again := r
+	again.Pane.RunID, again.RunID = res.Op.Run, res.Op.Run
+	f.Apply(node.Snapshot{Runs: []node.Run{again}, Health: openCodeObserved}, t0.Add(time.Minute+time.Second))
+	if a := f.agent(r.Key); a.ID != id || a.Intent != model.IntentActive {
+		t.Errorf("resumed: %s %s, want %s active", a.ID, a.Intent, id)
+	}
+}
+
+// A hosted OpenCode TUI says it closed whether you quit it or attn's tmux
+// ended. Until the run is judged it closed, its agent active; quit with
+// attn's tmux still running, it is done as you ended its session, whether
+// judging or the poll sees it first; lost with attn's tmux, it is resumed.
+// Either way nothing is left waiting on judging.
+func TestAHostedOpenCodeTUICloses(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		hosting     node.Hosting
+		judgedFirst bool
+		done        bool
+	}{
+		{"you quit it", node.Hosting{Server: server1}, false, true},
+		{"you quit it, judged first", node.Hosting{Server: server1}, true, true},
+		{"attn's tmux ended", node.Hosting{}, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := openCodeFixture(t)
+			r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityNeedsYou)
+			r.Because = model.BecauseTurnDone
+			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+			f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+			id := f.agent(r.Key).ID
+			closed := node.Snapshot{Exits: map[string]model.Exit{r.Key: model.ExitOnPurpose}, Health: openCodeObserved}
+			var j Judged
+			if tt.judgedFirst {
+				j = f.JudgeHosting(tt.hosting, t0.Add(time.Second))
+				f.Apply(closed, t0.Add(2*time.Second))
+			} else {
+				f.Apply(closed, t0.Add(time.Second))
+				if a := f.agent(r.Key); a.Intent != model.IntentActive {
+					t.Fatalf("closed, before judging: %s", a.Intent)
+				}
+				j = f.JudgeHosting(tt.hosting, t0.Add(2*time.Second))
+			}
+			d, err := f.Agent(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done := d.Agent.Intent == model.IntentDone; done != tt.done || (len(j.Resumes) == 1) == tt.done {
+				t.Errorf("judged: %s, resumes %+v; want done %v", d.Agent.Intent, j.Resumes, tt.done)
+			}
+			if len(f.quit) != 0 {
+				t.Errorf("still waiting on judging: %v", f.quit)
+			}
+		})
+	}
+}
+
+// /new, or another session, in a hosted OpenCode TUI: the session it let go
+// is done as you left it, whether the poll sees the new one in its pane at
+// once or later, and the new one is the hosted agent.
+func TestANewSessionInAHostedTUI(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		t.Run(fmt.Sprintf("later %v", later), func(t *testing.T) {
+			f := openCodeFixture(t)
+			a := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityNeedsYou)
+			a.Because = model.BecauseTurnDone
+			f.Apply(node.Snapshot{Runs: []node.Run{a}, Health: openCodeObserved}, t0)
+			f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+			left := map[string]model.Exit{a.Key: model.ExitOnPurpose}
+			b := openCodeRun("ses_b", model.ActivityNeedsYou, model.BecauseTurnDone)
+			b.Pane, b.TTY, b.Terminal, b.RunID = a.Pane, a.TTY, a.Terminal, a.RunID
+			if later {
+				f.Apply(node.Snapshot{Exits: left, Health: openCodeObserved}, t0.Add(time.Second))
+				f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0.Add(time.Second))
+				left = nil
+			}
+			f.Apply(node.Snapshot{Runs: []node.Run{b}, Exits: left, Health: openCodeObserved}, t0.Add(2*time.Second))
+			d, err := f.Agent(AgentID("local", a.Key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Agent.Intent != model.IntentDone {
+				t.Errorf("the session it left: %s, want done", d.Agent.Intent)
+			}
+			if got := f.agent(b.Key); got.Intent != model.IntentActive || f.hosted["r-000000000001"].AgentID != got.ID {
+				t.Errorf("the new session: %s, hosted %+v", got.Intent, f.hosted["r-000000000001"])
+			}
+			if len(f.quit) != 0 {
+				t.Errorf("still waiting on judging: %v", f.quit)
+			}
+		})
+	}
+}
+
+// attn's tmux lost mid-turn: the TUI says it closed, and its session's turn
+// goes on in OpenCode's server, no longer in attn's tmux. That alone has the
+// runs judged, which resumes it; the turn ending as the resume starts isn't
+// you ending its session; once a TUI shows it again its card says it
+// resumed after a restart.
+func TestAttnsTmuxLostMidTurn(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	drain(f.Hosting())
+	bg := openCodeRun("ses_a", model.ActivityRunning, "")
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal = model.KindBackground, node.Pane{}, "", ""
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(time.Second))
+	if !judged(f.Hosting()) {
+		t.Fatal("its run left attn's tmux, and the runs weren't judged")
+	}
+	j := f.JudgeHosting(node.Hosting{}, t0.Add(2*time.Second))
+	if len(j.Resumes) != 1 || j.Resumes[0].Session != "ses_a" {
+		t.Fatalf("judged %+v; want ses_a resumed", j)
+	}
+	if _, live := f.hosted["r-000000000001"]; live {
+		t.Error("the run attn's tmux lost is still live")
+	}
+	res := j.Resumes[0]
+	id := AgentID("local", r.Key)
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(3*time.Second))
+	if d, err := f.Agent(id); err != nil || d.Agent.Intent != model.IntentActive {
+		t.Fatalf("its turn ended as attn resumed it: %+v, %v; want active", d.Agent.Intent, err)
+	}
+	f.ResumeStarted(res.Op.ID, t0.Add(4*time.Second))
+	again := r
+	again.Activity, again.Because, again.Detail = model.ActivityNeedsYou, model.BecauseTurnDone, ""
+	again.Pane.RunID, again.RunID = res.Op.Run, res.Op.Run
+	f.Apply(node.Snapshot{Runs: []node.Run{again}, Health: openCodeObserved}, t0.Add(5*time.Second))
+	if a := f.agent(r.Key); a.ID != id || a.Intent != model.IntentActive || a.Detail != noteRestarted {
+		t.Errorf("resumed: %s %s %q; want %s active, %q", a.ID, a.Intent, a.Detail, id, noteRestarted)
+	}
+}
+
+// Done with end on a working hosted OpenCode agent whose turn attn couldn't
+// stop: its TUI ends, and its session's turn goes on in OpenCode's server.
+// Resume says so until the turn ends, and the log, past exitWait, says the
+// turn goes on, never that a process hasn't exited; so for a session begun
+// before attn hosted it (one resumed), whose run began when it did.
+func TestATurnGoesOnAfterDone(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		started time.Time
+	}{
+		{"a session begun in attn's tmux", t0.Add(time.Second)},
+		{"a session resumed", t0.Add(-time.Hour)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := openCodeFixture(t)
+			r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+			r.StartedAt = tt.started
+			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0.Add(2*time.Second))
+			f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0.Add(2*time.Second))
+			id := AgentID("local", r.Key)
+			const why = "its turn goes on in OpenCode's server: attn couldn't stop it (OpenCode's server isn't running)"
+			if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd, TurnGoesOn: why}, nextKey(), t0.Add(3*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			bg := r
+			bg.Kind, bg.Pane, bg.TTY, bg.Terminal, bg.RunID = model.KindBackground, node.Pane{}, "", "", ""
+			f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(4*time.Second))
+			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(4*time.Second))
+			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(5*time.Second)); err == nil ||
+				err.Error() != "its turn goes on in OpenCode's server: try again once it ends" {
+				t.Errorf("resume: %v", err)
+			}
+			if d, err := f.Agent(id); err != nil || d.Agent.Intent != model.IntentDone {
+				t.Errorf("after resume: %+v, %v; want it done", d.Agent.Intent, err)
+			}
+			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(4*time.Second+exitWait))
+			logs := f.logs.String()
+			if !strings.Contains(logs, "ending the OpenCode of an agent you archived") ||
+				!strings.Contains(logs, "the turn of an agent you archived goes on in its harness's server") || strings.Contains(logs, "hasn't exited") {
+				t.Errorf("logs:\n%s", logs)
+			}
+		})
+	}
+}
+
+// attn's tmux lost mid-turn, and the resume that judging started failed:
+// the turn ending after isn't you ending its session, whatever its TUI
+// said as it closed. The agent stays active, its card saying why it wasn't
+// resumed, and its run ended closed.
+func TestAResumeFailedAfterAttnsTmuxWasLostMidTurn(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	bg := openCodeRun("ses_a", model.ActivityRunning, "")
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal = model.KindBackground, node.Pane{}, "", ""
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(time.Second))
+	j := f.JudgeHosting(node.Hosting{}, t0.Add(2*time.Second))
+	if len(j.Resumes) != 1 {
+		t.Fatalf("judged %+v; want ses_a resumed", j)
+	}
+	f.ResumeFailed(j.Resumes[0].Op.ID, Reason{Cause: "tmux_error", Text: "attn's tmux failed"}, t0.Add(3*time.Second))
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(4*time.Second))
+	id := AgentID("local", r.Key)
+	d, err := f.Agent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Agent.Intent != model.IntentActive || d.Agent.Detail != "couldn't resume: attn's tmux failed" {
+		t.Errorf("its turn ended: %s %q; want active, saying why it wasn't resumed", d.Agent.Intent, d.Agent.Detail)
+	}
+	ended := f.rec.eventsOf(id, store.EventRunEnded)
+	if len(ended) == 0 || summary(ended[len(ended)-1]) != "its process ended: its terminal closed, or it was stopped" {
+		t.Errorf("run ended: %+v", ended)
+	}
+	for _, e := range f.rec.eventsOf(id, store.EventIntent) {
+		if strings.Contains(summary(e), "you ended its session") {
+			t.Errorf("intent: %s", summary(e))
+		}
+	}
+	if len(f.tuiEnds) != 0 {
+		t.Errorf("still kept: %v", f.tuiEnds)
+	}
+}
+
+// Done with end on a working hosted OpenCode agent whose turn attn couldn't
+// stop, and u while that turn goes on: u is refused, and the turn's end
+// isn't you ending its session, though its TUI said it was closing as attn
+// ended it. Once it has ended, u resumes it, and it stays active.
+func TestTheTurnOfAnAgentYouArchivedEnds(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	r.StartedAt = t0.Add(-time.Hour)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0.Add(2*time.Second))
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0.Add(2*time.Second))
+	id := AgentID("local", r.Key)
+	const why = "its turn goes on in OpenCode's server: attn couldn't stop it (attn's test)"
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd, TurnGoesOn: why}, nextKey(), t0.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	bg := r
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal, bg.RunID = model.KindBackground, node.Pane{}, "", "", ""
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(4*time.Second))
+	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(4*time.Second))
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(7*time.Second)); err == nil {
+		t.Error("u while its turn goes on: not refused")
+	}
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(8*time.Second))
+	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(8*time.Second))
+	ended := f.rec.eventsOf(id, store.EventRunEnded)
+	if len(ended) == 0 || summary(ended[len(ended)-1]) != "its process ended: its terminal closed, or it was stopped" {
+		t.Errorf("run ended: %+v", ended)
+	}
+	for _, e := range f.rec.eventsOf(id, store.EventIntent) {
+		if strings.Contains(summary(e), "you ended its session") {
+			t.Errorf("intent: %s", summary(e))
+		}
+	}
+	if _, live := f.hosted["r-000000000001"]; live {
+		t.Error("the run attn ended is still live")
+	}
+	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(9*time.Second))
+	if err != nil || !ok {
+		t.Fatalf("resume once its turn ended: %v, %v", ok, err)
+	}
+	again := r
+	again.Activity, again.Because, again.Detail = model.ActivityNeedsYou, model.BecauseTurnDone, ""
+	again.Pane.RunID, again.RunID = res.Op.Run, res.Op.Run
+	f.Apply(node.Snapshot{Runs: []node.Run{again}, Health: openCodeObserved}, t0.Add(10*time.Second))
+	if a := f.agent(r.Key); a.Intent != model.IntentActive {
+		t.Errorf("resumed: %s, want active", a.Intent)
+	}
+}
+
+// A hosted OpenCode TUI you quit mid-turn: its turn goes on in OpenCode's
+// server and, once it ends, the agent is done as you ended its session. u
+// then resumes it saying nothing of that turn: nothing restarted, and the
+// turn had ended.
+func TestResumingAfterYouQuitMidTurn(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityRunning)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	bg := r
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal, bg.RunID = model.KindBackground, node.Pane{}, "", "", ""
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(time.Second))
+	if j := f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second)); len(j.Resumes) != 0 {
+		t.Fatalf("judged %+v; want nothing resumed", j)
+	}
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(3*time.Second))
+	id := AgentID("local", r.Key)
+	d, err := f.Agent(id)
+	if err != nil || d.Agent.Intent != model.IntentDone {
+		t.Fatalf("its turn ended: %+v, %v; want done", d.Agent.Intent, err)
+	}
+	if intents := f.rec.eventsOf(id, store.EventIntent); len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1]), "you ended its session") {
+		t.Errorf("intents %+v", intents)
+	}
+	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(time.Minute))
+	if err != nil || !ok || res.Op.Detail != "" {
+		t.Fatalf("resume: %+v, %v, %v; want no note", res.Op, ok, err)
+	}
+	again := r
+	again.Activity, again.Because, again.Detail = model.ActivityNeedsYou, model.BecauseTurnDone, ""
+	again.Pane.RunID, again.RunID = res.Op.Run, res.Op.Run
+	f.Apply(node.Snapshot{Runs: []node.Run{again}, Health: openCodeObserved}, t0.Add(time.Minute+time.Second))
+	if a := f.agent(r.Key); a.Intent != model.IntentActive || strings.Contains(a.Detail, noteRestarted) {
+		t.Errorf("resumed: %s %q; want active, saying nothing of a restart", a.Intent, a.Detail)
+	}
 }

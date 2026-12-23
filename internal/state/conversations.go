@@ -306,9 +306,12 @@ func intentWords(p intentPayload) string {
 	}
 	switch p.Claude {
 	case claudeEnded:
-		words += " · attn ended its Claude"
+		words += " · attn ended its " + model.HarnessWord(p.Harness)
 	case claudeKept:
-		words += " · you left its Claude running"
+		words += " · you left its " + model.HarnessWord(p.Harness) + " running"
+	}
+	if p.Turn != "" {
+		words += " · " + p.Turn
 	}
 	return words
 }

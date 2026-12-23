@@ -105,7 +105,7 @@ func TestDoctorOnHarnesses(t *testing.T) {
 		{name: "its home ~/.claude, named", configDir: "~/.claude", lines: []string{"✓ claude     /opt/test/claude (PATH)"}},
 		{name: "config.yaml with a problem: attn's own", config: "harnesses:\n  default: opencode\n", lines: []string{
 			"✓ harnesses  claude (Claude Code), the default (attn's)", "✓ claude     /opt/test/claude (PATH)",
-		}, keys: "harnesses: default: attn starts no opencode agents yet; it starts claude's"},
+		}, keys: "harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"},
 		{name: "a problem in keys: config.yaml's harnesses", config: "keys:\n  archivd: A\nharnesses:\n  default: claude\n  claude:\n    path: " + installed + "\n", lines: []string{
 			"✓ harnesses  claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude     " + installed + " (config.yaml)",
 		}, keys: `there is no "archivd"`},
@@ -228,7 +228,7 @@ func TestStatusHarnesses(t *testing.T) {
 	if err := json.Unmarshal(c.stdout.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if wantJSON := []model.HarnessStatus{{ID: "claude", Name: "Claude Code", Default: true, Path: "/opt/test/claude", Version: "2.1.301", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions"}}}; !slices.EqualFunc(got.Harnesses, wantJSON, sameHarness) {
+	if wantJSON := []model.HarnessStatus{{ID: "claude", Name: "Claude Code", Default: true, Path: "/opt/test/claude", Version: "2.1.301", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"}}}; !slices.EqualFunc(got.Harnesses, wantJSON, sameHarness) {
 		t.Errorf("--json harnesses %+v, want %+v", got.Harnesses, wantJSON)
 	}
 }

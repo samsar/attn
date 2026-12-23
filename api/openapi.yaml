@@ -1339,6 +1339,14 @@ paths:
         the agent shows on the board once Claude lists it. It needs tmux
         3.5 or later.
 
+        For OpenCode, the opencode the daemon polls, on a session attn
+        names in OpenCode's own shape, with OpenCode's tabs off in that
+        TUI and OpenCode's shared server started first (`opencode service
+        start`, from an environment without attn's tmux); its agent shows
+        once attn's plugin in OpenCode reports the TUI, before the first
+        prompt. A TUI whose version differs from OpenCode's running server
+        replaces that server, as any OpenCode TUI does; `replaces` says so.
+
         Every request carries an `Idempotency-Key`, from which the run's
         id is made: a request under a key already taken starts nothing
         new while its run lasts, so a client can always retry.
@@ -1367,7 +1375,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunResult"
         "400":
-          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, or any `env` for a run on a host.
+          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, any `env` for a run on a host, or an argument the harness can't start with (OpenCode's `--session`, `--continue`, `--standalone`, `--server`, a folder or a command), the detail saying why. Nothing is recorded.
           content:
             application/problem+json:
               schema:
@@ -1385,13 +1393,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: Claude exited as it started, before it listed its session; the detail gives the command that shows why, run in a terminal.
+          description: The harness exited as it started, before it showed its session; the detail gives the command that shows why, run in a terminal.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: attn can't start agents there, tmux or claude missing, tmux older than 3.5, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
+          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing or another attn's, OpenCode's server failing to start, or, on a host, its tmux unable to start in its own scope; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when.
           content:
             application/problem+json:
               schema:
@@ -3631,7 +3639,7 @@ components:
           description: The host to start it on, by its name in config.yaml; this Mac when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
         harness:
           type: string
-          description: The harness to start, by its id (`claude`); the daemon's default when absent.
+          description: The harness to start, by its id (`claude`, `opencode`); the daemon's default when absent.
         dir:
           type: string
           description: The absolute directory Claude starts in.
@@ -3651,8 +3659,22 @@ components:
       properties:
         run:
           $ref: "#/components/schemas/HostedRun"
+        harness:
+          type: string
+          description: The id of the harness started (`claude`, `opencode`).
         agent:
           $ref: "#/components/schemas/Agent"
+        replaces:
+          type: object
+          description: The start replaced the harness's running server, of another version (OpenCode's, whose every session's server restarts); absent where it didn't.
+          required: [from, to]
+          properties:
+            from:
+              type: string
+              description: The version of the server that ran.
+            to:
+              type: string
+              description: The version that replaces it.
         ask_star:
           type: boolean
           description: As the board's `ask_star`, so `attn new` can ask from a shell; absent when it shouldn't.
@@ -6364,12 +6386,15 @@ components:
         version:
           type: string
           description: Its version at `path`, as its install names it; absent where attn can't tell.
+        server_version:
+          type: string
+          description: The version of its running server, for a harness whose sessions live in one (OpenCode's); absent while none reports. A start whose `version` differs replaces that server.
         capabilities:
           type: array
-          description: What the daemon's node can do with it, by the parts of the harness interface its adapter has.
+          description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them."
           items:
             type: string
-            enum: [hooks, transcripts, end, arguments, usage, versions, desk, errands, tokens]
+            enum: [hooks, transcripts, end, arguments, usage, versions, desk, errands, tokens, served, begin, interrupt, restart, move, reply]
         poll:
           $ref: "#/components/schemas/Poll"
         hooks:

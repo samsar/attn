@@ -69,7 +69,7 @@ func (s *State) harnesses(now time.Time) []model.HarnessStatus {
 	for _, info := range s.opts.Harnesses {
 		h := s.healthOf(info.ID)
 		out = append(out, model.HarnessStatus{
-			ID: info.ID, Name: info.Name, Default: info.ID == s.opts.DefaultHarness, Path: h.Path, Version: h.Version,
+			ID: info.ID, Name: info.Name, Default: info.ID == s.opts.DefaultHarness, Path: h.Path, Version: h.Version, ServerVersion: h.ServerVersion,
 			Capabilities: append([]string{}, info.Capabilities...),
 			Poll:         s.pollOf(h, now),
 			Hooks:        h.Hooks,

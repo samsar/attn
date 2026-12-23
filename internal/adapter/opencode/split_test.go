@@ -347,7 +347,7 @@ func TestSplitWork(t *testing.T) {
 // the text a record never shows.
 func TestSplitStatements(t *testing.T) {
 	quoted := regexp.MustCompile(`'[^']*'`)
-	forbidden := regexp.MustCompile(`(?i)\b(account|account_state|control_account|credential|session_share|kv|session|message|part|event|permission)\b`)
+	forbidden := regexp.MustCompile(`(?i)\b(account|account_state|control_account|credential|session_share|kv|env_secret|session|message|part|event|permission)\b`)
 	for _, q := range splitTwins {
 		if m := forbidden.FindString(quoted.ReplaceAllString(q, "''")); m != "" {
 			t.Errorf("%q names %s", q, m)
@@ -407,7 +407,7 @@ func TestSplitStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planted := regexp.MustCompile(`PLANTED-(?:account|account_state|control_account|credential|session_share|kv|session|message|part)\b|PLANTED-"|PLANTED-split`)
+	planted := regexp.MustCompile(`PLANTED-(?:account|account_state|control_account|credential|session_share|kv|env_secret|session|message|part)\b|PLANTED-"|PLANTED-split`)
 	if m := planted.Find(b); m != nil {
 		t.Errorf("a planted secret came back: %s", m)
 	}

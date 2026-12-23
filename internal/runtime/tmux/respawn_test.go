@@ -135,7 +135,7 @@ func TestAwaitExit(t *testing.T) {
 					return time.Time{}, platform.ErrNoProcess
 				}
 				var said bytes.Buffer
-				err := awaitExit(p, 75*time.Second, look, &said)
+				err := awaitExit(p, "Claude", 75*time.Second, look, &said)
 				if tt.fails == "" && err != nil || tt.fails != "" && (err == nil || !strings.Contains(err.Error(), tt.fails)) {
 					t.Errorf("awaitExit = %v, want %q", err, tt.fails)
 				}

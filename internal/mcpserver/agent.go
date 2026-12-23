@@ -97,8 +97,9 @@ func (t tools) agent(ctx context.Context, in idIn) (string, agentOut, error) {
 	return agentText(out, t.now()), out, nil
 }
 
-// runtimeObserved is the runtime of a run of a harness attn only observes
-// (model.ObservedOnly): OpenCode's server runs it, not a terminal process.
+// runtimeObserved is the runtime of a run with no process of its own that
+// attn doesn't host: its harness's server runs it (OpenCode's), shown by a
+// TUI of yours.
 const runtimeObserved = "observed"
 
 // runOf is a's live run.
@@ -110,7 +111,7 @@ func runOf(a model.Agent) *runOut {
 	switch {
 	case a.Hosted():
 		r.Runtime, r.RunID = string(a.Runtime), a.RunID
-	case model.ObservedOnly(a.Harness):
+	case a.PID == 0:
 		r.Runtime = runtimeObserved
 	}
 	return r

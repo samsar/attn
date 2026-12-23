@@ -174,7 +174,7 @@ func TestWhichSessionsAreRuns(t *testing.T) {
 	want := node.Run{
 		Key: "opencode:ses_fakeroot0001", Harness: ID, Kind: model.KindInteractive, StartedAt: time.UnixMilli(1792500000000),
 		Cwd: "/Users/test/projects/proj-1", TTY: "/dev/ttys001", Terminal: model.TerminalITerm2, TerminalID: itermSession,
-		Pane:         node.Pane{Key: tuiKey, PID: 901, StartedAt: tuiStart},
+		Pane:         node.Pane{Key: tuiKey, PID: 901, StartedAt: tuiStart, Screen: true},
 		Conversation: node.Conversation{SessionID: "ses_fakeroot0001", Title: "proj-1 task", Model: "opencode/fake-model-1", Context: node.Context{Tokens: 1590}},
 		Activity:     model.ActivityRunning, Detail: "busy", ChangedAt: time.UnixMilli(1792500060000), By: node.ByPoll, Version: "2.1.0",
 		Work: model.WorkCounts{Subagents: 1},
@@ -520,11 +520,8 @@ func TestTheHarness(t *testing.T) {
 	if a.Rules() != (harness.Rules{}) {
 		t.Errorf("rules %+v", a.Rules())
 	}
-	if got := strings.Join(harness.Capabilities(a), ","); got != "hooks,transcripts,versions" {
+	if got := strings.Join(harness.Capabilities(a), ","); got != "hooks,transcripts,end,arguments,versions,served,begin,interrupt" {
 		t.Errorf("capabilities %s", got)
-	}
-	if _, err := a.Launch(node.RunSpec{Harness: ID}); !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), "doesn't start OpenCode agents yet") {
-		t.Errorf("Launch = %v", err)
 	}
 	if a.ID() != model.HarnessOpenCode || a.Name() != "OpenCode" {
 		t.Errorf("%s, %s", a.ID(), a.Name())
@@ -546,6 +543,13 @@ func TestMatches(t *testing.T) {
 		{[]string{"opencode", "run", "fake prompt"}, false},
 		{[]string{"opencode", "api", "session.list"}, false},
 		{[]string{"opencode", "--standalone", "mini"}, false},
+		{[]string{"opencode", "-p", "run"}, true},
+		{[]string{"opencode", "--prompt", "run"}, true},
+		{[]string{"opencode", "--log-level", "debug"}, true},
+		{[]string{"opencode", "--completions", "zsh"}, true},
+		{[]string{"opencode", "machine"}, false},
+		{[]string{"opencode", "update"}, false},
+		{[]string{"opencode", "login"}, false},
 		{[]string{"claude"}, false},
 		{nil, false},
 	} {

@@ -101,3 +101,15 @@ INSERT INTO session_share VALUES ('ses_fakeroot0001', 'PLANTED-session_share', '
 INSERT INTO session VALUES ('ses_fakeroot0001', 'prj_fake', NULL, 'PLANTED-session', '/PLANTED-session', 'PLANTED-session', '1.18.30', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 1, NULL, NULL);
 INSERT INTO message VALUES ('msg_PLANTED', 'ses_fakeroot0001', 1, 1, '{"text":"PLANTED-message"}');
 INSERT INTO part VALUES ('prt_PLANTED', 'msg_PLANTED', 'ses_fakeroot0001', 1, 1, '{"text":"PLANTED-part"}');
+-- OpenCode 2.5.1's secret values, kept in plain text
+-- (migration/20261209143635_add_env_secret.ts): the columns its
+-- EnvSecret.resolve reads, name, scope and value, with its times.
+CREATE TABLE `env_secret` (
+          `name` text NOT NULL,
+          `scope` text NOT NULL,
+          `value` text NOT NULL,
+          `time_created` integer NOT NULL,
+          `time_updated` integer NOT NULL,
+          PRIMARY KEY(`scope`, `name`)
+);
+INSERT INTO env_secret VALUES ('PLANTED-env_secret', 'global', 'PLANTED-env_secret', 1, 1);

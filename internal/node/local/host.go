@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
@@ -47,7 +48,10 @@ type Runtime interface {
 
 // Start launches spec's harness in the runtime and waits for its process
 // to show in an observation, which happens once the harness has
-// registered the session.
+// registered the session. A harness that begins conversations under an id
+// of its own shape (harness.Begins) is given one where spec names none,
+// and one whose runs need something running first (harness.Readies) gets
+// it ready once its command is known.
 func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, error) {
 	if n.runtime == nil {
 		return node.Started{}, fmt.Errorf("%w: this node has no runtime", node.ErrCantStart)
@@ -56,9 +60,19 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	if err != nil {
 		return node.Started{}, err
 	}
+	if b, ok := part[harness.Begins](n, spec.Harness); ok && spec.Resume == "" && spec.Begin == "" {
+		spec.Begin = b.NewSession()
+	}
 	run, err := n.runSpec(spec)
 	if err != nil {
 		return node.Started{}, err
+	}
+	if r, ok := part[harness.Readies](n, spec.Harness); ok {
+		if err := r.Ready(ctx, spec); err != nil {
+			n.log.Debug("its harness wasn't ready", "run", spec.ID, "harness", spec.Harness)
+			return node.Started{}, err
+		}
+		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
 	}
 	host, err := n.runtime.Create(ctx, run)
 	switch {
@@ -67,8 +81,8 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	case err != nil:
 		return node.Started{}, err
 	}
-	n.log.Info("started a run in attn's tmux", "run", spec.ID, "resume", spec.Resume != "", "afresh", spec.Begin != "")
-	return n.awaitRun(ctx, spec.ID, host, "")
+	n.log.Info("started a run in attn's tmux", "run", spec.ID, "harness", spec.Harness, "resume", spec.Resume != "", "afresh", spec.Begin != "")
+	return n.awaitRun(ctx, spec.ID, host, "", n.nameOf(spec.Harness))
 }
 
 // runSpec builds the runtime spec from the command spec's harness launches.
@@ -81,7 +95,7 @@ func (n *Node) runSpec(spec node.RunSpec) (tmux.Spec, error) {
 	if err != nil {
 		return tmux.Spec{}, err
 	}
-	return tmux.Spec{ID: spec.ID, Dir: spec.Dir, Argv: cmd.Argv, Env: cmd.Env, Note: spec.Note}, nil
+	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: cmd.Env, Note: spec.Note}, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the
@@ -116,7 +130,7 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 		return node.Started{}, err
 	}
 	n.log.Info("started a run again in its own pane in attn's tmux", "run", spec.ID, "replaced", pid, "afresh", spec.Begin != "")
-	started, err := n.awaitRun(ctx, spec.ID, host, spec.Replace)
+	started, err := n.awaitRun(ctx, spec.ID, host, spec.Replace, n.nameOf(spec.Harness))
 	if errors.Is(err, node.ErrExited) {
 		// The new process gave up waiting for the old one to exit
 		// (tmux.ExecRun), or its harness exited at start.
@@ -281,7 +295,7 @@ func (n *Node) EndIdle(ctx context.Context) (bool, error) {
 // which may still show as it exits. Only server itself saying it no
 // longer hosts the run counts as an exit: an error, no answer, or another
 // server since started on the socket says nothing, and waiting goes on.
-func (n *Node) awaitRun(ctx context.Context, id string, server tmux.Host, replaced string) (node.Started, error) {
+func (n *Node) awaitRun(ctx context.Context, id string, server tmux.Host, replaced, name string) (node.Started, error) {
 	started := node.Started{ID: id, Server: serverName(server)}
 	pace := time.NewTicker(startPace)
 	defer pace.Stop()
@@ -299,7 +313,7 @@ func (n *Node) awaitRun(ctx context.Context, id string, server tmux.Host, replac
 		case ctx.Err() != nil:
 			return started, nil
 		case err == nil && !has && serverName(on) == started.Server:
-			return node.Started{}, fmt.Errorf("%w: run %s ended before Claude listed it", node.ErrExited, id)
+			return node.Started{}, fmt.Errorf("%w: run %s ended before %s showed it", node.ErrExited, id, name)
 		}
 		select {
 		case <-ctx.Done():
@@ -360,6 +374,11 @@ func (n *Node) host(ctx context.Context, runs []node.Run) {
 		if pane := &runs[i].Pane; pane.Key != "" {
 			pane.RunID = n.hosted[pane.Key]
 			pane.AttachedIn, pane.Attached = n.shown[pane.RunID]
+			// A run with no process of its own (a session of OpenCode's
+			// server) is the hosted run its pane shows on screen.
+			if runs[i].PID == 0 && pane.Screen {
+				runs[i].RunID, runs[i].AttachedIn, runs[i].Attached = pane.RunID, pane.AttachedIn, pane.Attached
+			}
 		}
 	}
 }
@@ -372,9 +391,12 @@ type hosting struct {
 	hostable bool
 }
 
-// hostings is r's own process and, for a job, its pane's.
+// hostings is r's own process, where it has one, and its pane's.
 func hostings(r node.Run) []hosting {
-	h := []hosting{{key: r.Key, pid: r.PID, hostable: hostable(r)}}
+	var h []hosting
+	if r.PID != 0 {
+		h = append(h, hosting{key: r.Key, pid: r.PID, hostable: hostable(r)})
+	}
 	if r.Pane.Key != "" {
 		h = append(h, hosting{key: r.Pane.Key, pid: r.Pane.PID, hostable: r.Terminal == model.TerminalTmux})
 	}

@@ -469,6 +469,25 @@ func (f *Fleet) Carried(id string, argv []string) ([]string, bool) {
 	return c.Carried(id, argv)
 }
 
+// Refuses asks the local node, as Carried does.
+func (f *Fleet) Refuses(id string, argv []string) (string, bool) {
+	c, ok := f.local.(node.Carrier)
+	if !ok {
+		return "", false
+	}
+	return c.Refuses(id, argv)
+}
+
+// Interrupt goes to the host holding spec.Run, else to this Mac's node.
+func (f *Fleet) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	n, key, ok := f.route(spec.Run)
+	if !ok {
+		n, key = f.local, spec.Run
+	}
+	spec.Run = key
+	return n.Interrupt(ctx, spec)
+}
+
 // Start starts a run on the host its run id names (this Mac's where it
 // names none), and answers with its run id and key named as Snapshot names
 // them.

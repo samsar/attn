@@ -69,9 +69,11 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	// Copies of this binary named as a terminal app or a shell stand in for
-	// them (enter_test.go, rex_test.go).
+	// Copies of this binary named as a terminal app, a shell or opencode
+	// stand in for them (enter_test.go, rex_test.go, opencode_hosted_test.go).
 	switch base := filepath.Base(os.Args[0]); {
+	case base == "opencode":
+		os.Exit(fakeOpenCodeCLI(os.Args[1:]))
 	case base == fakeTerminalName, base == fakeGhosttyName, base == fakeRexName:
 		os.Exit(fakeTerminal(os.Args[1:]))
 	case base == fakeShellName, base == "-"+fakeShellName:

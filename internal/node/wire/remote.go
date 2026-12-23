@@ -968,6 +968,16 @@ func (r *Remote) LeftBehind(ctx context.Context, run string, env []string) ([]st
 	return conn.LeftBehind(ctx, run, env)
 }
 
+// Interrupt is never retried: a turn stopped whose answer was lost would
+// read as one that wasn't running.
+func (r *Remote) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	conn, err := r.current()
+	if err != nil {
+		return false, err
+	}
+	return conn.Interrupt(ctx, spec)
+}
+
 // Send is never retried: a call whose answer was lost may have typed,
 // which ErrMaybeTyped says and the prompt's hash settles. A host that
 // doesn't answer typed nothing.

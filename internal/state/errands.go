@@ -36,7 +36,7 @@ func (s *State) ErrandAgents() []ErrandAgent {
 	for id, a := range s.agents {
 		v := s.view(a)
 		if s.isChief(id) || !v.State.OnBoard() || v.SessionID == "" || !a.rec.Begun || s.underParent(v) ||
-			!s.harnessCan(a.rec.Harness, capTranscripts) {
+			!s.harnessCan(a.rec.Harness, model.CapTranscripts) {
 			continue
 		}
 		out = append(out, ErrandAgent{Agent: v, News: a.rec.AttentionSeq})
@@ -44,10 +44,6 @@ func (s *State) ErrandAgents() []ErrandAgent {
 	slices.SortFunc(out, func(x, y ErrandAgent) int { return cmp.Compare(x.Agent.ID, y.Agent.ID) })
 	return out
 }
-
-// capTranscripts is the capability name, as a node's handshake lists it, for
-// reading a harness's sessions.
-const capTranscripts = "transcripts"
 
 // harnessCan reports whether the node runs harness with part among its
 // handshake's capabilities. Callers hold mu.

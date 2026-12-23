@@ -28,7 +28,18 @@ OpenCode's `account`, `account_state`, `control_account`, `credential`,
 from OpenCode's own statements (`schema.gen.ts`; migration
 `20260127222353_familiar_lady_ursula.ts` for `session_share` and OpenCode 1's
 tables), never from anyone's database. Each row holds a planted secret,
-`PLANTED-<table>`, which a test proves no read of attn's returns.
+`PLANTED-<table>`, which a test proves no read of attn's returns. It also
+holds OpenCode 2.5.1's `env_secret`, which keeps secret values in plain text
+(migration `20261209143635_add_env_secret.ts`), with the columns its
+`EnvSecret.resolve` reads.
+
+## `sessions-2.5.1.sql`: a turn taken back
+
+Synthesized: one session, `ses_faketake0017`, as 2.5.1 leaves it when you
+stop a prompt with Esc before any answer: the revert rebuilds `time_idle`
+and `idle_outcome` from the newest surviving `idle` message, of which there
+is none (`core/src/session/projector.ts`). Its prompt stays a message; no
+turn claims it.
 
 ## `sessions-2.1.0.sql`: sessions and their messages
 
@@ -137,3 +148,12 @@ not loaded) and what `ctx.data.location.model.list` gives of one of their
 folders (the other's not loaded), as `client/src/promise/generated/types.ts`
 shapes `SessionInfo` and `ModelInfo`: the models a tab's window comes
 from.
+
+## `opencode-standin.sh`: a stand-in for `opencode`
+
+Not OpenCode: a shell script the adapter's tests run as `opencode`, so
+`service start` and `api POST /api/session/<id>/interrupt` run nothing of
+OpenCode's. It writes its arguments and environment to the file
+`STANDIN_RECORD` names, and answers as `STANDIN_ANSWER` says (a server's
+URL, `{"interrupted":true}` or `false`, an `HTTP 404`, an invalid
+`service.json`, or more output than attn reads).

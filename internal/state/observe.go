@@ -256,6 +256,9 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 			return nil, nil, err
 		}
 	}
+	if err := s.leftInPane(b, next, now); err != nil {
+		return nil, nil, err
+	}
 	if err := s.observedProposals(b, next, now); err != nil {
 		return nil, nil, err
 	}
@@ -594,6 +597,11 @@ func (s *State) wentOn(a agent) bool {
 // to active when a new turn starts after you set it, and a done or dropped one
 // also when resumed, live again, or needing you again. Callers hold mu.
 func (s *State) runRules(b *batch, a agent, found how, back bool, now time.Time) (agent, error) {
+	if found == byRun && s.resumesInto(a.rec.ID, a.runID) {
+		// A run keyed by its session (OpenCode's) is known by its key when
+		// resumed: the run attn resumed it in says so.
+		found = resumed
+	}
 	var why string
 	switch _, stopping := s.stops(a); a.rec.Intent.Kind {
 	case model.IntentWaiting, model.IntentPaused:
@@ -671,6 +679,15 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	if exit == "" && s.hooked(a.rec) && !s.heard[a.run].IsZero() {
 		exit = model.ExitVanished
 	}
+	// The run of attn's tmux whose judging tells how its TUI closed.
+	closing := ""
+	how, judged := s.tuiEnds[a.rec.ID]
+	delete(s.tuiEnds, a.rec.ID)
+	if exit == model.ExitOnPurpose && s.harnessCan(a.rec.Harness, model.CapServed) {
+		// Its TUI says it closed whether you quit it, attn's tmux ended or
+		// attn ended it.
+		closing, exit = s.closedHow(a, how, judged)
+	}
 	if err := writeRunEnded(b, a, now, runPayload{Exit: exit, Restart: restarted, Move: moved}); err != nil {
 		return agent{}, err
 	}
@@ -681,7 +698,9 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 		// The hosted runs say whether it ended or was lost with attn's tmux.
 		signal(s.judge)
 	}
-	delete(s.notes, a.rec.ID)
+	if !s.notePending(a.rec.ID, a.runID) {
+		delete(s.notes, a.rec.ID)
+	}
 	a.run, a.pane, a.startedBy, a.started, a.pid = "", "", "", time.Time{}, 0
 	a.tty, a.terminal, a.terminalID, a.runID, a.attached, a.attachedIn, a.shownBy, a.tab = "", "", "", "", false, "", model.ShownBy{}, model.Tab{}
 	a.pending, a.context, a.model, a.spent, a.spends, a.version = model.Pending{}, node.Context{}, "", model.Spent{}, false, ""
@@ -691,9 +710,14 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	if restarted || moved || a.rec.Intent.Kind != model.IntentActive {
 		return a, nil
 	}
+	if closing != "" {
+		// Judging its run tells which (quitOnPurpose), as does its pane
+		// showing another session (leftInPane); until then it closed.
+		s.quit[closing], exit = a.rec.ID, model.ExitClosed
+	}
 	switch exit {
 	case model.ExitOnPurpose:
-		rec, err := setIntent(b, a.rec, store.Intent{Kind: model.IntentDone, At: now}, now, store.SourceHook, "you ended its session")
+		rec, err := youEnded(b, a.rec, now)
 		if err != nil {
 			return agent{}, err
 		}
@@ -703,6 +727,37 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 		b.save(a.rec)
 	}
 	return a, nil
+}
+
+// youEnded writes to b that you ended rec's session, which marks it done.
+func youEnded(b *batch, rec store.Agent, now time.Time) (store.Agent, error) {
+	return setIntent(b, rec, store.Intent{Kind: model.IntentDone, At: now}, now, store.SourceHook, "you ended its session")
+}
+
+// leftInPane settles each closing that judging waits on (State.quit) whose
+// pane a run in next shows: the TUI lives on, so it let that session go
+// because you left it, as /new does, and its agent, still active with no
+// run, is done as when you end a session; unless that run is the same
+// session's, shown again. Callers hold mu.
+func (s *State) leftInPane(b *batch, next map[string]agent, now time.Time) error {
+	for _, shown := range next {
+		id, ok := s.quit[shown.runID]
+		if shown.runID == "" || !ok {
+			continue
+		}
+		delete(s.quit, shown.runID)
+		left, ok := next[id]
+		if id == shown.rec.ID || !ok || left.run != "" || left.rec.Intent.Kind != model.IntentActive {
+			continue
+		}
+		rec, err := youEnded(b, left.rec, now)
+		if err != nil {
+			return err
+		}
+		left.rec = rec
+		next[id] = left
+	}
+	return nil
 }
 
 // writeRunEnded writes that a's run ended, and how, as p says: as its hooks

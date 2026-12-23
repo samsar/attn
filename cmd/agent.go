@@ -53,20 +53,22 @@ func newAgentCmd(d deps) *cobra.Command {
   resume <id>                        back to active, while its process
                                      lives; once it has ended, resumes
                                      its conversation in attn's tmux
-                                     (claude --resume), starts it again
-                                     there if its conversation never
-                                     began, or, where attn can't, says
-                                     how to pick it up
+                                     (claude --resume, opencode
+                                     --session), starts it again there
+                                     if its conversation never began,
+                                     or, where attn can't, says how to
+                                     pick it up
   done <id>, drop <id>               it leaves the board; for one attn
                                      started (attn new), attn ends its
-                                     Claude, which resume picks up later:
-                                     at once while it waits at its
-                                     prompt; while it works, only with
-                                     --end, or --keep-running to leave it
-                                     running; the same again on one
-                                     archived with its Claude left
-                                     running (--keep-running changes
-                                     nothing then)
+                                     Claude or OpenCode, which resume
+                                     picks up later: at once while it
+                                     waits at its prompt; while it
+                                     works, only with --end (which stops
+                                     an OpenCode turn first), or
+                                     --keep-running to leave it running;
+                                     the same again on one archived with
+                                     it left running (--keep-running
+                                     changes nothing then)
   restart <id> [--no-save]           for one attn started, end its Claude
                                      and resume its conversation in the
                                      same run on the Claude installed, once
@@ -244,7 +246,7 @@ func printResult(w io.Writer, res model.ActionResult) {
 		what = "unchanged"
 	}
 	if res.Ending != "" {
-		what += "; attn is ending its Claude, " + res.Ending
+		what += "; attn is ending its " + model.HarnessWord(a.Harness) + ", " + res.Ending
 	}
 	fmt.Fprintf(w, "%s  %s %s  %s  %s  (%s)\n", a.ID, a.Display.Glyph, a.State, a.Detail, a.Title, what)
 }

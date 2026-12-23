@@ -35,7 +35,7 @@ func (m Model) cardLines(a model.Agent, w int) []string {
 		return []string{title, faint.Render(ansi.Truncate("can't read its card: "+m.open.cardErr, w, "…"))}
 	case c == nil:
 		return []string{title, faint.Render("reading its card…")}
-	case c.Version == 0 && !m.harnessCan(a.Harness, capTranscripts):
+	case c.Version == 0 && !m.harnessCan(a.Harness, model.CapTranscripts):
 		hint := "nothing written yet: the chief writes no " + m.harnessName(a.Harness) + " agent's card, as attn doesn't read its sessions"
 		if m.canEdit(a) {
 			hint += " · " + m.keys.says(model.ActionEdit, "writes it meanwhile")

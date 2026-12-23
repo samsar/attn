@@ -492,7 +492,7 @@ func TestResumeAwaitsClaude(t *testing.T) {
 	g.ResumeStarted(other.Op.ID, t0.Add(3*time.Minute))
 	g.JudgeHosting(node.Hosting{Server: server2, Runs: []string{other.Op.Run}}, t0.Add(3*time.Minute))
 	j := g.JudgeHosting(node.Hosting{Server: server2}, t0.Add(4*time.Minute))
-	why := f.WhyExited(other.Dir, other.Session, false)
+	why := f.WhyExited(other.Harness, other.Dir, other.Session, false)
 	if op, err := g.Operation(other.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != why {
 		t.Errorf("its Claude exited first: %+v, %v", op, err)
 	}
@@ -932,7 +932,7 @@ func TestResumeWaitsOnAServerThatDoesntAnswer(t *testing.T) {
 		f.ResumeStarted(res.Op.ID, t0.Add(3*time.Minute))
 		waiting(t, f, res, node.Hosting{}, t0.Add(4*time.Minute))
 		f.JudgeHosting(node.Hosting{Server: server2}, t0.Add(5*time.Minute))
-		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != f.WhyExited(res.Dir, res.Session, false) {
+		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != f.WhyExited(res.Harness, res.Dir, res.Session, false) {
 			t.Errorf("a server answering without it: %+v, %v; want its Claude exited", op, err)
 		}
 	})
@@ -1151,7 +1151,7 @@ func TestOpenResumesWaitsForARunItStarted(t *testing.T) {
 	t.Run("its server answers without it", func(t *testing.T) {
 		f, res := left(t)
 		f.JudgeHosting(node.Hosting{Server: server2}, t0.Add(6*time.Minute))
-		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != f.WhyExited(res.Dir, res.Session, false) {
+		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != f.WhyExited(res.Harness, res.Dir, res.Session, false) {
 			t.Errorf("its server answering without it: %+v, %v; want its Claude exited", op, err)
 		}
 	})

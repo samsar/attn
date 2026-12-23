@@ -104,9 +104,9 @@ type (
 // moveItems is the palette's move rows for its agent: Move into attn (dimmed,
 // saying why, where it doesn't apply), and Call off the move while one is
 // open (dimmed while attn ends its Claude or resumes its conversation). None
-// for an observe-only harness (OpenCode).
-func moveItems(a model.Agent, ok bool) []paletteItem {
-	if !ok || model.ObservedOnly(a.Harness) {
+// for a harness attn doesn't move (OpenCode).
+func (m Model) moveItems(a model.Agent, ok bool) []paletteItem {
+	if !ok || !m.harnessCan(a.Harness, model.CapMove) {
 		return nil
 	}
 	if mv := a.Move; mv != nil {

@@ -234,16 +234,18 @@ func TestLostChiefResumed(t *testing.T) {
 func TestWhyExited(t *testing.T) {
 	f, _ := chiefFixture(t)
 	for _, tt := range []struct {
-		dir   string
-		fresh bool
-		want  string
+		harness, dir string
+		fresh        bool
+		want         string
 	}{
-		{f.chiefHome, false, "the chief's Claude exited as it resumed its conversation"},
-		{f.chiefHome + "/", true, "the chief's Claude exited as it began its conversation again"},
-		{"/Users/test/projects/x", false, "Claude exited as it resumed it; to see why, run this in a terminal: cd /Users/test/projects/x && claude --resume s-1"},
-		{"/Users/test/projects/x", true, "Claude exited as it started it again; to see why, run this in a terminal: cd /Users/test/projects/x && claude --session-id s-1"},
+		{"claude", f.chiefHome, false, "the chief's Claude exited as it resumed its conversation"},
+		{"claude", f.chiefHome + "/", true, "the chief's Claude exited as it began its conversation again"},
+		{"claude", "/Users/test/projects/x", false, "Claude exited as it resumed it; to see why, run this in a terminal: cd /Users/test/projects/x && claude --resume s-1"},
+		{"", "/Users/test/projects/x", true, "Claude exited as it started it again; to see why, run this in a terminal: cd /Users/test/projects/x && claude --session-id s-1"},
+		{"opencode", "/Users/test/projects/x", false, "OpenCode exited as it resumed it; to see why, run this in a terminal: cd /Users/test/projects/x && opencode --session s-1"},
+		{"opencode", "/Users/test/projects/x", true, "OpenCode exited as it resumed it; to see why, run this in a terminal: cd /Users/test/projects/x && opencode --session s-1"},
 	} {
-		if got := f.WhyExited(tt.dir, "s-1", tt.fresh); got != tt.want {
+		if got := f.WhyExited(tt.harness, tt.dir, "s-1", tt.fresh); got != tt.want {
 			t.Errorf("WhyExited(%s, fresh %v) = %q, want %q", tt.dir, tt.fresh, got, tt.want)
 		}
 	}

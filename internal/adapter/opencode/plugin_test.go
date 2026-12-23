@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -485,5 +486,105 @@ func TestUninstallKeepsAnEmptyConfigFolder(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(config); err != nil || len(entries) != 0 {
 		t.Errorf("OpenCode's config folder: %v, %v; want it kept, empty", entries, err)
+	}
+}
+
+// tuiFixture writes a TUI fixture for the plugin harness: the tabs of
+// tabs-2.1.0.json with what extra sets.
+func tuiFixture(t *testing.T, extra map[string]any) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/tabs-2.1.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture map[string]any
+	if err := json.Unmarshal(b, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(fixture, extra)
+	if b, err = json.Marshal(fixture); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "tabs.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// tuiReports runs the TUI plugin against fixture and returns its reports
+// but the closing one, oldest first.
+func tuiReports(t *testing.T, fixture string, want int) []map[string]any {
+	t.Helper()
+	dir := t.TempDir()
+	runPlugin(t, "tui", fakeAttn(t, dir), fixture)
+	var reports []map[string]any
+	for _, c := range calls(t, dir, want) {
+		var r map[string]any
+		if err := json.Unmarshal([]byte(c.input), &r); err != nil {
+			t.Fatal(err)
+		}
+		if closing, _ := r["closing"].(bool); !closing {
+			reports = append(reports, r)
+		}
+	}
+	slices.SortFunc(reports, func(a, b map[string]any) int { return cmp.Compare(len(fmt.Sprint(a)), len(fmt.Sprint(b))) })
+	return reports
+}
+
+// With the TUI's tabs off, the plugin reports the session on its screen as
+// its one tab, never the folder's saved tabs OpenCode still lists.
+func TestTheTUIPluginWithTabsOff(t *testing.T) {
+	reports := tuiReports(t, tuiFixture(t, map[string]any{"tabsEnabled": false}), 2)
+	if len(reports) != 1 {
+		t.Fatalf("reports %v", reports)
+	}
+	tabs, _ := reports[0]["tabs"].([]any)
+	if len(tabs) != 1 || tabs[0].(map[string]any)["sessionID"] != "ses_fakechild0005" || reports[0]["screen"] != "ses_fakechild0005" {
+		t.Errorf("tabs off: %v", reports[0])
+	}
+	if _, ok := reports[0]["waiting"]; ok {
+		t.Errorf("on a session's screen, it waits on nothing: %v", reports[0])
+	}
+	home := tuiReports(t, tuiFixture(t, map[string]any{"tabsEnabled": false, "route": map[string]any{"type": "home"}}), 2)
+	if tabs, _ := home[0]["tabs"].([]any); len(home) != 1 || len(tabs) != 0 {
+		t.Errorf("tabs off on the home screen: %v", home)
+	}
+}
+
+// On its home screen, a TUI started with --session, in any of its forms,
+// says it waits to begin that session in its folder, once OpenCode has
+// told it the folder.
+func TestTheTUIPluginWaiting(t *testing.T) {
+	for _, argv := range [][]string{
+		{"/opt/homebrew/bin/opencode", "--session", minted},
+		{"/opt/homebrew/bin/opencode", "--auto", "--session=" + minted},
+		{"/opt/homebrew/bin/opencode", "-s", minted, "--auto"},
+	} {
+		t.Run(strings.Join(argv[1:], " "), func(t *testing.T) {
+			t.Parallel()
+			// The plugin looks every second: the folder comes between its first
+			// look and its second.
+			fixture := tuiFixture(t, map[string]any{
+				"tabsEnabled": false, "route": map[string]any{"type": "home"}, "argv": argv,
+				"location": map[string]any{"directory": "/private/tmp/proj-w"}, "locationAfter": 300, "wait": 1300,
+			})
+			reports := tuiReports(t, fixture, 3)
+			if len(reports) != 2 {
+				t.Fatalf("reports %v", reports)
+			}
+			if _, ok := reports[0]["waiting"]; ok {
+				t.Errorf("waiting before OpenCode told the folder: %v", reports[0])
+			}
+			w, _ := reports[1]["waiting"].(map[string]any)
+			if w["session"] != minted || w["folder"] != "/private/tmp/proj-w" {
+				t.Errorf("waiting %v", reports[1])
+			}
+		})
+	}
+	// Started on no session, it waits on none.
+	fixture := tuiFixture(t, map[string]any{"route": map[string]any{"type": "home"}, "argv": []string{"opencode"}, "location": map[string]any{"directory": "/private/tmp/proj-w"}})
+	if reports := tuiReports(t, fixture, 2); len(reports) != 1 || reports[0]["waiting"] != nil {
+		t.Errorf("no --session: %v", reports)
 	}
 }

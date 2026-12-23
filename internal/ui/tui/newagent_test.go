@@ -271,7 +271,7 @@ func TestNewAgentRefused(t *testing.T) {
 		here := openerOf(m)
 		here.app, here.inAttnTmux = model.TerminalTmux, tt.inAttnTmux
 		api.started, api.startErr = model.RunResult{Run: model.HostedRun{ID: "r-0000000000aa"}, Agent: &model.Agent{ID: "a-0000000000aa", Title: "new"}}, tt.startErr
-		m = settle(t, press(t, m, "esc"), m.startCmd(model.HostLocal, dir, false))
+		m = settle(t, press(t, m, "esc"), m.startCmd(model.HostLocal, "", dir, false))
 		if len(m.toasts) != 1 || m.toasts[0].text != tt.says || len(here.opened) != 0 {
 			t.Errorf("%s: toasts %+v, opened %q; want %q, nothing opened", tt.name, m.toasts, here.opened, tt.says)
 		}
@@ -464,6 +464,91 @@ func TestNewAgentOnAHost(t *testing.T) {
 	// Held as an agent here is, where the terminal draws in updates.
 	if here := openerOf(m); len(here.synced) != 1 || here.synced[0] != (m.syncs && m.out != nil) {
 		t.Errorf("handed over %v", here.synced)
+	}
+}
+
+// withOpenCode is f with OpenCode beside Claude in the daemon's status, at
+// version, its server at server ("" where none reports).
+func withOpenCode(f fixture, version, server string) fixture {
+	f.Status.Harnesses = append(slices.Clone(f.Status.Harnesses), model.HarnessStatus{ID: model.HarnessOpenCode, Name: "OpenCode",
+		Version: version, ServerVersion: server, Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+	return f
+}
+
+// Where OpenCode can start agents too, shift+tab picks the harness, from
+// the daemon's default, wrapping; the first line names it, and says when
+// its start replaces OpenCode's running server, of another version. Enter
+// starts that harness. With Claude alone, shift+tab does nothing and the
+// keys don't offer it. tab to a host whose node runs Claude alone puts the
+// picker back on Claude.
+func TestNewAgentPicksItsHarness(t *testing.T) {
+	m, api := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.0"), 160, 40)
+	api.mu.Lock()
+	api.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box.example", Home: "/home/dev",
+		Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code"}}}}
+	api.mu.Unlock()
+	m = run(t, m, m.fetchCmd())
+	m.homeDir = pickerHome
+	m, cmd := pressCmd(t, m, "N")
+	m = settle(t, m, cmd)
+	if m.picker.harness != model.HarnessClaude || !slices.Equal(m.picker.harnesses, []string{model.HarnessClaude, model.HarnessOpenCode}) {
+		t.Fatalf("opened on %q of %q", m.picker.harness, m.picker.harnesses)
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "shift+tab  harness") {
+		t.Errorf("no harness key:\n%s", plain)
+	}
+	m = press(t, m, "shift+tab")
+	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode ||
+		!strings.Contains(plain, "New agent on this Mac  OpenCode in attn's tmux, opened here") ||
+		!strings.Contains(plain, "OpenCode 2.5.1 replaces its running server, 2.5.0, for every session") {
+		t.Errorf("shift+tab: on %q\n%s", m.picker.harness, plain)
+	}
+	golden(t, "new_agent_opencode_160x40", m)
+	m80, _ := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.0"), 80, 24)
+	m80.homeDir = pickerHome
+	m80, cmd = pressCmd(t, m80, "N")
+	golden(t, "new_agent_opencode_80x24", press(t, settle(t, m80, cmd), "shift+tab"))
+	if again := press(t, m, "shift+tab"); again.picker.harness != model.HarnessClaude {
+		t.Errorf("shift+tab again: %q", again.picker.harness)
+	}
+	if onBox := press(t, m, "tab"); onBox.picker.host != "box" || onBox.picker.harness != model.HarnessClaude || len(onBox.picker.harnesses) != 1 ||
+		strings.Contains(ansi.Strip(onBox.View().Content), "shift+tab") {
+		t.Errorf("tab to box: on %q of %q", onBox.picker.harness, onBox.picker.harnesses)
+	}
+
+	dir := t.TempDir()
+	m, look := pressCmd(t, typePicker(t, m, dir), "enter")
+	next, start := m.Update(look())
+	m = settle(t, next.(Model), start)
+	if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessOpenCode || api.starts[0].Dir != dir {
+		t.Errorf("started %+v", api.starts)
+	}
+
+	// The same server version replaces nothing; Claude alone offers no
+	// harness to pick.
+	same, _ := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.1"), 160, 40)
+	same, cmd = pressCmd(t, same, "N")
+	same = press(t, settle(t, same, cmd), "shift+tab")
+	if plain := ansi.Strip(same.View().Content); !strings.Contains(plain, "OpenCode in attn's tmux") || strings.Contains(plain, "replaces") {
+		t.Errorf("same version:\n%s", plain)
+	}
+	alone, _ := pickerModel(t, 160, 40)
+	if alone = press(t, alone, "shift+tab"); alone.picker.harness != model.HarnessClaude || strings.Contains(ansi.Strip(alone.View().Content), "shift+tab") {
+		t.Errorf("Claude alone: on %q", alone.picker.harness)
+	}
+}
+
+// The default harness, as the daemon's status says, is where the picker
+// opens.
+func TestNewAgentOpensOnTheDefault(t *testing.T) {
+	f := withOpenCode(cardFixture(t), "2.5.1", "")
+	for i := range f.Status.Harnesses {
+		f.Status.Harnesses[i].Default = f.Status.Harnesses[i].ID == model.HarnessOpenCode
+	}
+	m, _ := apiModel(t, f, 120, 32)
+	m, cmd := pressCmd(t, m, "N")
+	if m = settle(t, m, cmd); m.picker.harness != model.HarnessOpenCode {
+		t.Errorf("opened on %q", m.picker.harness)
 	}
 }
 

@@ -176,6 +176,9 @@ func (s *Server) ownDir() string { return filepath.Join(s.dir, ownName) }
 type Spec struct {
 	// ID is the run id (letters, digits and dashes); it names the session.
 	ID string
+	// Harness is the id of the run's harness, which says how a run
+	// replacing it waits for it to end (ExecRun).
+	Harness string
 	// Dir is the absolute directory the run starts in.
 	Dir string
 	// Argv is the command; Argv[0] is an absolute path.

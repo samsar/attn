@@ -18,6 +18,7 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
@@ -183,23 +184,66 @@ func TestStartRunsHarness(t *testing.T) {
 	}
 }
 
-// A run of a harness attn only observes (OpenCode) is refused in words with
-// nothing recorded or started.
-func TestStartRunOfAnObservedHarness(t *testing.T) {
+// openCodeHarnesses is a node's harnesses with OpenCode's, as its adapter
+// lists its capabilities.
+func openCodeHarnesses() []node.HarnessInfo {
+	return append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+}
+
+// A run of OpenCode starts as Claude's does, the answer naming its harness;
+// an argument OpenCode can't start with is refused in its words, nothing
+// recorded or started; a start OpenCode's adapter refuses (attn's plugin
+// missing) is 503 can't-start.
+func TestStartRunOfOpenCode(t *testing.T) {
 	db := sqlitetest.Open(t)
 	f := newFixture(t, func(o *Options) {
 		o.State = newTestState(t, db)
 	})
-	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode", Capabilities: []string{"hooks", "versions"}})
-	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: "opencode", Dir: t.TempDir()}))
+	f.node.harnesses = openCodeHarnesses()
+	f.node.refuses = func(harness string, argv []string) string {
+		if harness == "opencode" && slices.Contains(argv, "--session") {
+			return "attn chooses the session: leave out --session"
+		}
+		return ""
+	}
+	dir := t.TempDir()
+	rec := f.startRun(t, "k-1", runBody(t, model.RunRequest{Harness: "opencode", Dir: dir, Args: []string{"--auto"}}))
+	res := decode[model.RunResult](t, rec, "application/json")
+	if rec.Code != http.StatusCreated || res.Harness != "opencode" || res.Replaces != nil ||
+		len(f.node.starts) != 1 || f.node.starts[0].Harness != "opencode" || !slices.Equal(f.node.starts[0].Args, []string{"--auto"}) {
+		t.Errorf("started: %d %+v, node asked %+v", rec.Code, res, f.node.starts)
+	}
+
+	rec = f.startRun(t, "k-2", runBody(t, model.RunRequest{Harness: "opencode", Dir: dir, Args: []string{"--session", "ses_x"}}))
 	p := decode[model.Problem](t, rec, "application/problem+json")
 	live, err := db.LiveHosted(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != "can't start agents here: attn doesn't start OpenCode agents yet" ||
-		len(f.node.starts) != 0 || len(live) != 0 {
-		t.Errorf("%d %s %q, started %+v, recorded %+v", rec.Code, p.Type, p.Detail, f.node.starts, live)
+	if rec.Code != http.StatusBadRequest || p.Type != problemBadRequest || p.Detail != "attn chooses the session: leave out --session" ||
+		len(f.node.starts) != 1 || len(live) != 1 {
+		t.Errorf("a refused argument: %d %s %q, started %+v, recorded %+v", rec.Code, p.Type, p.Detail, f.node.starts, live)
+	}
+
+	f.node.start = func(context.Context, node.RunSpec) (node.Started, error) {
+		return node.Started{}, fmt.Errorf("%w: attn's plugin in OpenCode is missing or from another attn, so attn wouldn't see this agent: attn install hooks", node.ErrCantStart)
+	}
+	rec = f.startRun(t, "k-3", runBody(t, model.RunRequest{Harness: "opencode", Dir: dir}))
+	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart ||
+		!strings.HasSuffix(p.Detail, "attn install hooks") {
+		t.Errorf("the plugin missing: %d %s %q", rec.Code, p.Type, p.Detail)
+	}
+
+	// default: opencode, and no harness asked for.
+	byDefault := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Harnesses, so.DefaultHarness = openCodeHarnesses(), "opencode" })
+	})
+	byDefault.node.harnesses = openCodeHarnesses()
+	rec = byDefault.startRun(t, "k-4", runBody(t, model.RunRequest{Dir: dir}))
+	if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != "opencode" ||
+		len(byDefault.node.starts) != 1 || byDefault.node.starts[0].Harness != "opencode" {
+		t.Errorf("by default: %d %+v, node asked %+v", rec.Code, res, byDefault.node.starts)
 	}
 }
 
@@ -286,6 +330,126 @@ func TestStartRunRefused(t *testing.T) {
 			p := decode[model.Problem](t, rec, "application/problem+json")
 			if rec.Code != tt.status || p.Type != tt.typ || !strings.Contains(p.Detail, tt.says) {
 				t.Errorf("%d %s %q; want %d %s saying %q", rec.Code, p.Type, p.Detail, tt.status, tt.typ, tt.says)
+			}
+		})
+	}
+}
+
+// hostOpenCode has f's node show an OpenCode agent st recorded as hosted,
+// doing activity, and returns its run.
+func hostOpenCode(t *testing.T, f *fixture, st *state.State, activity model.Activity) node.Run {
+	t.Helper()
+	if err := st.BeginHosted(node.RunSpec{ID: "r-000000000001", Harness: "opencode", Dir: "/Users/test/projects/proj"}, testStart); err != nil {
+		t.Fatal(err)
+	}
+	r := node.Run{
+		Key: "opencode:ses_a", Harness: "opencode", Kind: model.KindInteractive, Cwd: "/Users/test/projects/proj",
+		TTY: "/dev/ttys010", Terminal: model.TerminalTmux, RunID: "r-000000000001",
+		Pane:         node.Pane{Key: "pid:900:1", PID: 900, RunID: "r-000000000001", Screen: true},
+		Conversation: node.Conversation{SessionID: "ses_a", Title: "a task"}, Activity: activity,
+	}
+	if activity == model.ActivityNeedsYou {
+		r.Because = model.BecauseTurnDone
+	}
+	f.node.set(r)
+	f.srv.Sync()
+	f.node.hosting = node.Hosting{Server: server1, Runs: []string{r.RunID}}
+	f.srv.recover(t.Context())
+	return r
+}
+
+// A done with process end that its key answers again, or that is refused,
+// stops no turn: a key used for another action is 422 with none stopped,
+// and done retried under its own key stops none again.
+func TestDoneStopsATurnOnce(t *testing.T) {
+	st := newTestState(t, sqlitetest.Open(t), func(o *state.Options) { o.Harnesses = openCodeHarnesses() })
+	f := newFixture(t, func(o *Options) { o.State = st })
+	f.node.harnesses = openCodeHarnesses()
+	f.node.interrupt = func(node.InterruptSpec) (bool, error) { return true, nil }
+	id := state.AgentID("local", hostOpenCode(t, f, st, model.ActivityRunning).Key)
+	path := "/v1/agents/" + id + "/actions/"
+	end := `{"process":"end"}`
+	if rec := f.send(t, http.MethodPost, path+"seen", hdr("k1", "application/json"), ""); rec.Code != http.StatusOK {
+		t.Fatalf("seen: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.send(t, http.MethodPost, path+"done", hdr("k1", "application/json"), end); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("done under seen's key: %d %s, want 422", rec.Code, rec.Body)
+	}
+	if rec := f.send(t, http.MethodPost, path+"done", hdr("k2", "application/json"), `{"process":"end","note":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("done with a note: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if len(f.node.interrupts) != 0 {
+		t.Fatalf("interrupts %+v for refused requests, want none", f.node.interrupts)
+	}
+	for range 2 {
+		if rec := f.send(t, http.MethodPost, path+"done", hdr("k3", "application/json"), end); rec.Code != http.StatusOK {
+			t.Fatalf("done: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if len(f.node.interrupts) != 1 {
+		t.Errorf("interrupts %+v, want one: done again under its key stops nothing", f.node.interrupts)
+	}
+}
+
+// Done with process end on a working hosted OpenCode agent stops its turn
+// first, then ends its TUI; where no server runs or the interrupt fails,
+// its event says the turn goes on, and the log says a failure's cause at
+// warn, never OpenCode's words. Done leaving the process stops neither, and
+// on an idle agent ends its TUI alone.
+func TestDoneStopsAnOpenCodeTurn(t *testing.T) {
+	failed := &procutil.ExitError{Code: 1, Stderr: "Session ses_a not found"}
+	for _, tt := range []struct {
+		name      string
+		activity  model.Activity
+		process   model.ProcessChoice
+		interrupt func(node.InterruptSpec) (bool, error)
+		asked     bool
+		says, log string
+	}{
+		{"working, ended", model.ActivityRunning, model.ProcessEnd, func(node.InterruptSpec) (bool, error) { return true, nil }, true, "attn ended its OpenCode",
+			`"level":"INFO","msg":"stopped the turn of an agent you archived"`},
+		{"working, no server", model.ActivityRunning, model.ProcessEnd, func(node.InterruptSpec) (bool, error) { return false, node.ErrNoProcess }, true,
+			"attn ended its OpenCode · its turn goes on in OpenCode's server: attn couldn't stop it (OpenCode's server isn't running)", `"outcome":"no server"`},
+		{"working, failed", model.ActivityRunning, model.ProcessEnd, func(node.InterruptSpec) (bool, error) { return false, fmt.Errorf("opencode api: %w", failed) }, true,
+			"its turn goes on in OpenCode's server: attn couldn't stop it (opencode api: exit status 1: Session ses_a not found)",
+			`"level":"WARN","msg":"couldn't stop the turn of an agent you archived"`},
+		{"working, left", model.ActivityRunning, model.ProcessKeep, nil, false, "you left its OpenCode running", ""},
+		{"idle", model.ActivityNeedsYou, model.ProcessEnd, nil, false, "attn ended its OpenCode", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newTestState(t, sqlitetest.Open(t), func(o *state.Options) { o.Harnesses = openCodeHarnesses() })
+			f := newFixture(t, func(o *Options) { o.State = st })
+			stoppedFirst := false
+			f.node.harnesses = openCodeHarnesses()
+			if tt.interrupt != nil {
+				f.node.interrupt = func(spec node.InterruptSpec) (bool, error) {
+					stoppedFirst = len(f.node.stops) == 0 // Interrupt holds the node's lock
+					return tt.interrupt(spec)
+				}
+			}
+			r := hostOpenCode(t, f, st, tt.activity)
+			id := state.AgentID("local", r.Key)
+			rec := f.send(t, http.MethodPost, "/v1/agents/"+id+"/actions/done", hdr("k", "application/json"), `{"process":"`+string(tt.process)+`"}`)
+			res := decode[model.ActionResult](t, rec, "application/json")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("done: %d %s", rec.Code, rec.Body)
+			}
+			if asked := len(f.node.interrupts) == 1 && f.node.interrupts[0] == (node.InterruptSpec{Harness: "opencode", Session: "ses_a", Run: r.Key}); asked != tt.asked || (asked && !stoppedFirst) {
+				t.Errorf("interrupts %+v, want asked %v, before any stop", f.node.interrupts, tt.asked)
+			}
+			f.srv.recover(t.Context())
+			if ends := tt.process == model.ProcessEnd; (res.Ending == r.RunID) != ends || slices.Equal(f.node.stops, []string{r.RunID}) != ends {
+				t.Errorf("ending %q, stopped %q; want its TUI ended %v", res.Ending, f.node.stops, ends)
+			}
+			events, err := st.Events(id, 0, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(events.Events, func(e model.AgentEvent) bool { return strings.HasSuffix(e.Summary, " · "+tt.says) }) {
+				t.Errorf("events %+v, want one ending %q", events.Events, tt.says)
+			}
+			if logs := f.log.String(); !strings.Contains(logs, tt.log) || strings.Contains(logs, "not found") {
+				t.Errorf("logs %s, want %s and nothing OpenCode said", logs, tt.log)
 			}
 		})
 	}

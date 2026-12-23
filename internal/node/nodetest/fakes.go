@@ -378,3 +378,68 @@ func (p *fakeProcesses) Signal(pid int, _ syscall.Signal) error {
 }
 
 func (*fakeProcesses) ClockMoved() (time.Duration, error) { return 0, nil }
+
+// servedHarness is the fake harness as one whose sessions live in a server
+// apart from the TUIs that show them, as OpenCode's do: each pane the
+// runtime hosts shows its run's session on screen, and a second session
+// among its tabs, neither with a process of its own. It begins sessions
+// under ids it mints, gets ready before each start, and stops a turn
+// while its server runs.
+type servedHarness struct {
+	*fakeHarness
+	minted   int
+	sessions map[string]string // by run id: the session it was launched on
+	readied  []string          // the run ids Ready was asked for
+}
+
+func (h *servedHarness) NewSession() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.minted++
+	return fmt.Sprintf("ses_minted%d", h.minted)
+}
+
+func (h *servedHarness) Launch(spec node.RunSpec) (harness.Command, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sessions[spec.ID] = spec.Resume + spec.Begin
+	return harness.Command{Argv: []string{"/opt/fake/bin/fake", "--session", spec.Resume + spec.Begin}, Env: spec.Env}, nil
+}
+
+func (h *servedHarness) Ready(_ context.Context, spec node.RunSpec) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.readied = append(h.readied, spec.ID)
+	return nil
+}
+
+// Interrupt stops the turn of the paned session alone, the one running.
+func (h *servedHarness) Interrupt(_ context.Context, session string) (bool, error) {
+	if _, _, ok := h.Server(session); !ok {
+		return false, node.ErrNoProcess
+	}
+	return session == paned().Conversation.SessionID, nil
+}
+
+func (h *servedHarness) Observe(ctx context.Context) (harness.Observation, error) {
+	obs, err := h.fakeHarness.Observe(ctx)
+	if err != nil {
+		return obs, err
+	}
+	obs.Runs = slices.DeleteFunc(obs.Runs, func(r node.Run) bool { return r.Cwd == "/work/hosted" })
+	for _, s := range h.rt.hosted() {
+		h.mu.Lock()
+		session := h.sessions[s.ID]
+		h.mu.Unlock()
+		start := h.procs.started(s.PID)
+		pane := node.Pane{Key: node.ProcessKey(s.PID, start), PID: s.PID, StartedAt: start}
+		onScreen, tab := pane, pane
+		onScreen.Screen = true
+		obs.Runs = append(obs.Runs,
+			node.Run{Key: "fake:" + session, Harness: harnessID, Kind: model.KindInteractive, Cwd: "/work/hosted", Terminal: model.TerminalTmux,
+				Pane: onScreen, Conversation: node.Conversation{SessionID: session}, Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone},
+			node.Run{Key: "fake:tab-" + session, Harness: harnessID, Kind: model.KindInteractive, Cwd: "/work/hosted", Terminal: model.TerminalTmux,
+				Pane: tab, Conversation: node.Conversation{SessionID: "tab-" + session}, Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone})
+	}
+	return obs, nil
+}

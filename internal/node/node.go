@@ -118,9 +118,12 @@ type Terminals interface {
 
 // Carrier is an extra interface of a node that knows which of a harness's
 // arguments a resume carries, so a caller can record only what a resume
-// needs: never a positional prompt.
+// needs: never a positional prompt. Refuses says why the harness can't
+// start with argv, in words naming the fix ("" when it can), and whether
+// the node knows the harness.
 type Carrier interface {
 	Carried(harness string, argv []string) ([]string, bool)
+	Refuses(harness string, argv []string) (string, bool)
 }
 
 // Started is a run a node started: its run id, its key once the node has
@@ -286,8 +289,22 @@ type Node interface {
 	// server means it was stopped and its runs lost; the control plane ends
 	// it once it has recorded how its runs ended.
 	EndIdle(ctx context.Context) (bool, error)
+	// Interrupt stops the turn running in spec's conversation apart from
+	// any client showing it, for a harness whose turns outlive their client
+	// (OpenCode's server), and reports whether one was running.
+	// ErrNoHarness for a harness that can't; ErrNoProcess when none of its
+	// servers runs, so nothing was asked.
+	Interrupt(ctx context.Context, spec InterruptSpec) (bool, error)
 	// Run observes until ctx ends.
 	Run(ctx context.Context) error
+}
+
+// InterruptSpec names a turn to stop: Session, a conversation of Harness.
+// Run is its run's key, which a fleet routes by ("" for this Mac's).
+type InterruptSpec struct {
+	Harness string
+	Session string
+	Run     string `json:",omitempty"`
 }
 
 // Info is a node's capability handshake: its capabilities, and the
@@ -311,7 +328,8 @@ func (i Info) HarnessIDs() []string {
 // HarnessInfo is a harness a node runs: its id, its display name ("Claude
 // Code"), and the parts of the harness interface its adapter implements
 // ("hooks", "transcripts", "end", "arguments", "usage", "versions", "desk",
-// "tokens"; see internal/harness).
+// "errands", "tokens", "served", "begin", "interrupt", "restart", "move",
+// "reply"; see internal/harness).
 type HarnessInfo struct {
 	ID           string
 	Name         string
@@ -445,6 +463,9 @@ type Pane struct {
 	RunID      string
 	Attached   bool
 	AttachedIn model.Place
+	// Screen says the pane shows this run on its screen, not only among its
+	// tabs, so a hosted pane is this run's (OpenCode's TUI).
+	Screen bool `json:",omitempty"`
 }
 
 // Conversation is the run's current conversation. Title is empty until the
@@ -506,8 +527,11 @@ type HarnessHealth struct {
 	Warming      bool
 	// Path is the harness executable the node observes and starts runs
 	// with, and Version its installed version; each empty when unknown.
-	Path    string
-	Version string
+	// ServerVersion is the version of its running server, for a harness
+	// whose sessions live in one; "" while none reports.
+	Path          string
+	Version       string
+	ServerVersion string `json:",omitempty"`
 	// Stale says the last success is too old to stand for the present, or
 	// every attempt so far has failed. The node then reports the harness's
 	// runs as unknown and the control plane stops trusting them. Only the

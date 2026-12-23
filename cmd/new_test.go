@@ -95,8 +95,8 @@ func TestNewRefused(t *testing.T) {
 		code  int
 		says  string
 	}{
-		{"two folders", []string{"new", dir, dir}, nil, exitUsage, "attn new takes one directory, then -- and Claude's arguments"},
-		{"a folder that isn't", []string{"new", filepath.Join(dir, "gone")}, nil, exitFailure, "start Claude in " + filepath.Join(dir, "gone") + ": stat"},
+		{"two folders", []string{"new", dir, dir}, nil, exitUsage, "attn new takes one directory, then -- and its harness's arguments"},
+		{"a folder that isn't", []string{"new", filepath.Join(dir, "gone")}, nil, exitFailure, "start an agent in " + filepath.Join(dir, "gone") + ": stat"},
 		{"a file", []string{"new", file}, nil, exitFailure, "it isn't a directory"},
 		{"no tmux", []string{"new", dir}, fmt.Errorf("%w: tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux", node.ErrCantStart),
 			exitFailure, "attn: can't start agents here: tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux"},
@@ -185,4 +185,41 @@ func (f *homeFleet) Hosts() []model.Host {
 	hosts[1].Home = "/home/dev"
 	hosts[1].Harnesses = []model.HostHarness{{ID: "claude", Name: "Claude Code", SignedIn: new(true)}}
 	return hosts
+}
+
+// attn new --harness opencode asks for OpenCode; before it shows the
+// session, attn new says OpenCode hasn't, and a start that replaced
+// OpenCode's server says so. An argument OpenCode can't start with is
+// refused in its words.
+func TestNewOpenCode(t *testing.T) {
+	c := &testCLI{t: t, env: []string{"HOME=/Users/test", "PATH=/usr/bin"}}
+	n := apitest.NewNode(node.Snapshot{Health: node.Health{Interval: 2 * time.Second, Harnesses: []node.HarnessHealth{
+		healthy.Harnesses[0],
+		{Harness: "opencode", LastAttempt: cliNow, LastSuccess: cliNow, Path: "/opt/test/opencode", Version: "2.5.1", ServerVersion: "2.5.0"},
+	}}})
+	n.WithOpenCode()
+	n.SetRefuses(func(harness string, argv []string) string {
+		if harness == "opencode" && slices.Contains(argv, "--session") {
+			return "attn chooses the session: leave out --session"
+		}
+		return ""
+	})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }})
+	t.Setenv("ATTN_HOME", s.Home)
+	dir := t.TempDir()
+	if code := c.run("new", "--harness", "opencode", dir, "--", "--auto"); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if starts := n.Starts(); len(starts) != 1 || starts[0].Harness != "opencode" || !slices.Equal(starts[0].Args, []string{"--auto"}) {
+		t.Errorf("started %+v", starts)
+	}
+	out := c.stdout.String()
+	if !strings.Contains(out, "; OpenCode hasn't shown it yet, so it isn't on the board yet\n") ||
+		!strings.Contains(out, "OpenCode 2.5.1 replaced its server, 2.5.0: every OpenCode session's server restarted\n") {
+		t.Errorf("printed %q", out)
+	}
+	if code := c.run("new", "--harness", "opencode", dir, "--", "--session", "ses_x"); code != exitFailure ||
+		!strings.Contains(c.stderr.String(), "attn chooses the session: leave out --session") || len(n.Starts()) != 1 {
+		t.Errorf("exit %d, %q, started %+v", code, c.stderr.String(), n.Starts())
+	}
 }

@@ -9,11 +9,11 @@ import (
 
 // Each call the server answers is marked read or write, so a viewer that
 // only reads would be one check on the writes: those that start, end,
-// type into or stop runs, tell them something, take a hook in or
+// type into, interrupt or stop runs, tell them something, take a hook in or
 // acknowledge the log.
 func TestReadAndWriteCalls(t *testing.T) {
 	writes := map[string]bool{
-		"POST start": true, "POST restart": true, "POST end": true, "POST send": true, "POST stop": true, "POST hint": true,
+		"POST start": true, "POST restart": true, "POST end": true, "POST send": true, "POST interrupt": true, "POST stop": true, "POST hint": true,
 		"POST status-lines": true, "POST end-idle": true, "POST hook": true, "POST ack": true,
 	}
 	reads := []string{

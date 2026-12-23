@@ -144,7 +144,7 @@ func (s *State) MoveSource(id string) (string, error) {
 func (s *State) cantMove(a agent) string {
 	_, stopping := s.stops(a)
 	switch {
-	case model.ObservedOnly(a.rec.Harness):
+	case !s.harnessCan(a.rec.Harness, model.CapMove):
 		return fmt.Sprintf("attn doesn't move %s agents into its tmux yet", s.harnessName(a.rec.Harness))
 	case s.remote(a):
 		return elsewhere(a, "moving an agent into attn's tmux")

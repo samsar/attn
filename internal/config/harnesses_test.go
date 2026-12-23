@@ -49,8 +49,10 @@ func TestParseHarnesses(t *testing.T) {
 		{name: "opencode not a mapping", file: "harnesses:\n  opencode: true\n",
 			errs: []string{"2:13: harnesses: opencode: takes enabled: and path:, such as enabled: true"}},
 		{name: "codex, not yet", file: "harnesses:\n  codex: {}\n", errs: []string{"2:3: harnesses: attn doesn't run codex yet; it runs claude, opencode"}},
-		{name: "a default attn starts none on", file: "harnesses:\n  default: opencode\n",
-			errs: []string{"2:12: harnesses: default: attn starts no opencode agents yet; it starts claude's"}},
+		{name: "a default that is off", file: "harnesses:\n  default: opencode\n",
+			errs: []string{"2:12: harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"}},
+		{name: "OpenCode the default", file: "harnesses:\n  default: opencode\n  opencode:\n    enabled: true\n",
+			want: Harnesses{Default: "opencode", OpenCodeEnabled: true}},
 		{name: "a default attn doesn't run yet", file: "harnesses:\n  default: codex\n",
 			errs: []string{"2:12: harnesses: default: attn doesn't run codex yet; it runs claude, opencode"}},
 		{name: "a default that is no harness", file: "harnesses:\n  default: gpt\n",
@@ -115,7 +117,7 @@ func TestCheckHarnesses(t *testing.T) {
 	}
 	write(t, path, "keys:\n  archived: O\nharnesses:\n  default: opencode\n")
 	if _, s, problems := Check(path, defaults); len(problems) != 1 || s.Harnesses != (Harnesses{}) || s.Bindings != nil {
-		t.Errorf("a default attn starts no agents on: %+v, %v; want nothing taken, one problem", s, problems)
+		t.Errorf("a default that is off: %+v, %v; want nothing taken, one problem", s, problems)
 	}
 }
 

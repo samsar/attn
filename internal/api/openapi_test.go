@@ -246,7 +246,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		}
 	})
 	f.node.snap.Health.Harnesses = append(f.node.snap.Health.Harnesses, node.HarnessHealth{
-		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0",
+		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0", ServerVersion: "2.0.32",
 		Hooks: model.Hooks{Installed: true, LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
 	})
 	f.node.snap.Usage = []model.AccountUsage{{
@@ -305,6 +305,16 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	recordRec(http.MethodPost, "/v1/runs", f.send(t, http.MethodPost, "/v1/runs", keyed, runBody)) // 422
 	starting(node.Started{}, fmt.Errorf("%w: tmux isn't installed", node.ErrCantStart))
 	recordRec(http.MethodPost, "/v1/runs", f.send(t, http.MethodPost, "/v1/runs", keyed, runBody)) // 503
+	// OpenCode, whose TUI replaces its older running server.
+	f.node.mu.Lock()
+	f.node.harnesses = openCodeHarnesses()
+	f.node.mu.Unlock()
+	starting(node.Started{ID: "r-0123456789ac"}, nil)
+	recordRec(http.MethodPost, "/v1/runs", f.send(t, http.MethodPost, "/v1/runs", http.Header{"Content-Type": {"application/json"}, "Idempotency-Key": {"k-run-oc"}},
+		`{"harness":"opencode","dir":`+string(dir)+`}`))
+	f.node.mu.Lock()
+	f.node.harnesses = nil
+	f.node.mu.Unlock()
 	// Replies: a command sent, its operation, a retry, one whose typing a
 	// terminal refused (failed), and the refusals.
 	const replyPath = "/v1/agents/{id}/replies"

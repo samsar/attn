@@ -120,7 +120,7 @@ func TestResumeOnAnotherHostBeside(t *testing.T) {
 func TestPickUpOnAnotherHost(t *testing.T) {
 	_, _, _, race := remoteModel(t)
 	race.Activity = model.ActivityEnded
-	if got, want := pickUpText(race, testNow), "Its process has ended. attn can't start Claude on box: run this in a terminal on box, and the same agent goes on"; !strings.HasPrefix(got, want) {
+	if got, want := pickUpText(race, "Claude", testNow), "Its process has ended. attn can't start Claude on box: run this in a terminal on box, and the same agent goes on"; !strings.HasPrefix(got, want) {
 		t.Errorf("the panel says %q, want %q", got, want)
 	}
 }

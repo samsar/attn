@@ -330,7 +330,7 @@ func (m Model) where(a model.Agent, w int) []string {
 // harness's sessions, then what the panel can't show (what); "" when attn
 // can read them.
 func (m Model) unreadWhy(a model.Agent, what string) string {
-	if m.harnessCan(a.Harness, capTranscripts) {
+	if m.harnessCan(a.Harness, model.CapTranscripts) {
 		return ""
 	}
 	return "attn doesn't read " + m.harnessName(a.Harness) + "'s sessions: " + what + " can't show here"

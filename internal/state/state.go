@@ -147,6 +147,17 @@ type State struct {
 	// skipped resume's run began, to recognize it when Claude lists it late.
 	stopping    map[string]string
 	skippedRuns map[string]span
+	// quit maps run id to agent for runs in attn's tmux whose client said it
+	// was closing (a served harness's TUI, which says so whether you quit it
+	// or attn's tmux ended): judging the run tells which, unless its pane
+	// shows another session first (you left that one).
+	quit map[string]string
+	// tuiEnds maps agent id to how judging found the run of its last TUI in
+	// attn's tmux went, for a served harness's agent whose session went on in
+	// its server: that run's end carries the TUI's closing report, which says
+	// it closed however it went. In memory, as the report is: a later daemon's
+	// harness no longer lists that run, so it ends with no report.
+	tuiEnds map[string]tuiEnd
 	// exits records, by run id, when judging first found a stopped run whose
 	// Claude attn ends still exiting with its session gone, and whether the log
 	// has said it outlived exitWait.
@@ -322,6 +333,8 @@ func New(opts Options) (*State, error) {
 		awaiting:    map[string]bool{},
 		stopping:    map[string]string{},
 		skippedRuns: map[string]span{},
+		quit:        map[string]string{},
+		tuiEnds:     map[string]tuiEnd{},
 		exits:       map[string]exitWatch{},
 		unconfirmed: map[string]bool{},
 		unanswered:  map[string]bool{},

@@ -450,10 +450,10 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 	}
 	switch {
 	case errors.Is(err, node.ErrExited) && s.isChief(res.Dir):
-		why := s.opts.State.WhyExited(res.Dir, res.Session, afresh) + "; to see why, run this in a terminal: " + deskCommand(spec)
+		why := s.opts.State.WhyExited(res.Harness, res.Dir, res.Session, afresh) + "; to see why, run this in a terminal: " + deskCommand(spec)
 		return state.Reason{Cause: state.CauseExited, Text: why}
 	case errors.Is(err, node.ErrExited):
-		return state.Reason{Cause: state.CauseExited, Text: s.opts.State.WhyExited(res.Dir, res.Session, afresh)}
+		return state.Reason{Cause: state.CauseExited, Text: s.opts.State.WhyExited(res.Harness, res.Dir, res.Session, afresh)}
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
 	case errors.Is(err, node.ErrNoFolder):

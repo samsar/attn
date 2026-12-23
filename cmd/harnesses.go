@@ -42,10 +42,19 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 
 // openCodeAdapter configures OpenCode's adapter: the opencode binary inst
 // names (else the one on PATH), OpenCode's database and config paths from
-// its environment variables, and a wait for attn's plugins to report.
+// its environment variables, a wait for attn's plugins to report, and this
+// attn's executable, which the plugin of an agent attn starts must run.
 func openCodeAdapter(inst config.Install, getenv func(string) string, userHome string, log *slog.Logger) *opencode.Adapter {
+	attn, err := os.Executable()
+	if err != nil {
+		// With no executable to compare, Launch takes the plugin for
+		// another attn's and says so as it refuses.
+		log.Warn("can't find attn's own executable, so attn can't start OpenCode agents", "err", err)
+	}
 	return opencode.New(opencode.Config{
 		Bin:       inst.Path,
+		Attn:      attn,
+		Env:       os.Environ(),
 		Database:  opencode.DatabasePath(getenv, userHome),
 		ConfigDir: opencode.ConfigDir(getenv, userHome),
 		Warmup:    opencode.Warmup,

@@ -67,40 +67,24 @@ func (s *State) ActAs(source store.Source, id, action string, req model.ActionRe
 // intent event names the proposal, and the proposal is accepted in the same
 // write.
 func (s *State) act(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time, accepting *store.Proposal) (model.ActionResult, error) {
-	hash, err := requestHash(req)
-	if err != nil {
-		return model.ActionResult{}, err
+	in, replayed, err := s.admit(id, action, req, key)
+	if replayed || err != nil {
+		return in.answer, err
 	}
-	if res, ok, err := s.replay(key, id, action, hash); ok || err != nil {
-		return res, err
-	}
-	process := req.Process
-	req.Process = ""
-	if err := checkProcess(action, process); err != nil {
-		return model.ActionResult{}, err
-	}
-	a, err := s.followed(id)
-	if err != nil {
-		return model.ActionResult{}, err
-	}
-	switch run, stopping := s.stops(a); {
-	case NeedsProcess(action) && a.activity == model.ActivityEnded:
-		return model.ActionResult{}, refuse(ErrEnded, "%s", endedRefusal(s.view(a)))
-	case action == model.ActionResume && stopping:
-		return model.ActionResult{}, refuse(ErrCantResume, "%s", s.stopWords(run))
-	}
-	var fate claudeFate
-	if archives(action) {
-		if fate, err = s.claudeFor(a, process); err != nil {
-			return model.ActionResult{}, err
-		}
-	}
+	a, fate := in.a, in.fate
 	b := newBatch()
 	var proposal string
 	if accepting != nil {
 		proposal = accepting.ID
 	}
-	rec, err := s.apply(b, a.rec, action, req, intentPayload{Claude: fate.claude, Proposal: proposal}, source, now)
+	said := intentPayload{Claude: fate.claude, Proposal: proposal}
+	if fate.claude != "" {
+		said.Turn = in.turn
+		if a.rec.Harness != model.HarnessClaude {
+			said.Harness = a.rec.Harness
+		}
+	}
+	rec, err := s.apply(b, a.rec, action, in.req, said, source, now)
 	if err != nil {
 		return model.ActionResult{}, err
 	}
@@ -139,7 +123,7 @@ func (s *State) act(source store.Source, id, action string, req model.ActionRequ
 			return model.ActionResult{}, err
 		}
 	}
-	b.request = &store.Request{Key: key, AgentID: id, Action: action, Hash: hash, At: now}
+	b.request = &store.Request{Key: key, AgentID: id, Action: action, Hash: in.hash, At: now}
 	var res model.ActionResult
 	b.respond = func(b *batch) ([]byte, error) {
 		if written, ok := b.agents[id]; ok {
@@ -176,6 +160,53 @@ func (s *State) act(source store.Source, id, action string, req model.ActionRequ
 		signal(s.timers)
 	}
 	return res, nil
+}
+
+// admission is a request act takes, vetted before anything is written: its
+// hash, the agent, the request less the daemon's own fields, what done or
+// drop does to the agent's process, and why its turn goes on (TurnGoesOn);
+// or, for a request already taken under its key, the answer given then.
+type admission struct {
+	answer model.ActionResult
+	hash   string
+	a      agent
+	req    model.ActionRequest
+	fate   claudeFate
+	turn   string
+}
+
+// admit vets action on agent id under key as act takes it: the answer
+// already given under key (true), a refusal, or the request to apply, whose
+// params apply checks as it writes. Callers hold mu.
+func (s *State) admit(id, action string, req model.ActionRequest, key string) (admission, bool, error) {
+	hash, err := requestHash(req)
+	if err != nil {
+		return admission{}, false, err
+	}
+	if res, ok, err := s.replay(key, id, action, hash); ok || err != nil {
+		return admission{answer: res}, ok, err
+	}
+	in := admission{hash: hash, req: req, turn: req.TurnGoesOn}
+	process := req.Process
+	in.req.Process, in.req.TurnGoesOn = "", ""
+	if err := checkProcess(action, process); err != nil {
+		return admission{}, false, err
+	}
+	if in.a, err = s.followed(id); err != nil {
+		return admission{}, false, err
+	}
+	switch run, stopping := s.stops(in.a); {
+	case NeedsProcess(action) && in.a.activity == model.ActivityEnded:
+		return admission{}, false, refuse(ErrEnded, "%s", endedRefusal(s.view(in.a)))
+	case action == model.ActionResume && stopping:
+		return admission{}, false, refuse(ErrCantResume, "%s", s.stopWords(run))
+	}
+	if archives(action) {
+		if in.fate, err = s.claudeFor(in.a, process); err != nil {
+			return admission{}, false, err
+		}
+	}
+	return in, false, nil
 }
 
 // endedRefusal says why v, whose process has ended, can't be resumed here and

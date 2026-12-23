@@ -878,7 +878,7 @@ func TestStartResume(t *testing.T) {
 				if len(rt.created) != 1 || !sameTmuxSpec(rt.created[0], want) {
 					t.Errorf("created %+v, want %+v", rt.created, want)
 				}
-				if !strings.Contains(log.String(), "run=r-1 "+tt.says) || strings.Contains(log.String(), session) {
+				if !strings.Contains(log.String(), "run=r-1 harness=claude "+tt.says) || strings.Contains(log.String(), session) {
 					t.Errorf("the log doesn't say %q, or names the session:\n%s", tt.says, log.String())
 				}
 			})

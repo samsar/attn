@@ -159,10 +159,10 @@ hosts:
 | `theme:` | `auto`, `dark`, `light` | `auto` | `auto` derives colors from the terminal's background and follows its light and dark switches. `dark` and `light` set the terminal's background while the board runs, and put it back on quit |
 | `status_line:` | `on`, `board`, `off` | `on` | Where tmux's status line shows for agents attn hosts: in every terminal, in the board's own terminal only, or nowhere |
 | `view:` | `zen`, `full` | `zen` | `zen`: two-line cards, one hint, the usage line only past 80%. `full`: every hint, three-line cards, the usage line always |
-| `harnesses: default:` | `claude` | `claude` | The harness `attn new` starts. attn starts no OpenCode agents, so `opencode` is refused |
+| `harnesses: default:` | `claude`, `opencode` | `claude` | The harness `attn new` and `N` start. `opencode` needs OpenCode enabled |
 | `harnesses: claude: path:` | an absolute path (`~/` allowed) | `claude` on PATH | The `claude` attn polls and starts. `ATTN_CLAUDE_BIN` wins over it |
-| `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board (see OpenCode) |
-| `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode whose version attn reads. attn never runs it. `ATTN_OPENCODE_BIN` wins |
+| `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board, and lets attn start them (see OpenCode) |
+| `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode attn reads the version of and starts. `ATTN_OPENCODE_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -188,7 +188,7 @@ hosts:
 
 ## Hosted agents
 
-`attn new` starts Claude in attn's own tmux server, out of sight. The agent runs on when you quit the board, close the terminal you watched it in, or restart the daemon.
+`attn new` starts Claude (or, with `--harness opencode`, OpenCode: see OpenCode) in attn's own tmux server, out of sight. The agent runs on when you quit the board, close the terminal you watched it in, or restart the daemon.
 
 ```sh
 attn new                          # Claude in this folder
@@ -378,7 +378,7 @@ hosts:
 
 ## OpenCode
 
-attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: what each is doing and what it waits on you for. It only observes them: it doesn't start, resume, end, reply to, restart or move them.
+attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: what each is doing and what it waits on you for. It also starts OpenCode in its own tmux, resumes it and ends it, as it does Claude (below). It doesn't reply to, restart or move OpenCode agents yet.
 
 1. Add `harnesses: opencode: enabled: true` to `config.yaml`.
 2. `attn daemon restart`.
@@ -390,6 +390,24 @@ attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: w
 - **What attn reads:** `opencode.db` (`OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`), the `session_v2` and `session_message` tables only, in one short read transaction per poll, and only the fields it shows.
 - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
 - **Under launchd,** set `harnesses: opencode: path:`, since launchd's PATH won't find it.
+
+### Starting OpenCode
+
+```sh
+attn new --harness opencode                 # OpenCode in this folder
+attn new --harness opencode ~/code/app -- --auto
+```
+
+In `N`'s picker, `shift+tab` picks the harness while more than one can start; it opens on `harnesses: default:`. It needs OpenCode enabled, the plugin installed by this attn (`attn install hooks`), and tmux 3.5 or later.
+
+- **The session:** attn names it, in OpenCode's own shape, and starts `opencode --session <id>` in a pane of its tmux, so the agent is on the board before your first prompt, titled by its folder until OpenCode titles it. A resume is the same command.
+- **Arguments:** `--auto`, without a value, and, for a new session, `--prompt` (`-p`) are taken, and nothing else. A subcommand, any other option (`--session`, `--continue`, `--standalone`, `--model`, …), `--auto` with a value (`--auto=false`: leave `--auto` out) and a folder are refused, saying why, before anything runs.
+- **Tabs are off** in the TUIs attn hosts (through `OPENCODE_CLI_CONFIG_CONTENT`, merged into yours), so each shows one session, one agent, and your folder's saved tabs are left alone.
+- **OpenCode's server:** before each start attn runs `opencode service start`, which starts OpenCode's shared server where none runs, from an environment without attn's tmux, attn's variables or OpenCode's passwords, so no OpenCode session can reach attn's tmux. A TUI of another version than the running server replaces it, restarting every OpenCode session's server, as any OpenCode TUI does: `N` says so before, `attn new` after. If a server ever starts from attn's pane anyway, `opencode service restart` in a terminal of your own starts it clean.
+- **Done and drop** end its TUI (OpenCode takes up to about 12 s). On a working agent, `e` (`--end`) first stops its turn with `opencode api POST /api/session/<id>/interrupt`; where no server answers, the turn goes on in the server and its events say so. A done that attn refuses, or one retried under its key, stops no turn. `l` (`--keep-running`) leaves both.
+- **Recovery and `u`** resume it on its session. A turn that was running resumes on OpenCode's next server. Quitting its TUI marks it done; `/new` or another session in its TUI makes that session the agent, and the one it left done.
+- **Replies** are refused: OpenCode's API takes them only on its command line, which other processes and OpenCode's log can read. Reply in its own window.
+- **attn runs nothing else of OpenCode's:** the TUI, `opencode service start`, and that interrupt.
 
 ## The chief of staff
 
@@ -534,6 +552,8 @@ It reads a process's environment only when you ask to move a session, compares i
 - `claude -p "/usage"` while a board is open, when the usage cache is over 10 minutes old, to refresh the meters. Claude answers it without a model call. It runs with `--safe-mode`, hooks off and no session saved, for 30 s at most, and writes Claude's global config as `/usage` always does.
 - For the chief of staff and its errands (above).
 
+**It runs `opencode`,** with OpenCode enabled, only for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode).
+
 **Usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
 ## Environment variables
@@ -543,7 +563,7 @@ It reads a process's environment only when you ask to move a session, compares i
 | `ATTN_HOME` | `~/.attn` | The home. Its socket path must fit in 103 bytes on macOS, 107 on Linux |
 | `ATTN_LOG_LEVEL` | `info` | The daemon's log level: `debug`, `info`, `warn`, `error` |
 | `ATTN_CLAUDE_BIN` | `harnesses: claude: path:`, else `claude` on PATH | The `claude` attn polls and starts. A wrapper must `exec` claude. Wins over `config.yaml` |
-| `ATTN_OPENCODE_BIN` | `harnesses: opencode: path:`, else `opencode` on PATH | The OpenCode whose version attn reads |
+| `ATTN_OPENCODE_BIN` | `harnesses: opencode: path:`, else `opencode` on PATH | The OpenCode attn reads the version of and starts |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude's config directory: sessions, transcripts, `settings.json`, and `.claude.json` |
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
@@ -619,16 +639,6 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `✖ not confirmed` from `attn reply` | Claude's hook didn't report the prompt in 15 s, or something left typed at the prompt went with it. Look in the session; attn never sends it again |
 | A card says `… · will restart on <version>` (or `will move into attn`) for a long while | It waits for its safe point. Its view's `restart` or `move` row says what for; call it off from the palette |
 | `attn couldn't read the arguments its Claude was started with` | npm's install of Claude writes its title over them. Start Claude with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set, or use the native installer |
-| A host `offline since …` (`attn host list`, Hosts, doctor's `hosts` line) | attn can't reach it, and its why says how: `ssh couldn't reach …`, or an exec host's command that exited. Check that `ssh <destination>` works, or run an exec host's command by hand. attn redials by itself, after 1 s, backing off to a minute |
-| `Couldn't log in to vm: ssh failed: …` | ssh said why on its own screen, which is gone: run the command the toast names, `attn host login vm`, in a terminal to read it |
-| `needs you: dev@vm's host key is new to ssh: ED25519 SHA256:…` from `attn host add` | ssh doesn't know the host's key, and nothing trusted it: no terminal to ask in, or `--host-key` named another key. Check the fingerprint against the host's own, then run the command in a terminal, or with `--host-key` and that fingerprint; in Hosts, `A` on the failed row trusts it. Nothing was written |
-| A host that `needs you` | ssh can't log in by itself. Where it wants a password, a passphrase or a code (`needs a login` in Hosts), `N` there, or `attn host login <name>`, has ssh ask you, and attn goes on at once. For a host key that changed, find out why, then run `ssh <destination>` by hand; attn asks again every 15 minutes. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks. A provider's VM is named, not its destination: `ssh exe.dev ls --json` gives it (`ssh_dest`, its host `ssh_host`); for a VM attn made, once `ssh-keygen -R <its host>` takes a changed key's old line out, attn takes the new one itself |
-| An upgrade of a host that failed | `attn host list` says why (no room in its home, say). Fix it; attn tries again 10 minutes later |
-| `refused: box runs attn …, this Mac …` | Put this Mac's build on the host, then `kill $(cat ~/.attn/node.pid)` there |
-| `refused: box's node follows another attn` | On the host: `kill $(cat ~/.attn/node.pid)` and `rm -r ~/.attn/node/log` |
-| `an attn node serves this home` | A daemon and a node never share a home. Give the daemon its own `ATTN_HOME`, or stop the node |
-| No OpenCode agents | Check `enabled: true` and an `attn daemon restart` since, then `attn status`'s `opencode` line (`plugin not installed`: `attn install hooks`), then restart the TUIs |
-| `opencode.db isn't OpenCode 2's` | attn supports OpenCode 2 only. Run OpenCode 2 once to migrate |
 | `Couldn't open the chief: config.yaml says chief: off` | Remove `chief: off`, or set `chief: on` |
 | `the chief needs Claude Code 2.1.304 or later` | `claude update`. A `claude` that names no version (a wrapper) can't host it |
 | No errand ran for an agent | Errands are off by default: set `chief: {errands: on}` (or `cards`). With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day (120 while memory's are on). The chief's view says which |
@@ -645,6 +655,32 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | Dragging selects nothing on the board | `mouse: on` is set. Hold ⌥ in iTerm2 (shift in Ghostty), or remove the setting |
 | `sql`: `attn couldn't build the copy of attn.db` | Delete `stats/stats.db` and ask again |
 | A tool of `attn mcp` says `the attn daemon isn't answering` | Any attn command starts the daemon; `attn doctor` in a terminal says why it won't |
+
+### Trouble with hosts
+
+| What you see | What to do |
+|---|---|
+| A host `offline since …` (`attn host list`, Hosts, doctor's `hosts` line) | attn can't reach it, and its why says how: `ssh couldn't reach …`, or an exec host's command that exited. Check that `ssh <destination>` works, or run an exec host's command by hand. attn redials by itself, after 1 s, backing off to a minute |
+| `Couldn't log in to vm: ssh failed: …` | ssh said why on its own screen, which is gone: run the command the toast names, `attn host login vm`, in a terminal to read it |
+| `needs you: dev@vm's host key is new to ssh: ED25519 SHA256:…` from `attn host add` | ssh doesn't know the host's key, and nothing trusted it: no terminal to ask in, or `--host-key` named another key. Check the fingerprint against the host's own, then run the command in a terminal, or with `--host-key` and that fingerprint; in Hosts, `A` on the failed row trusts it. Nothing was written |
+| A host that `needs you` | ssh can't log in by itself. Where it wants a password, a passphrase or a code (`needs a login` in Hosts), `N` there, or `attn host login <name>`, has ssh ask you, and attn goes on at once. For a host key that changed, find out why, then run `ssh <destination>` by hand; attn asks again every 15 minutes. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks. A provider's VM is named, not its destination: `ssh exe.dev ls --json` gives it (`ssh_dest`, its host `ssh_host`); for a VM attn made, once `ssh-keygen -R <its host>` takes a changed key's old line out, attn takes the new one itself |
+| An upgrade of a host that failed | `attn host list` says why (no room in its home, say). Fix it; attn tries again 10 minutes later |
+| `refused: box runs attn …, this Mac …` | Put this Mac's build on the host, then `kill $(cat ~/.attn/node.pid)` there |
+| `refused: box's node follows another attn` | On the host: `kill $(cat ~/.attn/node.pid)` and `rm -r ~/.attn/node/log` |
+| `an attn node serves this home` | A daemon and a node never share a home. Give the daemon its own `ATTN_HOME`, or stop the node |
+
+### Trouble with OpenCode
+
+| What you see | What to do |
+|---|---|
+| No OpenCode agents | Check `enabled: true` and an `attn daemon restart` since, then `attn status`'s `opencode` line (`plugin not installed`: `attn install hooks`), then restart the TUIs |
+| `opencode.db isn't OpenCode 2's` | attn supports OpenCode 2 only. Run OpenCode 2 once to migrate |
+| `attn's plugin in OpenCode is missing or from another attn` from `attn new --harness opencode` | Run `attn install hooks` with the attn the daemon runs, then try again |
+| `OpenCode's server didn't start: …`, or `took longer than 5s to start` | Run `opencode service start` in a terminal to see why (an invalid `service.json` fails every OpenCode command). A slow first start goes on by itself: try again |
+| `attn starts OpenCode with --auto and --prompt alone: leave out …` | Leave that option out; choose a session's model and agent in its TUI |
+| A hosted OpenCode TUI shows tabs | OpenCode ignores all of your `OPENCODE_CLI_CONFIG_CONTENT`, attn's tabs setting included, when one field in it is invalid: fix or unset it, then `attn daemon restart` |
+| A hosted OpenCode agent's card shows your own OpenCode window | The session is open in a TUI of yours too. Close it there, and the card follows attn's again |
+| `its turn goes on in OpenCode's server: attn couldn't stop it` | No server answered the interrupt. Stop the turn from an OpenCode TUI (`opencode --session <id>`, then Esc), or let it end |
 
 ### What `attn doctor` says
 

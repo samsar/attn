@@ -33,10 +33,12 @@ const (
 // runtime of the host asked for (this Mac where none is) as a run attn
 // hosts, and answers once the node sees its process, with the agent, or
 // after startWait without it, and whether to ask for a star, as the board
-// says it. A harness the host doesn't run is refused (409 no-harness), as is
-// one attn only observes (503 can't-start: OpenCode), and, on a host, one
-// that says it isn't signed in (409 signed-out) or a host that isn't
-// answering (503 host-not-answering), with nothing recorded.
+// says it. A harness the host doesn't run is refused (409 no-harness), as
+// are arguments the harness can't start with (400 bad-request), and, on a
+// host, a harness that says it isn't signed in (409 signed-out) or a host
+// that isn't answering (503 host-not-answering), with nothing recorded. A
+// harness that can't start now says why (503 can't-start: OpenCode missing,
+// or attn's plugin in it), its run recorded and ended unstarted.
 // A run on a host starts in its own login shell's environment: a request
 // carrying one is refused, and its folder is the host's to check. A folder
 // that isn't there is made where the request says create, once nothing else
@@ -74,6 +76,13 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if !s.startsOn(w, r, host, harness) {
 		return
 	}
+	if c, ok := s.opts.Node.(node.Carrier); ok {
+		if why, known := c.Refuses(harness, req.Args); known && why != "" {
+			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, why)
+			return
+		}
+	}
+	replaces, replacing := s.replacing(host, harness)
 	if req.Create && host == model.HostLocal {
 		if err := os.MkdirAll(req.Dir, 0o755); err != nil { //nolint:gosec // a project's folder, as mkdir makes it, less the umask
 			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, "attn can't make the folder: "+err.Error())
@@ -102,15 +111,19 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart, err.Error())
 		return
 	case errors.Is(err, node.ErrExited):
+		req.Harness = harness
 		writeProblem(w, r, http.StatusUnprocessableEntity, problemExited,
-			"Claude exited as it started; to see why, run it in a terminal"+onHostWords(host)+": "+req.Command())
+			model.HarnessWord(harness)+" exited as it started; to see why, run it in a terminal"+onHostWords(host)+": "+req.Command())
 		return
 	case err != nil:
 		s.serverError(w, r, fmt.Errorf("start run %s: %w", id, err))
 		return
 	}
 	s.Sync()
-	res := model.RunResult{Run: model.HostedRun{ID: id, Runtime: model.RuntimeTmux, Dir: req.Dir}, AskStar: s.askStar(r.Context())}
+	res := model.RunResult{Run: model.HostedRun{ID: id, Runtime: model.RuntimeTmux, Dir: req.Dir}, Harness: harness, AskStar: s.askStar(r.Context())}
+	if replacing {
+		res.Replaces = &replaces
+	}
 	if started.Key != "" {
 		if a, ok := s.opts.State.AgentOfRun(started.Key); ok {
 			res.Agent = &a
@@ -120,9 +133,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // startsOn reports whether host can start a run of harness now, answering
-// why not when it can't: a harness it doesn't run or attn only observes,
-// a host that isn't answering, or a Claude there that says it isn't signed
-// in.
+// why not when it can't: a harness it doesn't run, a host that isn't
+// answering, or a Claude there that says it isn't signed in.
 func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness string) bool {
 	switch on, found := s.hostStatus(host); {
 	case !found:
@@ -131,11 +143,6 @@ func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness 
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
 	case !s.runsOn(host, harness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
-	case model.ObservedOnly(harness):
-		// Refused before anything is recorded, as the harness's adapter would refuse
-		// the start: a hosted run that never started would be judged lost.
-		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart,
-			fmt.Sprintf("%v: attn doesn't start %s agents yet", node.ErrCantStart, s.harnessName(harness)))
 	case on.SignedOut(harness):
 		writeProblem(w, r, http.StatusConflict, problemSignedOut, signedOutWords(host, s.harnessName(harness)))
 	default:
@@ -194,6 +201,20 @@ func (s *Server) startHosted(ctx context.Context, run node.RunSpec) (node.Starte
 	started, err := s.opts.Node.Start(ctx, run)
 	s.opts.State.StartedOn(run.ID, started.Server, s.opts.Now())
 	return started, err
+}
+
+// replacing says whether a start of harness on host replaces its running
+// server, as this Mac's status says (a host's node runs Claude alone).
+func (s *Server) replacing(host, harness string) (model.ServerReplaced, bool) {
+	if host != model.HostLocal {
+		return model.ServerReplaced{}, false
+	}
+	for _, h := range s.opts.State.Status(s.opts.Now()).Harnesses {
+		if h.ID == harness {
+			return h.Replacing()
+		}
+	}
+	return model.ServerReplaced{}, false
 }
 
 // runs reports whether this Mac's node runs the harness of id.

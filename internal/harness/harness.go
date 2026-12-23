@@ -56,6 +56,9 @@ type Observation struct {
 	Ignored int
 	Path    string
 	Exits   map[string]model.Exit
+	// ServerVersion is the version of the harness's running server, for a
+	// harness whose sessions live in one (OpenCode's); "" while none reports.
+	ServerVersion string
 }
 
 // Command is a run's command line, executable first, and its environment.
@@ -148,6 +151,45 @@ type Ending interface {
 	End() (syscall.Signal, time.Duration)
 }
 
+// Begins is a harness that begins a conversation under an id the node
+// mints (node.RunSpec.Begin), so a run is on the board before its first
+// prompt.
+type Begins interface {
+	// NewSession mints a conversation id in the harness's own shape.
+	NewSession() string
+}
+
+// Interrupts is a harness whose turns run apart from the client that shows
+// them, and that can stop one there.
+type Interrupts interface {
+	// Interrupt stops conversation session's turn, reporting whether one was
+	// running. node.ErrNoProcess means no process that could hold the turn
+	// runs, and nothing was asked.
+	Interrupt(ctx context.Context, session string) (bool, error)
+}
+
+// Readies is a harness the node readies before each start in its runtime,
+// such as a shared server its runs connect to.
+type Readies interface {
+	// Ready readies the harness for spec. An error means the run can't start.
+	Ready(ctx context.Context, spec node.RunSpec) error
+}
+
+// Restarts is a harness whose hosted runs the node restarts in their own
+// pane onto the version installed, ending the process first (node.Node's
+// Restart).
+type Restarts interface{ Restarts() }
+
+// Moves is a harness whose sessions you started the node moves into its
+// runtime: it ends your process (Ending), then resumes the conversation
+// with the options it carries (Arguments).
+type Moves interface{ Moves() }
+
+// Replies is a harness whose hosted runs take a reply typed at their
+// prompt (node.Node's Send): its TUI takes a bracketed paste only while
+// the prompt is up, so a reply never lands in a dialog.
+type Replies interface{ Replies() }
+
 // Arguments is a harness whose processes' command lines and environments
 // the node reads to move a run into its own runtime.
 type Arguments interface {
@@ -163,6 +205,9 @@ type Arguments interface {
 	// Inherited returns the names of the variables in env that tie the process
 	// to another run that started it. A run the node starts never gets them.
 	Inherited(env []string) []string
+	// Refuses says, in words naming the fix, why the node can't start a run
+	// with argv, the harness's own arguments; "" when it can.
+	Refuses(argv []string) string
 }
 
 // Metered is a harness that records its account's usage in a file, which
@@ -399,6 +444,12 @@ func Capabilities(h Harness) []string {
 		{"desk", is[Desk](h)},
 		{"errands", is[Errands](h)},
 		{"tokens", is[Tokens](h)},
+		{"served", is[Served](h)},
+		{"begin", is[Begins](h)},
+		{"interrupt", is[Interrupts](h)},
+		{"restart", is[Restarts](h)},
+		{"move", is[Moves](h)},
+		{"reply", is[Replies](h)},
 	} {
 		if part.has {
 			caps = append(caps, part.name)

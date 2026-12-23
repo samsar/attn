@@ -166,6 +166,12 @@ func (c *Conn) LeftBehind(ctx context.Context, run string, env []string) ([]stri
 	return a.Names, err
 }
 
+func (c *Conn) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	var a interruptAnswer
+	_, err := c.call(ctx, http.MethodPost, "interrupt", nil, spec, &a, maxAnswer)
+	return a.Interrupted, err
+}
+
 func (c *Conn) Send(ctx context.Context, run, text string) error {
 	_, err := c.call(ctx, http.MethodPost, "send", nil, sendRequest{Run: run, Text: text}, nil, 0)
 	return err

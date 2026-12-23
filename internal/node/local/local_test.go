@@ -160,6 +160,8 @@ func (f *fakeObserver) CarriedArgs(argv []string) []string {
 
 func (f *fakeObserver) Inherited(env []string) []string { return f.claudeAdapter().Inherited(env) }
 
+func (f *fakeObserver) Refuses(argv []string) string { return f.claudeAdapter().Refuses(argv) }
+
 func (f *fakeObserver) UsageFile() string { return f.claudeAdapter().UsageFile() }
 
 func (f *fakeObserver) ReadUsage() (harness.Usage, bool, error) { return f.claudeAdapter().ReadUsage() }

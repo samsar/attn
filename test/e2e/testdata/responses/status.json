@@ -80,7 +80,10 @@
         "versions",
         "desk",
         "errands",
-        "tokens"
+        "tokens",
+        "restart",
+        "move",
+        "reply"
       ],
       "poll": {
         "interval_ms": 15000,

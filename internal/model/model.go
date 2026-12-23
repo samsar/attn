@@ -393,22 +393,42 @@ const HarnessClaude = "claude"
 // sessions but starts none of them yet.
 const HarnessOpenCode = "opencode"
 
-// ObservedOnly reports whether attn only observes harness's runs, never
-// starting, resuming or typing into them.
-func ObservedOnly(harness string) bool { return harness == HarnessOpenCode }
+// The harness capabilities attn gates on, as a node's handshake and the
+// daemon's status name them (internal/harness, Capabilities).
+const (
+	// CapTranscripts reads a harness's sessions: transcripts, background
+	// work, facts, and the chief's errands.
+	CapTranscripts = "transcripts"
+	// CapServed is a harness whose turns outlive the client showing them:
+	// its sessions live in a server of its own (OpenCode's).
+	CapServed = "served"
+	// CapInterrupt stops a turn apart from its client.
+	CapInterrupt = "interrupt"
+	// CapRestart, CapMove and CapReply: attn restarts the harness's runs
+	// onto a new version, moves those you started into its tmux, and
+	// types replies into them.
+	CapRestart = "restart"
+	CapMove    = "move"
+	CapReply   = "reply"
+)
 
 // HarnessStatus is a harness the daemon runs. Default means runs start on
 // it when none is asked for. Path and Version are absent until the node
 // resolves them. Capabilities are the harness interface parts its adapter
 // has ("hooks", "transcripts", "end", "arguments", "usage", "versions",
-// "desk", "tokens").
+// "desk", "errands", "tokens", "served", "begin", "interrupt", "restart",
+// "move", "reply").
 type HarnessStatus struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Default      bool     `json:"default"`
-	Path         string   `json:"path,omitempty"`
-	Version      string   `json:"version,omitempty"`
-	Capabilities []string `json:"capabilities"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
+	// ServerVersion is the version of the harness's running server, for one
+	// whose sessions live in a server (OpenCode's); absent while none
+	// reports. A start whose Version differs replaces that server.
+	ServerVersion string   `json:"server_version,omitempty"`
+	Capabilities  []string `json:"capabilities"`
 	// Poll and Hooks are this harness's own; status.poll and status.hooks
 	// are Claude's.
 	Poll  Poll  `json:"poll"`

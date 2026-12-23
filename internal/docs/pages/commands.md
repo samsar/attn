@@ -46,20 +46,22 @@ Show the agent with the id attn agents prints, or take an action on it:
   resume <id>                        back to active, while its process
                                      lives; once it has ended, resumes
                                      its conversation in attn's tmux
-                                     (claude --resume), starts it again
-                                     there if its conversation never
-                                     began, or, where attn can't, says
-                                     how to pick it up
+                                     (claude --resume, opencode
+                                     --session), starts it again there
+                                     if its conversation never began,
+                                     or, where attn can't, says how to
+                                     pick it up
   done <id>, drop <id>               it leaves the board; for one attn
                                      started (attn new), attn ends its
-                                     Claude, which resume picks up later:
-                                     at once while it waits at its
-                                     prompt; while it works, only with
-                                     --end, or --keep-running to leave it
-                                     running; the same again on one
-                                     archived with its Claude left
-                                     running (--keep-running changes
-                                     nothing then)
+                                     Claude or OpenCode, which resume
+                                     picks up later: at once while it
+                                     waits at its prompt; while it
+                                     works, only with --end (which stops
+                                     an OpenCode turn first), or
+                                     --keep-running to leave it running;
+                                     the same again on one archived with
+                                     it left running (--keep-running
+                                     changes nothing then)
   restart <id> [--no-save]           for one attn started, end its Claude
                                      and resume its conversation in the
                                      same run on the Claude installed, once
@@ -906,22 +908,30 @@ Flags:
 
 ## attn new
 
-Start Claude in attn's own tmux, as an agent attn hosts
+Start Claude or OpenCode in attn's own tmux, as an agent attn hosts
 
 ```text
-attn new [dir] [-- claude args] [flags]
+attn new [dir] [-- harness args] [flags]
 ```
 
 ```text
-Start Claude in dir (this directory by default), with the arguments after --,
-in attn's own tmux, as an agent attn hosts: it shows on the board within a
-second or two, and runs on when you quit attn or restart the daemon; should
-attn's tmux stop (your Mac restarts), attn resumes its conversation there.
+Start Claude (or --harness opencode, or config.yaml's harnesses: default:)
+in dir (this directory by default), with the arguments after --, in attn's
+own tmux, as an agent attn hosts: it shows on the board within a second or
+two, and runs on when you quit attn or restart the daemon; should attn's
+tmux stop (your Mac restarts), attn resumes its conversation there.
 attn attach <id> opens it in a terminal, and ctrl+\ gives the terminal
-back. Claude gets this shell's environment, less what names this terminal,
-and is the claude the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
-harnesses: claude: path:, or claude on its PATH).
+back. The harness gets this shell's environment, less what names this
+terminal, and is the one the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
+harnesses: claude: path:, or claude on its PATH; for OpenCode,
+ATTN_OPENCODE_BIN, harnesses: opencode: path:, or opencode on its PATH).
 It needs tmux 3.5 or later (brew install tmux).
+
+OpenCode starts on a session attn names, its tabs off, its shared server
+started first; it needs harnesses: opencode: enabled: true and attn's
+plugin in OpenCode (attn install hooks). attn chooses the session and the
+folder: OpenCode takes --auto and, to give a prompt, --prompt, and
+nothing else.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
@@ -932,9 +942,10 @@ there, absolute or from ~ (that host's home).
 Flags:
 
 ```text
-      --dir string    the folder to start it in; on a host, absolute or from ~
-      --host string   start it on this host, by its name in config.yaml
-      --json          print the run, and its agent, as the API serves them
+      --dir string       the folder to start it in; on a host, absolute or from ~
+      --harness string   the harness to start, by its id (claude, opencode); config.yaml's default when absent
+      --host string      start it on this host, by its name in config.yaml
+      --json             print the run, and its agent, as the API serves them
 ```
 
 ## attn node

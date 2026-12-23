@@ -93,7 +93,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 `e` edits the card: its title, goal, done-when, where it stands, the next step, what it needs from you, decisions and links. Clear the title to get Claude's back.
 
-`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it.
+`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it. With OpenCode enabled, `shift+tab` picks the harness on this Mac (`OpenCode in attn's tmux` in the first line); the picker opens on `harnesses: default:`, and says beforehand when starting OpenCode would replace its running server.
 
 ## Going into an agent
 
@@ -263,6 +263,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `1`–`5` | board, Agents, Archived, Hosts, chief's view, Memory | The board, Agents, Hosts, the chief's view, its memory |
 | `/` | board, Agents, Archived, Memory, keys | Search |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected, logging in to it or signing Claude in there first where it needs that |
+| `shift+tab` | new agent's picker | The harness, while more than one can start |
 | `A` | Hosts | Add a host: a new machine at a provider, or one you reach by ssh |
 | `p` | Hosts | Pause the host, an exe.dev VM |
 | `u` | Hosts | Resume it |

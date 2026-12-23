@@ -124,6 +124,11 @@ func (f *fakeNode) Send(_ context.Context, run, _ string) error {
 	return nil
 }
 
+func (f *fakeNode) Interrupt(_ context.Context, spec node.InterruptSpec) (bool, error) {
+	f.called("interrupt " + spec.Run)
+	return true, nil
+}
+
 func (f *fakeNode) Stop(_ context.Context, run string) error {
 	f.called("stop " + run)
 	return nil

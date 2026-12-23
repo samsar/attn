@@ -21,21 +21,29 @@ import (
 
 func newNewCmd(d deps) *cobra.Command {
 	var (
-		asJSON    bool
-		host, dir string
+		asJSON             bool
+		host, dir, harness string
 	)
 	cmd := &cobra.Command{
-		Use:   "new [dir] [-- claude args]",
-		Short: "Start Claude in attn's own tmux, as an agent attn hosts",
-		Long: `Start Claude in dir (this directory by default), with the arguments after --,
-in attn's own tmux, as an agent attn hosts: it shows on the board within a
-second or two, and runs on when you quit attn or restart the daemon; should
-attn's tmux stop (your Mac restarts), attn resumes its conversation there.
+		Use:   "new [dir] [-- harness args]",
+		Short: "Start Claude or OpenCode in attn's own tmux, as an agent attn hosts",
+		Long: `Start Claude (or --harness opencode, or config.yaml's harnesses: default:)
+in dir (this directory by default), with the arguments after --, in attn's
+own tmux, as an agent attn hosts: it shows on the board within a second or
+two, and runs on when you quit attn or restart the daemon; should attn's
+tmux stop (your Mac restarts), attn resumes its conversation there.
 attn attach <id> opens it in a terminal, and ` + tmux.DetachKey + ` gives the terminal
-back. Claude gets this shell's environment, less what names this terminal,
-and is the claude the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
-harnesses: claude: path:, or claude on its PATH).
+back. The harness gets this shell's environment, less what names this
+terminal, and is the one the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
+harnesses: claude: path:, or claude on its PATH; for OpenCode,
+ATTN_OPENCODE_BIN, harnesses: opencode: path:, or opencode on its PATH).
 It needs tmux 3.5 or later (brew install tmux).
+
+OpenCode starts on a session attn names, its tabs off, its shared server
+started first; it needs harnesses: opencode: enabled: true and attn's
+plugin in OpenCode (attn install hooks). attn chooses the session and the
+folder: OpenCode takes --auto and, to give a prompt, --prompt, and
+nothing else.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
@@ -45,7 +53,7 @@ there, absolute or from ~ (that host's home).`,
 			dirs, _ := splitAtDash(cmd, args)
 			switch {
 			case len(dirs) > 1:
-				return fmt.Errorf("attn new takes one directory, then -- and Claude's arguments, not %q", dirs)
+				return fmt.Errorf("attn new takes one directory, then -- and its harness's arguments, not %q", dirs)
 			case len(dirs) == 1 && dir != "":
 				return errors.New("attn new takes its directory once: as an argument, or --dir")
 			case host != "" && len(dirs) == 0 && dir == "":
@@ -54,16 +62,17 @@ there, absolute or from ~ (that host's home).`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dirs, claudeArgs := splitAtDash(cmd, args)
+			dirs, harnessArgs := splitAtDash(cmd, args)
 			if len(dirs) == 1 {
 				dir = dirs[0]
 			}
 			if host != "" {
-				return startAgentOn(cmd.Context(), d, host, dir, claudeArgs, asJSON)
+				return startAgentOn(cmd.Context(), d, model.RunRequest{Host: host, Harness: harness, Dir: dir, Args: harnessArgs}, asJSON)
 			}
-			return startAgent(cmd.Context(), d, cmp.Or(dir, "."), claudeArgs, asJSON)
+			return startAgent(cmd.Context(), d, model.RunRequest{Harness: harness, Dir: cmp.Or(dir, "."), Args: harnessArgs}, asJSON)
 		},
 	}
+	cmd.Flags().StringVar(&harness, "harness", "", "the harness to start, by its id (claude, opencode); config.yaml's default when absent")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the run, and its agent, as the API serves them")
 	cmd.Flags().StringVar(&host, "host", "", "start it on this host, by its name in config.yaml")
 	cmd.Flags().StringVar(&dir, "dir", "", "the folder to start it in; on a host, absolute or from ~")
@@ -78,24 +87,26 @@ func splitAtDash(cmd *cobra.Command, args []string) (before, after []string) {
 	return args[:dash], args[dash:]
 }
 
-// startAgent has the daemon start Claude in dir with args, in this shell's
-// environment.
-func startAgent(ctx context.Context, d deps, dir string, args []string, asJSON bool) error {
+// startAgent has the daemon start req's harness in its folder with its
+// arguments, in this shell's environment.
+func startAgent(ctx context.Context, d deps, req model.RunRequest, asJSON bool) error {
+	dir := req.Dir
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return fmt.Errorf("find %s: %w", dir, err)
 	}
 	switch info, err := os.Stat(abs); {
 	case err != nil:
-		return fmt.Errorf("start Claude in %s: %w", dir, err)
+		return fmt.Errorf("start an agent in %s: %w", dir, err)
 	case !info.IsDir():
-		return fmt.Errorf("start Claude in %s: it isn't a directory", dir)
+		return fmt.Errorf("start an agent in %s: it isn't a directory", dir)
 	}
 	_, c, err := d.connect(ctx)
 	if err != nil {
 		return err
 	}
-	res, err := c.StartRun(ctx, model.RunRequest{Dir: abs, Args: args, Env: d.environ()}, client.NewIdempotencyKey())
+	req.Dir, req.Env = abs, d.environ()
+	res, err := c.StartRun(ctx, req, client.NewIdempotencyKey())
 	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Status == http.StatusNotFound {
 		// Only a daemon from another build lacks the route; attn leaves it running.
 		return errors.New("this daemon is an attn from before attn new; attn daemon restart runs this one")
@@ -103,10 +114,12 @@ func startAgent(ctx context.Context, d deps, dir string, args []string, asJSON b
 	return started(ctx, d, c, res, err, asJSON)
 }
 
-// startAgentOn has the daemon start Claude on host in dir, a folder there,
-// absolute or from ~ (the host's home), with args, in the host's own login
-// shell's environment: no environment of this shell's is sent.
-func startAgentOn(ctx context.Context, d deps, host, dir string, args []string, asJSON bool) error {
+// startAgentOn has the daemon start req's harness on its host in its
+// folder there, absolute or from ~ (the host's home), with its arguments,
+// in the host's own login shell's environment: no environment of this
+// shell's is sent.
+func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool) error {
+	host, dir := req.Host, req.Dir
 	_, c, err := d.connect(ctx)
 	if err != nil {
 		return err
@@ -125,7 +138,8 @@ func startAgentOn(ctx context.Context, d deps, host, dir string, args []string, 
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("attn new --host %s takes the folder there as an absolute path, or from ~, not %q", host, dir)
 	}
-	res, err := c.StartRun(ctx, model.RunRequest{Host: host, Dir: filepath.Clean(dir), Args: args}, client.NewIdempotencyKey())
+	req.Dir = filepath.Clean(dir)
+	res, err := c.StartRun(ctx, req, client.NewIdempotencyKey())
 	return started(ctx, d, c, res, err, asJSON)
 }
 
@@ -152,7 +166,15 @@ func printStarted(w io.Writer, res model.RunResult) {
 		open = a.ID
 		fmt.Fprintf(w, "%s  %s %s  %s  %s  (in %s, run %s)\n", a.ID, a.Display.Glyph, a.State, a.Detail, a.Title, tmuxOf, res.Run.ID)
 	} else {
-		fmt.Fprintf(w, "%s  started in %s, in %s; Claude hasn't listed it yet, so it isn't on the board yet\n", res.Run.ID, tmuxOf, res.Run.Dir)
+		shown := "Claude hasn't listed it yet"
+		if res.Harness != "" && res.Harness != model.HarnessClaude {
+			shown = model.HarnessWord(res.Harness) + " hasn't shown it yet"
+		}
+		fmt.Fprintf(w, "%s  started in %s, in %s; %s, so it isn't on the board yet\n", res.Run.ID, tmuxOf, res.Run.Dir, shown)
+	}
+	if r := res.Replaces; r != nil {
+		name := model.HarnessWord(res.Harness)
+		fmt.Fprintf(w, "%s %s replaced its server, %s: every %s session's server restarted\n", name, r.To, r.From, name)
 	}
 	fmt.Fprintf(w, "attn attach %s opens it here; %s gives the terminal back\n", open, tmux.DetachKey)
 }

@@ -524,9 +524,9 @@ func statusDone(msg proposalAnsweredMsg) string {
 	a := cleanAgent(res.Agent)
 	switch {
 	case res.Ending != "":
-		return shown(a) + "; attn is ending its Claude"
+		return shown(a) + "; attn is ending its " + model.HarnessWord(a.Harness)
 	case msg.process == model.ProcessKeep:
-		return shown(a) + "; its Claude runs on"
+		return shown(a) + "; its " + model.HarnessWord(a.Harness) + " runs on"
 	}
 	return shown(a)
 }

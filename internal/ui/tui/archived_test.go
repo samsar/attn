@@ -467,16 +467,16 @@ func TestPickUpFollowsTheAgent(t *testing.T) {
 // resumable session has only its folder.
 func TestPickUpText(t *testing.T) {
 	a := archivedAgents()[1]
-	if got := pickUpText(a, testNow); !strings.HasPrefix(got, "You ended its session 2h ago. ") {
+	if got := pickUpText(a, "Claude", testNow); !strings.HasPrefix(got, "You ended its session 2h ago. ") {
 		t.Errorf("text %q", got)
 	}
 	done := archivedAgents()[0]
 	done.Activity = model.ActivityEnded
-	if got := pickUpText(done, testNow); !strings.HasPrefix(got, "You marked it done 14m ago, and its process has ended since. ") {
+	if got := pickUpText(done, "Claude", testNow); !strings.HasPrefix(got, "You marked it done 14m ago, and its process has ended since. ") {
 		t.Errorf("text %q", got)
 	}
 	a.SessionID = ""
-	if got := pickUpText(a, testNow); got != "You ended its session 2h ago. It has no session attn can resume: this goes to its folder." {
+	if got := pickUpText(a, "Claude", testNow); got != "You ended its session 2h ago. It has no session attn can resume: this goes to its folder." {
 		t.Errorf("without a session: %q", got)
 	}
 	m, _ := archivedModel(t, 120, 32)
@@ -542,7 +542,7 @@ func TestPickUpFromTheBoard(t *testing.T) {
 	if m = press(t, m, "u"); m.pickUp == nil || m.pickUp.ID != exited.ID {
 		t.Errorf("u on the board: %+v", m.pickUp)
 	}
-	if got := pickUpText(*m.pickUp, testNow); !strings.HasPrefix(got, "Its process has ended. ") || !strings.HasSuffix(got, "and the same agent goes on as its conversation resumes.") {
+	if got := pickUpText(*m.pickUp, "Claude", testNow); !strings.HasPrefix(got, "Its process has ended. ") || !strings.HasSuffix(got, "and the same agent goes on as its conversation resumes.") {
 		t.Errorf("on the board: %q", got)
 	}
 }

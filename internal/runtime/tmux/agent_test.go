@@ -63,7 +63,7 @@ const agentMark = "FAKE AGENT READY"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == execRun {
-		fmt.Fprintln(os.Stderr, ExecRun(os.Args[2], func([]string) time.Duration { return replacedWait }, os.Stderr, syscall.Exec))
+		fmt.Fprintln(os.Stderr, ExecRun(os.Args[2], func(string, []string) (string, time.Duration) { return "Claude", replacedWait }, os.Stderr, syscall.Exec))
 		os.Exit(1)
 	}
 	switch os.Getenv(modeEnv) {

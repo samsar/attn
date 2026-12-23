@@ -274,6 +274,10 @@ func (*gatedNode) Send(context.Context, string, string) error { return node.ErrN
 
 func (*gatedNode) Stop(context.Context, string) error { return nil }
 
+func (*gatedNode) Interrupt(context.Context, node.InterruptSpec) (bool, error) {
+	return false, node.ErrNoHarness
+}
+
 func (*gatedNode) Hosting(context.Context) (node.Hosting, error) {
 	return node.Hosting{}, node.ErrCantStart
 }

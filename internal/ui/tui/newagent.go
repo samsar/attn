@@ -28,7 +28,9 @@ import (
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
 // Where the daemon holds hosts, tab picks the host it starts on, listing
-// the folders agents ran in there, ~ its home. N in Hosts opens the picker
+// the folders agents ran in there, ~ its home. Where more than one harness
+// can start agents on the host selected, shift+tab picks the harness,
+// starting at config.yaml's default each time. N in Hosts opens the picker
 // on the host selected, or says why no agent can start there now. Where
 // Claude on the host isn't signed in, both N and Enter sign it in first, in
 // the board's own terminal (signin.go).
@@ -59,6 +61,10 @@ type folder struct {
 
 type folderPicker struct {
 	text field
+	// harness is the id of the harness the agent starts on, harnesses those
+	// that can start on host, in the daemon's order.
+	harness   string
+	harnesses []string
 	// host is where the agent starts, hosts every host it may (this Mac
 	// first), and home that host's home, "" where unknown. archived is the
 	// agents off the board, read for their folders.
@@ -90,6 +96,12 @@ func newFolderPicker(board model.Board, hosts []model.Host, home string) *folder
 	p.recent = recentFolders(board, nil, p.host)
 	p.narrow()
 	return p
+}
+
+// switchHarness moves the picker to the next harness, wrapping around.
+func (p *folderPicker) switchHarness() {
+	i := slices.Index(p.harnesses, p.harness)
+	p.harness = p.harnesses[(i+1)%len(p.harnesses)]
 }
 
 // switchHost moves the picker to the next host, wrapping around, as
@@ -291,12 +303,14 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// newAgentOn opens the folder picker on host.
+// newAgentOn opens the folder picker on host, on the default harness.
 func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
 	if host != model.HostLocal {
 		m.picker.pickHost(host, m.board, m.homeDir)
 	}
+	m.picker.harnesses = m.startHarnesses(m.picker.host)
+	m.picker.harness = m.defaultHarness(m.picker.harnesses)
 	ctx, api := m.ctx, m.api
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -304,6 +318,37 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 		list, err := api.Archived(ctx, "")
 		return pickerFoldersMsg{agents: list.Agents, err: err}
 	}
+}
+
+// startHarnesses are the ids of the harnesses that can start agents on
+// host: this Mac's from the daemon's status, a host's from its node's
+// handshake; Claude alone where neither says.
+func (m Model) startHarnesses(host string) []string {
+	var ids []string
+	if host == model.HostLocal {
+		for _, h := range m.status.Harnesses {
+			ids = append(ids, h.ID)
+		}
+	} else if r, ok := m.hostNamed(host); ok {
+		for _, h := range r.Harnesses {
+			ids = append(ids, h.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return []string{model.HarnessClaude}
+	}
+	return ids
+}
+
+// defaultHarness is the daemon's default harness where ids has it, else
+// the first of ids.
+func (m Model) defaultHarness(ids []string) string {
+	for _, h := range m.status.Harnesses {
+		if h.Default && slices.Contains(ids, h.ID) {
+			return h.ID
+		}
+	}
+	return ids[0]
 }
 
 // startHosts is where N may start an agent: this Mac, then each host the
@@ -360,6 +405,11 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.pickFolder(p)
 	case k == "tab" && len(p.hosts) > 1:
 		p.switchHost(m.board, m.homeDir)
+		if p.harnesses = m.startHarnesses(p.host); !slices.Contains(p.harnesses, p.harness) {
+			p.harness = m.defaultHarness(p.harnesses)
+		}
+	case k == "shift+tab" && len(p.harnesses) > 1:
+		p.switchHarness()
 	case k == "up", k == "ctrl+p":
 		p.move(-1, m.pickerRows())
 	case k == "down", k == "ctrl+n":
@@ -394,7 +444,7 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	case p.row < len(p.rows) && p.host != model.HostLocal:
 		m.picker = nil
 		dir := p.rows[p.row].path
-		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, dir, p.named(dir)))
+		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, p.harness, dir, p.named(dir)))
 	case p.row < len(p.rows):
 	case strings.HasPrefix(typed, "~") && p.home == "":
 		p.note = "attn doesn't know " + p.host + "'s home yet: type the whole path"
@@ -492,16 +542,16 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.picker = nil
-	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, msg.dir, create))
+	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, p.harness, msg.dir, create))
 }
 
-// startCmd has the daemon start Claude on host in dir, made first where it
-// isn't there if create says so, as attn new does:
-// on this Mac with the board's environment, on a host in its own. The
-// client bounds the request, since the daemon waits for Claude to list the
-// run.
-func (m Model) startCmd(host, dir string, create bool) tea.Cmd {
-	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir, Create: create}
+// startCmd has the daemon start harness (the daemon's default where "") on
+// host in dir, made first where it isn't there if create says so, as attn
+// new does: on this Mac with the board's environment, on a host in its own.
+// The client bounds the request, since the daemon waits for the harness to
+// show the run.
+func (m Model) startCmd(host, harness, dir string, create bool) tea.Cmd {
+	ctx, api, req := m.ctx, m.api, model.RunRequest{Dir: dir, Harness: harness, Create: create}
 	if host == model.HostLocal {
 		req.Env = m.environ()
 	} else {
@@ -569,16 +619,24 @@ func (m Model) pickerBox(p folderPicker) string {
 	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	does := "Claude in attn's tmux, opened here"
+	name := model.HarnessWord(p.harness)
+	does := name + " in attn's tmux, opened here"
 	if !m.here.InPlace() {
-		does = "Claude in attn's tmux"
+		does = name + " in attn's tmux"
 	}
 	title := "New agent"
 	if len(p.hosts) > 1 {
 		title += " on " + m.hostWords(p.host)
 	}
 	title = ansi.Truncate(title, w-4, "…")
-	lines := []string{accent.Render(title) + "  " + subtle.Render(ansi.Truncate(does, max(w-6-lipgloss.Width(title), 0), "…")), ""}
+	lines := []string{accent.Render(title) + "  " + subtle.Render(ansi.Truncate(does, max(w-6-lipgloss.Width(title), 0), "…"))}
+	if r, ok := m.replacing(p.host, p.harness); ok {
+		replaces := name + " " + r.To + " replaces its running server, " + r.From + ", for every session"
+		for l := range strings.SplitSeq(ansi.Wrap(replaces, w-4, ""), "\n") {
+			lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.waiting).Render(l))
+		}
+	}
+	lines = append(lines, "")
 	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
 	if p.text.empty() {
 		field = p.text.line(1, m.pal.fieldStyle(m.pal.text)) + faint.Render(" a path, or words to narrow the folders")
@@ -600,8 +658,25 @@ func (m Model) pickerBox(p folderPicker) string {
 	if len(p.hosts) > 1 {
 		hints = append(hints, "tab", "host")
 	}
+	if len(p.harnesses) > 1 {
+		hints = append(hints, "shift+tab", "harness")
+	}
 	lines = append(lines, "", m.pal.keyHints(append(hints, "esc", "close")...))
 	return m.panel(lines, w, m.pal.accent)
+}
+
+// replacing says whether a start of harness on host replaces its running
+// server, as the daemon's status says (this Mac's alone).
+func (m Model) replacing(host, harness string) (model.ServerReplaced, bool) {
+	if host != model.HostLocal {
+		return model.ServerReplaced{}, false
+	}
+	for _, h := range m.status.Harnesses {
+		if h.ID == harness {
+			return h.Replacing()
+		}
+	}
+	return model.ServerReplaced{}, false
 }
 
 // hostWords names host as the picker does: this Mac, or the host's name.

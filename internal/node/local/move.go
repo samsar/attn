@@ -231,6 +231,26 @@ func (n *Node) Carried(id string, argv []string) ([]string, bool) {
 	return a.CarriedArgs(argv), true
 }
 
+// Refuses says why harness id can't start with argv, its arguments after
+// its executable, and whether the harness knows.
+func (n *Node) Refuses(id string, argv []string) (string, bool) {
+	a, ok := part[harness.Arguments](n, id)
+	if !ok {
+		return "", false
+	}
+	return a.Refuses(argv), true
+}
+
+// Interrupt asks spec's harness to stop the turn in spec's conversation
+// (harness.Interrupts).
+func (n *Node) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	i, ok := part[harness.Interrupts](n, spec.Harness)
+	if !ok {
+		return false, fmt.Errorf("%w: %s can't stop a turn apart from its client", node.ErrNoHarness, n.nameOf(spec.Harness))
+	}
+	return i.Interrupt(ctx, spec.Session)
+}
+
 // harnessOfRun is the harness of the run keyed run, shown or held; the
 // first harness for a run the node doesn't know.
 func (n *Node) harnessOfRun(run string) harness.Harness {

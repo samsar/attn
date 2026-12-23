@@ -43,8 +43,9 @@ type restartedMsg struct {
 // open. A row that doesn't apply says why.
 func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 	installed := m.board.Installed
-	// An agent of an observe-only harness (OpenCode) has no rows of its own.
-	ok = ok && !model.ObservedOnly(a.Harness)
+	// An agent of a harness attn doesn't restart (OpenCode) has no rows of
+	// its own.
+	ok = ok && m.harnessCan(a.Harness, model.CapRestart)
 	open := ok && a.Restart != nil
 	if installed == "" || m.board.Behind == 0 && !open {
 		return nil
@@ -220,11 +221,6 @@ func (m Model) harnessName(id string) string {
 	}
 	return id
 }
-
-// capTranscripts is the harness capability, as the daemon's status names it,
-// for reading sessions: agent transcripts, background work and facts come
-// from it, as do the chief's errands.
-const capTranscripts = "transcripts"
 
 // harnessCan reports whether harness id (Claude Code when empty) has
 // capability part per the daemon's status. A status listing no harnesses

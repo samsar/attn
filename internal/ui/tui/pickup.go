@@ -39,7 +39,7 @@ func (m Model) pickUpBox(a model.Agent) string {
 			lines = append(lines, text.Render(l))
 		}
 	}
-	addText(pickUpText(a, m.now))
+	addText(pickUpText(a, m.harnessWord(a), m.now))
 	lines = append(lines, "")
 	command := lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
 	cut := false
@@ -62,8 +62,8 @@ func (m Model) pickUpBox(a model.Agent) string {
 }
 
 // pickUpText says why a needs picking up, and where, and what happens once
-// you do.
-func pickUpText(a model.Agent, now time.Time) string {
+// you do. harness names a's harness in words ("Claude").
+func pickUpText(a model.Agent, harness string, now time.Time) string {
 	why, then := "Its process has ended", "the same agent goes on"
 	here, terminal := "here", "in a terminal"
 	if a.Remote() {
@@ -75,13 +75,10 @@ func pickUpText(a model.Agent, now time.Time) string {
 			why = capitalize(a.Left.How.Words()) + " " + leftAgo(a, now)
 		}
 	}
-	switch {
-	case a.SessionID == "":
+	if a.SessionID == "" {
 		return why + ". It has no session attn can resume: this goes to its folder."
-	case model.ObservedOnly(a.Harness):
-		return why + ". attn doesn't resume OpenCode agents yet: run this " + terminal + ", and " + then + " as its session resumes."
 	}
-	return why + ". attn can't start Claude " + here + ": run this " + terminal + ", and " + then + " as its conversation resumes."
+	return why + ". attn can't start " + harness + " " + here + ": run this " + terminal + ", and " + then + " as its conversation resumes."
 }
 
 func capitalize(s string) string {

@@ -446,7 +446,7 @@ func (m Model) paletteItems() []paletteItem {
 		items = append(items, m.actionItems(a)...)
 	}
 	items = append(items, m.restartItems(a, ok)...)
-	items = append(items, moveItems(a, ok)...)
+	items = append(items, m.moveItems(a, ok)...)
 	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
 	items = append(append(items, m.logInItems()...), m.signInItems()...)
 	items = append(items, m.hostVerbItems()...)

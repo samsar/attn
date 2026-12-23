@@ -70,3 +70,12 @@ func (n *Node) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error
 	}
 	return t.Facts(ctx, q)
 }
+
+// nameOf is harness id's display name, for words; the id for a harness the
+// node doesn't run.
+func (n *Node) nameOf(id string) string {
+	if h, err := n.harnessOf(id); err == nil {
+		return h.Name()
+	}
+	return id
+}

@@ -337,7 +337,7 @@ func TestOpenCodeObserved(t *testing.T) {
 	i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == model.HarnessOpenCode })
 	if i < 0 || st.Harnesses[i].Name != "OpenCode" || !st.Harnesses[i].Hooks.Installed || st.Harnesses[i].Hooks.Reporting == nil ||
 		*st.Harnesses[i].Hooks.Reporting != (model.Reporting{Servers: 1, TUIs: 1}) || st.Harnesses[i].Poll.LastSuccessAt.IsZero() ||
-		strings.Join(st.Harnesses[i].Capabilities, ",") != "hooks,transcripts,versions" {
+		strings.Join(st.Harnesses[i].Capabilities, ",") != "hooks,transcripts,end,arguments,versions,served,begin,interrupt" {
 		t.Errorf("the status's harnesses: %+v", st.Harnesses)
 	}
 	if out, _ := attn(t, bin, env, "status"); !strings.Contains(out, "plugin installed, 1 server and 1 TUI reporting") {

@@ -2,10 +2,13 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -36,7 +39,8 @@ func (s *Server) actions(w http.ResponseWriter, r *http.Request) {
 // a client can always retry: a request already taken under its key is
 // answered again, never applied again. Done or drop of a hosted agent that
 // ends its Claude answers once that is written; the recovery loop stops the
-// run.
+// run. Ending a working agent whose turn would outlive its process
+// (OpenCode's) stops that turn first.
 func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	if !idempotencyKey.MatchString(key) {
@@ -59,6 +63,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	req.TurnGoesOn = s.stopTurn(r, r.PathValue("id"), r.PathValue("action"), req, key)
 	res, err := s.opts.State.Act(r.PathValue("id"), r.PathValue("action"), req, key, s.opts.Now())
 	// A change, or a failed save that the trust verdict now reports, is news to
 	// the watch streams.
@@ -97,6 +102,42 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		s.errands.Opened(res.Agent.ID)
 	}
 	s.writeJSON(w, r, res)
+}
+
+// stopTurn stops the turn that req, done or drop with process end under
+// key, would cut short in agent id, where its harness's server runs it on
+// after the process ends (OpenCode's), and says why it goes on where it
+// couldn't: "" when it stopped, was idle by then, or there was none to stop.
+// A request answered from its key, or refused, stops nothing. The process is
+// ended all the same. It logs the outcome, by agent and run id alone.
+func (s *Server) stopTurn(r *http.Request, id, action string, req model.ActionRequest, key string) string {
+	spec, run, ok := s.opts.State.TurnToStop(id, action, req, key)
+	if !ok {
+		return ""
+	}
+	name := model.HarnessWord(spec.Harness)
+	stopped, err := s.opts.Node.Interrupt(r.Context(), spec)
+	said := []any{"request_id", requestID(r.Context()), "agent", id, "run", run}
+	outcome := "interrupted"
+	switch {
+	case errors.Is(err, node.ErrNoProcess):
+		s.log.Info("stopped the turn of an agent you archived", append(said, "outcome", "no server")...)
+		return turnGoesOn(name, name+"'s server isn't running")
+	case err != nil:
+		// What the harness said goes to the agent's event alone.
+		s.log.Warn("couldn't stop the turn of an agent you archived", append(said, "outcome", "failed", "cause", procutil.ExitCause(err))...)
+		return turnGoesOn(name, firstLine(err.Error()))
+	case !stopped:
+		outcome = "idle"
+	}
+	s.log.Info("stopped the turn of an agent you archived", append(said, "outcome", outcome)...)
+	return ""
+}
+
+// turnGoesOn says, of a harness named name, why the turn of an agent you
+// archived goes on in its server.
+func turnGoesOn(name, why string) string {
+	return fmt.Sprintf("its turn goes on in %s's server: attn couldn't stop it (%s)", name, why)
 }
 
 // decodeAction reads an action's params: a JSON object with only

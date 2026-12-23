@@ -229,8 +229,8 @@ func (s *State) cantRestart(a agent, save bool) string {
 	switch {
 	case s.isChief(a.rec.ID):
 		return "it is the chief of staff's desk, which attn reloads itself onto the Claude installed once it can"
-	case model.ObservedOnly(a.rec.Harness):
-		return fmt.Sprintf("attn doesn't restart %s agents yet", s.harnessName(a.rec.Harness))
+	case !s.harnessCan(a.rec.Harness, model.CapRestart):
+		return fmt.Sprintf("attn doesn't restart %s agents onto a new version yet", s.harnessName(a.rec.Harness))
 	case s.remote(a):
 		return elsewhere(a, "restarting an agent onto a new version")
 	case a.run == "" || a.activity == model.ActivityEnded:

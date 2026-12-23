@@ -73,22 +73,28 @@ const (
 	whyLostAfresh = "attn's tmux stopped as it started it again"
 )
 
-// WhyExited is why a resume failed whose Claude exited before listing the run,
-// with the command that shows why; for the desk, only the chief's words, since
-// only the API knows the desk's recipe (resumeFailure).
-func (s *State) WhyExited(dir, session string, fresh bool) string {
+// WhyExited is why a resume failed whose harness exited before showing the
+// run, with the command that shows why; for the desk, only the chief's words,
+// since only the API knows the desk's recipe (resumeFailure).
+func (s *State) WhyExited(harness, dir, session string, fresh bool) string {
 	switch {
 	case s.inChiefHome(dir) && fresh:
 		return "the chief's Claude exited as it began its conversation again"
 	case s.inChiefHome(dir):
 		return "the chief's Claude exited as it resumed its conversation"
 	}
+	name := model.HarnessWord(harness)
+	if harness == model.HarnessOpenCode {
+		// OpenCode's --session both begins and resumes.
+		cmd := model.RunRequest{Harness: harness, Dir: dir, Args: []string{"--session", session}}.Command()
+		return name + " exited as it resumed it; to see why, run this in a terminal: " + cmd
+	}
 	if fresh {
 		cmd := model.RunRequest{Dir: dir, Args: []string{"--session-id", session}}.Command()
-		return "Claude exited as it started it again; to see why, run this in a terminal: " + cmd
+		return name + " exited as it started it again; to see why, run this in a terminal: " + cmd
 	}
 	cmd := model.RunRequest{Dir: dir, Args: []string{"--resume", session}}.Command()
-	return "Claude exited as it resumed it; to see why, run this in a terminal: " + cmd
+	return name + " exited as it resumed it; to see why, run this in a terminal: " + cmd
 }
 
 // ErrCantResume means attn can't resume the agent now because it is already
@@ -249,7 +255,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case r.Ending && !s.polled:
 			// Whether its Claude is still exiting isn't observed yet (the
 			// daemon just started): judged once it is.
-		case r.Ending && endsAs(s.agents[r.AgentID], r):
+		case r.Ending && s.endsAs(s.agents[r.AgentID], r):
 			// Stopped, or its server gone, with its Claude still exiting:
 			// judged once the poll sees it end, which signals judging again.
 			// Until then its run brings its agent back by no rule.
@@ -258,6 +264,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			// attn ended it, whatever became of its server since.
 			r.State, r.EndedAt = store.HostedEnded, now
 			b.hosted = append(b.hosted, r)
+			s.tuiWent(r, tuiEnded)
 		case resuming && !s.awaiting[op.ID]:
 			// Its start reports how that went.
 		case resuming && r.Server == "" && h.Server == "":
@@ -271,6 +278,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case resuming:
 			r.State, r.EndedAt = store.HostedLost, now
 			b.hosted = append(b.hosted, r)
+			s.tuiWent(r, tuiLost)
 			s.loseResume(b, op, now)
 			if res, ok := s.decide(b, r, now); ok {
 				resumes = append(resumes, res)
@@ -278,6 +286,8 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case r.Server == "" || r.Server == h.Server:
 			r.State, r.EndedAt = store.HostedEnded, now
 			b.hosted = append(b.hosted, r)
+			s.tuiWent(r, tuiQuit)
+			s.quitOnPurpose(b, r.RunID, now)
 			switch {
 			case s.restartOutlives(r):
 				// The Claude a restart hung up runs on: the restart fails once
@@ -296,10 +306,14 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case host != s.opts.NodeID:
 			r.State, r.EndedAt = store.HostedLost, now
 			b.hosted = append(b.hosted, r)
+			delete(s.quit, r.RunID)
+			s.tuiWent(r, tuiLost)
 			s.lostOnHost(b, r, host, now)
 		default:
 			r.State, r.EndedAt = store.HostedLost, now
 			b.hosted = append(b.hosted, r)
+			delete(s.quit, r.RunID)
+			s.tuiWent(r, tuiLost)
 			if s.restartStartingOn(r.RunID) {
 				restarts[r.RunID] = Reason{Cause: CauseLost, Text: whyRestartLost}
 			}
@@ -503,7 +517,7 @@ func (s *State) exitedReason(op store.Operation) Reason {
 	if err != nil {
 		s.log.Error("read an agent whose resume failed", "agent", op.AgentID, "err", err)
 	}
-	return Reason{Cause: CauseExited, Text: s.WhyExited(s.hosted[op.RunID].Dir, rec.SessionID, op.Fresh)}
+	return Reason{Cause: CauseExited, Text: s.WhyExited(s.hosted[op.RunID].Harness, s.hosted[op.RunID].Dir, rec.SessionID, op.Fresh)}
 }
 
 // liveHosted returns the live hosted runs, oldest first. Callers hold mu.
@@ -514,6 +528,87 @@ func (s *State) liveHosted() []store.Hosted {
 	}
 	slices.SortStableFunc(out, func(a, b store.Hosted) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return out
+}
+
+// tuiEnd is how judging found the run of a TUI in attn's tmux went.
+type tuiEnd int
+
+const (
+	// tuiQuit: it ended with attn's tmux running, so you quit it.
+	tuiQuit tuiEnd = iota + 1
+	// tuiLost: it was lost with attn's tmux.
+	tuiLost
+	// tuiEnded: attn ended it as you archived its agent.
+	tuiEnded
+)
+
+// tuiWent notes that r, a run of attn's tmux judging just ended, went as how,
+// for its agent's run to end by (closedHow): a served harness's agent whose
+// session lives on without it. Callers hold mu.
+func (s *State) tuiWent(r store.Hosted, how tuiEnd) {
+	if a, ok := s.agents[r.AgentID]; ok && a.run != "" && s.harnessCan(a.rec.Harness, model.CapServed) {
+		s.tuiEnds[r.AgentID] = how
+	}
+}
+
+// closedHow is how a's run ended, a served harness's whose TUI said it was
+// closing, which a TUI says whether you quit it, attn's tmux ended or attn
+// ended it. It closed where attn resumes it, where attn ended that TUI, and
+// where judging found that TUI's run lost (how, if judged); it ended on
+// purpose where you quit the TUI, or no TUI of attn's showed it. Where
+// judging is still to tell, it returns that TUI's live run, and on purpose.
+// Callers hold mu.
+func (s *State) closedHow(a agent, how tuiEnd, judged bool) (string, model.Exit) {
+	run := a.runID
+	if run == "" {
+		// Its session went on in its server after its TUI closed: that TUI's
+		// run, if attn's tmux showed it and judging hasn't ended it.
+		run = s.liveRunOf(a.rec.ID)
+	}
+	r, live := s.hosted[run]
+	switch {
+	case s.resumingNow(a.rec.ID):
+		// attn brings it back, having found its TUI lost.
+		return "", model.ExitClosed
+	case live && r.Ending:
+		return "", model.ExitClosed
+	case live:
+		return run, model.ExitOnPurpose
+	case a.runID == "" && judged && how != tuiQuit:
+		return "", model.ExitClosed
+	}
+	return "", model.ExitOnPurpose
+}
+
+// liveRunOf returns the latest live run of attn's runtime of agent id, or "".
+// Callers hold mu.
+func (s *State) liveRunOf(id string) string {
+	run := ""
+	for _, r := range s.liveHosted() {
+		if r.AgentID == id {
+			run = r.RunID
+		}
+	}
+	return run
+}
+
+// quitOnPurpose takes in that run ended with attn's tmux still running: if
+// its client said it was closing (State.quit), you quit it, and its agent,
+// still active and with no run, is done as when you end a session. Callers
+// hold mu.
+func (s *State) quitOnPurpose(b *batch, run string, now time.Time) {
+	id, ok := s.quit[run]
+	if !ok {
+		return
+	}
+	delete(s.quit, run)
+	a, ok := s.agents[id]
+	if !ok || a.run != "" || a.rec.Intent.Kind != model.IntentActive {
+		return
+	}
+	if _, err := youEnded(b, a.rec, now); err != nil {
+		s.log.Error("record that you ended a session", "agent", id, "err", err)
+	}
 }
 
 // decide settles lost, a run lost with its server: its agent's conversation is
@@ -544,7 +639,7 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		return Resume{}, false
 	}
 	lost = s.carried(lost)
-	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, now)
+	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, s.harnessCan(lost.Harness, model.CapServed), now)
 	return Resume{Op: opView(op), New: true, Host: s.opts.NodeID, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
 }
 
@@ -553,7 +648,7 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 // resuming it, or you archived it. Callers hold mu.
 func (s *State) notResumed(a agent) string {
 	switch {
-	case a.run != "":
+	case a.run != "" && !s.servedOnly(a):
 		return skipRunning
 	case s.sessionRuns(a.rec.SessionID):
 		return skipRunning
@@ -566,27 +661,36 @@ func (s *State) notResumed(a agent) string {
 }
 
 // sessionRuns reports whether any agent's live run carries conversation
-// session; resuming it again would put a second process on it. Callers hold
-// mu.
+// session; resuming it again would put a second process on it. A session
+// only its harness's server runs, which no pane of attn's tmux shows, isn't
+// counted: two clients may show one OpenCode session. Callers hold mu.
 func (s *State) sessionRuns(session string) bool {
 	if session == "" {
 		return false
 	}
 	for _, a := range s.agents {
-		if a.run != "" && a.rec.SessionID == session {
+		if a.run != "" && a.rec.SessionID == session && !s.servedOnly(a) {
 			return true
 		}
 	}
 	return false
 }
 
+// servedOnly reports whether a's live run has no process of its own and no
+// pane of attn's tmux: an OpenCode session going on in its server, or open
+// in a TUI of yours. Callers hold mu.
+func (s *State) servedOnly(a agent) bool {
+	return a.pid == 0 && a.runID == "" && s.harnessCan(a.rec.Harness, model.CapServed)
+}
+
 // takeResume writes to b a starting resume of agent id's conversation under
 // key, in run, as last hosted in from. fresh means attn never saw the
-// conversation begin, so it expects to start afresh (ResumeAfresh).
-func takeResume(b *batch, id, key, run string, from store.Hosted, fresh bool, now time.Time) store.Operation {
+// conversation begin, so it expects to start afresh (ResumeAfresh); served
+// that its harness's server runs its turns on without it.
+func takeResume(b *batch, id, key, run string, from store.Hosted, fresh, served bool, now time.Time) store.Operation {
 	op := store.Operation{
 		ID: operationID(key), Key: key, Kind: model.OperationResume, AgentID: id, RunID: run,
-		State: model.OperationStarting, Detail: resumeNote(key, from.Turn, fresh), Fresh: fresh, CreatedAt: now,
+		State: model.OperationStarting, Detail: resumeNote(key, from.Turn, fresh, served), Fresh: fresh, CreatedAt: now,
 	}
 	b.ops = append(b.ops, op)
 	b.hosted = append(b.hosted, store.Hosted{RunID: op.RunID, AgentID: id, Harness: from.Harness, Dir: from.Dir, Args: from.Args, State: store.HostedLive, CreatedAt: now})
@@ -661,8 +765,6 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		return Resume{}, false, refuse(ErrCantResume, "%s", whyChiefsDesk)
 	case a.activity != model.ActivityEnded:
 		return Resume{}, false, nil
-	case model.ObservedOnly(a.rec.Harness):
-		return Resume{}, false, refuse(ErrEnded, "attn doesn't resume %s agents yet", s.harnessName(a.rec.Harness))
 	case s.remote(a) && !s.runsHarness(a.rec.Host, a.rec.Harness):
 		return Resume{}, false, refuse(ErrEnded, "%s", remoteResume(a, s.view(a)))
 	case (!s.remote(a) && !s.opts.Hosts) || a.rec.SessionID == "":
@@ -695,7 +797,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		}
 	}
 	last.Harness = a.rec.Harness
-	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, now)
+	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, s.harnessCan(last.Harness, model.CapServed), now)
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)
 		return Resume{}, false, fmt.Errorf("record the resume of %s: %w", id, err)
@@ -912,7 +1014,7 @@ func (s *State) ResumeAfresh(opID string, afresh bool, now time.Time) {
 	}
 	now = stamp(now)
 	// A conversation attn never saw begin had no turn to cut short.
-	op.Fresh, op.Detail = afresh, resumeNote(op.Key, false, afresh)
+	op.Fresh, op.Detail = afresh, resumeNote(op.Key, false, afresh, false)
 	b := newBatch()
 	b.ops = append(b.ops, op)
 	if err := s.commit(b, now); err != nil {
@@ -927,15 +1029,17 @@ func (s *State) ResumeAfresh(opID string, afresh bool, now time.Time) {
 
 // resumeNote returns what an agent's card says at its prompt after the resume
 // under key: resumed, or started again if fresh, after a restart; cut short if
-// a turn was running when its run was lost; nothing for one you asked back.
-func resumeNote(key string, turn, fresh bool) string {
+// a turn was running when its run was lost, unless served, its harness's
+// server running that turn on (OpenCode's next server resumes it), which a
+// resume you asked for says nothing of; nothing for one you asked back.
+func resumeNote(key string, turn, fresh, served bool) string {
 	restart := strings.HasPrefix(key, restartPrefix)
 	switch {
 	case fresh && restart:
 		return noteStartedAgain
 	case fresh:
 		return ""
-	case turn:
+	case turn && !served:
 		return noteCutShort
 	case restart:
 		return noteRestarted
@@ -943,11 +1047,17 @@ func resumeNote(key string, turn, fresh bool) string {
 	return ""
 }
 
+// resumesInto reports whether run, a run id in the runtime, is the run an
+// attn resume of agent id starts. Callers hold mu.
+func (s *State) resumesInto(id, run string) bool {
+	op, ok := s.resuming[id]
+	return ok && run != "" && op.RunID == run
+}
+
 // startsAfresh reports whether run, a run id in the runtime, is agent id's
 // run that an attn resume starts afresh. Callers hold mu.
 func (s *State) startsAfresh(id, run string) bool {
-	op, ok := s.resuming[id]
-	return ok && op.Fresh && run != "" && op.RunID == run
+	return s.resumesInto(id, run) && s.resuming[id].Fresh
 }
 
 // ResumeFailed records that resume op didn't start, for the reason why; its
@@ -1240,10 +1350,16 @@ func (s *State) moveHosted(from, into string) {
 }
 
 // hostedSeen keeps r's hosted run record as agent id's; a hosted run attn.db
-// has no record of gets one, and the runs are judged. Callers hold mu.
+// has no record of gets one, and the runs are judged. They are judged too
+// when the agent's run leaves the hosted run it showed in and lives on, as
+// a session does that a served harness's TUI let go: that hosted run ended
+// or was lost, with no run of the agent's ending to say so. Callers hold mu.
 func (s *State) hostedSeen(b *batch, id string, r node.Run, observed bool, now time.Time) {
+	if was := s.agents[id].runID; was != "" && was != r.RunID {
+		signal(s.judge)
+	}
 	turn := r.Activity == model.ActivityRunning && !r.Background
-	if n, ok := s.notes[id]; ok && (n.run != r.RunID || turn) {
+	if n, ok := s.notes[id]; ok && !s.notePending(id, r.RunID) && (n.run != r.RunID || turn) {
 		delete(s.notes, id)
 	}
 	if r.RunID == "" {
@@ -1262,6 +1378,14 @@ func (s *State) hostedSeen(b *batch, id string, r node.Run, observed bool, now t
 	if !known || next.AgentID != h.AgentID || next.Turn != h.Turn {
 		b.hosted = append(b.hosted, next)
 	}
+}
+
+// notePending reports whether agent id's card note is for the run a resume
+// in flight starts, while the agent shows in run, another: its session going
+// on in its harness's server until a TUI shows it again. Callers hold mu.
+func (s *State) notePending(id, run string) bool {
+	n, ok := s.notes[id]
+	return ok && n.run != run && s.resumesInto(id, n.run)
 }
 
 // noteOf returns what a's card says of its resume, or "": that attn is resuming

@@ -46,7 +46,7 @@ var bothObserved = twoHarnesses(
 func piFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: []node.HarnessInfo{
-		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks"}}, {ID: pi, Name: "Pi", Capabilities: []string{}},
+		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "restart", "move", "reply"}}, {ID: pi, Name: "Pi", Capabilities: []string{"restart"}},
 	}}
 	f.restart()
 	return f

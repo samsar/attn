@@ -82,11 +82,12 @@ func TestReadTakesSessionsTheirRootsAndWhatIsUnder(t *testing.T) {
 }
 
 // A read's statements name only OpenCode's session tables, never its
-// credentials, accounts, shares, key-value store or OpenCode 1's tables
+// credentials, accounts, shares, key-value store, secrets or OpenCode 1's
+// tables
 // (quoted words inside JSON paths aside).
 func TestNoStatementNamesAForbiddenTable(t *testing.T) {
 	quoted := regexp.MustCompile(`'[^']*'`)
-	forbidden := regexp.MustCompile(`(?i)\b(account|account_state|control_account|credential|session_share|kv|session|message|part|event|permission)\b`)
+	forbidden := regexp.MustCompile(`(?i)\b(account|account_state|control_account|credential|session_share|kv|env_secret|session|message|part|event|permission)\b`)
 	for _, q := range statements {
 		if m := forbidden.FindString(quoted.ReplaceAllString(q, "''")); m != "" {
 			t.Errorf("%q names %s", q, m)
@@ -142,7 +143,7 @@ func TestTheForbiddenTablesAreNeverRead(t *testing.T) {
 			t.Errorf("ran a statement of no read's: %q", q)
 		}
 	}
-	planted := regexp.MustCompile(`PLANTED-(?:account|account_state|control_account|credential|session_share|kv|session|message|part)\b|PLANTED-"`)
+	planted := regexp.MustCompile(`PLANTED-(?:account|account_state|control_account|credential|session_share|kv|env_secret|session|message|part)\b|PLANTED-"`)
 	if s := strings.Join(got, "\n"); planted.MatchString(s) {
 		t.Errorf("a planted secret came back:\n%s", s)
 	}

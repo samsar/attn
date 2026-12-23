@@ -48,6 +48,16 @@ func TestMapSession(t *testing.T) {
 			t.Errorf("%s (served %v) = %+v, want %+v", c.id, c.served, d, c.want)
 		}
 	}
+	// A turn OpenCode 2.5.1 took back, its prompt stopped before any answer:
+	// no claim, no turn's end, so turn done since the session began.
+	path251, _ := fixtureDB(t, "schema-2.1.0.sql", "sessions-2.1.0.sql", "sessions-2.5.1.sql")
+	taken, err := reader{path: path251}.read(t.Context(), []string{"ses_faketake0017"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := mapSession(taken.rows["ses_faketake0017"], true); d != (doing{model.ActivityNeedsYou, model.BecauseTurnDone, "turn done", at(200000)}) {
+		t.Errorf("a turn taken back: %+v", d)
+	}
 	// A stale time_compacting with no claim says nothing.
 	stale := got.rows["ses_fakedone0002"]
 	stale.Compacting = at(1)

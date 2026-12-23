@@ -225,7 +225,7 @@ func TestTwoHarnessesEachWithItsOwnHealth(t *testing.T) {
 		p := &plugin{runs: []node.Run{pluginRun("s1", model.ActivityNeedsYou, model.BecauseTurnDone, t0)}}
 		n := startTwo(t, obs, p, Options{})
 		if info := n.Info(); len(info.Harnesses) != 2 || info.Harnesses[0].ID != claude.ID || info.Harnesses[1].ID != pluginID ||
-			strings.Join(info.Harnesses[1].Capabilities, ",") != "hooks" {
+			strings.Join(info.Harnesses[1].Capabilities, ",") != "hooks,served" {
 			t.Fatalf("Info = %+v", info.Harnesses)
 		}
 

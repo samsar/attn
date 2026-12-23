@@ -259,7 +259,7 @@ func (s *State) resumable(a agent) bool {
 	if s.remote(a) {
 		starts = s.runsHarness(a.rec.Host, a.rec.Harness)
 	}
-	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && starts && !model.ObservedOnly(a.rec.Harness)
+	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && starts
 }
 
 // harnessName returns the node's name for harness id ("OpenCode"), or id when

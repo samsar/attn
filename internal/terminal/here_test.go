@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 		os.Exit(lendTerminal(os.Args[2:]))
 	}
 	if len(os.Args) == 3 && os.Args[1] == execRun {
-		fmt.Fprintln(os.Stderr, tmux.ExecRun(os.Args[2], func([]string) time.Duration { return time.Minute }, os.Stderr, syscall.Exec))
+		fmt.Fprintln(os.Stderr, tmux.ExecRun(os.Args[2], func(string, []string) (string, time.Duration) { return "Claude", time.Minute }, os.Stderr, syscall.Exec))
 		os.Exit(1)
 	}
 	os.Exit(m.Run())

@@ -334,10 +334,14 @@ type (
 		From store.Intent `json:"from"`
 		To   store.Intent `json:"to"`
 		// Why says what changed it when you didn't; Claude says what became of
-		// a hosted agent's Claude when you archived it; Proposal names the
-		// proposal of the chief's you accepted to set it.
+		// a hosted agent's process when you archived it, Harness names that
+		// process's harness where it isn't Claude, and Turn why its turn goes
+		// on; Proposal names the proposal of the chief's you accepted to set
+		// it.
 		Why      string `json:"why,omitempty"`
 		Claude   string `json:"claude,omitempty"`
+		Harness  string `json:"harness,omitempty"`
+		Turn     string `json:"turn,omitempty"`
 		Proposal string `json:"proposal,omitempty"`
 	}
 	seenPayload struct {

@@ -91,15 +91,15 @@ func V2(version string) bool {
 }
 
 // subcommands are OpenCode's commands (packages/cli/src/commands/
-// commands.ts at v2.1.0), none of which runs the TUI.
+// commands.ts at v2.5.1), none of which runs the TUI.
 var subcommands = []string{
-	"acp", "api", "auth", "debug", "mcp", "mini", "models", "pair", "plugin", "reload",
-	"run", "serve", "service", "session", "stats", "uninstall", "upgrade",
+	"acp", "api", "auth", "debug", "login", "machine", "mcp", "mini", "models", "pair", "plugin", "reload",
+	"run", "serve", "service", "session", "stats", "uninstall", "update", "upgrade",
 }
 
 // valued are OpenCode's options that may take their value as the next
 // argument.
-var valued = []string{"--session", "-s", "--prompt", "--server"}
+var valued = []string{"--session", "-s", "--prompt", "-p", "--server", "--log-level", "--completions"}
 
 // Matches reports whether argv is an OpenCode TUI's command line: opencode
 // with no subcommand, though perhaps a folder to start in.

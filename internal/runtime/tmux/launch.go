@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ const (
 // to print on the pane before the run starts (e.g. why attn began or
 // reloaded the chief's desk).
 type launch struct {
+	Harness  string    `json:"harness,omitempty"`
 	Dir      string    `json:"dir"`
 	Argv     []string  `json:"argv"`
 	Env      []string  `json:"env"`
@@ -92,7 +94,7 @@ func (s *Server) writeLaunch(spec Spec) (string, error) {
 	if err := sweep(dir, time.Now()); err != nil {
 		return "", err
 	}
-	l := launch{Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env), Note: spec.Note}
+	l := launch{Harness: spec.Harness, Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env), Note: spec.Note}
 	if p := spec.Replaces; p.PID > 0 {
 		l.Replaces = &replaced{PID: p.PID, Start: p.Start.UnixMicro()}
 	}
@@ -140,17 +142,25 @@ func removeFile(path string) error {
 	return nil
 }
 
+// Shutdown says how harness's process ends, for a run that replaces one:
+// the harness's name, for words, and how long its shutdown may take given
+// env, the environment the run starts in.
+type Shutdown func(harness string, env []string) (name string, wait time.Duration)
+
 // ExecRun is what each pane runs, through Options.Exec. It takes the run
-// file at path, waits up to wait(env) for any replaced process to exit,
-// prints the note on w (the pane), then execs the run in its folder with
-// its environment plus tmux's pane variables. It returns only on failure.
-func ExecRun(path string, wait func(env []string) time.Duration, w io.Writer, exec func(argv0 string, argv, env []string) error) error {
+// file at path, waits as shutdown says for any replaced process to exit
+// (a file naming no harness is Claude's, as files were before they named
+// one), prints the note on w (the pane), then execs the run in its folder
+// with its environment plus tmux's pane variables. It returns only on
+// failure.
+func ExecRun(path string, shutdown Shutdown, w io.Writer, exec func(argv0 string, argv, env []string) error) error {
 	l, err := takeLaunch(path)
 	if err != nil {
 		return err
 	}
 	if p := l.Replaces; p != nil {
-		if err := awaitExit(*p, wait(l.Env), platform.ProcStart, w); err != nil {
+		name, wait := shutdown(cmp.Or(l.Harness, "claude"), l.Env)
+		if err := awaitExit(*p, name, wait, platform.ProcStart, w); err != nil {
 			return err
 		}
 	}
@@ -167,13 +177,14 @@ func ExecRun(path string, wait func(env []string) time.Duration, w io.Writer, ex
 	return nil
 }
 
-// awaitExit waits until p is gone: no process has its pid, or that pid's
-// start time differs by more than platform.StartSlack (a looser match
-// could start a second Claude on the same conversation). It reports on w
-// and fails after wait, so the run never starts.
-func awaitExit(p replaced, wait time.Duration, start func(int) (time.Time, error), w io.Writer) error {
+// awaitExit waits until p, a process of the harness name, is gone: no
+// process has its pid, or that pid's start time differs by more than
+// platform.StartSlack (a looser match could start a second one on the same
+// conversation). It reports on w and fails after wait, so the run never
+// starts.
+func awaitExit(p replaced, name string, wait time.Duration, start func(int) (time.Time, error), w io.Writer) error {
 	// A pane that can't be written to waits all the same.
-	_, _ = fmt.Fprintln(w, "attn: restarting Claude; waiting for the one before to exit")
+	_, _ = fmt.Fprintf(w, "attn: restarting %s; waiting for the one before to exit\n", name)
 	deadline := time.Now().Add(wait)
 	for {
 		began, err := start(p.PID)
@@ -181,9 +192,9 @@ func awaitExit(p replaced, wait time.Duration, start func(int) (time.Time, error
 		case errors.Is(err, platform.ErrNoProcess), err == nil && began.Sub(time.UnixMicro(p.Start)).Abs() > platform.StartSlack:
 			return nil
 		case err != nil:
-			return fmt.Errorf("look at the Claude this one replaces: %w", err)
+			return fmt.Errorf("look at the %s this one replaces: %w", name, err)
 		case !time.Now().Before(deadline):
-			return fmt.Errorf("the Claude this one replaces (pid %d) hasn't exited in %s, so attn didn't start this one", p.PID, wait)
+			return fmt.Errorf("the %s this one replaces (pid %d) hasn't exited in %s, so attn didn't start this one", name, p.PID, wait)
 		}
 		time.Sleep(replacedPace)
 	}

@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -172,6 +173,10 @@ type tabsInput struct {
 	Version string `json:"version"`
 	Closing bool   `json:"closing"`
 	PID     int    `json:"pid"`
+	Waiting *struct {
+		Session string `json:"session"`
+		Folder  string `json:"folder"`
+	} `json:"waiting"`
 }
 
 // ReadTabs is the HookEvent for a TUI's report of its tabs, cleaned and
@@ -201,7 +206,15 @@ func ReadTabs(payload []byte, now time.Time) (model.HookEvent, bool) {
 	if in.PID > 1 {
 		e.PID = in.PID
 	}
+	if w := in.Waiting; w != nil && !in.Closing && sessionShape.MatchString(w.Session) && isFolder(w.Folder) {
+		e.Waiting = &model.HookWaiting{SessionID: w.Session, Folder: w.Folder}
+	}
 	return e, true
+}
+
+// isFolder reports whether folder is a clean absolute path a card can show.
+func isFolder(folder string) bool {
+	return filepath.IsAbs(folder) && filepath.Clean(folder) == folder && textutil.Clean(folder, maxCwdRunes) == folder
 }
 
 // IsReport reports whether e is one of attn's plugin reports rather than

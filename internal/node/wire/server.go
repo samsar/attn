@@ -40,8 +40,9 @@ type (
 		Setting model.StatusLine
 		View    model.View
 	}
-	goneAnswer  struct{ Gone bool }
-	endedAnswer struct{ Ended bool }
+	goneAnswer      struct{ Gone bool }
+	endedAnswer     struct{ Ended bool }
+	interruptAnswer struct{ Interrupted bool }
 )
 
 // Server answers for one node: the handshake, the watch, every contract
@@ -101,6 +102,10 @@ func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 		{"POST restart", true, starting(s, func(spec node.RestartSpec) node.RunSpec { return spec.RunSpec }, n.Restart)},
 		{"POST end", true, done(s, func(ctx context.Context, r runRequest) error { return n.End(ctx, r.Run) })},
 		{"POST send", true, done(s, func(ctx context.Context, r sendRequest) error { return n.Send(ctx, r.Run, r.Text) })},
+		{"POST interrupt", true, answer(s, func(ctx context.Context, spec node.InterruptSpec) (interruptAnswer, error) {
+			ok, err := n.Interrupt(ctx, spec)
+			return interruptAnswer{Interrupted: ok}, err
+		})},
 		{"POST stop", true, done(s, func(ctx context.Context, r runRequest) error { return n.Stop(ctx, r.Run) })},
 		{"POST hint", true, done(s, func(ctx context.Context, r hintRequest) error { return n.Hint(ctx, r.Hints) })},
 		{"POST status-lines", true, done(s, func(ctx context.Context, r statusLinesRequest) error {

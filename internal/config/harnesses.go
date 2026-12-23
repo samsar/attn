@@ -147,11 +147,12 @@ func (p *parser) harnesses(n *yaml.Node) {
 		return
 	}
 	known := KnownHarnesses()
+	var def *yaml.Node
 	for name, value := range p.entries(n, "harnesses: ", "claude") {
 		switch {
 		case name.Value == "default":
 			if p.harnessID(value, known) {
-				p.file.Harnesses.Default = value.Value
+				def = value
 			}
 		case name.Value == model.HarnessClaude:
 			p.claude(value)
@@ -162,6 +163,13 @@ func (p *parser) harnesses(n *yaml.Node) {
 		default:
 			p.problem(name, fmt.Sprintf("harnesses: there is no %q; %s", name.Value, harnessesWords))
 		}
+	}
+	switch {
+	case def == nil:
+	case def.Value == model.HarnessOpenCode && !p.file.Harnesses.OpenCodeEnabled:
+		p.problem(def, "harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true")
+	default:
+		p.file.Harnesses.Default = def.Value
 	}
 }
 
@@ -176,23 +184,10 @@ func (p *parser) harnessID(n *yaml.Node, known []string) bool {
 		p.problem(n, fmt.Sprintf("harnesses: default: attn doesn't run %s yet; it runs %s", n.Value, runs))
 	case !slices.Contains(known, n.Value):
 		p.problem(n, fmt.Sprintf("harnesses: default: there is no harness %q; attn runs %s", n.Value, runs))
-	case model.ObservedOnly(n.Value):
-		p.problem(n, fmt.Sprintf("harnesses: default: attn starts no %s agents yet; it starts %s's", n.Value, strings.Join(hosted(known), "'s, ")))
 	default:
 		return true
 	}
 	return false
-}
-
-// hosted returns the ids attn starts agents on.
-func hosted(ids []string) []string {
-	var out []string
-	for _, id := range ids {
-		if !model.ObservedOnly(id) {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 // claude parses harnesses: claude:, whose path: is absolute or from ~

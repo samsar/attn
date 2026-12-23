@@ -32,6 +32,9 @@ var (
 	_ harness.Arguments   = (*Adapter)(nil)
 	_ harness.Metered     = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
+	_ harness.Restarts    = (*Adapter)(nil)
+	_ harness.Moves       = (*Adapter)(nil)
+	_ harness.Replies     = (*Adapter)(nil)
 )
 
 func (*Adapter) ID() string { return ID }
@@ -164,6 +167,20 @@ func (*Adapter) Inherited(env []string) []string {
 	}
 	return names
 }
+
+// Refuses refuses nothing: a resume drops what can't go with it
+// (ResumeArgs), and anything else Claude itself refuses in its pane.
+func (*Adapter) Refuses([]string) string { return "" }
+
+// Restarts, Moves and Replies mark what the node does with Claude's runs:
+// it restarts a hosted one in its pane, moves one you started into its
+// runtime, and types a reply at its prompt, which Claude takes as a paste
+// only while it shows.
+func (*Adapter) Restarts() {}
+
+func (*Adapter) Moves() {}
+
+func (*Adapter) Replies() {}
 
 // UsageFile is Claude's global config, where it caches the account's
 // usage.

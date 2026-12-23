@@ -103,6 +103,9 @@ type ActionRequest struct {
 	// Claude. Without it, attn ends an idle Claude and refuses a working
 	// one (ProblemWorking), so you choose.
 	Process ProcessChoice `json:"process,omitempty"`
+	// TurnGoesOn is the daemon's, never decoded: why the turn of an agent
+	// whose process done or drop ends goes on in its harness's server.
+	TurnGoesOn string `json:"-"`
 }
 
 // Edits reports whether r writes any of a card's fields.

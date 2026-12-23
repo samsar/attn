@@ -299,6 +299,6 @@ func twoHarnesses(t *testing.T) fixture {
 	}
 	f.Board.Harnesses = []model.HarnessVersions{{ID: model.HarnessClaude, Installed: "2.1.304"}, {ID: model.HarnessOpenCode, Installed: "2.1.0"}}
 	f.Status.Harnesses = append(f.Status.Harnesses,
-		model.HarnessStatus{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "versions"}})
+		model.HarnessStatus{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
 	return f
 }

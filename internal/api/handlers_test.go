@@ -43,6 +43,12 @@ var (
 type fakeNode struct {
 	mu   sync.Mutex
 	snap node.Snapshot
+	// refuses answers Refuses, when set (refusing nothing otherwise);
+	// interrupt answers Interrupt, when set (a harness that can't
+	// otherwise), and interrupts is what Interrupt was asked.
+	refuses    func(harness string, argv []string) string
+	interrupt  func(node.InterruptSpec) (bool, error)
+	interrupts []node.InterruptSpec
 	// harnesses is the harnesses the node's handshake lists; testHarnesses when
 	// unset.
 	harnesses []node.HarnessInfo
@@ -121,7 +127,7 @@ func newFakeNode(runs ...node.Run) *fakeNode {
 
 // testHarnesses is the harnesses the fake node runs: Claude, with every part
 // of the harness interface.
-var testHarnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions"}}}
+var testHarnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"}}}
 
 func (n *fakeNode) Info() node.Info {
 	n.mu.Lock()
@@ -298,6 +304,27 @@ func (n *fakeNode) Hosting(context.Context) (node.Hosting, error) {
 	h.Runs = slices.Clone(h.Runs)
 	return h, n.hostingErr
 }
+
+func (n *fakeNode) Interrupt(_ context.Context, spec node.InterruptSpec) (bool, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.interrupts = append(n.interrupts, spec)
+	if n.interrupt == nil {
+		return false, node.ErrNoHarness
+	}
+	return n.interrupt(spec)
+}
+
+func (n *fakeNode) Refuses(harness string, argv []string) (string, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.refuses == nil {
+		return "", false
+	}
+	return n.refuses(harness, argv), true
+}
+
+func (*fakeNode) Carried(string, []string) ([]string, bool) { return nil, false }
 
 func (n *fakeNode) Stop(_ context.Context, run string) error {
 	n.mu.Lock()

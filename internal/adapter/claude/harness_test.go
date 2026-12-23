@@ -33,7 +33,7 @@ func TestHarnessCore(t *testing.T) {
 	if a.ID() != "claude" || a.Name() != "Claude Code" {
 		t.Errorf("ID %q, Name %q", a.ID(), a.Name())
 	}
-	want := []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk", "errands", "tokens"}
+	want := []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk", "errands", "tokens", "restart", "move", "reply"}
 	if got := harness.Capabilities(a); !slices.Equal(got, want) {
 		t.Errorf("capabilities %v, want %v", got, want)
 	}

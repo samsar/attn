@@ -108,9 +108,12 @@ func TestExecRunWaitsForTheProcessItReplaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		var waitedWith []string
-		wait := func(env []string) time.Duration {
+		wait := func(harness string, env []string) (string, time.Duration) {
+			if harness != "claude" {
+				t.Errorf("%s: a file naming no harness read as %q", tt.name, harness)
+			}
 			waitedWith = env
-			return time.Second
+			return "Claude", time.Second
 		}
 		var pane bytes.Buffer
 		var execd bool
@@ -139,11 +142,32 @@ func TestExecRunWaitsForTheProcessItReplaces(t *testing.T) {
 	}
 }
 
+// A run file names its harness, whose shutdown a run replacing it waits
+// out, in its words.
+func TestExecRunNamesItsHarness(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := New(shortDir(t), Options{})
+	gone := Process{PID: os.Getpid(), Start: time.Unix(1, 0)} // pid since reused
+	path, err := s.writeLaunch(Spec{ID: "r-0123456789ad", Harness: "opencode", Dir: t.TempDir(), Argv: []string{"/opt/test/opencode"}, Replaces: gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked string
+	var pane bytes.Buffer
+	_ = ExecRun(path, func(harness string, _ []string) (string, time.Duration) {
+		asked = harness
+		return "OpenCode", time.Second
+	}, &pane, func(string, []string, []string) error { return errors.New("exec stopped by the test") })
+	if asked != "opencode" || pane.String() != "attn: restarting OpenCode; waiting for the one before to exit\n" {
+		t.Errorf("asked of %q; the pane says %q", asked, pane.String())
+	}
+}
+
 // noWait is an ExecRun wait that fails the test if called.
-func noWait(t *testing.T) func([]string) time.Duration {
-	return func([]string) time.Duration {
+func noWait(t *testing.T) Shutdown {
+	return func(string, []string) (string, time.Duration) {
 		t.Error("asked how long to wait for a run that replaces nothing")
-		return 0
+		return "", 0
 	}
 }
 

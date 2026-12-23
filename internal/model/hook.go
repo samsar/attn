@@ -60,6 +60,9 @@ type HookEvent struct {
 	Tabs    []HookTab `json:"tabs,omitempty"`
 	Screen  string    `json:"screen,omitempty"`
 	Version string    `json:"version,omitempty"`
+	// Waiting is the conversation such a process waits to begin on its home
+	// screen, under an id it was started with; nil when it waits on none.
+	Waiting *HookWaiting `json:"waiting,omitempty"`
 	// PID is the reporting process as it names itself (OpenCode's TUI
 	// plugin). It still identifies a TUI that exited before its closing
 	// report's hook could read its ancestry.
@@ -84,6 +87,13 @@ type HookTab struct {
 	Attention bool   `json:"attention,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Window    int64  `json:"window,omitempty"`
+}
+
+// HookWaiting is a conversation a process waits to begin as its first
+// prompt arrives: the id it was started with and the folder it is in.
+type HookWaiting struct {
+	SessionID string `json:"session_id"`
+	Folder    string `json:"folder"`
 }
 
 // PendingKind is what a pending request asks of you.

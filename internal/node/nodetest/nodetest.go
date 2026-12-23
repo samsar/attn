@@ -50,6 +50,8 @@ func Run(t *testing.T, wrap Wrap) {
 		{"StartWithoutARuntime", startWithoutARuntime},
 		{"StartThatExits", startThatExits},
 		{"StartWhoseWaitEnds", startWhoseWaitEnds},
+		{"StartOnAServedHarness", startServed},
+		{"Interrupt", interrupt},
 		{"Restart", restart},
 		{"End", end},
 		{"LeftBehind", leftBehind},
@@ -110,6 +112,7 @@ func paned() node.Run {
 // as; for a logged node, its log in logDir; and stop, which stops the node.
 type fixture struct {
 	h      *fakeHarness
+	served *servedHarness // the harness the node runs instead of h, when set
 	rt     *fakeRuntime
 	procs  *fakeProcesses
 	local  *local.Node
@@ -131,6 +134,17 @@ func setUp(t *testing.T, wrap Wrap, hosts bool, runs ...node.Run) *fixture {
 	for _, r := range runs {
 		fx.h.list(r)
 	}
+	fx.start(t, wrap)
+	return fx
+}
+
+// setUpServed is setUp with a runtime, its harness served (servedHarness).
+func setUpServed(t *testing.T, wrap Wrap) *fixture {
+	t.Helper()
+	fx := &fixture{procs: newProcesses()}
+	fx.rt = newRuntime(fx.procs)
+	fx.h = newHarness(fx.rt, fx.procs)
+	fx.served = &servedHarness{fakeHarness: fx.h, sessions: map[string]string{}}
 	fx.start(t, wrap)
 	return fx
 }
@@ -157,7 +171,11 @@ func (fx *fixture) start(t *testing.T, wrap Wrap) {
 	if fx.rt != nil {
 		opts.Runtime = fx.rt
 	}
-	fx.local = local.New(harness.NewRegistry(fx.h), opts)
+	var h harness.Harness = fx.h
+	if fx.served != nil {
+		h = fx.served
+	}
+	fx.local = local.New(harness.NewRegistry(h), opts)
 	var n node.Node = fx.local
 	if fx.logDir != "" {
 		logged, err := nodelog.Open(fx.local, nodelog.Options{Dir: fx.logDir, Node: logNode, Log: slog.New(slog.DiscardHandler), SegmentSize: 1 << 10})
@@ -434,6 +452,56 @@ func startWhoseWaitEnds(t *testing.T, wrap Wrap) {
 	defer cancel()
 	if s, err := fx.n.Start(ctx, spec()); err != nil || s.ID != spec().ID || s.Key != "" {
 		t.Errorf("Start = %+v, %v; want the run without its key", s, err)
+	}
+}
+
+// startServed: a start on a harness whose sessions live in its server
+// mints the session, gets the harness ready, and answers with the run its
+// pane shows on screen, never one among its tabs. A resume mints nothing.
+func startServed(t *testing.T, wrap Wrap) {
+	fx := setUpServed(t, wrap)
+	s, err := fx.n.Start(t.Context(), spec())
+	if err != nil || s.Key != "fake:ses_minted1" {
+		t.Fatalf("Start = %+v, %v; want the minted session's run", s, err)
+	}
+	if err := fx.n.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snap := fx.n.Snapshot()
+	r, ok := runOf(snap, "fake:ses_minted1")
+	if !ok || r.RunID != spec().ID || r.PID != 0 || !r.Pane.Screen || r.Pane.RunID != spec().ID {
+		t.Errorf("the run on its pane's screen: %+v (found %v)", r, ok)
+	}
+	if tab, ok := runOf(snap, "fake:tab-ses_minted1"); !ok || tab.RunID != "" || tab.Pane.Screen || tab.Pane.RunID != spec().ID {
+		t.Errorf("the run among its pane's tabs: %+v (found %v)", tab, ok)
+	}
+	resume := spec()
+	resume.ID, resume.Resume = "r-000000000002", "ses_given"
+	if s, err := fx.n.Start(t.Context(), resume); err != nil || s.Key != "fake:ses_given" {
+		t.Errorf("a resume = %+v, %v", s, err)
+	}
+	fx.served.mu.Lock()
+	defer fx.served.mu.Unlock()
+	if fx.served.minted != 1 || !slices.Equal(fx.served.readied, []string{spec().ID, resume.ID}) {
+		t.Errorf("minted %d, readied %v", fx.served.minted, fx.served.readied)
+	}
+}
+
+// interrupt reaches the harness, while its server runs; a harness that
+// can't stop a turn apart from its client is ErrNoHarness.
+func interrupt(t *testing.T, wrap Wrap) {
+	plain := setUp(t, wrap, false)
+	_, err := plain.n.Interrupt(t.Context(), node.InterruptSpec{Harness: harnessID, Session: "ses_fake0002"})
+	wantErr(t, "Interrupt on a harness that can't", err, node.ErrNoHarness)
+
+	fx := setUpServed(t, wrap)
+	_, err = fx.n.Interrupt(t.Context(), node.InterruptSpec{Harness: harnessID, Session: "ses_fake0002"})
+	wantErr(t, "Interrupt with no server", err, node.ErrNoProcess)
+	fx.h.serve(serverPID, listedStart)
+	for session, want := range map[string]bool{"ses_fake0002": true, "ses_idle": false} {
+		if got, err := fx.n.Interrupt(t.Context(), node.InterruptSpec{Harness: harnessID, Session: session}); got != want || err != nil {
+			t.Errorf("Interrupt %s = %v, %v; want %v", session, got, err, want)
+		}
 	}
 }
 

@@ -626,11 +626,11 @@ func (m *Model) sayActed(msg actedMsg) tea.Cmd {
 	case msg.action.Group == model.GroupCard:
 		m.addToast(toastOK, "saved the card of “"+a.Title+"”")
 	case msg.res.Ending != "":
-		m.addToast(toastOK, title+" → "+shown(a)+"; attn is ending its Claude")
+		m.addToast(toastOK, title+" → "+shown(a)+"; attn is ending its "+m.harnessWord(msg.agent))
 	case msg.res.Change == 0:
 		m.addToast(toastInfo, title+" is "+shown(a)+" already")
 	case msg.req.Process == model.ProcessKeep:
-		m.addToast(toastOK, title+" → "+shown(a)+"; its Claude runs on")
+		m.addToast(toastOK, title+" → "+shown(a)+"; its "+m.harnessWord(msg.agent)+" runs on")
 	case msg.action.Group == model.GroupStatus:
 		m.addToast(toastOK, title+" → "+shown(a))
 	default:

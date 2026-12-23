@@ -529,7 +529,7 @@
         "name": "Claude Code",
         "default": true,
         "path": "/opt/test/claude",
-        "capabilities": ["hooks", "transcripts", "end", "arguments", "usage", "versions"]
+        "capabilities": ["hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"]
       }
     ]
   },

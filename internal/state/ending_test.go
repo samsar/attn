@@ -182,8 +182,8 @@ func TestEndedClaudeGoes(t *testing.T) {
 			t.Errorf("as its Claude exits, %s: %s, busy %q; want it done", exiting.Activity, a.State, a.Busy)
 		}
 	}
-	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(6*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != whyEnding {
-		t.Errorf("resume as its Claude exits: %v, want %q", err, whyEnding)
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(6*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != fmt.Sprintf(whyEnding, "Claude") {
+		t.Errorf("resume as its Claude exits: %v, want %q", err, fmt.Sprintf(whyEnding, "Claude"))
 	}
 	f.JudgeHosting(node.Hosting{}, t0.Add(7*time.Second)) // the server ended: still its Claude's to say
 	if live := f.liveHosted(); len(live) != 1 || live[0].State != store.HostedLive {
@@ -194,8 +194,8 @@ func TestEndedClaudeGoes(t *testing.T) {
 	// so resume still waits.
 	f.Apply(snapshot(), t0.Add(8*time.Second))
 	f.hosts = true
-	if _, _, err := f.BeginResume(id, nextKey(), t0.Add(9*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != whyEnding {
-		t.Errorf("u before its run is judged: %v, want %q", err, whyEnding)
+	if _, _, err := f.BeginResume(id, nextKey(), t0.Add(9*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != fmt.Sprintf(whyEnding, "Claude") {
+		t.Errorf("u before its run is judged: %v, want %q", err, fmt.Sprintf(whyEnding, "Claude"))
 	}
 	if j := f.JudgeHosting(node.Hosting{}, t0.Add(10*time.Second)); len(j.Resumes) != 0 {
 		t.Errorf("judged once it ended: %+v, want nothing resumed", j)
@@ -267,8 +267,8 @@ func TestEndingOutlivesARestartMidExit(t *testing.T) {
 	if a := f.agent("pid:42:1"); a.State != model.StateDone {
 		t.Errorf("as its Claude exits, needing you: %s, want it done", a.State)
 	}
-	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(6*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != whyEnding {
-		t.Errorf("resume as its Claude exits: %v, want %q", err, whyEnding)
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(6*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != fmt.Sprintf(whyEnding, "Claude") {
+		t.Errorf("resume as its Claude exits: %v, want %q", err, fmt.Sprintf(whyEnding, "Claude"))
 	}
 	if _, err := f.Act(id, model.ActionDrop, model.ActionRequest{Process: model.ProcessKeep}, nextKey(), t0.Add(6*time.Second)); !errors.Is(err, ErrEnding) {
 		t.Errorf("drop, keep, as its Claude exits: %v, want ErrEnding", err)
@@ -306,7 +306,7 @@ func TestArchivingAClaudeAttnEnds(t *testing.T) {
 	for _, action := range []string{model.ActionDone, model.ActionDrop} {
 		_, err := f.Act(id, action, model.ActionRequest{Process: model.ProcessKeep}, nextKey(), t0.Add(3*time.Second))
 		var refusal *Refusal
-		if !errors.As(err, &refusal) || !errors.Is(err, ErrEnding) || refusal.Reason != whyCantKeep {
+		if !errors.As(err, &refusal) || !errors.Is(err, ErrEnding) || refusal.Reason != fmt.Sprintf(whyCantKeep, "Claude") {
 			t.Errorf("%s, keep, of one attn ends: %v, want ErrEnding", action, err)
 		}
 	}
@@ -356,13 +356,13 @@ func TestEndedClaudeSlowToExit(t *testing.T) {
 	const late = "the Claude attn ended as you archived its agent hasn't exited"
 	for _, at := range []time.Time{stopped, stopped.Add(exitWait - time.Second)} {
 		f.JudgeHosting(node.Hosting{Server: server1}, at)
-		if err := resume(at); err == nil || err.Error() != whyEnding || strings.Contains(f.logs.String(), late) {
-			t.Errorf("%s after the stop: resume %v; want %q, nothing logged", at.Sub(stopped), err, whyEnding)
+		if err := resume(at); err == nil || err.Error() != fmt.Sprintf(whyEnding, "Claude") || strings.Contains(f.logs.String(), late) {
+			t.Errorf("%s after the stop: resume %v; want %q, nothing logged", at.Sub(stopped), err, fmt.Sprintf(whyEnding, "Claude"))
 		}
 	}
 	for _, at := range []time.Time{stopped.Add(exitWait), stopped.Add(2 * exitWait)} {
 		f.JudgeHosting(node.Hosting{Server: server1}, at)
-		if err := resume(at); err == nil || err.Error() != fmt.Sprintf(whyNotExited, 100) {
+		if err := resume(at); err == nil || err.Error() != fmt.Sprintf(whyNotExited, "Claude", 100) {
 			t.Errorf("%s after the stop: resume %v; want it saying how to end it", at.Sub(stopped), err)
 		}
 	}

@@ -1,11 +1,12 @@
-// Package opencode is attn's OpenCode 2 adapter. It observes sessions and
-// starts none. OpenCode's sessions live in a shared server, not in the TUIs
-// that show them, so a run is a session (opencode:<id>) and its pane is the
-// TUI showing it. attn's two plugins (plugin.go) report TUIs, servers and
-// events (events.go); session state and transcripts come from OpenCode's
-// database, read-only (db.go, messages.go, transcripts.go). The adapter
-// writes nothing of OpenCode's but attn's plugin folder, runs no opencode,
-// calls no server and never opens a credential.
+// Package opencode is attn's OpenCode 2 adapter. OpenCode's sessions live
+// in a shared server, not in the TUIs that show them, so a run is a session
+// (opencode:<id>) and its pane is the TUI showing it. attn's two plugins
+// (plugin.go) report TUIs, servers and events (events.go); session state and
+// transcripts come from OpenCode's database, read-only (db.go, messages.go,
+// transcripts.go). It starts TUIs in attn's tmux (launch.go), and runs no
+// other opencode but `service start` before each and `api` to interrupt a
+// turn. It writes nothing of OpenCode's but attn's plugin folder, and never
+// opens a credential.
 package opencode
 
 import (
@@ -28,6 +29,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/terminal/locate"
 	"github.com/samsar/attn/internal/textutil"
 )
@@ -58,9 +60,13 @@ var (
 // fills in the real ones when nil.
 type Config struct {
 	// Bin is OpenCode's executable (ATTN_OPENCODE_BIN, else config.yaml's
-	// path:); empty looks it up on PATH. It is only read for its version,
-	// never run.
+	// path:); empty looks it up on PATH.
 	Bin string
+	// Attn is this attn's executable, which attn's plugin in OpenCode must
+	// run for a run attn starts to report.
+	Attn string
+	// Env is the daemon's environment, which an interrupt runs in, cleaned.
+	Env []string
 	// Database is from DatabasePath; ConfigDir from ConfigDir.
 	Database  string
 	ConfigDir string
@@ -81,6 +87,8 @@ type Config struct {
 	Log    *slog.Logger
 	// Statements, for tests, sees each database statement run.
 	Statements func(query string)
+	// Run runs one of OpenCode's commands (procutil.Run).
+	Run func(context.Context, procutil.Cmd) ([]byte, error)
 }
 
 // Adapter is OpenCode behind the harness interface. Take is called as hook
@@ -127,24 +135,34 @@ type Adapter struct {
 	pluginMu   sync.Mutex
 	pluginSeen []fs.FileInfo
 	installed  bool
+
+	// mintedAt and minted are the millisecond and counter of the last
+	// session id minted (NewSession).
+	mintMu   sync.Mutex
+	mintedAt int64
+	minted   uint64
 }
 
 // tui is an OpenCode TUI that reports its tabs. terminalID is its iTerm2
 // session or Rex pane. A TUI also says closing when attn's plugin reloads,
 // so its tabs stand until its process goes. missed means an observation
-// found it gone without a closing report.
+// found it gone without a closing report. waiting is the session it waits
+// on its home screen to begin, under the id it was started with, since
+// waitingSince.
 type tui struct {
-	key        string
-	pid        int
-	start      time.Time
-	at         time.Time
-	tabs       []model.HookTab
-	screen     string
-	version    string
-	terminalID string
-	closing    bool
-	missed     bool
-	place      *locate.Place
+	key          string
+	pid          int
+	start        time.Time
+	at           time.Time
+	tabs         []model.HookTab
+	screen       string
+	waiting      *model.HookWaiting
+	waitingSince time.Time
+	version      string
+	terminalID   string
+	closing      bool
+	missed       bool
+	place        *locate.Place
 }
 
 // server is an OpenCode server that reported; version is read once.
@@ -156,10 +174,13 @@ type server struct {
 }
 
 // run is a run of the last observation: its TUI's key ("" for a background
-// run) and, for a background run, how its last TUI let it go.
+// run) and, for a background run, how its last TUI let it go. waiting says
+// it was a session its TUI waited to begin, which the database doesn't hold
+// yet.
 type run struct {
-	pane string
-	left model.Exit
+	pane    string
+	left    model.Exit
+	waiting bool
 }
 
 // New returns an adapter for cfg.
@@ -182,6 +203,9 @@ func New(cfg Config) *Adapter {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
+	if cfg.Run == nil {
+		cfg.Run = procutil.Run
+	}
 	return &Adapter{
 		cfg:      cfg,
 		db:       reader{path: cfg.Database, log: cfg.Statements},
@@ -202,11 +226,6 @@ func New(cfg Config) *Adapter {
 func (*Adapter) ID() string { return ID }
 
 func (*Adapter) Name() string { return Name }
-
-// Launch refuses: attn doesn't start OpenCode.
-func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
-	return harness.Command{}, fmt.Errorf("%w: attn doesn't start OpenCode agents yet", node.ErrCantStart)
-}
 
 // Matches reports whether argv is an OpenCode TUI.
 func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
@@ -311,6 +330,10 @@ func (a *Adapter) reportTabs(e model.HookEvent) {
 	t.closing = e.Kind == kindClosing
 	if !t.closing {
 		t.tabs, t.screen = e.Tabs, e.Screen
+		if e.Waiting != nil && (t.waiting == nil || *t.waiting != *e.Waiting) {
+			t.waitingSince = e.At
+		}
+		t.waiting = e.Waiting
 	}
 	for _, tab := range e.Tabs {
 		if tab.Model != "" && tab.Window > 0 {
@@ -447,13 +470,13 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	}
 	a.mu.Lock()
 	a.prune()
-	want := a.wanted()
+	want, expected := a.wanted(), a.expects()
 	a.learned = map[string]string{}
 	a.mu.Unlock()
 
 	got, err := a.db.read(ctx, want)
 	switch {
-	case errors.Is(err, ErrNoDatabase) && len(want) > 0:
+	case errors.Is(err, ErrNoDatabase) && expected:
 		// The database moved or went while TUIs show sessions; that
 		// says nothing of how they ended.
 		return obs, fmt.Errorf("%w at %s, though attn's plugins in OpenCode report sessions", err, a.cfg.Database)
@@ -467,6 +490,7 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	defer a.mu.Unlock()
 	a.learn(got)
 	obs.Runs, obs.Exits = a.place(got)
+	obs.ServerVersion = a.serverVersion()
 	return obs, nil
 }
 
@@ -517,16 +541,46 @@ func (a *Adapter) wanted() []string {
 	return slices.Compact(ids)
 }
 
-// sessions is the sessions t shows in its tabs and on its screen.
+// expects reports whether the database should hold a session: one a TUI
+// shows in its tabs or on its screen, or a run of the last observation that
+// wasn't waiting to begin. Callers hold mu.
+func (a *Adapter) expects() bool {
+	for _, t := range a.tuis {
+		if len(t.tabs) > 0 || t.screen != "" {
+			return true
+		}
+	}
+	for _, r := range a.runs {
+		if !r.waiting {
+			return true
+		}
+	}
+	return false
+}
+
+// sessions is the sessions t shows in its tabs and on its screen, and the
+// one it waits to begin.
 func (t *tui) sessions() []string {
-	out := make([]string, 0, len(t.tabs)+1)
+	out := make([]string, 0, len(t.tabs)+2)
 	for _, tab := range t.tabs {
 		out = append(out, tab.SessionID)
 	}
 	if t.screen != "" {
 		out = append(out, t.screen)
 	}
+	if t.waiting != nil {
+		out = append(out, t.waiting.SessionID)
+	}
 	return out
+}
+
+// onScreen is the session on t's screen, or the one its home screen waits
+// to begin; "" for neither.
+func (t *tui) onScreen() string {
+	if t.waiting != nil && t.screen == "" {
+		return t.waiting.SessionID
+	}
+	return t.screen
 }
 
 // learn replaces parents with got's, plus what events said since the read
@@ -547,13 +601,14 @@ func (a *Adapter) learn(got sessions) {
 func (a *Adapter) place(got sessions) ([]node.Run, map[string]model.Exit) {
 	served := len(a.servers) > 0
 	a.work = workOf(got, served)
+	waiting := a.awaitBegin(got)
 	shows := a.shows(got)
 	next := map[string]run{}
 	runs := make([]node.Run, 0, len(shows))
 	for root, ts := range shows {
 		pane := a.paneOf(root, ts)
 		runs = append(runs, a.runOf(got, root, served, pane))
-		next[root] = run{pane: pane.key}
+		next[root] = run{pane: pane.key, waiting: waiting[root]}
 	}
 	exits := map[string]model.Exit{}
 	for root, prev := range a.runs {
@@ -579,6 +634,39 @@ func (a *Adapter) place(got sessions) ([]node.Run, map[string]model.Exit) {
 		return !ok
 	})
 	return runs, exits
+}
+
+// awaitBegin adds to got a row for each session a TUI waits to begin that
+// neither the database nor another TUI's tabs or screen holds, as OpenCode
+// shows a session never prompted: in its folder, untitled, since the TUI
+// began to wait. It returns those sessions. Once the first prompt writes
+// the session's row, it is the same run, read from the database. Callers
+// hold mu.
+func (a *Adapter) awaitBegin(got sessions) map[string]bool {
+	out := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(a.tuis)) {
+		w := a.tuis[key].waiting
+		if w == nil || out[w.SessionID] || a.shownElsewhere(w.SessionID) {
+			continue
+		}
+		if _, ok := got.rows[w.SessionID]; ok {
+			continue
+		}
+		got.rows[w.SessionID] = session{ID: w.SessionID, Directory: w.Folder, Created: a.tuis[key].waitingSince}
+		out[w.SessionID] = true
+	}
+	return out
+}
+
+// shownElsewhere reports whether a TUI shows session in its tabs or on its
+// screen, which only a session the database holds can be. Callers hold mu.
+func (a *Adapter) shownElsewhere(session string) bool {
+	for _, t := range a.tuis {
+		if t.screen == session || slices.ContainsFunc(t.tabs, func(tab model.HookTab) bool { return tab.SessionID == session }) {
+			return true
+		}
+	}
+	return false
 }
 
 // shows maps each root session in got to the TUIs showing it, in key order;
@@ -610,7 +698,7 @@ func isRoot(s session) bool { return s.Parent == "" && s.Archived.IsZero() }
 // screen, else the first. Callers hold mu.
 func (a *Adapter) paneOf(root string, ts []*tui) *tui {
 	for _, t := range ts {
-		if a.rootOf(t.screen) == root {
+		if a.rootOf(t.onScreen()) == root {
 			return t
 		}
 		for _, tab := range t.tabs {
@@ -669,7 +757,7 @@ func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.
 	if pane != nil {
 		place := a.placeOf(pane)
 		r.Kind = model.KindInteractive
-		r.Pane = node.Pane{Key: pane.key, PID: pane.pid, StartedAt: pane.start}
+		r.Pane = node.Pane{Key: pane.key, PID: pane.pid, StartedAt: pane.start, Screen: a.rootOf(pane.onScreen()) == root}
 		r.Tab = a.tabOf(root, pane)
 		r.TTY, r.Terminal, r.Version = place.TTY, place.App, textutil.Clean(pane.version, maxVerRunes)
 		if r.Terminal.NamesTab(pane.terminalID) {

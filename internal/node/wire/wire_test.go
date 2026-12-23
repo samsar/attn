@@ -35,6 +35,7 @@ type fakeNode struct {
 	end        func(ctx context.Context, run string) error
 	send       func(ctx context.Context, run, text string) error
 	transcript func(ctx context.Context) error
+	interrupt  func(ctx context.Context, spec node.InterruptSpec) (bool, error)
 
 	changed chan struct{}
 	mu      sync.Mutex
@@ -125,7 +126,13 @@ func (f *fakeNode) Send(ctx context.Context, run, text string) error {
 	}
 	return f.send(ctx, run, text)
 }
-func (*fakeNode) Stop(context.Context, string) error                              { return nil }
+func (*fakeNode) Stop(context.Context, string) error { return nil }
+func (f *fakeNode) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	if f.interrupt == nil {
+		return false, node.ErrNoHarness
+	}
+	return f.interrupt(ctx, spec)
+}
 func (*fakeNode) Hint(context.Context, map[string]string) error                   { return nil }
 func (*fakeNode) StatusLines(context.Context, model.StatusLine, model.View) error { return nil }
 func (*fakeNode) Hosting(context.Context) (node.Hosting, error)                   { return node.Hosting{}, nil }

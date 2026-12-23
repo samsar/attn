@@ -8,6 +8,7 @@ package apitest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net"
@@ -233,6 +234,13 @@ type Node struct {
 	// lines and views are every setting and view StatusLines was told.
 	lines []model.StatusLine
 	views []model.View
+	// interrupt answers Interrupt, when set; interrupts is what Interrupt
+	// was asked. refuses answers Refuses, when set.
+	interrupt  func(context.Context, node.InterruptSpec) (bool, error)
+	interrupts []node.InterruptSpec
+	refuses    func(harness string, argv []string) string
+	// openCode says the node runs OpenCode beside Claude.
+	openCode bool
 }
 
 // Sent is what Send was asked: the run, by its id, and the text.
@@ -288,13 +296,27 @@ func (n *Node) Refreshes() int {
 	return n.refreshes
 }
 
-// Info is the node's handshake: Claude Code its one harness, with the parts
-// of the harness interface Claude's adapter has that the node serves
-// (including its transcripts, by which a client reads the harness's
-// sessions, as the daemon's status lists them).
-func (*Node) Info() node.Info {
-	return node.Info{ID: "local", Host: "test", Harnesses: []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions"}}},
-		Capabilities: []string{"runs", "conversations", "titles"}}
+// Info is the node's handshake: Claude Code its one harness (OpenCode
+// beside it after WithOpenCode), with the parts of the harness interface
+// each adapter has that the node serves (including transcripts, by which a
+// client reads the harness's sessions, as the daemon's status lists them).
+func (n *Node) Info() node.Info {
+	harnesses := []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"}}}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.openCode {
+		harnesses = append(harnesses, node.HarnessInfo{ID: "opencode", Name: "OpenCode",
+			Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+	}
+	return node.Info{ID: "local", Host: "test", Harnesses: harnesses, Capabilities: []string{"runs", "conversations", "titles"}}
+}
+
+// WithOpenCode has the node run OpenCode beside Claude. Call it before
+// Start, which reads the handshake.
+func (n *Node) WithOpenCode() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.openCode = true
 }
 
 func (n *Node) Snapshot() node.Snapshot {
@@ -515,6 +537,55 @@ func (n *Node) Ended() []string {
 	defer n.mu.Unlock()
 	return slices.Clone(n.ended)
 }
+
+// SetInterrupt has Interrupt answer through interrupt.
+func (n *Node) SetInterrupt(interrupt func(context.Context, node.InterruptSpec) (bool, error)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.interrupt = interrupt
+}
+
+// Interrupt answers through what SetInterrupt set; without it, as a
+// harness that can't interrupt.
+func (n *Node) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
+	n.mu.Lock()
+	n.interrupts = append(n.interrupts, spec)
+	interrupt := n.interrupt
+	n.mu.Unlock()
+	if interrupt == nil {
+		return false, fmt.Errorf("%w: %s", node.ErrNoHarness, spec.Harness)
+	}
+	return interrupt(ctx, spec)
+}
+
+// Interrupts is every turn Interrupt was asked to stop, in order.
+func (n *Node) Interrupts() []node.InterruptSpec {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.interrupts)
+}
+
+// SetRefuses has Refuses answer through refuses.
+func (n *Node) SetRefuses(refuses func(harness string, argv []string) string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.refuses = refuses
+}
+
+// Refuses answers through what SetRefuses set; without it, it refuses
+// nothing.
+func (n *Node) Refuses(harness string, argv []string) (string, bool) {
+	n.mu.Lock()
+	refuses := n.refuses
+	n.mu.Unlock()
+	if refuses == nil {
+		return "", false
+	}
+	return refuses(harness, argv), true
+}
+
+// Carried knows no harness's arguments: the state records them whole.
+func (*Node) Carried(string, []string) ([]string, bool) { return nil, false }
 
 // SetLeftBehind has LeftBehind answer through leftBehind.
 func (n *Node) SetLeftBehind(leftBehind func(run string, env []string) ([]string, error)) {

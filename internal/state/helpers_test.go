@@ -225,7 +225,7 @@ func (f *fixture) restart() {
 	f.t.Helper()
 	harnesses := f.harnesses
 	if harnesses == nil {
-		harnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts"}}}
+		harnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}}
 	}
 	st, err := New(Options{
 		Start:           t0.Add(-time.Hour),
