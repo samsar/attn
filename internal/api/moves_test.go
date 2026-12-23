@@ -215,4 +215,16 @@ func TestMoveCutShort(t *testing.T) {
 	if starts := g.node.Starts(); len(starts) != 0 {
 		t.Errorf("started %+v; want nothing", starts)
 	}
+
+	h, r := moveFixture(t)
+	_, op = h.moveAgent(t, r, "k-m5")
+	restoring, stop := context.WithCancel(t.Context())
+	h.srv.opts.Transcripts = &fakeKept{restore: func() (bool, error) {
+		stop()
+		return false, context.Canceled
+	}}
+	h.takeMoveSteps(restoring)
+	if got, _ := h.srv.opts.State.Operation(op.ID); got.State != model.OperationWaiting || len(h.node.ended) != 0 {
+		t.Errorf("stopped as it put the transcript back: %+v, ended %q", got, h.node.ended)
+	}
 }

@@ -86,6 +86,11 @@ func (h Home) ChiefConfig() string { return filepath.Join(h.Path, "chief-config"
 // daemon removes it at startup.
 func (h Home) Stats() string { return filepath.Join(h.Path, "stats") }
 
+// Transcripts holds attn's compressed copies of the transcripts Claude Code
+// deletes, and OpenTranscripts those expanded to be read.
+func (h Home) Transcripts() string     { return filepath.Join(h.Path, "transcripts") }
+func (h Home) OpenTranscripts() string { return filepath.Join(h.Transcripts(), "open") }
+
 // Paths for attn node serve in a home no daemon serves: its socket, lock
 // and pid, the lock that serializes starting it, its log, and its state
 // directory (id, observation log, and on Linux the boot time), kept across

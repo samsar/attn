@@ -362,8 +362,9 @@ are installed in Claude's settings, the harnesses attn runs and which is
 the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from; how the daemon and the hook events
-reaching it are doing, and the tmux attn new starts agents in, with
-attn's own tmux server; whether Claude is signed in (it runs claude auth
+reaching it are doing, how long Claude keeps a transcript nobody uses and
+what attn copies of those it deletes, and the tmux attn new starts agents
+in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
 status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
@@ -440,8 +441,10 @@ would, attn host login <name> --ssh <destination> logs in first. A host
 key ssh doesn't know yet, attn fetches, logging in nowhere, and shows
 (ED25519 SHA256:…): in a terminal it asks whether to trust it, as ssh's
 own yes would, and --host-key SHA256:… trusts that key alone. Trusted, its
-line goes in your known hosts file as ssh writes it. A host key that
-changed is refused.
+line goes in your known hosts file as ssh writes it. One you trust under
+another name already is said to be. A host key that changed is shown beside
+the one you trust, and replaced once you type the host's name, or by
+--replace-host-key SHA256:… alone (attn host key --help says how).
 
 attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
@@ -472,10 +475,11 @@ the provider's way in.
 Flags:
 
 ```text
-      --force             move the host onto the machine though ssh: doesn't resolve to it
-      --hooks             put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
-      --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
-      --linger            turn lingering on there without asking
+      --force                     move the host onto the machine though ssh: doesn't resolve to it
+      --hooks                     put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
+      --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
+      --linger                    turn lingering on there without asking
+      --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
 ```
 
 ## attn host destroy
@@ -528,6 +532,44 @@ Flags:
       --yes   forget it without asking
 ```
 
+## attn host key
+
+Show a host's key that changed beside the one you trust, and replace it if you say so
+
+```text
+attn host key <name> [flags]
+```
+
+```text
+Show the key a host has now beside the one you trust, where ssh refuses it
+as another: a machine rebuilt under the same name has a new key, and so
+does someone in between. Check the new one against the host's own
+(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there, or what your
+provider shows), then type the host's name to trust it in the old one's
+place. Any other answer changes nothing. With no terminal, or in one,
+--replace-host-key SHA256:… names the new key instead; nothing else
+answers.
+
+attn fetches the key with ssh, logging in nowhere, and again as it replaces
+it: another than the one shown is refused. It takes that host's lines for
+the old key out of the first of your known hosts files, adds the new one's
+as ssh writes them, and leaves every other line as it was, with a copy of
+the file as it was beside it (known_hosts.attn-<time>, the newest three).
+Then the daemon dials the host at once. A key marked revoked, a host with a
+certificate authority, and an old key in another file are refused, saying
+where to look.
+
+For a host attn doesn't hold yet, attn host add <name> ssh <destination>
+asks the same. On the board, N in Hosts does this on a host whose key
+changed, and A on an add that failed for one.
+```
+
+Flags:
+
+```text
+      --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
+```
+
 ## attn host list
 
 List the hosts attn holds, and how each is answering
@@ -570,11 +612,20 @@ host that would needs you once: this runs ssh there in this terminal,
 where ssh asks you itself. attn never reads, keeps or logs what you type.
 
 The login is attn's for as long as the connection holds: every call of
-attn's to the host rides it, and the daemon dials the host at once. A key
-whose passphrase you type goes to your ssh agent, unless your ssh config
-says otherwise (AddKeysToAgent), so attn logs in by itself from then on,
-while your agent holds it. Once the connection to a host that takes a
-password or a code drops, it needs you again.
+attn's to the host rides it, and the daemon dials the host at once. Once
+the connection to a host that takes a password or a code drops, it needs
+you again.
+
+A key whose passphrase you type goes to the ssh agent of this terminal,
+unless your ssh config says otherwise (AddKeysToAgent). While that agent
+holds it, attn logs in by itself, where the daemon uses the same agent: the
+one SSH_AUTH_SOCK named as the daemon started. IdentityAgent in your ssh
+config, naming one agent's socket, has both use it.
+
+A host that cuts ssh off for Too many authentication failures is offered
+more keys than it allows before it could ask you anything: IdentitiesOnly
+yes for it in your ssh config, and the key to use, if any, has ssh offer
+that one alone, and --no-keys has this login offer none.
 
 --ssh <destination> logs in to a host attn doesn't hold yet, before attn
 host add <name> ssh <destination>, which then asks for nothing. A host key
@@ -587,6 +638,7 @@ Flags:
 
 ```text
       --board        run by the board in its own terminal, which it hands over until the login ends
+      --no-keys      offer the host none of your keys, so that it asks you
       --ssh string   where ssh reaches a host attn doesn't hold yet
 ```
 
@@ -742,17 +794,19 @@ Follow a host's node that another attn (another Mac's, or another home's)
 follows: attn stops that node and removes its log, so the other attn
 loses what it hadn't read, then goes on as attn host add does. The host
 is the one config.yaml names, or a new one given as add takes it. It asks
-first (--yes answers yes). A host key ssh doesn't know yet is asked about
-as add asks, which --yes doesn't answer: --host-key does.
+first (--yes answers yes). A host key ssh doesn't know yet, or one that
+changed, is asked about as add asks, which --yes doesn't answer: --host-key
+and --replace-host-key do.
 ```
 
 Flags:
 
 ```text
-      --hooks             put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
-      --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
-      --linger            turn lingering on there without asking
-      --yes               take it without asking
+      --hooks                     put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
+      --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
+      --linger                    turn lingering on there without asking
+      --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
+      --yes                       take it without asking
 ```
 
 ## attn install

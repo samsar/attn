@@ -252,7 +252,7 @@ func TestHooks(t *testing.T) {
 	}
 
 	out, code = attn(t, bin, env, "doctor")
-	if code != 0 || !strings.Contains(out, "✓ attn       "+bin+" on your PATH is this attn") || !strings.Contains(out, "✓ events     last heard") {
+	if code != 0 || !strings.Contains(out, "✓ attn         "+bin+" on your PATH is this attn") || !strings.Contains(out, "✓ events       last heard") {
 		t.Errorf("attn doctor: exit %d\n%s", code, out)
 	}
 

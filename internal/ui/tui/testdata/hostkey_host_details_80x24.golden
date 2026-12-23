@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── hosts › lab › details ───────────────────────────────────────────────────── 
+                                                                                
+ ╭─ lab ──────────────────────────────────────────────────────────────────────╮ 
+ │                                                                            │ 
+ │  why       needs you: ops@lab.example's host key has changed since ssh     │ 
+ │            last saw it: attn host key lab shows both, and asks             │ 
+ │  fix       N shows both keys, and asks, as attn host key lab does          │ 
+ │  state     offline since 10:42:07                                          │ 
+ │  location  ssh ops@lab.example · kept detached                             │ 
+ │  machine   lab · linux/arm64                                               │ 
+ │  tmux      3.5a                                                            │ 
+ │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock 1.2s behind         │ 
+ │  claude    –                                                               │ 
+ │  home      /home/ops                                                       │ 
+ │  agents    1 (◌ 1)                                                         │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   esc  hosts ←                   ?  keys    ctrl+z  show less 

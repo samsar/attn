@@ -88,7 +88,9 @@ func (r ToolResult) Summary() string {
 // earlier records that changed (a tool call that got its result). Reset
 // means the transcript was replaced or truncated, so Records replace what
 // was shown. Item is a piece of background work read instead: a subagent
-// or workflow agent's transcript, or a command's output.
+// or workflow agent's transcript, or a command's output. KeptAt means
+// Claude deleted the transcript, found so at DeletedAt, and this is attn's
+// copy, made at KeptAt.
 type Transcript struct {
 	Agent     string   `json:"agent"`
 	SessionID string   `json:"session_id"`
@@ -99,6 +101,9 @@ type Transcript struct {
 	End       string   `json:"end,omitempty"`
 	Reset     bool     `json:"reset,omitempty"`
 	Missing   bool     `json:"missing,omitempty"`
+
+	KeptAt    time.Time `json:"kept_at,omitzero"`
+	DeletedAt time.Time `json:"deleted_at,omitzero"`
 }
 
 // TranscriptQuery asks for a window before a cursor (or the end), or after

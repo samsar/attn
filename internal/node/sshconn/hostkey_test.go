@@ -165,6 +165,11 @@ func TestFetchKey(t *testing.T) {
 	for body, says := range map[string]string{
 		"echo 'ssh: connect to host box port 22: Connection refused' >&2; exit 255": "ssh couldn't fetch dev@box's host key: ssh: connect to host box port 22: Connection refused",
 		"exit 255": "ssh couldn't fetch dev@box's host key: it wrote none (exit status 255)",
+		"printf 'Host key for gw.example has changed and you have requested strict checking.\\nHost key verification failed.\\nConnection closed by UNKNOWN port 65535\\n' >&2; exit 255": "needs you: ssh refuses the key of a host on the way to dev@box (ProxyJump), not its own: " +
+			"Host key for gw.example has changed and you have requested strict checking. · Host key verification failed. · Connection closed by UNKNOWN port 65535: ssh to that one by hand first",
+		"printf 'Offending ED25519 key in KnownHostsCommand-HOSTNAME:1\\nHost key for box has changed and you have requested strict checking.\\nHost key verification failed.\\n' >&2; exit 255": "needs you: ssh refuses a host key on reaching dev@box, as KnownHostsCommand in your ssh config gives another, which attn doesn't write: " +
+			"Offending ED25519 key in KnownHostsCommand-HOSTNAME:1 · Host key for box has changed and you have requested strict checking. · Host key verification failed.: put that right by hand once you know why it changed",
+		"printf 'Host key ED25519 SHA256:x revoked by file /k\\nHost key verification failed.\\n' >&2; exit 255": "ssh couldn't fetch dev@box's host key: Host key ED25519 SHA256:x revoked by file /k · Host key verification failed.",
 	} {
 		if _, err := conn(t, newKeySSH(t, "/nowhere", "/no-key", body).path).FetchKey(t.Context()); err == nil || err.Error() != says {
 			t.Errorf("no key fetched: %v, want %q", err, says)

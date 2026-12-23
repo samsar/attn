@@ -36,7 +36,7 @@ const (
 	// maxSaid is how many of a command's last lines the board keeps, and
 	// maxSaidRunes how much of each.
 	maxSaid      = 200
-	maxSaidRunes = 300
+	maxSaidRunes = 800
 	// maxSaidBytes is how much of a line is read: the rest of a longer one is
 	// dropped, as maxSaidRunes would.
 	maxSaidBytes = 4 << 10
@@ -70,7 +70,8 @@ type RunAttn func(args []string, stdout, stderr io.Writer) (Child, error)
 // hooks go in there. goesOn is the machine attn made for that name before,
 // which the add goes on with; "" for a new one. hostKey is the fingerprint
 // of dest's host key, new to ssh, that the add trusts, as a failed add's
-// why showed it.
+// why showed it, and replaceKey that of one that changed, which it trusts in
+// the old one's place.
 type hostToAdd struct {
 	name, provider string
 	flags          []string
@@ -78,6 +79,7 @@ type hostToAdd struct {
 	hooks          bool
 	goesOn         string
 	hostKey        string
+	replaceKey     string
 }
 
 // args is the attn command that adds h.
@@ -88,6 +90,9 @@ func (h hostToAdd) args() []string {
 	}
 	if h.hostKey != "" {
 		args = append(args, "--host-key", h.hostKey)
+	}
+	if h.replaceKey != "" {
+		args = append(args, "--replace-host-key", h.replaceKey)
 	}
 	return args
 }
@@ -118,15 +123,17 @@ func (h hostToAdd) location() string { return cmp.Or(h.dest, h.provider) }
 // hostAdd is an add this board ran: the host asked for, since when, what
 // its command said as last read, and why it failed, "" while it runs;
 // newKey is the fingerprint of the host key new to ssh that why shows,
-// which A trusts, and needsLogin says why is a login ssh can't do by itself,
-// which A does (login.go).
+// which A trusts, changed both keys of one that changed, nil for none, which
+// A asks about (hostkey.go), and needsLogin says why is a login ssh can't do
+// by itself, which A does (login.go), offering none of your keys with noKeys.
 type hostAdd struct {
 	hostToAdd
-	since      time.Time
-	said       heard
-	failed     string
-	newKey     string
-	needsLogin bool
+	since              time.Time
+	said               heard
+	failed             string
+	newKey             string
+	changed            *keyChange
+	needsLogin, noKeys bool
 }
 
 // newKeyOf reads why, attn host add's failure for dest, for a host key
@@ -435,6 +442,16 @@ func (m Model) readHosts(then func(hostsRead) tea.Msg) tea.Cmd {
 	}
 }
 
+// named is host as read holds it, zero where it holds none.
+func (r hostsRead) named(host string) model.Host {
+	for _, h := range r.hosts.Hosts {
+		if h.Name == host {
+			return h
+		}
+	}
+	return model.Host{}
+}
+
 // takeRead takes in the hosts read, if they could be.
 func (m *Model) takeRead(read hostsRead) {
 	if read.err == nil {
@@ -462,12 +479,18 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 		return m, m.requestFetch()
 	}
 	key, why := newKeyOf(run.failure(said), run.host.dest)
-	login, why := needsLoginOf(why, run.host.dest)
+	login, noKeys, why := needsLoginOf(why, run.host.dest)
+	var changed *keyChange
+	if both, shown, ok := keyChangeOf(why, run.host.dest); ok {
+		changed, why = &both, shown
+	}
 	ended, held := "Couldn't add "+name, msg.err == nil && m.holds(name)
 	if held {
 		m.adds = without(m.adds, name)
 	} else {
-		m.changeAdd(name, func(a *hostAdd) { a.failed, a.newKey, a.needsLogin = why, key, login })
+		m.changeAdd(name, func(a *hostAdd) {
+			a.failed, a.newKey, a.changed, a.needsLogin, a.noKeys = why, key, changed, login, noKeys
+		})
 	}
 	if held && said.holding() {
 		ended = name + " added, not connected yet"

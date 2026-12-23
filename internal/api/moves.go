@@ -175,7 +175,11 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 		s.opts.State.MoveFailed(step.Op.ID, state.Reason{Cause: causeLoginShell, Text: why}, s.opts.Now())
 		return
 	}
-	if _, why := s.resumeCheck(ctx, step.Resume); why.Text != "" {
+	_, why := s.resumeCheck(ctx, step.Resume)
+	switch {
+	case cutShort(ctx):
+		return
+	case why.Text != "":
 		s.opts.State.MoveFailed(step.Op.ID, why, s.opts.Now())
 		return
 	}

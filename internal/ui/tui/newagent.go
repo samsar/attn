@@ -277,7 +277,8 @@ type startedMsg struct {
 // onNew opens the folder picker over the screen with the board's folders and
 // reads the archived agents' folders: on this Mac, or, in Hosts (at any
 // level), on the host selected, as tab would pick it, once a harness is signed
-// in there where none is; a host no agent can start on now opens nothing, a
+// in there where none is; on one that needs a login of ssh, or whose key
+// changed, it does that instead; a host no agent can start on now opens nothing, a
 // toast saying why. While an Enter, b or s is in flight it opens nothing and
 // says so, since the new agent opens one at a time with them.
 func (m Model) onNew() (tea.Model, tea.Cmd) {
@@ -288,8 +289,11 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 		return m.newAgentOn(model.HostLocal)
 	}
 	r := m.hostRowSelected()
-	if name := m.hostToLogIn(); name != "" {
-		return m.logInTo(logIn{host: name})
+	if l, needs := m.hostToLogIn(); needs {
+		return m.logInTo(l)
+	}
+	if host := m.keyChanged(); host != "" {
+		return m.checkKey(host)
 	}
 	if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
 		m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)

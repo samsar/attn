@@ -77,7 +77,7 @@ func (s *State) view(a agent) model.Agent {
 		WaitingOn:   rec.Intent.WaitingOn,
 		Note:        rec.Intent.Note,
 		Until:       rec.Intent.Until,
-		Detail:      s.moveDetail(a, s.restartDetail(a, cmp.Or(s.noteOf(a, st), detail(a, st)))),
+		Detail:      s.moveDetail(a, s.restartDetail(a, cmp.Or(s.noteOf(a, st), s.transcriptDetail(a, st, detail(a, st))))),
 		Display:     model.DisplayFor(st, because),
 		Since:       since,
 		Left:        leftOf(st, rec, since),

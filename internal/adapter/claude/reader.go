@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/textutil"
@@ -86,6 +87,9 @@ type TranscriptReader struct {
 	// parked maps job ids to the conversations of the sessions parked on
 	// them, as the adapter's last poll found them.
 	parked map[string]string
+	// copyOf finds attn's copy of a transcript Claude deleted; nil for a
+	// reader without copies.
+	copyOf func(session string) (harness.TranscriptCopy, error)
 	// waiting counts reads waiting for something new; warned is when the log
 	// last reported a refusal, in Unix nanoseconds.
 	waiting atomic.Int32
@@ -145,24 +149,22 @@ func (t *TranscriptReader) Read(ctx context.Context, q node.TranscriptQuery) (mo
 		return out, nil
 	}
 	path, mode, err := t.fileOf(q)
-	if err != nil || path == "" {
+	if err != nil {
 		out.Missing = true
 		return out, pathless(err)
 	}
+	read := func(path string) (reading, error) { return t.window(ctx, q, path, mode, from, limit) }
 	var r reading
-	if q.After != "" {
-		wait := min(max(q.Wait, 0), maxWait)
-		if wait > 0 {
-			if t.waiting.Add(1) > maxWaiting {
-				t.waiting.Add(-1)
-				t.warnBusy()
-				return out, node.ErrBusy
-			}
-			defer t.waiting.Add(-1)
-		}
-		r, err = follow(ctx, path, mode, from, limit, wait)
-	} else {
-		r, err = page(path, mode, from, q.Before != "", limit)
+	switch {
+	case path != "":
+		r, err = read(path)
+	case q.Item == "":
+		var kept harness.TranscriptCopy
+		r, kept, err = t.readCopy(q.SessionID, read)
+		out.KeptAt, out.DeletedAt = kept.KeptAt, kept.DeletedAt
+	default:
+		out.Missing = true
+		return out, nil
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if q.Item == "" {
@@ -176,6 +178,49 @@ func (t *TranscriptReader) Read(ctx context.Context, q node.TranscriptQuery) (mo
 	}
 	out.Records, out.Updates, out.Start, out.End, out.Reset = r.records, r.updates, r.start, r.end, r.reset
 	return out, nil
+}
+
+// window reads what q asks of the transcript at path: what came after from,
+// waiting for it as q says, or the page before from or at the end.
+func (t *TranscriptReader) window(ctx context.Context, q node.TranscriptQuery, path string, mode fileMode, from cursor, limit int) (reading, error) {
+	if q.After == "" {
+		return page(path, mode, from, q.Before != "", limit)
+	}
+	wait := min(max(q.Wait, 0), maxWait)
+	if wait > 0 {
+		if t.waiting.Add(1) > maxWaiting {
+			t.waiting.Add(-1)
+			t.warnBusy()
+			return reading{}, node.ErrBusy
+		}
+		defer t.waiting.Add(-1)
+	}
+	return follow(ctx, path, mode, from, limit, wait)
+}
+
+// readCopy reads attn's copy of session's transcript, or fails with
+// fs.ErrNotExist when there is none. A copy removed as it is read, for others
+// read since, is looked up once more.
+func (t *TranscriptReader) readCopy(session string, read func(path string) (reading, error)) (reading, harness.TranscriptCopy, error) {
+	t.mu.Lock()
+	copyOf := t.copyOf
+	t.mu.Unlock()
+	if copyOf == nil {
+		return reading{}, harness.TranscriptCopy{}, fs.ErrNotExist
+	}
+	for range 2 {
+		kept, err := copyOf(session)
+		if err != nil {
+			return reading{}, harness.TranscriptCopy{}, err
+		}
+		if kept.Path == "" {
+			break
+		}
+		if r, err := read(kept.Path); !errors.Is(err, fs.ErrNotExist) {
+			return r, kept, err
+		}
+	}
+	return reading{}, harness.TranscriptCopy{}, fs.ErrNotExist
 }
 
 // fileOf returns the file q asks to read, and how: the conversation's
@@ -208,6 +253,9 @@ func (t *TranscriptReader) warnBusy() {
 func pathless(err error) error {
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		return fmt.Errorf("%s a transcript: %w", pe.Op, pe.Err)
+	}
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
+		return fmt.Errorf("%s a transcript: %w", le.Op, le.Err)
 	}
 	return err
 }

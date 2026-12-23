@@ -373,20 +373,22 @@ func TestLoginsArePublished(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		signed *bool
-		login  bool
+		needs  model.Host
 		tells  bool
 	}{
-		{"as it was", new(false), false, false},
-		{"signed in", new(true), false, true},
-		{"still signed in", new(true), false, false},
-		{"can't tell", nil, false, true},
-		{"needing a login", nil, true, true},
-		{"still needing one", nil, true, false},
-		{"logged in", nil, false, true},
-		{"signed out", new(false), false, true},
+		{"as it was", new(false), model.Host{}, false},
+		{"signed in", new(true), model.Host{}, true},
+		{"still signed in", new(true), model.Host{}, false},
+		{"can't tell", nil, model.Host{}, true},
+		{"needing a login", nil, model.Host{NeedsLogin: true}, true},
+		{"still needing one", nil, model.Host{NeedsLogin: true}, false},
+		{"one that offers no key", nil, model.Host{NeedsLogin: true, TooManyKeys: true}, true},
+		{"its key changed", nil, model.Host{KeyChanged: true}, true},
+		{"logged in", nil, model.Host{}, true},
+		{"signed out", new(false), model.Host{}, true},
 	} {
 		*box = *signedIn(tt.signed)
-		box.NeedsLogin = tt.login
+		box.NeedsLogin, box.TooManyKeys, box.KeyChanged = tt.needs.NeedsLogin, tt.needs.TooManyKeys, tt.needs.KeyChanged
 		was := f.srv.hub.seq
 		f.srv.Sync()
 		if got := f.srv.hub.seq; (got > was) != tt.tells || got != f.srv.opts.State.Seq() {

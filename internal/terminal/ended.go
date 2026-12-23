@@ -63,7 +63,9 @@ var sshReasons = []struct {
 	why  string // of a host, %s
 }{
 	{regexp.MustCompile(`(?i)host key|identification has changed`), "ssh won't take %s's host key, new to it or changed"},
-	{regexp.MustCompile(`(?i)permission denied|too many authentication failures`), "ssh can't log in to %[1]s by itself: attn host login %[1]s asks you"},
+	{regexp.MustCompile(`(?i)too many authentication failures`),
+		"ssh offers %[1]s more keys than it allows: set IdentitiesOnly yes for it in your ssh config, or attn host login %[1]s --no-keys asks you"},
+	{regexp.MustCompile(`(?i)permission denied`), "ssh can't log in to %[1]s by itself: attn host login %[1]s asks you"},
 	{regexp.MustCompile(`(?i)could not resolve`), "ssh couldn't reach %s: no such address"},
 	{regexp.MustCompile(`(?i)connection refused`), "ssh couldn't reach %s: the connection was refused"},
 	{regexp.MustCompile(`(?i)no route to host|network is (unreachable|down)|host is down`), "ssh couldn't reach %s: no way there from this network"},

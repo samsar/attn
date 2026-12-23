@@ -4461,6 +4461,42 @@ components:
         host_name:
           type: string
           description: The name of the machine it runs on.
+        transcript:
+          $ref: "#/components/schemas/AgentTranscript"
+    AgentTranscript:
+      type: object
+      description: |
+        How the transcript of an agent's current conversation stands
+        against Claude Code's cleanup, which deletes one unused for
+        `period_days`; absent for an agent on another host or of another
+        harness, and for a conversation with nothing said in it.
+      required: [period_days]
+      properties:
+        deletes_at:
+          type: string
+          format: date-time
+          description: When Claude may delete it, unless it is used before then; absent once it is gone.
+        unused_since:
+          type: string
+          format: date-time
+          description: When it was last used; absent once it is gone.
+        period_days:
+          type: integer
+          description: "How long Claude keeps an unused transcript (`cleanupPeriodDays`)."
+        kept_at:
+          type: string
+          format: date-time
+          description: When attn copied it; absent while attn has no copy of it as it stands.
+        kept_bytes:
+          type: integer
+          description: "The copy's size on disk, compressed; absent without one."
+        deleted_at:
+          type: string
+          format: date-time
+          description: "When attn found that Claude had deleted it and attn's copy was left; absent otherwise."
+        gone:
+          type: boolean
+          description: Claude deleted it and attn has no copy.
     Process:
       type: object
       description: |
@@ -4590,7 +4626,15 @@ components:
           description: The cursor asked from was of a transcript since replaced or cut short; the records are its end, to show in place of what was shown.
         missing:
           type: boolean
-          description: The conversation has no transcript attn can find (none before its first message, or one removed).
+          description: The conversation has no transcript attn can find (none before its first message, or one removed), nor has attn a copy.
+        kept_at:
+          type: string
+          format: date-time
+          description: "When attn made the copy this is read from, Claude having deleted the transcript; absent for one read from Claude's own."
+        deleted_at:
+          type: string
+          format: date-time
+          description: When attn found that Claude had deleted the transcript; absent for one read from Claude's own.
     Record:
       type: object
       required: [id, kind]
@@ -5411,6 +5455,12 @@ components:
         needs_login:
           type: boolean
           description: It isn't connected as ssh can't log in there by itself, while a password, a key's passphrase or a one-time code may let it in; `attn host login` has ssh ask you for it, in a terminal. Absent otherwise.
+        too_many_keys:
+          type: boolean
+          description: Beside `needs_login`, ssh offers it more keys than it allows, so it is cut off before it could ask you; `attn host login --no-keys` offers none. Absent otherwise.
+        key_changed:
+          type: boolean
+          description: It isn't connected as ssh refuses its host key, another than the one you trust; `attn host key` shows both, and replaces it where you say so. Absent otherwise.
         node:
           $ref: "#/components/schemas/HostNode"
         gap:
@@ -6281,6 +6331,8 @@ components:
             $ref: "#/components/schemas/HarnessStatus"
         tokens:
           $ref: "#/components/schemas/TokensStatus"
+        transcripts:
+          $ref: "#/components/schemas/TranscriptsStatus"
         clients:
           type: array
           description: The clients the daemon heard from on a build not its own within the hour, the last to ask first from `X-Attn-Build`, 64 at most, the chief's (`actor` chief) only while the desk runs another build than the daemon's; absent for none.
@@ -7162,6 +7214,72 @@ components:
         type:
           type: string
           description: "SQLite's type: the view's column's, else its first value's; empty with neither."
+    TranscriptsStatus:
+      type: object
+      description: "How attn's copies of the transcripts Claude Code deletes stand, as the last hourly pass left them."
+      required: [period_days, period_set, keep, max_bytes, agents, copies, bytes]
+      properties:
+        period_days:
+          type: integer
+          description: How long Claude keeps an unused transcript, by the shortest `cleanupPeriodDays` attn reads; 0 before a pass.
+        period_set:
+          type: boolean
+          description: "One of Claude's settings files sets it; else it is Claude's own 30."
+        unreadable:
+          type: array
+          description: "Claude's settings files attn couldn't read it from; absent for none."
+          items:
+            type: string
+        keep:
+          type: string
+          enum: ["", all, board, "off"]
+          description: "Whose transcripts attn copies (config.yaml's `transcripts:` `keep:`); empty before a pass."
+        max_bytes:
+          type: integer
+          description: "The most the copies may take, compressed (`transcripts:` `max:`)."
+        setting_unread:
+          type: boolean
+          description: "attn couldn't read `transcripts:` since the daemon started, so `keep` is empty and `max_bytes` 0, and it makes no copies and drops none for room; absent once it was read."
+        agents:
+          type: integer
+          description: The agents with a copy.
+        copies:
+          type: integer
+        bytes:
+          type: integer
+          description: "The copies' size on disk."
+        dropped:
+          type: integer
+          description: The copies deleted to stay under `max_bytes` since `dropped_since`; absent for none.
+        dropped_since:
+          type: string
+          format: date-time
+          description: When the first of them went since the daemon started.
+        no_room:
+          type: integer
+          description: The transcripts due a copy that don't fit under `max_bytes`; absent for none.
+        lost:
+          type: integer
+          description: The copies whose files were gone as the daemon started; absent for none.
+        unrecorded:
+          type: integer
+          description: The copies removed as the daemon started because attn.db had no record of them; absent for none.
+        low_space:
+          type: boolean
+          description: The disk has too little space free for attn to copy more.
+        last_error:
+          type: string
+          description: Why the last copy, read of a copy or restore that failed did; absent once it went well.
+        error_agent:
+          type: string
+          description: "The agent whose transcript that was; absent for a whole pass."
+        error_at:
+          type: string
+          format: date-time
+        last_pass_at:
+          type: string
+          format: date-time
+          description: When the last pass ran; absent before one.
     TokensStatus:
       type: object
       description: How the token reader stands.

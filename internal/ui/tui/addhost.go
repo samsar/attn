@@ -122,8 +122,10 @@ func (m Model) addKey() string { return cmp.Or(m.keys.cap(keys.AddHost), "Add a 
 // selected was, or for the machine selected that no host holds; a toast
 // says why where no host can be added now. On a failed add in Hosts whose
 // why shows a host key new to ssh, it runs that add again at once, trusting
-// that key; on one that failed for a login ssh can't do by itself, it hands
-// the terminal over for you to do it, then runs that add again.
+// that key; on one whose why shows a key that changed, it asks whether to
+// replace the old one first (hostkey.go); on one that failed for a login ssh
+// can't do by itself, it hands the terminal over for you to do it, then runs
+// that add again.
 func (m Model) onAddHost() (tea.Model, tea.Cmd) {
 	if why := m.cantAdd(); why != "" {
 		m.addToast(toastErr, why)
@@ -135,8 +137,11 @@ func (m Model) onAddHost() (tea.Model, tea.Cmd) {
 		case r.add.newKey != "":
 			h.hostKey = r.add.newKey
 			return m.addAgain(h)
+		case r.add.changed != nil:
+			m.keyForm = newKeyForm(h.name, h.dest, *r.add.changed, &h)
+			return m, nil
 		case r.add.needsLogin:
-			return m.logInTo(logIn{host: h.name, add: &h})
+			return m.logInTo(logIn{host: h.name, add: &h, noKeys: r.add.noKeys})
 		}
 	}
 	m, cmd := m.openHosts()

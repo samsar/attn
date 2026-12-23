@@ -715,6 +715,7 @@ func (t txn) MergeAgent(from, into string) error {
 		`UPDATE errands SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE chief_desks SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE proposals SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE kept_transcripts SET agent_id = ? WHERE agent_id = ?`,
 	} {
 		if _, err := t.exec(what, move, into, from); err != nil {
 			return err

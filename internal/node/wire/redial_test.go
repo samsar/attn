@@ -16,19 +16,26 @@ import (
 	"github.com/samsar/attn/internal/node/wire"
 )
 
-// errLogin is a dial's failure for a login, as sshconn's is.
-var errLogin = fmt.Errorf("%w: ssh can't log in to box by itself: %w", wire.ErrNeedsYou, wire.ErrLogin)
+// errLogin is a dial's failure for a login, as sshconn's is,
+// errTooManyKeys one for a login that offers no key, and errKeyChanged one
+// for a host key that changed.
+var (
+	errLogin       = fmt.Errorf("%w: ssh can't log in to box by itself: %w", wire.ErrNeedsYou, wire.ErrLogin)
+	errTooManyKeys = fmt.Errorf("%w: %w", errLogin, wire.ErrTooManyKeys)
+	errKeyChanged  = fmt.Errorf("%w: box's host key has changed: %w", wire.ErrNeedsYou, wire.ErrKeyChanged)
+)
 
-// A host that needs a login says so, until its next dial is over, and is
-// dialed only every fifteen minutes; Redial dials it at once, once however
-// often it is asked, and the wait after is as long as ever.
+// A host that needs a login says so, and whether it is one that offers no
+// key, as does one whose key changed, until its next dial is over, and is
+// dialed only every fifteen minutes; Redial dials it at once, once however often it is asked, and the
+// wait after is as long as ever.
 func TestRedialEndsTheWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newFakeNode()
 		began := time.Now()
 		l := serveFailing(t, n, hello(n), errLogin)
 		time.Sleep(time.Minute)
-		if h := l.remote.Status(); h.State != model.HostOffline || !h.NeedsLogin || len(l.dialed()) != 1 {
+		if h := l.remote.Status(); h.State != model.HostOffline || !h.NeedsLogin || h.TooManyKeys || len(l.dialed()) != 1 {
 			t.Errorf("needing a login: %+v, dialed at %v", h, l.dialed())
 		}
 		for range 3 {
@@ -43,18 +50,59 @@ func TestRedialEndsTheWait(t *testing.T) {
 			t.Errorf("dialed at %v, want fifteen minutes after the one asked for", dials)
 		}
 
-		l.failDials(errors.New("no route to box"))
+		l.failDials(errTooManyKeys)
 		l.remote.Redial()
 		synctest.Wait()
-		if h := l.remote.Status(); h.State != model.HostOffline || h.NeedsLogin || h.Why != "no route to box" {
+		if h := l.remote.Status(); !h.NeedsLogin || !h.TooManyKeys {
+			t.Errorf("offered too many keys: %+v", h)
+		}
+
+		l.failDials(errKeyChanged)
+		l.remote.Redial()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if h := l.remote.Status(); !h.KeyChanged || h.NeedsLogin || h.TooManyKeys {
+			t.Errorf("its key changed: %+v", h)
+		}
+
+		l.failDials(errors.New("no route to box"))
+		l.remote.Redial()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if h := l.remote.Status(); h.State != model.HostOffline || h.NeedsLogin || h.TooManyKeys || h.KeyChanged || h.Why != "no route to box" {
 			t.Errorf("failing otherwise: %+v", h)
 		}
 
 		l.failDials(nil)
 		l.remote.Redial()
+		time.Sleep(time.Second)
 		synctest.Wait()
 		if h := l.remote.Status(); h.State != model.HostConnected || h.NeedsLogin || h.Why != "" {
 			t.Errorf("logged in: %+v", h)
+		}
+	})
+}
+
+// However often it is asked, a host that fails at once is dialed no sooner
+// than a second after its last dial began.
+func TestRedialsAreSpaced(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		began := time.Now()
+		l := serveFailing(t, n, hello(n), errLogin)
+		for range 99 {
+			time.Sleep(10 * time.Millisecond)
+			l.remote.Redial()
+		}
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		if dials := l.dialed(); len(dials) != 2 || !dials[1].Equal(began.Add(time.Second)) {
+			t.Errorf("asked 99 times in the second after the first: dialed at %v, want once more, as it ends", dials)
+		}
+		l.remote.Redial()
+		time.Sleep(time.Minute)
+		if dials := l.dialed(); len(dials) != 3 || !dials[2].Equal(began.Add(2*time.Second)) {
+			t.Errorf("asked once it was dialed: dialed at %v, want once more, a second later", dials)
 		}
 	})
 }

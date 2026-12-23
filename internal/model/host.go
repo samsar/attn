@@ -97,6 +97,12 @@ type Host struct {
 	// NeedsLogin says it isn't connected as ssh can't log in there by
 	// itself: attn host login has ssh ask you, in a terminal.
 	NeedsLogin bool `json:"needs_login,omitempty"`
+	// TooManyKeys says, beside NeedsLogin, that ssh offers it more keys than
+	// it allows: attn host login --no-keys offers none, so it asks you.
+	TooManyKeys bool `json:"too_many_keys,omitempty"`
+	// KeyChanged says it isn't connected as ssh refuses its host key, another
+	// than the one you trust: attn host key shows both, and replaces it.
+	KeyChanged bool `json:"key_changed,omitempty"`
 	// Node is what its last handshake said; absent before any.
 	Node *HostNode `json:"node,omitempty"`
 	// Gap is the last gap in what attn read of the node's log, kept until

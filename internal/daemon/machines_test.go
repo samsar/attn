@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -137,6 +138,36 @@ func TestOnlyRunningIsDialed(t *testing.T) {
 		synctest.Wait()
 		if g.counted.dials.Load() <= dials {
 			t.Error("a running machine whose dial fails isn't dialed again")
+		}
+	})
+}
+
+// needsLogin is a way in whose every dial needs all it can: a login that
+// offers no key, and its host's key replaced.
+type needsLogin struct{}
+
+func (needsLogin) Dial(context.Context) (io.ReadWriteCloser, error) {
+	return nil, fmt.Errorf("%w: %w: %w: %w", wire.ErrNeedsYou, wire.ErrLogin, wire.ErrTooManyKeys, wire.ErrKeyChanged)
+}
+
+// A machine that needed you for ssh as it was last dialed doesn't while it
+// isn't running: nobody could log in to it, or fetch its key.
+func TestAMachineNotRunningNeedsNoLogin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGated("", nil)
+		g.counted.Connection = needsLogin{}
+		host := &machineHost{Remote: g.remote, conn: g.conn, machines: g.machines}
+		g.machines.Put("sb", provider.Seen{State: model.MachineRunning, At: time.Now(), Reach: noDial})
+		g.run(t)
+		if st := host.Status(); !st.NeedsLogin || !st.TooManyKeys || !st.KeyChanged {
+			t.Errorf("running: %+v", st)
+		}
+		for _, state := range []model.MachineState{model.MachineAsleep, model.MachineStopped, model.MachineMissing} {
+			g.machines.Put("sb", provider.Seen{State: state, At: time.Now()})
+			synctest.Wait()
+			if st := host.Status(); st.NeedsLogin || st.TooManyKeys || st.KeyChanged || st.MachineState != state {
+				t.Errorf("%s: %+v", state, st)
+			}
 		}
 	})
 }

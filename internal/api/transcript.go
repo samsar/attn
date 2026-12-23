@@ -33,6 +33,18 @@ const (
 	busyRetrySeconds = 2
 )
 
+// Transcripts keeps copies of the transcripts Claude deletes (internal/transcripts).
+type Transcripts interface {
+	// Status is how the keeping stands, for /v1/status.
+	Status() model.TranscriptsStatus
+	// Transcript is how the transcript of c, an agent's current conversation,
+	// stands; nil when there is nothing to say of it.
+	Transcript(ctx context.Context, c state.LocalConversation) *model.AgentTranscript
+	// Restore puts session's transcript back for a resume in cwd, reporting
+	// whether it did: not when Claude has it or attn has no copy.
+	Restore(ctx context.Context, cwd, session string) (bool, error)
+}
+
 // transcript serves a window of one of an agent's conversations, read from
 // its host's node: the current one or the one session names; or, with item,
 // the transcript or output of a piece of the current conversation's

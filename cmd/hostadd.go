@@ -71,11 +71,16 @@ type hostSide interface {
 	// given (sshconn.Conn.FetchKey and TrustKey).
 	HostKey(ctx context.Context) (sshconn.HostKey, error)
 	TrustKey(ctx context.Context, fingerprint string) (sshconn.Trusted, error)
+	// ChangedKey fetches the host's key too, and finds the ones you trust
+	// for it that it no longer has; ReplaceKey puts it in their place where,
+	// fetched again, it is the same (sshconn.Conn.ChangedKey and ReplaceKey).
+	ChangedKey(ctx context.Context) (sshconn.KeyChange, error)
+	ReplaceKey(ctx context.Context, change sshconn.KeyChange) (sshconn.Replaced, error)
 	// LogIn runs ssh to the host in this terminal, which asks you for what
-	// it needs, and leaves attn's master up (sshconn.Conn.LogIn). For the
-	// board (board) the terminal is stdin alone. LoggedIn reports whether
-	// attn's master runs.
-	LogIn(ctx context.Context, board bool) error
+	// it needs, and leaves attn's master up (sshconn.Conn.LogIn), offering
+	// none of your keys with noKeys. For the board (board) the terminal is
+	// stdin alone. LoggedIn reports whether attn's master runs.
+	LogIn(ctx context.Context, board, noKeys bool) error
 	LoggedIn(ctx context.Context) bool
 }
 
@@ -108,6 +113,16 @@ func (to target) login(name string) string {
 	return "attn host login " + name + " --ssh " + to.dest
 }
 
+// hostKey is the command that replaces host name's key where it changed,
+// which a failure for one names: none for a host config.yaml doesn't name,
+// whose add asks, nor for a provider's machine.
+func (to target) hostKey(name string) string {
+	if to.unheld || to.shown != "" {
+		return ""
+	}
+	return "attn host key " + name
+}
+
 // newSSHSide reaches host name as to says with this attn's Linux builds.
 func newSSHSide(h home.Home, name string, to target) (hostSide, error) {
 	exe, err := os.Executable()
@@ -122,7 +137,7 @@ func newSSHSide(h home.Home, name string, to target) (hostSide, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := sshconn.New(sshconn.Options{Destination: to.dest, Shown: to.shown, AcceptNewKey: to.newKey, Login: to.login(name),
+	conn := sshconn.New(sshconn.Options{Destination: to.dest, Shown: to.shown, AcceptNewKey: to.newKey, Login: to.login(name), HostKey: to.hostKey(name),
 		ControlDir: h.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: daemon.HostEnv(os.Environ())})
 	return &sshSide{conn: conn, Host: &hostinstall.Host{
 		Name: name, Conn: conn, Builds: builds, Self: hostinstall.SelfRevision(), Attn: id, Version: version.Version, Commit: version.Commit,
@@ -156,19 +171,27 @@ func (s *sshSide) TrustKey(ctx context.Context, fingerprint string) (sshconn.Tru
 	return s.conn.TrustKey(ctx, fingerprint)
 }
 
-func (s *sshSide) LogIn(ctx context.Context, board bool) error {
+func (s *sshSide) ChangedKey(ctx context.Context) (sshconn.KeyChange, error) {
+	return s.conn.ChangedKey(ctx)
+}
+
+func (s *sshSide) ReplaceKey(ctx context.Context, change sshconn.KeyChange) (sshconn.Replaced, error) {
+	return s.conn.ReplaceKey(ctx, change)
+}
+
+func (s *sshSide) LogIn(ctx context.Context, board, noKeys bool) error {
 	terminal := os.Stderr
 	if board {
 		terminal = os.Stdin
 	}
-	return s.conn.LogIn(ctx, terminal)
+	return s.conn.LogIn(ctx, terminal, noKeys)
 }
 
 func (s *sshSide) LoggedIn(ctx context.Context) bool { return s.conn.Check(ctx) == nil }
 
 func newHostAddCmd(d deps) *cobra.Command {
 	var linger, hooks, force bool
-	var hostKey string
+	var keys keysTrusted
 	cmd := &cobra.Command{
 		Use:   "add <name> [ssh <destination> | <provider> <machine>]",
 		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
@@ -180,8 +203,10 @@ would, attn host login <name> --ssh <destination> logs in first. A host
 key ssh doesn't know yet, attn fetches, logging in nowhere, and shows
 (ED25519 SHA256:…): in a terminal it asks whether to trust it, as ssh's
 own yes would, and --host-key SHA256:… trusts that key alone. Trusted, its
-line goes in your known hosts file as ssh writes it. A host key that
-changed is refused.
+line goes in your known hosts file as ssh writes it. One you trust under
+another name already is said to be. A host key that changed is shown beside
+the one you trust, and replaced once you type the host's name, or by
+--replace-host-key SHA256:… alone (attn host key --help says how).
 
 attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
@@ -209,15 +234,15 @@ ssh:, puts it back. A new name puts attn on the machine as above, through
 the provider's way in.`,
 		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := checkHostKey(hostKey); err != nil {
+			if err := keys.check(); err != nil {
 				return err
 			}
-			p := putting{name: args[0], linger: linger, hooks: hooks, hostKey: hostKey}
+			p := putting{name: args[0], linger: linger, hooks: hooks, keys: keys}
 			switch {
 			case len(args) == 3 && args[1] == "ssh":
 				p.dest = args[2]
-			case len(args) == 3 && hostKey != "":
-				return fmt.Errorf("--host-key trusts the key of a host you reach by ssh: attn host add %s ssh <destination> --host-key %s", args[0], hostKey)
+			case len(args) == 3 && keys != (keysTrusted{}):
+				return fmt.Errorf("%s: attn host add %s ssh <destination> %s", keys.forSSH(), args[0], keys)
 			case len(args) == 3:
 				p.provider, p.machine = args[1], args[2]
 				return d.onMachine(cmd.Context(), p, force)
@@ -231,22 +256,13 @@ the provider's way in.`,
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
 	cmd.Flags().BoolVar(&force, "force", false, "move the host onto the machine though ssh: doesn't resolve to it")
-	cmd.Flags().StringVar(&hostKey, "host-key", "", "trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)")
+	keys.flags(cmd)
 	return cmd
-}
-
-// checkHostKey checks --host-key, where given, is a fingerprint as
-// ssh-keygen -l prints it.
-func checkHostKey(fingerprint string) error {
-	if fingerprint != "" && !sshconn.ValidFingerprint(fingerprint) {
-		return fmt.Errorf("--host-key takes a key's fingerprint as ssh-keygen -l prints it, SHA256: and 43 characters, not %q", fingerprint)
-	}
-	return nil
 }
 
 func newHostTakeCmd(d deps) *cobra.Command {
 	var linger, hooks, yes bool
-	var hostKey string
+	var keys keysTrusted
 	cmd := &cobra.Command{
 		Use:   "take <name> [ssh <destination>]",
 		Short: "Follow a host's node another attn follows, from this Mac",
@@ -254,14 +270,15 @@ func newHostTakeCmd(d deps) *cobra.Command {
 follows: attn stops that node and removes its log, so the other attn
 loses what it hadn't read, then goes on as attn host add does. The host
 is the one config.yaml names, or a new one given as add takes it. It asks
-first (--yes answers yes). A host key ssh doesn't know yet is asked about
-as add asks, which --yes doesn't answer: --host-key does.`,
+first (--yes answers yes). A host key ssh doesn't know yet, or one that
+changed, is asked about as add asks, which --yes doesn't answer: --host-key
+and --replace-host-key do.`,
 		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := checkHostKey(hostKey); err != nil {
+			if err := keys.check(); err != nil {
 				return err
 			}
-			p := putting{name: args[0], take: true, linger: linger, hooks: hooks, yes: yes, hostKey: hostKey}
+			p := putting{name: args[0], take: true, linger: linger, hooks: hooks, yes: yes, keys: keys}
 			switch {
 			case len(args) == 3 && args[1] == "ssh":
 				p.dest = args[2]
@@ -274,17 +291,16 @@ as add asks, which --yes doesn't answer: --host-key does.`,
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
 	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
-	cmd.Flags().StringVar(&hostKey, "host-key", "", "trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)")
+	keys.flags(cmd)
 	return cmd
 }
 
 // putting is attn host add, take or new under way: the host and what was
-// asked, hostKey the fingerprint of a host key new to ssh that you trust
-// (--host-key); for a provider's machine, the provider, its name for it,
+// asked, the host keys you trust among it; for a provider's machine, the provider, its name for it,
 // how a failure names it, never by its destination, and whether attn made
 // it, so ssh takes its host key on first sight; whether config.yaml has the
-// host already (repair), whether this run made ~/.attn there, and whether
-// attn's ssh was logged in there before it, as attn host login leaves it;
+// host already (repair), whether this run made ~/.attn there (made), and
+// attn's ssh master there (began), which ran before it where you logged in;
 // the build put there and the bytes sent; the host, this Mac's home and its
 // daemon; how long the host may take to connect once held; and, for attn
 // host new, the machine to go on with, where it is to make none, and
@@ -293,10 +309,9 @@ type putting struct {
 	name, dest               string
 	provider, machine, shown string
 	newKey                   bool
-	hostKey                  string
+	keys                     keysTrusted
 	take, linger, hooks, yes bool
-	repair, made             bool
-	loggedIn                 bool
+	repair, made, began      bool
 	build                    string
 	sent                     int64
 	side                     hostSide
@@ -350,8 +365,9 @@ func (d deps) putOn(ctx context.Context, p putting) error {
 
 // putThere puts attn on the host p names, its config checked, under the
 // host's lock: the steps there, then config.yaml and the daemon. What a
-// failed put made there, it removes; one cut off says first where it
-// leaves a machine attn made, as the removal may outlast whoever waits. The
+// failed put made there, it removes, and the ssh master it began, it closes;
+// one cut off says first where it leaves a machine attn made, as the removal
+// may outlast whoever waits. The
 // daemon's log says the host added, or the step that failed.
 func (d deps) putThere(ctx context.Context, p putting) error {
 	h := p.h
@@ -379,19 +395,30 @@ func (d deps) putThere(ctx context.Context, p putting) error {
 		log.Info("host added", "host", p.name, "version", version.Version, "commit", version.Commit, "hash", p.build,
 			"bytes", p.sent, "took", time.Since(start).Round(time.Millisecond).String(), "take", p.take)
 	}
-	if err != nil && ctx.Err() != nil && p.sayKept != nil {
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil && p.sayKept != nil {
 		p.sayKept()
 	}
-	if err != nil && p.made {
-		cleanup, cancel := cleanupContext(ctx)
-		defer cancel()
+	cleanup, cancel := cleanupContext(ctx)
+	defer cancel()
+	if p.made {
 		if _, rerr := p.side.Remove(cleanup); rerr != nil {
 			if ctx.Err() != nil && p.sayKept == nil {
 				p.say("cut off; the ~/.attn it made there is left: the same attn host add again goes on with it") // the error isn't printed
 			}
-			return fmt.Errorf("%w; the ~/.attn it made there is left: %w", err, rerr)
+			err = fmt.Errorf("%w; the ~/.attn it made there is left: %w", err, rerr)
+		} else {
+			err = fmt.Errorf("%w; it took away the ~/.attn it made there", err)
 		}
-		return fmt.Errorf("%w; it took away the ~/.attn it made there", err)
+	}
+	if p.began {
+		// Left up, it would pass for a login of yours, which the next add
+		// leaves for the daemon.
+		if cerr := p.side.Close(cleanup); cerr != nil {
+			log.Warn("attn's ssh master is left", "host", p.name, "why", textutil.Clean(cerr.Error(), 200))
+		}
 	}
 	return err
 }
@@ -482,8 +509,8 @@ func (d deps) checkConfig(ctx context.Context, p *putting) error {
 	if !config.ValidDestination(p.dest) {
 		return notADestination(p.dest)
 	}
-	if p.hostKey != "" && p.shown != "" {
-		return fmt.Errorf("--host-key trusts the key of a host you reach by ssh <destination>, and %s is %s's machine %s", p.name, p.provider, p.machine)
+	if p.keys != (keysTrusted{}) && p.shown != "" {
+		return fmt.Errorf("%s <destination>, and %s is %s's machine %s", p.keys.forSSH(), p.name, p.provider, p.machine)
 	}
 	if !p.repair {
 		if _, err := config.EditHosts(data, p.name, &config.Host{Name: p.name, SSH: p.dest}); err != nil {
@@ -502,19 +529,18 @@ func notADestination(dest string) error {
 }
 
 // putSteps runs the steps on the host, then the writes on this Mac. A host
-// key ssh doesn't know, of a host reached by the destination you gave, is
-// yours to trust first, and a login ssh can't do by itself yours to do
+// key ssh won't take, of a host reached by the destination you gave, is yours
+// to settle first (settleKey), and a login ssh can't do by itself yours to do
 // (attn host login), which its failure names.
 func (d deps) putSteps(ctx context.Context, p *putting) error {
-	p.loggedIn = p.side.LoggedIn(ctx)
+	p.began = !p.side.LoggedIn(ctx)
 	probe, err := p.side.Probe(ctx)
-	if errors.Is(err, sshconn.ErrUnknownKey) && p.shown == "" {
-		switch trustErr := d.trustKey(ctx, p); {
-		case errors.Is(trustErr, errDeclined):
-			return trustErr
-		case trustErr != nil:
-			return fmt.Errorf("%s: %w", p.name, trustErr)
-		}
+	switch settled, keyErr := d.settleKey(ctx, p, err); {
+	case errors.Is(keyErr, errDeclined):
+		return keyErr
+	case keyErr != nil:
+		return fmt.Errorf("%s: %w", p.name, keyErr)
+	case settled:
 		probe, err = p.side.Probe(ctx)
 	}
 	switch {
@@ -574,6 +600,21 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 	return nil
 }
 
+// settleKey has you settle the host's key where refused, how reaching the
+// host failed, is ssh not taking it: one new to it, or another than the one
+// you trust. settled reports that it was, so the host can be reached again.
+func (d deps) settleKey(ctx context.Context, p *putting, refused error) (settled bool, err error) {
+	switch {
+	case p.shown != "":
+		return false, nil
+	case errors.Is(refused, sshconn.ErrUnknownKey):
+		return true, d.trustKey(ctx, p)
+	case errors.Is(refused, wire.ErrKeyChanged):
+		return true, d.replaceKey(ctx, p.h, p.side, p.name, p.dest, p.keys.replace)
+	}
+	return false, nil
+}
+
 // trustKey has you trust the host's key, which ssh doesn't know yet, as
 // ssh's own yes would, then adds it to your known hosts: attn fetches it,
 // logging in nowhere, and shows it. --host-key trusts that key alone, a
@@ -586,9 +627,9 @@ func (d deps) trustKey(ctx context.Context, p *putting) error {
 		return err
 	}
 	switch {
-	case p.hostKey == key.Fingerprint:
-	case p.hostKey != "":
-		return newKeyNeedsYou(p.dest, key, p.hostKey)
+	case p.keys.trust == key.Fingerprint:
+	case p.keys.trust != "":
+		return newKeyNeedsYou(p.dest, key, p.keys.trust)
 	case !d.isTerminal():
 		return newKeyNeedsYou(p.dest, key, "")
 	default:
@@ -612,10 +653,15 @@ func (d deps) trustKey(ctx context.Context, p *putting) error {
 	return nil
 }
 
-// newKeyWords says a host key ssh doesn't know yet, as you check it: the
-// board reads its type and fingerprint from these words.
+// newKeyWords says a host key ssh doesn't know yet, as you check it, and
+// which other hosts you trust it for already: the board reads its type and
+// fingerprint from these words.
 func newKeyWords(dest string, key sshconn.HostKey) string {
-	return dest + "'s host key is new to ssh: " + key.String()
+	words := dest + "'s host key is new to ssh: " + key.String()
+	if also := key.Also.Words(); also != "" {
+		words += ", " + also
+	}
+	return words
 }
 
 // newKeyNeedsYou is a host key new to ssh that you haven't trusted: not
@@ -625,7 +671,7 @@ func newKeyNeedsYou(dest string, key sshconn.HostKey, said string) error {
 	if said != "" {
 		words += ", not " + said + ", which you said to trust"
 	}
-	return fmt.Errorf("%w: %s; if it is the host's, --host-key %s trusts it", wire.ErrNeedsYou, words, key.Fingerprint)
+	return fmt.Errorf("%w: %s; if it is the host's, %s %s trusts it", wire.ErrNeedsYou, words, hostKeyFlag, key.Fingerprint)
 }
 
 // sayDoctor prints what host has for agents, as its doctor says, under a
@@ -785,10 +831,11 @@ func (d deps) hold(ctx context.Context, p *putting) error {
 		}
 		did = []string{"added to config.yaml"}
 	}
-	if p.side != nil && !p.loggedIn {
+	if p.began {
 		if err := p.side.Close(ctx); err != nil {
 			return fmt.Errorf("%s: closing attn's ssh master: %w", p.name, err)
 		}
+		p.began = false
 	}
 	if restart {
 		p.say("holding it: restarting the daemon")

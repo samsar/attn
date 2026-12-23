@@ -30,6 +30,7 @@ import (
 	"github.com/samsar/attn/internal/stats"
 	"github.com/samsar/attn/internal/store/sqlite"
 	"github.com/samsar/attn/internal/tokens"
+	"github.com/samsar/attn/internal/transcripts"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -191,7 +192,20 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		return refusal(err, errNotASocket)
 	}
 
-	srv := api.New(api.Options{
+	var srv *api.Server
+	keeper := newKeeper(h, local, st, ks, db, func(notes map[string]state.TranscriptNote) {
+		if st.NoteTranscripts(notes) {
+			srv.Notify()
+		}
+	}, log)
+	var kept api.Transcripts
+	if keeper != nil {
+		if err := keeper.Tidy(ctx); err != nil {
+			log.Warn("can't tidy attn's copies of transcripts", "err", err)
+		}
+		kept = keeper
+	}
+	srv = api.New(api.Options{
 		Node:      n,
 		Hosts:     hosts,
 		Machines:  providers,
@@ -202,17 +216,18 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 			Status: "ok", PID: os.Getpid(), Home: h.Path, Version: opts.Version, StartedAt: started,
 			Executable: &opts.Executable, Schema: schema,
 		},
-		LoginEnv:  loginEnv,
-		Chief:     desk,
-		Terminals: terminalsOf(local),
-		Build:     desk.Build(),
-		Stats:     counts,
-		SQL:       sql,
-		Tokens:    reader,
-		Memory:    db,
-		UserHome:  opts.UserHome,
-		Doctor:    api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
-		Log:       log,
+		LoginEnv:    loginEnv,
+		Chief:       desk,
+		Terminals:   terminalsOf(local),
+		Build:       desk.Build(),
+		Stats:       counts,
+		SQL:         sql,
+		Tokens:      reader,
+		Transcripts: kept,
+		Memory:      db,
+		UserHome:    opts.UserHome,
+		Doctor:      api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
+		Log:         log,
 	})
 
 	// The node, timers and backups outlive ctx: they stop only after the API
@@ -260,6 +275,11 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	background.Go(func() { srv.RunErrands(nodeCtx) })
 	// Conversation tokens, from the first poll's conversations on.
 	background.Go(func() { reader.Run(nodeCtx) })
+	// Copies of the transcripts Claude is about to delete, from the first
+	// poll's agents on.
+	if keeper != nil {
+		background.Go(func() { keeper.Run(nodeCtx) })
+	}
 	// The chief's desk kept current, reloaded in place when attn's build, its
 	// recipe or Claude changes, and changing shift, from the first poll's desk
 	// on.
@@ -428,6 +448,30 @@ func tokenHarnesses(n node.Node) map[string]harness.Tokens {
 		}
 	}
 	return out
+}
+
+// newKeeper returns the keeper of the transcripts that n's harness deletes
+// (harness.Deletes; Claude Code does), which reads its copies through it
+// from then on, noting what cards say of them with note; nil for a node with
+// no such harness.
+func newKeeper(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *sqlite.DB, note func(map[string]state.TranscriptNote), log *slog.Logger) *transcripts.Keeper {
+	local, ok := n.(interface{ Harnesses() *harness.Registry })
+	if !ok {
+		return nil
+	}
+	for _, hr := range local.Harnesses().All() {
+		files, ok := hr.(harness.Deletes)
+		if !ok {
+			continue
+		}
+		k := transcripts.New(transcripts.Options{
+			Store: db, Harness: hr.ID(), Files: files, Dir: h.Transcripts(), OpenDir: h.OpenTranscripts(),
+			Conversations: st.LocalConversations, Note: note, Setting: ks.Transcripts, Log: log,
+		})
+		files.ReadCopies(k.Open)
+		return k
+	}
+	return nil
 }
 
 func firstPoll(ctx context.Context, n node.Node) error {

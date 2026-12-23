@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"strconv"
@@ -196,7 +197,7 @@ func (m Model) factsLines(a model.Agent, w int) []string {
 	case f == nil:
 		return append(lines, faint.Render("reading its transcript…"))
 	case f.Missing:
-		return append(lines, faint.Render("its transcript can't be found"))
+		return append(lines, wrapped(faint, cmp.Or(m.deletedWords("attn's copy is in the Transcript tab"), "its transcript can't be found"), w)...)
 	}
 	for _, said := range []struct {
 		label string

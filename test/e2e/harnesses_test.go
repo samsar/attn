@@ -60,8 +60,8 @@ func TestHarnessesInConfig(t *testing.T) {
 	}
 	out, _ := attn(t, bin, withBin, "doctor")
 	for _, want := range []string{
-		"✓ harnesses  claude (Claude Code 2.1.304), the default (config.yaml)\n",
-		"✓ claude     " + filepath.Join(other, "claude") + " (ATTN_CLAUDE_BIN); its home is ",
+		"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)\n",
+		"✓ claude       " + filepath.Join(other, "claude") + " (ATTN_CLAUDE_BIN); its home is ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("attn doctor with ATTN_CLAUDE_BIN: no %q in:\n%s", want, out)
@@ -80,8 +80,8 @@ func TestHarnessesInConfig(t *testing.T) {
 	}
 	out, _ = attn(t, bin, base, "doctor")
 	for _, want := range []string{
-		"✓ harnesses  claude (Claude Code 2.1.303), the default (config.yaml)\n",
-		"✓ claude     " + filepath.Join(named, "claude") + " (config.yaml); its home is ",
+		"✓ harnesses    claude (Claude Code 2.1.303), the default (config.yaml)\n",
+		"✓ claude       " + filepath.Join(named, "claude") + " (config.yaml); its home is ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("attn doctor from config.yaml: no %q in:\n%s", want, out)
@@ -91,7 +91,7 @@ func TestHarnessesInConfig(t *testing.T) {
 	// config.yaml changed without a restart: doctor says so.
 	config(filepath.Join(other, "claude"))
 	out, _ = attn(t, bin, base, "doctor")
-	if want := "! harnesses  claude (Claude Code 2.1.304), the default (config.yaml); the daemon runs claude from " + filepath.Join(named, "claude") +
+	if want := "! harnesses    claude (Claude Code 2.1.304), the default (config.yaml); the daemon runs claude from " + filepath.Join(named, "claude") +
 		", not as config.yaml says: attn daemon restart takes it\n"; !strings.Contains(out, want) {
 		t.Errorf("attn doctor after config.yaml changed: no %q in:\n%s", want, out)
 	}

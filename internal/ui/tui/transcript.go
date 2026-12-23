@@ -50,7 +50,10 @@ type transcriptView struct {
 	pages      []pageStart
 	loaded     bool // the end's page came
 	missing    bool // the conversation has no transcript yet
-	err        string
+	// keptAt and deletedAt are when attn copied the transcript and Claude
+	// deleted it, where the copy is what is read; zero otherwise.
+	keptAt, deletedAt time.Time
+	err               string
 	// fetching: a page (the end's or one back) is in flight; polling: a read past
 	// the end is in flight or due.
 	fetching, polling bool
@@ -237,6 +240,7 @@ func (tv *transcriptView) reset(t model.Transcript) {
 	*tv = transcriptView{
 		agent: tv.agent, session: tv.session, item: tv.item, gen: tv.gen, polling: tv.polling,
 		records: t.Records, start: t.Start, end: t.End, loaded: true, following: true,
+		keptAt: t.KeptAt, deletedAt: t.DeletedAt,
 	}
 	tv.sel = max(len(tv.records)-1, 0)
 }

@@ -56,7 +56,7 @@ func logAgentCmd(ctx context.Context, d deps, id string, o logOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := printTranscript(d.stdout, t, o.asJSON); err != nil {
+	if err := printEnd(ctx, d, c, id, t, o); err != nil {
 		return err
 	}
 	// ctrl-c ends following, like an interrupted command.
@@ -77,12 +77,57 @@ func logAgentCmd(ctx context.Context, d deps, id string, o logOptions) error {
 		case next.Reset && !o.asJSON:
 			fmt.Fprintln(d.stdout, "※ the transcript was replaced or cut short (a /clear?): its end")
 		}
-		if err := printTranscript(d.stdout, next, o.asJSON); err != nil {
+		if next.Reset || next.Missing || t.Missing {
+			err = printEnd(ctx, d, c, id, next, o)
+		} else {
+			err = printTranscript(d.stdout, next, o.asJSON)
+		}
+		if err != nil {
 			return err
 		}
 		t = next
 	}
 	return nil
+}
+
+// printEnd prints t, the end of agent id's conversation, after the line
+// saying it is attn's copy, if it is; or why there is none.
+func printEnd(ctx context.Context, d deps, c *client.Client, id string, t model.Transcript, o logOptions) error {
+	if o.asJSON || t.Item != "" {
+		return printTranscript(d.stdout, t, o.asJSON)
+	}
+	line := t.CopyWords(d.now().Local(), "")
+	if t.Missing {
+		var err error
+		if line, err = whyMissing(ctx, c, id, o.session, model.NoCopyNow); err != nil {
+			return err
+		}
+	}
+	if line != "" {
+		if _, err := fmt.Fprintln(d.stdout, "※ "+line); err != nil {
+			return err
+		}
+	}
+	if t.Missing {
+		return nil
+	}
+	return printTranscript(d.stdout, t, false)
+}
+
+// whyMissing says why agent id's conversation session, its current one when
+// empty, has no transcript, as the board does; copied says what attn's copy
+// has (model.AgentTranscript.AbsentWords).
+func whyMissing(ctx context.Context, c *client.Client, id, session, copied string) (string, error) {
+	d, err := c.Agent(ctx, id)
+	switch {
+	case err != nil:
+		return "", err
+	case session != "" && session != d.Agent.SessionID:
+		return model.NoEarlierTranscript, nil
+	case d.Transcript != nil:
+		return cmp.Or(d.Transcript.AbsentWords(copied), model.NoTranscriptYet), nil
+	}
+	return model.NoTranscriptYet, nil
 }
 
 // busy reports whether the daemon answered 503: too many reads are
@@ -103,12 +148,8 @@ func printTranscript(w io.Writer, t model.Transcript, asJSON bool) error {
 		_, err = fmt.Fprintln(w, string(b))
 		return err
 	}
-	switch {
-	case t.Missing && t.Item != "":
+	if t.Missing {
 		_, err := fmt.Fprintln(w, "※ nothing of it to show: no transcript or output attn can find (attn agent work lists what can be read)")
-		return err
-	case t.Missing:
-		_, err := fmt.Fprintln(w, "※ no transcript yet: Claude writes it from the conversation's first message")
 		return err
 	}
 	for _, r := range append(t.Updates, t.Records...) {
@@ -203,7 +244,11 @@ func workAgentCmd(ctx context.Context, d deps, id string, asJSON bool) error {
 		return printJSON(d.stdout, w)
 	}
 	if w.Missing {
-		_, err := fmt.Fprintln(d.stdout, "※ no transcript yet: Claude writes it from the conversation's first message")
+		why, err := whyMissing(ctx, c, id, "", "attn agent log reads attn's copy, without its background work")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(d.stdout, "※ "+why)
 		return err
 	}
 	if len(w.Items) == 0 {

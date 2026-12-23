@@ -318,11 +318,11 @@ func TestDoctorAllWell(t *testing.T) {
 	}
 	out := c.stdout.String()
 	for _, want := range []string{
-		"✓ attn       " + c.self.Path + " on your PATH is this attn",
-		"✓ hooks      installed in " + path + " (11 events)",
-		"✓ claude     /opt/test/claude",
-		"✓ daemon     pid ",
-		"✓ events     last heard 3s ago; 12 since the daemon started, 1 of them from the spool",
+		"✓ attn         " + c.self.Path + " on your PATH is this attn",
+		"✓ hooks        installed in " + path + " (11 events)",
+		"✓ claude       /opt/test/claude",
+		"✓ daemon       pid ",
+		"✓ events       last heard 3s ago; 12 since the daemon started, 1 of them from the spool",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -341,10 +341,10 @@ func TestDoctorFindsWhatsBroken(t *testing.T) {
 	}
 	out := c.stdout.String()
 	for _, want := range []string{
-		"✗ attn       attn isn't on your PATH",
-		"✗ hooks      " + path + " turns every hook off (disableAllHooks)",
-		"✗ claude     claude isn't on your PATH",
-		"! daemon     not running; any attn command starts it",
+		"✗ attn         attn isn't on your PATH",
+		"✗ hooks        " + path + " turns every hook off (disableAllHooks)",
+		"✗ claude       claude isn't on your PATH",
+		"! daemon       not running; any attn command starts it",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -366,10 +366,10 @@ func TestDoctorOnHooks(t *testing.T) {
 		want     []string
 		code     int
 	}{
-		{userSettings, model.Hooks{}, []string{"! hooks      not installed in"}, 0},
-		{string(partial), model.Hooks{Installed: true}, []string{"! hooks      installed in", "for 3 of 11 events, without [Notification", "! events     none heard since the daemon started"}, 0},
-		{installed(t), model.Hooks{Installed: true, LastEventAt: cliNow, Events: 4, Quiet: 1}, []string{"✗ events     the hooks of 1 agent went quiet"}, exitFailure},
-		{installed(t), model.Hooks{Installed: true, LastEventAt: cliNow, Events: 4, Unreadable: 2}, []string{"! events     last heard 0s ago", "and 2 spooled lines unreadable"}, 0},
+		{userSettings, model.Hooks{}, []string{"! hooks        not installed in"}, 0},
+		{string(partial), model.Hooks{Installed: true}, []string{"! hooks        installed in", "for 3 of 11 events, without [Notification", "! events       none heard since the daemon started"}, 0},
+		{installed(t), model.Hooks{Installed: true, LastEventAt: cliNow, Events: 4, Quiet: 1}, []string{"✗ events       the hooks of 1 agent went quiet"}, exitFailure},
+		{installed(t), model.Hooks{Installed: true, LastEventAt: cliNow, Events: 4, Unreadable: 2}, []string{"! events       last heard 0s ago", "and 2 spooled lines unreadable"}, 0},
 	}
 	for _, tt := range tests {
 		c, _ := hooksCLI(t, tt.settings)

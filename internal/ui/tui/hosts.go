@@ -184,6 +184,7 @@ func (m *Model) takeHosts(hosts []model.Host, kept []model.KeptMachine) {
 	m.hosts, m.unheld, m.hostsErr = hosts, kept, ""
 	m.adds = slices.DeleteFunc(slices.Clone(m.adds), func(a hostAdd) bool { return a.failed != "" && m.holds(a.name) })
 	m.closeStaleQuestion()
+	m.closeStaleKeyForm()
 }
 
 // hostRows is the rows of Hosts, which the selection follows by key.
@@ -357,7 +358,7 @@ type problem struct {
 
 // hostProblems is what is wrong on h, the worst first: an upgrade that
 // failed, its provider failing, its machine missing or in error, or why it
-// doesn't answer, a login it needs in a few words; an upgrade under way, or
+// doesn't answer, a login it needs or a key that changed in a few words; an upgrade under way, or
 // that it is still connecting; then Claude not signed in, no hooks, a tmux
 // that can't start agents; then a gap in its log.
 func (m Model) hostProblems(h model.Host) []problem {
@@ -377,6 +378,9 @@ func (m Model) hostProblems(h model.Host) []problem {
 		p := problem{why, why, noAnswer}
 		if h.NeedsLogin {
 			p.short, p.trouble = "needs a login", toFix
+		}
+		if h.KeyChanged {
+			p.short, p.trouble = "host key changed", toFix
 		}
 		out = append(out, p)
 	case h.State == model.HostConnecting:
@@ -744,6 +748,8 @@ func (m Model) hostAgents() table[model.Agent] {
 		none, starts = "no agents on "+r.Name+": "+why, ""
 	case r.NeedsLogin:
 		none, starts = "no agents on "+r.Name+": it needs a login", logsIn
+	case r.KeyChanged:
+		none, starts = "no agents on "+r.Name+": its host key changed", showsKeys
 	case cantStartOn(r.Host) != "", tmuxStartsNone(r.Host):
 		starts = ""
 	case toSignIn(r.Host) != "":
@@ -799,6 +805,10 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 		switch {
 		case a.newKey != "":
 			fix = fmt.Sprintf("%s, with %s selected, trusts this key and tries again", m.addKey(), a.name)
+		case a.changed != nil:
+			fix = fmt.Sprintf("%s, with %s selected, asks whether to trust the new key, and tries again", m.addKey(), a.name)
+		case a.needsLogin && a.noKeys:
+			fix = fmt.Sprintf("%s, with %s selected, logs in, offering it none of your keys, and tries again", m.addKey(), a.name)
 		case a.needsLogin:
 			fix = fmt.Sprintf("%s, with %s selected, logs in and tries again", m.addKey(), a.name)
 		case a.dest == "":
@@ -1076,7 +1086,7 @@ func otherWords(hh model.HostHarness) string {
 
 // hostFixes are the commands that fix what needs you on h: starting a
 // provider's machine asleep or stopped, forgetting one missing, logging ssh
-// in where it needs you to, the doctor for a host otherwise offline or
+// in where it needs you to, or replacing its key, the doctor for a host otherwise offline or
 // refused, signing Claude in, putting attn's hooks there; on this Mac,
 // installing its hooks.
 func (m Model) hostFixes(h model.Host) []string {
@@ -1099,9 +1109,15 @@ func (m Model) hostFixes(h model.Host) []string {
 		fixes = append(fixes, "attn host forget "+h.Name)
 	case h.MachineState == model.MachineStarting:
 	case h.NeedsLogin:
-		fix := terminal.LoginCommand(h.Name, "")
+		fix := terminal.Login{Host: h.Name, NoKeys: h.TooManyKeys}.Command()
 		if key := m.keys.cap(keys.New); key != "" {
 			fix = key + " logs in, as " + fix + " does"
+		}
+		fixes = append(fixes, fix)
+	case h.KeyChanged:
+		fix := "attn host key " + h.Name
+		if key := m.keys.cap(keys.New); key != "" {
+			fix = key + " shows both keys, and asks, as " + fix + " does"
 		}
 		fixes = append(fixes, fix)
 	case h.State == model.HostOffline || h.State == model.HostRefused:
@@ -1146,9 +1162,10 @@ func (m Model) hostsLocation() string {
 
 // hostsKeys are Hosts' status-bar keys at its level: on the hosts, in, its
 // details, a new agent on the host selected (or, where it needs one, the
-// login), pausing or resuming and destroying it where it is a provider's,
+// login, or its key replaced), pausing or resuming and destroying it where it is a provider's,
 // adding a host (on a failed add whose why shows a host key new to ssh,
-// trusting it, or that needs a login, the login), moving, then Esc to
+// trusting it, one that changed, replacing it, or that needs a login, the
+// login), moving, then Esc to
 // the board; on a host's agents, a table of agents' keys; in its details, its
 // agents, a new agent there, the same three, and Esc back to the hosts. A row
 // the daemon doesn't hold offers no new agent, and a machine no host holds
@@ -1161,6 +1178,8 @@ func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 		newOne = nil
 	case r.NeedsLogin:
 		newOne = m.keys.pair(keys.New, "log in")
+	case r.KeyChanged:
+		newOne = m.keys.pair(keys.New, "replace its key")
 	}
 	if r.unheld != nil {
 		its = nil
@@ -1177,6 +1196,8 @@ func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 		switch {
 		case r.add.newKey != "":
 			add = m.keys.pair(keys.AddHost, "trust its key")
+		case r.add.changed != nil:
+			add = m.keys.pair(keys.AddHost, "replace its key")
 		case r.add.needsLogin:
 			add = m.keys.pair(keys.AddHost, "log in")
 		}

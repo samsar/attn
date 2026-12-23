@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,12 @@ import (
 )
 
 const (
+	// tooManyLab is lab cutting ssh off as it offered it one key after another,
+	// as the daemon says it, and tooManyVM an add of vm that failed so, as attn
+	// host add does.
+	tooManyLab = "needs you: ssh offers ops@lab.example more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config, " +
+		"or attn host login lab --no-keys asks you"
+	tooManyVM = "needs you: ssh offers dev@vm.example more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config"
 	// deniedLab is lab needing a login, as the daemon says it, and deniedVM an
 	// add of vm by ssh that failed for one, as attn host add does.
 	deniedLab = "needs you: ssh can't log in to ops@lab.example by itself (ops@lab.example: Permission denied (publickey,password).): attn host login lab asks you"
@@ -52,12 +59,22 @@ func logsInBy(t *testing.T, m Model, key, asked, host string) Model {
 	return m
 }
 
+// runsLogin is how a login of m's failed add ends where its command is
+// script.
+func (m Model) runsLogin(t *testing.T, script string) error {
+	t.Helper()
+	h := terminal.NewLogin(t.Context(), logIn{host: m.adds[0].name, add: &m.adds[0].hostToAdd}.login(), []string{"/bin/sh", "-c", script})
+	h.SetStdout(io.Discard)
+	h.SetStderr(io.Discard)
+	return h.Run()
+}
+
 // logBack is m once its login of l ended well and the hosts were read.
 func logBack(t *testing.T, m Model, l logIn) Model {
 	t.Helper()
 	next, cmd := m.Update(loggedInMsg{logIn: l})
 	for _, msg := range msgsOf(cmd) {
-		if read, ok := msg.(logInReadMsg); ok {
+		if read, ok := msg.(settledMsg); ok {
 			next, _ = next.(Model).Update(read)
 			return next.(Model)
 		}
@@ -94,7 +111,7 @@ func TestHostLogsIn(t *testing.T) {
 		if strings.Contains(screen, "new agent on") || strings.Contains(screen, "attn doctor") {
 			t.Errorf("after %q, more than the login: %s", key, screen)
 		}
-		logsInBy(t, at, "N", "log in lab", "lab")
+		logsInBy(t, at, "N", "login lab", "lab")
 	}
 	none := serve(t, m, api, func() { api.f.Board.Columns[2].Rows[0].Host = "" })
 	if screen := words(switchBy(t, none, "enter")); !strings.Contains(screen, "no agents on lab: it needs a login: N logs in there") || !strings.Contains(screen, " N log in ") {
@@ -105,7 +122,7 @@ func TestHostLogsIn(t *testing.T) {
 		t.Errorf("without N: %s", screen)
 	}
 
-	m = logsInBy(t, m, "N", "log in lab", "lab")
+	m = logsInBy(t, m, "N", "login lab", "lab")
 	if again, cmd := pressCmd(t, m, "N"); cmd != nil || lastToast(again) != "Still logging in to lab: one at a time, so that did nothing" || len(here.logIns) != 4 {
 		t.Errorf("N again: %q, %d logins", lastToast(again), len(here.logIns))
 	}
@@ -118,6 +135,40 @@ func TestHostLogsIn(t *testing.T) {
 		!slices.Equal(toastTexts(m), []string{"lab connected: N starts an agent there"}) || m.toasts[0].kind != toastOK {
 		t.Errorf("logged in: on %s, picker %+v, opening %+v, toasts %q", m.hostSelected().Name, m.picker, m.opening, toastTexts(m))
 	}
+}
+
+// A host that ssh offers more keys than it allows says so, whole in its
+// details, your ssh config's remedy first; N there, the palette's row, and A
+// on an add that failed so, log in offering it none.
+func TestLogInWithoutKeys(t *testing.T) {
+	m, api, here := logInModel(t, 160, 40)
+	m = serve(t, m, api, func() { lab := labOf(api); lab.TooManyKeys, lab.Why = true, tooManyLab })
+	if screen := strings.ReplaceAll(words(switchBy(t, m, "d")), " │ │ ", " "); !strings.Contains(screen, "why "+tooManyLab) ||
+		!strings.Contains(screen, "fix N logs in, as attn host login lab --no-keys does") {
+		t.Errorf("its details: %s", screen)
+	}
+	logsInBy(t, m, "N", "login lab --no-keys", "lab")
+	open := typePalette(t, press(t, m, ":"), "log in")
+	if it, _ := open.command.selected(); it.detail != "here, as attn host login lab --no-keys" {
+		t.Errorf("the palette's row: %+v", it)
+	}
+	logsInBy(t, open, "enter", "login lab --no-keys", "lab")
+	changed := serve(t, open, api, func() { labOf(api).TooManyKeys = false })
+	if ran, cmd := pressCmd(t, changed, "enter"); cmd != nil || ran.opening != nil || len(here.logIns) != 2 {
+		t.Error("the row ran, the login it named no longer the one needed")
+	}
+
+	m, _, attn := sshModel(t, 160, 40)
+	m, cmd := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+	attn.last().sayErr(t, "attn: vm: "+tooManyVM+", or attn host login vm --ssh dev@vm.example --no-keys asks you")
+	failed := ends(t, m, cmd, attn, errExit1)
+	if a := failed.adds; len(a) != 1 || a[0].failed != tooManyVM || !a[0].needsLogin || !a[0].noKeys {
+		t.Errorf("adds %+v", a)
+	}
+	if screen := strings.ReplaceAll(words(press(t, failed, "d")), " │ │ ", " "); !strings.Contains(screen, "fix A, with vm selected, logs in, offering it none of your keys, and tries again") {
+		t.Errorf("its details: %s", screen)
+	}
+	logsInBy(t, failed, "A", "login vm --ssh dev@vm.example --no-keys", "vm")
 }
 
 // The daemon dials the host as the login ends, which takes a moment: the
@@ -153,7 +204,7 @@ func TestLogInSettles(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, api, _ := logInModel(t, 120, 32)
-			m = logsInBy(t, m, "N", "log in lab", "lab")
+			m = logsInBy(t, m, "N", "login lab", "lab")
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
 				at := 2100 * time.Millisecond
@@ -212,7 +263,7 @@ func TestAddHostLogsIn(t *testing.T) {
 	}
 	ran := len(attn.ran)
 	for _, at := range []Model{failed, details} {
-		at = logsInBy(t, at, "A", "log in vm dev@vm.example", "vm")
+		at = logsInBy(t, at, "A", "login vm --ssh dev@vm.example", "vm")
 		if at.hostForm != nil || len(attn.ran) != ran {
 			t.Errorf("A: form %+v, ran %q", at.hostForm, attn.last().args)
 		}
@@ -222,8 +273,8 @@ func TestAddHostLogsIn(t *testing.T) {
 			says string
 		}{
 			{&terminal.HandoverError{Left: true, Err: errors.New("exit status 130")}, toastInfo, "vm still needs a login"},
-			{&terminal.HandoverError{Said: "ssh failed: attn host login vm --ssh dev@vm.example in a terminal shows what it says", Err: errors.New("exit status 255")}, toastErr,
-				"Couldn't log in to vm: ssh failed: attn host login vm --ssh dev@vm.example in a terminal shows what it says"},
+			{at.runsLogin(t, "exit 255"), toastErr, "ssh didn't log in: a wrong password or code, or it couldn't reach vm; " +
+				"A tries again, and attn host login vm --ssh dev@vm.example in a terminal shows what ssh says"},
 			{errors.New("take the board's terminal back: input/output error"), toastErr, "Couldn't log in to vm: take the board's terminal back: input/output error"},
 		} {
 			next, _ := at.Update(loggedInMsg{host: "vm", add: &at.adds[0].hostToAdd, err: c.err})
@@ -234,14 +285,14 @@ func TestAddHostLogsIn(t *testing.T) {
 		}
 	}
 
-	old := logsInBy(t, failed, "A", "log in vm dev@vm.example", "vm")
+	old := logsInBy(t, failed, "A", "login vm --ssh dev@vm.example", "vm")
 	old.oldBuild = true
 	next, _ := old.Update(loggedInMsg{host: "vm", add: &old.adds[0].hostToAdd})
 	if back := next.(Model); len(attn.ran) != ran || back.adds[0].failed != deniedVM || lastToast(back) != "attn was upgraded: quit and reopen the board to add a host" {
 		t.Errorf("attn upgraded meanwhile: ran %d more, adds %+v, toasts %q", len(attn.ran)-ran, back.adds, toastTexts(back))
 	}
 
-	at := logsInBy(t, details, "A", "log in vm dev@vm.example", "vm")
+	at := logsInBy(t, details, "A", "login vm --ssh dev@vm.example", "vm")
 	next, cmd := at.Update(loggedInMsg{host: "vm", add: &at.adds[0].hostToAdd})
 	again := next.(Model)
 	if cmd == nil || len(attn.ran) != ran+1 || strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" || again.adding() != "vm" || again.opening != nil {
@@ -257,6 +308,8 @@ func TestAddHostLogsIn(t *testing.T) {
 func TestAddHostOtherLogins(t *testing.T) {
 	for _, why := range []string{
 		"needs you: ssh can't log in to dev@vm by itself (Permission denied (publickey).): attn host login vm --ssh dev@vm asks you",
+		"needs you: ssh can't log in to dev@vm.example by itself (Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh dev@vm.example once by hand",
+		tooManyVM,
 		"needs you: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand",
 		"installing it there: exit status 1: Permission denied",
 	} {
@@ -279,7 +332,7 @@ func TestLogInSaysWhy(t *testing.T) {
 	const secret = "h0rse-battery"
 	for _, c := range []struct{ name, logs, says string }{
 		{"wrong three times", `printf '` + secret + `: Permission denied (password).\r\n' >&2; exit 255`,
-			"Couldn't log in to lab: ssh failed: attn host login lab in a terminal shows what it says"},
+			"ssh didn't log in: a wrong password or code, or it couldn't reach lab; N tries again, and attn host login lab in a terminal shows what ssh says"},
 		{"attn's refusal", `echo "attn: lab: asleep since 10:42" >&2; exit 1`, "Couldn't log in to lab: lab: asleep since 10:42"},
 		{"another status", `printf '` + secret + `' >&2; exit 3`, "Couldn't log in to lab: it ended with exit status 3: attn host login lab in a terminal shows more"},
 		{"left", `exit 130`, "lab still needs a login"},
@@ -288,7 +341,7 @@ func TestLogInSaysWhy(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m, _, here := logInModel(t, 120, 32)
 			here.logs = c.logs
-			m = logsInBy(t, m, "N", "log in lab", "lab")
+			m = logsInBy(t, m, "N", "login lab", "lab")
 			var out bytes.Buffer
 			here.logIns[0].SetStdout(&out)
 			next, _ := m.Update(loggedInMsg{host: "lab", err: here.logIns[0].Run()})
@@ -360,7 +413,7 @@ func TestPaletteLogsIn(t *testing.T) {
 	if ran, cmd := pressCmd(t, moved, "enter"); cmd != nil || ran.opening != nil || len(here.logIns) != 0 {
 		t.Error("the row ran on a host no longer selected")
 	}
-	logsInBy(t, open, "enter", "log in lab", "lab")
+	logsInBy(t, open, "enter", "login lab", "lab")
 }
 
 // A host that needs a login and its details, and an add that failed for one

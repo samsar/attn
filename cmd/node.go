@@ -267,17 +267,17 @@ or copies a credential.`,
 	}
 }
 
-// login is a harness's own sign-in, <command> auth login, and where to get
-// the harness where it is missing. OpenCode's starts its shared server, which
-// must keep nothing of attn's.
-type login struct {
+// harnessLogin is a harness's own sign-in, <command> auth login, and where to
+// get the harness where it is missing. OpenCode's starts its shared server,
+// which must keep nothing of attn's.
+type harnessLogin struct {
 	command, name, install string
 	// env is what it runs in, of the login shell's environment; nil, all of it.
 	env func([]string) []string
 }
 
 // logins are the sign-ins attn runs on a host, by harness id.
-var logins = map[string]login{
+var logins = map[string]harnessLogin{
 	claude.ID:   {"claude", "Claude", "install Claude Code (" + model.HarnessSite(claude.ID) + ")", nil},
 	opencode.ID: {"opencode", opencode.Name, "install it there (" + model.HarnessSite(opencode.ID) + ")", opencode.ServerEnv},
 }
@@ -296,7 +296,7 @@ func tellSignedIn(ctx context.Context, d deps, h home.Home, code int) {
 // run runs l in this terminal, in the login shell's environment, and
 // returns its exit code. A ctrl+c reaches the harness, which ends its
 // sign-in; attn waits for it.
-func (l login) run(ctx context.Context, d deps) (int, error) {
+func (l harnessLogin) run(ctx context.Context, d deps) (int, error) {
 	env, err := daemon.HostLoginEnv(ctx)
 	if err != nil {
 		return 0, err

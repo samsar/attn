@@ -209,6 +209,9 @@ type State struct {
 	proposals map[string]store.Proposal
 	capped    model.ProposalsCapped
 	capLogged map[string]time.Time
+	// transcriptNotes is what cards say of their conversations' transcripts,
+	// by session id (kept.go).
+	transcriptNotes map[string]TranscriptNote
 }
 
 // agent is what the state holds about one agent: its row and what its live run

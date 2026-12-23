@@ -3,8 +3,9 @@
 // documented read interface, and enriches the runs from two optional
 // internal sources: the session registry (when a status began, which
 // sessions are print, SDK or spare workers, which session parked a job)
-// and the transcripts (titles and context use). It only reads from
-// Claude; it writes nothing there and sends nothing to a session.
+// and the transcripts (titles and context use). It sends nothing to a
+// session, and writes one thing of Claude's: a transcript Claude deleted,
+// put back so its conversation can be resumed (PutBack).
 package claude
 
 import (
@@ -59,6 +60,10 @@ type Config struct {
 	// UsageFile is Claude's global config, where it caches the account's
 	// usage; empty for none.
 	UsageFile string
+
+	// ManagedDir holds the settings an administrator manages
+	// (managed-settings.json); this system's own when empty.
+	ManagedDir string
 
 	// Self is the daemon's pid (zero for this process). A session whose
 	// process is its child, or in a process group its child leads, is attn's
@@ -138,6 +143,9 @@ func New(cfg Config) *Adapter {
 	}
 	if cfg.LookPath == nil {
 		cfg.LookPath = exec.LookPath
+	}
+	if cfg.ManagedDir == "" {
+		cfg.ManagedDir = ManagedDir()
 	}
 	if cfg.Self == 0 {
 		cfg.Self = os.Getpid()

@@ -63,6 +63,13 @@ func ValidDestination(dest string) bool {
 	return destination.MatchString(dest) && !strings.HasPrefix(dest, "-")
 }
 
+// DestinationHost is the host of dest, an ssh destination, as you reach it:
+// dest without its user, nor the ssh:// of one written so.
+func DestinationHost(dest string) string {
+	dest = strings.TrimPrefix(dest, "ssh://")
+	return strings.TrimSuffix(dest[strings.LastIndex(dest, "@")+1:], "/")
+}
+
 // same reports whether a and b are the same host, reached the same way.
 func (a Host) same(b Host) bool {
 	return a.Name == b.Name && a.SSH == b.SSH && slices.Equal(a.Exec, b.Exec) && a.Provider == b.Provider && a.Machine == b.Machine &&

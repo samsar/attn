@@ -51,9 +51,9 @@ func (e *ProblemsError) Error() string {
 }
 
 // Settings is what config.yaml gives: keys over the defaults, mouse,
-// theme, status line, view, harnesses, the chief of staff and whether to
-// ask for a star. The daemon reads harnesses at startup (a change needs
-// attn daemon restart) and everything else live.
+// theme, status line, view, harnesses, the chief of staff, whether to ask
+// for a star and which transcripts to keep. The daemon reads harnesses at
+// startup (a change needs attn daemon restart) and everything else live.
 type Settings struct {
 	Bindings   []model.Binding
 	Mouse      model.Mouse
@@ -63,12 +63,18 @@ type Settings struct {
 	Harnesses  Harnesses
 	Chief      model.ChiefSetting
 	AskStar    bool
+	// Transcripts is the transcripts: setting. TranscriptsRead says the file
+	// gave it, or gave none: it does whenever that section has no problem of its
+	// own, even if another setting has.
+	Transcripts     model.TranscriptsSetting
+	TranscriptsRead bool
 }
 
 // Keys holds the daemon's keys and settings, the defaults with
 // config.yaml's over them, kept in step with the file as it is saved. A
 // file with problems leaves the last good settings (or the defaults) in
-// use and reports the problems. Safe for concurrent use.
+// use, but for a transcripts: that reads well, and reports the problems. Safe
+// for concurrent use.
 type Keys struct {
 	path     string
 	defaults []model.Binding
@@ -134,6 +140,16 @@ func (k *Keys) AskStar() bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.inUse.AskStar
+}
+
+// Transcripts returns the transcripts: setting, which the daemon reads at
+// every pass over the transcripts it keeps, and whether config.yaml gave it
+// since the daemon started. Until then it is the default, by which nothing
+// may be deleted.
+func (k *Keys) Transcripts() (s model.TranscriptsSetting, read bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.inUse.Transcripts, k.inUse.TranscriptsRead
 }
 
 // keyMap is Map. Callers hold mu.
@@ -209,22 +225,27 @@ func (k *Keys) takeRead(r fileRead) bool {
 
 // Check reads config.yaml at path without loading it: whether it exists,
 // its keys over defaults and its settings, and every problem with it (with
-// any, those must not be used). An unreadable file is a problem itself.
+// any, those must not be used, and s has transcripts: alone, if that was
+// read). An unreadable file is a problem itself.
 func Check(path string, defaults []model.Binding) (exists bool, s Settings, problems []model.ConfigProblem) {
 	f, problem := readConfig(path)
 	if problem != nil {
 		return true, Settings{}, []model.ConfigProblem{*problem}
 	}
-	file, problems := Parse(f.Data)
-	if len(problems) > 0 {
-		return f.Exists, Settings{}, problems
+	p := parse(f.Data)
+	file, kept := p.file, Settings{}
+	if p.transcriptsBad == nil {
+		kept.Transcripts, kept.TranscriptsRead = file.Transcripts, true
+	}
+	if len(p.problems) > 0 {
+		return f.Exists, kept, p.problems
 	}
 	bindings, problems := keys.Resolve(defaults, file.Keys)
 	if len(problems) > 0 {
-		return f.Exists, Settings{}, problems
+		return f.Exists, kept, problems
 	}
 	return f.Exists, Settings{Bindings: bindings, Mouse: file.Mouse, Theme: file.Theme, StatusLine: file.StatusLine, View: file.View,
-		Harnesses: file.Harnesses, Chief: file.Chief, AskStar: file.AskStar}, nil
+		Harnesses: file.Harnesses, Chief: file.Chief, AskStar: file.AskStar, Transcripts: file.Transcripts, TranscriptsRead: true}, nil
 }
 
 // HarnessesIn returns config.yaml's harnesses: as the daemon takes them at
@@ -257,13 +278,17 @@ func readConfig(path string) (safefile.File, *model.ConfigProblem) {
 	return f, nil
 }
 
-// take makes s the settings in use, unless there are problems, which are
-// recorded instead, and reports whether either changed. Callers hold mu.
+// take makes s the settings in use, or, when there are problems, its
+// transcripts: alone, if that was read, recording the problems. It reports
+// whether anything changed. Callers hold mu.
 func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) bool {
 	k.gen++
-	was, wasChief, wasAskStar := k.keyMap(), k.inUse.Chief, k.inUse.AskStar
+	was, before := k.keyMap(), k.inUse
 	k.file.Exists, k.file.ReadAt = exists, k.now()
 	if len(problems) > 0 {
+		if s.TranscriptsRead {
+			k.inUse.Transcripts, k.inUse.TranscriptsRead = s.Transcripts, true
+		}
 		kept := min(len(problems), maxServedProblems)
 		k.file.Problems, k.file.MoreProblems = slices.Clone(problems[:kept]), len(problems)-kept
 		k.log.Warn("config.yaml has problems; keeping the settings in use", "problems", len(problems), "first", problems[0].String())
@@ -277,13 +302,14 @@ func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) boo
 		}
 	}
 	changed := !sameKeys(was.Bindings, k.inUse.Bindings) || was.Mouse != k.inUse.Mouse || was.Theme != k.inUse.Theme ||
-		was.StatusLine != k.inUse.StatusLine || was.View != k.inUse.View || wasChief != k.inUse.Chief || wasAskStar != k.inUse.AskStar ||
-		!slices.Equal(was.Config.Problems, k.file.Problems) || was.Config.MoreProblems != k.file.MoreProblems
+		was.StatusLine != k.inUse.StatusLine || was.View != k.inUse.View || before.Chief != k.inUse.Chief || before.AskStar != k.inUse.AskStar ||
+		before.Transcripts != k.inUse.Transcripts || before.TranscriptsRead != k.inUse.TranscriptsRead || !slices.Equal(was.Config.Problems, k.file.Problems) || was.Config.MoreProblems != k.file.MoreProblems
 	if changed && len(problems) == 0 {
 		k.log.Info("config.yaml read", "yours", k.file.Yours, "mouse", k.inUse.Mouse, "theme", k.inUse.Theme,
 			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness,
 			"chief_card_errands", k.inUse.Chief.Errands.Cards, "chief_memory_errands", k.inUse.Chief.Errands.Memory,
-			"chief_rotate", k.inUse.Chief.Rotation(), "ask_star", k.inUse.AskStar, "file", exists)
+			"chief_rotate", k.inUse.Chief.Rotation(), "ask_star", k.inUse.AskStar,
+			"transcripts_keep", k.inUse.Transcripts.Keeps(), "transcripts_max", k.inUse.Transcripts.MaxBytes(), "file", exists)
 	}
 	return changed
 }
@@ -376,7 +402,7 @@ func (k *Keys) Change(c model.KeyChange) (model.KeyMap, error) {
 		next = Settings{
 			Bindings: bindings, Mouse: cmp.Or(c.Mouse, file.Mouse), Theme: cmp.Or(c.Theme, file.Theme),
 			StatusLine: cmp.Or(c.StatusLine, file.StatusLine), View: cmp.Or(c.View, file.View), Harnesses: file.Harnesses,
-			Chief: file.Chief, AskStar: file.AskStar,
+			Chief: file.Chief, AskStar: file.AskStar, Transcripts: file.Transcripts, TranscriptsRead: true,
 		}
 		written = out
 		return out, nil

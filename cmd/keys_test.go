@@ -324,7 +324,7 @@ func TestDoctorKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.run("doctor")
-	if want := "✓ keys       attn's defaults; " + h.Config() + " changes them (attn keys lists them)"; !strings.Contains(c.stdout.String(), want) {
+	if want := "✓ keys         attn's defaults; " + h.Config() + " changes them (attn keys lists them)"; !strings.Contains(c.stdout.String(), want) {
 		t.Errorf("no %q in:\n%s", want, c.stdout.String())
 	}
 	if err := os.MkdirAll(h.Path, 0o700); err != nil {
@@ -334,14 +334,14 @@ func TestDoctorKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.run("doctor")
-	if want := "✓ keys       " + h.Config() + ": 2 bindings with keys of yours"; !strings.Contains(c.stdout.String(), want) {
+	if want := "✓ keys         " + h.Config() + ": 2 bindings with keys of yours"; !strings.Contains(c.stdout.String(), want) {
 		t.Errorf("no %q in:\n%s", want, c.stdout.String())
 	}
 	if err := os.WriteFile(h.Config(), []byte("keys:\n  nope: x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code := c.run("doctor")
-	if want := "! keys       " + h.Config() + `: line 2, column 3: there is no "nope" to give keys to (attn keys lists them all); until it's fixed, attn keeps the keys and settings it last read well (attn keys check lists every problem)`; !strings.Contains(c.stdout.String(), want) {
+	if want := "! keys         " + h.Config() + `: line 2, column 3: there is no "nope" to give keys to (attn keys lists them all); until it's fixed, attn keeps the keys and settings it last read well (attn keys check lists every problem)`; !strings.Contains(c.stdout.String(), want) {
 		t.Errorf("no %q in:\n%s", want, c.stdout.String())
 	}
 	if strings.Contains(c.stdout.String(), "✗") && code == 0 {

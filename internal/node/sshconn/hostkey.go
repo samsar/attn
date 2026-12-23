@@ -3,9 +3,6 @@ package sshconn
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/textutil"
 )
 
@@ -38,19 +37,27 @@ const (
 // is one is wire.ErrNeedsYou too.
 var ErrUnknownKey = errors.New("ssh doesn't know the host's key")
 
-// unknownKey is a failure for a host key ssh doesn't know: its words, and
-// ErrUnknownKey.
-type unknownKey struct{ error }
-
-func (e unknownKey) Unwrap() []error { return []error{e.error, ErrUnknownKey} }
+// errNoSuchKey means the host has no key of the type asked for.
+var errNoSuchKey = errors.New("the host has no key of that type")
 
 // HostKey is a host's key as ssh fetched it: the lines ssh writes for it
 // to known_hosts, the key's type as ssh-keygen -l names it (ED25519, RSA,
-// ECDSA…), and its fingerprint (SHA256:…).
+// ECDSA…), its fingerprint (SHA256:…), and which other hosts you trust it
+// for already.
 type HostKey struct {
 	Lines       []string
 	Type        string
 	Fingerprint string
+	Also        Elsewhere
+}
+
+// line is the key as its lines hold it, the zero one for no key.
+func (k HostKey) line() knownLine {
+	if len(k.Lines) == 0 {
+		return knownLine{}
+	}
+	known, _ := parseKnown(k.Lines[0])
+	return known
 }
 
 // String is the key as a person checks it: ED25519 SHA256:….
@@ -87,27 +94,55 @@ func ValidFingerprint(s string) bool { return fingerprint.MatchString(s) }
 var plainPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 // fetchArgv is ssh's argv to fetch the host's key into known, a file of
-// attn's alone: a key it hasn't seen taken there and nowhere else, no way
-// to log in offered, so it logs in nowhere, no master, as a live one
-// would skip the key exchange, and nothing forwarded; your config, -F
-// where Config names one, applies as to every call.
-func (c *Conn) fetchArgv(known string) []string {
-	argv := []string{c.opts.SSH, "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
-		"-o", "UserKnownHostsFile=" + known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no",
+// attn's alone: a key it hasn't seen taken there and nowhere else. options
+// come first, as ssh takes the first of an option.
+func (c *Conn) fetchArgv(known string, options ...string) []string {
+	return c.keyArgv(append(slices.Clone(options), "BatchMode=yes", "StrictHostKeyChecking=accept-new",
+		"UserKnownHostsFile="+known, "GlobalKnownHostsFile=/dev/null")...)
+}
+
+// keyArgv is ssh's argv, with options, to go no further than the host's key:
+// no way to log in offered, so it logs in nowhere, no master, as a live one
+// would skip the key exchange, and nothing forwarded; your config, -F where
+// Config names one, applies as to every call.
+func (c *Conn) keyArgv(options ...string) []string {
+	argv := []string{c.opts.SSH, "-T"}
+	for _, o := range options {
+		argv = append(argv, "-o", o)
+	}
+	argv = append(argv, "-o", "UpdateHostKeys=no",
 		"-o", "PreferredAuthentications=none", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
 		"-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
-		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR"}
+		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR")
 	if c.opts.Config != "" {
 		argv = append(argv, "-F", c.opts.Config)
 	}
 	return append(argv, "--", c.opts.Destination, "true")
 }
 
-// FetchKey has ssh fetch the host's key, logging in nowhere, into a file
-// in a folder of its own (0700), removed after. It is fetched where ssh
-// wrote a line, whatever ssh's exit; none is a failure in ssh's words.
+// FetchKey has ssh fetch the host's key, logging in nowhere, and finds which
+// other hosts your known hosts files hold it for.
 func (c *Conn) FetchKey(ctx context.Context) (HostKey, error) {
+	key, err := c.fetch(ctx)
+	if err != nil {
+		return HostKey{}, err
+	}
+	resolved, err := c.resolved(ctx)
+	if err != nil {
+		return HostKey{}, err
+	}
+	key.Also = elsewhere(key, c.knownFiles(resolved))
+	return key, nil
+}
+
+// fetch has ssh fetch the host's key into a file in a folder of its own
+// (0700), removed after, with options, as -o takes them, before attn's. It is
+// fetched where ssh wrote a line, whatever ssh's exit; none is a failure in
+// ssh's words, errNoSuchKey for a host without a key of the types asked for.
+// ssh refuses only the key of a host on the way, as it takes this one's, but
+// for one RevokedHostKeys names or KnownHostsCommand holds another for.
+func (c *Conn) fetch(ctx context.Context, options ...string) (HostKey, error) {
 	dir, err := os.MkdirTemp("", "attn-hostkey-")
 	if err != nil {
 		return HostKey{}, fmt.Errorf("make a folder for the host's key: %w", err)
@@ -117,7 +152,7 @@ func (c *Conn) FetchKey(ctx context.Context) (HostKey, error) {
 	if !plainPath.MatchString(known) {
 		return HostKey{}, fmt.Errorf("the temporary folder %s holds characters ssh would read in an option: set TMPDIR to a plain path", dir)
 	}
-	_, code, words, err := c.run(ctx, c.fetchArgv(known), nil, fetchWait)
+	_, code, words, err := c.run(ctx, c.fetchArgv(known, options...), nil, fetchWait)
 	if err != nil {
 		return HostKey{}, err
 	}
@@ -125,11 +160,21 @@ func (c *Conn) FetchKey(ctx context.Context) (HostKey, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return HostKey{}, err
 	}
+	if strings.Contains(words, "no matching host key type found") {
+		return HostKey{}, errNoSuchKey
+	}
 	if len(bytes.TrimSpace(fetched)) == 0 {
 		if c.opts.Shown != "" {
 			words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
 		}
+		said := textutil.OneLine(words)
 		words = textutil.Clean(words, 200)
+		if refusesKey(said) && strings.Contains(said, heldByCommand) {
+			return HostKey{}, fmt.Errorf("%w: ssh refuses a host key on reaching %s, as KnownHostsCommand in your ssh config gives another, which attn doesn't write: %s: put that right by hand once you know why it changed", wire.ErrNeedsYou, c.shown(), words)
+		}
+		if refusesKey(said) && !strings.Contains(said, revokedByFile) {
+			return HostKey{}, fmt.Errorf("%w: ssh refuses the key of a host on the way to %s (ProxyJump), not its own: %s: ssh to that one by hand first", wire.ErrNeedsYou, c.shown(), words)
+		}
 		if words == "" {
 			words = fmt.Sprintf("it wrote none (exit status %d)", code)
 		}
@@ -139,10 +184,10 @@ func (c *Conn) FetchKey(ctx context.Context) (HostKey, error) {
 }
 
 // TrustKey fetches the host's key again and, where its fingerprint is
-// want, the one you were shown, appends its lines as ssh wrote them to the first file of
-// your UserKnownHostsFile, as ssh -G names it, the folder made 0700 and
-// the file 0600 where missing. Another key is an *OtherKeyError, and
-// nothing is written.
+// want, the one you were shown, appends its lines as ssh wrote them to the
+// first file of your UserKnownHostsFile, as ssh -G names it, the folder made
+// 0700 and the file 0600 where missing. Another key is an *OtherKeyError,
+// and nothing is written.
 func (c *Conn) TrustKey(ctx context.Context, want string) (Trusted, error) {
 	key, err := c.FetchKey(ctx)
 	if err != nil {
@@ -187,26 +232,37 @@ func (c *Conn) home() string {
 	return home
 }
 
-// firstKnownHosts is the first of the files ssh -G names for
-// UserKnownHostsFile, files, which it prints with each path expanded and
-// a space between them, none quoted: a path holding a space then a / or ~
-// can't be told from two, which no home's is. A ~ ssh left is home. One
-// ssh keeps no key in (none, /dev/null), or that isn't absolute, is
-// refused.
-func firstKnownHosts(files, home string) (string, error) {
+// splitFiles is each of the files ssh -G names for an option that takes
+// several, files, which it prints with each path expanded and a space between
+// them, none quoted: a path holding a space then a / or ~ can't be told from
+// two, which no home's is. A ~ ssh left is home.
+func splitFiles(files, home string) []string {
 	files = strings.TrimSpace(files)
-	first := files
-	for i := 1; i < len(files); i++ {
-		if files[i-1] == ' ' && (files[i] == '/' || files[i] == '~') {
-			first = strings.TrimSpace(files[:i])
-			break
+	var out []string
+	from := 0
+	for i := 1; i <= len(files); i++ {
+		if i < len(files) && (files[i-1] != ' ' || files[i] != '/' && files[i] != '~') {
+			continue
 		}
+		file := strings.TrimSpace(files[from:i])
+		switch {
+		case file == "~" && home != "":
+			file = home
+		case strings.HasPrefix(file, "~/") && home != "":
+			file = filepath.Join(home, file[2:])
+		}
+		out, from = append(out, file), i
 	}
-	switch {
-	case first == "~" && home != "":
-		first = home
-	case strings.HasPrefix(first, "~/") && home != "":
-		first = filepath.Join(home, first[2:])
+	return out
+}
+
+// firstKnownHosts is the first of the files ssh -G names for
+// UserKnownHostsFile, files (splitFiles). One ssh keeps no key in (none,
+// /dev/null), or that isn't absolute, is refused.
+func firstKnownHosts(files, home string) (string, error) {
+	first := ""
+	if all := splitFiles(files, home); len(all) > 0 {
+		first = all[0]
 	}
 	switch {
 	case first == "none" || first == os.DevNull:
@@ -291,20 +347,11 @@ func lineKey(line string) (typ, fp string, err error) {
 			return "", "", errors.New("ssh wrote a host key line attn can't read")
 		}
 	}
-	fields := strings.Fields(line)
-	if len(fields) < 3 || strings.HasPrefix(fields[0], "@") {
+	known, ok := parseKnown(line)
+	if !ok || known.marker != "" {
 		return "", "", errors.New("ssh wrote a host key line attn can't read")
 	}
-	blob, err := base64.StdEncoding.DecodeString(fields[2])
-	if err != nil || len(blob) < 4 {
-		return "", "", errors.New("ssh wrote a host key attn can't read")
-	}
-	n := binary.BigEndian.Uint32(blob)
-	if int64(n) > int64(len(blob)-4) || string(blob[4:4+n]) != fields[1] {
-		return "", "", fmt.Errorf("ssh wrote a key that isn't the %s it says", fields[1])
-	}
-	sum := sha256.Sum256(blob)
-	return keyType(fields[1]), "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+	return known.hostKey()
 }
 
 // keyType is a key's type as ssh-keygen -l names it.
@@ -314,6 +361,8 @@ func keyType(name string) string {
 		return "ED25519"
 	case name == "sk-ssh-ed25519@openssh.com":
 		return "ED25519-SK"
+	case name == "ssh-mldsa44-ed25519@openssh.com":
+		return "MLDSA44-ED25519"
 	case name == "ssh-rsa":
 		return "RSA"
 	case strings.HasPrefix(name, "ecdsa-sha2-"):

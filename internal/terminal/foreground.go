@@ -58,6 +58,9 @@ func foregroundOf(r io.Reader) (foreground, bool) {
 // signal only from then on, so that none of them signals the board.
 func (f foreground) run(cmd *exec.Cmd) (loud func() error, ran error) {
 	q := quieted(f.found)
+	// The board writes what cmd says from the background, maybe before lend:
+	// under stty tostop, that would stop the board.
+	q.Lflag &^= unix.TOSTOP
 	if err := term.SetState(f.fd, &q); err != nil {
 		return func() error { return restore(f.fd, f.found) }, fmt.Errorf("lend the board's terminal: %w", err)
 	}

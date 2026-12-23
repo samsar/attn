@@ -174,7 +174,7 @@ func (m Model) workBody(w, h int) []string {
 		return wrapped(faint, why, w)
 	}
 	if wv.have && wv.work.Missing {
-		return []string{faint.Render(m.noTranscript(a))}
+		return wrapped(faint, m.noTranscript(a, "attn's copy is in the Transcript tab, without its background work"), w)
 	}
 	if lines, ok := m.listState(wv.have, wv.err, len(wv.work.Items), "background work", "nothing in the background: no subagents, workflows, background commands or jobs in its current conversation"); !ok {
 		return lines

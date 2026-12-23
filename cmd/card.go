@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -176,8 +177,9 @@ func writtenWords(wr model.Written, now time.Time) string {
 }
 
 // printFacts prints what f says since you last looked, one fact a line,
-// each with its source.
-func printFacts(w io.Writer, f model.Facts, now time.Time) {
+// each with its source, or why it can't: t is how the transcript stands, nil
+// when attn can't tell.
+func printFacts(w io.Writer, f model.Facts, t *model.AgentTranscript, now time.Time) {
 	since := "you never looked: from its beginning"
 	if !f.Since.IsZero() {
 		since = "you last looked, " + model.FormatSince(now.Sub(f.Since)) + " ago"
@@ -186,7 +188,11 @@ func printFacts(w io.Writer, f model.Facts, now time.Time) {
 		since += "; its transcript was read from after then"
 	}
 	if f.Missing {
-		fmt.Fprintf(w, "since\t%s; its transcript can't be found\n", since)
+		why := "its transcript can't be found"
+		if t != nil {
+			why = cmp.Or(t.AbsentWords("attn agent log reads attn's copy"), why)
+		}
+		fmt.Fprintf(w, "since\t%s; %s\n", since, why)
 		return
 	}
 	fmt.Fprintf(w, "since\t%s\n", since)

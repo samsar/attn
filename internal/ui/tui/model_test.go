@@ -129,7 +129,11 @@ type fakeAPI struct {
 	// conversation), paged by index, with updates for a read past the end;
 	// transcriptQueries records what was asked. conversations and events are per
 	// agent, events newest first.
-	transcripts       map[string][]model.Record
+	transcripts map[string][]model.Record
+	// copied holds, by transcript, when attn copied and Claude deleted those
+	// read from attn's copy; standing is how every agent's transcript stands.
+	copied            map[string]model.Transcript
+	standing          *model.AgentTranscript
 	updates           map[string][]model.Record
 	transcriptQueries []model.TranscriptQuery
 	transcriptErr     error
@@ -429,6 +433,7 @@ func (f *fakeAPI) Transcript(_ context.Context, id string, q model.TranscriptQue
 	if q.Before == "" {
 		t.End = strconv.Itoa(to)
 	}
+	t.KeptAt, t.DeletedAt = f.copied[key].KeptAt, f.copied[key].DeletedAt
 	return t, nil
 }
 
@@ -647,7 +652,7 @@ func (f *fakeAPI) Agent(_ context.Context, id string) (model.AgentDetail, error)
 			return model.AgentDetail{Agent: a, Conversations: 1, Conversation: 1, HostName: "mbp"}, nil
 		}
 		if a.ID == id {
-			return model.AgentDetail{Agent: a, Conversations: 2, Conversation: 2, HostName: "mbp"}, nil
+			return model.AgentDetail{Agent: a, Conversations: 2, Conversation: 2, HostName: "mbp", Transcript: f.standing}, nil
 		}
 	}
 	return model.AgentDetail{}, &client.APIError{Status: http.StatusNotFound, Problem: model.Problem{Detail: "no agent " + id}}
@@ -919,14 +924,14 @@ func (f *fakeOpener) SignIn(ctx context.Context, host, harness string) (*termina
 	return h, nil
 }
 
-func (f *fakeOpener) Login(ctx context.Context, host, dest string) (*terminal.Handover, error) {
+func (f *fakeOpener) Login(ctx context.Context, l terminal.Login) (*terminal.Handover, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.opened = append(f.opened, strings.TrimSpace("log in "+host+" "+dest))
+	f.opened = append(f.opened, strings.TrimPrefix(l.Command(), "attn host "))
 	if f.inAttnTmux {
 		return nil, terminal.ErrCantOpen
 	}
-	h := terminal.NewLogin(ctx, host, dest, []string{"/bin/sh", "-c", f.logs})
+	h := terminal.NewLogin(ctx, l, []string{"/bin/sh", "-c", f.logs})
 	f.logIns = append(f.logIns, h)
 	return h, nil
 }

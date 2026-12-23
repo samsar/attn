@@ -47,11 +47,16 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 		return []string{faint.Render("reading the transcript…")}
 	case tv.missing && tv.item != "":
 		return []string{faint.Render("nothing of it to read: attn can't find a transcript or output of it, or " + m.harnessWord(a) + " no longer keeps it")}
+	case tv.missing && tv.session != "" && tv.session != a.SessionID:
+		return []string{faint.Render(model.NoEarlierTranscript)}
 	case tv.missing:
-		return []string{faint.Render(m.noTranscript(a))}
-	case len(tv.records) == 0:
-		return []string{faint.Render("nothing to show yet")}
+		return []string{faint.Render(m.noTranscript(a, model.NoCopyNow))}
 	}
+	from := m.copyLines(tv, w)
+	if len(tv.records) == 0 {
+		return append(from, faint.Render("nothing to show yet"))
+	}
+	h = max(h-len(from), 1)
 	rows := make([]string, h)
 	put := func(lines []string, top int) {
 		for i, l := range lines {
@@ -72,7 +77,22 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 		put(lines, top)
 		top += len(lines)
 	}
-	return rows
+	return append(from, rows...)
+}
+
+// copyLines says over tv that it is attn's copy, Claude having deleted the
+// transcript, and that resume's key goes on from it where that is so: of the
+// current conversation of an agent attn can bring back.
+func (m Model) copyLines(tv transcriptView, w int) []string {
+	if tv.keptAt.IsZero() {
+		return nil
+	}
+	resumes := ""
+	if a, ok := m.openAgentNow(); ok && !live(a) && slices.Contains(a.Actions, model.ActionResume) && (tv.session == "" || tv.session == a.SessionID) {
+		resumes = m.keys.says(model.ActionResume, "resumes from it")
+	}
+	words := model.Transcript{KeptAt: tv.keptAt, DeletedAt: tv.deletedAt}.CopyWords(m.now.Local(), resumes)
+	return wrapped(lipgloss.NewStyle().Foreground(m.pal.subtle), words, w)
 }
 
 // recordView is record i of tv, w cells wide: a blank row (except before
@@ -248,9 +268,12 @@ func (m Model) resultLines(r *model.ToolResult, w int, expanded, selected bool) 
 
 // ── Where the transcript sits ──────────────────────────────────────────
 
-// transcriptArea is the cells a transcript has, under the agent view's tabs
-// or a conversation's header.
-func (m Model) transcriptArea() (w, h int) { return m.tabContentSize() }
+// transcriptArea is the cells tv's records have, under the agent view's tabs
+// or a conversation's header, and the line saying it is a copy.
+func (m Model) transcriptArea(tv *transcriptView) (w, h int) {
+	w, h = m.tabContentSize()
+	return w, max(h-len(m.copyLines(*tv, w)), 1)
+}
 
 func (m Model) height(tv *transcriptView, i, w int) int { return len(m.recordView(*tv, i, w)) }
 
@@ -259,7 +282,7 @@ func (m Model) height(tv *transcriptView, i, w int) int { return len(m.recordVie
 // no blank rows above the first record, nor below the last while earlier
 // records could fill them.
 func (m *Model) placeTranscript(tv *transcriptView) {
-	w, h := m.transcriptArea()
+	w, h := m.transcriptArea(tv)
 	n := len(tv.records)
 	if n == 0 || h <= 0 {
 		tv.sel, tv.off = 0, 0
@@ -301,7 +324,7 @@ func (m Model) rowsAround(tv *transcriptView, i, step, w, limit int) int {
 // placed as placeTranscript does. Reaching the last record's end follows;
 // moving up stops following.
 func (m *Model) scrollTranscript(tv *transcriptView, d int) {
-	w, h := m.transcriptArea()
+	w, h := m.transcriptArea(tv)
 	n := len(tv.records)
 	if n == 0 {
 		return
@@ -343,7 +366,7 @@ func (m *Model) scrollTranscript(tv *transcriptView, d int) {
 // (landing). When the screen already shows that end, it selects the last
 // record (following) or the first. Moving up stops following.
 func (m *Model) pageTranscript(tv *transcriptView, d int) {
-	w, h := m.transcriptArea()
+	w, h := m.transcriptArea(tv)
 	n := len(tv.records)
 	if n == 0 || h <= 0 {
 		return

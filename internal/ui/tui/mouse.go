@@ -248,8 +248,8 @@ func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
 // clickTranscript selects the record at row y, or, on the selected one, shows
 // its whole output or folds it.
 func (m *Model) clickTranscript(tv *transcriptView, y int) {
-	w, _ := m.transcriptArea()
-	i, top, ok := m.recordAt(tv, y, w)
+	w, _ := m.transcriptArea(tv)
+	i, top, ok := m.recordAt(tv, y-len(m.copyLines(*tv, w)), w)
 	switch {
 	case !ok:
 		return

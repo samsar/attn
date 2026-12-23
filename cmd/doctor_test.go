@@ -43,7 +43,7 @@ func TestDoctorJSON(t *testing.T) {
 			t.Errorf("a finding: %+v", f)
 		}
 	}
-	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
+	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "transcripts", "transcripts", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
 		t.Errorf("topics %q, want %q: no chief, errands or hosts with no daemon", topics, want)
 	}
 	if i := slices.Index(topics, "signin"); d.Findings[i].Verdict != model.VerdictFail {
@@ -75,8 +75,8 @@ func TestDoctorJSONInTime(t *testing.T) {
 		topics = append(topics, f.Topic)
 	}
 	want := model.Finding{Verdict: model.VerdictWarn, Topic: "signin", Text: "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
-	if !slices.Contains(d.Findings, want) || len(topics) != 9 {
-		t.Errorf("findings %+v, want the 9 with %+v", d.Findings, want)
+	if !slices.Contains(d.Findings, want) || len(topics) != 11 {
+		t.Errorf("findings %+v, want the 11 with %+v", d.Findings, want)
 	}
 	if left := c.tmux.findLeft; left <= 0 || left > jsonTimeout {
 		t.Errorf("tmux found with %s left, want at most %s", left, jsonTimeout)
@@ -104,10 +104,10 @@ func TestDoctorSignIn(t *testing.T) {
 		want      string
 		code      int
 	}{
-		{name: "signed in", want: "✓ signin     signed in (claude.ai)\n"},
-		{name: "signed out", signedOut: true, want: "✗ signin     not signed in: claude auth login signs it in\n", code: exitFailure},
+		{name: "signed in", want: "✓ signin       signed in (claude.ai)\n"},
+		{name: "signed out", signedOut: true, want: "✗ signin       not signed in: claude auth login signs it in\n", code: exitFailure},
 		{name: "an answer it can't read", authErr: errors.New("claude auth status says nothing attn reads of the sign-in"),
-			want: "! signin     can't tell: claude auth status says nothing attn reads of the sign-in\n"},
+			want: "! signin       can't tell: claude auth status says nothing attn reads of the sign-in\n"},
 		{name: "no claude", noClaude: true, code: exitFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,14 +142,14 @@ func TestDoctorChief(t *testing.T) {
 		want    []string
 	}{
 		{"off", model.ChiefSetting{Off: true}, "", []string{
-			"✓ chief      off: config.yaml says chief: off\n",
-			"✓ errands    off, since the chief is\n",
+			"✓ chief        off: config.yaml says chief: off\n",
+			"✓ errands      off, since the chief is\n",
 		}},
 		{"can't start", model.ChiefSetting{}, "Claude 2.1.200 is too old for the desk: upgrade it", []string{
-			"! chief      can't start: Claude 2.1.200 is too old for the desk: upgrade it\n",
+			"! chief        can't start: Claude 2.1.200 is too old for the desk: upgrade it\n",
 		}},
 		{"not running", model.ChiefSetting{}, "", []string{
-			"✓ chief      not running; attn chief starts it, on claude\n",
+			"✓ chief        not running; attn chief starts it, on claude\n",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -254,10 +254,10 @@ func TestDoctorHosts(t *testing.T) {
 		want  string
 	}{
 		{"none", heldHosts{local}, ""},
-		{"all connected", heldHosts{local, vm, box}, "✓ hosts      vm connected; box connected\n"},
-		{"one offline", heldHosts{local, vm, offline}, "! hosts      box offline since 14:02:03: it exited: "},
-		{"two down", heldHosts{local, refused, offline}, "! hosts      vm refused: another attn's node; box offline since 14:02:03: it exited"},
-		{"six down", many, "! hosts      h1 offline since 14:02:03: it exited: "},
+		{"all connected", heldHosts{local, vm, box}, "✓ hosts        vm connected; box connected\n"},
+		{"one offline", heldHosts{local, vm, offline}, "! hosts        box offline since 14:02:03: it exited: "},
+		{"two down", heldHosts{local, refused, offline}, "! hosts        vm refused: another attn's node; box offline since 14:02:03: it exited"},
+		{"six down", many, "! hosts        h1 offline since 14:02:03: it exited: "},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := doctorCLI(t)
@@ -284,7 +284,7 @@ func TestDoctorHosts(t *testing.T) {
 			}
 			switch tt.name {
 			case "one offline":
-				why, _, _ := strings.Cut(strings.TrimPrefix(line, "! hosts      "), "; attn doctor")
+				why, _, _ := strings.Cut(strings.TrimPrefix(line, "! hosts        "), "; attn doctor")
 				if n := len([]rune(why)); n > maxHostRunes || !strings.HasSuffix(line, "; attn doctor --host box says more\n") {
 					t.Errorf("one host down, %d runes: %q", n, line)
 				}
@@ -293,7 +293,7 @@ func TestDoctorHosts(t *testing.T) {
 					t.Errorf("two down: %q", line)
 				}
 			case "six down":
-				text := strings.TrimSuffix(strings.TrimPrefix(line, "! hosts      "), "\n")
+				text := strings.TrimSuffix(strings.TrimPrefix(line, "! hosts        "), "\n")
 				if n := len([]rune(text)); n > model.MaxFindingRunes || strings.Contains(text, "h5") ||
 					!strings.HasSuffix(text, "; and 2 more not connected; attn doctor --host <name> says more of each") {
 					t.Errorf("six down, %d runes: %q", n, text)
@@ -360,9 +360,9 @@ func TestDoctorHostsOpenCode(t *testing.T) {
 		}
 	}
 	want := []string{
-		"✓ opencode   vm: OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it",
-		"✓ opencode   lab: OpenCode · not installed",
-		"! opencode   bare: OpenCode 2.6.7 · no account connected, and no model to run: attn host signin bare --harness opencode · attn's plugin goes in as an agent starts",
+		"✓ opencode     vm: OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it",
+		"✓ opencode     lab: OpenCode · not installed",
+		"! opencode     bare: OpenCode 2.6.7 · no account connected, and no model to run: attn host signin bare --harness opencode · attn's plugin goes in as an agent starts",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("printed %q, want %q", got, want)

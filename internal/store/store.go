@@ -421,7 +421,8 @@ type Store interface {
 	// ConversationAgents maps every conversation's session id to its agent.
 	ConversationAgents(ctx context.Context) (map[string]string, error)
 	// TokenConversations returns the conversations of agents on host, with
-	// their agents' harnesses and folders, for the token reader.
+	// their agents' harnesses and folders, for the token reader and the
+	// transcripts attn keeps.
 	// TranscriptReads returns its position in each file it read, and
 	// TokenSessions the conversations whose tokens attn keeps, whether or
 	// not their files still exist.
@@ -436,6 +437,7 @@ type Store interface {
 	Looks(ctx context.Context) (Looks, error)
 	Asks
 	Proposals
+	KeptTranscripts
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
 	// irreversible change, and returns the copy's path.
@@ -482,6 +484,10 @@ type Tx interface {
 	// errands become into's, and so does its card if into's was never
 	// written; from is then deleted. An agent never merges into itself.
 	MergeAgent(from, into string) error
+	// PutKeptTranscript stores k in place of what was kept of its
+	// conversation, and DropKeptTranscript forgets sessionID's.
+	PutKeptTranscript(k KeptTranscript) error
+	DropKeptTranscript(sessionID string) error
 	// PutConversation records that sessionID belongs to agentID, unless it
 	// already belongs to an agent.
 	PutConversation(sessionID, agentID string, at time.Time) error
@@ -596,7 +602,39 @@ type TranscriptRead struct {
 	SkippedLines int64
 }
 
-// TokenConversation is a conversation the token reader reads: its session
+// KeptTranscripts are the copies attn keeps of transcripts that Claude Code
+// deletes; their files are in the home's transcripts folder.
+type KeptTranscripts interface {
+	// Kept returns every copy's record, by session id.
+	Kept(ctx context.Context) ([]KeptTranscript, error)
+	// KeptOf returns the copy of sessionID's transcript, or ErrNotFound.
+	KeptOf(ctx context.Context, sessionID string) (KeptTranscript, error)
+}
+
+// KeptTranscript is attn's copy of a conversation's transcript.
+type KeptTranscript struct {
+	SessionID string
+	AgentID   string
+	// Dir is the folder under Claude's projects/ that held the transcript,
+	// where a restore puts it back: Claude shortens a long folder's name with
+	// a hash attn can't work out again.
+	Dir string
+	// Bytes and SHA256 are the transcript's size and hash, StoredBytes the
+	// compressed copy's size.
+	Bytes       int64
+	StoredBytes int64
+	SHA256      string
+	// SourceTime is the transcript's mtime as it was copied, to the
+	// nanosecond: with Bytes, it tells whether Claude has written to it since.
+	SourceTime time.Time
+	KeptAt     time.Time
+	// GoneAt is when attn found that Claude had deleted the transcript, and
+	// RestoredAt when a resume last put it back; zero for neither.
+	GoneAt     time.Time
+	RestoredAt time.Time
+}
+
+// TokenConversation is a conversation whose files attn reads: its session
 // id, and its agent's id, harness and folder, where the harness keeps its
 // transcript.
 type TokenConversation struct {

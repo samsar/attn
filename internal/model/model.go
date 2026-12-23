@@ -379,6 +379,8 @@ type Status struct {
 	Harnesses []HarnessStatus `json:"harnesses"`
 	// Tokens is absent from a daemon that runs no token reader.
 	Tokens *TokensStatus `json:"tokens,omitempty"`
+	// Transcripts is absent from a daemon that keeps no transcripts.
+	Transcripts *TranscriptsStatus `json:"transcripts,omitempty"`
 	// Clients is the clients heard from in the last hour on another build,
 	// most recent first, such as an attn mcp left on an older build.
 	Clients []ClientBuild `json:"clients,omitempty"`

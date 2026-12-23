@@ -32,6 +32,14 @@ var (
 	// were it to ask you: for a password, a key's passphrase, a one-time
 	// code. A failure that is one is ErrNeedsYou too.
 	ErrLogin = errors.New("ssh can't log in by itself")
+	// ErrTooManyKeys means the host cut ssh off as it offered one key after
+	// another, before it could be let in or ask you: only a login that offers
+	// none gets as far. A failure that is one is ErrLogin too.
+	ErrTooManyKeys = errors.New("ssh offers the host more keys than it allows")
+	// ErrKeyChanged means ssh refuses the host's key as another than the one
+	// you trust: attn host key shows both, and replaces it where you say so. A
+	// failure that is one is ErrNeedsYou too.
+	ErrKeyChanged = errors.New("the host's key changed")
 	// ErrNoAttn means attn isn't where a connection looks for it on its
 	// host. A host attn puts itself on is repaired where its install says
 	// attn was there; else it stays offline, saying so.
@@ -175,11 +183,10 @@ type Remote struct {
 	state    model.HostState
 	since    time.Time
 	why      string
-	// needsLogin is set while the last dial failed for a login (ErrLogin).
-	needsLogin bool
-	hello      *Hello // the last handshake, refused or not, cleaned
-	skew       time.Duration
-	watched    bool
+	needs    needs  // what the last dial failed for the want of
+	hello    *Hello // the last handshake, refused or not, cleaned
+	skew     time.Duration
+	watched  bool
 	// heldSince is when the control plane last stopped being shown the
 	// host's runs (or when attn began to reach it): the time its agents
 	// show as offline since, including while a reconnected stream catches
@@ -193,6 +200,15 @@ type Remote struct {
 	// is set once one succeeded, until the host connects.
 	upgrade  *model.HostUpgrade
 	upgraded bool
+}
+
+// needs is what only you can do for a dial that failed: log ssh in
+// (ErrLogin), offering no key (ErrTooManyKeys), or replace the host's key
+// (ErrKeyChanged).
+type needs struct{ login, noKeys, newKey bool }
+
+func needsOf(err error) needs {
+	return needs{login: errors.Is(err, ErrLogin), noKeys: errors.Is(err, ErrTooManyKeys), newKey: errors.Is(err, ErrKeyChanged)}
 }
 
 // NewRemote returns a Remote in the connecting state; Run connects it.
@@ -230,7 +246,7 @@ func (r *Remote) Status() model.Host {
 	h := model.Host{Name: r.opts.Name, Kind: r.opts.Kind, State: r.state, Since: r.since, SSH: r.opts.SSH, Provider: r.opts.Provider,
 		Machine: r.opts.Machine, MachineState: r.opts.MachineState}
 	if r.state != model.HostConnected {
-		h.Why, h.NeedsLogin = r.why, r.needsLogin
+		h.Why, h.NeedsLogin, h.TooManyKeys, h.KeyChanged = r.why, r.needs.login, r.needs.noKeys, r.needs.newKey
 	}
 	if r.hello != nil {
 		h.Node = &model.HostNode{
@@ -299,6 +315,7 @@ func (r *Remote) Run(ctx context.Context) error {
 	backoff := r.opts.MinBackoff
 	for {
 		drain(r.wake) // this dial is the one asked for
+		dialed := time.Now()
 		err := r.session(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -329,21 +346,38 @@ func (r *Remote) Run(ctx context.Context) error {
 			backoff = min(2*backoff, r.opts.MaxBackoff)
 			r.drop(model.HostOffline, err)
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-r.wake:
-			timer.Stop()
-		case <-timer.C:
+		if err := r.waitToDial(ctx, wait, dialed); err != nil {
+			return err
 		}
 	}
 }
 
+// waitToDial waits out wait, or, once Redial asks, only until MinBackoff
+// after the last dial began (dialed), so however often it asks, the host
+// isn't dialed over and over.
+func (r *Remote) waitToDial(ctx context.Context, wait time.Duration, dialed time.Time) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	case <-r.wake:
+		timer.Reset(time.Until(dialed.Add(r.opts.MinBackoff)))
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // Redial has Run dial the host at once where it waits to, as once you
-// logged ssh in to it. Asked while a dial is under way, it dials once more
-// where that one fails; a connected host is left as it is.
+// logged ssh in to it, though no sooner than MinBackoff after the last dial
+// began. Asked while a dial is under way, it dials once more where that one
+// fails; a connected host is left as it is.
 func (r *Remote) Redial() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -726,7 +760,7 @@ func (r *Remote) read(ctx context.Context, conn *Conn, connect bool) error {
 	case r.conn == conn:
 	case connect:
 		r.conn, r.state, r.since, r.why = conn, model.HostConnected, time.Now(), ""
-		r.needsLogin, r.upgrade, r.upgraded = false, nil, false
+		r.needs, r.upgrade, r.upgraded = needs{}, nil, false
 		drain(r.wake)
 		r.connChanged()
 		r.log.Info("host connected")
@@ -751,8 +785,7 @@ func (r *Remote) drop(state model.HostState, err error) {
 		why = textutil.Clean(err.Error(), maxWhyRunes)
 	}
 	r.mu.Lock()
-	was, asked := r.state, r.needsLogin
-	needs := errors.Is(err, ErrLogin)
+	was, asked, asks := r.state, r.needs, needsOf(err)
 	if r.conn != nil {
 		r.conn = nil
 		r.connChanged()
@@ -768,7 +801,7 @@ func (r *Remote) drop(state model.HostState, err error) {
 	case was != state:
 		r.since = now
 	}
-	r.state, r.why, r.needsLogin, r.logs = state, why, needs, logs{}
+	r.state, r.why, r.needs, r.logs = state, why, asks, logs{}
 	if r.upgrade != nil && r.upgrade.Failed == "" && state != model.HostUpgrading {
 		r.upgrade, r.upgraded = nil, false
 	}
@@ -776,7 +809,7 @@ func (r *Remote) drop(state model.HostState, err error) {
 	switch {
 	case was == model.HostConnected:
 		r.log.Warn("host stopped answering", "why", why)
-	case was != state, needs && !asked:
+	case was != state, asks != asked && asks != needs{}:
 		r.log.Warn("host isn't answering", "state", state, "why", why)
 	default:
 		r.log.Debug("host still isn't answering", "state", state, "why", why)

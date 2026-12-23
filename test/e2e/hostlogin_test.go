@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,8 +34,10 @@ const loginBack = 2 * time.Second
 // needs one again, which N does, ctrl+c leaving it, and attn host login in a
 // terminal too, the daemon dialing the host at once either way. Then a key
 // with a passphrase, and an ssh agent of the test's: unlocked once, attn
-// logs in by itself from then on. Neither password nor passphrase reaches
-// attn's home, there or here, a command line or the terminal.
+// logs in by itself from then on. Last, an agent holding more keys than the
+// host allows, which cuts ssh off before it could ask: A and N log in
+// offering none. Neither password nor passphrase reaches attn's home, there
+// or here, a command line or the terminal.
 func TestAHostThatAsks(t *testing.T) {
 	boardOnMacOS(t)
 	arch := os.Getenv(sshLinuxEnv)
@@ -53,7 +56,7 @@ func TestAHostThatAsks(t *testing.T) {
 	writeFile(t, s.config, host+"  IdentityFile none\n  IdentityAgent none\n  PubkeyAuthentication no\n")
 	before := s.homeListing(t)
 	b := s.hostsBoard(t)
-	addAsks(t, b)
+	addAsks(t, b, "needs you: ssh can't log in to box by itself", "logs in and tries again")
 	b.send(t, "A")
 	b.waitFor(t, "ssh asking in the board's place", asksIn("box", "dev@attn-test-box's password:"))
 	b.send(t, wrong+"\r")
@@ -102,12 +105,12 @@ func TestAHostThatAsks(t *testing.T) {
 	// A key with a passphrase, which attn's own ssh can't unlock, and an
 	// agent that holds nothing yet.
 	key := s.lockedKey(t, passphrase)
-	s.env = append(s.env, "SSH_AUTH_SOCK="+ownAgent(t))
+	s.env = append(s.env, "SSH_AUTH_SOCK="+ownAgent(t, 0))
 	before = s.homeListing(t)
 	stopDaemon(t, s.bin, s.env, s.h, daemonPID(t, s.h))
 	writeFile(t, s.config, host+"  IdentityFile "+key+"\n  PasswordAuthentication no\n")
 	b = s.hostsBoard(t)
-	addAsks(t, b)
+	addAsks(t, b, "needs you: ssh can't log in to box by itself", "logs in and tries again")
 	b.send(t, "A")
 	b.waitFor(t, "ssh asking for the passphrase", asksIn("box", "Enter passphrase for key '"))
 	b.send(t, passphrase+"\r")
@@ -121,6 +124,27 @@ func TestAHostThatAsks(t *testing.T) {
 	if n := s.logged(t, "host login"); n != 5 {
 		t.Errorf("%d logins logged, want five: none of them attn's own", n)
 	}
+	quitsClean(t, b, secrets)
+	s.keepsNoSecrets(t, secrets)
+	s.remove(t, before)
+
+	s.env = append(s.env, "SSH_AUTH_SOCK="+ownAgent(t, 8))
+	before = s.homeListing(t)
+	stopDaemon(t, s.bin, s.env, s.h, daemonPID(t, s.h))
+	writeFile(t, s.config, strings.Replace(host, "IdentitiesOnly yes", "IdentitiesOnly no", 1))
+	b = s.hostsBoard(t)
+	addAsks(t, b, "needs you: ssh offers box more keys than it allows", "logs in, offering it none of your keys, and tries again")
+	b.send(t, "A")
+	b.waitFor(t, "ssh asking for the password, no key offered", asksIn("box", "'s password:"))
+	b.send(t, password+"\r")
+	b.waitRow(t, "box", "adding")
+	s.added(t, b)
+	s.endMaster(t)
+	b.waitRow(t, "box", "offline", "needs a login")
+	b.send(t, "N")
+	b.waitFor(t, "ssh asking for the login, no key offered", asksIn("box", "'s password:"))
+	b.send(t, password+"\r")
+	b.waitFor(t, "box connected", showsAll("box connected: N starts an agent there"))
 	quitsClean(t, b, secrets)
 	s.keepsNoSecrets(t, secrets)
 	s.remove(t, before)
@@ -151,20 +175,20 @@ func (s *sshBox) hostsBoard(t *testing.T) *attached {
 	return b
 }
 
-// addAsks adds box by ssh in the board's form, which fails for a login:
-// its row, status bar and details say so, and that A logs in.
-func addAsks(t *testing.T, b *attached) {
+// addAsks adds box by ssh in the board's form, which fails for a login, as
+// why says: its row, status bar and details say so, and what A does (fix).
+func addAsks(t *testing.T, b *attached, why, fix string) {
 	t.Helper()
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host"))
 	b.send(t, "box\t\x1b[C\tbox")
 	b.waitFor(t, "the form by ssh", showsAll("‹ one you reach by ssh ›", "destination box"))
 	b.send(t, "\r")
-	b.waitRow(t, "box", "failed", "needs you: ssh can't log in to box by itself")
+	b.waitRow(t, "box", "failed", why)
 	b.waitFor(t, "the status bar", showsAll("A log in"))
 	b.waitFor(t, "the toast to go", func(screen string) bool { return !strings.Contains(screen, "Couldn't add box") })
 	b.send(t, "d")
-	b.waitFor(t, "its details", showsAll("fix A, with box selected, logs in and tries again"))
+	b.waitFor(t, "its details", showsAll("fix A, with box selected, "+fix))
 	b.send(t, "\x1b")
 	b.waitRow(t, "box", "failed")
 }
@@ -317,9 +341,9 @@ func (s *sshBox) lockedKey(t *testing.T, passphrase string) string {
 	return key
 }
 
-// ownAgent runs an ssh-agent of the test's own until it ends, and returns its
-// socket.
-func ownAgent(t *testing.T) string {
+// ownAgent runs an ssh-agent of the test's own until it ends, holding as many
+// new keys as asked, which no host takes, and returns its socket.
+func ownAgent(t *testing.T, keys int) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "attn")
 	if err != nil {
@@ -339,6 +363,16 @@ func ownAgent(t *testing.T) string {
 		_, err := os.Stat(socket)
 		return err == nil
 	})
+	for i := range keys {
+		key := filepath.Join(dir, "key"+strconv.Itoa(i))
+		for _, argv := range [][]string{{"ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "attn-test", "-f", key}, {"ssh-add", "-q", key}} {
+			cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+			cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+socket)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", argv[0], err, out)
+			}
+		}
+	}
 	return socket
 }
 

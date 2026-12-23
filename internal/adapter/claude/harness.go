@@ -35,6 +35,7 @@ var (
 	_ harness.Restarts    = (*Adapter)(nil)
 	_ harness.Moves       = (*Adapter)(nil)
 	_ harness.Replies     = (*Adapter)(nil)
+	_ harness.Deletes     = (*Adapter)(nil)
 )
 
 func (*Adapter) ID() string { return ID }

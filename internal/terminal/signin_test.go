@@ -153,8 +153,9 @@ func TestSignInCantStart(t *testing.T) {
 func TestSSHWhy(t *testing.T) {
 	const user, addr = "k3y-s3cret", "vm-0a1b2c.example.invalid"
 	for said, want := range map[string]string{
-		user + "@" + addr + ": Permission denied (publickey).":                                 "ssh can't log in to sb6 by itself: attn host login sb6 asks you",
-		"Received disconnect from 192.0.2.7 port 22:2: Too many authentication failures":       "ssh can't log in to sb6 by itself: attn host login sb6 asks you",
+		user + "@" + addr + ": Permission denied (publickey).": "ssh can't log in to sb6 by itself: attn host login sb6 asks you",
+		"Received disconnect from 192.0.2.7 port 22:2: Too many authentication failures": "ssh offers sb6 more keys than it allows: set IdentitiesOnly yes for it in your ssh config, " +
+			"or attn host login sb6 --no-keys asks you",
 		"ssh: Could not resolve hostname " + addr + ": nodename nor servname provided":         "ssh couldn't reach sb6: no such address",
 		"ssh: connect to host " + addr + " port 22: Connection refused":                        "ssh couldn't reach sb6: the connection was refused",
 		"ssh: connect to host " + addr + " port 22: Operation timed out":                       "ssh couldn't reach sb6: it didn't answer in time",

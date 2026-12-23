@@ -85,12 +85,13 @@ func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome str
 // global config, under userHome unless CLAUDE_CONFIG_DIR says otherwise.
 func claudeAdapter(inst config.Install, h home.Home, userHome string, log *slog.Logger) *claude.Adapter {
 	return claude.New(claude.Config{
-		ClaudeBin: inst.Path,
-		ConfigDir: inst.Home,
-		WorkDir:   h.Path,
-		Env:       os.Environ(),
-		Settings:  filepath.Join(inst.Home, "settings.json"),
-		UsageFile: claude.GlobalConfig(os.Getenv, userHome),
-		Log:       log,
+		ClaudeBin:  inst.Path,
+		ConfigDir:  inst.Home,
+		ManagedDir: claude.ManagedDir(),
+		WorkDir:    h.Path,
+		Env:        os.Environ(),
+		Settings:   filepath.Join(inst.Home, "settings.json"),
+		UsageFile:  claude.GlobalConfig(os.Getenv, userHome),
+		Log:        log,
 	})
 }

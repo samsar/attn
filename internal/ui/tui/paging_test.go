@@ -574,7 +574,7 @@ type laidEnd struct {
 }
 
 func layEnd(m Model, tv transcriptView) laidEnd {
-	w, _ := m.transcriptArea()
+	w, _ := m.transcriptArea(&tv)
 	var l laidEnd
 	for i := range tv.records {
 		if i == tv.sel {
@@ -709,7 +709,7 @@ func pagedRecords(n int) []model.Record {
 func pageTranscript(t *testing.T, what string, m Model, k string, tv func(Model) transcriptView, kinds map[string]int) Model {
 	t.Helper()
 	d := map[string]int{"ctrl+f": 1, "pgdown": 1, "ctrl+b": -1, "pgup": -1}[k]
-	_, h := m.transcriptArea()
+	_, h := m.transcriptArea(&m.open.transcript)
 	l := layEnd(m, tv(m))
 	seen := make([]bool, len(l.lines))
 	for range len(l.lines) + 1 {
@@ -802,7 +802,7 @@ func TestTranscriptPagesAtRandom(t *testing.T) {
 	for _, size := range [][2]int{{120, 32}, {100, 16}, {90, 12}} {
 		for seed := range uint64(6) {
 			m, api := apiModel(t, cardFixture(t), size[0], size[1])
-			_, h := m.transcriptArea()
+			_, h := m.transcriptArea(&m.open.transcript)
 			a := m.board.Columns[0].Rows[1]
 			api.transcripts = map[string][]model.Record{transcriptKey(a.ID, ""): randomRecords(seed, 40, h)}
 			m = pressAll(t, m, "j", "t", "g")

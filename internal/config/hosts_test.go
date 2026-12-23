@@ -174,7 +174,7 @@ func TestReadHosts(t *testing.T) {
 	write("keys:\n  no_such_binding: A\ncolors: dark\nhosts:\n  box:\n    exec: [ssh, box]\n")
 	hosts, unread, problems := readHosts(path)
 	if len(hosts) != 1 || hosts[0].Name != "box" || unread != nil || len(problems) != 1 || problems[0] != (model.ConfigProblem{Line: 3, Column: 1,
-		Message: `there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, hosts: and ask_star:`}) {
+		Message: `there is no setting "colors": config.yaml has keys:, mouse:, theme:, status_line:, view:, harnesses:, chief:, transcripts:, hosts: and ask_star:`}) {
 		t.Errorf("a problem elsewhere: %+v, unread %v, %v", hosts, unread, problems)
 	}
 	if err := os.Chmod(path, 0); err != nil {
@@ -183,5 +183,24 @@ func TestReadHosts(t *testing.T) {
 	if hosts, unread, problems := readHosts(path); hosts != nil || unread == nil || !strings.HasPrefix(unread.Message, "attn can't read it: ") ||
 		len(problems) != 1 {
 		t.Errorf("a file it can't read: %+v, unread %v, %v", hosts, unread, problems)
+	}
+}
+
+// The host of a destination is it without its user, or the ssh:// of one
+// written so: what you type to say you mean it.
+func TestDestinationHost(t *testing.T) {
+	for dest, want := range map[string]string{
+		"vm.example":                  "vm.example",
+		"box":                         "box",
+		"dev@vm.example":              "vm.example",
+		"vm+box@vm.exe.xyz":           "vm.exe.xyz",
+		"dev@corp@vm.example":         "vm.example",
+		"ssh://dev@vm.example:2222":   "vm.example:2222",
+		"ssh://vm.example/":           "vm.example",
+		"ssh://dev@[2001:db8::7]:222": "[2001:db8::7]:222",
+	} {
+		if got := DestinationHost(dest); got != want {
+			t.Errorf("%s: %q, want %q", dest, got, want)
+		}
 	}
 }

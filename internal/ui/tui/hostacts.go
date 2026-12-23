@@ -27,6 +27,8 @@ type hostVerb struct {
 	name, command string
 	label         string
 	doing, done   string
+	// of is what of the host it is done to ('s key), "" for the host itself.
+	of string
 	// took begins what the command says once the provider took the verb, the
 	// wait for the host to stand as asked being all that is left, and begins
 	// none of the ways it can stand then; "" for a command that says nothing
@@ -47,11 +49,13 @@ const cutOffGrace = 2 * time.Second
 
 // hostAct is what the board does to a host now: since when, what its
 // command has said, the provider and machine, and how many agents were
-// working there as it began.
+// working there as it began; key is the fingerprint of the host key it
+// trusts, for the one that replaces it (hostkey.go).
 type hostAct struct {
 	verb              hostVerb
 	host              string
 	provider, machine string
+	key               string
 	since             time.Time
 	working           int
 	said              heard
@@ -92,11 +96,20 @@ func (a hostAct) args() []string {
 	if a.verb == destroyVerb {
 		args = append(args, "--machine="+a.machine, "--yes", "--end")
 	}
+	if a.key != "" {
+		args = append(args, "--replace-host-key", a.key)
+	}
 	return args
 }
 
-// taken reports whether the provider took a's verb, so cutting its command
-// off loses no more than the wait.
+// what is what a is done to: its host, or the host's key.
+func (a hostAct) what() string { return a.host + a.verb.of }
+
+// loosable reports whether cutting a's command off now loses no more than a
+// wait: the provider took its verb, or it only looks.
+func (a hostAct) loosable(s heard) bool { return a.verb == checkKeyVerb || a.taken(s) }
+
+// taken reports whether the provider took a's verb.
 func (a hostAct) taken(s heard) bool {
 	return a.verb.took != "" && slices.ContainsFunc(s.lines, func(l string) bool { return strings.HasPrefix(l, a.verb.took) })
 }
@@ -111,13 +124,13 @@ func (d *hostRunner) startAct(a hostAct) (*actRun, error) {
 	return d.act, nil
 }
 
-// cutOff lets the command finish, for cutOffWait at most, and only until the
-// provider took its verb where a wait is all that is left; then it is
+// cutOff lets the command finish, for cutOffWait at most, and only until
+// cutting it off loses nothing but a wait (loosable); then it is
 // interrupted, and killed if it still runs after cutOffGrace.
 func (r *actRun) cutOff(say func(string)) error {
 	a, cut := r.act, false
 	var err error
-	r.await(cutOffWait, a.taken, func() { say(a.verb.doing + " " + a.host + ", which may take " + cutOffWait.String()) })
+	r.await(cutOffWait, a.loosable, func() { say(a.verb.doing + " " + a.what() + ", which may take " + cutOffWait.String()) })
 	if !r.over() {
 		cut, err = true, r.child.Interrupt()
 		if !r.await(cutOffGrace, nil, func() {}) {
@@ -143,20 +156,24 @@ func (r *childRun) over() bool {
 // left its host; cut is whether it was cut off, and so didn't get to say.
 func (a hostAct) leftWords(said heard, err error, cut bool) string {
 	switch {
+	case a.verb == checkKeyVerb:
+		return a.what() + " was being " + a.verb.done + ": nothing changed"
 	case err == nil && a.verb == destroyVerb && !said.destroyed():
 		return a.unlisted()
+	case err == nil && a.verb == replaceKeyVerb && !said.replacedKey():
+		return a.host + ": " + said.last
 	case err == nil:
-		return a.host + " was " + a.verb.done
+		return a.what() + " was " + a.verb.done
 	case a.taken(said) && a.verb == resumeVerb:
 		return a.host + " is starting: attn host list says once it's connected"
 	case a.taken(said):
 		return a.host + " was " + a.verb.done
 	case !cut:
-		return "couldn't " + strings.ToLower(a.verb.label) + " " + a.host + ": " + cmp.Or(said.why, cleanErr(err))
+		return "couldn't " + strings.ToLower(a.verb.label) + " " + a.what() + ": " + cmp.Or(said.why, cleanErr(err))
 	case a.verb == destroyVerb:
 		return a.host + " was being destroyed and was cut off: attn host destroy " + a.host + " again finishes it"
 	}
-	return a.host + " was being " + a.verb.done + " and was cut off: attn host list says how it stands"
+	return a.what() + " was being " + a.verb.done + " and was cut off: attn host list says how it stands"
 }
 
 // ── Asking ──────────────────────────────────────────────────────────────
@@ -172,7 +189,7 @@ func (m Model) cantChangeHosts(do, key string) string {
 	case adding != "":
 		return "Still adding " + adding + ": one host at a time"
 	case m.act != nil:
-		return "Still " + m.act.verb.doing + " " + m.act.host + ": one host at a time"
+		return "Still " + m.act.verb.doing + " " + m.act.what() + ": one host at a time"
 	case !m.disconnectedAt.IsZero():
 		return "The daemon is out of reach: " + key + " works once it's back"
 	}
@@ -248,7 +265,7 @@ func (m Model) onHostVerb(v hostVerb) (tea.Model, tea.Cmd) {
 		m.destroying = &hostAct{verb: v, host: r.Name, provider: r.Provider, machine: r.Machine}
 		return m, nil
 	}
-	return m.startAct(v, r.Host)
+	return m.startVerb(v, r.Host)
 }
 
 // onDestroyKey takes y alone as yes, as nothing brings a machine back, and
@@ -275,7 +292,7 @@ func (m Model) onDestroyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastErr, why)
 		return m, nil
 	}
-	return m.startAct(destroyVerb, r.Host)
+	return m.startVerb(destroyVerb, r.Host)
 }
 
 // closeStaleQuestion closes the question whether to destroy a host that has
@@ -309,17 +326,23 @@ func (m Model) hostNamed(name string) (hostRow, bool) {
 
 // ── Running ─────────────────────────────────────────────────────────────
 
-// startAct does v to h: its command starts, and its row says so. A host
-// destroyed leaves the hosts, so its agents and details give way to them.
-func (m Model) startAct(v hostVerb, h model.Host) (tea.Model, tea.Cmd) {
-	a := hostAct{verb: v, host: h.Name, provider: h.Provider, machine: h.Machine, since: m.now, working: tally(m.agentsOn(h.Name)).Running}
+// startVerb does v to h, a provider's host.
+func (m Model) startVerb(v hostVerb, h model.Host) (tea.Model, tea.Cmd) {
+	return m.startAct(hostAct{verb: v, host: h.Name, provider: h.Provider, machine: h.Machine, working: tally(m.agentsOn(h.Name)).Running})
+}
+
+// startAct does a, from now: its command starts, and its host's row says so.
+// A host destroyed leaves the hosts, so its agents and details give way to
+// them.
+func (m Model) startAct(a hostAct) (tea.Model, tea.Cmd) {
+	a.since = m.now
 	run, err := m.runs.startAct(a)
 	if err != nil {
-		m.addToast(toastErr, "Couldn't "+strings.ToLower(v.label)+" "+h.Name+": "+cleanErr(err))
+		m.addToast(toastErr, "Couldn't "+strings.ToLower(a.verb.label)+" "+a.what()+": "+cleanErr(err))
 		return m, nil
 	}
 	m.act = &a
-	if v == destroyVerb {
+	if a.verb == destroyVerb {
 		m.hostView.level = hostsLevel
 	}
 	return m, run.next
@@ -345,6 +368,9 @@ func (m Model) onActHeld(msg actHeldMsg) (tea.Model, tea.Cmd) {
 	run, a := msg.run, msg.run.act
 	m.runs.act, m.act = nil, nil
 	m.takeRead(msg.hostsRead)
+	if a.verb == checkKeyVerb || a.verb == replaceKeyVerb {
+		return m.onKeyAct(run)
+	}
 	said := run.said.read()
 	if run.err == nil && a.verb == destroyVerb && !said.destroyed() {
 		m.addToast(toastErr, a.unlisted())
@@ -411,6 +437,10 @@ func (m Model) resumesIt(host, does string) string {
 // status is what goes on with a's host, for its STATUS.
 func (a hostAct) status() string {
 	switch {
+	case a.verb == checkKeyVerb:
+		return "fetching the key it has now"
+	case a.verb == replaceKeyVerb:
+		return "fetching its key again, to replace the old one with"
 	case a.verb == destroyVerb:
 		return "destroying " + a.provider + "'s machine " + a.machine
 	case a.taken(a.said) && a.verb == pauseVerb:

@@ -86,6 +86,9 @@ type Options struct {
 	Stats  *stats.Service
 	SQL    SQL
 	Tokens Tokens
+	// Transcripts keeps copies of the transcripts Claude deletes, which a
+	// resume puts back; nil keeps none.
+	Transcripts Transcripts
 	// Memory keeps the chief's memory and desks; nil keeps none.
 	Memory store.Memory
 	// UserHome is the person's home folder, which attn mcp's tools write as
@@ -229,15 +232,15 @@ func (s *Server) Sync() {
 	}
 }
 
-// loginsOf is which hosts need you to log ssh in, and how each harness on
-// them stands for a start: there or not, signed in or not, the accounts it
-// has connected, attn's hooks in it, its version and its server's; to tell
-// one moment's from the next's.
+// loginsOf is which hosts need you for ssh, to log in or for a key that
+// changed, and how each harness on them stands for a start: there or not,
+// signed in or not, the accounts it has connected, attn's hooks in it, its
+// version and its server's; to tell one moment's from the next's.
 func loginsOf(hosts []model.Host) string {
 	var b strings.Builder
 	for _, h := range hosts {
-		if h.NeedsLogin {
-			fmt.Fprintf(&b, "%s ssh\n", h.Name)
+		if h.NeedsLogin || h.KeyChanged {
+			fmt.Fprintf(&b, "%s ssh %t %t\n", h.Name, h.TooManyKeys, h.KeyChanged)
 		}
 		for _, hh := range h.Harnesses {
 			signedIn, accounts := "unknown", ""

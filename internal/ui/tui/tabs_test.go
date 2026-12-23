@@ -338,7 +338,7 @@ func TestTranscriptTallRecord(t *testing.T) {
 		{ID: "3.0", Kind: model.RecordText, Text: "and that's the plan"},
 	}}
 	m = pressAll(t, m, "j", "t", "k")
-	w, h := m.transcriptArea()
+	w, h := m.transcriptArea(&m.open.transcript)
 	if tv := m.open.transcript; tv.sel != 1 || tv.off+m.height(&tv, 1, w) != h {
 		t.Fatalf("k onto the plan: %d selected at row %d, its end not at the bottom", tv.sel, tv.off)
 	}

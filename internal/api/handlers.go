@@ -25,6 +25,10 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		tokens := s.opts.Tokens.Status()
 		st.Tokens = &tokens
 	}
+	if s.opts.Transcripts != nil {
+		transcripts := s.opts.Transcripts.Status()
+		st.Transcripts = &transcripts
+	}
 	st.Clients = s.clients()
 	s.writeJSON(w, r, st)
 }
@@ -79,6 +83,11 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.HostName = s.hostName(d.Agent.Host)
+	if s.opts.Transcripts != nil {
+		if c, ok := s.opts.State.LocalConversation(d.Agent.ID); ok {
+			d.Transcript = s.opts.Transcripts.Transcript(r.Context(), c)
+		}
+	}
 	s.writeJSON(w, r, d)
 }
 

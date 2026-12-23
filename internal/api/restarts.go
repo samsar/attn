@@ -228,7 +228,10 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		return
 	}
 	afresh, why := s.resumeCheck(ctx, res)
-	if why.Text != "" {
+	switch {
+	case cutShort(ctx):
+		return
+	case why.Text != "":
 		s.opts.State.RestartFailed(step.Op.ID, why, s.opts.Now())
 		return
 	}

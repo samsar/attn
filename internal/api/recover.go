@@ -59,6 +59,7 @@ const (
 	causeFolderUnreadable = "folder_unreadable"
 	causeNotAFolder       = "not_a_folder"
 	causeNoTranscript     = "no_transcript"
+	causeCantPutBack      = "cant_put_back"
 	causeCantStart        = "cant_start"
 	causeHostOffline      = "host_offline"
 	causeTmux             = "tmux_error"
@@ -316,7 +317,10 @@ func (s *Server) startResume(ctx context.Context, res state.Resume, env []string
 		return s.resumeFailed(res, state.Reason{Cause: causeLoginShell, Text: why}), envErr
 	}
 	afresh, why := s.resumeCheck(ctx, res)
-	if why.Text != "" {
+	switch {
+	case cutShort(ctx):
+		return res.Op, ctx.Err()
+	case why.Text != "":
 		return s.resumeFailed(res, why), nil
 	}
 	s.opts.State.ResumeAfresh(res.Op.ID, afresh, s.opts.Now())
@@ -393,11 +397,13 @@ func (s *Server) resumeEnded(op model.Operation) model.Operation {
 // resumeCheck says how res starts, or why it can't: its folder is gone, or
 // is the chief of staff's home via a link or in other case (the state
 // refuses that path, as it records the desk's), or Claude keeps no transcript
-// of its conversation and would refuse to resume it. Without a transcript, a
+// of its conversation and would refuse to resume it. A transcript Claude
+// deleted that attn has a copy of is put back first. Without a transcript, a
 // conversation that never began (no message sent, so Claude wrote none) is
 // begun afresh (afresh is true); one that had begun can't be. A move runs
 // this check before it ends its Claude. On a host, the folder is its node's
-// to check, as it starts the run, and the transcript is read there.
+// to check, as it starts the run, and the transcript is read there. Cut
+// short, it says nothing, and callers go no further.
 func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool, why state.Reason) {
 	n, ok := s.hostNode(res.Host)
 	if !ok {
@@ -407,15 +413,31 @@ func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool
 		if why := s.folderCheck(res); why.Text != "" {
 			return false, why
 		}
+		if why := s.putBack(ctx, res); why.Text != "" || cutShort(ctx) {
+			return false, why
+		}
 	}
 	t, err := n.Transcript(ctx, node.TranscriptQuery{Harness: res.Harness, SessionID: res.Session, Cwd: res.Dir, Limit: 1})
 	switch {
-	case err != nil || !t.Missing:
+	case err != nil || (!t.Missing && t.KeptAt.IsZero()):
 		return false, state.Reason{}
 	case res.Begun:
-		return false, state.Reason{Cause: causeNoTranscript, Text: whyNoTranscript}
+		return false, state.Reason{Cause: causeNoTranscript, Text: state.WhyNoTranscript}
 	}
 	return true, state.Reason{}
+}
+
+// putBack puts the transcript res goes on from back where Claude looks for
+// it, if Claude deleted it and attn kept a copy, and says why it couldn't.
+func (s *Server) putBack(ctx context.Context, res state.Resume) state.Reason {
+	if s.opts.Transcripts == nil {
+		return state.Reason{}
+	}
+	_, err := s.opts.Transcripts.Restore(ctx, res.Dir, res.Session)
+	if err == nil || cutShort(ctx) {
+		return state.Reason{}
+	}
+	return state.Reason{Cause: causeCantPutBack, Text: firstLine(err.Error())}
 }
 
 // folderCheck says why res can't start in its folder on this Mac, or
@@ -434,11 +456,6 @@ func (s *Server) folderCheck(res state.Resume) state.Reason {
 	}
 	return state.Reason{}
 }
-
-// whyNoTranscript is why attn can't resume a begun conversation whose
-// transcript Claude no longer has: Claude prunes a conversation's transcript
-// after 30 days unused, or it was removed.
-const whyNoTranscript = "its conversation's transcript is gone"
 
 // resumeFailure says why the node didn't start res: err is its error, spec
 // the run asked for, afresh whether it began the conversation afresh. When

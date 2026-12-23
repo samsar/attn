@@ -212,6 +212,7 @@ linters:
       exclude-functions:
         - (io.Closer).Close
         - (*os.File).Close
+        - (*os.Root).Close
         - (io.ReadCloser).Close
         # Rows.Err, checked after every loop, reports what Close would.
         - (*database/sql.Rows).Close

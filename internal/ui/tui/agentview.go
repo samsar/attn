@@ -345,14 +345,24 @@ func (m Model) harnessWord(a model.Agent) string {
 	return m.harnessName(a.Harness)
 }
 
-// noTranscript is what a panel says when there is no conversation record:
-// Claude writes none before a conversation's first message; other harnesses
-// keep no such session.
-func (m Model) noTranscript(a model.Agent) string {
+// noTranscript is what a panel says when there is no record of a's current
+// conversation: Claude writes none before a conversation's first message, and
+// deletes one long unused, of which copied says what attn's copy, if any, has
+// for the panel; other harnesses keep no such session.
+func (m Model) noTranscript(a model.Agent, copied string) string {
 	if word := m.harnessWord(a); word != "Claude" {
 		return "nothing to read: " + word + " keeps no such session"
 	}
-	return "no transcript yet: Claude writes it from the conversation's first message"
+	return cmp.Or(m.deletedWords(copied), model.NoTranscriptYet)
+}
+
+// deletedWords says that Claude deleted the open agent's transcript, and what
+// attn's copy has (AbsentWords); "" when Claude didn't.
+func (m Model) deletedWords(copied string) string {
+	if t := m.open.detail.Transcript; t != nil {
+		return t.AbsentWords(copied)
+	}
+	return ""
 }
 
 // processLines is the last process-use read for a and its descendants. An
@@ -425,6 +435,9 @@ func (m Model) session(w int) []string {
 		m.sectionTitle("SESSION"),
 		m.row("session", orDash(a.SessionID), w),
 		m.row("conversation", conversation, w),
+	}
+	if t := m.open.detail.Transcript; t != nil {
+		lines = append(lines, m.row("transcript", t.Words(m.now.Local()), w))
 	}
 	if a.Version != "" {
 		lines = append(lines, m.row("harness", m.harnessName(a.Harness)+" "+versionText(a, m.installed(a.Harness)), w))

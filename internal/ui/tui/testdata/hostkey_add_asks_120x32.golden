@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+ ╭─ hosts (8) ────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  NAME    STATE     ▌                                                                                               │ 
+ │  local   connected ▌ Replace vm's host key                                                                         │ 
+ │  box     connected ▌                                                                           og                  │ 
+ │  lab     offline 1h▌ dev@vm.example's host key changed since ssh last saw it.                  o host lab.example… │ 
+ │  gpu     refused   ▌                                                                           : the node exited … │ 
+ │  edge    upgrading ▌ was  ED25519 SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB           ild                 │ 
+ │  fresh   connected ▌ now  ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s           ned in · tmux 3.4 … │ 
+ │  ci      connected ▌                                                                                               │ 
+ │▌ vm      failed    ▌ A rebuilt machine has a new key; so does someone in between. Check the    @vm.example's host… │ 
+ │                    ▌ new one against the host's own before you trust it.                                           │ 
+ │                    ▌                                                                                               │ 
+ │                    ▌ Type vm.example to trust the new key:                                                         │ 
+ │                    ▌                                                                                               │ 
+ │                    ▌                                                                                               │ 
+ │                    ▌  esc  cancel                                                                                  │ 
+ │                    ▌                                                                                               │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   A  replace its key   X  clear it   esc  board ←         ?  keys    ctrl+z  show less 

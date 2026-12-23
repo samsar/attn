@@ -125,8 +125,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSignInRead(msg)
 	case loggedInMsg:
 		return m.onLoggedIn(msg)
-	case logInReadMsg:
-		return m.onLogInRead(msg)
+	case settledMsg:
+		return m.onSettled(msg)
 	case besideMsg:
 		return m.onBesideOpened(msg)
 	case pickerFoldersMsg:
@@ -209,7 +209,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // onPaste puts a paste wherever you are typing: the palette, the focused card
-// field, the folder picker, the add form, the form, or a search box, the
+// field, the folder picker, the add form, the name that has a host's key
+// replaced, the form, or a search box, the
 // keys' (?) among them. Elsewhere it is dropped: a paste never runs keys.
 func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 	switch {
@@ -219,6 +220,8 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		return m.onPickerPaste(text)
 	case m.hostForm != nil:
 		return m.onHostFormPaste(text)
+	case m.keyForm != nil:
+		return m.onKeyFormPaste(text)
 	case m.editor != nil:
 		e := *m.editor
 		e.paste(text)
@@ -371,6 +374,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onPickerKey(msg)
 	case m.hostForm != nil:
 		return m.onHostFormKey(msg)
+	case m.keyForm != nil:
+		return m.onKeyFormKey(msg)
 	case m.destroying != nil:
 		return m.onDestroyKey(msg)
 	case m.form != nil:

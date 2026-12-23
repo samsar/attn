@@ -40,8 +40,12 @@ func TestTheLoginArgv(t *testing.T) {
 			"-o", "ControlPath=/h/ssh/%C", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
 			"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", "-o", "LogLevel=INFO",
 			"-F", "/tmp/t/config"}, yours.also, []string{"--", "dev@box", "true"})
-		if got := c.loginArgv(yours.resolved); !slices.Equal(got, want) {
+		if got := c.loginArgv(yours.resolved, false); !slices.Equal(got, want) {
 			t.Errorf("%s: argv\n got %q\nwant %q", yours.name, got, want)
+		}
+		want = slices.Insert(want, len(want)-3, "-o", "PubkeyAuthentication=no")
+		if got := c.loginArgv(yours.resolved, true); !slices.Equal(got, want) {
+			t.Errorf("%s, offering no key: argv\n got %q\nwant %q", yours.name, got, want)
 		}
 	}
 }
@@ -88,7 +92,7 @@ func TestLogIn(t *testing.T) {
 	ssh, argv := loginSSH(t, asks, "sleep 30 & echo $! > \"$0.master\"; echo 'the banner' >&2")
 	term, began := terminal(t), time.Now()
 	c := shortConn(t, ssh)
-	if err := c.LogIn(t.Context(), term); err != nil {
+	if err := c.LogIn(t.Context(), term, false); err != nil {
 		t.Errorf("LogIn = %v", err)
 	}
 	if took := time.Since(began); took > waitDelay+5*time.Second {
@@ -112,40 +116,61 @@ func TestLogIn(t *testing.T) {
 	}
 
 	refused, _ := loginSSH(t, asks, "echo 'dev@box: Permission denied (password).' >&2; exit 255")
-	err = shortConn(t, refused).LogIn(t.Context(), terminal(t))
+	err = shortConn(t, refused).LogIn(t.Context(), terminal(t), false)
 	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 255 || strings.Contains(err.Error(), "Permission denied") {
 		t.Errorf("refused: %v, want its exit status alone", err)
 	}
 
 	// A login no later call could ride is refused before ssh asks anything.
 	alone := New(Options{Destination: "box", ControlDir: "/" + strings.Repeat("a", platform.MaxSocketPath), SSH: filepath.Join(t.TempDir(), "none")})
-	if err := alone.LogIn(t.Context(), terminal(t)); err == nil || !strings.HasPrefix(err.Error(), "a login here would be lost at once: ") {
+	if err := alone.LogIn(t.Context(), terminal(t), false); err == nil || !strings.HasPrefix(err.Error(), "a login here would be lost at once: ") {
 		t.Errorf("without multiplexing: %v", err)
 	}
 }
 
 // Where attn can have ssh ask you, a failure for a login names the command
-// that does, whether or not it shows the destination; every other failure's
-// words are as they were.
+// that does, whether or not it shows the destination, and is wire.ErrLogin;
+// for a host ssh offers too many keys, that command offers none, after the
+// remedy in your ssh config. Where no login would last, as the home is too
+// long for ssh's sockets, neither names it. Every other failure's words are
+// as they were.
 func TestTheLoginNamed(t *testing.T) {
+	const denied, tooMany = "dev@box: Permission denied (publickey,password).", "Received disconnect from 192.0.2.7 port 22:2: Too many authentication failures"
 	for _, c := range []struct {
-		shown, stderr string
-		login         bool
-		says          string
+		shown, login, stderr string
+		long                 bool
+		says                 string
+		is                   []error
 	}{
-		{"", "dev@box: Permission denied (publickey,password).", true,
-			"needs you: ssh can't log in to dev@box by itself (dev@box: Permission denied (publickey,password).): attn host login box asks you"},
-		{"exe's box", "dev@box: Permission denied (publickey).", true,
-			"needs you: ssh can't log in to exe's box by itself (exe's box: Permission denied (publickey).): attn host login box asks you"},
-		{"", "Host key verification failed.", false,
-			"needs you: ssh doesn't know dev@box's host key (Host key verification failed.): run ssh dev@box once by hand to check and accept it"},
+		{"", "attn host login box", denied, false, "ssh can't log in to dev@box by itself (" + denied + "): attn host login box asks you", []error{wire.ErrLogin}},
+		{"exe's box", "attn host login box", "dev@box: Permission denied (publickey).", false,
+			"ssh can't log in to exe's box by itself (exe's box: Permission denied (publickey).): attn host login box asks you", []error{wire.ErrLogin}},
+		{"", "", denied, false, "ssh can't log in to dev@box by itself (" + denied + "): add your key to your agent (ssh-add), or run ssh dev@box once by hand", []error{wire.ErrLogin}},
+		{"", "attn host login box", denied, true, "ssh can't log in to dev@box by itself (" + denied + "): add your key to your agent (ssh-add), or run ssh dev@box once by hand", nil},
+		{"", "attn host login box", tooMany, false, "ssh offers dev@box more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config, " +
+			"or attn host login box --no-keys asks you", []error{wire.ErrLogin, wire.ErrTooManyKeys}},
+		{"exe's box", "attn host login box", tooMany, false, "ssh offers exe's box more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config, " +
+			"or attn host login box --no-keys asks you", []error{wire.ErrLogin, wire.ErrTooManyKeys}},
+		{"", "attn host login box", tooMany, true, "ssh offers dev@box more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config", nil},
+		{"", "", tooMany, false, "ssh offers dev@box more keys than it allows: set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config", nil},
+		{"", "attn host login box", "Host key verification failed.", false,
+			"ssh doesn't know dev@box's host key (Host key verification failed.): run ssh dev@box once by hand to check and accept it", nil},
 	} {
 		ssh, _ := fakeSSH(t, "echo '"+c.stderr+"' >&2; exit 255")
-		conn := conn(t, ssh)
-		conn.opts.Shown, conn.opts.Login = c.shown, "attn host login box"
-		_, err := conn.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
-		if err == nil || err.Error() != c.says || !errors.Is(err, wire.ErrNeedsYou) || errors.Is(err, wire.ErrLogin) != c.login {
-			t.Errorf("%s: %v; want %q", c.stderr, err, c.says)
+		conn := shortConn(t, ssh)
+		opts := conn.opts
+		opts.Shown, opts.Login = c.shown, c.login
+		if c.long {
+			opts.ControlDir = filepath.Join(opts.ControlDir, strings.Repeat("a", platform.MaxSocketPath))
+		}
+		_, err := New(opts).Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
+		if err == nil || err.Error() != "needs you: "+c.says || !errors.Is(err, wire.ErrNeedsYou) {
+			t.Errorf("%q, a long home %v: %v; want %q", c.stderr, c.long, err, c.says)
+		}
+		for _, kind := range []error{wire.ErrLogin, wire.ErrTooManyKeys} {
+			if is := errors.Is(err, kind); is != slices.Contains(c.is, kind) {
+				t.Errorf("%q, a long home %v: is %q: %v", c.stderr, c.long, kind, is)
+			}
 		}
 	}
 }

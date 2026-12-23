@@ -103,7 +103,7 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 		fmt.Fprintf(tw, "since\tcan't read what its conversation says since you looked: %s\n", s.FactsError)
 	}
 	if f := s.Facts; f != nil {
-		printFacts(tw, *f, now)
+		printFacts(tw, *f, s.Transcript, now)
 	}
 	fmt.Fprintf(tw, "folder\t%s\n", a.Cwd)
 	fmt.Fprintf(tw, "terminal\t%s%s\n", terminalWords(a), tabWords(a))
@@ -126,6 +126,9 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 	}
 	fmt.Fprintf(tw, "session\t%s\n", orDash(a.SessionID))
 	fmt.Fprintf(tw, "conversation\t%s\n", conversationWords(s.AgentDetail))
+	if t := s.Transcript; t != nil {
+		fmt.Fprintf(tw, "transcript\t%s\n", t.Words(now.Local()))
+	}
 	if s.ProcessError != "" {
 		fmt.Fprintf(tw, "process\tcan't read its processes: %s\n", s.ProcessError)
 	}

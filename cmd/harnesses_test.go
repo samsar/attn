@@ -81,33 +81,33 @@ func TestDoctorOnHarnesses(t *testing.T) {
 		keys                         string   // what the keys line says, "" for none of it
 	}{
 		{name: "attn's own", lines: []string{
-			"✓ harnesses  claude (Claude Code), the default (attn's)", "✓ claude     /opt/test/claude (PATH)",
+			"✓ harnesses    claude (Claude Code), the default (attn's)", "✓ claude       /opt/test/claude (PATH)",
 		}},
 		{name: "config.yaml's", config: "harnesses:\n  default: claude\n  claude:\n    path: " + installed + "\n", lines: []string{
-			"✓ harnesses  claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude     " + installed + " (config.yaml)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude       " + installed + " (config.yaml)",
 		}},
 		{name: "config.yaml's, from ~, not there", config: "harnesses:\n  claude:\n    path: ~/bin/claude\n", lines: []string{
-			"✓ harnesses  claude (Claude Code), the default (attn's)",
-			"! claude     ~/bin/claude isn't there, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
+			"✓ harnesses    claude (Claude Code), the default (attn's)",
+			"! claude       ~/bin/claude isn't there, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
 		}},
 		{name: "the variable's, a folder", bin: folder, lines: []string{
-			"! claude     " + folder + " isn't a file, so the daemon can't list your sessions; it is set in ATTN_CLAUDE_BIN",
+			"! claude       " + folder + " isn't a file, so the daemon can't list your sessions; it is set in ATTN_CLAUDE_BIN",
 		}},
 		{name: "config.yaml's, not executable", config: "harnesses:\n  claude:\n    path: " + notExecutable + "\n", lines: []string{
-			"! claude     " + notExecutable + " isn't executable, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
+			"! claude       " + notExecutable + " isn't executable, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
 		}},
 		{name: "the variable over config.yaml's", config: "harnesses:\n  claude:\n    path: /opt/elsewhere/claude\n", bin: installed, lines: []string{
-			"✓ harnesses  claude (Claude Code 2.1.304), the default (attn's)", "✓ claude     " + installed + " (ATTN_CLAUDE_BIN)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (attn's)", "✓ claude       " + installed + " (ATTN_CLAUDE_BIN)",
 		}},
 		{name: "its home elsewhere", configDir: "/Users/test/.claude-work", lines: []string{
-			"✓ claude     /opt/test/claude (PATH); its home is /Users/test/.claude-work (CLAUDE_CONFIG_DIR)",
+			"✓ claude       /opt/test/claude (PATH); its home is /Users/test/.claude-work (CLAUDE_CONFIG_DIR)",
 		}},
-		{name: "its home ~/.claude, named", configDir: "~/.claude", lines: []string{"✓ claude     /opt/test/claude (PATH)"}},
+		{name: "its home ~/.claude, named", configDir: "~/.claude", lines: []string{"✓ claude       /opt/test/claude (PATH)"}},
 		{name: "config.yaml with a problem: attn's own", config: "harnesses:\n  default: opencode\n", lines: []string{
-			"✓ harnesses  claude (Claude Code), the default (attn's)", "✓ claude     /opt/test/claude (PATH)",
+			"✓ harnesses    claude (Claude Code), the default (attn's)", "✓ claude       /opt/test/claude (PATH)",
 		}, keys: "harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"},
 		{name: "a problem in keys: config.yaml's harnesses", config: "keys:\n  archivd: A\nharnesses:\n  default: claude\n  claude:\n    path: " + installed + "\n", lines: []string{
-			"✓ harnesses  claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude     " + installed + " (config.yaml)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude       " + installed + " (config.yaml)",
 		}, keys: `there is no "archivd"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,13 +140,13 @@ func TestDoctorOnADaemonRunningOtherHarnesses(t *testing.T) {
 		want         string
 	}{
 		{"as config.yaml says", "harnesses:\n  default: claude\n  claude:\n    path: /opt/test/claude\n", false,
-			"✓ harnesses  claude (Claude Code), the default (config.yaml)\n"},
+			"✓ harnesses    claude (Claude Code), the default (config.yaml)\n"},
 		{"another path", "harnesses:\n  claude:\n    path: /opt/new/claude\n", false,
-			"! harnesses  claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon restart takes it\n"},
+			"! harnesses    claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon restart takes it\n"},
 		{"another path, under launchd", "harnesses:\n  claude:\n    path: /opt/new/claude\n", true,
-			"! harnesses  claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon install takes it\n"},
+			"! harnesses    claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon install takes it\n"},
 		{"as config.yaml says, under launchd", "harnesses:\n  claude:\n    path: /opt/test/claude\n", true,
-			"✓ harnesses  claude (Claude Code), the default (attn's)\n"},
+			"✓ harnesses    claude (Claude Code), the default (attn's)\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, _ := harnessCLI(t, "")
@@ -389,27 +389,27 @@ func TestDoctorOnOpenCode(t *testing.T) {
 	}{
 		{name: "off", config: "", lines: nil},
 		{name: "not on PATH", config: on, db: good, lines: []string{
-			"! opencode   opencode isn't on your PATH, so attn can't tell which version is installed; set ATTN_OPENCODE_BIN to its path, or give it in config.yaml (harnesses: opencode: path:)",
-			"! plugin     not installed in ~/oc-config/plugins/attn, so attn shows no OpenCode agents: attn install hooks writes it",
+			"! opencode     opencode isn't on your PATH, so attn can't tell which version is installed; set ATTN_OPENCODE_BIN to its path, or give it in config.yaml (harnesses: opencode: path:)",
+			"! plugin       not installed in ~/oc-config/plugins/attn, so attn shows no OpenCode agents: attn install hooks writes it",
 		}},
 		{name: "on PATH, no database", config: on, onPath: true, db: filepath.Join(t.TempDir(), "opencode.db"), lines: []string{
-			"! opencode   " + v2 + " (PATH), OpenCode 2.1.0; no database at {db}: OpenCode makes it as it first runs",
+			"! opencode     " + v2 + " (PATH), OpenCode 2.1.0; no database at {db}: OpenCode makes it as it first runs",
 		}},
 		{name: "OpenCode 1's database", config: on, bin: v2, db: old, lines: []string{
-			"! opencode   " + v2 + " (ATTN_OPENCODE_BIN), OpenCode 2.1.0; opencode.db isn't OpenCode 2's: it has no session_v2 ({db}): OpenCode 2 migrates it as it first runs",
+			"! opencode     " + v2 + " (ATTN_OPENCODE_BIN), OpenCode 2.1.0; opencode.db isn't OpenCode 2's: it has no session_v2 ({db}): OpenCode 2 migrates it as it first runs",
 		}},
 		{name: "OpenCode 1", config: on + "    path: " + v1 + "\n", db: good, lines: []string{
-			"! opencode   " + v1 + " (config.yaml), OpenCode 1.19.3, isn't OpenCode 2, which attn supports alone: upgrade it",
+			"! opencode     " + v1 + " (config.yaml), OpenCode 1.19.3, isn't OpenCode 2, which attn supports alone: upgrade it",
 		}},
 		{name: "all well", config: on + "    path: " + v2 + "\n", db: good, plugin: "this", lines: []string{
-			"✓ opencode   " + v2 + " (config.yaml), OpenCode 2.1.0; its database {db}, OpenCode 2's",
-			"✓ plugin     installed in ~/oc-config/plugins/attn",
+			"✓ opencode     " + v2 + " (config.yaml), OpenCode 2.1.0; its database {db}, OpenCode 2's",
+			"✓ plugin       installed in ~/oc-config/plugins/attn",
 		}},
 		{name: "another attn's plugin", config: on, bin: v2, db: good, plugin: "other", lines: []string{
-			"! plugin     installed in ~/oc-config/plugins/attn by another attn: attn install hooks writes this one's",
+			"! plugin       installed in ~/oc-config/plugins/attn by another attn: attn install hooks writes this one's",
 		}},
 		{name: "a foreign plugin folder", config: on, bin: v2, db: good, plugin: "foreign", lines: []string{
-			"✗ plugin     ~/oc-config/plugins/attn holds files attn didn't write, which it leaves as they are: move them, then attn install hooks",
+			"✗ plugin       ~/oc-config/plugins/attn holds files attn didn't write, which it leaves as they are: move them, then attn install hooks",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

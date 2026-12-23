@@ -143,6 +143,18 @@ func TestRestartStartsOrFails(t *testing.T) {
 		}
 	}
 
+	p, back := restartFixture(t)
+	_, op := p.restartAgent(t, back, "k-stop-restore", false)
+	restoring, stop := context.WithCancel(t.Context())
+	p.srv.opts.Transcripts = &fakeKept{restore: func() (bool, error) {
+		stop()
+		return false, context.Canceled
+	}}
+	p.takeRestartSteps(restoring)
+	if got, _ := p.srv.opts.State.Operation(op.ID); got.State != op.State || len(p.node.Restarts()) != 0 {
+		t.Errorf("stopped as it put the transcript back: %s, restarted %+v; want it %s still", got.State, p.node.Restarts(), op.State)
+	}
+
 	f, r := restartFixture(t)
 	if code, _ := f.restartAgent(t, r, "k-r1", false); code != http.StatusCreated {
 		t.Fatalf("POST restart: %d", code)

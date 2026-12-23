@@ -1,8 +1,8 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
-	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -25,18 +25,21 @@ import (
 const logInRow = "log_in"
 
 // logIn is a login of host: one the daemon holds, or one add, which failed
-// for want of it, is to add.
+// for want of it, is to add. noKeys has ssh offer it none of your keys, as it
+// allows fewer than ssh offers.
 type logIn struct {
-	host string
-	add  *hostToAdd
+	host   string
+	add    *hostToAdd
+	noKeys bool
 }
 
-// dest is where ssh reaches a host attn doesn't hold yet, "" for one it does.
-func (l logIn) dest() string {
-	if l.add == nil {
-		return ""
+// login is l as the terminal it is lent runs it.
+func (l logIn) login() terminal.Login {
+	t := terminal.Login{Host: l.host, NoKeys: l.noKeys}
+	if l.add != nil {
+		t.Dest = l.add.dest
 	}
-	return l.add.dest
+	return t
 }
 
 type (
@@ -47,10 +50,12 @@ type (
 		err  error
 		held bool
 	}
-	// logInReadMsg is the hosts read once a login of host ended well, as soon
-	// as it no longer needed one, or the last read of the wait.
-	logInReadMsg struct {
-		host string
+	// settledMsg is the hosts read once you did what ssh to host needed, a
+	// login, or its key replaced, as soon as it no longer needed it, or the
+	// last read of the wait.
+	settledMsg struct {
+		host  string
+		login bool
 		hostsRead
 	}
 )
@@ -65,10 +70,10 @@ func (m Model) logInTo(l logIn) (tea.Model, tea.Cmd) {
 		m.addToast(toastErr, "The daemon is out of reach: logging in to "+l.host+" works once it's back")
 		return m, nil
 	}
-	h, err := m.here.Login(m.ctx, l.host, l.dest())
+	h, err := m.here.Login(m.ctx, l.login())
 	switch {
 	case errors.Is(err, terminal.ErrCantOpen):
-		m.addToast(toastErr, terminal.LoginCommand(l.host, l.dest())+" logs in there: run it in another terminal, as the board can't hand over this one")
+		m.addToast(toastErr, l.login().Command()+" logs in there: run it in another terminal, as the board can't hand over this one")
 		return m, nil
 	case err != nil:
 		m.addToast(toastErr, "Couldn't log in to "+l.host+": "+cleanErr(err))
@@ -85,7 +90,7 @@ func (m Model) logInTo(l logIn) (tea.Model, tea.Cmd) {
 func (m Model) onLoggedIn(msg loggedInMsg) (tea.Model, tea.Cmd) {
 	fetch := m.takeBack(msg.held)
 	if msg.err != nil {
-		m.addToast(notLoggedIn(msg))
+		m.addToast(m.notLoggedIn(msg))
 		return m, fetch
 	}
 	if msg.add != nil {
@@ -97,46 +102,58 @@ func (m Model) onLoggedIn(msg loggedInMsg) (tea.Model, tea.Cmd) {
 		return next, tea.Batch(fetch, cmd)
 	}
 	next, read := m.begin("Seeing whether "+msg.host+" connects", m.readUntil(
-		func(read hostsRead) bool { return read.err == nil && !needsLogin(read.hosts.Hosts, msg.host) },
-		func(read hostsRead) tea.Msg { return logInReadMsg{msg.host, read} }))
+		func(read hostsRead) bool { return read.err == nil && !read.named(msg.host).NeedsLogin },
+		func(read hostsRead) tea.Msg { return settledMsg{msg.host, true, read} }))
 	return next, tea.Batch(fetch, read)
 }
 
-// notLoggedIn says why msg's login failed, or that you left it.
-func notLoggedIn(msg loggedInMsg) (toastKind, string) {
+// notLoggedIn says why msg's login failed, or that you left it; for ssh's
+// own failure, the likely causes, what tries again, and the command that
+// shows which it was.
+func (m Model) notLoggedIn(msg loggedInMsg) (toastKind, string) {
 	h, ok := errors.AsType[*terminal.HandoverError](msg.err)
 	switch {
 	case ok && h.Left:
 		return toastInfo, msg.host + " still needs a login"
+	case ok && h.BySSH():
+		again := m.keys.says(keys.New, "tries again")
+		if msg.add != nil {
+			again = m.keys.says(keys.AddHost, "tries again")
+		}
+		if again != "" {
+			again += ", and "
+		}
+		return toastErr, h.Said + "; " + again + msg.login().Command() + " in a terminal shows what ssh says"
 	case ok:
 		return toastErr, "Couldn't log in to " + msg.host + ": " + textutil.Clean(h.Said, maxSaidRunes)
 	}
 	return toastErr, "Couldn't log in to " + msg.host + ": " + cleanErr(msg.err)
 }
 
-// needsLogin reports whether host, of hosts, says it needs a login. After
-// one that ended well it says so until the daemon's dial is over.
-func needsLogin(hosts []model.Host, host string) bool {
-	return slices.ContainsFunc(hosts, func(h model.Host) bool { return h.Name == host && h.NeedsLogin })
-}
-
-// onLogInRead says how the login left its host: connected, and what N does
-// there next, or not, and why.
-func (m Model) onLogInRead(msg logInReadMsg) (tea.Model, tea.Cmd) {
+// onSettled says how what you did left msg's host: connected, and what N does
+// there next, or not, and why. After a login, one needed still is that one,
+// its dial not over; after a key was replaced, it is what comes next.
+func (m Model) onSettled(msg settledMsg) (tea.Model, tea.Cmd) {
 	m.endOpening()
 	m.takeRead(msg.hostsRead)
 	r, held := m.hostNamed(msg.host)
+	did := "Replaced " + msg.host + "'s key"
+	if msg.login {
+		did = "Logged in to " + msg.host
+	}
 	switch {
 	case msg.err != nil:
-		m.addToast(toastErr, "Logged in to "+msg.host+", but attn can't tell whether it is connected: "+cleanErr(msg.err))
+		m.addToast(toastErr, did+", but attn can't tell whether it is connected: "+cleanErr(msg.err))
 	case !held:
 		m.addToast(toastErr, "attn holds no "+msg.host+" any more")
 	case r.State == model.HostConnected:
 		m.addToast(toastOK, m.connectedWords(r.Host))
-	case r.NeedsLogin, r.State == model.HostUpgrading:
-		m.addToast(toastInfo, "Logged in to "+msg.host+": it isn't connected yet")
+	case r.NeedsLogin && !msg.login:
+		m.addToast(toastInfo, did+": "+cmp.Or(m.keys.says(keys.New, logsIn), "it needs a login"))
+	case r.NeedsLogin, r.KeyChanged, r.State == model.HostUpgrading:
+		m.addToast(toastInfo, did+": it isn't connected yet")
 	default:
-		m.addToast(toastErr, "Logged in to "+msg.host+", but "+cantStartOn(r.Host))
+		m.addToast(toastErr, did+", but "+cantStartOn(r.Host))
 	}
 	return m, nil
 }
@@ -159,42 +176,51 @@ func (m Model) connectedWords(h model.Host) string {
 
 // needsLoginOf reports whether why, attn host add's failure for dest, is a
 // login ssh can't do there by itself (needs you: ssh can't log in to dev@vm
-// by itself (…): attn host login vm --ssh dev@vm asks you), and is why less
-// the command, which here is A. Any other why is as it was.
-func needsLoginOf(why, dest string) (needs bool, shown string) {
-	if dest == "" || !strings.HasPrefix(why, "needs you: ssh can't log in to "+dest+" by itself") {
-		return false, why
+// by itself (…): attn host login vm --ssh dev@vm asks you), or one that
+// offers none of your keys (needs you: ssh offers dev@vm more keys than it
+// allows: …, or attn host login vm --ssh dev@vm --no-keys asks you), and is
+// why less the command, which here is A. Any other why is as it was.
+func needsLoginOf(why, dest string) (needs, noKeys bool, shown string) {
+	if dest == "" {
+		return false, false, why
 	}
-	if i := strings.LastIndex(why, ": attn host login "); i >= 0 {
-		why = why[:i]
+	noKeys = strings.HasPrefix(why, "needs you: ssh offers "+dest+" more keys than it allows")
+	if !noKeys && !strings.HasPrefix(why, "needs you: ssh can't log in to "+dest+" by itself") {
+		return false, false, why
 	}
-	return true, why
+	before, _, named := strings.CutLast(why, "attn host login ")
+	if !named {
+		return false, false, why // a login of attn's wouldn't last, so its remedy is yours
+	}
+	return true, noKeys, strings.TrimRight(strings.TrimSuffix(before, "or "), ":, ")
 }
 
 // ── The palette ─────────────────────────────────────────────────────────
 
-// hostToLogIn is the host the palette logs ssh in to: the one selected in
-// Hosts as it opens, where it needs a login, else "".
-func (m Model) hostToLogIn() string {
-	if r := m.hostRowSelected(); m.onHosts() && r.notHeld() == "" && r.NeedsLogin {
-		return r.Name
+// hostToLogIn is the login the host selected in Hosts needs, which N does,
+// as does the palette's row; none (false) where it needs none.
+func (m Model) hostToLogIn() (logIn, bool) {
+	r := m.hostRowSelected()
+	if !m.onHosts() || r.notHeld() != "" || !r.NeedsLogin {
+		return logIn{}, false
 	}
-	return ""
+	return logIn{host: r.Name, noKeys: r.TooManyKeys}, true
 }
 
 // logInItems is the palette's row that logs ssh in to the host that needed
 // it as the palette opened, as signInItems is a sign-in's.
 func (m Model) logInItems() []paletteItem {
-	name := m.command.logIn
-	if name == "" {
+	l := m.command.logIn
+	if l == (logIn{}) {
 		return nil
 	}
+	name := l.host
 	it := newItem(kindAction, logInRow, "Log in to "+name, "", []string{"login", "ssh", "password", "passphrase", "code", "host"})
-	it.detail = "here, as " + terminal.LoginCommand(name, "")
-	switch {
+	it.detail = "here, as " + l.login().Command()
+	switch now, _ := m.hostToLogIn(); {
 	case !m.onHosts() || m.hostRowSelected().Name != name:
 		it.why = "it is no longer selected"
-	case m.hostToLogIn() != name:
+	case now != l:
 		it.why = "it no longer needs it"
 	}
 	return []paletteItem{it}

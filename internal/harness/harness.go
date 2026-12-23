@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"syscall"
 	"time"
 
@@ -149,6 +150,52 @@ type Ending interface {
 	// terminal closed (so it restores the terminal's modes), and how long its
 	// shutdown may take.
 	End() (syscall.Signal, time.Duration)
+}
+
+// Deletes is a harness that deletes a conversation's transcript once it has
+// gone unused for a while (Claude Code), so attn keeps copies of them
+// (internal/transcripts). It isn't a capability: only this machine's daemon uses it.
+type Deletes interface {
+	// Retention returns how long the harness keeps an unused transcript.
+	// folders are those its agents work in, whose settings may say.
+	Retention(folders []string) Retention
+	// TranscriptFile finds the transcript of session, an agent's in cwd; one
+	// with no Path when the harness has none.
+	TranscriptFile(cwd, session string) (TranscriptFile, error)
+	// PutBack makes session's transcript in dir, a folder TranscriptFile
+	// named, of what write writes. It appears whole or not at all, and is
+	// false, changing nothing, when one is there already.
+	PutBack(dir, session string, write func(io.Writer) error) (bool, error)
+	// DropLeftover removes what a PutBack that was cut short left in dir.
+	DropLeftover(dir, session string) error
+	// ReadCopies has a read of a transcript the harness no longer has read
+	// the copy that copyOf returns, one with no Path when there is none.
+	ReadCopies(copyOf func(session string) (TranscriptCopy, error))
+}
+
+// Retention is how long a harness keeps an unused transcript: Days, whether
+// a setting says so (Set), and the settings files it couldn't be read from.
+type Retention struct {
+	Days       int
+	Set        bool
+	Unreadable []string
+}
+
+// TranscriptFile is a transcript as it stands on disk; Dir is its folder's
+// name among those the harness keeps transcripts in.
+type TranscriptFile struct {
+	Path    string
+	Dir     string
+	Size    int64
+	ModTime time.Time
+}
+
+// TranscriptCopy is attn's copy of a transcript the harness deleted, ready
+// to read at Path: made at KeptAt, the deletion found at DeletedAt.
+type TranscriptCopy struct {
+	Path      string
+	KeptAt    time.Time
+	DeletedAt time.Time
 }
 
 // Begins is a harness that begins a conversation under an id the node

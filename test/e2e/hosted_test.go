@@ -39,7 +39,8 @@ import (
 const hostedMark = "FAKE CLAUDE"
 
 // fakeSession is the Claude attn new starts or resumes. It records its
-// arguments, chosen environment variables and MCP server file, registers
+// arguments, chosen environment variables, MCP server file and, resuming, the
+// transcript it finds, registers
 // its session for the fake claude agents --json, and draws what is typed
 // (with a fast spinner under spinEnv, each frame a synchronized update).
 // Like Claude it uses bracketed paste and submits on Enter outside a
@@ -66,6 +67,11 @@ func fakeSession(args []string) int {
 	}
 	if i := slices.Index(args, "--mcp-config"); i >= 0 && i+1 < len(args) && appendLine(filepath.Join(cwd, mcpsName), mcpFile(args[i+1])) != nil {
 		return 1
+	}
+	if slices.Contains(args, "--resume") {
+		if err := noteResumed(cwd, session); err != nil {
+			return 1
+		}
 	}
 	for listedLate(cwd) {
 		time.Sleep(50 * time.Millisecond)
@@ -171,7 +177,8 @@ func fakeSession(args []string) int {
 // Bracketed paste's markers, and the files in a fake session's folder:
 // prompts, starts, envs and mcps it appends to (a JSON line each); ends,
 // the reason of each SessionEnd; unlisted, which holds its session back
-// from claude agents --json as a Claude that lists late does; busy and
+// from claude agents --json as a Claude that lists late does; resumed, each
+// transcript a resume found; busy and
 // waiting, which make it list busy or waiting on you (Claude's
 // waitingFor); and linger and exiting, which delay its end.
 const (
@@ -187,6 +194,7 @@ const (
 	exitingName  = "exiting"
 	envsName     = "envs"
 	mcpsName     = "mcps"
+	resumedName  = "resumed"
 )
 
 // notedVars are the variables a fake session records: those the chief's
@@ -239,6 +247,34 @@ func mcpsOf(t *testing.T, dir string) []model.Executable {
 		out = append(out, exe)
 	}
 	return out
+}
+
+// resumed is the transcript a fake session found as it resumed.
+type resumed struct {
+	Text string        `json:"text"`
+	Age  time.Duration `json:"age"`
+}
+
+// noteResumed records the transcript of session, where one is found, in cwd,
+// and dates it now, as Claude does as it takes it up.
+func noteResumed(cwd, session string) error {
+	found, err := filepath.Glob(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "*", session+".jsonl"))
+	if err != nil || len(found) != 1 {
+		return err
+	}
+	info, err := os.Stat(found[0])
+	if err != nil {
+		return err
+	}
+	text, err := os.ReadFile(found[0])
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := os.Chtimes(found[0], now, now); err != nil {
+		return err
+	}
+	return appendLine(filepath.Join(cwd, resumedName), resumed{Text: string(text), Age: now.Sub(info.ModTime())})
 }
 
 // durationIn is how long a fake session in dir takes to end, from the
@@ -518,7 +554,7 @@ func TestHosted(t *testing.T) {
 	}
 
 	out, _ = attn(t, bin, env, "doctor")
-	if !strings.Contains(out, "✓ tmux       tmux "+installed.Version.Name) || !strings.Contains(out, "tmux "+installed.Version.Name+": 1 agent") {
+	if !strings.Contains(out, "✓ tmux         tmux "+installed.Version.Name) || !strings.Contains(out, "tmux "+installed.Version.Name+": 1 agent") {
 		t.Errorf("attn doctor on tmux:\n%s", out)
 	}
 

@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── hosts › vm › details ────────────────────────────────────────────────────── 
+                                                                                
+ ╭─ vm ───────────────────────────────────────────────────────────────────────╮ 
+ │                                                                            │ 
+ │  why       needs you: dev@vm.example's host key changed: ED25519           │ 
+ │            SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB, now ED25519 │ 
+ │            SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s. A rebuilt   │ 
+ │            machine has a new key; so does someone in between               │ 
+ │  fix       A, with vm selected, asks whether to trust the new key, and     │ 
+ │            tries again                                                     │ 
+ │            X clears this row                                               │ 
+ │  machine   one you reach by ssh                                            │ 
+ │  location  ssh dev@vm.example                                              │ 
+ │  hooks     yes                                                             │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   X  clear it   esc  hosts ←     ?  keys    ctrl+z  show less 

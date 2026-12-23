@@ -134,13 +134,15 @@ type commandPalette struct {
 	// opened, which its actions act on (paletteAgent), and host the host that
 	// was in Hosts, which its verbs act on (paletteHost).
 	// signIn is the host whose Claude it signs in (hostToSignIn), connect the
-	// one it connects an account in OpenCode on (hostToConnect), and logIn the
-	// one it logs ssh in to (hostToLogIn).
-	target  model.Agent
-	host    string
-	signIn  string
-	connect string
-	logIn   string
+	// one it connects an account in OpenCode on (hostToConnect), logIn the
+	// login of ssh it does (hostToLogIn), and keyChanged the host whose key it
+	// replaces (Model.keyChanged), zero for none.
+	target     model.Agent
+	host       string
+	signIn     string
+	connect    string
+	logIn      logIn
+	keyChanged string
 }
 
 func (c commandPalette) selected() (paletteItem, bool) {
@@ -186,8 +188,9 @@ func (m *Model) openPalette() {
 	if m.open.id == "" {
 		m.command.target, _ = m.current()
 	}
-	m.command.host, m.command.logIn = m.paletteHost(), m.hostToLogIn()
+	m.command.host, m.command.keyChanged = m.paletteHost(), m.keyChanged()
 	m.command.signIn, m.command.connect = m.hostToSignIn(), m.hostToConnect()
+	m.command.logIn, _ = m.hostToLogIn()
 	m.refreshPalette()
 }
 
@@ -451,7 +454,7 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(items, m.restartItems(a, ok)...)
 	items = append(items, m.moveItems(a, ok)...)
 	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
-	items = append(append(items, m.logInItems()...), m.signInItems()...)
+	items = append(append(append(items, m.logInItems()...), m.replaceKeyItems()...), m.signInItems()...)
 	items = append(items, m.hostVerbItems()...)
 	items = append(items, m.addHostItem())
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
@@ -976,10 +979,11 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 	}
 	target, _, gone := m.paletteAgent()
 	_, ofHost := verbNamed(it.name)
-	signs, connects, logs := m.command.signIn, m.command.connect, m.command.logIn
+	signs, connects, logs, changed := m.command.signIn, m.command.connect, m.command.logIn, m.command.keyChanged
+	needs, _ := m.hostToLogIn()
 	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host ||
 		it.name == signInRow && m.hostToSignIn() != signs || it.name == connectRow && m.hostToConnect() != connects ||
-		it.name == logInRow && m.hostToLogIn() != logs {
+		it.name == logInRow && needs != logs || it.name == replaceKeyRow && m.keyChanged() != changed {
 		m.refreshPalette()
 		return m, nil
 	}
@@ -1010,7 +1014,10 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 			return m.signInAlone(connects, model.HarnessOpenCode)
 		}
 		if it.name == logInRow {
-			return m.logInTo(logIn{host: logs})
+			return m.logInTo(logs)
+		}
+		if it.name == replaceKeyRow {
+			return m.checkKey(changed)
 		}
 		return m.onSharedKey(it.name)
 	case kindView:

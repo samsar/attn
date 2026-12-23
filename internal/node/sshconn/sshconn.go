@@ -83,9 +83,13 @@ type Options struct {
 	// provider's own login, whose key nothing else could vouch for.
 	AcceptNewKey bool
 	// Login is the command that has ssh ask you for a login it can't do by
-	// itself (attn host login box), which a failure for one names; empty, it
-	// has you ssh there by hand.
+	// itself (attn host login box), which a failure for one names where it
+	// would last (Multiplexed); empty, it has you ssh there by hand.
 	Login string
+	// HostKey is the command that shows you a host key that changed beside the
+	// one you trust, and replaces it where you say so (attn host key box),
+	// which a failure for one names; empty, it has you find out by hand.
+	HostKey string
 	// ControlDir holds attn's control sockets (0700); Config is the file
 	// for -F, empty for ssh's own.
 	ControlDir, Config string
@@ -234,41 +238,6 @@ func (s stream) EndedBecause() error {
 		return s.c.inWords(e.Code, e.Words, why)
 	}
 	return why
-}
-
-// inWords is inWords for c's host, as a failure names it: where Shown
-// stands for its destination, ssh's own words name it as Shown does too.
-func (c *Conn) inWords(code int, words string, err error) error {
-	if c.opts.Shown != "" {
-		words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
-	}
-	return inWords(c.shown(), c.remedy(), code, words, err)
-}
-
-// remedy is what a failure that needs you has you do: ssh to the host once
-// by hand; for a host key that changed, what follows finding out why; and,
-// for a login, Login's command, or ssh by hand where there is none.
-type remedy struct{ ssh, keyChanged, login string }
-
-// remedy is c's: ssh to its destination, where a changed key's warning
-// says the rest; where Shown stands for the destination, which attn
-// doesn't show, ssh to it at the one its provider names, a changed key's
-// old line taken out by ssh-keygen -R first, and after that ssh takes the
-// new one by itself where AcceptNewKey says.
-func (c *Conn) remedy() remedy {
-	ssh := "run ssh " + c.opts.Destination + " once by hand"
-	by := remedy{ssh: ssh, keyChanged: "find out why, then " + ssh}
-	if c.opts.Shown != "" {
-		by = remedy{ssh: "ssh to it once by hand", keyChanged: "find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"}
-		if c.opts.AcceptNewKey {
-			by.keyChanged = "find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"
-		}
-	}
-	by.login = "add your key to your agent (ssh-add), or " + by.ssh
-	if c.opts.Login != "" {
-		by.login = c.opts.Login + " asks you"
-	}
-	return by
 }
 
 // Call is one of attn's scripts run on the host by Exec.
@@ -443,32 +412,107 @@ func (c *Conn) ensureControlDir() error {
 	return nil
 }
 
-// inWords says why ssh to dest failed, given its exit code and stderr's
+// typed is a failure in words that is each of kinds too, for a caller to
+// tell.
+type typed struct {
+	error
+	kinds []error
+}
+
+func (e typed) Unwrap() []error { return append([]error{e.error}, e.kinds...) }
+
+// inWords says why ssh to the host failed, given its exit code and stderr's
 // last lines: a login or host key it won't use by itself needs you (exit
-// 255, but for the network), saying what to do, a login being wire.ErrLogin
-// too and a key it doesn't know ErrUnknownKey, and 127 and 126 are the
+// 255, but for the network), saying what to do, and 127 and 126 are the
 // host's shell finding no attn, or one it can't run. Anything else is err.
+// Where Shown stands for the destination, ssh's own words name it so too.
 // The lines are read whole, as a long known_hosts path ahead of ssh's last
 // words would cut them off the words a failure shows.
-func inWords(dest string, by remedy, code int, words string, err error) error {
+func (c *Conn) inWords(code int, words string, err error) error {
+	if c.opts.Shown != "" {
+		words = strings.ReplaceAll(words, c.opts.Destination, c.opts.Shown)
+	}
 	said := textutil.OneLine(words)
 	words = textutil.Clean(words, 200)
+	saying := func(some ...string) bool {
+		return slices.ContainsFunc(some, func(s string) bool { return strings.Contains(said, s) })
+	}
 	switch {
-	case code == 255 && strings.Contains(said, "REMOTE HOST IDENTIFICATION HAS CHANGED"),
-		code == 255 && strings.Contains(said, "has changed and you have requested strict checking"):
-		return fmt.Errorf("%w: %s's host key has changed since ssh last saw it: %s", wire.ErrNeedsYou, dest, by.keyChanged)
-	case code == 255 && strings.Contains(said, "Host key verification failed"):
-		return unknownKey{fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, dest, words, by.ssh)}
-	case code == 255 && strings.Contains(said, "Permission denied"):
-		return needsLogin{fmt.Errorf("%w: ssh can't log in to %s by itself (%s): %s", wire.ErrNeedsYou, dest, words, by.login)}
-	case code == 255:
-		return fmt.Errorf("ssh couldn't reach %s: %s", dest, words)
 	case code == 127:
 		return fmt.Errorf("%w: %s", wire.ErrNoAttn, words)
 	case code == 126:
 		return fmt.Errorf("%w (a home mounted noexec?): %s", ErrNoExec, words)
+	case code != 255:
+		return err
+	case saying("was revoked and you have requested strict checking", revokedByFile):
+		return c.revokedKey()
+	case changesKey(said):
+		return c.changedKey()
+	case refusesKey(said):
+		return typed{fmt.Errorf("%w: ssh doesn't know %s's host key (%s): %s to check and accept it", wire.ErrNeedsYou, c.shown(), words, c.byHand()),
+			[]error{ErrUnknownKey}}
+	case saying("Too many authentication failures"):
+		return c.tooManyKeys()
+	case saying("Permission denied"):
+		return c.needsLogin(words)
 	}
-	return err
+	return fmt.Errorf("ssh couldn't reach %s: %s", c.shown(), words)
+}
+
+// revokedByFile is ssh refusing a key that RevokedHostKeys names.
+const revokedByFile = "revoked by file"
+
+// heldByCommand is where ssh says the key it refuses a host's for is, if it
+// had it of the KnownHostsCommand in your ssh config: in place of a file.
+const heldByCommand = "key in KnownHostsCommand-"
+
+// changesKey reports whether ssh said that a host's key is another than the
+// one it knew, and refusesKey that it won't use a host's key, for whatever
+// reason.
+func changesKey(said string) bool {
+	return strings.Contains(said, "REMOTE HOST IDENTIFICATION HAS CHANGED") || strings.Contains(said, "has changed and you have requested strict checking")
+}
+
+func refusesKey(said string) bool {
+	return changesKey(said) || strings.Contains(said, "Host key verification failed")
+}
+
+// byHand is what you do by hand where ssh would ask you: ssh to the host
+// once, at the destination its provider names where Shown stands for it,
+// which attn doesn't show.
+func (c *Conn) byHand() string {
+	if c.opts.Shown != "" {
+		return "ssh to it once by hand"
+	}
+	return "run ssh " + c.opts.Destination + " once by hand"
+}
+
+// changedKey is ssh refusing a host key that changed: HostKey's command
+// shows both; else, once you found out why, ssh, whose warning says the rest.
+// It is wire.ErrKeyChanged but where Shown stands for the destination: there
+// ssh-keygen -R of the old one comes first, after which ssh takes the new one
+// by itself where AcceptNewKey says.
+func (c *Conn) changedKey() error {
+	then := "find out why, then " + c.byHand()
+	switch {
+	case c.opts.Shown != "" && c.opts.AcceptNewKey:
+		then = "find out why; ssh-keygen -R <its host> removes the old one, and attn takes the new one"
+	case c.opts.Shown != "":
+		then = "find out why; ssh-keygen -R <its host> removes the old one, then ssh to it by hand"
+	case c.opts.HostKey != "":
+		then = c.opts.HostKey + " shows both, and asks"
+	}
+	err := fmt.Errorf("%w: %s's host key has changed since ssh last saw it: %s", wire.ErrNeedsYou, c.shown(), then)
+	if c.opts.Shown != "" {
+		return err
+	}
+	return typed{err, []error{wire.ErrKeyChanged}}
+}
+
+// revokedKey is ssh refusing a host key marked as one never to trust.
+func (c *Conn) revokedKey() error {
+	return fmt.Errorf("%w: %s's host key is marked revoked (%s in a known hosts file, or RevokedHostKeys), so attn trusts it no more than ssh does: see to it by hand",
+		wire.ErrNeedsYou, c.shown(), markRevoked)
 }
 
 // framed wraps script so its output is framed: a subshell runs it, and

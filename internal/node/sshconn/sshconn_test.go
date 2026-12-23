@@ -212,7 +212,12 @@ func TestWhatNeedsYou(t *testing.T) {
 		// known_hosts path ahead of them.
 		{"a changed host key, new keys taken", "Offending ED25519 key in /var/folders/yb/r_8l_g552yddpf51r5_jd35w0000gn/T/TestAnExeHost1148427952/003/a-folder-of-a-long-name/and-another-one/known_hosts:2" +
 			"\nHost key for box has changed and you have requested strict checking.\nHost key verification failed.",
-			"255", wire.ErrNeedsYou, "dev@box's host key has changed since ssh last saw it: find out why"},
+			"255", wire.ErrKeyChanged, "dev@box's host key has changed since ssh last saw it: find out why, then run ssh dev@box once by hand"},
+		{"a revoked host key", "ED25519 host key for box was revoked and you have requested strict checking.\nHost key verification failed.",
+			"255", wire.ErrNeedsYou, "dev@box's host key is marked revoked"},
+		{"a key a file revokes", "Host key ED25519 SHA256:x revoked by file /etc/ssh/revoked\nHost key verification failed.", "255", wire.ErrNeedsYou, "is marked revoked"},
+		{"too many keys", "Received disconnect from 192.0.2.7 port 22:2: Too many authentication failures\nDisconnected from 192.0.2.7 port 22", "255", wire.ErrNeedsYou,
+			"set IdentitiesOnly yes (and the key to use, if any) for it in your ssh config"},
 		{"the network", "ssh: connect to host box port 22: Connection refused", "255", nil, "ssh couldn't reach dev@box"},
 		{"no attn", "sh: 1: exec: /home/dev/.attn/bin/attn: not found", "127", wire.ErrNoAttn, "not found"},
 		{"a noexec home", "sh: 1: /home/dev/.attn/bin/attn: Permission denied", "126", ErrNoExec, "noexec"},
@@ -220,8 +225,9 @@ func TestWhatNeedsYou(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			for _, first := range []string{"", "exec 1>&-; sleep 0.3; "} {
 				ssh, _ := fakeSSH(t, first+"echo '"+c.stderr+"' >&2; exit "+c.code)
-				_, dialErr := conn(t, ssh).Dial(t.Context())
-				_, execErr := conn(t, ssh).Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
+				conn := shortConn(t, ssh)
+				_, dialErr := conn.Dial(t.Context())
+				_, execErr := conn.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
 				for _, err := range []error{dialErr, execErr} {
 					if err == nil || !strings.Contains(err.Error(), c.says) || (c.is != nil && !errors.Is(err, c.is)) ||
 						(c.is == nil && (errors.Is(err, wire.ErrNeedsYou) || errors.Is(err, wire.ErrNoAttn))) {
@@ -233,9 +239,24 @@ func TestWhatNeedsYou(t *testing.T) {
 					if login := c.name == "a login"; errors.Is(err, wire.ErrLogin) != login {
 						t.Errorf("%q: %v is ErrLogin %v, want %v", first, err, !login, login)
 					}
+					if changed := strings.HasPrefix(c.name, "a changed"); errors.Is(err, wire.ErrKeyChanged) != changed || changed && !errors.Is(err, wire.ErrNeedsYou) {
+						t.Errorf("%q: %v is ErrKeyChanged %v, want %v", first, err, !changed, changed)
+					}
 				}
 			}
 		})
+	}
+}
+
+// A changed key's failure names the command that shows both keys, where one
+// does.
+func TestTheHostKeyCommandNamed(t *testing.T) {
+	ssh, _ := fakeSSH(t, "echo 'Host key for box has changed and you have requested strict checking.' >&2; exit 255")
+	conn := conn(t, ssh)
+	conn.opts.HostKey = "attn host key box"
+	if _, err := conn.Dial(t.Context()); !errors.Is(err, wire.ErrKeyChanged) ||
+		err.Error() != "needs you: dev@box's host key has changed since ssh last saw it: attn host key box shows both, and asks" {
+		t.Error(err)
 	}
 }
 
@@ -266,7 +287,7 @@ func TestShownForTheDestination(t *testing.T) {
 		_, dialErr := conn.Dial(t.Context())
 		_, execErr := conn.Exec(t.Context(), Call{Script: "true", Timeout: 5 * time.Second})
 		for _, err := range []error{dialErr, execErr} {
-			if err == nil || !errors.Is(err, wire.ErrNeedsYou) || err.Error() != "needs you: "+c.says || strings.Contains(err.Error(), "dev@box") {
+			if err == nil || !errors.Is(err, wire.ErrNeedsYou) || errors.Is(err, wire.ErrKeyChanged) || err.Error() != "needs you: "+c.says || strings.Contains(err.Error(), "dev@box") {
 				t.Errorf("%s: %v", c.name, err)
 			}
 		}

@@ -103,6 +103,7 @@ const (
 	signsClaudeIn = "signs Claude in there"
 	connectsOne   = "connects an account in OpenCode there"
 	logsIn        = "logs in there"
+	showsKeys     = "shows both, and asks"
 )
 
 // noAgents is what a table of agents says with none to show: that its

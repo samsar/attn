@@ -66,8 +66,9 @@ are installed in Claude's settings, the harnesses attn runs and which is
 the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from; how the daemon and the hook events
-reaching it are doing, and the tmux attn new starts agents in, with
-attn's own tmux server; whether Claude is signed in (it runs claude auth
+reaching it are doing, how long Claude keeps a transcript nobody uses and
+what attn copies of those it deletes, and the tmux attn new starts agents
+in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
 status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
@@ -221,7 +222,7 @@ func diagnose(ctx context.Context, d deps) []finding {
 	installed, server := checkTmux(ctx, d.tmux(h))
 	c := d.newClient(h.Socket())
 	desk, errands := checkChief(ctx, c, running)
-	return append([]finding{
+	findings := []finding{
 		checkPath(d),
 		checkHooks(filepath.Join(inst.Home, "settings.json")),
 		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running),
@@ -232,12 +233,16 @@ func diagnose(ctx context.Context, d deps) []finding {
 		checkDaemon(h, st, running),
 		checkClients(st, running, d.now()),
 		checkHookEvents(st, running, d.now()),
+	}
+	findings = append(findings, checkTranscripts(inst, userHome, st, running, d.now())...)
+	findings = append(findings,
 		checkKeys(h, exists, s, problems),
 		installed,
 		server,
 		desk,
 		errands,
-	}, checkHosts(ctx, c, running)...)
+	)
+	return append(findings, checkHosts(ctx, c, running)...)
 }
 
 // checkTmux checks the tmux attn new runs agents in, and attn's own tmux

@@ -118,7 +118,7 @@ $(LINUX_ARCHS:%=test-remote-linux-%): test-remote-linux-%:
 	docker build --quiet --platform linux/$* --build-arg GO_VERSION=$(GO_VERSION) -t $(LINUX_IMAGE):$* test/linux
 	ATTN_E2E_REMOTE_LINUX=$* $(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=e2e -run '^TestANodeInALinuxContainer$$' ./test/e2e/...
 
-## test-ssh-linux: attn host add, agents there, upgrades, remove, logins and exe.dev's hosts against sshd containers, arm64 then amd64 (test-ssh-linux-<arch> for one); needs Docker
+## test-ssh-linux: attn host add, agents there, upgrades, remove, logins, host keys and exe.dev's hosts against sshd containers, arm64 then amd64 (test-ssh-linux-<arch> for one); needs Docker
 # The images are test/linux/sshd.Dockerfile's plain, agents, exe and password
 # targets.
 # The tests reach them by ssh with a key and config of their own alone,
@@ -132,7 +132,7 @@ $(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
 	docker build --quiet --platform linux/$* --target agents -t $(SSH_IMAGE):agents-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target exe -t $(SSH_IMAGE):exe-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target password -t $(SSH_IMAGE):password-$* -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestOpenCodeOnAnSSHHost|TestAgentsInAttnsOwnTmux|TestABareHost|TestAnExeHost|TestAHostThatAsks)$$' ./test/e2e/...
+	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestOpenCodeOnAnSSHHost|TestAgentsInAttnsOwnTmux|TestABareHost|TestAnExeHost|TestAHostThatAsks|TestAHostKeyThatChanged)$$' ./test/e2e/...
 
 ## test-ssh-linux-systemd: the same against an sshd container with systemd as its init (privileged), arm64; needs Docker
 .PHONY: test-ssh-linux-systemd

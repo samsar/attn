@@ -225,11 +225,14 @@ type HandoverError struct {
 // host ("" on this Mac): Said, but for ssh's words, which name the host as
 // ssh reaches it (sshWhy).
 func (e *HandoverError) Why(host string) string {
-	if host != "" && exitOf(e.Err) == sshFailed {
+	if host != "" && e.BySSH() {
 		return sshWhy(host, e.Said)
 	}
 	return e.Said
 }
+
+// BySSH reports whether ssh failed, rather than what it ran, or attn.
+func (e *HandoverError) BySSH() bool { return exitOf(e.Err) == sshFailed }
 
 func (e *HandoverError) Error() string {
 	ended := cmp.Or(e.What, attachWords) + ": " + e.Err.Error()

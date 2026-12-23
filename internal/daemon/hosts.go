@@ -189,7 +189,7 @@ func (r *remotes) offline(h config.Host, kind model.HostKind, why error) *wire.R
 // host's lock.
 func (r *remotes) ssh(h config.Host, dest string) *wire.Remote {
 	conn := sshconn.New(sshconn.Options{
-		Destination: dest, Login: logIn(h), ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
+		Destination: dest, Login: logIn(h), HostKey: "attn host key " + h.Name, ControlDir: r.opts.Home.SSHDir(), Config: os.Getenv(sshconn.ConfigEnv), Env: r.env,
 		Log: r.log.With("host", h.Name),
 	})
 	if ok, why := conn.Multiplexed(); !ok {

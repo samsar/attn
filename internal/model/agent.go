@@ -17,6 +17,10 @@ type AgentDetail struct {
 	Conversations int    `json:"conversations"`
 	Conversation  int    `json:"conversation,omitempty"`
 	HostName      string `json:"host_name"`
+	// Transcript is how its current conversation's transcript stands; nil for
+	// a harness that deletes none, an agent on another host, and a
+	// conversation with nothing said in it yet.
+	Transcript *AgentTranscript `json:"transcript,omitempty"`
 }
 
 // Process is the resource use of an agent's live process and everything

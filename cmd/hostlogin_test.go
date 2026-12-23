@@ -49,6 +49,7 @@ func TestHostLogin(t *testing.T) {
 		{"held", []string{"vm"}, nil, 0, loggedIn, "", 1, "ok", "vm dev@vm.example"},
 		{"held, by its destination", []string{"vm", "--ssh", "dev@vm.example"}, nil, 0, loggedIn, "", 1, "ok", "vm dev@vm.example"},
 		{"for the board", []string{"vm", "--board"}, nil, 0, "", "", 1, "ok", "vm dev@vm.example"},
+		{"offering no key", []string{"vm", "--no-keys"}, nil, 0, loggedIn, "", 1, "ok", "vm dev@vm.example"},
 		{"not held yet", []string{"new", "--ssh", "me@new.example"}, nil, 0, "new" + strings.TrimPrefix(loggedIn, "vm"), "", 0, "ok", "new me@new.example"},
 		{"wrong three times", []string{"vm"}, loginEnds(t, "exit 255"), 255, "", "", 0, "failed", "vm dev@vm.example"},
 		{"ctrl+c", []string{"vm"}, loginEnds(t, "kill -INT $$"), exitInterrupted, "", "", 0, "left", "vm dev@vm.example"},
@@ -67,7 +68,8 @@ func TestHostLogin(t *testing.T) {
 			if code != c.code || cli.stdout.String() != c.out || cli.stderr.String() != c.err {
 				t.Errorf("exit %d, want %d\n%s\nstderr %q", code, c.code, cli.stdout.String(), cli.stderr.String())
 			}
-			if !slices.Equal(side.reached, []string{c.reachedAt}) || !slices.Equal(side.logins, []bool{board}) || len(side.steps) != 0 || cli.fleet.dials.Load() != c.dials {
+			asked := login{board: board, noKeys: slices.Contains(c.args, "--no-keys")}
+			if !slices.Equal(side.reached, []string{c.reachedAt}) || !slices.Equal(side.logins, []login{asked}) || len(side.steps) != 0 || cli.fleet.dials.Load() != c.dials {
 				t.Errorf("reached %q, logins %v, steps %q, asked for %d dials", side.reached, side.logins, side.steps, cli.fleet.dials.Load())
 			}
 			log := readConfigFile(t, filepath.Join(filepath.Dir(config), "logs", "daemon.log"))
@@ -79,6 +81,25 @@ func TestHostLogin(t *testing.T) {
 				t.Errorf("config.yaml: %s", readConfigFile(t, config))
 			}
 		})
+	}
+}
+
+// A login that worked is one, though the daemon doesn't hold the host yet,
+// as config.yaml came to name it since the daemon started: what makes it so
+// is said. Any other failure to have it dialed is one.
+func TestHostLoginDialed(t *testing.T) {
+	const loggedIn = ": logged in: attn asks for nothing there while the connection holds\n"
+	side := newFakeSide()
+	c, _ := loginCLI(t, "hosts:\n  late:\n    ssh: dev@late.example\n  vm:\n    ssh: dev@vm.example\n", side)
+	c.stdinTerm, c.term = true, true
+	if code := c.run("host", "login", "late"); code != 0 || c.stderr.String() != "" ||
+		c.stdout.String() != "late"+loggedIn+"late: the daemon doesn't hold it yet: attn daemon restart reads config.yaml again\n" {
+		t.Errorf("held by none: exit %d\n%s\nstderr %q", code, c.stdout.String(), c.stderr.String())
+	}
+	c.fleet.undialable.Store(true)
+	if code := c.run("host", "login", "vm"); code == 0 || c.stdout.String() != "vm"+loggedIn ||
+		!strings.HasPrefix(c.stderr.String(), "attn: vm: logged in, but the daemon wasn't asked to dial it: ") {
+		t.Errorf("not dialed: exit %d\n%s\nstderr %q", code, c.stdout.String(), c.stderr.String())
 	}
 }
 
@@ -146,7 +167,7 @@ func TestHostAddNeedsALogin(t *testing.T) {
 	side.probeErr = needsLogin{}
 	c, config := hostsCLI(t, "", side)
 	c.term = true
-	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 || !slices.Equal(side.steps, []string{"probe"}) || len(side.logins) != 0 || readConfigFile(t, config) != "" ||
+	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 || !slices.Equal(side.steps, []string{"probe", "close"}) || len(side.logins) != 0 || readConfigFile(t, config) != "" ||
 		c.stderr.String() != "attn: vm: "+side.probeErr.Error()+"\n" {
 		t.Errorf("exit %d, steps %q\n%s", code, side.steps, c.stderr.String())
 	}

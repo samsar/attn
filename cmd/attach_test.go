@@ -753,23 +753,23 @@ func TestDoctorOnTmux(t *testing.T) {
 		want []string
 	}{
 		{"installed, no server", &fakeTmux{binary: tmux38, listErr: tmux.ErrNoServer}, []string{
-			"✓ tmux       tmux 3.8, /opt/homebrew/Cellar/tmux/3.8/bin/tmux, for the agents attn new starts",
-			"✓ hosted     attn's tmux server isn't running; attn new starts it",
+			"✓ tmux         tmux 3.8, /opt/homebrew/Cellar/tmux/3.8/bin/tmux, for the agents attn new starts",
+			"✓ hosted       attn's tmux server isn't running; attn new starts it",
 		}},
 		{"not installed", &fakeTmux{findErr: fmt.Errorf("%w: attn runs agents in tmux 3.5 or later; install it with brew install tmux", tmux.ErrNotInstalled), listErr: tmux.ErrNoServer}, []string{
-			"! tmux       tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux",
+			"! tmux         tmux isn't installed: attn runs agents in tmux 3.5 or later; install it with brew install tmux",
 		}},
 		{"too old", &fakeTmux{findErr: fmt.Errorf("%w: /usr/local/Cellar/tmux/3.4/bin/tmux is tmux 3.4; attn needs 3.5 or later: upgrade it with brew upgrade tmux", tmux.ErrTooOld), listErr: tmux.ErrNoServer}, []string{
-			"! tmux       tmux is too old: /usr/local/Cellar/tmux/3.4/bin/tmux is tmux 3.4; attn needs 3.5 or later: upgrade it with brew upgrade tmux",
+			"! tmux         tmux is too old: /usr/local/Cellar/tmux/3.4/bin/tmux is tmux 3.4; attn needs 3.5 or later: upgrade it with brew upgrade tmux",
 		}},
 		{"a server", &fakeTmux{binary: tmux38, listing: running}, []string{
-			"✓ hosted     attn's tmux server, pid 4242, tmux 3.8: 2 agents",
+			"✓ hosted       attn's tmux server, pid 4242, tmux 3.8: 2 agents",
 		}},
 		{"a server of an older tmux", &fakeTmux{binary: tmux38, listing: older}, []string{
-			"✓ hosted     attn's tmux server, pid 4242, tmux 3.7: 2 agents; it keeps tmux 3.7 until its agents have ended, when the next attn new starts 3.8",
+			"✓ hosted       attn's tmux server, pid 4242, tmux 3.7: 2 agents; it keeps tmux 3.7 until its agents have ended, when the next attn new starts 3.8",
 		}},
 		{"a server whose tmux is gone", &fakeTmux{binary: tmux38, listing: gone}, []string{
-			"! hosted     attn's tmux server, pid 4242, tmux 3.8: 2 agents. The tmux that started it, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, can't be used",
+			"! hosted       attn's tmux server, pid 4242, tmux 3.8: 2 agents. The tmux that started it, /opt/homebrew/Cellar/tmux/3.7/bin/tmux, can't be used",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

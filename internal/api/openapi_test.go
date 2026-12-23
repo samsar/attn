@@ -710,6 +710,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)
+	exchanges = append(exchanges, keptExchanges(t)...)
 	// The chief's memory, and a shift change.
 	exchanges = append(exchanges, memoryExchanges(t)...)
 	// The chief's proposals.
@@ -795,6 +796,10 @@ func (specHosts) Hosts() []model.Host {
 			Provider: "exe", Machine: "gone", MachineState: model.MachineMissing, MachineSince: testStart},
 		{Name: "key", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, SSH: "dev@key.example", NeedsLogin: true,
 			Why: "needs you: ssh can't log in to dev@key.example by itself (dev@key.example: Permission denied (password).): attn host login key asks you"},
+		{Name: "keys", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, SSH: "dev@keys.example", NeedsLogin: true, TooManyKeys: true,
+			Why: "needs you: ssh offers dev@keys.example more keys than it allows: set IdentitiesOnly yes for it in your ssh config, or attn host login keys --no-keys asks you"},
+		{Name: "rebuilt", Kind: model.HostKindSSH, State: model.HostOffline, Since: testNow, SSH: "dev@rebuilt.example", KeyChanged: true,
+			Why: "needs you: dev@rebuilt.example's host key has changed since ssh last saw it: attn host key rebuilt shows both, and asks"},
 		{Name: "typo", Kind: model.HostKindNone, State: model.HostOffline, Since: testNow,
 			Why:      "exe lists no tpyo, typo's machine: check its name in config.yaml, or attn host remove typo --forget once it's gone",
 			Provider: "exe", Machine: "tpyo", MachineState: model.MachineUnknown, MachineSince: testStart, MachineUnlisted: true},

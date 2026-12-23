@@ -85,7 +85,7 @@ attn: replaced the daemon (pid 4242, attn 1a2b3c4-dirty) with this attn (pid 434
 
 - **Where:** `logs/daemon.log`, JSON lines (`slog`). A client rotates it to `daemon.log.1` past 10 MiB as it next starts a daemon; under launchd it isn't rotated.
 - **Level:** `ATTN_LOG_LEVEL`: `debug`, `info` (the default), `warn` or `error`. Debug adds a line per poll and per API request, several MB a day; turn it off when you're done.
-- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the chief's errands, and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
+- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the transcripts attn copied or dropped (counts and bytes), the chief's errands, and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
 - **Never in them:** titles, prompts, transcript text, what a permission request asks, anything of Claude's global config, your cards and notes, your searches, environment values, or command arguments. Lines name agents, runs and operations by attn's ids, and a failure by its cause; a failure's own words can name a folder or path.
 
 ```sh
@@ -102,7 +102,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 |---|---|
 | `.attn-home` | The marker that makes the directory attn's |
 | `config.yaml` | Your settings (see config.yaml). Optional; a symlink is followed |
-| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, and whether attn asked for a star |
+| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, which transcripts attn keeps a copy of, and whether attn asked for a star |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
 | `backups/` | Copies of `attn.db`, and of Claude's `settings.json` before each hook install or uninstall |
@@ -111,6 +111,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
 | `chief/` | The chief of staff's home: `prompt.md` (attn's, rewritten at each start) and `prompt.local.md` (yours, never written by attn) |
 | `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with memory's view), `mcp.json`, `settings.json`, the errands' prompts. Rewritten at each start |
+| `transcripts/` | attn's copies of transcripts Claude is about to delete, or has: `<session>.jsonl.gz` each (see Transcripts Claude deletes), and `open/`, those being read, expanded |
 | `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
 | `id` | This attn's id, which a host's node follows |
 | `ssh/` | ssh's control sockets for attn's connections to ssh hosts, and each host's lock |
@@ -144,6 +145,9 @@ harnesses:
 chief:
   errands: on            # or cards, memory, [cards, memory]; off by default
   rotate: daily          # or context, never: when the desk changes shift
+transcripts:
+  keep: all              # or board, off
+  max: 1GiB
 ask_star: false          # true by default
 hosts:
   vm:
@@ -166,13 +170,15 @@ hosts:
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
+| `transcripts: keep:` | `all`, `board`, `off` | `all` | Whose transcripts attn copies before Claude deletes them: every agent's, those of agents on the board, or nobody's, which deletes the copies there are within the hour (see Transcripts Claude deletes) |
+| `transcripts: max:` | a size: `500MB`, `2GiB` | `1GiB` | The most the copies take, compressed. Past it, attn drops the ones you are least likely to need |
 | `ask_star:` | `true`, `false` | `true` | Once attn keeps five agents, it asks you once, ever, for a star, in the board's status bar (or after `attn new`, at a terminal). `false` turns the ask off before it shows, for those who script or package attn |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
 - **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after changing them.
 - **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that name a Claude session. It can read any other secret there, so configure a command you trust.
-- **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
+- **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first; only a `transcripts:` with no problem of its own still applies), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
 
 ## Hooks
 
@@ -211,8 +217,24 @@ When attn's tmux server is gone (your Mac restarted, or the server was killed), 
 - **Environment:** your login shell's (`$SHELL -l -i -c`, 5 s at most), not the shell's you ran `attn new` from. Put what agents need in your profile.
 - **A conversation that never began** (no message sent) is started again afresh under the same id.
 - **The card** says `resuming it in attn's tmux`, then `resumed after a restart`, or `its turn was cut short` for one that was mid-turn (say `go on` to it).
-- **When it can't:** `couldn't resume: <why>`: its folder is gone, its transcript is gone (Claude removes one after 30 days unused), Claude exited as it started, or your login shell gave no environment. Fix the cause and press `u`, or archive it.
+- **When it can't:** `couldn't resume: <why>`: its folder is gone, its transcript is gone (Claude deletes one after 30 days unused, and attn has no copy), attn couldn't put its copy back, Claude exited as it started, or your login shell gave no environment. Fix the cause and press `u`, or archive it.
 - **`u` on any ended agent** resumes it in attn's tmux the same way, and opens it beside the board.
+
+### Transcripts Claude deletes
+
+Claude Code deletes a conversation's transcript once its file goes unused for `cleanupPeriodDays` days, 30 unless you set it, and the conversation can't be resumed after that. attn copies the transcripts of the conversations your Claude agents on this Mac had, as that day nears.
+
+- **When:** as the daemon starts, then hourly, and within a minute of your Mac waking from a longer sleep. attn copies a transcript 3 days before Claude may delete it (half the period, where that is shorter). A running Claude keeps its own transcript in use, so in practice these are agents whose process has ended.
+- **The period:** `cleanupPeriodDays` in Claude's managed settings, if they set it; else yours, or 30 if you set none, or a smaller one of a folder your agents on the board run in. A folder's larger one doesn't count, since a Claude running anywhere else deletes by yours. attn never changes it. To have Claude keep every session's transcript longer, add `"cleanupPeriodDays": 365` to `~/.claude/settings.json`.
+- **Where:** `transcripts/<session>.jsonl.gz`, gzip, mode 0600. `gunzip -c` reads one without attn.
+- **Reading one:** once Claude has deleted a transcript, the Transcript and Conversations tabs, `attn agent log` and the chief read attn's copy, and say so.
+- **`u` puts it back.** Resuming an agent whose transcript Claude deleted first writes attn's copy where Claude looks for it, checked against the original's hash, dated now, and never over a file that is there. Recovery, a restart and the panel with a `claude --resume` to run do the same. An agent's earlier conversations are kept to read, never put back.
+- **A copy goes** once its agent is used again, since Claude's own transcript is then good for another period; when `keep:` leaves its agent out; or when `max:` has no room. Then the earlier conversations of archived agents go first, then archived agents' current ones, then the earlier ones of agents on the board, then their current ones; within each, the longest unused.
+- **What a card says:** nothing while attn keeps the transcript. `transcript goes in 3d` when Claude is about to delete one attn won't keep (`u` before then keeps it in use), and `transcript gone` when it is deleted and attn has no copy. The agent's view has a `transcript` row either way, and `attn doctor` says why attn isn't keeping one.
+- **A copy that is damaged** (`couldn't resume: attn's copy of its transcript is damaged`) is never put back. attn leaves it where it is: `gunzip -c` shows what is left of it.
+- **While `config.yaml` can't be read:** if the daemon starts on a `config.yaml` whose `transcripts:` it can't read, attn copies nothing and drops nothing for `keep:` or `max:` until you fix it. `attn doctor` says so.
+- **Not kept:** OpenCode's sessions, agents on hosts, the chief's desks, and what Claude stores beside a transcript (its subagents' transcripts, long tool outputs, `/rewind`'s file snapshots).
+- **Disk:** attn copies nothing while its volume would be left with under 2 GiB free.
 
 ### Replies
 
@@ -285,16 +307,18 @@ vm: kept by systemd (attn-node.service); lingering is on
 vm: added to config.yaml; restarted the daemon; vm connected
 ```
 
-On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the destination, and the board runs `attn host add`, the host's row saying each step and, should it fail, why and what to do first. Where ssh doesn't know the host's key yet, the row shows it (`needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:…`), and `A` on that row trusts it and tries again. Where ssh needs a password, a passphrase or a code, `A` on the row lets you log in, and the add goes on.
+On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the destination, and the board runs `attn host add`, the host's row saying each step and, should it fail, why and what to do first. Where ssh doesn't know the host's key yet, the row shows it (`needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:…`), and `A` on that row trusts it and tries again. Where the key changed, `A` shows both keys and asks you to type the host's name. Where ssh needs a password, a passphrase or a code, `A` on the row lets you log in, and the add goes on.
 
 - **The destination** is as ssh takes it: an alias of your `~/.ssh/config`, `user@host`, or `ssh://user@host:port`. Your ssh config's ProxyJump, keys and Tailscale names apply. A `+` in the user is fine as `user@host` (`vm+box@vm.exe.xyz`, as exe.dev gives it); in the `ssh://` form ssh reads a `+` as a space. The host is Linux on x86_64 or aarch64.
 - **attn's ssh** is `/usr/bin/ssh` in batch mode, through a ControlMaster of attn's (`~/.attn/ssh/`). It never asks for a password, a passphrase or a code: `attn host login` has ssh ask you, once (below). It never accepts a host key by itself; the one exception is a provider's VM attn made itself, below.
 - **A host key ssh doesn't know yet** you check and trust in attn, as ssh's own `yes` would have you do. attn fetches it with ssh, logging in nowhere, and shows its type and fingerprint as `ssh-keygen -l` does (`vm: dev@vm.example's host key is new to ssh: ED25519 SHA256:…`). In a terminal, `attn host add` asks whether to trust it and go on; `--host-key SHA256:…` trusts that key alone, and `attn host take`'s `--yes` trusts none. Trusted, ssh's own line for it goes in the first of your `UserKnownHostsFile` (`~/.ssh/known_hosts`, unless your config says otherwise), and the add goes on (`vm: dev@vm.example's ED25519 key trusted: its line added to ~/.ssh/known_hosts`). attn fetches it again as it trusts it, and refuses a key other than the one you were shown. Check the fingerprint against the host's own first (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there, or what your provider shows). A host key that changed is refused: find out why, then run `ssh <destination>` by hand. It forwards nothing (no agent, X11, ports or environment) and asks for no tty.
-- **A host that asks for a login** (a password, your key's passphrase, a one-time code) says `needs you: ssh can't log in to dev@vm.example by itself (…): attn host login vm asks you`. `attn host login vm` runs ssh there in your terminal, where ssh asks you itself; `attn host login vm --ssh <destination>` does it for a host you are about to add. attn never reads, keeps or logs what you type. Its later calls share that login for as long as the connection holds, the daemon's too, which connects at once. A key whose passphrase you type goes to your ssh agent, unless your ssh config says otherwise (`AddKeysToAgent`), so attn logs in by itself from then on; a host that takes a password or a code needs you again once the connection drops. On the board, `N` in Hosts does it. Not for an exec host, or an exe.dev VM that isn't running.
+- **A host key that changed** has ssh refuse the host, which says `needs you: dev@vm.example's host key has changed since ssh last saw it: attn host key vm shows both, and asks`. A machine rebuilt under the same name has a new key; so does someone in between, so check the new one against the host's own. `attn host key vm` shows the key you trust and the one the host has now, and replaces it only once you type the host's name; `attn host add` asks the same. On the board, `N` in Hosts does it. Without a terminal, `--replace-host-key SHA256:…` names the new key, and nothing else answers. attn takes the old key's lines for that host out of the first of your known hosts files and adds the new key's; every other line stays as it was, and the file as it was is kept beside it (`known_hosts.attn-<time>`, the newest three). It leaves to you, saying where to look, a revoked key, a host a certificate authority vouches for, and an old key in another file or on a line with a pattern. Where the key you trust is the host's still, and `HostKeyAlgorithms` in your ssh config is what has ssh ask for another, it says so and changes nothing. It never replaces a key by itself. After several tries in a row, a host may answer `Connection reset by peer`: newer sshds hold off an address that connects without logging in, so wait a minute.
+- **A host that asks for a login** (a password, your key's passphrase, a one-time code) says `needs you: ssh can't log in to dev@vm.example by itself (…): attn host login vm asks you`. `attn host login vm` runs ssh there in your terminal, where ssh asks you itself; `attn host login vm --ssh <destination>` does it for a host you are about to add. attn never reads, keeps or logs what you type. Its later calls share that login for as long as the connection holds, the daemon's too, which connects at once. A key whose passphrase you type goes to that terminal's ssh agent, unless your ssh config says otherwise (`AddKeysToAgent`), and attn logs in by itself from then on where its daemon uses the same agent: the one `SSH_AUTH_SOCK` named as the daemon started. `IdentityAgent` in your ssh config, naming an agent's socket, has both use it. A host that takes a password or a code needs you again once the connection drops. On the board, `N` in Hosts does it. Not for an exec host, or an exe.dev VM that isn't running.
+- **A host ssh offers too many keys** (`Too many authentication failures`: your agent holds more than it allows) says so. Set `IdentitiesOnly yes`, and `IdentityFile` for the key it takes, for it in your ssh config; or, where it takes a password, `attn host login vm --no-keys` offers none, so it asks you. `N` in Hosts does the latter by itself.
 - **What it puts there:** `~/.attn` (0700): the build, pushed gzipped and checked by its SHA-256 there, in `builds/<16 hex>/`, `bin/attn` linking to it, the node's own state, and `node/install.json`. Nothing outside `~/.attn` but lingering, if you say yes. It refuses a `~/.attn` that isn't attn's, another OS or architecture, too little room, a node another host already reaches, and a node another attn put there (`attn host take` makes it this Mac's). Run again, it puts right what it finds wrong.
 - **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. Either way it starts in your login shell's PATH and `CLAUDE_CONFIG_DIR`, as a terminal there gets them, not the ssh session's, which misses what `~/.bashrc` sets after it returns early for a command ssh runs. It takes the first tmux 3.5 or later on that PATH, else attn's own (below). With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
 - **Upgrades are automatic:** after a `brew upgrade attn` or a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
-- **A login it can't make** (a password, a passphrase or a code wanted, an unknown or changed host key) says `needs you` and is asked again every 15 minutes, or as soon as `attn host login` logs in. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks.
+- **A login it can't make** (a password, a passphrase or a code wanted, an unknown or changed host key) says `needs you` and is asked again every 15 minutes, or as soon as `attn host login` logs in. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks; for one that changed, `attn host key <name>`.
 - **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
 - **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
 - **One change at a time:** `add`, `take`, `remove` and the daemon's upgrades of a host wait for each other; a command that waits says so, and ctrl+c stops it.
@@ -543,6 +567,8 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 | The same transcripts | In the background, for stats | Token usage per conversation, day and model |
 | `jobs/<id>/state.json` | For a background job Claude lists as blocked. 64 KiB | What it waits on you for. Its environment is never kept |
 | `settings.json` | When it changes | Whether attn's hooks are installed and not turned off |
+| `settings.json`, `remote-settings.json`, Claude's managed settings, and `.claude/settings.json` and `.claude/settings.local.json` in the folders of agents on the board | Hourly | `cleanupPeriodDays` alone |
+| The transcripts Claude is about to delete | Hourly | A copy, compressed, kept in attn's home (see Transcripts Claude deletes) |
 | `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) | When it changes. 32 MiB | Only `cachedUsageUtilization` and the signed-in account's id, which is compared and dropped |
 | Hook input | Each hook | What Hooks lists. A prompt only as a hash |
 | The process table | Per process | Start time, parents, controlling terminal, executable names; while an agent's view is open, its processes' CPU and memory; for a session you started, its arguments (never a positional prompt; options such as `--system-prompt` and `--settings` are kept so a resume can reproduce them), kept until 30 days after it ends |
@@ -553,9 +579,10 @@ It reads a process's environment only when you ask to move a session, compares i
 
 - Its own home, and the launchd plist `attn daemon install` writes.
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
+- A transcript Claude deleted, back into Claude's `projects/`, only as you resume its agent, and only where there is none (see Transcripts Claude deletes).
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
 - On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
-- Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`.
+- Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`. A key that changed is replaced there only once you type the host's name, after attn shows both, and the file as it was is kept beside it.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
 
 **It opens your browser** only when you press `*` on the ask for a star, or run the palette's `Star attn on GitHub ↗`: the board runs `open` (`xdg-open` on Linux) on attn's repository's address. It never checks whether you starred.
@@ -603,7 +630,9 @@ Copies are written with SQLite's `VACUUM INTO` to a temporary name and renamed, 
 cd ~/.attn && rm -f attn.db-wal attn.db-shm && cp backups/attn-<time>-daily.db attn.db
 ```
 
-**To reset,** forgetting every status, card and setting (copy `config.yaml` out first to keep it):
+The copies of transcripts in `transcripts/` are in none of these, and restoring an older `attn.db` removes those made since: copy the folder out first to keep them.
+
+**To reset,** forgetting every status, card and setting, and deleting attn's copies of transcripts (copy `config.yaml` and `transcripts/` out first to keep them):
 
 ```sh
 attn daemon uninstall
@@ -677,9 +706,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | What you see | What to do |
 |---|---|
 | A host `offline since …` (`attn host list`, Hosts, doctor's `hosts` line) | attn can't reach it, and its why says how: `ssh couldn't reach …`, or an exec host's command that exited. Check that `ssh <destination>` works, or run an exec host's command by hand. attn redials by itself, after 1 s, backing off to a minute |
-| `Couldn't log in to vm: ssh failed: …` | ssh said why on its own screen, which is gone: run the command the toast names, `attn host login vm`, in a terminal to read it |
+| `ssh didn't log in: a wrong password or code, or it couldn't reach vm; …` | ssh said which on its own screen, which is gone: `N` tries again, and the command the toast names, `attn host login vm`, shows it in a terminal |
 | `needs you: dev@vm's host key is new to ssh: ED25519 SHA256:…` from `attn host add` | ssh doesn't know the host's key, and nothing trusted it: no terminal to ask in, or `--host-key` named another key. Check the fingerprint against the host's own, then run the command in a terminal, or with `--host-key` and that fingerprint; in Hosts, `A` on the failed row trusts it. Nothing was written |
-| A host that `needs you` | ssh can't log in by itself. Where it wants a password, a passphrase or a code (`needs a login` in Hosts), `N` there, or `attn host login <name>`, has ssh ask you, and attn goes on at once. For a host key that changed, find out why, then run `ssh <destination>` by hand; attn asks again every 15 minutes. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks. A provider's VM is named, not its destination: `ssh exe.dev ls --json` gives it (`ssh_dest`, its host `ssh_host`); for a VM attn made, once `ssh-keygen -R <its host>` takes a changed key's old line out, attn takes the new one itself |
+| A host that `needs you` | ssh can't log in by itself. Where it wants a password, a passphrase or a code (`needs a login` in Hosts), `N` there, or `attn host login <name>`, has ssh ask you, and attn goes on at once. For a host key that changed (`host key changed` in Hosts), `N`, or `attn host key <name>`, shows both and asks. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks. A provider's VM is named, not its destination: `ssh exe.dev ls --json` gives it (`ssh_dest`, its host `ssh_host`); for a VM attn made, once `ssh-keygen -R <its host>` takes a changed key's old line out, attn takes the new one itself |
 | An upgrade of a host that failed | `attn host list` says why (no room in its home, say). Fix it; attn tries again 10 minutes later |
 | `refused: box runs attn …, this Mac …` | Put this Mac's build on the host, then `kill $(cat ~/.attn/node.pid)` there |
 | `refused: box's node follows another attn` | On the host: `kill $(cat ~/.attn/node.pid)` and `rm -r ~/.attn/node/log` |
@@ -719,6 +748,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `daemon` | Not running (any attn command starts it), or attn can't trust what it shows: `attn status` says why |
 | `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |
 | `events` | `✗`: an agent's hooks went quiet: attn isn't on that session's PATH, or its project sets `disableAllHooks`. `!`: none heard since the daemon started, or spooled lines it couldn't read |
+| `transcripts` | How long Claude keeps a transcript, and what attn keeps. `!`: `keep: off`; copies dropped, or not made, for room under `max:`; too little disk free; a copy that failed, was damaged or went missing, or that `attn.db` had no record of; no look at the transcripts for over 3 hours; a `transcripts:` attn can't read; or a Claude settings file attn can't read. A second line says how to have Claude keep them longer; attn never does it for you |
 | `keys` | `config.yaml` has a problem, and attn keeps what it last read well: `attn keys check` lists every one |
 | `tmux` | tmux isn't installed, or is older than 3.5: `brew install tmux` or `brew upgrade tmux`. Agents you start yourself still show |
 | `hosted` | attn's tmux server can't be listed, or the tmux that started it is gone: once its agents have ended, the next `attn new` starts it with the tmux installed now |

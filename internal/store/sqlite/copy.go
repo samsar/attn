@@ -53,9 +53,9 @@ const projectOf = `CASE WHEN instr(a.cwd, '/.claude/worktrees/') > 0
 // entirely: operations (events record every reply, resume, restart and
 // move; operations hold reply hashes and idempotency keys),
 // action_requests (idempotency answers), transcript_reads (transcript
-// paths), rolled_days and goose's table. Omitted from the rest: run and
-// hosted-run arguments, which can contain a prompt or settings string,
-// and a hosted run's server and turn.
+// paths), kept_transcripts (folder names), rolled_days and goose's table.
+// Omitted from the rest: run and hosted-run arguments, which can contain a
+// prompt or settings string, and a hosted run's server and turn.
 var copyTables = []copyTable{
 	{
 		name: "agents",

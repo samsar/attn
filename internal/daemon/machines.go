@@ -441,6 +441,10 @@ func (m *machineHost) Status() model.Host {
 	}
 	st.Location, st.MachineKind, st.Ours, st.MachineWhy, st.ProviderFailing = seen.Location, seen.Kind, seen.Ours, seen.Why, seen.Failing
 	st.MachineUnlisted = seen.Unlisted
+	if st.MachineShown() {
+		// What ssh wanted of you as it last ran, it can't be given now.
+		st.NeedsLogin, st.TooManyKeys, st.KeyChanged = false, false, false
+	}
 	return st
 }
 

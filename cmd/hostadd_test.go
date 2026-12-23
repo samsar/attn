@@ -64,12 +64,18 @@ type fakeSide struct {
 	unknown  bool
 	later    *sshconn.HostKey
 	fetches  int
+	// old, where any, are the keys you trust for vm that it no longer has,
+	// the probe failing so until ReplaceKey is given key's fingerprint.
+	old []sshconn.HostKey
+	// trusted, where set, is the key of vm's you trust, key being another it
+	// has too; and unpruned why old copies of your known hosts file are left.
+	trusted  *sshconn.HostKey
+	unpruned error
 	// loggedIn is attn's master running before the command; loginErr, where
-	// set, is how a login ends, and logins is each one asked for, the board's
-	// or not.
+	// set, is how a login ends, and logins is each one asked for.
 	loggedIn bool
 	loginErr error
-	logins   []bool
+	logins   []login
 }
 
 // unknownKey is ssh's failure for vm's host key, which it doesn't know.
@@ -98,6 +104,50 @@ func (f *fakeSide) TrustKey(ctx context.Context, fingerprint string) (sshconn.Tr
 	}
 	f.unknown = false
 	return sshconn.Trusted{Key: key, File: "/Users/dev/.ssh/known_hosts", Shown: "~/.ssh/known_hosts"}, nil
+}
+
+// changedKey is ssh's failure for vm's host key, another than the one you
+// trust.
+type changedKey struct{}
+
+func (changedKey) Error() string {
+	return "needs you: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand"
+}
+
+func (changedKey) Unwrap() []error { return []error{wire.ErrNeedsYou, wire.ErrKeyChanged} }
+
+func (f *fakeSide) ChangedKey(ctx context.Context) (sshconn.KeyChange, error) {
+	if f.unknown {
+		return sshconn.KeyChange{}, fmt.Errorf("%w: ssh knows no key for dev@vm.example yet%w", wire.ErrNeedsYou, silent{sshconn.ErrUnknownKey})
+	}
+	key, err := f.HostKey(ctx)
+	change := sshconn.KeyChange{Now: key, Old: f.old}
+	switch {
+	case f.trusted != nil:
+		change.Trusted = *f.trusted
+	case len(f.old) == 0:
+		change.Trusted = key
+	}
+	return change, err
+}
+
+// silent is an error that says nothing.
+type silent struct{ error }
+
+func (silent) Error() string   { return "" }
+func (s silent) Unwrap() error { return s.error }
+
+func (f *fakeSide) ReplaceKey(ctx context.Context, shown sshconn.KeyChange) (sshconn.Replaced, error) {
+	change, err := f.ChangedKey(ctx)
+	f.steps[len(f.steps)-1] = "replace key"
+	switch {
+	case err != nil || len(f.old) == 0:
+		return sshconn.Replaced{KeyChange: change}, err
+	case change.Now.Fingerprint != shown.Now.Fingerprint:
+		return sshconn.Replaced{KeyChange: change}, &sshconn.OtherKeyError{Key: change.Now, Want: shown.Now.Fingerprint}
+	}
+	f.old = nil
+	return sshconn.Replaced{KeyChange: change, Unpruned: f.unpruned, Shown: "~/.ssh/known_hosts", Kept: "~/.ssh/known_hosts.attn-20261222-120000.000"}, nil
 }
 
 // newFakeSide is vm: Ubuntu on x86_64 with nothing of attn's, systemd
@@ -156,6 +206,8 @@ func (f *fakeSide) Probe(context.Context) (hostinstall.Probe, error) {
 		return hostinstall.Probe{}, f.probeErr
 	case f.unknown:
 		return hostinstall.Probe{}, unknownKey{}
+	case len(f.old) > 0:
+		return hostinstall.Probe{}, changedKey{}
 	}
 	return f.probe, nil
 }
@@ -193,8 +245,8 @@ func (f *fakeSide) Hello(context.Context) (wire.Hello, error) {
 	return f.hello, nil
 }
 
-func (f *fakeSide) LogIn(_ context.Context, board bool) error {
-	f.logins = append(f.logins, board)
+func (f *fakeSide) LogIn(_ context.Context, board, noKeys bool) error {
+	f.logins = append(f.logins, login{board: board, noKeys: noKeys})
 	return f.loginErr
 }
 
@@ -207,27 +259,34 @@ func (f *fakeSide) Close(context.Context) error {
 
 // vmFleet is the daemon's hosts once vm is held: this Mac, vm (connected
 // until a test sets it otherwise), and box, whose node is n-0123456789ab.
-// dials counts those of vm asked for.
+// dials counts those of vm asked for, each a failure of the daemon's while
+// undialable is set.
 type vmFleet struct {
-	mu    sync.Mutex
-	vm    model.HostState
-	dials atomic.Int32
+	mu         sync.Mutex
+	vm         model.HostState
+	dials      atomic.Int32
+	undialable atomic.Bool
 }
 
 func (f *vmFleet) For(host string) (node.Node, bool) {
 	if host != "vm" {
 		return nil, false
 	}
-	return dialedNode{dials: &f.dials}, true
+	return dialedNode{fleet: f}, true
 }
 
 // dialedNode is a host's node a daemon can be asked to dial.
 type dialedNode struct {
 	node.Node
-	dials *atomic.Int32
+	fleet *vmFleet
 }
 
-func (n dialedNode) Redial() { n.dials.Add(1) }
+func (n dialedNode) Redial() {
+	if n.fleet.undialable.Load() {
+		panic("vm can't be dialed")
+	}
+	n.fleet.dials.Add(1)
+}
 
 func (f *vmFleet) Hosts() []model.Host {
 	f.mu.Lock()
@@ -346,7 +405,7 @@ func TestHostAdd(t *testing.T) {
 	second.probe.Node = "n-0123456789ab"
 	c, _ = hostsCLI(t, "", second)
 	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 || !strings.Contains(c.stderr.String(), "is the one box reaches already") ||
-		!slices.Equal(second.steps, []string{"probe"}) {
+		!slices.Equal(second.steps, []string{"probe", "close"}) {
 		t.Errorf("a second name: exit %d, %s; steps %q", code, c.stderr.String(), second.steps)
 	}
 }
@@ -479,16 +538,18 @@ func TestHostAddLingering(t *testing.T) {
 	}
 }
 
-// vmKey is vm's host key, as a fetch finds it.
+// vmPrint is the fingerprint of vm's host key, and vmKey the key as a fetch
+// finds it.
+const vmPrint = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+
 var vmKey = sshconn.HostKey{Lines: []string{"vm.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOFw"}, Type: "ED25519",
-	Fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"}
+	Fingerprint: vmPrint}
 
 // A host key ssh doesn't know is fetched and shown: in a terminal attn
 // asks whether to trust it, --host-key trusts that key alone, and with
 // neither it needs you, naming the key and the flag; --yes trusts none.
 // Trusted, its line is added and the add goes on; a key other than the one
-// shown, at the fetch or as it is trusted, is refused, nothing written. A
-// key that changed is refused as before, nothing fetched.
+// shown, at the fetch or as it is trusted, is refused, nothing written.
 func TestHostAddTrustsANewHostKey(t *testing.T) {
 	const (
 		newKey  = "vm: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s\n"
@@ -496,7 +557,7 @@ func TestHostAddTrustsANewHostKey(t *testing.T) {
 		trusted = "vm: dev@vm.example's ED25519 key trusted: its line added to ~/.ssh/known_hosts\n"
 		other   = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		refused = "attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s; " +
-			"if it is the host's, --host-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s trusts it\n"
+			"if it is the host's, --host-key " + vmPrint + " trusts it\n"
 	)
 	otherKey := sshconn.HostKey{Lines: []string{"vm.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBad"}, Type: "ED25519", Fingerprint: other}
 	trusts := []string{"probe", "fetch key", "trust key", "probe", "push"}
@@ -517,14 +578,19 @@ func TestHostAddTrustsANewHostKey(t *testing.T) {
 		{"--host-key, in a terminal", []string{"--host-key", vmKey.Fingerprint}, true, "", nil, trusts, trusted + "vm: Linux x86_64", ""},
 		{"--host-key of another key", []string{"--host-key", other}, false, "", nil, []string{"probe", "fetch key"}, "",
 			"attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s, not " + other +
-				", which you said to trust; if it is the host's, --host-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s trusts it\n"},
+				", which you said to trust; if it is the host's, --host-key " + vmPrint + " trusts it\n"},
 		{"another key as it is trusted", nil, true, "y\n", &otherKey, []string{"probe", "fetch key", "trust key"}, newKey + asks,
 			"attn: vm: needs you: dev@vm.example's host key is new to ssh: ED25519 " + other + ", not SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s" +
 				", which you said to trust; if it is the host's, --host-key " + other + " trusts it\n"},
+		{"one you trust for another host", nil, false, "", nil, []string{"probe", "fetch key"}, "",
+			strings.Replace(refused, "; if", ", the key you trust for old.example; if", 1)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			side := newFakeSide()
 			side.key, side.unknown, side.later = vmKey, true, c.later
+			if strings.Contains(c.err, "old.example") {
+				side.key.Also = sshconn.Elsewhere{Names: []string{"old.example"}}
+			}
 			cli, config := hostsCLI(t, "", side)
 			cli.term, cli.stdin = c.term, c.answer
 			code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
@@ -532,7 +598,7 @@ func TestHostAddTrustsANewHostKey(t *testing.T) {
 				!slices.Equal(side.steps[:min(len(side.steps), len(c.steps))], c.steps) || side.unknown != (c.err != "") {
 				t.Errorf("exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
 			}
-			if c.err != "" && (readConfigFile(t, config) != "" || len(side.steps) != len(c.steps)) {
+			if c.err != "" && (readConfigFile(t, config) != "" || !slices.Equal(side.steps, append(c.steps, "close"))) {
 				t.Errorf("refused: config.yaml %q, steps %q", readConfigFile(t, config), side.steps)
 			}
 		})
@@ -564,29 +630,38 @@ func TestHostAddTrustsANewHostKey(t *testing.T) {
 		!slices.Equal(side.steps[:4], []string{"probe", "fetch key", "trust key", "probe"}) {
 		t.Errorf("take --yes --host-key: exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
 	}
+}
 
-	side = newFakeSide()
-	side.key, side.probeErr = vmKey, fmt.Errorf("%w: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand", wire.ErrNeedsYou)
-	cli, _ = hostsCLI(t, "", side)
-	cli.term, cli.stdin = true, "y\n"
-	if code := cli.run("host", "add", "vm", "ssh", "dev@vm.example", "--host-key", vmKey.Fingerprint); code == 0 || !slices.Equal(side.steps, []string{"probe"}) ||
-		cli.stderr.String() != "attn: vm: looking at the host: needs you: dev@vm.example's host key has changed since ssh last saw it: find out why, then run ssh dev@vm.example once by hand\n" {
-		t.Errorf("a changed key: exit %d, steps %q\n%s%s", code, side.steps, cli.stdout.String(), cli.stderr.String())
+// A failed add takes away the ~/.attn it made there, writes nothing on this
+// Mac, and closes the ssh master it began, which the next would take for a
+// login of yours; one you logged in for first stays, for the next to ride.
+func TestHostAddFailing(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		side := newFakeSide()
+		side.install, side.loggedIn = errors.New("exit status 1: attn node install refused"), before
+		c, config := hostsCLI(t, "", side)
+		if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 ||
+			!strings.Contains(c.stderr.String(), "vm: installing it there: exit status 1: attn node install refused; it took away the ~/.attn it made there") {
+			t.Errorf("logged in before %v: exit %d: %s", before, code, c.stderr.String())
+		}
+		steps := []string{"probe", "push", "install", "remove"}
+		if !before {
+			steps = append(steps, "close")
+		}
+		if !slices.Equal(side.steps, steps) || readConfigFile(t, config) != "" {
+			t.Errorf("logged in before %v: steps %q, want %q; config.yaml %q", before, side.steps, steps, readConfigFile(t, config))
+		}
 	}
 }
 
-// A failed add takes away the ~/.attn it made there, and writes nothing
-// on this Mac.
-func TestHostAddFailing(t *testing.T) {
+// Once the host is held, its master is the daemon's: an add that fails then
+// leaves it.
+func TestHostAddFailingOnceHeld(t *testing.T) {
 	side := newFakeSide()
-	side.install = errors.New("exit status 1: attn node install refused")
-	c, config := hostsCLI(t, "", side)
-	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 ||
-		!strings.Contains(c.stderr.String(), "vm: installing it there: exit status 1: attn node install refused; it took away the ~/.attn it made there") {
-		t.Errorf("exit %d: %s", code, c.stderr.String())
-	}
-	if !slices.Equal(side.steps, []string{"probe", "push", "install", "remove"}) || readConfigFile(t, config) != "" {
-		t.Errorf("steps %q, config.yaml %q", side.steps, readConfigFile(t, config))
+	c, _ := hostsCLI(t, "", side)
+	c.onRestart = func() { c.fleet.set(model.HostOffline) }
+	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 || strings.Count(strings.Join(side.steps, " "), "close") != 1 {
+		t.Errorf("exit %d, steps %q", code, side.steps)
 	}
 }
 

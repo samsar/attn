@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ─▌                                                                           ─ 
+  ▌ Replace lab's host key                                                      
+ ╭▌                                                                           ╮ 
+ │▌ ops@lab.example's host key changed since ssh last saw it.                 │ 
+ │▌                                                                           │ 
+ │▌ was  ED25519 SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB           │ 
+ │▌ now  ED25519 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s           │ 
+ │▌                                                                           │ 
+ │▌ A rebuilt machine has a new key; so does someone in between. Check the    │ 
+ │▌ new one against the host's own before you trust it.                       │ 
+ │▌                                                                           │ 
+ │▌ Type lab.example to trust the new key:                                    │ 
+ │▌                                                                           │ 
+ │▌                                                                           │ 
+ │▌  esc  cancel                                                              │ 
+ │▌                                                                           │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ │                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   esc  board ←    ?  keys    ctrl+z  show less 

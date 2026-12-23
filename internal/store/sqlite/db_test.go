@@ -1239,6 +1239,7 @@ func TestMergeAgent(t *testing.T) {
 			tx.PutRequest(store.Request{Key: "k-1", AgentID: from.ID, Action: "edit", Hash: "h", Response: []byte(`{}`), At: t0}),
 			tx.PutOperation(operation("op-1", "k-2", from.ID, model.OperationDelivered)),
 			tx.PutHosted(hosted("r-000000000001", from.ID, t0)),
+			tx.PutKeptTranscript(keptOf("s-2", from.ID)),
 		)
 	})
 	if err != nil {
@@ -1276,6 +1277,9 @@ func TestMergeAgent(t *testing.T) {
 	}
 	if h, err := db.LastHosted(ctx, into.ID); err != nil || h.RunID != "r-000000000001" {
 		t.Errorf("hosted run %+v (%v)", h, err)
+	}
+	if k, err := db.KeptOf(ctx, "s-2"); err != nil || k.AgentID != into.ID {
+		t.Errorf("kept transcript %+v (%v)", k, err)
 	}
 }
 

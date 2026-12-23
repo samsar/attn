@@ -130,9 +130,8 @@ type Opener interface {
 	// SignIn is attn host signin of harness on host there, which shows what it
 	// prints, ending with ctx; where Handover can't open, nor can it.
 	SignIn(ctx context.Context, host, harness string) (*terminal.Handover, error)
-	// Login is attn host login on host there, as SignIn is a sign-in: of a
-	// host attn doesn't hold yet, by dest, where ssh reaches it, else "".
-	Login(ctx context.Context, host, dest string) (*terminal.Handover, error)
+	// Login is attn host login there, as SignIn is a sign-in.
+	Login(ctx context.Context, l terminal.Login) (*terminal.Handover, error)
 	// Enter is o on a hosted agent: it goes to the terminal showing it or
 	// opens a new tab. GoTo is Enter on one when the board shows agents in
 	// its place: it goes to the terminal showing it, moving nothing, but
