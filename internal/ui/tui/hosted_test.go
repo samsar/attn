@@ -203,7 +203,7 @@ func TestNotShownNamesTheHost(t *testing.T) {
 	h.SetStdout(&bytes.Buffer{})
 	err := h.Run()
 	for host, want := range map[string]string{
-		"sb6":           "Couldn't show “tidy” here: ssh can't log in to sb6 by itself",
+		"sb6":           "Couldn't show “tidy” here: ssh can't log in to sb6 by itself: attn host login sb6 asks you",
 		model.HostLocal: "Couldn't show “tidy” here: k3y-s3cret@vm.example.invalid: Permission denied (publickey).",
 	} {
 		if got := notShown(model.Agent{Title: "tidy", Host: host}, err); got != want {

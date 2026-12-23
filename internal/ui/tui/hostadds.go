@@ -118,13 +118,15 @@ func (h hostToAdd) location() string { return cmp.Or(h.dest, h.provider) }
 // hostAdd is an add this board ran: the host asked for, since when, what
 // its command said as last read, and why it failed, "" while it runs;
 // newKey is the fingerprint of the host key new to ssh that why shows,
-// which A trusts.
+// which A trusts, and needsLogin says why is a login ssh can't do by itself,
+// which A does (login.go).
 type hostAdd struct {
 	hostToAdd
-	since  time.Time
-	said   heard
-	failed string
-	newKey string
+	since      time.Time
+	said       heard
+	failed     string
+	newKey     string
+	needsLogin bool
 }
 
 // newKeyOf reads why, attn host add's failure for dest, for a host key
@@ -350,6 +352,14 @@ func (m Model) startAdd(h hostToAdd) (tea.Model, tea.Cmd) {
 	return m, run.next
 }
 
+// addAgain adds h again, on the hosts, as A does without asking where its
+// failure said what was wanting.
+func (m Model) addAgain(h hostToAdd) (tea.Model, tea.Cmd) {
+	hosts, cmd := m.openHosts()
+	next, started := hosts.startAdd(h)
+	return next, tea.Batch(cmd, started)
+}
+
 // without is adds less the one of name.
 func without(adds []hostAdd, name string) []hostAdd {
 	return slices.DeleteFunc(slices.Clone(adds), func(a hostAdd) bool { return a.name == name })
@@ -436,11 +446,12 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 		return m, m.requestFetch()
 	}
 	key, why := newKeyOf(run.failure(said), run.host.dest)
+	login, why := needsLoginOf(why, run.host.dest)
 	ended, held := "Couldn't add "+name, msg.err == nil && m.holds(name)
 	if held {
 		m.adds = without(m.adds, name)
 	} else {
-		m.changeAdd(name, func(a *hostAdd) { a.failed, a.newKey = why, key })
+		m.changeAdd(name, func(a *hostAdd) { a.failed, a.newKey, a.needsLogin = why, key, login })
 	}
 	if held && said.holding() {
 		ended = name + " added, not connected yet"

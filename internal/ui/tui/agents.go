@@ -101,6 +101,7 @@ func (m Model) everyAgent() table[model.Agent] {
 const (
 	startsOne     = "starts one"
 	signsClaudeIn = "signs Claude in there"
+	logsIn        = "logs in there"
 )
 
 // noAgents is what a table of agents says with none to show: that its

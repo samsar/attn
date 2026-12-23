@@ -13,13 +13,14 @@ import (
 	"github.com/samsar/attn/internal/terminal/tty"
 )
 
-// A sign-in has the board's terminal as a shell's job has it: in a process
-// group of its own, in the terminal's foreground, with ctrl+c its signal. So
-// ctrl+c ends one that is still connecting, when nothing reads the terminal
-// yet, and never the board, which the terminal then doesn't signal; once
-// connected, ssh reads the keys, and ctrl+c is Claude's. Nothing would bring
-// back one ctrl+z stopped, so no other key signals; ssh has the host's
-// terminal take the same keys.
+// A sign-in, as a login, has the board's terminal as a shell's job has it:
+// in a process group of its own, in the terminal's foreground, with ctrl+c
+// its signal. So ctrl+c ends one that is still connecting, when nothing reads
+// the terminal yet, or that asks for a password, and never the board, which
+// the terminal then doesn't signal; once a sign-in is connected, ssh reads
+// the keys, and ctrl+c is Claude's. Nothing would bring back one ctrl+z
+// stopped, so no other key signals; ssh has the host's terminal take the same
+// keys.
 //
 // The terminal signals a resize to its foreground alone: Bubble Tea reads the
 // size again as it takes the terminal back, and so does Run before it draws.
@@ -72,8 +73,8 @@ func (f foreground) run(cmd *exec.Cmd) (loud func() error, ran error) {
 	return f.back(), ran
 }
 
-// lend has the terminal, set as q, as a sign-in has it: as the board found
-// it, ctrl+c its one key that signals. One that has set it since, as ssh
+// lend has the terminal, set as q, as what it is lent to has it: as the board
+// found it, ctrl+c its one key that signals. One that has set it since, as ssh
 // does once connected, keeps it so.
 func (f foreground) lend(q *term.State) error {
 	now, err := term.GetState(f.fd)

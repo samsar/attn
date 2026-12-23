@@ -13,6 +13,7 @@ import (
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal"
 )
 
 // Hosts, a top-level view beside the board, opened by its key (3 by
@@ -344,9 +345,9 @@ type problem struct {
 
 // hostProblems is what is wrong on h, the worst first: an upgrade that
 // failed, its provider failing, its machine missing or in error, or why it
-// doesn't answer; an upgrade under way, or that it is still connecting;
-// then Claude not signed in, no hooks, a tmux that can't start agents;
-// then a gap in its log.
+// doesn't answer, a login it needs in a few words; an upgrade under way, or
+// that it is still connecting; then Claude not signed in, no hooks, a tmux
+// that can't start agents; then a gap in its log.
 func (m Model) hostProblems(h model.Host) []problem {
 	var out []problem
 	u := h.Upgrade
@@ -361,7 +362,11 @@ func (m Model) hostProblems(h model.Host) []problem {
 		out = append(out, m.machineProblems(h)...)
 	case h.State == model.HostOffline || h.State == model.HostRefused:
 		why := cmp.Or(h.Why, "it doesn't answer")
-		out = append(out, problem{why, why, noAnswer})
+		p := problem{why, why, noAnswer}
+		if h.NeedsLogin {
+			p.short, p.trouble = "needs a login", toFix
+		}
+		out = append(out, p)
 	case h.State == model.HostConnecting:
 		out = append(out, problem{"not reached yet", "not reached yet", merelySo})
 	}
@@ -725,6 +730,8 @@ func (m Model) hostAgents() table[model.Agent] {
 	switch why := r.notHeld(); {
 	case why != "":
 		none, starts = "no agents on "+r.Name+": "+why, ""
+	case r.NeedsLogin:
+		none, starts = "no agents on "+r.Name+": it needs a login", logsIn
 	case cantStartOn(r.Host) != "", tmuxStartsNone(r.Host):
 		starts = ""
 	case signsIn(r.Host):
@@ -780,6 +787,8 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 		switch {
 		case a.newKey != "":
 			fix = fmt.Sprintf("%s, with %s selected, trusts this key and tries again", m.addKey(), a.name)
+		case a.needsLogin:
+			fix = fmt.Sprintf("%s, with %s selected, logs in and tries again", m.addKey(), a.name)
 		case a.dest == "":
 			fix += ", taking up a machine " + a.provider + " made for it"
 		}
@@ -1025,9 +1034,10 @@ func (m Model) claudeWords(h model.Host) string {
 }
 
 // hostFixes are the commands that fix what needs you on h: starting a
-// provider's machine asleep or stopped, forgetting one missing, the doctor
-// for a host otherwise offline or refused, signing Claude in, putting
-// attn's hooks there; on this Mac, installing its hooks.
+// provider's machine asleep or stopped, forgetting one missing, logging ssh
+// in where it needs you to, the doctor for a host otherwise offline or
+// refused, signing Claude in, putting attn's hooks there; on this Mac,
+// installing its hooks.
 func (m Model) hostFixes(h model.Host) []string {
 	c, known := m.claudeOn(h)
 	if h.Kind == model.HostKindLocal {
@@ -1047,6 +1057,12 @@ func (m Model) hostFixes(h model.Host) []string {
 	case h.ProviderFailing == "" && h.MachineState == model.MachineMissing:
 		fixes = append(fixes, "attn host forget "+h.Name)
 	case h.MachineState == model.MachineStarting:
+	case h.NeedsLogin:
+		fix := terminal.LoginCommand(h.Name, "")
+		if key := m.keys.cap(keys.New); key != "" {
+			fix = key + " logs in, as " + fix + " does"
+		}
+		fixes = append(fixes, fix)
 	case h.State == model.HostOffline || h.State == model.HostRefused:
 		fixes = append(fixes, "attn doctor --host "+h.Name)
 	}
@@ -1088,9 +1104,10 @@ func (m Model) hostsLocation() string {
 }
 
 // hostsKeys are Hosts' status-bar keys at its level: on the hosts, in, its
-// details, a new agent on the host selected, pausing or resuming and
-// destroying it where it is a provider's, adding a host (on a failed add
-// whose why shows a host key new to ssh, trusting it), moving, then Esc to
+// details, a new agent on the host selected (or, where it needs one, the
+// login), pausing or resuming and destroying it where it is a provider's,
+// adding a host (on a failed add whose why shows a host key new to ssh,
+// trusting it, or that needs a login, the login), moving, then Esc to
 // the board; on a host's agents, a table of agents' keys; in its details, its
 // agents, a new agent there, the same three, and Esc back to the hosts. A row
 // the daemon doesn't hold offers no new agent, and a machine no host holds
@@ -1098,8 +1115,11 @@ func (m Model) hostsLocation() string {
 func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 	r := m.hostRowSelected()
 	its, newOne := m.keys.pair(keys.HostAgents, "its agents →"), m.keys.pair(keys.New, "new agent on "+m.hostWords(r.Name))
-	if r.notHeld() != "" {
+	switch {
+	case r.notHeld() != "":
 		newOne = nil
+	case r.NeedsLogin:
+		newOne = m.keys.pair(keys.New, "log in")
 	}
 	if r.unheld != nil {
 		its = nil
@@ -1113,8 +1133,11 @@ func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 	}
 	verbs, add := m.hostVerbKeys(r), m.keys.pair(keys.AddHost, "add a host")
 	if r.addFailed() {
-		if r.add.newKey != "" {
+		switch {
+		case r.add.newKey != "":
 			add = m.keys.pair(keys.AddHost, "trust its key")
+		case r.add.needsLogin:
+			add = m.keys.pair(keys.AddHost, "log in")
 		}
 		verbs, add = add, verbs // clearing the row goes first for want of room
 	}

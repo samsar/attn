@@ -133,10 +133,12 @@ type commandPalette struct {
 	// target is the agent selected on the board or in Archived when the palette
 	// opened, which its actions act on (paletteAgent), and host the host that
 	// was in Hosts, which its verbs act on (paletteHost).
-	// signIn is the host whose Claude it signs in (hostToSignIn).
+	// signIn is the host whose Claude it signs in (hostToSignIn), and logIn
+	// the one it logs ssh in to (hostToLogIn).
 	target model.Agent
 	host   string
 	signIn string
+	logIn  string
 }
 
 func (c commandPalette) selected() (paletteItem, bool) {
@@ -182,7 +184,7 @@ func (m *Model) openPalette() {
 	if m.open.id == "" {
 		m.command.target, _ = m.current()
 	}
-	m.command.host, m.command.signIn = m.paletteHost(), m.hostToSignIn()
+	m.command.host, m.command.signIn, m.command.logIn = m.paletteHost(), m.hostToSignIn(), m.hostToLogIn()
 	m.refreshPalette()
 }
 
@@ -446,7 +448,7 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(items, m.restartItems(a, ok)...)
 	items = append(items, moveItems(a, ok)...)
 	items = append(items, newItem(kindAction, keys.New, "New agent", keys.New, actionSynonyms[keys.New]))
-	items = append(items, m.signInItems()...)
+	items = append(append(items, m.logInItems()...), m.signInItems()...)
 	items = append(items, m.hostVerbItems()...)
 	items = append(items, m.addHostItem())
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
@@ -971,8 +973,9 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 	}
 	target, _, gone := m.paletteAgent()
 	_, ofHost := verbNamed(it.name)
-	signs := m.command.signIn
-	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host || it.name == signInRow && m.hostToSignIn() != signs {
+	signs, logs := m.command.signIn, m.command.logIn
+	if gone && it.ofAgent || ofHost && m.paletteHost() != m.command.host ||
+		it.name == signInRow && m.hostToSignIn() != signs || it.name == logInRow && m.hostToLogIn() != logs {
 		m.refreshPalette()
 		return m, nil
 	}
@@ -998,6 +1001,9 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 		}
 		if it.name == signInRow {
 			return m.signInAlone(signs)
+		}
+		if it.name == logInRow {
+			return m.logInTo(logIn{host: logs})
 		}
 		return m.onSharedKey(it.name)
 	case kindView:

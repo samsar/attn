@@ -585,7 +585,7 @@ func clean(s string) string { return textutil.Clean(s, 0) }
 func cleanHosts(hosts []model.Host) []model.Host {
 	out := make([]model.Host, 0, len(hosts))
 	for _, h := range hosts {
-		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), SSH: clean(h.SSH), Home: clean(h.Home),
+		c := model.Host{Name: clean(h.Name), Kind: h.Kind, State: h.State, Since: h.Since, Why: clean(h.Why), NeedsLogin: h.NeedsLogin, SSH: clean(h.SSH), Home: clean(h.Home),
 			Provider: clean(h.Provider), Machine: clean(h.Machine), MachineState: h.MachineState, MachineSince: h.MachineSince, LeftS: h.LeftS,
 			Location: clean(h.Location), MachineKind: clean(h.MachineKind), Ours: h.Ours, MachineWhy: clean(h.MachineWhy),
 			MachineUnlisted: h.MachineUnlisted, ProviderFailing: clean(h.ProviderFailing)}

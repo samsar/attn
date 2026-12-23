@@ -32,11 +32,12 @@ import (
 const signInRow = "sign_in"
 
 const (
-	// signInSettles bounds the wait, once a sign-in ended well, for the host
-	// to say so: its node asks Claude again then, which takes a moment there.
-	signInSettles = 10 * time.Second
-	// signInEvery is how often the hosts are read meanwhile.
-	signInEvery = 300 * time.Millisecond
+	// hostSettles bounds the wait, once a sign-in or a login (login.go) ended
+	// well, for the host to say so: its node asks Claude again then, or the
+	// daemon dials it, either of which takes a moment.
+	hostSettles = 10 * time.Second
+	// hostSettleEvery is how often the hosts are read meanwhile.
+	hostSettleEvery = 300 * time.Millisecond
 )
 
 // signInFor is what a sign-in goes on to.
@@ -100,15 +101,26 @@ func (m Model) lendToSignIn(s signIn) (next Model, cmd tea.Cmd, why string) {
 	case err != nil:
 		return m, nil, "Couldn't sign Claude in on " + s.host + ": " + cleanErr(err)
 	}
+	what := "Signing Claude in on " + s.host
+	next, cmd = m.lendScreen(h, what, "Open the link in your browser, then paste the code it gives you here.",
+		func(err error, held bool) tea.Msg { return signedInMsg{signIn: s, err: err, held: held} })
+	return next, cmd, ""
+}
+
+// lendScreen lends the board's terminal to h (lend), which does what and
+// prints there itself: on the alternate screen, so nothing of it stays in the
+// terminal's scrollback, under what it does, how it goes on (how), and the
+// way back.
+func (m Model) lendScreen(h *terminal.Handover, what, how string, back func(err error, held bool) tea.Msg) (Model, tea.Cmd) {
 	held := m.syncs && m.out != nil
-	h.Before, h.After = signInScreen(s.host), ""
+	h.Before, h.After = ansi.SetModeAltScreenSaveCursor+ansi.EraseEntireScreen+ansi.CursorHomePosition+
+		ansi.NewStyle().Bold().Styled(what)+"\r\n"+how+" ctrl+c goes back to the board.\r\n\r\n", ""
 	if held {
 		h.Before += ansi.ResetModeSynchronizedOutput // the board's frame was held until this one
 	} else {
 		h.After = ansi.ResetModeAltScreenSaveCursor
 	}
-	next, cmd = m.lend(h, "Signing Claude in on "+s.host, held, func(err error) tea.Msg { return signedInMsg{signIn: s, err: err, held: held} })
-	return next, cmd, ""
+	return m.lend(h, what, held, func(err error) tea.Msg { return back(err, held) })
 }
 
 // signInAlone signs Claude in on host and goes on to nothing.
@@ -144,15 +156,6 @@ func (m Model) signInAfter(run *addRun) (signIn, bool) {
 	return s, true
 }
 
-// signInScreen begins the sign-in's screen: the alternate one, so nothing of
-// it stays in the terminal's scrollback, saying where you are and the way
-// back.
-func signInScreen(host string) string {
-	return ansi.SetModeAltScreenSaveCursor + ansi.EraseEntireScreen + ansi.CursorHomePosition +
-		ansi.NewStyle().Bold().Styled("Signing Claude in on "+host) + "\r\n" +
-		"Open the link in your browser, then paste the code it gives you here. ctrl+c goes back to the board.\r\n\r\n"
-}
-
 // onSignedIn takes the terminal back, as onBack does, and sees how the
 // host's Claude stands.
 func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
@@ -165,12 +168,19 @@ func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
 }
 
 // readSignIn reads the hosts once s ended: until its host says how its
-// Claude stands now (settled), for signInSettles at most, or, where the
-// sign-in failed or was left (ended), once.
+// Claude stands now (settled), or, where the sign-in failed or was left
+// (ended), once.
 func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
+	return m.readUntil(func(read hostsRead) bool { return ended != nil || read.err == nil && settled(read.hosts.Hosts, s.host) },
+		func(read hostsRead) tea.Msg { return signInReadMsg{s, read, ended} })
+}
+
+// readUntil reads the hosts until done with a read, for hostSettles at most,
+// and hands the last on.
+func (m Model) readUntil(done func(hostsRead) bool, then func(hostsRead) tea.Msg) tea.Cmd {
 	ctx, api := m.ctx, m.api
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(ctx, signInSettles)
+		ctx, cancel := context.WithTimeout(ctx, hostSettles)
 		defer cancel()
 		read := hostsRead{err: context.DeadlineExceeded}
 		for {
@@ -178,13 +188,13 @@ func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
 			if err == nil || read.err != nil {
 				read = hostsRead{hosts, err}
 			}
-			if ended != nil || err == nil && settled(hosts.Hosts, s.host) {
-				return signInReadMsg{s, read, ended}
+			if done(read) {
+				return then(read)
 			}
 			select {
 			case <-ctx.Done():
-				return signInReadMsg{s, read, ended}
-			case <-time.After(signInEvery):
+				return then(read)
+			case <-time.After(hostSettleEvery):
 			}
 		}
 	}

@@ -37,9 +37,9 @@ func signalOf(err error) (syscall.Signal, bool) {
 	return status.Signal(), ok && status.Signaled()
 }
 
-// left reports whether err is how a sign-in ends that you left with ctrl+c,
-// or at its prompt: one that failed otherwise exits with another status, or
-// says why.
+// left reports whether err is how a sign-in or a login ends that you left
+// with ctrl+c, or at its prompt: one that failed otherwise exits with another
+// status, or says why.
 func left(err error) bool {
 	sig, signaled := signalOf(err)
 	code := exitOf(err)
@@ -63,7 +63,7 @@ var sshReasons = []struct {
 	why  string // of a host, %s
 }{
 	{regexp.MustCompile(`(?i)host key|identification has changed`), "ssh won't take %s's host key, new to it or changed"},
-	{regexp.MustCompile(`(?i)permission denied|too many authentication failures`), "ssh can't log in to %s by itself"},
+	{regexp.MustCompile(`(?i)permission denied|too many authentication failures`), "ssh can't log in to %[1]s by itself: attn host login %[1]s asks you"},
 	{regexp.MustCompile(`(?i)could not resolve`), "ssh couldn't reach %s: no such address"},
 	{regexp.MustCompile(`(?i)connection refused`), "ssh couldn't reach %s: the connection was refused"},
 	{regexp.MustCompile(`(?i)no route to host|network is (unreachable|down)|host is down`), "ssh couldn't reach %s: no way there from this network"},

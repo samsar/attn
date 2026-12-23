@@ -123,6 +123,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSignedIn(msg)
 	case signInReadMsg:
 		return m.onSignInRead(msg)
+	case loggedInMsg:
+		return m.onLoggedIn(msg)
+	case logInReadMsg:
+		return m.onLogInRead(msg)
 	case besideMsg:
 		return m.onBesideOpened(msg)
 	case pickerFoldersMsg:

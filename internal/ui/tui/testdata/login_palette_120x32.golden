@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory ───────────────────────────────────────────────────────────────────── 
+                  ▌                                                                                                     
+ ╭─ hosts (8) ────▌ : log in                                          ↑ ↓  move   ⏎  run   esc  close ────────────────╮ 
+ │  NAME    STATE ▌                                                                                                   │ 
+ │  local   connec▌ › action    Log in to lab  here, as attn host login lab                                           │ 
+ │  box     connec▌                                                                                   g               │ 
+ │▌ lab     offlin▌                                                                                                   │ 
+ │  gpu     refuse▌                                                                                    the node exit… │ 
+ │  edge    upgrad▌                                                                                   ld              │ 
+ │  fresh   connec▌                                                                                   ed in · tmux 3… │ 
+ │  ci      connec▌                                                                                                   │ 
+ │  vm      connec▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                ▌                                                                                                   │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   N  log in   A  add a host   j/k  ↓/↑   esc  board ←     ?  keys    ctrl+z  show less 

@@ -33,7 +33,7 @@ import (
 // as it exits on SIGTERM.
 const handoverStop = 2 * time.Second
 
-// attachWords is what a Handover runs, but for a sign-in.
+// attachWords is what a Handover runs, but for a sign-in or a login.
 const attachWords = "attn attach"
 
 // maxSaid caps what the board keeps of attn attach's and tmux's output: a
@@ -52,8 +52,9 @@ const maxSaid = 4 << 10
 // drawn at; a terminal resized meanwhile would wrap it, so it gets only
 // the board's next frame, at its new size.
 //
-// One that signs Claude in on a host (SignIn) is the exception: what it
-// prints is for the terminal, which shows it (shown).
+// One that signs Claude in on a host (SignIn), or logs ssh in to one
+// (Login), is the exception: what it prints is for the terminal, which shows
+// it (shown).
 type Handover struct {
 	Before, After string
 	Back          Frame
@@ -61,7 +62,7 @@ type Handover struct {
 	cmd   *exec.Cmd
 	out   io.Writer
 	said  said
-	shown *shown // nil but for a sign-in
+	shown *shown // nil but for a sign-in or a login
 }
 
 // Frame is the sequence that draws a whole frame on a W×H terminal.
@@ -96,8 +97,8 @@ func (*Handover) SetStderr(io.Writer) {}
 // and anything that failed after.
 //
 // What you type as attn attach ends is the board's, as a key after ctrl+\
-// is meant to be. What you type as a sign-in ends was typed at it, and is
-// discarded: the board has keys that destroy.
+// is meant to be. What you type as a sign-in or a login ends was typed at
+// it, and is discarded: the board has keys that destroy.
 func (h *Handover) Run() error {
 	if err := h.write(h.Before); err != nil {
 		return err
@@ -117,8 +118,9 @@ func (h *Handover) Run() error {
 	return errors.Join(&HandoverError{Said: h.said.last(), Err: ran}, err)
 }
 
-// run runs attn attach, or the sign-in in the terminal's foreground where
-// the board is in it, until it ends, leaving the terminal quiet until loud.
+// run runs attn attach, or the sign-in or login in the terminal's foreground
+// where the board is in it, until it ends, leaving the terminal quiet until
+// loud.
 func (h *Handover) run() (loud func() error, ran error) {
 	if h.shown != nil {
 		h.shown.out = h.out
@@ -208,8 +210,8 @@ func (h *Handover) write(seq string) error {
 }
 
 // HandoverError is a failed attn attach in the board's own terminal, or
-// the sign-in What names: Said, the last thing it said (its own words,
-// tmux's or ssh's), and Err, how it exited. For a sign-in, Said is why it
+// the sign-in or login What names: Said, the last thing it said (its own
+// words, tmux's or ssh's), and Err, how it exited. For either, Said is why it
 // failed, in words that are the board's to show, and is never empty but for
 // one you left (Left).
 type HandoverError struct {

@@ -832,6 +832,9 @@ type fakeOpener struct {
 	// that ends at once; signIns are its handovers.
 	signs   string
 	signIns []*terminal.Handover
+	// logs and logIns are Login's, as signs and signIns are SignIn's.
+	logs   string
+	logIns []*terminal.Handover
 	// synced records whether each handover was asked to hold the frame.
 	synced []bool
 	// handing, unless nil, is called as a handover is asked for.
@@ -909,6 +912,18 @@ func (f *fakeOpener) SignIn(ctx context.Context, host string) (*terminal.Handove
 	}
 	h := terminal.NewSignIn(ctx, host, []string{"/bin/sh", "-c", f.signs})
 	f.signIns = append(f.signIns, h)
+	return h, nil
+}
+
+func (f *fakeOpener) Login(ctx context.Context, host, dest string) (*terminal.Handover, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = append(f.opened, strings.TrimSpace("log in "+host+" "+dest))
+	if f.inAttnTmux {
+		return nil, terminal.ErrCantOpen
+	}
+	h := terminal.NewLogin(ctx, host, dest, []string{"/bin/sh", "-c", f.logs})
+	f.logIns = append(f.logIns, h)
 	return h, nil
 }
 

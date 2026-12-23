@@ -44,17 +44,19 @@ func (h *Here) SignIn(ctx context.Context, host string) (*Handover, error) {
 // the terminal shows.
 func NewSignIn(ctx context.Context, host string, argv []string) *Handover {
 	h := NewHandover(ctx, argv)
-	h.shown = &shown{host: host}
+	const signIn = "attn host signin"
+	h.shown = &shown{what: signIn, run: signIn + " " + host, sshWhy: func(said string) string { return sshWhy(host, said) }}
 	return h
 }
 
-// signInWords is what a sign-in on a host runs, for its failure.
-const signInWords = "attn host signin"
-
-// shown writes the output of a sign-in on host to the terminal (out),
-// keeping of each of its stdout and stderr what may say why it failed.
+// shown writes the output of a sign-in on a host, or a login of one
+// (login.go), to the terminal (out), keeping of each of its stdout and
+// stderr what may say why it failed. what names the command in its failure,
+// run is it as you run it yourself, and sshWhy why ssh failed, its last line
+// said.
 type shown struct {
-	host           string
+	what, run      string
+	sshWhy         func(said string) string
 	mu             sync.Mutex // its stdout and stderr are written each in a goroutine
 	out            io.Writer
 	stdout, stderr lastLine
@@ -84,18 +86,18 @@ func (s *shown) streams() (stdout, stderr io.Writer) {
 	return stream{s, &s.stdout}, stream{s, &s.stderr}
 }
 
-// failed is the sign-in's failure, having ended with err: why, in words
+// failed is the command's failure, having ended with err: why, in words
 // that are the board's to show, or that you left it.
 func (s *shown) failed(err error) *HandoverError {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := &HandoverError{What: signInWords, Err: err}
+	e := &HandoverError{What: s.what, Err: err}
 	s.stdout.end()
 	s.stderr.end()
 	claude := plain(s.stdout.last)
 	switch own := cmp.Or(s.stderr.own(), s.stdout.own()); {
 	case exitOf(err) == sshFailed:
-		e.Said = sshWhy(s.host, plain(s.stderr.last))
+		e.Said = s.sshWhy(plain(s.stderr.last))
 	case own != "":
 		e.Said = own
 	case failure.MatchString(claude) && wordsAlone(claude):
@@ -110,8 +112,8 @@ func (s *shown) failed(err error) *HandoverError {
 	return e
 }
 
-// again is the sign-in as you run it yourself, where all it prints stays.
-func (s *shown) again() string { return signInWords + " " + s.host + " in a terminal" }
+// again is the command as you run it yourself, where all it prints stays.
+func (s *shown) again() string { return s.run + " in a terminal" }
 
 // failure matches a line that says something failed.
 var failure = regexp.MustCompile(`(?i)\b(error|fail(s|ed|ure)?|invalid|expired|denied|refused|rejected|timed out|unable|couldn't|can't|cannot)\b`)

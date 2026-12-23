@@ -274,6 +274,9 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 		return m.newAgentOn(model.HostLocal)
 	}
 	r := m.hostRowSelected()
+	if name := m.hostToLogIn(); name != "" {
+		return m.logInTo(logIn{host: name})
+	}
 	if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
 		m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
 		return m, nil

@@ -163,7 +163,7 @@ func TestSignInLeft(t *testing.T) {
 				began := time.Now()
 				var cmd tea.Cmd
 				m, cmd = signedBack(t, m, signInToPick, c.err)
-				if took := time.Since(began); c.waits != (took >= signInSettles) || took > signInSettles+signInEvery {
+				if took := time.Since(began); c.waits != (took >= hostSettles) || took > hostSettles+hostSettleEvery {
 					t.Errorf("read the hosts for %s", took)
 				}
 				if m.picker != nil || cmd != nil || m.opening != nil || !m.onHosts() || len(m.toasts) != 1 || m.toasts[0].kind != c.kind || lastToast(m) != c.says {
@@ -208,7 +208,7 @@ func TestSignInSettles(t *testing.T) {
 			}},
 			{2100 * time.Millisecond, func(api *fakeAPI) { freshOf(api).State = model.HostConnected }},
 		}, 2 * time.Second},
-		{"never sure", []change{{0, unsigned}}, signInSettles},
+		{"never sure", []change{{0, unsigned}}, hostSettles},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, api, here := signInModel(t, 120, 32)
@@ -522,7 +522,7 @@ func TestSignInSaysWhy(t *testing.T) {
 	for _, c := range []struct{ name, signs, says string }{
 		{"a wrong code", `printf 'https://claude.invalid/oauth/authorize?secret\r\n\r\nPaste code here if prompted > pasted-code\r\nOAuth error: invalid code\r\n'; exit 1`,
 			"Couldn't sign Claude in on fresh: OAuth error: invalid code"},
-		{"ssh refused", `printf '` + dest + `: Permission denied (publickey).\r\n' >&2; exit 255`, "Couldn't sign Claude in on fresh: ssh can't log in to fresh by itself"},
+		{"ssh refused", `printf '` + dest + `: Permission denied (publickey).\r\n' >&2; exit 255`, "Couldn't sign Claude in on fresh: ssh can't log in to fresh by itself: attn host login fresh asks you"},
 		{"ssh lost", `printf 'ssh: connect to host vm-0a1b2c.example.invalid port 22: Operation timed out\r\n' >&2; exit 255`,
 			"Couldn't sign Claude in on fresh: ssh couldn't reach fresh: it didn't answer in time"},
 		{"not found", `exit 127`, "Couldn't sign Claude in on fresh: it ended with exit status 127: attn host signin fresh in a terminal shows more"},
