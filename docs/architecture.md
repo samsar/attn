@@ -110,7 +110,7 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 - reads usage windows from Claude's own cache in `~/.claude.json`, and while a board is open refreshes a stale one with `claude -p "/usage"`, which makes no model call;
 - ignores print and SDK sessions, and every session attn starts for itself (`ATTN_INTERNAL=1`).
 
-**OpenCode** (`internal/adapter/opencode`), turned on with `harnesses: opencode: enabled: true`. Its sessions live in a shared server, not in the TUIs that show them. attn installs a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. attn starts OpenCode's TUI in its tmux on a session it names (`opencode --session <id>`, OpenCode's tabs off), after `opencode service start` from an environment without attn's tmux, so OpenCode's shared server never carries it; it stops a working agent's turn you end with `opencode api POST /api/session/<id>/interrupt`. Replies, moves and restarts are Claude's alone for now.
+**OpenCode** (`internal/adapter/opencode`), turned on with `harnesses: opencode: enabled: true`. Its sessions live in a shared server, not in the TUIs that show them. attn installs a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. attn starts OpenCode's TUI in its tmux on a session it names (`opencode --session <id>`, OpenCode's tabs off), after `opencode service start` from an environment without attn's tmux, so OpenCode's shared server never carries it; it stops a working agent's turn you end with `opencode api POST /api/session/<id>/interrupt`. Replies, moves and restarts are Claude's alone for now. A host's node runs this adapter too, where OpenCode is on the login PATH there: attn puts the plugin in as you first start OpenCode on the host, and asks OpenCode itself how many accounts are connected, and to what, never reading a credential.
 
 ## How attn observes sessions
 
@@ -256,7 +256,7 @@ internal/version                 the build's identity, set by the Makefile
 
 - A git and `gh` probe: branch, dirty files, PRs and CI per agent.
 - Accounts beyond the default Claude config directory, read from `claude auth status`.
-- Starting, resuming or typing into OpenCode sessions.
+- Typing into, restarting or moving OpenCode sessions.
 - Entering an adopted agent on a remote host.
 - systemd units for Linux nodes.
 - Rollover: a handoff written to the card, then a fresh conversation in the same agent.

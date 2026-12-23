@@ -29,11 +29,11 @@ lingering goes off if attn turned it on, the hooks attn put in Claude's
 settings there come out, and its plugin in OpenCode, ~/.attn there is
 removed, and the host leaves config.yaml, attn's ssh master for it closed
 and the daemon restarted. Claude's and OpenCode's files there stay, and so
-do the sessions of the agents that leave the board. It refuses while attn's tmux there holds
-a session. It asks first (--yes answers yes). --forget takes the host
-off this Mac alone, for one attn can't reach, saying what stays there.
-An exec host only leaves config.yaml, as attn put nothing there. Run
-again, it finishes a removal cut off.`,
+do the sessions of the agents that leave the board. It refuses while
+attn's tmux there holds a session. It asks first (--yes answers yes).
+--forget takes the host off this Mac alone, for one attn can't reach,
+saying what stays there. An exec host only leaves config.yaml, as attn
+put nothing there. Run again, it finishes a removal cut off.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return d.removeHost(cmd.Context(), args[0], yes, forget)

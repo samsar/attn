@@ -60,10 +60,11 @@ version and the one attn uses (3.5 or later, else attn's own; replies
 need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
 OpenCode, where it is there: its version, the accounts connected in it,
-and attn's plugin in its config. attn doctor --host runs it over ssh; --host names the host as
-the Mac does, for the commands it says to run there. --json answers in
-JSON. It changes nothing outside attn's home, where it unpacks attn's own
-tmux if the host needs it, and refuses on a Mac and in a daemon's home.`,
+and attn's plugin in its config. attn doctor --host runs it over ssh;
+--host names the host as the Mac does, for the commands it says to run
+there. --json answers in JSON. It changes nothing outside attn's home,
+where it unpacks attn's own tmux if the host needs it, and refuses on a
+Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if host != "" && !config.ValidHostName(host) {

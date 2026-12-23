@@ -93,7 +93,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 `e` edits the card: its title, goal, done-when, where it stands, the next step, what it needs from you, decisions and links. Clear the title to get Claude's back.
 
-`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it. With OpenCode enabled, `shift+tab` picks the harness on this Mac (`OpenCode in attn's tmux` in the first line); the picker opens on `harnesses: default:`, and says beforehand when starting OpenCode would replace its running server.
+`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it. With OpenCode enabled, `shift+tab` picks the harness, on this Mac or the host (`OpenCode in attn's tmux` in the first line); the picker opens on `harnesses: default:`, and says beforehand when starting OpenCode would replace its running server, or puts attn's plugin in OpenCode on a host. Where the host has no OpenCode, Enter says where to get it.
 
 ## Going into an agent
 

@@ -368,9 +368,10 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why). It changes nothing, though on Linux it may unpack attn's own tmux
-into attn's home, and never starts the daemon, a tmux server or
-OpenCode. It exits 1 when something is broken.
+why), with its OpenCode where this Mac's is on: its version, accounts
+connected and attn's plugin. It changes nothing, though on Linux it may
+unpack attn's own tmux into attn's home, and never starts the daemon, a
+tmux server or OpenCode. It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
 "text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
@@ -380,7 +381,8 @@ daemon runs it so for attn mcp's doctor.
 --host <name> checks a host instead: how attn reaches it, its node's
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
-login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk).
+login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
+OpenCode with its accounts and attn's plugin).
 ```
 
 Flags:
@@ -446,13 +448,15 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
-It asks to put attn's hooks in Claude's settings there, so each agent's
-turn reaches the board at once (--hooks answers yes; with no terminal the
-answer is no); attn host remove takes out exactly what it put in. Last,
-it says what the host has for agents, as attn doctor --host does.
-Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
-if you say so. Run again, it puts right what it finds wrong: for a host
-config.yaml names, its name alone will do (attn host add <name> --hooks).
+It asks to put attn's hooks in Claude's settings there, and attn's plugin
+in OpenCode where that is there and on in config.yaml here, so each
+agent's turn reaches the board at once (--hooks answers yes; with no
+terminal the answer is no); attn host remove takes out exactly what it
+put in. Last, it says what the host has for agents, as attn doctor --host
+does. Nothing of attn's goes outside ~/.attn there but lingering, the
+hooks and the plugin, if you say so. Run again, it puts right what it
+finds wrong: for a host config.yaml names, its name alone will do (attn
+host add <name> --hooks).
 
 With a provider and a machine (attn host add box exe box), attn takes a
 machine that exists. Over an ssh host config.yaml names, it moves the host
@@ -469,7 +473,7 @@ Flags:
 
 ```text
       --force             move the host onto the machine though ssh: doesn't resolve to it
-      --hooks             put attn's hooks in Claude's settings there without asking
+      --hooks             put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
       --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger            turn lingering on there without asking
 ```
@@ -620,7 +624,7 @@ names the one to go on with: where it is gone, nothing is made.
 Flags:
 
 ```text
-      --hooks                put attn's hooks in Claude's settings there without asking
+      --hooks                put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
       --linger               turn lingering on there without asking
       --machine string       go on with this machine, which attn made for <name> before, and make none
       --option stringArray   a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)
@@ -652,14 +656,14 @@ attn host remove <name> [flags]
 ```text
 Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, ~/.attn there is removed, and
-the host leaves config.yaml, attn's ssh master for it closed and the
-daemon restarted. Claude's files there stay, and so do the sessions of
-the agents that leave the board. It refuses while attn's tmux there holds
-a session. It asks first (--yes answers yes). --forget takes the host
-off this Mac alone, for one attn can't reach, saying what stays there.
-An exec host only leaves config.yaml, as attn put nothing there. Run
-again, it finishes a removal cut off.
+settings there come out, and its plugin in OpenCode, ~/.attn there is
+removed, and the host leaves config.yaml, attn's ssh master for it closed
+and the daemon restarted. Claude's and OpenCode's files there stay, and so
+do the sessions of the agents that leave the board. It refuses while
+attn's tmux there holds a session. It asks first (--yes answers yes).
+--forget takes the host off this Mac alone, for one attn can't reach,
+saying what stays there. An exec host only leaves config.yaml, as attn
+put nothing there. Run again, it finishes a removal cut off.
 ```
 
 Flags:
@@ -671,7 +675,7 @@ Flags:
 
 ## attn host signin
 
-Sign Claude in on an ssh host, in this terminal
+Sign Claude in on an ssh host, or connect an account in OpenCode there, in this terminal
 
 ```text
 attn host signin <name> [flags]
@@ -682,15 +686,19 @@ Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
 Claude's own sign-in (claude auth login), the claude attn starts agents
 with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
-node asks Claude again, so attn host list says signed in at once. attn
-never reads or copies a credential. ctrl+c leaves it. N in the board's
-Hosts does this first on a host whose Claude isn't signed in.
+node asks Claude again, so attn host list says signed in at once.
+--harness opencode runs OpenCode's own there instead (opencode auth
+login), which connects an account in it: which one, it asks. attn never
+reads or copies a credential. ctrl+c leaves it. N in the board's Hosts
+does this first for a harness there that isn't signed in, or an OpenCode
+with no model to run.
 ```
 
 Flags:
 
 ```text
-      --board   run by the board in its own terminal, which it hands over until the sign-in ends
+      --board            run by the board in its own terminal, which it hands over until the sign-in ends
+      --harness string   the harness to sign in: claude or opencode (default "claude")
 ```
 
 ## attn host start
@@ -741,7 +749,7 @@ as add asks, which --yes doesn't answer: --host-key does.
 Flags:
 
 ```text
-      --hooks             put attn's hooks in Claude's settings there without asking
+      --hooks             put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
       --host-key string   trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger            turn lingering on there without asking
       --yes               take it without asking
@@ -935,8 +943,10 @@ nothing else.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude the one that shell finds: --dir names the folder
-there, absolute or from ~ (that host's home).
+along), its claude or opencode the one that shell finds: --dir names the
+folder there, absolute or from ~ (that host's home). OpenCode there needs
+attn's plugin in it: where it isn't, a terminal asks to put it in
+(--hooks answers yes), and attn host remove takes it out.
 ```
 
 Flags:
@@ -944,6 +954,7 @@ Flags:
 ```text
       --dir string       the folder to start it in; on a host, absolute or from ~
       --harness string   the harness to start, by its id (claude, opencode); config.yaml's default when absent
+      --hooks            on a host, first put attn's hooks in the harness there, where they aren't, without asking
       --host string      start it on this host, by its name in config.yaml
       --json             print the run, and its agent, as the API serves them
 ```
@@ -1001,10 +1012,12 @@ shell's environment, as they start in it: the system, its CPUs and memory
 version and the one attn uses (3.5 or later, else attn's own; replies
 need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
-OpenCode. attn doctor --host runs it over ssh; --host names the host as
-the Mac does, for the commands it says to run there. --json answers in
-JSON. It changes nothing outside attn's home, where it unpacks attn's own
-tmux if the host needs it, and refuses on a Mac and in a daemon's home.
+OpenCode, where it is there: its version, the accounts connected in it,
+and attn's plugin in its config. attn doctor --host runs it over ssh;
+--host names the host as the Mac does, for the commands it says to run
+there. --json answers in JSON. It changes nothing outside attn's home,
+where it unpacks attn's own tmux if the host needs it, and refuses on a
+Mac and in a daemon's home.
 ```
 
 Flags:
@@ -1016,7 +1029,7 @@ Flags:
 
 ## attn node hooks
 
-Put attn's hooks in Claude's settings here, or take them out (attn host add and remove run it)
+Put attn's hooks in Claude and OpenCode here, or take them out (attn host add and remove run it)
 
 ```text
 attn node hooks
@@ -1024,28 +1037,44 @@ attn node hooks
 
 ```text
 Put attn's hooks in the settings of the Claude your login shell runs here
-(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), or take them out,
-as attn on a Mac runs it over ssh when you say yes to attn host add, and
-again at attn host remove. Each hook runs this home's bin/attn by its
-absolute path. The file is backed up into the home first and replaced
-whole, only if Claude hasn't rewritten it meanwhile; every other key and
-hook stays as it was. Hooks of attn's there already that attn didn't put
-there are left alone, as someone else's, and uninstall takes out only
-the hooks attn put there. node/install.json records which. It answers
-in JSON, and refuses on a Mac and in a daemon's home.
+(settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), and attn's plugin
+in the OpenCode it runs, where it runs one (plugins/attn in OpenCode's
+config folder), or take them out, as attn on a Mac runs it over ssh when
+you say yes to attn host add, and again at attn host remove. Each hook,
+and the plugin, runs this home's bin/attn by its absolute path. Claude's
+file is backed up into the home first and replaced whole, only if Claude
+hasn't rewritten it meanwhile; every other key and hook stays as it was.
+Hooks of attn's there already that attn didn't put there are left alone,
+as someone else's, as is a plugins/attn with files attn didn't write, and
+uninstall takes out only what attn put there. node/install.json records
+which. It answers in JSON, and refuses on a Mac and in a daemon's home.
+```
+
+Flags:
+
+```text
+      --claude   Claude's hooks alone, not OpenCode's plugin
 ```
 
 ## attn node hooks install
 
-Put attn's hooks in Claude's settings here
+Put attn's hooks in Claude's settings here, and its plugin in OpenCode
 
 ```text
 attn node hooks install
 ```
 
+## attn node hooks status
+
+Say how attn's hooks stand here, changing nothing
+
+```text
+attn node hooks status
+```
+
 ## attn node hooks uninstall
 
-Take the hooks attn put in Claude's settings here out
+Take what attn put in Claude's settings and OpenCode here out
 
 ```text
 attn node hooks uninstall
@@ -1101,18 +1130,20 @@ its handshake.
 
 ## attn node sign-in
 
-Sign Claude in here, in this terminal (attn host signin runs it over ssh -t)
+Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)
 
 ```text
-attn node sign-in claude
+attn node sign-in <claude|opencode>
 ```
 
 ```text
-Run Claude's own sign-in here, claude auth login, in this terminal: the
-claude your login shell finds, which the node starts agents with, in that
-shell's environment. Once it exits, the node asks Claude again whether
-it is signed in, so the Mac sees it at once. attn host signin runs it
-over ssh -t. attn never reads or copies a credential.
+Run a harness's own sign-in here, in this terminal: claude auth login, or
+opencode auth login, which connects an account in OpenCode. It is the one
+your login shell finds, which the node starts agents with, in that
+shell's environment. Once it exits, the node asks the harness again
+whether it is signed in, or which accounts it has connected, so the Mac
+sees it at once. attn host signin runs it over ssh -t. attn never reads
+or copies a credential.
 ```
 
 ## attn reply

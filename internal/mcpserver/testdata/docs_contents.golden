@@ -69,7 +69,7 @@ architecture: Architecture
 - architecture#source-tree Source tree
 - architecture#not-built-yet Not built yet
 commands: Commands
-- commands, each at commands#<its name, - for spaces>: attn, attn agent, attn agents, attn attach, attn chief, attn chief forget, attn daemon, attn daemon install, attn daemon restart, attn daemon stop, attn daemon uninstall, attn doctor, attn host, attn host add, attn host destroy, attn host forget, attn host list, attn host login, attn host new, attn host pause, attn host remove, attn host signin, attn host start, attn host stop, attn host take, attn install, attn install hooks, attn keys, attn keys check, attn mcp, attn new, attn node, attn node dial-stdio, attn node doctor, attn node hooks, attn node hooks install, attn node hooks uninstall, attn node install, attn node serve, attn node sign-in, attn reply, attn shell, attn status, attn uninstall, attn uninstall hooks, attn usage
+- commands, each at commands#<its name, - for spaces>: attn, attn agent, attn agents, attn attach, attn chief, attn chief forget, attn daemon, attn daemon install, attn daemon restart, attn daemon stop, attn daemon uninstall, attn doctor, attn host, attn host add, attn host destroy, attn host forget, attn host list, attn host login, attn host new, attn host pause, attn host remove, attn host signin, attn host start, attn host stop, attn host take, attn install, attn install hooks, attn keys, attn keys check, attn mcp, attn new, attn node, attn node dial-stdio, attn node doctor, attn node hooks, attn node hooks install, attn node hooks status, attn node hooks uninstall, attn node install, attn node serve, attn node sign-in, attn reply, attn shell, attn status, attn uninstall, attn uninstall hooks, attn usage
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -404,6 +404,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "attn node doctor",
         "attn node hooks",
         "attn node hooks install",
+        "attn node hooks status",
         "attn node hooks uninstall",
         "attn node install",
         "attn node serve",

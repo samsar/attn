@@ -191,12 +191,12 @@ node answers, it adds the host to config.yaml and restarts the daemon.
 It asks to put attn's hooks in Claude's settings there, and attn's plugin
 in OpenCode where that is there and on in config.yaml here, so each
 agent's turn reaches the board at once (--hooks answers yes; with no
-terminal the answer is no); attn host remove takes out exactly what it put
-in. Last,
-it says what the host has for agents, as attn doctor --host does.
-Nothing of attn's goes outside ~/.attn there but lingering and the hooks,
-if you say so. Run again, it puts right what it finds wrong: for a host
-config.yaml names, its name alone will do (attn host add <name> --hooks).
+terminal the answer is no); attn host remove takes out exactly what it
+put in. Last, it says what the host has for agents, as attn doctor --host
+does. Nothing of attn's goes outside ~/.attn there but lingering, the
+hooks and the plugin, if you say so. Run again, it puts right what it
+finds wrong: for a host config.yaml names, its name alone will do (attn
+host add <name> --hooks).
 
 With a provider and a machine (attn host add box exe box), attn takes a
 machine that exists. Over an ssh host config.yaml names, it moves the host

@@ -337,7 +337,7 @@ on vm:
 ```
 
 - **The doctor** (`attn doctor --host vm`, and the end of `attn host add`) is attn's own on the host: its system and memory, your login shell there, every tmux on its login PATH and the one attn uses (3.5 or later, else attn's own; replies need 3.7), Claude and whether it is signed in, attn's hooks, git, free space, and how the node is kept. Of `claude auth status` it reads only whether Claude is signed in and how, never the account's email or organization.
-- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them.
+- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them. With OpenCode enabled, and installed there, the same yes puts attn's plugin in it (see OpenCode on a host).
 - **Signing in:** `attn host signin vm` runs Claude's own sign-in there, over `ssh -t` in this terminal: open the link it prints, and paste the code back. On the board, `N` in Hosts does it for a host whose Claude isn't signed in, then goes on to pick a folder there, and `A` for the host it just added. `attn host list` says under its table whether Claude is signed in on each host. attn never copies your login.
 - **Starting one:** `N` on the board, `tab` to the host, then a folder there; or `attn new --host vm --dir ~/project`. Nothing of this Mac's environment goes along: Claude starts in your login shell's environment there, and is the claude that shell finds. It is refused, saying why, while the host is offline or no tmux there runs agents; where Claude there isn't signed in, the board signs it in first, and `attn new` names the command.
 - **Entering one:** Enter, `o` and `b` open it by `ssh -t` through attn's connection to the host, and `ctrl+\` brings the board back. ssh's escape character is off, so `~.` reaches Claude. A terminal type the host doesn't know is taken there as `xterm-256color`.
@@ -407,7 +407,22 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 - **Done and drop** end its TUI (OpenCode takes up to about 12 s). On a working agent, `e` (`--end`) first stops its turn with `opencode api POST /api/session/<id>/interrupt`; where no server answers, the turn goes on in the server and its events say so. A done that attn refuses, or one retried under its key, stops no turn. `l` (`--keep-running`) leaves both.
 - **Recovery and `u`** resume it on its session. A turn that was running resumes on OpenCode's next server. Quitting its TUI marks it done; `/new` or another session in its TUI makes that session the agent, and the one it left done.
 - **Replies** are refused: OpenCode's API takes them only on its command line, which other processes and OpenCode's log can read. Reply in its own window.
-- **attn runs nothing else of OpenCode's:** the TUI, `opencode service start`, and that interrupt.
+- **attn runs nothing else of OpenCode's** on this Mac: the TUI, `opencode service start`, and that interrupt.
+
+### OpenCode on a host
+
+With OpenCode enabled on this Mac, a host you added by ssh runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode.
+
+```sh
+attn new --host vm --harness opencode --dir ~/project
+attn host signin vm --harness opencode        # connect an account there
+```
+
+- **On the board,** `N`, `tab` to the host, then `shift+tab` to OpenCode. Where the host has no OpenCode, Enter says how to get it. An agent there does what one on this Mac does.
+- **attn's plugin** goes in as you first start OpenCode there: the picker says so before Enter, and `attn new` asks, or takes `--hooks`. `attn host add` asks once for Claude's hooks and the plugin. `attn host remove` takes out exactly what attn wrote. attn leaves alone a `plugins/attn` holding files it didn't write, and starts no OpenCode there until you move them.
+- **Accounts:** OpenCode works with none connected, on its free models or a provider set up on the host. Hosts and `attn host list` say how many are connected and to what (`OpenCode 2.6.7 · 1 account connected (anthropic)`), never whose. `attn host signin`, or `Connect an account in OpenCode on vm` in the palette in Hosts, runs `opencode auth login` there in your terminal. A start asks for one first only where OpenCode there has no model to run. attn never reads or copies a credential.
+- **What attn asks of OpenCode there:** its version, `opencode auth list` and `opencode models`, each with `--standalone`, so asking starts no background server and makes no database.
+- **`attn doctor --host vm`** has an `opencode` line: its version, what is connected, and attn's plugin.
 
 ## The chief of staff
 
@@ -537,7 +552,7 @@ It reads a process's environment only when you ask to move a session, compares i
 
 - Its own home, and the launchd plist `attn daemon install` writes.
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
-- OpenCode's `plugins/attn` folder, only with OpenCode enabled.
+- OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
 - On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
 - Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
@@ -552,7 +567,7 @@ It reads a process's environment only when you ask to move a session, compares i
 - `claude -p "/usage"` while a board is open, when the usage cache is over 10 minutes old, to refresh the meters. Claude answers it without a model call. It runs with `--safe-mode`, hooks off and no session saved, for 30 s at most, and writes Claude's global config as `/usage` always does.
 - For the chief of staff and its errands (above).
 
-**It runs `opencode`,** with OpenCode enabled, only for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode).
+**It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
 
 **Usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
@@ -676,6 +691,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | No OpenCode agents | Check `enabled: true` and an `attn daemon restart` since, then `attn status`'s `opencode` line (`plugin not installed`: `attn install hooks`), then restart the TUIs |
 | `opencode.db isn't OpenCode 2's` | attn supports OpenCode 2 only. Run OpenCode 2 once to migrate |
 | `attn's plugin in OpenCode is missing or from another attn` from `attn new --harness opencode` | Run `attn install hooks` with the attn the daemon runs, then try again |
+| `OpenCode isn't on vm's login PATH: install it there` | Install OpenCode 2 on that host, and check that a new login there finds it (`command -v opencode`) |
+| `attn's plugin isn't in OpenCode on vm` | Run the command it names, with `--hooks`, or start it from `N`, which puts the plugin in |
+| `… holds a plugin this attn didn't write` | On that host, move `plugins/attn` out of OpenCode's config folder, then start OpenCode again |
 | `OpenCode's server didn't start: …`, or `took longer than 5s to start` | Run `opencode service start` in a terminal to see why (an invalid `service.json` fails every OpenCode command). A slow first start goes on by itself: try again |
 | `attn starts OpenCode with --auto and --prompt alone: leave out …` | Leave that option out; choose a session's model and agent in its TUI |
 | A hosted OpenCode TUI shows tabs | OpenCode ignores all of your `OPENCODE_CLI_CONFIG_CONTENT`, attn's tabs setting included, when one field in it is invalid: fix or unset it, then `attn daemon restart` |
