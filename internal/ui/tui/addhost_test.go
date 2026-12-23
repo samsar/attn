@@ -420,7 +420,8 @@ var addSteps = []string{
 
 // addedHost is sb3 as the daemon holds it once it is added.
 func addedHost(state model.HostState, why string) model.Host {
-	return model.Host{Name: "sb3", Kind: model.HostKindSSH, State: state, Since: testNow, Why: why, Provider: "exe", Machine: "sb3-3fa9c2",
+	in := true
+	return model.Host{Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", SignedIn: &in, Hooks: true}}, Name: "sb3", Kind: model.HostKindSSH, State: state, Since: testNow, Why: why, Provider: "exe", Machine: "sb3-3fa9c2",
 		MachineState: model.MachineRunning, Location: "sb3-3fa9c2 (lon)", MachineKind: "standalone", Ours: true}
 }
 
@@ -1069,7 +1070,8 @@ func TestAddHostBySSH(t *testing.T) {
 		!strings.Contains(screen, "hooks yes") || !strings.Contains(screen, "state adding since") {
 		t.Errorf("its details: %s", screen)
 	}
-	vm := model.Host{Name: "vm", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@vm.example"}
+	vm := model.Host{Name: "vm", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@vm.example",
+		Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code", Missing: true}}}
 	serve(t, m, api, func() { api.hosts = append(slices.Clone(api.hosts), vm) })
 	attn.last().say(t, "vm: added to config.yaml; restarted the daemon; vm connected", "on vm:", "✓ tmux  3.5a")
 	m = ends(t, m, cmd, attn, nil)

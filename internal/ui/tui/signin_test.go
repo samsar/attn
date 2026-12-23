@@ -651,6 +651,46 @@ func TestAddHostSignsClaudeIn(t *testing.T) {
 	}
 }
 
+// A node asks Claude once the daemon follows it, so its answer may come after
+// the host connects: the add waits for it, for a while.
+func TestAddHostSaysLate(t *testing.T) {
+	out := false
+	for _, c := range []struct {
+		name  string
+		says  bool // that Claude is signed out, 2 s after
+		after time.Duration
+		toast string
+	}{
+		{"signed out", true, 2 * time.Second, ""},
+		{"never sure", false, hostSettles, "sb3 added: connected"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, attn := addModel(t, 160, 40)
+			m, _ = adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
+			addedWith(t, api, attn, &model.HostTmux{Version: "3.5a", Starts: true}, nil)
+			run := m.runs.add
+			attn.last().ended <- nil
+			<-run.ended
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				if c.says {
+					time.AfterFunc(2*time.Second, func() {
+						api.mu.Lock()
+						defer api.mu.Unlock()
+						api.hosts[len(api.hosts)-1].Harnesses = []model.HostHarness{{ID: model.HarnessClaude, SignedIn: &out, Hooks: true}}
+					})
+				}
+				_, read := m.onAddEnded(addEndedMsg{run})
+				next, _ := m.Update(read())
+				took := time.Since(began)
+				if signs := len(openerOf(next.(Model)).signIns) == 1; signs != c.says || lastToast(next.(Model)) != c.toast || took < c.after || took > c.after+time.Second {
+					t.Errorf("after %s, signs in %v, toasts %q; want it after %s", took, signs, toastTexts(next.(Model)), c.after)
+				}
+			})
+		})
+	}
+}
+
 // The terminal is never taken from what you went on to since: only where you
 // are still on the host you added, as you were, nothing open, typed or begun
 // since. Elsewhere, and where no sign-in helps, a toast says what is next.

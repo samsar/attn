@@ -402,10 +402,26 @@ func (m Model) onAddSaid(msg addSaidMsg) (tea.Model, tea.Cmd) {
 
 // onAddEnded reads the hosts once run's command ended, at once rather than
 // with the board's reconnect: whether the daemon holds the host says how
-// the add ended.
+// the add ended. After one that ended well it reads on until the host says
+// how Claude there stands, for hostSettles at most: its node asks Claude only
+// once the daemon follows it, and what is next turns on the answer.
 func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
-	m.changeAdd(msg.run.host.name, func(a *hostAdd) { a.said = msg.run.said.read() })
-	return m, m.readHosts(func(read hostsRead) tea.Msg { return addHeldMsg{msg.run, read} })
+	name, said := msg.run.host.name, msg.run.said.read()
+	m.changeAdd(name, func(a *hostAdd) { a.said = said })
+	return m, m.readUntil(func(read hostsRead) bool {
+		return msg.run.err != nil || said.signedOut() || read.err != nil || !claudeUnsaid(read.hosts.Hosts, name)
+	}, func(read hostsRead) tea.Msg { return addHeldMsg{msg.run, read} })
+}
+
+// claudeUnsaid reports whether host name, of hosts, is connected and has yet
+// to say whether Claude there is signed in, or that there is none.
+func claudeUnsaid(hosts []model.Host, name string) bool {
+	i := slices.IndexFunc(hosts, func(h model.Host) bool { return h.Name == name })
+	if i < 0 || hosts[i].State != model.HostConnected {
+		return false
+	}
+	claude, _ := hosts[i].Harness(model.HarnessClaude)
+	return claude.SignedIn == nil && !claude.Missing
 }
 
 // readHosts reads the hosts now and hands them on.
