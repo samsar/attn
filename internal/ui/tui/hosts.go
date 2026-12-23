@@ -118,6 +118,9 @@ func (r hostRow) key() string {
 	return r.Name
 }
 
+// addFailed reports whether r is an add that failed.
+func (r hostRow) addFailed() bool { return r.add != nil && r.add.failed != "" }
+
 // notHeld says why r is no host an agent can be on; "" for a host the
 // daemon holds, unless this board destroys it.
 func (r hostRow) notHeld() string {
@@ -782,6 +785,9 @@ func (m Model) addDetails(a hostAdd, w, h int) string {
 		}
 		d.add("why", a.failed, lipgloss.NewStyle().Foreground(m.pal.errored))
 		d.add("fix", fix, text)
+		if x := m.keys.cap(keys.DestroyHost); x != "" {
+			d.add("", x+" clears this row", text)
+		}
 	} else {
 		d.add("state", "adding since "+clock(a.since), subtle)
 	}
@@ -1105,11 +1111,14 @@ func (m Model) hostsKeys(a model.Agent, ok bool) []string {
 		return slices.Concat(its, newOne, m.hostVerbKeys(r), []string{keys.Esc, viewHosts + " ←"})
 	case hostsLevel:
 	}
-	add := m.keys.pair(keys.AddHost, "add a host")
-	if r.add != nil && r.add.failed != "" && r.add.newKey != "" {
-		add = m.keys.pair(keys.AddHost, "trust its key")
+	verbs, add := m.hostVerbKeys(r), m.keys.pair(keys.AddHost, "add a host")
+	if r.addFailed() {
+		if r.add.newKey != "" {
+			add = m.keys.pair(keys.AddHost, "trust its key")
+		}
+		verbs, add = add, verbs // clearing the row goes first for want of room
 	}
-	pairs := slices.Concat(its, m.keys.pair(keys.Details, "details →"), newOne, m.hostVerbKeys(r), add)
+	pairs := slices.Concat(its, m.keys.pair(keys.Details, "details →"), newOne, verbs, add)
 	pairs = append(pairs, m.keys.moves(keys.MoveDown, keys.MoveUp)...)
 	return append(pairs, keys.Esc, "board ←")
 }

@@ -9,6 +9,7 @@
  │            goes on with it, or ssh exe.dev rm sb3-3fa9c2 removes it        │ 
  │  fix       A, with sb3 selected, tries again, taking up a machine exe made │ 
  │            for it                                                          │ 
+ │            X clears this row                                               │ 
  │  machine   a new one at exe · standalone                                   │ 
  │  hooks     yes                                                             │ 
  │  said      asking exe for a machine, sb3-3fa9c2                            │ 
@@ -19,6 +20,5 @@
  │                                                                            │ 
  │                                                                            │ 
  │                                                                            │ 
- │                                                                            │ 
  ╰────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   esc  hosts ←                   ?  keys    ctrl+z  show less 
+  ⏎  its agents →   X  clear it   esc  hosts ←     ?  keys    ctrl+z  show less 

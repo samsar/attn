@@ -7,6 +7,7 @@
  │  why       needs you: dev@vm.example's host key is new to ssh: ED25519                                             │ 
  │            SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s                                                      │ 
  │  fix       A, with vm selected, trusts this key and tries again                                                    │ 
+ │            X clears this row                                                                                       │ 
  │  machine   one you reach by ssh                                                                                    │ 
  │  location  ssh dev@vm.example                                                                                      │ 
  │  hooks     yes                                                                                                     │ 
@@ -27,6 +28,5 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
- │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   esc  hosts ←                                                           ?  keys    ctrl+z  show less 
+  ⏎  its agents →   X  clear it   esc  hosts ←                                             ?  keys    ctrl+z  show less 

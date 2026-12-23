@@ -566,6 +566,39 @@ func TestAddHostFailed(t *testing.T) {
 	}
 }
 
+// X takes a failed add's row away at once, on the hosts and in its details,
+// running nothing and leaving any other; a machine made for it shows then as
+// one no host holds; an add under way it refuses.
+func TestAddHostCleared(t *testing.T) {
+	m, api, attn := addModel(t, 160, 40)
+	m = failedAdd(t, m, attn)
+	m.adds = append(slices.Clone(m.adds), hostAdd{name: "typo", dest: "dev@typo.example", since: m.now, failed: "no such host"})
+	rows, ran := len(m.hostsShown()), len(attn.ran)
+	if foot := words(onHost(t, m, "typo")); !strings.Contains(foot, " X clear it ") {
+		t.Errorf("the status bar: %s", foot)
+	}
+	for at, sel := range map[string]Model{"the hosts": onHost(t, m, "typo"), "its details": press(t, onHost(t, m, "typo"), "d")} {
+		got := press(t, sel, "X")
+		if len(got.adds) != 1 || got.adds[0].name != "sb3" || len(got.hostsShown()) != rows-1 || got.destroying != nil ||
+			got.hostView.level != hostsLevel || len(attn.ran) != ran || lastToast(got) != "typo cleared: attn never added it" {
+			t.Errorf("X on %s: adds %+v, level %d, ran %d, the toast %q", at, got.adds, got.hostView.level, len(attn.ran)-ran, lastToast(got))
+		}
+	}
+	kept := serve(t, m, api, func() {
+		api.unheld = append(slices.Clone(api.unheld), model.KeptMachine{Name: "sb3", Provider: "exe", Machine: "sb3-3fa9c2", State: model.MachineRunning})
+	})
+	kept = press(t, onHost(t, kept, "sb3"), "X")
+	if got := rowLine(t, kept, "sb3-3fa9c2"); !strings.HasPrefix(got, "sb3-3fa9c2 kept") {
+		t.Errorf("the machine made for it: %q", got)
+	}
+
+	m, _, _ = sshModel(t, 160, 40)
+	adding, _ := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
+	if got := press(t, adding, "X"); len(got.adds) != 1 || lastToast(got) != "Still adding vm: one host at a time" {
+		t.Errorf("X on an add under way: adds %+v, the toast %q", got.adds, lastToast(got))
+	}
+}
+
 // A command interrupted from outside the board failed the add, for what it
 // said as it was cut off.
 func TestAddHostInterrupted(t *testing.T) {
@@ -659,7 +692,8 @@ func TestAddHostRowHasNoAgents(t *testing.T) {
 	for _, c := range []struct {
 		m   Model
 		why string
-	}{{adding, "attn is adding it"}, {failed, "attn couldn't add it"}} {
+		x   string
+	}{{adding, "attn is adding it", ""}, {failed, "attn couldn't add it", "X clear it "}} {
 		at, cmd := pressCmd(t, c.m, "N")
 		if at.picker != nil || cmd != nil || lastToast(at) != "No agent can start on sb3: "+c.why {
 			t.Errorf("N: picker %v, toasts %q", at.picker != nil, toastTexts(at))
@@ -668,7 +702,7 @@ func TestAddHostRowHasNoAgents(t *testing.T) {
 		if screen := ansi.Strip(at.View().Content); at.hostView.level != hostAgentsLevel || !strings.Contains(screen, "no agents on sb3: "+c.why) {
 			t.Errorf("Enter, level %d:\n%s", at.hostView.level, screen)
 		}
-		if bar := statusWords(c.m); !strings.HasPrefix(bar, "⏎ its agents → d details → A add a host j/k ↓/↑ esc board ←") {
+		if bar := statusWords(c.m); !strings.HasPrefix(bar, "⏎ its agents → d details → A add a host "+c.x+"j/k ↓/↑ esc board ←") {
 			t.Errorf("the status bar %q", bar)
 		}
 	}
@@ -1084,7 +1118,7 @@ func TestAddHostBySSHFailed(t *testing.T) {
 	}
 	details := press(t, failed, "d")
 	screen := strings.ReplaceAll(words(details), " │ │ ", " ")
-	for _, w := range []string{"why " + why + " fix", "fix A, with vm selected, trusts this key and tries again machine", "machine one you reach by ssh",
+	for _, w := range []string{"why " + why + " fix", "fix A, with vm selected, trusts this key and tries again X clears this row machine", "machine one you reach by ssh",
 		"location ssh dev@vm.example", "hooks yes"} {
 		if !strings.Contains(screen, w) {
 			t.Errorf("its details lack %q: %s", w, screen)

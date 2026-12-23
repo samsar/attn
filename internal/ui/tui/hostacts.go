@@ -233,9 +233,13 @@ func verbNamed(name string) (hostVerb, bool) {
 }
 
 // onHostVerb does v to the host selected, destroying once asked; a toast
-// says why where it can't be.
+// says why where it can't be. The key that destroys clears a failed add's
+// row, at once: no host is behind it.
 func (m Model) onHostVerb(v hostVerb) (tea.Model, tea.Cmd) {
 	r := m.hostRowSelected()
+	if v == destroyVerb && r.addFailed() {
+		return m.clearAdd(r.Name)
+	}
 	if why := m.cantAct(v, r); why != "" {
 		m.addToast(toastErr, why)
 		return m, nil
@@ -441,8 +445,11 @@ func (m Model) destroyBox(a hostAct) string {
 // hostVerbKeys are the status bar's keys of the verbs that can be done to r
 // now: pause for a machine that runs, resume for one that doesn't, and
 // destroy for one known to be attn's, which it isn't until its provider has
-// listed it.
+// listed it. On a failed add, the key that clears its row.
 func (m Model) hostVerbKeys(r hostRow) []string {
+	if r.addFailed() {
+		return m.keys.pair(keys.DestroyHost, "clear it")
+	}
 	var pairs []string
 	if r.act != nil {
 		return nil

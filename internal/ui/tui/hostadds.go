@@ -24,7 +24,7 @@ import (
 // as its child, one command about a host at a time, so a host is added by
 // the one command that knows how, however it was asked for. The host's row in Hosts says what
 // the command last said; a toast says how it ended, and a failure stays as
-// a row until an add of that name succeeds. Quitting cuts the command off
+// a row until an add of that name succeeds or you clear it. Quitting cuts the command off
 // and says where it left things.
 //
 // Nothing the command writes waits on the board: while an agent fills the
@@ -353,6 +353,15 @@ func (m Model) startAdd(h hostToAdd) (tea.Model, tea.Cmd) {
 // without is adds less the one of name.
 func without(adds []hostAdd, name string) []hostAdd {
 	return slices.DeleteFunc(slices.Clone(adds), func(a hostAdd) bool { return a.name == name })
+}
+
+// clearAdd takes the failed add of name off the hosts, a level in giving
+// way to them. A machine attn made for it shows then as one no host holds.
+func (m Model) clearAdd(name string) (tea.Model, tea.Cmd) {
+	m.adds = without(m.adds, name)
+	m.hostView.level = hostsLevel
+	m.addToast(toastOK, name+" cleared: attn never added it")
+	return m, nil
 }
 
 // adding is the name of the host being added, "" for none.
