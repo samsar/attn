@@ -340,11 +340,11 @@ func awaitAgentShown(t *testing.T, bin string, env []string, id string, done fun
 }
 
 // agentsHomeListing is homeListing less what the fake claude keeps of its
-// own (~/.e2e), the folder its sessions write in, and their transcripts,
-// which are Claude's and stay.
+// own (~/.e2e), the folder its sessions write in, and what is the harnesses'
+// and stays: Claude's transcripts, OpenCode's data.
 func (s *sshBox) agentsHomeListing(t *testing.T) string {
 	t.Helper()
-	const pruned = `-path ./.attn -prune -o -path ./.e2e -prune -o -path ./projects/work -prune -o -path ./.claude/projects -prune -o`
+	const pruned = `-path ./.attn -prune -o -path ./.e2e -prune -o -path ./projects/work -prune -o -path ./.claude/projects -prune -o -path ./.local/share/opencode -prune -o`
 	return s.home(t, `find . `+pruned+` -printf "%p %y %m %s\n" | sort; find . `+pruned+` -type f -exec sha256sum {} + | sort`)
 }
 

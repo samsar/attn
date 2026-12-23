@@ -35,12 +35,15 @@ const ocDirEnv = "E2E_OPENCODE_DIR"
 const ocVersion = "2.5.1"
 
 // ocStart is what a fake OpenCode TUI records as it starts: its arguments,
-// its folder, and what of its environment attn chose.
+// its folder, and what of its environment attn chose: its tabs, its tmux, and,
+// on a host, whether it is the login shell's there, or has this Mac's.
 type ocStart struct {
 	Args    []string `json:"args"`
 	Cwd     string   `json:"cwd"`
 	TabsOff bool     `json:"tabs_off"`
 	TMUX    bool     `json:"tmux"`
+	Login   bool     `json:"login"`
+	Mac     bool     `json:"mac"`
 	PID     int      `json:"pid"`
 }
 
@@ -53,16 +56,17 @@ type ocService struct {
 
 // fakeOpenCodeCLI is the fake opencode attn runs, by its name: service
 // start and api, recorded and answered as OpenCode does, and otherwise a
-// TUI (tui).
+// TUI. Where the test's environment doesn't reach it, it is a host's.
 func fakeOpenCodeCLI(args []string) int {
 	dir := os.Getenv(ocDirEnv)
 	switch {
+	case dir == "":
+		return openCodeOnAHost(args)
 	case slices.Equal(args, []string{"--version"}):
 		fmt.Println(ocVersion)
 		return 0
 	case len(args) >= 2 && args[0] == "service" && args[1] == "start":
-		attnVar := slices.ContainsFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "ATTN_") })
-		if appendLine(filepath.Join(dir, "service"), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar}) != nil {
+		if recordService(dir) != nil {
 			return 1
 		}
 		fmt.Println("http://127.0.0.1:4096")
@@ -77,12 +81,20 @@ func fakeOpenCodeCLI(args []string) int {
 	return fakeOpenCodeTUI(dir, args)
 }
 
+// recordService records what of attn's reached the server service start
+// starts.
+func recordService(dir string) error {
+	attnVar := slices.ContainsFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "ATTN_") })
+	return appendLine(filepath.Join(dir, "service"), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar})
+}
+
 // fakeOpenCodeTUI plays an OpenCode TUI with tabs off on the session its
 // --session names, reporting as attn's plugin does: waiting on its home
 // screen for a session the database doesn't hold yet, else on that
 // session's screen. "prompt" on its FIFO puts it on the session's screen,
-// as the first prompt does. On a hangup or SIGTERM it sends its closing
-// report and exits, recording its end.
+// as the first prompt does; on a host, a line typed there does, its server
+// told of it. On a hangup or SIGTERM it sends its closing report and exits,
+// recording its end.
 func fakeOpenCodeTUI(dir string, args []string) int {
 	i := slices.Index(args, "--session")
 	if i < 0 || i+1 >= len(args) {
@@ -95,11 +107,18 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 		return 1
 	}
 	overlay := os.Getenv("OPENCODE_CLI_CONFIG_CONTENT")
-	start := ocStart{Args: args, Cwd: cwd, TabsOff: strings.Contains(overlay, `"mode":"off"`), TMUX: os.Getenv("TMUX") != "", PID: os.Getpid()}
+	start := ocStart{Args: args, Cwd: cwd, TabsOff: strings.Contains(overlay, `"mode":"off"`), TMUX: os.Getenv("TMUX") != "",
+		Login: os.Getenv(loginMark) == "1", Mac: os.Getenv(macOnly) != "", PID: os.Getpid()}
 	if appendLine(filepath.Join(dir, "tuis"), start) != nil {
 		return 1
 	}
-	attn := filepath.Join(filepath.Dir(os.Args[0]), "attn")
+	attn, database, onHost := filepath.Join(filepath.Dir(os.Args[0]), "attn"), os.Getenv("OPENCODE_DB"), os.Getenv(ocDirEnv) == ""
+	if onHost {
+		database = filepath.Join(dir, "..", "..", ".local/share/opencode/opencode.db")
+		if attn, err = pluginsAttn(); attn == "" || err != nil {
+			return fakeFailed(fmt.Errorf("no plugin to report with: %w", err))
+		}
+	}
 	report := func(onScreen, closing bool) error {
 		in := map[string]any{"tabs": []any{}, "screen": "", "version": ocVersion, "pid": os.Getpid()}
 		switch {
@@ -125,7 +144,7 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM)
-	if err := report(sessionHeld(session), false); err != nil {
+	if err := report(sessionHeld(database, session), false); err != nil {
 		fmt.Fprintln(os.Stderr, "fake opencode:", err)
 		return 1
 	}
@@ -151,6 +170,17 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 			f.Close()
 		}
 	}()
+	if onHost {
+		go func() {
+			typed := bufio.NewScanner(os.Stdin)
+			for typed.Scan() {
+				if err := tellServer(dir, "prompt "+session+" "+cwd); err != nil {
+					fmt.Print("the server is gone\r\n")
+				}
+				prompts <- struct{}{}
+			}
+		}()
+	}
 	for {
 		select {
 		case <-prompts:
@@ -171,10 +201,9 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	}
 }
 
-// sessionHeld reports whether OpenCode's database (OPENCODE_DB) holds
-// session.
-func sessionHeld(session string) bool {
-	db, err := sql.Open("sqlite", os.Getenv("OPENCODE_DB"))
+// sessionHeld reports whether OpenCode's database holds session.
+func sessionHeld(database, session string) bool {
+	db, err := sql.Open("sqlite", database)
 	if err != nil {
 		return false
 	}
@@ -241,8 +270,14 @@ func ocLines[T any](t *testing.T, dir, name string) []T {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return jsonLines[T](t, name, string(b))
+}
+
+// jsonLines is each JSON line of the record name's text.
+func jsonLines[T any](t *testing.T, name, text string) []T {
+	t.Helper()
 	var out []T
-	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		var v T
 		if err := json.Unmarshal([]byte(line), &v); err != nil {
 			t.Fatalf("%s: %v", name, err)
