@@ -145,15 +145,63 @@ type Host struct {
 }
 
 // HostHarness is a harness on a host as its node says: its id and name,
-// its version, whether it is signed in and how (absent where the node
-// can't tell), and whether attn's hooks run there.
+// its version, and its running server's where its sessions live in one,
+// whether it is signed in and how (absent where the node can't tell), and
+// whether attn's hooks run there. Missing says it isn't installed there: not
+// on the login PATH.
 type HostHarness struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Version  string `json:"version,omitempty"`
-	SignedIn *bool  `json:"signed_in,omitempty"`
-	Method   string `json:"method,omitempty"`
-	Hooks    bool   `json:"hooks"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Missing       bool   `json:"missing,omitempty"`
+	Version       string `json:"version,omitempty"`
+	ServerVersion string `json:"server_version,omitempty"`
+	SignedIn      *bool  `json:"signed_in,omitempty"`
+	Method        string `json:"method,omitempty"`
+	// Accounts is which accounts are connected, for a harness that works
+	// through any it is given (OpenCode); absent for any other, or unknown.
+	// SignedIn then says whether it has a model to run, which it may with
+	// none connected.
+	Accounts *HostAccounts `json:"accounts,omitempty"`
+	Hooks    bool          `json:"hooks"`
+}
+
+// HostAccounts is the accounts a harness on a host has connected: how many,
+// and to what (anthropic, openai), nothing naming one.
+type HostAccounts struct {
+	Count int      `json:"count"`
+	To    []string `json:"to,omitempty"`
+}
+
+// Words says how many accounts are connected, and to what: 2 accounts
+// connected (anthropic, openai), or no account connected.
+func (a HostAccounts) Words() string {
+	words := "no account connected"
+	switch {
+	case a.Count == 1:
+		words = "1 account connected"
+	case a.Count > 1:
+		words = fmt.Sprintf("%d accounts connected", a.Count)
+	}
+	if len(a.To) > 0 {
+		words += " (" + strings.Join(a.To, ", ") + ")"
+	}
+	return words
+}
+
+// Harness is what the host's node says of harness id; false where it runs
+// none.
+func (h Host) Harness(id string) (HostHarness, bool) {
+	i := slices.IndexFunc(h.Harnesses, func(hh HostHarness) bool { return hh.ID == id })
+	if i < 0 {
+		return HostHarness{}, false
+	}
+	return h.Harnesses[i], true
+}
+
+// Replacing reports that a start of the harness there replaces its running
+// server, and with which version.
+func (hh HostHarness) Replacing() (ServerReplaced, bool) {
+	return replacing(hh.Version, hh.ServerVersion)
 }
 
 // SignedIn reports whether harness id there says it is signed in, and
@@ -409,20 +457,66 @@ func SkewWords(skew time.Duration) string {
 
 // Words says a host's harness: its name and version, and whether it is
 // signed in, Claude Code 2.1.322 · signed in (claude.ai), or not, with the
-// command that signs it in on host. A sign-in the node couldn't read goes
-// unsaid.
+// command that signs it in on host; for one that works through any account,
+// how many are connected: OpenCode 2.6.7 · no account connected. What the
+// node couldn't read goes unsaid.
 func (hh HostHarness) Words(host string) string {
 	words := strings.TrimSpace(hh.Name + " " + hh.Version)
 	switch {
+	case hh.Missing:
+		return hh.Name + " · not installed"
+	case hh.Accounts != nil && hh.NoModel():
+		words += " · " + hh.Accounts.Words() + ", and no model to run: " + SignInCommand(host, hh.ID)
+	case hh.Accounts != nil:
+		words += " · " + hh.Accounts.Words()
 	case hh.SignedIn == nil:
 	case *hh.SignedIn && hh.Method != "":
 		words += " · signed in (" + hh.Method + ")"
 	case *hh.SignedIn:
 		words += " · signed in"
 	default:
-		words += " · not signed in: attn host signin " + host
+		words += " · not signed in: " + SignInCommand(host, hh.ID)
 	}
 	return words
+}
+
+// PluginWords says how attn's plugin stands in a harness attn hears from by
+// one.
+func (hh HostHarness) PluginWords() string {
+	if hh.Hooks {
+		return "attn's plugin in it"
+	}
+	return "attn's plugin goes in as an agent starts"
+}
+
+// LacksHooks reports whether a start of the harness there needs attn's hooks
+// put in it first: Claude's agents are polled without them, any other's
+// report by them.
+func (hh HostHarness) LacksHooks() bool { return hh.ID != HarnessClaude && !hh.Missing && !hh.Hooks }
+
+// MissingWords says the harness isn't installed on host, and where it says how
+// to: OpenCode isn't on box's login PATH: install it there
+// (https://opencode.ai).
+func (hh HostHarness) MissingWords(host string) string {
+	words := fmt.Sprintf("%s isn't on %s's login PATH: install it there", hh.Name, host)
+	if site := HarnessSite(hh.ID); site != "" {
+		words += " (" + site + ")"
+	}
+	return words
+}
+
+// NoModel reports whether the harness said it has nothing to run on: it
+// isn't signed in, or has no account and no model of its own.
+func (hh HostHarness) NoModel() bool { return hh.SignedIn != nil && !*hh.SignedIn }
+
+// SignInCommand is what signs harness in on host, in a terminal: attn host
+// signin box, which signs in Claude, or names another.
+func SignInCommand(host, harness string) string {
+	command := "attn host signin " + host
+	if harness != HarnessClaude {
+		command += " --harness " + harness
+	}
+	return command
 }
 
 // Words says what the node makes of the tmux there.
@@ -466,6 +560,33 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 		out = append(out, Finding{VerdictWarn, "gap", h.Gap.Words()})
 	}
 	return out
+}
+
+// HarnessFinding is hh, a harness on h, as attn's doctors say it: its version
+// and sign-in or accounts, and whether attn's hooks run there. Claude signed
+// out fails and no hooks there warns; a harness that isn't there, has no
+// account or gets its hooks as an agent starts is nothing to fix.
+func (h Host) HarnessFinding(hh HostHarness) Finding {
+	text, verdict := hh.Words(h.Name), VerdictPass
+	switch {
+	case hh.Missing:
+	case hh.ID != HarnessClaude && h.Kind != HostKindExec:
+		text += " · " + hh.PluginWords()
+	case hh.Hooks:
+		text += " · attn's hooks there"
+	case h.Kind == HostKindExec:
+		text, verdict = text+" · attn's hooks not there: attn install hooks, run there in its node's home, puts them there", VerdictWarn
+	default:
+		text, verdict = text+" · attn's hooks not there: attn host add "+h.Name+" --hooks puts them there", VerdictWarn
+	}
+	switch {
+	case !hh.NoModel():
+	case hh.ID == HarnessClaude:
+		verdict = VerdictFail
+	default:
+		verdict = VerdictWarn
+	}
+	return Finding{verdict, hh.ID, text}
 }
 
 // reachedBy says how attn reaches h: (ssh dev@box), or its kind.

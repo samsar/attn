@@ -18,9 +18,9 @@ import (
 const DefaultHarness = model.HarnessClaude
 
 // KnownHarnesses returns the harnesses attn runs, by the ids attn.db, the
-// API and config.yaml use: Claude Code, and OpenCode, which attn observes
-// when config.yaml enables it (harnesses: opencode: enabled: true) but
-// doesn't start agents on yet.
+// API and config.yaml use: Claude Code, and OpenCode, which attn runs, here
+// and on every host, when config.yaml enables it (harnesses: opencode:
+// enabled: true).
 func KnownHarnesses() []string { return []string{DefaultHarness, model.HarnessOpenCode} }
 
 // comingHarnesses are harnesses attn plans to run; config.yaml naming one

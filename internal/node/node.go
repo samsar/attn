@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -31,6 +32,11 @@ var (
 	// ErrCantStart means the node's runtime or harness is missing or too
 	// old to start runs. The error says how to fix it.
 	ErrCantStart = errors.New("can't start agents here")
+	// ErrNotInstalled means a host lacks the harness: it isn't on the login
+	// shell's PATH there. ErrNoHooks means it lacks attn's hooks in it, which
+	// a run must report by. Each is ErrCantStart too.
+	ErrNotInstalled = fmt.Errorf("%w: its harness isn't on the login PATH", ErrCantStart)
+	ErrNoHooks      = fmt.Errorf("%w: its harness doesn't run attn's hooks", ErrCantStart)
 	// ErrCantBegin means the harness can't begin a conversation under an id
 	// the node chooses (RunSpec.Begin).
 	ErrCantBegin = errors.New("its harness can't begin a conversation under a chosen id")
@@ -93,6 +99,9 @@ type RunSpec struct {
 	// why attn began or reloaded it); for a restart, once the old process has
 	// exited.
 	Note string `json:",omitempty"`
+	// Hooks has a host's node first put attn's hooks in the harness, where
+	// they aren't in it, as you said it may. This Mac's node puts none.
+	Hooks bool `json:",omitempty"`
 	// Create has a host's node make Dir, and its parents, where nothing is
 	// there (ErrNoFolder where it can't). On this Mac Dir is made before the
 	// node is asked.
@@ -547,7 +556,15 @@ type HarnessHealth struct {
 	// host's node alone does) or couldn't read the answer.
 	SignedIn *bool
 	Method   string
+	// Accounts is which accounts a harness that works through any it is
+	// given has connected, asked as SignedIn is, which then says whether it
+	// has a model to run; nil for any other harness, or unknown.
+	Accounts *model.HostAccounts `json:",omitempty"`
 }
+
+// Missing reports whether the node looked for the harness and found none
+// installed, which is no failure of its own.
+func (hh HarnessHealth) Missing() bool { return !hh.LastSuccess.IsZero() && hh.Path == "" }
 
 // Snapshot is a node's runs and health at one moment.
 type Snapshot struct {
@@ -575,8 +592,10 @@ type Snapshot struct {
 // While answering, Since is when it began and its runs are in the snapshot;
 // otherwise Since is when it stopped (or when attn began trying), Why says
 // why, and none of its runs are shown. Stale says it answers without a view
-// fit to judge its runs: too old (HarnessHealth.Stale, which reports them as
-// unknown) or none yet, before its first observation. Harnesses lists its
+// fit to judge any of its runs: too old (HarnessHealth.Stale, which reports
+// them as unknown) or none yet, before its first observation; StaleIn lists
+// the harnesses that holds for, one failing beside others that don't.
+// Harnesses lists its
 // node's harness ids from the handshake while it answers; its runs may name
 // only these. Log is the host's log position its runs are at while it
 // answers, with every earlier record already handed to the control plane
@@ -595,6 +614,7 @@ type Host struct {
 	Since        time.Time
 	Why          string
 	Stale        bool
+	StaleIn      []string
 	Harnesses    []string
 	Hooked       []string
 	Log          Position
@@ -615,21 +635,27 @@ func (h Health) HookedIn() []string {
 	return ids
 }
 
-// Stale reports whether h gives no view fit to judge runs by: too old, or
-// none yet before the first observation (a just-started node answers at once
-// with no runs). Hosts are judged by it, and a node logs no view while it
-// holds.
-func Stale(h Health) bool {
-	if len(h.Harnesses) == 0 {
-		return true
-	}
+// Stale reports whether h gives no view fit to judge any run by: every
+// harness's is StaleIn. A node logs no view while it holds.
+func Stale(h Health) bool { return len(StaleIn(h)) == len(h.Harnesses) }
+
+// StaleIn lists the ids of h's harnesses whose runs its view isn't fit to
+// judge: too old, or none yet before the first observation (a just-started
+// node answers at once with no runs, and OpenCode's come later still). The
+// other harnesses' runs are judged meanwhile.
+func StaleIn(h Health) []string {
+	var ids []string
 	for _, hh := range h.Harnesses {
 		if hh.Stale || hh.LastSuccess.IsZero() {
-			return true
+			ids = append(ids, hh.Harness)
 		}
 	}
-	return false
+	return ids
 }
+
+// StaleFor reports whether what h shows of harness's runs stands for no
+// change.
+func (h Host) StaleFor(harness string) bool { return h.Stale || slices.Contains(h.StaleIn, harness) }
 
 // Logged is a node that keeps an on-disk log of each change it observes,
 // numbered (node, epoch, seq): a served node (internal/node/nodelog), and a

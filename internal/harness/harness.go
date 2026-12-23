@@ -250,6 +250,25 @@ type Auth struct {
 	Method   string
 }
 
+// Connected is a harness that works through whatever accounts you connect to
+// it, several or none, rather than one sign-in (OpenCode).
+type Connected interface {
+	// Accounts asks the harness which accounts are connected, in env, the
+	// environment its agents start in. An answer it can't read is an error,
+	// which stands for unknown, and node.ErrNotInstalled a harness that isn't
+	// there.
+	Accounts(ctx context.Context, env []string) (Accounts, error)
+}
+
+// Accounts is what a harness has connected: how many accounts, and to what
+// (anthropic, openai), nothing naming one. Models says it has a model to run,
+// which it may with none connected.
+type Accounts struct {
+	Count  int
+	To     []string
+	Models bool
+}
+
 // Versioned is a harness whose installs report their version.
 type Versioned interface {
 	// InstalledVersion is the version of the harness executable at path, or ""

@@ -43,11 +43,13 @@ const pluginMarker = "// attn's plugin for OpenCode: written by attn install hoo
 var pluginNames = []string{"server.js", "tui.js"}
 
 // madePlugins marks that attn's install made the plugins folder above, so
-// uninstall removes it once empty; a folder that was already there stays.
-// Every other file attn keeps there begins .attn-, including temp files an
-// interrupted install can leave.
+// uninstall removes it once empty, and, where it says madeConfig, the config
+// folder too; a folder that was already there stays. Every other file attn
+// keeps there begins .attn-, including temp files an interrupted install can
+// leave.
 const (
 	madePlugins = ".attn-made-plugins"
+	madeConfig  = "config\n"
 	attnsOwn    = ".attn-"
 )
 
@@ -174,13 +176,15 @@ func InstallPlugin(configDir string, files []PluginFile) (bool, error) {
 		return false, nil
 	}
 	dir := PluginDir(configDir)
-	_, err = os.Stat(filepath.Dir(dir))
-	making := errors.Is(err, fs.ErrNotExist)
+	making, note := absent(filepath.Dir(dir)), ""
+	if absent(configDir) {
+		note = madeConfig
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: OpenCode's config folders are as readable as OpenCode makes them
 		return false, fmt.Errorf("make attn's plugin folder in OpenCode: %w", err)
 	}
 	if making {
-		if err := writeWhole(filepath.Join(dir, madePlugins), nil); err != nil {
+		if err := writeWhole(filepath.Join(dir, madePlugins), []byte(note)); err != nil {
 			return false, err
 		}
 	}
@@ -190,6 +194,37 @@ func InstallPlugin(configDir string, files []PluginFile) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+func absent(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// PutPlugin installs in configDir attn's plugin that runs attn, over one of
+// that attn's as another build of it wrote it, and says how the folder then
+// stands: PluginCurrent, or left alone as another attn's (PluginOther) or
+// nobody's attn's (PluginForeign). It reports whether anything changed.
+func PutPlugin(configDir, attn string) (PluginState, bool, error) {
+	files, err := PluginFiles(attn)
+	if err != nil {
+		return 0, false, err
+	}
+	state, err := InspectPlugin(configDir, files)
+	switch {
+	case err != nil:
+		return 0, false, err
+	case state == PluginForeign, state == PluginOther && !PluginRuns(configDir, attn):
+		return state, false, nil
+	}
+	changed, err := InstallPlugin(configDir, files)
+	return PluginCurrent, changed, err
+}
+
+// PluginRuns reports whether attn's plugin in configDir runs attn.
+func PluginRuns(configDir, attn string) bool {
+	runs, err := pluginAttn(configDir)
+	return err == nil && runs == attn
 }
 
 // writeWhole writes data at path through a temp file renamed over it, so
@@ -219,11 +254,11 @@ func writeWhole(path string, data []byte) error {
 }
 
 // UninstallPlugin removes attn's files from configDir's plugin folder,
-// then the folder once empty, then the plugins folder if attn made it and
-// it is empty. Anything else stays. The madePlugins note goes only with
-// the folder, so an uninstall blocked by someone else's file still removes
-// the plugins folder next time. configDir itself is OpenCode's and stays.
-// It reports whether it removed anything.
+// then the folder once empty, then the plugins folder and configDir, each if
+// attn made it and it is empty. Anything else stays. The madePlugins note
+// goes only with the folder, so an uninstall blocked by someone else's file
+// still removes the plugins folder next time. It reports whether it removed
+// anything.
 func UninstallPlugin(configDir string) (bool, error) {
 	dir := PluginDir(configDir)
 	paths, err := attnsFiles(dir)
@@ -241,6 +276,7 @@ func UninstallPlugin(configDir string) (bool, error) {
 	if !alone {
 		return removed, nil
 	}
+	note, _ := os.ReadFile(filepath.Join(dir, madePlugins)) // unread, OpenCode's folder stays
 	paths = []string{dir}
 	if made {
 		paths = []string{filepath.Join(dir, madePlugins), dir}
@@ -251,12 +287,17 @@ func UninstallPlugin(configDir string) (bool, error) {
 		}
 		removed = true
 	}
-	plugins := filepath.Dir(dir)
-	if !made || !emptyDir(plugins) {
-		return removed, nil
+	folders := []string{filepath.Dir(dir)}
+	if string(note) == madeConfig {
+		folders = append(folders, configDir)
 	}
-	if err := os.Remove(plugins); err != nil {
-		return removed, fmt.Errorf("remove attn's plugin from OpenCode: %w", err)
+	for _, folder := range folders {
+		if !made || !emptyDir(folder) {
+			return removed, nil
+		}
+		if err := os.Remove(folder); err != nil {
+			return removed, fmt.Errorf("remove attn's plugin from OpenCode: %w", err)
+		}
 	}
 	return removed, nil
 }

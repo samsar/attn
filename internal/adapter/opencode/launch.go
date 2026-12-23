@@ -82,8 +82,10 @@ var (
 // spec's Resume, else its Begin; a begin also keeps the prompt. The folder
 // is the pane's. It refuses, wrapping node.ErrCantStart, an OpenCode it
 // can't find or that isn't OpenCode 2, and one whose attn plugin isn't this
-// attn's; and, wrapping node.ErrCantBegin, an id that isn't OpenCode's.
+// attn's (on a host, wrapping node.ErrNotInstalled and node.ErrNoHooks);
+// and, wrapping node.ErrCantBegin, an id that isn't OpenCode's.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
+	a.noteLogin(spec.Env)
 	path, err := a.startable()
 	if err != nil {
 		return harness.Command{}, err
@@ -107,16 +109,23 @@ func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
 // path tells, and running this attn's plugin, so the run reports.
 func (a *Adapter) startable() (string, error) {
 	path := a.Path()
+	if path == "" && a.cfg.OnHost {
+		return "", node.ErrNotInstalled
+	}
 	if path == "" {
 		return "", fmt.Errorf("%w: attn can't find opencode: ATTN_OPENCODE_BIN, config.yaml's harnesses: opencode: path:, or opencode on PATH", node.ErrCantStart)
 	}
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("%w: attn can't find opencode at %s: ATTN_OPENCODE_BIN, config.yaml's harnesses: opencode: path:, or opencode on PATH", node.ErrCantStart, path)
 	}
-	if v := InstalledVersion(path); v != "" && !V2(v) {
+	if v := a.InstalledVersion(path); v != "" && !V2(v) {
 		return "", fmt.Errorf("%w: OpenCode %s is older than OpenCode 2, which attn needs", node.ErrCantStart, v)
 	}
-	if err := a.pluginCurrent(); err != nil {
+	err := a.pluginCurrent()
+	switch {
+	case err != nil && a.cfg.OnHost:
+		return "", node.ErrNoHooks
+	case err != nil:
 		return "", fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	}
 	return path, nil

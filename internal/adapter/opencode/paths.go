@@ -22,6 +22,10 @@ const (
 	ConfigDirEnv = "OPENCODE_CONFIG_DIR"
 )
 
+// PlaceEnv are the variables that say where OpenCode keeps its database,
+// config and running server's address.
+var PlaceEnv = []string{DatabaseEnv, ConfigDirEnv, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}
+
 // DatabasePath is OpenCode's database: OPENCODE_DB (relative to the data
 // folder), else opencode.db in $XDG_DATA_HOME/opencode or
 // ~/.local/share/opencode; "" for an in-memory database.

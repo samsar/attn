@@ -9,15 +9,22 @@ import (
 // Host (this Mac when empty) in the absolute directory Dir, with Args after
 // its executable and Env, the caller's environment, which a run on a host
 // never takes: it starts in that host's login shell's. Create has Dir made,
-// and its parents, where nothing is there.
+// and its parents, where nothing is there. Hooks has attn's hooks first put
+// in the harness on Host, where they aren't in it: a run of OpenCode's needs
+// them.
 type RunRequest struct {
 	Host    string   `json:"host,omitempty"`
 	Harness string   `json:"harness,omitempty"`
 	Dir     string   `json:"dir"`
 	Create  bool     `json:"create,omitempty"`
+	Hooks   bool     `json:"hooks,omitempty"`
 	Args    []string `json:"args,omitempty"`
 	Env     []string `json:"env,omitempty"`
 }
+
+// ProblemNoHooks is POST /v1/runs's refusal of a run on a host whose harness
+// lacks the hooks it reports by, which a request with Hooks puts in.
+const ProblemNoHooks = "urn:attn:problem:no-hooks"
 
 // HostedRun is a run attn started in its runtime; ID names it there.
 type HostedRun struct {
@@ -50,7 +57,11 @@ type ServerReplaced struct {
 // runs, and its version isn't the installed one. OpenCode's TUI replaces a
 // server of any other version, older or newer.
 func (h HarnessStatus) Replacing() (ServerReplaced, bool) {
-	r := ServerReplaced{From: h.ServerVersion, To: h.Version}
+	return replacing(h.Version, h.ServerVersion)
+}
+
+func replacing(installed, server string) (ServerReplaced, bool) {
+	r := ServerReplaced{From: server, To: installed}
 	return r, r.From != "" && r.To != "" && r.From != r.To
 }
 
@@ -64,6 +75,18 @@ func HarnessWord(id string) string {
 		return "OpenCode"
 	}
 	return id
+}
+
+// HarnessSite is where harness id says how to install it, "" where attn
+// doesn't know.
+func HarnessSite(id string) string {
+	switch id {
+	case HarnessClaude:
+		return "https://code.claude.com/docs/en/setup"
+	case HarnessOpenCode:
+		return "https://opencode.ai"
+	}
+	return ""
 }
 
 // Command is the shell command that does r by hand in a terminal, with the
