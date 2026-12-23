@@ -140,7 +140,7 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 	}
 	waitUntil(t, "resume to go", func() bool {
 		out, code := s.attn(t, "agent", "resume", begun.ID)
-		if code != 0 && !strings.Contains(out, "try again in a moment") {
+		if code != 0 && !strings.Contains(out, "try again ") { // its TUI's end, or its turn's, not yet read here
 			t.Fatalf("attn agent resume: exit %d\n%s", code, out)
 		}
 		return code == 0
