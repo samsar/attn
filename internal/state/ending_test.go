@@ -380,6 +380,38 @@ func TestEndedClaudeSlowToExit(t *testing.T) {
 	}
 }
 
+// A Claude attn ended is a process: with its activity unknown it is waited for
+// until it exits, however long that takes.
+func TestEndedClaudeSlowToExitUnseen(t *testing.T) {
+	f, r := hostingFixture(t)
+	f.act("pid:42:1", model.ActionDone, model.ActionRequest{}, t0.Add(time.Second))
+	r.Activity, r.Because = model.ActivityUnknown, ""
+	for i := range 5 {
+		at := t0.Add(2*time.Second + time.Duration(i)*exitWait)
+		f.Apply(snapshot(r), at)
+		f.JudgeHosting(node.Hosting{Server: server1}, at)
+		if len(f.liveHosted()) != 1 || !f.Stopping("r-000000000001") {
+			t.Fatalf("%s on: live %+v, want its run as it was", time.Duration(i)*exitWait, f.liveHosted())
+		}
+	}
+	if logs := f.logs.String(); strings.Count(logs, "the Claude attn ended as you archived its agent hasn't exited") != 1 || strings.Contains(logs, "can't tell whether the turn") {
+		t.Errorf("the log:\n%s", logs)
+	}
+}
+
+// A Claude attn ended that has exited has ended, though attn's tmux, which
+// runs, doesn't answer.
+func TestEndedClaudeGoneWhileTmuxDoesntAnswer(t *testing.T) {
+	f, _ := hostingFixture(t)
+	f.running = map[string]bool{server1: true}
+	f.act("pid:42:1", model.ActionDone, model.ActionRequest{}, t0.Add(time.Second))
+	f.Apply(snapshot(), t0.Add(2*time.Second))
+	f.JudgeHosting(node.Hosting{}, t0.Add(2*time.Second))
+	if live := f.liveHosted(); len(live) != 0 || f.Stopping("r-000000000001") {
+		t.Errorf("live %+v, want its run ended", live)
+	}
+}
+
 // Done or drop on an already archived agent whose Claude was left running ends
 // it as asked (drop at its prompt, done told to end it), changing nothing else;
 // a retry under the same key gets the first answer.

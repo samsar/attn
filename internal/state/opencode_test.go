@@ -738,7 +738,8 @@ func TestATurnGoesOnAfterDone(t *testing.T) {
 
 // An OpenCode agent whose TUI attn ended, its session still shown, no longer
 // in attn's tmux: resume says its turn goes on only while that turn hasn't
-// ended, running or waiting on you, and otherwise that attn is ending it.
+// ended, running or waiting on you, that attn is ending it while attn can't
+// tell, and otherwise goes.
 func TestResumeOnceAttnEndedItsTUI(t *testing.T) {
 	const goesOn = "its turn goes on in OpenCode's server: try again once it ends"
 	ending := fmt.Sprintf(whyEnding, "OpenCode")
@@ -748,8 +749,8 @@ func TestResumeOnceAttnEndedItsTUI(t *testing.T) {
 		because  model.Because
 		want     string
 	}{
-		{"its turn done", model.ActivityNeedsYou, model.BecauseTurnDone, ending},
-		{"its turn failed", model.ActivityNeedsYou, model.BecauseError, ending},
+		{"its turn done", model.ActivityNeedsYou, model.BecauseTurnDone, ""},
+		{"its turn failed", model.ActivityNeedsYou, model.BecauseError, ""},
 		{"working", model.ActivityRunning, "", goesOn},
 		{"waiting for your approval", model.ActivityNeedsYou, model.BecauseApproval, goesOn},
 		{"asking you a question", model.ActivityNeedsYou, model.BecauseQuestion, goesOn},
@@ -768,10 +769,330 @@ func TestResumeOnceAttnEndedItsTUI(t *testing.T) {
 			r.Pane, r.TTY, r.Terminal, r.RunID = node.Pane{}, "", "", ""
 			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0.Add(2*time.Second))
 			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second))
-			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(3*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != tt.want {
+			_, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(3*time.Second))
+			if tt.want == "" {
+				if err != nil {
+					t.Errorf("resume: %v, want it to go", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrCantResume) || err.Error() != tt.want {
 				t.Errorf("resume: %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// What the log says of the turn of an agent you archived, its TUI gone.
+const (
+	logTurnGoesOn = "the turn of an agent you archived goes on in its harness's server"
+	logTurnEnded  = "that went on in its harness's server has ended"
+	logTurnUnsure = "can't tell whether the turn of an agent you archived goes on"
+)
+
+// archivedInYourTUI is a hosted OpenCode agent you archived by action, which
+// ended its TUI, its session open in a TUI of yours too, doing a for b since
+// t0. The returned look polls that session at a time, doing as given since
+// since, and judges the runs.
+func archivedInYourTUI(t *testing.T, action string, a model.Activity, b model.Because) (f *fixture, id string, look func(a model.Activity, b model.Because, since, at time.Time)) {
+	t.Helper()
+	f = openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", a)
+	r.Because, r.ChangedAt = b, t0
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	id = AgentID("local", r.Key)
+	if _, err := f.Act(id, action, model.ActionRequest{Process: model.ProcessEnd}, nextKey(), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return f, id, func(a model.Activity, b model.Because, since, at time.Time) {
+		t.Helper()
+		applyYours(f, a, b, since, at)
+		if j := f.JudgeHosting(node.Hosting{Server: server1}, at); len(j.Resumes) != 0 {
+			t.Errorf("judged %+v, want nothing resumed", j)
+		}
+	}
+}
+
+// applyYours polls ses_a at at, shown by a TUI of yours, doing a for b since
+// since.
+func applyYours(f *fixture, a model.Activity, b model.Because, since, at time.Time) {
+	r := openCodeRun("ses_a", a, b)
+	r.ChangedAt = since
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, at)
+}
+
+func (f *fixture) intentOf(id string) model.Intent {
+	f.t.Helper()
+	d, err := f.Agent(id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return d.Agent.Intent
+}
+
+// An OpenCode agent you archived, its session idle in a TUI of yours: its run
+// has ended at the first judging, with nothing said of a turn. It stays
+// archived while the session sits there, until a prompt of yours; resumed,
+// it is done once you quit that TUI, which is you ending its session.
+func TestAnArchivedSessionIdleInYourTUI(t *testing.T) {
+	for action, archived := range map[string]model.Intent{model.ActionDone: model.IntentDone, model.ActionDrop: model.IntentDropped} {
+		t.Run(action, func(t *testing.T) {
+			f, id, look := archivedInYourTUI(t, action, model.ActivityNeedsYou, model.BecauseTurnDone)
+			for _, after := range []time.Duration{2 * time.Second, exitWait, 3 * exitWait} {
+				look(model.ActivityNeedsYou, model.BecauseTurnDone, t0, t0.Add(after))
+				if live := f.liveHosted(); len(live) != 0 || f.Stopping("r-000000000001") {
+					t.Fatalf("%s on: live %+v, want its run ended", after, live)
+				}
+				if got := f.intentOf(id); got != archived {
+					t.Fatalf("%s on: %s, want it %s", after, got, archived)
+				}
+			}
+			if logs := f.logs.String(); strings.Contains(logs, "the turn of an agent") || strings.Contains(logs, "exited") {
+				t.Errorf("the log:\n%s", logs)
+			}
+			at := t0.Add(4 * exitWait)
+			if action == model.ActionDrop {
+				look(model.ActivityRunning, "", at, at)
+				if got := f.intentOf(id); got != model.IntentActive {
+					t.Errorf("prompted in your TUI: %s, want it active", got)
+				}
+				return
+			}
+			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+			if got := f.intentOf(id); got != model.IntentActive {
+				t.Errorf("resumed: %s", got)
+			}
+			f.Apply(node.Snapshot{Exits: map[string]model.Exit{"opencode:ses_a": model.ExitOnPurpose}, Health: openCodeObserved}, at.Add(time.Second))
+			if got := f.intentOf(id); got != model.IntentDone {
+				t.Errorf("you quit your TUI: %s, want it done", got)
+			}
+		})
+	}
+}
+
+// An OpenCode agent you archived whose turn goes on, running or waiting on
+// you, in a TUI of yours: resume is refused in those words, and the log says
+// so once, until the turn ends, which doesn't bring the agent back.
+func TestAnArchivedTurnGoesOnInYourTUI(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		activity model.Activity
+		because  model.Because
+	}{
+		{"running", model.ActivityRunning, ""},
+		{"waiting for your approval", model.ActivityNeedsYou, model.BecauseApproval},
+		{"asking you a question", model.ActivityNeedsYou, model.BecauseQuestion},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, id, look := archivedInYourTUI(t, model.ActionDone, tt.activity, tt.because)
+			start := t0.Add(2 * time.Second)
+			for _, after := range []time.Duration{0, exitWait, 2 * exitWait} {
+				look(tt.activity, tt.because, t0, start.Add(after))
+				_, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), start.Add(after))
+				if !errors.Is(err, ErrCantResume) || err.Error() != fmt.Sprintf(whyTurnGoesOn, "OpenCode") {
+					t.Errorf("%s on, resume: %v", after, err)
+				}
+			}
+			end := start.Add(3 * exitWait)
+			look(model.ActivityNeedsYou, model.BecauseTurnDone, end, end)
+			look(model.ActivityNeedsYou, model.BecauseTurnDone, end, end.Add(time.Minute))
+			if got := f.intentOf(id); got != model.IntentDone || len(f.liveHosted()) != 0 {
+				t.Errorf("its turn ended: %s, live %+v; want it done, its run ended", got, f.liveHosted())
+			}
+			if logs := f.logs.String(); strings.Count(logs, logTurnGoesOn) != 1 || strings.Count(logs, logTurnEnded) != 1 || strings.Contains(logs, "exited") {
+				t.Errorf("the log, want it saying once that its turn goes on, and once that it ended:\n%s", logs)
+			}
+			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), end.Add(time.Minute)); err != nil {
+				t.Errorf("resume once its turn ended: %v", err)
+			}
+		})
+	}
+}
+
+// The turn of an agent you archived ends, and another starts before the runs
+// are judged: its run goes on as it was, archived, until the new one ends.
+func TestAnArchivedTurnStartsAgainBeforeJudging(t *testing.T) {
+	f, id, look := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
+	look(model.ActivityRunning, "", t0, t0.Add(2*time.Second))
+	applyYours(f, model.ActivityNeedsYou, model.BecauseTurnDone, t0.Add(3*time.Second), t0.Add(3*time.Second))
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(3*time.Second)); err == nil || err.Error() != fmt.Sprintf(whyEnding, "OpenCode") {
+		t.Errorf("resume before judging: %v", err)
+	}
+	look(model.ActivityRunning, "", t0.Add(4*time.Second), t0.Add(4*time.Second))
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(5*time.Second)); err == nil || err.Error() != fmt.Sprintf(whyTurnGoesOn, "OpenCode") {
+		t.Errorf("resume as it runs again: %v", err)
+	}
+	if got := f.intentOf(id); got != model.IntentDone || len(f.liveHosted()) != 1 {
+		t.Errorf("running again: %s, live %+v; want it done, its run as it was", got, f.liveHosted())
+	}
+	look(model.ActivityNeedsYou, model.BecauseTurnDone, t0.Add(6*time.Second), t0.Add(6*time.Second))
+	if got := f.intentOf(id); got != model.IntentDone || len(f.liveHosted()) != 0 {
+		t.Errorf("ended again: %s, live %+v; want it done, its run ended", got, f.liveHosted())
+	}
+	if events := f.rec.eventsOf(id, store.EventIntent); len(events) != 1 {
+		t.Errorf("intents %+v, want your done alone", events)
+	}
+}
+
+// attn can't tell whether the turn of an agent you archived goes on (OpenCode's
+// server isn't running, or attn just started): resume waits, for exitWait of
+// not knowing at most, however long the turn was known to go on before.
+func TestAnArchivedTurnAttnCantSee(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restarted %v", restarted), func(t *testing.T) {
+			f, id, look := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
+			look(model.ActivityRunning, "", t0, t0.Add(2*time.Second))
+			look(model.ActivityRunning, "", t0, t0.Add(2*exitWait))
+			if restarted {
+				f.restart()
+			}
+			unknown := func(at time.Time) {
+				t.Helper()
+				look(model.ActivityUnknown, "", time.Time{}, at)
+			}
+			refused := func(at time.Time) {
+				t.Helper()
+				unknown(at)
+				if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err == nil || err.Error() != fmt.Sprintf(whyEnding, "OpenCode") {
+					t.Errorf("resume: %v", err)
+				}
+			}
+			start := t0.Add(3 * exitWait)
+			refused(start)
+			refused(start.Add(exitWait - time.Second))
+			// Seen running, it is waited for afresh.
+			look(model.ActivityRunning, "", t0, start.Add(exitWait))
+			start = start.Add(exitWait + time.Second)
+			refused(start)
+			refused(start.Add(exitWait - time.Second))
+			unknown(start.Add(exitWait))
+			if got := f.intentOf(id); got != model.IntentDone || len(f.liveHosted()) != 0 {
+				t.Errorf("exitWait on: %s, live %+v; want it done, its run ended", got, f.liveHosted())
+			}
+			if logs := f.logs.String(); strings.Count(logs, logTurnUnsure) != 1 || strings.Contains(logs, logTurnEnded) || strings.Contains(logs, "exited") {
+				t.Errorf("the log, want it saying once that attn can't tell:\n%s", logs)
+			}
+			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), start.Add(exitWait+time.Second)); err != nil {
+				t.Errorf("resume: %v", err)
+			}
+		})
+	}
+}
+
+// A turn attn lost sight of isn't said to go on, however long ago attn ended
+// its TUI; seen again, it is.
+func TestTheLogOfATurnAttnCantSee(t *testing.T) {
+	f, _, look := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
+	start := t0.Add(2 * time.Second)
+	look(model.ActivityRunning, "", t0, start)
+	look(model.ActivityUnknown, "", time.Time{}, start.Add(exitWait/2))
+	look(model.ActivityUnknown, "", time.Time{}, start.Add(exitWait))
+	if logs := f.logs.String(); strings.Contains(logs, logTurnGoesOn) || strings.Contains(logs, "exited") {
+		t.Errorf("the log while attn can't see it:\n%s", logs)
+	}
+	look(model.ActivityRunning, "", t0, start.Add(exitWait+time.Second))
+	if logs := f.logs.String(); strings.Count(logs, logTurnGoesOn) != 1 {
+		t.Errorf("the log once attn sees it run:\n%s", logs)
+	}
+}
+
+// An idle OpenCode agent archived while attn's tmux runs but doesn't answer,
+// so its TUI isn't stopped, and attn restarted: that TUI, in no pane attn can
+// place, isn't taken for yours. It is stopped once attn's tmux answers, and
+// has ended once that tmux has stopped.
+func TestArchivedWhileAttnsTmuxDoesntAnswer(t *testing.T) {
+	for _, answers := range []bool{true, false} {
+		t.Run(fmt.Sprintf("answers %v", answers), func(t *testing.T) {
+			f, id, look := archivedInYourTUI(t, model.ActionDone, model.ActivityNeedsYou, model.BecauseTurnDone)
+			f.running = map[string]bool{server1: true}
+			f.restart()
+			for _, h := range []node.Hosting{{}, {}, {Server: server2}} {
+				at := t0.Add(3 * exitWait)
+				applyYours(f, model.ActivityNeedsYou, model.BecauseTurnDone, t0, at)
+				if j := f.JudgeHosting(h, at); len(j.Stop) != 0 || len(j.Resumes) != 0 || len(f.liveHosted()) != 1 || !f.Stopping("r-000000000001") {
+					t.Fatalf("not answering, listing %+v: %+v, live %+v; want its run still to stop", h, j, f.liveHosted())
+				}
+				if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err == nil || err.Error() != fmt.Sprintf(whyEnding, "OpenCode") {
+					t.Errorf("resume meanwhile: %v", err)
+				}
+			}
+			at := t0.Add(4 * exitWait)
+			if answers {
+				if j := f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, at); !slices.Equal(j.Stop, []string{"r-000000000001"}) {
+					t.Errorf("attn's tmux answers: %+v, want its TUI stopped", j)
+				}
+				look(model.ActivityNeedsYou, model.BecauseTurnDone, t0, at.Add(time.Second))
+			} else {
+				f.running = nil
+				f.JudgeHosting(node.Hosting{}, at)
+			}
+			if live := f.liveHosted(); len(live) != 0 || f.intentOf(id) != model.IntentDone {
+				t.Errorf("then live %+v, %s; want its run ended, it done", live, f.intentOf(id))
+			}
+		})
+	}
+}
+
+// Whether attn's tmux that didn't answer has stopped, a round trip on a host,
+// is asked for an archived session that sits idle, not at each judging while
+// its turn goes on, which is waited for either way.
+func TestAttnsTmuxAskedAfterOnlyOnceIdle(t *testing.T) {
+	f, _, _ := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
+	asked := 0
+	gone := func(string) (bool, error) { asked++; return false, nil }
+	judge := func(a model.Activity, b model.Because, at time.Time) {
+		t.Helper()
+		applyYours(f, a, b, t0, at)
+		f.State.JudgeHosting("local", node.Hosting{}, gone, at)
+		if len(f.liveHosted()) != 1 {
+			t.Fatalf("%s: its run was judged ended", a)
+		}
+	}
+	judge(model.ActivityRunning, "", t0.Add(2*time.Second))
+	judge(model.ActivityNeedsYou, model.BecauseApproval, t0.Add(3*time.Second))
+	if asked != 0 {
+		t.Errorf("asked %d times while its turn goes on, want none", asked)
+	}
+	judge(model.ActivityNeedsYou, model.BecauseTurnDone, t0.Add(4*time.Second))
+	if asked != 1 {
+		t.Errorf("asked %d times once idle, want once", asked)
+	}
+}
+
+// The turn attn stopped waiting for, no TUI showing it, ends after you resumed
+// its agent: its end carries the closing report of the TUI attn ended, which
+// isn't you ending its session. Shown in a TUI of yours since, it ends as you
+// quit that one, which is.
+func TestATurnAttnStoppedWaitingForEnds(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shown since %v", shown), func(t *testing.T) { turnGivenUpOnEnds(t, shown) })
+	}
+}
+
+func turnGivenUpOnEnds(t *testing.T, shown bool) {
+	t.Helper()
+	f, id, _ := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
+	bg := openCodeRun("ses_a", model.ActivityUnknown, "")
+	bg.Kind, bg.Pane, bg.TTY, bg.Terminal = model.KindBackground, node.Pane{}, "", ""
+	for _, at := range []time.Time{t0.Add(2 * time.Second), t0.Add(2*time.Second + exitWait)} {
+		f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, at)
+		f.JudgeHosting(node.Hosting{Server: server1}, at)
+	}
+	at := t0.Add(2 * exitWait)
+	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	want := model.IntentActive
+	if shown {
+		applyYours(f, model.ActivityNeedsYou, model.BecauseTurnDone, at, at.Add(time.Second))
+		want = model.IntentDone
+	}
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, at.Add(2*time.Second))
+	if got := f.intentOf(id); got != want {
+		t.Errorf("its session ended: %s, want it %s", got, want)
 	}
 }
 
@@ -818,6 +1139,8 @@ func TestAResumeFailedAfterAttnsTmuxWasLostMidTurn(t *testing.T) {
 	if len(j.Resumes) != 1 {
 		t.Fatalf("judged %+v; want ses_a resumed", j)
 	}
+	// Seen once more, in no TUI: how its last one went still stands.
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, t0.Add(3*time.Second))
 	f.ResumeFailed(j.Resumes[0].Op.ID, Reason{Cause: "tmux_error", Text: "attn's tmux failed"}, t0.Add(3*time.Second))
 	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(4*time.Second))
 	id := AgentID("local", r.Key)

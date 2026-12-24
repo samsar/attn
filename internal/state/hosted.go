@@ -249,11 +249,13 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case r.Ending && !s.polled:
 			// Whether its Claude is still exiting isn't observed yet (the
 			// daemon just started): judged once it is.
-		case r.Ending && s.endsAs(s.agents[r.AgentID], r):
-			// Stopped, or its server gone, with its Claude still exiting:
-			// judged once the poll sees it end, which signals judging again.
-			// Until then its run brings its agent back by no rule.
-			s.stillExits(r, now)
+		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r) && !s.serverGone(host, r.Server, gone):
+			// Its server runs but didn't answer, so its TUI may never have been
+			// stopped: judged, and stopped if it runs, once it answers.
+		case r.Ending && s.stillExits(r, now):
+			// Stopped, or its server gone, with its Claude still exiting or its
+			// turn going on: judged again at each poll until that ends. Until
+			// then its run brings its agent back by no rule (stops).
 		case r.Ending:
 			// attn ended it, whatever became of its server since.
 			r.State, r.EndedAt = store.HostedEnded, now
@@ -1359,6 +1361,10 @@ func (s *State) moveHosted(from, into string) {
 func (s *State) hostedSeen(b *batch, id string, r node.Run, observed bool, now time.Time) {
 	if was := s.agents[id].runID; was != "" && was != r.RunID {
 		signal(s.judge)
+	}
+	if r.Kind == model.KindInteractive {
+		// A TUI shows its session: that ends as this one goes, not the last.
+		delete(s.tuiEnds, id)
 	}
 	turn := r.Activity == model.ActivityRunning && !r.Background
 	if n, ok := s.notes[id]; ok && !s.notePending(id, r.RunID) && (n.run != r.RunID || turn) {
