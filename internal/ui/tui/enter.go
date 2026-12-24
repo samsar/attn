@@ -205,12 +205,9 @@ func (m Model) enter(a model.Agent) (tea.Model, tea.Cmd) {
 		func(err error) tea.Msg { return wentMsg{agent: a, err: err} })
 }
 
-// runShape and jobShape are the API-documented shapes of an attn tmux run
-// id and of Claude's background session id; anything else counts as none.
-var (
-	runShape = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
-	jobShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-)
+// runShape is the API-documented shape of an attn tmux run id; anything else
+// counts as none.
+var runShape = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
 
 // asOpened is a as Enter, o and b open it. If its live run is a background
 // session shown by an attn tmux run (ShownBy: the session that handed it
@@ -227,10 +224,10 @@ func asOpened(a model.Agent) model.Agent {
 	return s
 }
 
-// unshown reports whether a is a Claude background session that no
-// findable terminal shows: its live run is on its own pty, visible only
-// through a Claude background-host client (claude attach) that names no
-// session attn can read.
+// unshown reports whether a is a background session that no findable
+// terminal shows: Claude's, whose live run is on its own pty, visible only
+// through a background-host client (claude attach) that names no session
+// attn can read, or one that runs on in its harness's server.
 func unshown(a model.Agent) bool {
 	return a.Kind == model.KindBackground && live(a) && a.Terminal == "" && !asOpened(a).Hosted()
 }
@@ -386,30 +383,33 @@ func (m Model) remoteShell(a model.Agent) string {
 
 // hostedNoTab says how to open attn-hosted a (or the attn tmux run showing
 // it, asOpened) in a terminal, command first so it stays whole on one line
-// to copy.
+// to copy. Only a harness that attaches to its background sessions by job has
+// a host to hand one over to.
 func hostedNoTab(a model.Agent) string {
 	where := "it runs in attn's tmux"
-	if a.ShownBy != nil {
-		where = "the session that handed it over to Claude's background host shows it, in attn's tmux"
+	if h := model.HarnessWordsOf(a.Harness); a.ShownBy != nil && h.Attach != "" {
+		where = "the session that handed it over to " + h.Word + "'s background host shows it, in attn's tmux"
 	}
 	return a.AttachCommand() + " opens " + quote(a.Title) + " in a terminal: " + where
 }
 
-// backgroundNoTab says how to open a, a Claude background session no
-// findable terminal shows (unshown): claude attach on Claude's id, first so
-// it stays whole on one line to copy, or claude agents when the daemon gave
-// no id. An OpenCode session with no TUI, running on in OpenCode's server,
-// opens by its session in its folder.
+// backgroundNoTab says how to open a, a background session no findable
+// terminal shows (unshown): its harness's command, first so it stays whole on
+// one line to copy (claude attach on Claude's id, or claude agents when the
+// daemon gave no id; for a session in OpenCode's server, opencode --session in
+// its folder); for a harness attn knows none of, why alone.
 func backgroundNoTab(a model.Agent) string {
-	if a.Harness == model.HarnessOpenCode {
-		return "opencode --session " + a.SessionID + " in " + a.Cwd + " opens " + quote(a.Title) +
-			": OpenCode runs its turn on in its server, and no TUI shows it"
+	h := model.HarnessWordsOf(a.Harness)
+	switch o := h.OpensUnshown(a); {
+	case o.Command == "":
+		return quote(a.Title) + ": " + h.Unshown
+	case o.Folder != "":
+		return o.Command + " in " + o.Folder + " " + o.Does + " " + quote(a.Title) + ": " + h.Unshown
+	case o.Does == "lists":
+		return o.Command + " lists " + quote(a.Title) + ": " + h.Unshown
+	default:
+		return o.Command + " opens " + quote(a.Title) + " in a terminal: " + h.Unshown
 	}
-	why := ": Claude runs it in the background, and no terminal attn can find shows it"
-	if !jobShape.MatchString(a.Job) {
-		return "claude agents lists " + quote(a.Title) + why
-	}
-	return "claude attach " + a.Job + " opens " + quote(a.Title) + " in a terminal" + why
 }
 
 // onEntered reports an o (or an Enter acting as o) that failed: where the

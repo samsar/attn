@@ -111,7 +111,7 @@ func TestCopyLine(t *testing.T) {
 		t.Errorf("an earlier conversation:\n%s", s)
 	}
 	delete(api.transcripts, transcriptKey(m.open.id, sessionB))
-	if s := stripped(pressAll(t, m, "3", "j", "enter")); !strings.Contains(s, model.NoEarlierTranscript) {
+	if s := stripped(pressAll(t, m, "3", "j", "enter")); !strings.Contains(s, "Claude keeps no transcript of it, and attn has no copy") {
 		t.Errorf("an earlier one with no copy:\n%s", s)
 	}
 	live, _ := tabsModel(t, 120, 32)

@@ -173,7 +173,7 @@ func TestReplyStillWaiting(t *testing.T) {
 		t.Fatalf("followReply = %+v, %v; want it as it was", op, err)
 	}
 	var out strings.Builder
-	printReply(&out, op)
+	printReply(&out, op, "Claude")
 	if want := "a-000000000001  … still waiting for Claude (o-0123456789ab): attn agent events a-000000000001 says how it ends\n"; out.String() != want {
 		t.Errorf("printed %q, want %q", out.String(), want)
 	}

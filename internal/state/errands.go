@@ -134,12 +134,16 @@ func (s *State) Errands(before string, since time.Time, limit int) ([]model.Erra
 
 // titleOf returns agent id's title as the board names it, or "" when attn no
 // longer keeps it. Callers hold mu.
-func (s *State) titleOf(id string) string {
+func (s *State) titleOf(id string) string { return s.agentShown(id).Title }
+
+// agentShown returns agent id as clients see it, zero when attn no longer keeps
+// it. Callers hold mu.
+func (s *State) agentShown(id string) model.Agent {
 	a, err := s.followed(id)
 	if err != nil {
-		return ""
+		return model.Agent{}
 	}
-	return s.view(a).Title
+	return s.view(a)
 }
 
 // Stuck returns the agents on the board whose health line says stuck, most

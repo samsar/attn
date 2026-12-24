@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -157,7 +158,7 @@ lists every action, with its params, at GET /v1/actions.`,
 			}
 			res, err := c.Act(ctx, args[1], args[0], req, client.NewIdempotencyKey())
 			if err != nil {
-				return actError(err)
+				return actError(ctx, c, args[1], err)
 			}
 			if asJSON {
 				return printJSON(d.stdout, res)
@@ -207,13 +208,31 @@ func processFlag(action string, end, keepRunning bool) (model.ProcessChoice, err
 	return model.ProcessKeep, nil
 }
 
-// actError adds the --end and --keep-running hint when the daemon refuses
-// done or drop on a hosted agent whose Claude is working.
-func actError(err error) error {
+// actError adds the --end and --keep-running hint when daemon c refuses done
+// or drop on hosted agent id, whose harness is working.
+func actError(ctx context.Context, c *client.Client, id string, err error) error {
 	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Type == model.ProblemWorking {
-		return fmt.Errorf("%s: --end ends its Claude anyway, and --keep-running leaves it running", apiErr.Problem.Detail)
+		return fmt.Errorf("%s: --end ends its %s anyway, and --keep-running leaves it running", apiErr.Problem.Detail,
+			model.HarnessWordsOf(harnessOf(ctx, c, id)).Word)
 	}
 	return err
+}
+
+// wordsWait bounds an ask of an agent's harness made only to say something in
+// its words: less than other reads get, but well past the 2 s the daemon may
+// wait for a fresh poll before it answers.
+const wordsWait = 5 * time.Second
+
+// harnessOf is agent id's harness, as daemon c says; "", which attn's words
+// take for Claude's, when it can't within wordsWait.
+func harnessOf(ctx context.Context, c *client.Client, id string) string {
+	ctx, cancel := context.WithTimeout(ctx, wordsWait)
+	defer cancel()
+	detail, err := c.Agent(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return detail.Agent.Harness
 }
 
 // parseUntil reads --until: a duration from now, or an RFC 3339 time.

@@ -32,7 +32,7 @@ func TestEnterOnAnOpenCodeSessionNoTUIShows(t *testing.T) {
 	if cmd != nil {
 		m = runAll(t, m, cmd)
 	}
-	want := "opencode --session ses_fakeroot0001 in /Users/test/projects/proj-1 opens “nightly import”: OpenCode runs its turn on in its server, and no TUI shows it"
+	want := "opencode --session ses_fakeroot0001 in /Users/test/projects/proj-1 opens “nightly import”: attn found no TUI showing it"
 	if got := toastTexts(m); !slices.Equal(got, []string{want}) || len(term.refs) != 0 {
 		t.Errorf("toasts %q, the terminal asked %+v\nwant %q", got, term.refs, want)
 	}
@@ -209,21 +209,50 @@ func TestPanelsOfAHarnessAttnReadsNoSessionsOf(t *testing.T) {
 	})
 }
 
-// An OpenCode session OpenCode no longer keeps says so in its harness's
-// words, never Claude's.
-func TestAnOpenCodeSessionNoLongerKept(t *testing.T) {
+// An OpenCode session with no record, one never prompted or one OpenCode no
+// longer keeps, says it may be either, in its harness's words.
+func TestAnOpenCodeSessionWithNoRecord(t *testing.T) {
 	f := twoHarnesses(t)
 	a := f.Board.Columns[0].Rows[0]
 	m, _ := openModelWith(t, f, 200, 50, 0, 0, func(api *fakeAPI) {
 		api.work = map[string]model.Work{a.ID: {Items: []model.WorkItem{}, Missing: true}}
 	})
+	const want = "nothing to read: nothing has been said in it yet, or OpenCode no longer keeps it"
 	m = pressAll(t, m, "2")
-	if got := strings.TrimSpace(ansi.Strip(strings.Join(m.transcriptBody(m.open.transcript, 200, 10), "\n"))); got != "nothing to read: OpenCode keeps no such session" {
+	if got := strings.TrimSpace(ansi.Strip(strings.Join(m.transcriptBody(m.open.transcript, 200, 10), "\n"))); got != want {
 		t.Errorf("the transcript: %q", got)
 	}
 	m = pressAll(t, m, "5")
-	if got := strings.TrimSpace(ansi.Strip(strings.Join(m.workBody(200, 10), "\n"))); got != "nothing to read: OpenCode keeps no such session" {
+	if got := strings.TrimSpace(ansi.Strip(strings.Join(m.workBody(200, 10), "\n"))); got != want {
 		t.Errorf("the background: %q", got)
+	}
+}
+
+// Brought back, an OpenCode agent is waited for as OpenCode's; its own title,
+// and a session it no longer keeps, are OpenCode's too.
+func TestAnOpenCodeAgentBroughtBack(t *testing.T) {
+	for state, want := range map[model.State][]string{
+		model.StateNeedsYou: {"“fix it” is resuming beside the board: OpenCode is starting", "“fix it” is resuming in attn's tmux: OpenCode is starting"},
+		model.StateDone: {"“fix it” is resuming beside the board: it's on the board once OpenCode shows it",
+			"“fix it” is resuming in attn's tmux: it's on the board once OpenCode shows it"},
+	} {
+		a := model.Agent{ID: "a-1", Activity: model.ActivityEnded, State: state}
+		openCodeSession(&a)
+		m := boardModel(t, twoHarnesses(t), 120, 32)
+		m.sayBeside(a, "“fix it”", false)
+		m.sayResuming(a, "“fix it”", false)
+		if got := toastTexts(m); !slices.Equal(got, want) {
+			t.Errorf("%s: %q\nwant %q", state, got, want)
+		}
+	}
+	if got := whose(model.AuthorClaude, model.HarnessOpenCode); got != "OpenCode's" {
+		t.Errorf("a proposal on its title: %q", got)
+	}
+	m := boardModel(t, twoHarnesses(t), 120, 32)
+	m.open.id = m.board.Columns[0].Rows[0].ID
+	gone := transcriptView{agent: m.open.id, session: "ses_other", loaded: true, missing: true}
+	if got := ansi.Strip(strings.Join(m.transcriptBody(gone, 200, 10), "\n")); got != "OpenCode keeps no transcript of it, and attn has no copy" {
+		t.Errorf("another session's transcript: %q", got)
 	}
 }
 

@@ -239,8 +239,8 @@ type Node struct {
 	interrupt  func(context.Context, node.InterruptSpec) (bool, error)
 	interrupts []node.InterruptSpec
 	refuses    func(harness string, argv []string) string
-	// openCode says the node runs OpenCode beside Claude.
-	openCode bool
+	// others are the harnesses the node runs beside Claude.
+	others []node.HarnessInfo
 }
 
 // Sent is what Send was asked: the run, by its id, and the text.
@@ -296,27 +296,31 @@ func (n *Node) Refreshes() int {
 	return n.refreshes
 }
 
-// Info is the node's handshake: Claude Code its one harness (OpenCode
-// beside it after WithOpenCode), with the parts of the harness interface
+// Info is the node's handshake: Claude Code its one harness (others beside it
+// after WithHarness), with the parts of the harness interface
 // each adapter has that the node serves (including transcripts, by which a
 // client reads the harness's sessions, as the daemon's status lists them).
 func (n *Node) Info() node.Info {
-	harnesses := []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"}}}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.openCode {
-		harnesses = append(harnesses, node.HarnessInfo{ID: "opencode", Name: "OpenCode",
-			Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
-	}
+	harnesses := slices.Concat([]node.HarnessInfo{{ID: "claude", Name: "Claude Code",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "restart", "move", "reply"}}}, n.others)
 	return node.Info{ID: "local", Host: "test", Harnesses: harnesses, Capabilities: []string{"runs", "conversations", "titles"}}
 }
 
 // WithOpenCode has the node run OpenCode beside Claude. Call it before
 // Start, which reads the handshake.
 func (n *Node) WithOpenCode() {
+	n.WithHarness(node.HarnessInfo{ID: "opencode", Name: "OpenCode",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+}
+
+// WithHarness has the node run h beside Claude. Call it before Start, which
+// reads the handshake.
+func (n *Node) WithHarness(h node.HarnessInfo) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.openCode = true
+	n.others = append(n.others, h)
 }
 
 func (n *Node) Snapshot() node.Snapshot {

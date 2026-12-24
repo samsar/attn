@@ -11,7 +11,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
 )
@@ -119,10 +118,10 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 		fmt.Fprintf(tw, "%s\t%s\n", cmp.Or(a.Harness, model.HarnessClaude), a.Version)
 	}
 	if r := a.Restart; r != nil {
-		fmt.Fprintf(tw, "restart\t%s\n", r.Words())
+		fmt.Fprintf(tw, "restart\t%s\n", r.Words(a.Harness))
 	}
 	if m := a.Move; m != nil {
-		fmt.Fprintf(tw, "move\t%s\n", m.Words())
+		fmt.Fprintf(tw, "move\t%s\n", m.Words(a.Harness))
 	}
 	fmt.Fprintf(tw, "session\t%s\n", orDash(a.SessionID))
 	fmt.Fprintf(tw, "conversation\t%s\n", conversationWords(s.AgentDetail))
@@ -167,12 +166,12 @@ func stateWords(a model.Agent) string {
 	return a.Display.Label + " · " + strings.ReplaceAll(string(a.Because), "_", " ")
 }
 
-// titleWords is a's title, plus Claude's when yours replaces it.
+// titleWords is a's title, plus its harness's when yours replaces it.
 func titleWords(a model.Agent) string {
 	if a.TitleSource != model.TitleFromYou {
 		return a.Title
 	}
-	return fmt.Sprintf("%s (yours; Claude's is “%s”)", a.Title, a.SessionTitle)
+	return fmt.Sprintf("%s (yours; %s's is “%s”)", a.Title, model.HarnessWordsOf(a.Harness).Word, a.SessionTitle)
 }
 
 func terminalWords(a model.Agent) string {
@@ -195,11 +194,7 @@ func tabWords(a model.Agent) string {
 	if a.Tab == nil || a.Tab.Of < 2 {
 		return ""
 	}
-	name := a.Harness
-	if name == opencode.ID {
-		name = opencode.Name
-	}
-	return " · " + name + " " + a.Tab.Words()
+	return " · " + model.HarnessWord(a.Harness) + " " + a.Tab.Words()
 }
 
 func conversationWords(d model.AgentDetail) string {

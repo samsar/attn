@@ -2,7 +2,6 @@ package tmux
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,18 +147,17 @@ func removeFile(path string) error {
 type Shutdown func(harness string, env []string) (name string, wait time.Duration)
 
 // ExecRun is what each pane runs, through Options.Exec. It takes the run
-// file at path, waits as shutdown says for any replaced process to exit
-// (a file naming no harness is Claude's, as files were before they named
-// one), prints the note on w (the pane), then execs the run in its folder
-// with its environment plus tmux's pane variables. It returns only on
-// failure.
+// file at path, waits as shutdown says for any replaced process to exit (a file
+// from before they named their harness gives it ""), prints the note on w (the
+// pane), then execs the run in its folder with its environment plus tmux's pane
+// variables. It returns only on failure.
 func ExecRun(path string, shutdown Shutdown, w io.Writer, exec func(argv0 string, argv, env []string) error) error {
 	l, err := takeLaunch(path)
 	if err != nil {
 		return err
 	}
 	if p := l.Replaces; p != nil {
-		name, wait := shutdown(cmp.Or(l.Harness, "claude"), l.Env)
+		name, wait := shutdown(l.Harness, l.Env)
 		if err := awaitExit(*p, name, wait, platform.ProcStart, w); err != nil {
 			return err
 		}

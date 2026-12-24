@@ -59,7 +59,7 @@ func (f *fixture) deskEventsOf() []string {
 	events := f.rec.eventsOf(deskID, store.EventRestartAsked, store.EventRestarted, store.EventRestartFailed, store.EventRestartSkipped)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
-		out = append(out, summary(e))
+		out = append(out, summary(e, model.HarnessClaude))
 	}
 	return out
 }
@@ -203,7 +203,7 @@ func TestDeskReloadWaitsForAReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.ReloadDesk([]model.ReloadCause{model.ReloadBuild}, "v2", t0.Add(2*time.Second))
-	if l := f.DeskLifecycle(t0.Add(2 * time.Second)); l.Reload.Waiting == nil || l.Reload.Waiting.Waits != waitsReply {
+	if l := f.DeskLifecycle(t0.Add(2 * time.Second)); l.Reload.Waiting == nil || l.Reload.Waiting.Waits != claudes(waitsReply) {
 		t.Fatalf("a reload with a reply on its way: %+v", l.Reload.Waiting)
 	}
 	f.noStep("a reload with a reply on its way")

@@ -109,8 +109,8 @@ func TestExecRunWaitsForTheProcessItReplaces(t *testing.T) {
 		}
 		var waitedWith []string
 		wait := func(harness string, env []string) (string, time.Duration) {
-			if harness != "claude" {
-				t.Errorf("%s: a file naming no harness read as %q", tt.name, harness)
+			if harness != "" {
+				t.Errorf("%s: a file naming no harness gave %q, want none", tt.name, harness)
 			}
 			waitedWith = env
 			return "Claude", time.Second

@@ -56,17 +56,27 @@ func (a Agent) LeftWords() string {
 
 // PickUp is the shell commands that resume a in a terminal of your own
 // once its process has ended: cd into its folder, then resume its session,
-// which brings the same agent back. Without a known session it is the cd
-// alone, since a fresh claude there would be another agent.
+// which brings the same agent back. It is the cd alone without a known
+// session, since a fresh start there would be another agent, or for a
+// harness whose command attn doesn't know.
 func (a Agent) PickUp() []string {
-	cd := "cd " + shellQuote(a.Cwd)
-	switch {
-	case a.SessionID == "":
+	cd, resume := "cd "+shellQuote(a.Cwd), HarnessWordsOf(a.Harness).ResumeCommand()
+	if a.SessionID == "" || resume == "" {
 		return []string{cd}
-	case a.Harness == HarnessOpenCode:
-		return []string{cd, "opencode --session " + shellQuote(a.SessionID)}
 	}
-	return []string{cd, "claude --resume " + shellQuote(a.SessionID)}
+	return []string{cd, resume + " " + shellQuote(a.SessionID)}
+}
+
+// PickUpWords ends a sentence on a, whose process has ended, with how to pick
+// it up yourself in a terminal, on where (" on box", "" for here): PickUp's
+// commands, which for a harness whose command attn doesn't know go only to its
+// folder.
+func (a Agent) PickUpWords(where string) string {
+	to := "to pick it up"
+	if a.SessionID != "" && HarnessWordsOf(a.Harness).ResumeCommand() == "" {
+		to = "to go to its folder"
+	}
+	return "; " + to + ", run this in a terminal" + where + ": " + strings.Join(a.PickUp(), " && ")
 }
 
 // shellSafe is what a shell word may hold unquoted.

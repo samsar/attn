@@ -1,4 +1,4 @@
-package claude
+package model
 
 import (
 	"strconv"
@@ -22,11 +22,10 @@ const (
 	maxBudget = time.Hour
 )
 
-// ShutdownWait returns how long attn waits for a Claude it ended to exit,
-// given the environment it started in as far as attn knows: a run attn
-// started passes its own; a move passes none, since attn reads no user
-// values from a user-started Claude's environment.
-func ShutdownWait(env []string) time.Duration {
+// claudeExitWait is Claude's ExitWait. A run attn started passes its own
+// environment; a move passes none, since attn reads no user values from a
+// user-started Claude's.
+func claudeExitWait(env []string) time.Duration {
 	budget := hooksBudget
 	for _, kv := range env {
 		v, ok := strings.CutPrefix(kv, sessionEndBudgetEnv+"=")
@@ -39,3 +38,11 @@ func ShutdownWait(env []string) time.Duration {
 	}
 	return max(failsafeFloor, budget+failsafePast) + replacedMargin
 }
+
+// openCodeExitWait is how long an OpenCode TUI may take to end: 10 s of
+// teardown, then 1.5 s to flush its log, rounded up.
+const openCodeExitWait = 12 * time.Second
+
+// unknownExitWait is the wait for a harness whose table entry gives none:
+// long enough for the slowest attn knows.
+const unknownExitWait = 75 * time.Second

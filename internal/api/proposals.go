@@ -179,12 +179,10 @@ func (s *Server) answerRefused(w http.ResponseWriter, r *http.Request, err error
 		writeProblem(w, r, http.StatusConflict, problemProposalStale, err.Error())
 	case errors.Is(err, state.ErrInvalid):
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
-	case errors.Is(err, state.ErrWorking):
-		writeProblem(w, r, http.StatusConflict, problemWorking, err.Error())
+	case errors.Is(err, state.ErrWorking), errors.Is(err, state.ErrEnding):
+		refuseEnding(w, r, err)
 	case errors.Is(err, state.ErrCantEnd):
 		writeProblem(w, r, http.StatusConflict, problemCantEnd, err.Error())
-	case errors.Is(err, state.ErrEnding):
-		writeProblem(w, r, http.StatusConflict, problemEnding, err.Error())
 	case errors.Is(err, state.ErrEnded):
 		writeProblem(w, r, http.StatusConflict, problemProcessEnded, err.Error())
 	case errors.Is(err, state.ErrStale):

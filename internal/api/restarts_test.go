@@ -82,7 +82,7 @@ func TestRestartSavesThenStarts(t *testing.T) {
 		t.Errorf("a retry: %d %+v", again, retried)
 	}
 	f.takeRestartSteps(t.Context())
-	if sent := f.node.sends; len(sent) != 1 || sent[0] != r.RunID+" "+state.SavePrompt {
+	if sent := f.node.sends; len(sent) != 1 || sent[0] != r.RunID+" "+state.SavePrompt("Claude Code", "Claude") {
 		t.Fatalf("typed %q; want the save prompt at its run", sent)
 	}
 	if got, _ := f.srv.opts.State.Operation(op.ID); got.State != model.OperationSaving {
@@ -92,7 +92,7 @@ func TestRestartSavesThenStarts(t *testing.T) {
 	// Claude takes it and saves, then is back at its prompt.
 	working, done := r, r
 	working.Activity, working.Because = model.ActivityRunning, ""
-	took := node.Prompt{Hash: model.PromptHash(state.SavePrompt), At: testNow.Add(time.Second)}
+	took := node.Prompt{Hash: model.PromptHash(state.SavePrompt("Claude Code", "Claude")), At: testNow.Add(time.Second)}
 	f.node.mu.Lock()
 	f.node.snap.Prompts = map[string][]node.Prompt{r.Key: {took}}
 	f.node.mu.Unlock()
@@ -374,7 +374,7 @@ func TestRestartStepsGoOnTheirOwn(t *testing.T) {
 		f.node.mu.Lock()
 		sent := slices.Clone(f.node.sends)
 		f.node.mu.Unlock()
-		if len(sent) != 1 || sent[0] != saving.RunID+" "+state.SavePrompt {
+		if len(sent) != 1 || sent[0] != saving.RunID+" "+state.SavePrompt("Claude Code", "Claude") {
 			t.Errorf("typed %q as the slow start waits; want the save prompt", sent)
 		}
 		close(release)

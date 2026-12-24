@@ -59,19 +59,23 @@ func moveAgentCmd(ctx context.Context, d deps, id string, cancel, asJSON bool) e
 
 // printMove says where the move is, what becomes of the agent's tab and
 // what the move leaves behind. The tab gets its shell back, below the
-// claude --resume line Claude prints as it ends; running that would start
-// a second Claude on the conversation attn now hosts.
+// command that resumes the conversation where the harness prints one as it
+// ends (Claude's claude --resume); running that would start a second process
+// on the conversation attn now hosts.
 func printMove(w io.Writer, op model.Operation, a model.Agent, preview model.MovePreview) {
 	words := "move into attn"
 	if m := a.Move; m != nil && m.Operation == op.ID {
-		words = "move " + m.Words()
+		words = "move " + m.Words(a.Harness)
 	}
 	fmt.Fprintf(w, "%s  %s  %s  (%s)\n", op.Agent, words, a.Title, op.ID)
-	fmt.Fprintf(w, "its tab gets its shell back as its Claude ends; to open it there then: attn attach %s, "+
-		"not the resume command Claude prints there\n", op.Agent)
+	h, hint := model.HarnessWordsOf(a.Harness), ""
+	if h.PrintsResume {
+		hint = ", not the resume command " + h.Word + " prints there"
+	}
+	fmt.Fprintf(w, "its tab gets its shell back as its %s ends; to open it there then: attn attach %s%s\n", h.Word, op.Agent, hint)
 	switch {
 	case preview.Unknown:
-		fmt.Fprintln(w, "left behind: unknown (attn can't read the environment its Claude began with; it resumes in your login shell's)")
+		fmt.Fprintf(w, "left behind: unknown (attn can't read the environment its %s began with; it resumes in your login shell's)\n", h.Word)
 	case len(preview.Variables) > 0:
 		fmt.Fprintf(w, "left behind: %s (your login shell's environment lacks or sets them otherwise)\n", strings.Join(preview.Variables, ", "))
 	}

@@ -111,7 +111,7 @@ func (m Model) moveItems(a model.Agent, ok bool) []paletteItem {
 	}
 	if mv := a.Move; mv != nil {
 		it := newItem(kindAction, cancelMoveRow, "Call off the move", "", moveSynonyms, "cancel")
-		it.detail = mv.Words()
+		it.detail = mv.Words(a.Harness)
 		if !mv.CanCallOff() {
 			it.why = "attn is moving it now"
 		}
@@ -304,39 +304,43 @@ func (m Model) onReattached(msg reattachedMsg) (tea.Model, tea.Cmd) {
 // moveBox is the move confirmation: what happens to the agent and its tab,
 // and what it leaves behind.
 func (m Model) moveBox(c moveConfirm) string {
-	w := min(maxFormWidth, m.w-4)
+	w, h := min(maxFormWidth, m.w-4), m.harnessWords(c.agent)
+	word := h.Word
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Move into attn") + "  " + text.Render(c.agent.Title)
 	body := wrapped(text, "Move “"+c.agent.Title+"” into attn's tmux?", w-2)
-	when := "Its Claude ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
+	when := "Its " + word + " ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
 	if !movesNow(c.agent) {
-		when = "Once its turn is done, its Claude ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
+		when = "Once its turn is done, its " + word + " ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
 	}
 	body = append(body, "")
 	body = append(body, wrapped(subtle, when, w-2)...)
-	body = append(body, wrapped(subtle, tabWords(c.tab), w-2)...)
+	body = append(body, wrapped(subtle, tabWords(c.tab, h), w-2)...)
 	switch {
 	case c.unknown:
 		body = append(body, "")
-		body = append(body, wrapped(subtle, "Left behind: unknown. attn can't read the environment your tab's Claude began with; "+
+		body = append(body, wrapped(subtle, "Left behind: unknown. attn can't read the environment your tab's "+word+" began with; "+
 			"it resumes in your login shell's.", w-2)...)
 	case len(c.variables) > 0:
 		body = append(body, "")
 		body = append(body, wrapped(subtle, "Left behind: "+strings.Join(c.variables, ", ")+
-			". Your tab's Claude has them; your login shell's environment, which it resumes in, lacks them or sets them otherwise.", w-2)...)
+			". Your tab's "+word+" has them; your login shell's environment, which it resumes in, lacks them or sets them otherwise.", w-2)...)
 	}
 	lines := append([]string{title, ""}, body...)
 	lines = append(lines, "", m.pal.keyHints("y/enter", "move", "n/esc", "cancel"))
 	return m.panel(lines, w, m.pal.accent)
 }
 
-// tabWords is what the confirmation says becomes of tab: its shell returns
-// below the claude --resume command Claude prints on exit, which would start
-// a second Claude on the conversation attn now hosts; then attn attach,
-// where attn types into its app's tabs (iTerm2's, Rex's).
-func tabWords(tab terminal.Tab) string {
-	const hint = " Don't run the resume command Claude prints there as it ends: attn hosts the conversation then."
+// tabWords is what the confirmation says becomes of tab, which showed an agent
+// of h: its shell returns, below the command h may print on exit to resume the
+// conversation, which would start a second process on the one attn now hosts;
+// then attn attach, where attn types into its app's tabs (iTerm2's, Rex's).
+func tabWords(tab terminal.Tab, h model.HarnessWords) string {
+	hint := ""
+	if h.PrintsResume {
+		hint = " Don't run the resume command " + h.Word + " prints there as it ends: attn hosts the conversation then."
+	}
 	if tab.Types {
 		return "Its tab gets its shell back, then runs attn attach, showing it there again." + hint
 	}

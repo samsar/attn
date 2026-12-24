@@ -151,7 +151,8 @@ func endOf(exit model.Exit) model.ConversationEnd {
 // (at most MaxEvents) before seq before, or the newest when before is 0, each
 // with a summary in words.
 func (s *State) Events(id string, before int64, limit int) (model.AgentEvents, error) {
-	if _, err := s.lookUp(id); err != nil {
+	a, err := s.lookUp(id)
+	if err != nil {
 		return model.AgentEvents{}, err
 	}
 	limit = min(max(limit, 1), MaxEvents)
@@ -165,14 +166,16 @@ func (s *State) Events(id string, before int64, limit int) (model.AgentEvents, e
 	for _, e := range events[:min(len(events), limit)] {
 		out.Events = append(out.Events, model.AgentEvent{
 			Seq: e.Seq, At: stamp(e.At), Source: string(e.Source), Type: e.Type, SessionID: e.SessionID,
-			Summary: summary(e), Payload: e.Payload,
+			Summary: summary(e, a.rec.Harness), Payload: e.Payload,
 		})
 	}
 	return out, nil
 }
 
-// summary describes event e in words, as the Events tab shows it.
-func summary(e store.Event) string {
+// summary describes event e of an agent of harness in words, as the Events tab
+// shows it.
+func summary(e store.Event, harness string) string {
+	word := model.HarnessWord(harness)
 	switch e.Type {
 	case store.EventAdopted:
 		var p adoptedPayload
@@ -231,7 +234,7 @@ func summary(e store.Event) string {
 	case store.EventReplySent, store.EventReplyDelivered, store.EventReplyUnconfirmed, store.EventReplyFailed:
 		var p replyPayload
 		if json.Unmarshal(e.Payload, &p) == nil {
-			return replyWords(e.Type, p)
+			return replyWords(e.Type, p, word)
 		}
 	case store.EventResumed, store.EventResumeFailed:
 		var p resumePayload
@@ -241,24 +244,24 @@ func summary(e store.Event) string {
 	case store.EventRestartAsked, store.EventRestarted, store.EventRestartFailed, store.EventRestartSkipped:
 		var p restartPayload
 		if json.Unmarshal(e.Payload, &p) == nil {
-			return restartWords(e.Type, p)
+			return restartWords(e.Type, p, word)
 		}
 	case store.EventMoveAsked, store.EventMoved, store.EventMoveFailed, store.EventMoveSkipped:
 		var p movePayload
 		if json.Unmarshal(e.Payload, &p) == nil {
-			return moveWords(e.Type, p)
+			return moveWords(e.Type, p, word)
 		}
 	}
 	return strings.ReplaceAll(e.Type, ".", " ")
 }
 
 // replyWords describes what became of a reply, a command, or a restart's
-// save prompt.
-func replyWords(typ string, p replyPayload) string {
+// save prompt, typed to an agent of harness, word.
+func replyWords(typ string, p replyPayload, word string) string {
 	what := "your reply"
 	switch {
 	case p.Save && typ == store.EventReplySent:
-		return "attn asked it to save what it would keep before the restart, and waits for Claude to take that"
+		return "attn asked it to save what it would keep before the restart, and waits for " + word + " to take that"
 	case p.Save:
 		what = "the save prompt"
 	case p.Command:
@@ -269,9 +272,9 @@ func replyWords(typ string, p replyPayload) string {
 		if p.Command {
 			return "you sent a command: attn typed it at its prompt"
 		}
-		return "you replied: attn typed it at its prompt, and waits for Claude to take it"
+		return "you replied: attn typed it at its prompt, and waits for " + word + " to take it"
 	case store.EventReplyDelivered:
-		return "Claude took " + what
+		return word + " took " + what
 	case store.EventReplyFailed:
 		return what + " wasn't typed: " + p.Detail
 	}

@@ -38,17 +38,19 @@ type MovePreview struct {
 // that attn can't do now; the detail says why.
 const ProblemCantMove = "urn:attn:problem:cant-move"
 
-// Words says where m is, as a client shows it.
-func (m Move) Words() string {
+// Words says where m, a move of an agent of harness, is, as a client shows
+// it.
+func (m Move) Words(harness string) string {
+	word := HarnessWord(harness)
 	switch m.State {
 	case OperationEnding:
 		if m.NotExited {
-			return "into attn: the Claude attn ended in your tab hasn't exited, so attn starts nothing"
+			return "into attn: the " + word + " attn ended in your tab hasn't exited, so attn starts nothing"
 		}
 		if m.Waits != "" {
-			return "into attn: ending its Claude in your tab once it can, waits for " + m.Waits
+			return "into attn: ending its " + word + " in your tab once it can, waits for " + m.Waits
 		}
-		return "into attn: ending its Claude in your tab"
+		return "into attn: ending its " + word + " in your tab"
 	case OperationStarting:
 		return "into attn: resuming its conversation in attn's tmux"
 	case OperationTyping, OperationSent, OperationDelivered, OperationUnconfirmed, OperationFailed, OperationStarted,

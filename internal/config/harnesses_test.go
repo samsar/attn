@@ -106,6 +106,22 @@ func TestParseHarnesses(t *testing.T) {
 	}
 }
 
+// Each harness attn runs has an entry in the table of what attn says and types
+// of it, whose command is the one looked up here: without one its agents would
+// get no command and only neutral words.
+func TestKnownHarnessesHaveTheirWords(t *testing.T) {
+	for _, k := range Known {
+		i := slices.IndexFunc(model.Harnesses, func(w model.HarnessWords) bool { return w.ID == k.ID })
+		if i < 0 {
+			t.Errorf("model.Harnesses has no entry for %s", k.ID)
+			continue
+		}
+		if w := model.Harnesses[i]; w.Word == "" || w.Site == "" || w.Command == "" || w.Command != k.Command {
+			t.Errorf("%s: the word %q, the site %q and the command %q, want each, and the command %q", k.ID, w.Word, w.Site, w.Command, k.Command)
+		}
+	}
+}
+
 // A harness joins harnesses: by its line in Known alone: its settings, what
 // is wrong with them, its place on this machine and whether attn runs it.
 func TestAThirdHarness(t *testing.T) {

@@ -1,4 +1,4 @@
-package claude
+package model
 
 import (
 	"testing"
@@ -8,7 +8,7 @@ import (
 // attn waits as long as Claude's own shutdown may take plus a margin: its
 // SessionEnd hooks' 60 s at most, or the budget its environment gives, up
 // to an hour; anything else in the variable counts for nothing.
-func TestShutdownWait(t *testing.T) {
+func TestClaudeExitWait(t *testing.T) {
 	for _, tt := range []struct {
 		env  []string
 		want time.Duration
@@ -23,8 +23,8 @@ func TestShutdownWait(t *testing.T) {
 		{[]string{sessionEndBudgetEnv + "=-5"}, 75 * time.Second},
 		{[]string{"X" + sessionEndBudgetEnv + "=1000"}, 75 * time.Second},
 	} {
-		if got := ShutdownWait(tt.env); got != tt.want {
-			t.Errorf("ShutdownWait(%q) = %v, want %v", tt.env, got, tt.want)
+		if got := claudeExitWait(tt.env); got != tt.want {
+			t.Errorf("claudeExitWait(%q) = %v, want %v", tt.env, got, tt.want)
 		}
 	}
 }

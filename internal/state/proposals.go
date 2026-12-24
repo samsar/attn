@@ -967,7 +967,7 @@ func (s *State) Proposals(q model.ProposalsQuery) (model.Proposals, error) {
 
 // proposalNow is p as clients show it. Callers hold mu, which it keeps.
 func (s *State) proposalNow(p store.Proposal) (model.Proposal, error) {
-	views, err := s.viewsOf([]store.Proposal{p}, s.titleOf)
+	views, err := s.viewsOf([]store.Proposal{p}, s.agentShown)
 	if err != nil {
 		return model.Proposal{}, err
 	}
@@ -976,16 +976,16 @@ func (s *State) proposalNow(p store.Proposal) (model.Proposal, error) {
 
 // proposalViews is rows as clients show them.
 func (s *State) proposalViews(rows []store.Proposal) ([]model.Proposal, error) {
-	return s.viewsOf(rows, func(id string) string {
+	return s.viewsOf(rows, func(id string) model.Agent {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.titleOf(id)
+		return s.agentShown(id)
 	})
 }
 
 // viewsOf is rows as clients show them: each agent's title, a field's value
 // now beside the one proposed, and the evidence in words.
-func (s *State) viewsOf(rows []store.Proposal, title func(string) string) ([]model.Proposal, error) {
+func (s *State) viewsOf(rows []store.Proposal, agent func(string) model.Agent) ([]model.Proposal, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
 	var seqs []int64
@@ -1011,13 +1011,13 @@ func (s *State) viewsOf(rows []store.Proposal, title func(string) string) ([]mod
 	if err != nil {
 		return nil, err
 	}
-	titles := map[string]string{}
+	shown := map[string]model.Agent{}
 	out := make([]model.Proposal, 0, len(rows))
 	for _, p := range rows {
-		if _, ok := titles[p.AgentID]; !ok {
-			titles[p.AgentID] = title(p.AgentID)
+		if _, ok := shown[p.AgentID]; !ok {
+			shown[p.AgentID] = agent(p.AgentID)
 		}
-		v, err := proposalView(p, titles[p.AgentID], fields[p.AgentID], events)
+		v, err := proposalView(p, shown[p.AgentID], fields[p.AgentID], events)
 		if err != nil {
 			return nil, err
 		}
@@ -1026,10 +1026,10 @@ func (s *State) viewsOf(rows []store.Proposal, title func(string) string) ([]mod
 	return out, nil
 }
 
-// proposalView is p as clients show it.
-func proposalView(p store.Proposal, title string, was map[string]store.CardField, events []store.Event) (model.Proposal, error) {
+// proposalView is p, on agent a, as clients show it.
+func proposalView(p store.Proposal, a model.Agent, was map[string]store.CardField, events []store.Event) (model.Proposal, error) {
 	v := model.Proposal{
-		ID: p.ID, Agent: p.AgentID, Title: title, Kind: p.Kind, Target: p.Target, Does: doesWords(p), Why: p.Why,
+		ID: p.ID, Agent: p.AgentID, Title: a.Title, Kind: p.Kind, Target: p.Target, Does: doesWords(p), Why: p.Why,
 		Evidence: []model.Evidence{}, By: p.By, MadeAt: stamp(p.MadeAt), ExpiresAt: stamp(p.ExpiresAt), State: p.State,
 		Detail: p.Detail, EndedAt: stamp(p.EndedAt),
 	}
@@ -1042,8 +1042,8 @@ func proposalView(p store.Proposal, title string, was map[string]store.CardField
 		cur, written := was[p.Target]
 		v.Field = &model.FieldChange{Name: p.Target, To: to, Now: valueIn(p.Target, valueOf(cur, written, p.Target)), NowBy: cur.By}
 		if p.Target == model.FieldTitle && emptyValue(cur.Value) {
-			// No title of yours: the card shows Claude's own.
-			v.Field.Now, v.Field.NowBy = model.FieldValue{Text: title}, model.AuthorClaude
+			// No title of yours: the card shows its harness's own.
+			v.Field.Now, v.Field.NowBy = model.FieldValue{Text: a.Title}, model.AuthorClaude
 		}
 	case model.ProposalStatus:
 		var st model.StatusChange
@@ -1055,7 +1055,7 @@ func proposalView(p store.Proposal, title string, was map[string]store.CardField
 	}
 	for _, e := range events {
 		if slices.Contains(p.Evidence, e.Seq) {
-			v.Evidence = append(v.Evidence, model.Evidence{Seq: e.Seq, Words: summary(e)})
+			v.Evidence = append(v.Evidence, model.Evidence{Seq: e.Seq, Words: summary(e, a.Harness)})
 		}
 	}
 	return v, nil

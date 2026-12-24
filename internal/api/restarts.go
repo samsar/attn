@@ -310,17 +310,17 @@ func (s *Server) putStartBack(before chief.StartRecord) {
 
 // restartFailure says why the node didn't start res's restart: err is its
 // error, spec the run asked for. A reload of the chief's desk (desk) says so
-// in the chief's words with its recipe's command, never an agent's claude
-// --resume, which would start one with all of your configuration.
+// in the chief's words with its recipe's command, never an agent's own, which
+// would start one with all of your configuration.
 func restartFailure(err error, res state.Resume, desk bool, spec node.RunSpec) state.Reason {
+	harness := model.HarnessWordsOf(res.Harness)
 	switch {
 	case errors.Is(err, node.ErrExited) && desk:
 		return state.Reason{Cause: causeRestartCut, Text: "the chief's Claude exited as attn reloaded the desk; to see why, run this in a terminal: " + deskCommand(spec)}
 	case errors.Is(err, node.ErrExited):
-		cmd := model.RunRequest{Dir: res.Dir, Args: []string{"--resume", res.Session}}.Command()
-		return state.Reason{Cause: causeRestartCut, Text: "Claude exited as attn restarted it; to see why, run this in a terminal: " + cmd}
+		return state.Reason{Cause: causeRestartCut, Text: harness.Word + " exited as attn restarted it" + harness.SeeWhy(res.Dir, res.Session, false)}
 	case errors.Is(err, node.ErrNoRun):
-		return state.Reason{Cause: causeNoRun, Text: "attn's tmux no longer ran its Claude as attn went to restart it, so nothing was ended: " + firstLine(err.Error())}
+		return state.Reason{Cause: causeNoRun, Text: "attn's tmux no longer ran its " + harness.Word + " as attn went to restart it, so nothing was ended: " + firstLine(err.Error())}
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
 	}

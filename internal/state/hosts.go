@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/samsar/attn/internal/model"
@@ -269,6 +268,5 @@ func elsewhere(a agent, cant string) string {
 // that isn't answering or doesn't run its harness, and how to pick it up
 // there yourself.
 func remoteResume(a agent, v model.Agent) string {
-	return fmt.Sprintf("it ran on %s, which isn't answering now; to pick it up, run this in a terminal on %s: %s",
-		a.rec.Host, a.rec.Host, strings.Join(v.PickUp(), " && "))
+	return "it ran on " + a.rec.Host + ", which isn't answering now" + v.PickUpWords(" on "+a.rec.Host)
 }

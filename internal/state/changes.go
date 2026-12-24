@@ -46,6 +46,7 @@ func (s *State) Changes(after int64, since time.Time, limit int) (model.Changes,
 		out.Through = max(out.Through, events[n-1].Seq)
 	}
 	byAgent := map[string]*model.AgentChanges{}
+	latest := map[string][]store.Event{}
 	newest := map[string]int64{}
 	for _, e := range events {
 		c, ok := byAgent[e.AgentID]
@@ -58,8 +59,7 @@ func (s *State) Changes(after int64, since time.Time, limit int) (model.Changes,
 		if v, ok := cardWrite(e); ok {
 			c.Card = append(c.Card, v)
 		}
-		c.Latest = slices.Insert(c.Latest, 0, model.EventWords{Seq: e.Seq, At: stamp(e.At), Source: string(e.Source), Type: e.Type, Summary: summary(e)})
-		c.Latest = c.Latest[:min(len(c.Latest), latestShown)]
+		latest[e.AgentID] = append(latest[e.AgentID], e)
 	}
 	views, err := s.views(sortedKeys(byAgent))
 	if err != nil {
@@ -71,6 +71,10 @@ func (s *State) Changes(after int64, since time.Time, limit int) (model.Changes,
 			continue // merged into another since, whose events they are now
 		}
 		c.Title, c.State, c.Detail = v.Title, v.State, v.Detail
+		es := latest[id]
+		for _, e := range slices.Backward(es[max(0, len(es)-latestShown):]) {
+			c.Latest = append(c.Latest, model.EventWords{Seq: e.Seq, At: stamp(e.At), Source: string(e.Source), Type: e.Type, Summary: summary(e, v.Harness)})
+		}
 		out.Agents = append(out.Agents, *c)
 	}
 	slices.SortFunc(out.Agents, func(x, y model.AgentChanges) int { return cmp.Compare(newest[y.Agent], newest[x.Agent]) })

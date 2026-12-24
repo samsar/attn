@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/model/modeltest"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 )
@@ -17,12 +18,14 @@ import (
 // cliTranscripts serves a made-up conversation: its end, then a call with
 // its result and one more record, then nothing until the asker gives up,
 // as a follow does. Its first reads find no transcript, and its first
-// reads past the end are refused as busy.
+// reads past the end are refused as busy. With reset, the first read past the
+// end finds it cut short, and gets its new end.
 type cliTranscripts struct {
 	mu            sync.Mutex
 	reads         []node.TranscriptQuery
 	cancel        context.CancelFunc
 	missing, busy int
+	reset         bool
 }
 
 func (c *cliTranscripts) Read(_ context.Context, q node.TranscriptQuery) (model.Transcript, error) {
@@ -37,6 +40,10 @@ func (c *cliTranscripts) Read(_ context.Context, q node.TranscriptQuery) (model.
 	case q.After != "" && c.busy > 0:
 		c.busy--
 		return model.Transcript{}, node.ErrBusy
+	case q.After != "" && c.reset:
+		c.reset = false
+		t.Reset, t.End = true, "e.2"
+		t.Records = []model.Record{{ID: "1.0", Kind: model.RecordText, Text: "Starting over."}}
 	case q.After == "":
 		t.End = "e.1"
 		t.Records = []model.Record{
@@ -121,6 +128,31 @@ func TestAgentLog(t *testing.T) {
 	}
 	if code := c.run("agent", "log", "a-ffffffffffff"); code != exitFailure || !strings.Contains(c.stderr.String(), "no agent") {
 		t.Errorf("an unknown agent: exit %d, %q", code, c.stderr.String())
+	}
+}
+
+// A transcript cut short while --follow prints it says so, guessing at what
+// did it in its harness's words, and goes on from its end.
+func TestAgentLogCutShort(t *testing.T) {
+	for harness, says := range map[string]string{
+		model.HarnessClaude:   "※ the transcript was replaced or cut short (a /clear?): its end\n⏺ Starting over.\n",
+		model.HarnessOpenCode: "※ the transcript was cut short (a revert?), or more changed than attn reads at once: its end\n⏺ Starting over.\n",
+		modeltest.Meridian:    "※ the transcript was replaced or cut short (a /rewind?): its end\n⏺ Starting over.\n",
+	} {
+		t.Run(harness, func(t *testing.T) {
+			run1 := boardRuns()[0]
+			run1.Harness = harness
+			s := harnessAPI(t, harness, run1)
+			ctx, cancel := context.WithCancel(t.Context())
+			s.Node.SetTranscripts(&cliTranscripts{cancel: cancel, reset: true})
+			c := &testCLI{t: t}
+			if code := run(ctx, newRootCmd(c.deps()), []string{"agent", "log", state.AgentID("local", run1.Key), "--follow"}, &c.stdout, &c.stderr); code != exitInterrupted {
+				t.Fatalf("exit %d: %s", code, c.stderr.String())
+			}
+			if got := c.stdout.String(); !strings.HasSuffix(got, says) {
+				t.Errorf("printed:\n%s\nwant its end\n%s", got, says)
+			}
+		})
 	}
 }
 

@@ -104,7 +104,7 @@ func (m Model) agentLines(a model.Agent, w int) []string {
 		lines = append(lines, "")
 		lines = append(lines, m.needsYou(a, w)...)
 	}
-	if proposals := m.proposalLines(a.ID, w); len(proposals) > 0 {
+	if proposals := m.proposalLines(a, w); len(proposals) > 0 {
 		lines = append(lines, "")
 		lines = append(lines, proposals...)
 	}
@@ -235,12 +235,8 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 		where = cmp.Or(m.keys.says(keys.Split, "opens it beside the board ↗"), opens)
 	case a.Hosted():
 		where = opens
-	case unshown(a) && a.Harness == model.HarnessOpenCode:
-		where = "opencode --session " + a.SessionID + " opens it, in its folder"
-	case unshown(a) && jobShape.MatchString(a.Job):
-		where = "claude attach " + a.Job + " opens it"
 	case unshown(a):
-		where = "claude agents lists it"
+		where = opensUnshown(a)
 	case !m.focus.CanFocus(a):
 		where = m.keys.says(keys.GoToTab, "says where it is")
 	}
@@ -248,7 +244,10 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 	case model.BecauseApproval, model.BecauseQuestion, model.BecauseDialog:
 		where = strings.TrimSuffix("answer it in its session: "+where, ": ")
 	case model.BecauseExited:
-		where = "resume it in its folder (" + resumeCommand(a) + ")"
+		where = "resume it in its folder"
+		if command := model.HarnessWordsOf(a.Harness).ResumeCommand(); command != "" {
+			where += " (" + command + ")"
+		}
 		if done := m.keys.cap(model.ActionDone); done != "" {
 			where += ", or mark it done (" + done + ")"
 		}
@@ -259,6 +258,19 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 		m.sectionTitle("NEEDS YOU"),
 		bar + lipgloss.NewStyle().Foreground(col).Bold(true).Render(ansi.Truncate(what, w-2, "…")),
 		bar + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(ansi.Truncate(where, w-2, "…")),
+	}
+}
+
+// opensUnshown is the command that opens a, a background session no findable
+// terminal shows, or that none shows it where attn knows no command.
+func opensUnshown(a model.Agent) string {
+	switch o := model.HarnessWordsOf(a.Harness).OpensUnshown(a); {
+	case o.Command == "":
+		return "no terminal attn can find shows it"
+	case o.Folder != "":
+		return o.Command + " " + o.Does + " it, in its folder"
+	default:
+		return o.Command + " " + o.Does + " it"
 	}
 }
 
@@ -336,24 +348,25 @@ func (m Model) unreadWhy(a model.Agent, what string) string {
 	return "attn doesn't read " + m.harnessName(a.Harness) + "'s sessions: " + what + " can't show here"
 }
 
-// harnessWord names a's harness in a sentence: Claude for Claude Code,
-// else the daemon's name for it.
-func (m Model) harnessWord(a model.Agent) string {
-	if a.Harness == "" || a.Harness == model.HarnessClaude {
-		return "Claude"
+// harnessWords is what attn says of a's harness, under the daemon's name for it
+// where attn's table has none.
+func (m Model) harnessWords(a model.Agent) model.HarnessWords {
+	h := model.HarnessWordsOf(a.Harness)
+	if h.Word == h.ID {
+		h.Word = m.harnessName(h.ID)
 	}
-	return m.harnessName(a.Harness)
+	return h
 }
+
+// harnessWord names a's harness in a sentence: Claude for Claude Code.
+func (m Model) harnessWord(a model.Agent) string { return m.harnessWords(a).Word }
 
 // noTranscript is what a panel says when there is no record of a's current
 // conversation: Claude writes none before a conversation's first message, and
 // deletes one long unused, of which copied says what attn's copy, if any, has
-// for the panel; other harnesses keep no such session.
+// for the panel; another harness's may never have begun, or be gone.
 func (m Model) noTranscript(a model.Agent, copied string) string {
-	if word := m.harnessWord(a); word != "Claude" {
-		return "nothing to read: " + word + " keeps no such session"
-	}
-	return cmp.Or(m.deletedWords(copied), model.NoTranscriptYet)
+	return cmp.Or(m.deletedWords(copied), m.harnessWords(a).NoTranscript())
 }
 
 // deletedWords says that Claude deleted the open agent's transcript, and what
@@ -365,18 +378,18 @@ func (m Model) deletedWords(copied string) string {
 	return ""
 }
 
-// processLines is the last process-use read for a and its descendants. An
-// OpenCode session has no process of its own: it is read in the TUI showing
-// it (with that TUI's session count) and in OpenCode's server, which runs
-// all its sessions and their commands; a background one in the server
-// alone. A Claude job with no pid (parked or background) has no TUI or
-// server to name, so its process has ended.
+// processLines is the last process-use read for a and its descendants. A
+// session its harness serves (OpenCode's) has no process of its own: it is
+// read in the TUI showing it (with that TUI's session count) and in the
+// server, which runs all its sessions and their commands; a background one in
+// the server alone. A Claude job with no pid (parked or background) has no
+// TUI or server to name, so its process has ended.
 func (m Model) processLines(a model.Agent, w int) []string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	lines := []string{m.sectionTitle("PROCESS")}
 	p := m.open.process
 	switch {
-	case live(a) && a.Harness == model.HarnessOpenCode && a.PID == 0 && m.open.gone:
+	case live(a) && m.harnessWords(a).Served && a.PID == 0 && m.open.gone:
 		return append(lines, wrapped(faint, "none: neither a TUI that shows it nor "+m.harnessName(a.Harness)+"'s server runs", w)...)
 	case !live(a), m.open.gone:
 		return append(lines, faint.Render("none: its process has ended"))
@@ -426,9 +439,8 @@ func (m Model) session(w int) []string {
 		if d.Conversation == 0 {
 			conversation = fmt.Sprintf("– (%d seen)", d.Conversations)
 		}
-		// An OpenCode agent is a single session; nothing starts another.
-		if a.Harness != model.HarnessOpenCode {
-			conversation += " · /clear, a resume or a rollover starts the next"
+		if next := model.HarnessWordsOf(a.Harness).Next; next != "" {
+			conversation += " · " + next + " starts the next"
 		}
 	}
 	lines := []string{
@@ -443,10 +455,10 @@ func (m Model) session(w int) []string {
 		lines = append(lines, m.row("harness", m.harnessName(a.Harness)+" "+versionText(a, m.installed(a.Harness)), w))
 	}
 	if mv := a.Move; mv != nil {
-		lines = append(lines, m.row("move", mv.Words(), w))
+		lines = append(lines, m.row("move", mv.Words(a.Harness), w))
 	}
 	if r := a.Restart; r != nil {
-		lines = append(lines, m.row("restart", r.Words(), w))
+		lines = append(lines, m.row("restart", r.Words(a.Harness), w))
 	}
 	return lines
 }
@@ -645,13 +657,4 @@ func (m Model) transcriptKeys(back []string) []string {
 		pairs = append(pairs, m.keys.pair(keys.Follow, "follow")...)
 	}
 	return append(pairs, m.keys.pair(keys.Timestamps, "timestamps")...)
-}
-
-// resumeCommand is the command that resumes a's conversation, as its
-// harness takes it.
-func resumeCommand(a model.Agent) string {
-	if a.Harness == model.HarnessOpenCode {
-		return "opencode --session"
-	}
-	return "claude --resume"
 }

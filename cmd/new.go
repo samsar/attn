@@ -148,8 +148,10 @@ func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool
 	res, err := c.StartRun(ctx, req, client.NewIdempotencyKey())
 	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Type == model.ProblemNoHooks && d.isTerminal() && !asJSON {
 		// Claude's agents need no hooks, so a default harness is another.
-		name := model.HarnessWord(cmp.Or(req.Harness, model.HarnessOpenCode))
-		question := fmt.Sprintf("%s: put attn's plugin in %s there, so its agents reach the board? attn host remove takes it out", host, name)
+		harness := cmp.Or(req.Harness, model.HarnessOpenCode)
+		facts := model.HarnessFactsOf(harness)
+		question := fmt.Sprintf("%s: put attn's %s in %s there, so its agents reach the board? attn host remove takes %s out",
+			host, facts.HooksWord(), model.HarnessWord(harness), facts.Agree("it", "them"))
 		if err := d.confirm(question, false, ""); err != nil {
 			return err
 		}
@@ -182,11 +184,8 @@ func printStarted(w io.Writer, res model.RunResult) {
 		open = a.ID
 		fmt.Fprintf(w, "%s  %s %s  %s  %s  (in %s, run %s)\n", a.ID, a.Display.Glyph, a.State, a.Detail, a.Title, tmuxOf, res.Run.ID)
 	} else {
-		shown := "Claude hasn't listed it yet"
-		if res.Harness != "" && res.Harness != model.HarnessClaude {
-			shown = model.HarnessWord(res.Harness) + " hasn't shown it yet"
-		}
-		fmt.Fprintf(w, "%s  started in %s, in %s; %s, so it isn't on the board yet\n", res.Run.ID, tmuxOf, res.Run.Dir, shown)
+		h := model.HarnessWordsOf(res.Harness)
+		fmt.Fprintf(w, "%s  started in %s, in %s; %s %s, so it isn't on the board yet\n", res.Run.ID, tmuxOf, res.Run.Dir, h.Word, h.Unseen)
 	}
 	if r := res.Replaces; r != nil {
 		name := model.HarnessWord(res.Harness)

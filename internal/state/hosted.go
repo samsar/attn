@@ -42,9 +42,9 @@ const (
 	skipYouArchived = "you archived it as attn resumed it"
 )
 
-// WhyNoConversation is why a run Claude never gave a conversation can't be
-// resumed.
-const WhyNoConversation = "Claude never gave it a conversation to resume"
+// whyNoConversation is why a run its harness, %s, never gave a conversation
+// can't be resumed.
+const whyNoConversation = "%s never gave it a conversation to resume"
 
 // Reason is why a resume ended as it did. Text is what its operation, card
 // and events say, which may name its folder; for a failure, Cause is a word
@@ -83,18 +83,12 @@ func (s *State) WhyExited(harness, dir, session string, fresh bool) string {
 	case s.inChiefHome(dir):
 		return "the chief's Claude exited as it resumed its conversation"
 	}
-	name := model.HarnessWord(harness)
-	if harness == model.HarnessOpenCode {
-		// OpenCode's --session both begins and resumes.
-		cmd := model.RunRequest{Harness: harness, Dir: dir, Args: []string{"--session", session}}.Command()
-		return name + " exited as it resumed it; to see why, run this in a terminal: " + cmd
+	h := model.HarnessWordsOf(harness)
+	did := "resumed it"
+	if fresh && (h.Begin == "" || h.Begin != h.Resume) {
+		did = "started it again"
 	}
-	if fresh {
-		cmd := model.RunRequest{Dir: dir, Args: []string{"--session-id", session}}.Command()
-		return name + " exited as it started it again; to see why, run this in a terminal: " + cmd
-	}
-	cmd := model.RunRequest{Dir: dir, Args: []string{"--resume", session}}.Command()
-	return name + " exited as it resumed it; to see why, run this in a terminal: " + cmd
+	return h.Word + " exited as it " + did + h.SeeWhy(dir, session, fresh)
 }
 
 // ErrCantResume means attn can't resume the agent now because it is already
@@ -405,7 +399,7 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 	// First, so the log says how the host lost a run whatever its agent.
 	how := s.lostHow(host)
 	if lost.AgentID == "" {
-		s.log.Info("a run attn's tmux lost on a host had no agent: Claude never listed it", "host", host, "run", lost.RunID)
+		s.log.Info("a run attn's tmux lost on a host had no agent: "+model.HarnessWord(lost.Harness)+" never listed it", "host", host, "run", lost.RunID)
 		return
 	}
 	a, err := s.followed(lost.AgentID)
@@ -616,7 +610,7 @@ func (s *State) quitOnPurpose(b *batch, run string, now time.Time) {
 // conversation, it fails. Callers hold mu.
 func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool) {
 	if lost.AgentID == "" {
-		s.log.Info("can't resume a run attn's tmux lost: Claude never listed it", "run", lost.RunID)
+		s.log.Info("can't resume a run attn's tmux lost: "+model.HarnessWord(lost.Harness)+" never listed it", "run", lost.RunID)
 		return Resume{}, false
 	}
 	a, err := s.followed(lost.AgentID)
@@ -635,7 +629,7 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		return Resume{}, false
 	}
 	if a.rec.SessionID == "" {
-		s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, Reason{Cause: CauseNoConversation, Text: WhyNoConversation}, now)
+		s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, Reason{Cause: CauseNoConversation, Text: fmt.Sprintf(whyNoConversation, model.HarnessWordsOf(a.rec.Harness).Word)}, now)
 		return Resume{}, false
 	}
 	lost = s.carried(lost)
@@ -855,7 +849,8 @@ func resumingRefusal(rec store.Agent, fresh bool) string {
 		doing = "attn is starting it again already"
 	}
 	if archived(rec) {
-		return doing + ": it's on the board once Claude lists it"
+		h := model.HarnessWordsOf(rec.Harness)
+		return doing + ": it's on the board once " + h.Word + " " + h.Shows
 	}
 	return doing + ": it's on the board as it starts"
 }
@@ -911,7 +906,7 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 			s.endResume(op, model.OperationSkipped, Reason{Text: skipRunning}, now)
 		case s.hosted[op.RunID].Server != "":
 			s.awaiting[op.ID] = true
-			s.log.Info("waiting for Claude to list the run of a resume a daemon left", "agent", op.AgentID, "run", op.RunID)
+			s.log.Info("waiting for "+s.wordOf(op.AgentID)+" to list the run of a resume a daemon left", "agent", op.AgentID, "run", op.RunID)
 		default:
 			r := s.hosted[op.RunID]
 			rec, err := s.agentRecord(op.AgentID)

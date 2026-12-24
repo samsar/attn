@@ -96,6 +96,8 @@ type Ref struct {
 	Cwd         string
 	Title       string
 	TitleSource model.TitleSource
+	// Harness is the agent's, which Title is from.
+	Harness string
 	// ID names the tab as its app does: iTerm2's session id or Rex's pane
 	// (model.RexPane), as the run's hooks or attn attach reported it;
 	// Ghostty's terminal id, for one attn opened or found before; Rex's
@@ -113,7 +115,7 @@ func refOf(a model.Agent) Ref {
 	if source == model.TitleFromYou {
 		title, source = a.SessionTitle, a.SessionTitleSource
 	}
-	return Ref{TTY: a.TTY, Cwd: a.Cwd, Title: title, TitleSource: source, ID: a.TerminalID}
+	return Ref{TTY: a.TTY, Cwd: a.Cwd, Title: title, TitleSource: source, Harness: a.Harness, ID: a.TerminalID}
 }
 
 // Terminal focuses agents' tabs in one terminal app.

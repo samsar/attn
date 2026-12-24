@@ -874,6 +874,11 @@ func TestHostsAskOfAThirdHarness(t *testing.T) {
 		Harnesses: map[string]hostinstall.HooksRecord{adaptertest.ID: {Hooks: hostinstall.HooksAttn, In: third}}}
 	side.hooked, side.removed = stand(hostinstall.HooksOff), hostinstall.Removed{Gone: true}
 	cli, _ = hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+	cli.term, cli.stdin = true, "\n"
+	if code := cli.run("host", "remove", "vm"); code == 0 || !strings.Contains(cli.stdout.String(), "attn's hooks in "+third+". Claude's, OpenCode's and third's files there stay, and") {
+		t.Errorf("asked to remove: exit %d\n%s%s", code, cli.stdout.String(), cli.stderr.String())
+	}
+	cli.term = false
 	if code := cli.run("host", "remove", "vm", "--yes"); code != 0 || !slices.Equal(side.hooks, []string{"uninstall --with third"}) || !strings.Contains(cli.stdout.String(), "vm: attn's hooks taken out of third ("+third+")\n") {
 		t.Errorf("remove: exit %d, asked %q\n%s%s", code, side.hooks, cli.stdout.String(), cli.stderr.String())
 	}

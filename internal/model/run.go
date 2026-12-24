@@ -1,9 +1,6 @@
 package model
 
-import (
-	"cmp"
-	"strings"
-)
+import "strings"
 
 // RunRequest is POST /v1/runs: start Harness (the default when empty) on
 // Host (this Mac when empty) in the absolute directory Dir, with Args after
@@ -67,27 +64,11 @@ func replacing(installed, server string) (ServerReplaced, bool) {
 
 // HarnessWord names harness id in a sentence: Claude for Claude Code, as
 // attn's words have it, OpenCode for OpenCode, else the id.
-func HarnessWord(id string) string {
-	switch id {
-	case "", HarnessClaude:
-		return "Claude"
-	case HarnessOpenCode:
-		return "OpenCode"
-	}
-	return id
-}
+func HarnessWord(id string) string { return HarnessWordsOf(id).Word }
 
 // HarnessSite is where harness id says how to install it, "" where attn
 // doesn't know.
-func HarnessSite(id string) string {
-	switch id {
-	case HarnessClaude:
-		return "https://code.claude.com/docs/en/setup"
-	case HarnessOpenCode:
-		return "https://opencode.ai"
-	}
-	return ""
-}
+func HarnessSite(id string) string { return HarnessWordsOf(id).Site }
 
 // HarnessFacts is what attn's words and its doctors go by for a harness where
 // no adapter of it runs.
@@ -102,22 +83,20 @@ type HarnessFacts struct {
 	Plugin bool
 }
 
-// harnessFacts are the facts of each harness attn knows, by id.
-var harnessFacts = map[string]HarnessFacts{
-	HarnessClaude:   {Polled: true, NeedsSignIn: true},
-	HarnessOpenCode: {Plugin: true},
-}
-
-// HarnessFactsOf is harness id's facts; for one attn doesn't know, that it
-// reports by hooks in a file it shares.
-func HarnessFactsOf(id string) HarnessFacts { return harnessFacts[id] }
+// HarnessFactsOf is harness id's facts, from Harnesses; for one attn doesn't
+// know, that it reports by hooks in a file it shares.
+func HarnessFactsOf(id string) HarnessFacts { return HarnessWordsOf(id).Facts }
 
 // HooksWord is what attn's hooks in the harness are called.
-func (f HarnessFacts) HooksWord() string {
+func (f HarnessFacts) HooksWord() string { return f.Agree("plugin", "hooks") }
+
+// Agree returns the word that goes with HooksWord in a sentence: one with a
+// plugin, many with hooks, as isn't or aren't, it or them.
+func (f HarnessFacts) Agree(one, many string) string {
 	if f.Plugin {
-		return "plugin"
+		return one
 	}
-	return "hooks"
+	return many
 }
 
 // NewCommand is the attn new that asks for r on its host, less the harness's
@@ -131,12 +110,17 @@ func (r RunRequest) NewCommand() string {
 }
 
 // Command is the shell command that does r by hand in a terminal, with the
-// executable of r's harness (claude where it names none).
+// command of r's harness (Claude's where it names none). For a harness whose
+// command attn doesn't know it is the cd alone.
 func (r RunRequest) Command() string {
+	cd, command := "cd "+shellQuote(r.Dir), HarnessWordsOf(r.Harness).Command
+	if command == "" {
+		return cd
+	}
 	words := make([]string, 0, 1+len(r.Args))
-	words = append(words, cmp.Or(r.Harness, HarnessClaude))
+	words = append(words, command)
 	for _, a := range r.Args {
 		words = append(words, shellQuote(a))
 	}
-	return "cd " + shellQuote(r.Dir) + " && " + strings.Join(words, " ")
+	return cd + " && " + strings.Join(words, " ")
 }

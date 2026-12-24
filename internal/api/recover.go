@@ -582,8 +582,8 @@ func (s *Server) cantHostRefusal(id, host string, err error) string {
 	if host != model.HostLocal {
 		where = "on " + host
 	}
-	return fmt.Sprintf("its process has ended, and attn can't start %s %s (%s); to pick it up, run this in a terminal%s: %s",
-		model.HarnessWord(d.Agent.Harness), where, why, onHostWords(host), strings.Join(d.Agent.PickUp(), " && "))
+	return fmt.Sprintf("its process has ended, and attn can't start %s %s (%s)%s",
+		model.HarnessWord(d.Agent.Harness), where, why, d.Agent.PickUpWords(onHostWords(host)))
 }
 
 // firstLine is the first line of s, as a problem or a card quotes an error.

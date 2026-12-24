@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/model/modeltest"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/terminal"
 )
@@ -124,6 +125,17 @@ func TestFocusErrors(t *testing.T) {
 		}
 		if can := g.CanFocus(tt.ref); can != tt.asked {
 			t.Errorf("%s: CanFocus = %v", tt.name, can)
+		}
+	}
+}
+
+// With nothing to find an agent's terminal by, the refusal names the harness
+// whose title it lacks.
+func TestNothingToMatchBy(t *testing.T) {
+	for harness, word := range map[string]string{"": "Claude", model.HarnessClaude: "Claude", modeltest.Meridian: "Meridian"} {
+		_, err := New((&osascript{}).run).Focus(t.Context(), terminal.Ref{Harness: harness})
+		if want := "Ghostty, with no tty, and no directory and title from " + word + ", to match its terminal by: no tab shows it"; err == nil || err.Error() != want {
+			t.Errorf("%q: %v\nwant %s", harness, err, want)
 		}
 	}
 }

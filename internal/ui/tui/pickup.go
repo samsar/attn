@@ -78,6 +78,9 @@ func pickUpText(a model.Agent, harness string, now time.Time) string {
 	if a.SessionID == "" {
 		return why + ". It has no session attn can resume: this goes to its folder."
 	}
+	if model.HarnessWordsOf(a.Harness).ResumeCommand() == "" {
+		return why + ". attn can't start " + harness + " " + here + ": this goes to its folder."
+	}
 	return why + ". attn can't start " + harness + " " + here + ": run this " + terminal + ", and " + then + " as its conversation resumes."
 }
 

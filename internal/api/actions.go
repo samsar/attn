@@ -84,14 +84,11 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, state.ErrCantResume):
 		writeProblem(w, r, http.StatusConflict, problemCantResume, err.Error())
 		return
-	case errors.Is(err, state.ErrWorking):
-		writeProblem(w, r, http.StatusConflict, problemWorking, err.Error())
+	case errors.Is(err, state.ErrWorking), errors.Is(err, state.ErrEnding):
+		refuseEnding(w, r, err)
 		return
 	case errors.Is(err, state.ErrCantEnd):
 		writeProblem(w, r, http.StatusConflict, problemCantEnd, err.Error())
-		return
-	case errors.Is(err, state.ErrEnding):
-		writeProblem(w, r, http.StatusConflict, problemEnding, err.Error())
 		return
 	case err != nil:
 		s.serverError(w, r, err)

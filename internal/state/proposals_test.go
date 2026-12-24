@@ -111,7 +111,7 @@ func TestProposeField(t *testing.T) {
 	if a := f.agent("a"); a.Unread || a.Since != before.Since {
 		t.Errorf("after proposals: unread %v, since %v; want as before", a.Unread, a.Since)
 	}
-	if words := summary(events[0]); words != "the chief proposed a new line on where it stands" {
+	if words := summary(events[0], model.HarnessClaude); words != "the chief proposed a new line on where it stands" {
 		t.Errorf("words %q", words)
 	}
 }
@@ -364,7 +364,7 @@ func TestFieldProposalExpires(t *testing.T) {
 				t.Errorf("after %s: %s, %q", tt.name, got.State, got.Detail)
 			}
 			e := f.rec.eventsOf(id, store.EventProposalExpired)
-			if len(e) != 1 || e[0].Source != store.SourceAttn || summary(e[0]) != "the chief's proposal expired: "+tt.words {
+			if len(e) != 1 || e[0].Source != store.SourceAttn || summary(e[0], model.HarnessClaude) != "the chief's proposal expired: "+tt.words {
 				t.Errorf("expired events %+v", e)
 			}
 		})
@@ -588,7 +588,7 @@ func TestAcceptField(t *testing.T) {
 		t.Errorf("its card event %s %s", last.Source, last.Payload)
 	}
 	if e := f.rec.eventsOf(id, store.EventProposalAccepted); len(e) != 1 || e[0].Source != store.SourceYou ||
-		summary(e[0]) != "you accepted the chief's proposal: a new line on where it stands" {
+		summary(e[0], model.HarnessClaude) != "you accepted the chief's proposal: a new line on where it stands" {
 		t.Errorf("accepted events %+v", e)
 	}
 	if !f.Looks().At.After(looks.At) {
@@ -685,7 +685,7 @@ func TestDecline(t *testing.T) {
 	if c, _ := f.Card(id, nil); c.Version != before.Version {
 		t.Errorf("its card at %d, was %d", c.Version, before.Version)
 	}
-	if e := f.rec.eventsOf(id, store.EventProposalDeclined); len(e) != 1 || e[0].Source != store.SourceYou || summary(e[0]) != "you declined the chief's proposal: drop it" {
+	if e := f.rec.eventsOf(id, store.EventProposalDeclined); len(e) != 1 || e[0].Source != store.SourceYou || summary(e[0], model.HarnessClaude) != "you declined the chief's proposal: drop it" {
 		t.Errorf("declined events %+v", e)
 	}
 	if again, err := f.DeclineProposal(p.Proposal.ID, t0.Add(2*time.Minute)); err != nil || again.Proposal.State != model.ProposalDeclined {

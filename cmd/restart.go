@@ -79,16 +79,18 @@ func restartAgentCmd(ctx context.Context, d deps, id string, opts restartOptions
 
 func printRestarts(w io.Writer, ops []model.Operation, agents []model.Agent) {
 	for _, op := range ops {
-		words := "restarting on Claude " + op.Version
-		title := ""
+		title, harness, words := "", "", ""
 		for _, a := range agents {
 			if a.ID != op.Agent {
 				continue
 			}
-			title = a.Title
+			title, harness = a.Title, a.Harness
 			if a.Restart != nil && a.Restart.Operation == op.ID {
-				words = "restart " + a.Restart.Words()
+				words = "restart " + a.Restart.Words(a.Harness)
 			}
+		}
+		if words == "" {
+			words = "restarting on " + model.HarnessWord(harness) + " " + op.Version
 		}
 		fmt.Fprintf(w, "%s  %s  %s  (%s)\n", op.Agent, words, title, op.ID)
 	}

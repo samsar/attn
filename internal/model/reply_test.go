@@ -35,7 +35,7 @@ func TestPromptHash(t *testing.T) {
 // characters other than tabs and line breaks.
 func TestCheckReply(t *testing.T) {
 	for _, ok := range []string{"yes", "a\tb\nc", "日本語 🙂", strings.Repeat("x", MaxReplyBytes)} {
-		if err := CheckReply(ok); err != nil {
+		if err := CheckReply(ok, HarnessClaude); err != nil {
 			t.Errorf("CheckReply(%.20q) = %v", ok, err)
 		}
 	}
@@ -47,12 +47,38 @@ func TestCheckReply(t *testing.T) {
 		"a CR":      "a\rb",
 		"a C1":      "a\u0085b",
 	} {
-		if err := CheckReply(bad); !errors.Is(err, ErrNotReply) {
+		if err := CheckReply(bad, HarnessClaude); !errors.Is(err, ErrNotReply) {
 			t.Errorf("%s: CheckReply = %v, want ErrNotReply", name, err)
 		}
 	}
 	if got := NormalizeReply("a\r\nb\rc\nd"); got != "a\nb\nc\nd" {
 		t.Errorf("NormalizeReply = %q", got)
+	}
+}
+
+// Text attn would type as keys, or a harness would run, is refused in the words
+// of the agent's harness; for one attn doesn't reply to, by why it doesn't,
+// since no other text would do.
+func TestReplyRefusedByHarness(t *testing.T) {
+	const how = "; --command sends it"
+	for harness, want := range map[string]struct{ key, command string }{
+		"":              {"it holds a control character, which would reach Claude as a key", "it begins with ! or /, which Claude takes as a shell command or a slash command" + how},
+		HarnessClaude:   {"it holds a control character, which would reach Claude as a key", "it begins with ! or /, which Claude takes as a shell command or a slash command" + how},
+		HarnessOpenCode: {HarnessWordsOf(HarnessOpenCode).WhyNoReply("OpenCode"), HarnessWordsOf(HarnessOpenCode).WhyNoReply("OpenCode")},
+		"pi":            {"it holds a control character, which would reach pi as a key", "it begins with ! or /, which pi may take as a command" + how},
+	} {
+		if err := CheckReply("a\x1bb", harness); !errors.Is(err, ErrNotReply) || err.Error() != want.key {
+			t.Errorf("%q, a control character: %v\nwant %s", harness, err, want.key)
+		}
+		if err := CheckCommand(" !ls", harness, how); !errors.Is(err, ErrNotReply) || err.Error() != want.command {
+			t.Errorf("%q, a command: %v\nwant %s", harness, err, want.command)
+		}
+		if err := CheckReply("", harness); err == nil || err.Error() != "there is nothing to send" {
+			t.Errorf("%q, nothing: %v", harness, err)
+		}
+		if err := errors.Join(CheckReply("go on", harness), CheckCommand("go on", harness, how)); err != nil {
+			t.Errorf("%q, a reply: %v", harness, err)
+		}
 	}
 }
 

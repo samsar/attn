@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -215,7 +216,32 @@ func putOnPath(d deps, exe string) string {
 	if dir := linkDir(d.getenv("PATH")); dir != "" {
 		return fmt.Sprintf("Link this one there: ln -s %s %s", exe, filepath.Join(dir, "attn"))
 	}
-	return fmt.Sprintf("Add %s to PATH in your shell's startup file, then start Claude sessions from a new terminal", filepath.Dir(exe))
+	return fmt.Sprintf("Add %s to PATH in your shell's startup file, then start %s sessions from a new terminal", filepath.Dir(exe), harnessesHere())
+}
+
+// harnessesHere names the harnesses config.yaml has attn run, which are those
+// attn's hooks go in: Claude, or Claude and OpenCode.
+func harnessesHere() string {
+	var cfg config.Harnesses // attn's defaults, with no home to read
+	if h, err := home.Resolve(); err == nil {
+		cfg = harnessesOf(h)
+	}
+	var names []string
+	for _, k := range config.Known {
+		if cfg.Runs(k.ID) {
+			names = append(names, model.HarnessWord(k.ID))
+		}
+	}
+	return inWords(names)
+}
+
+// inWords lists names in a sentence: a, b and c.
+func inWords(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " and " + names[last]
 }
 
 // linkDir is ~/.local/bin (where Claude installs itself), or else ~/bin,

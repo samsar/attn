@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
@@ -75,29 +76,31 @@ func reply(ctx context.Context, d deps, id, text string, opts replyOptions) erro
 		}
 	}
 	text = model.NormalizeReply(text)
-	if err := model.CheckReply(text); err != nil {
+	if err := d.checkReply(ctx, id, text, opts.command); err != nil {
 		return fmt.Errorf("reply to %s: %w", id, err)
-	}
-	if model.IsCommand(text) && !opts.command {
-		return fmt.Errorf("reply to %s: it begins with ! or /, which Claude takes as a shell command or a slash command; --command sends it as one", id)
 	}
 	_, c, err := d.connect(ctx)
 	if err != nil {
 		return err
 	}
+	harness, known := "", false
 	if opts.turn == "" {
 		detail, err := c.Agent(ctx, id)
 		if err != nil {
 			return replyError(id, err)
 		}
-		opts.turn = detail.Agent.Turn
+		opts.turn, harness, known = detail.Agent.Turn, detail.Agent.Harness, true
 	}
 	op, err := c.Reply(ctx, id, model.ReplyRequest{Text: text, Turn: opts.turn, Command: opts.command}, client.NewIdempotencyKey())
 	if err != nil {
 		return replyError(id, err)
 	}
+	if !known && !opts.json {
+		harness = harnessOf(ctx, c, id)
+	}
+	word := model.HarnessWord(harness)
 	if op.State == model.OperationSent && !opts.json {
-		fmt.Fprintf(d.stderr, "attn: typed it at the prompt of %s; waiting for Claude to take it\n", id)
+		fmt.Fprintf(d.stderr, "attn: typed it at the prompt of %s; waiting for %s to take it\n", id, word)
 	}
 	if op, err = followReply(ctx, c, op, replyFollow); err != nil {
 		return fmt.Errorf("reply to %s, typed (%s): %w", id, op.ID, err)
@@ -107,12 +110,35 @@ func reply(ctx context.Context, d deps, id, text string, opts replyOptions) erro
 			return err
 		}
 	} else {
-		printReply(d.stdout, op)
+		printReply(d.stdout, op, word)
 	}
 	if op.State != model.OperationDelivered {
 		return exitCode(exitFailure)
 	}
 	return nil
+}
+
+// checkReply refuses text no reply holds, and a command without --command,
+// before a daemon is started for it. A refusal that names agent id's harness
+// asks for it where a daemon runs, and is in Claude's words where none does or
+// it doesn't answer in time.
+func (d deps) checkReply(ctx context.Context, id, text string, command bool) error {
+	if err := model.CheckReplyText(text); err != nil {
+		return err
+	}
+	if model.CheckReply(text, "") == nil && (command || !model.IsCommand(text)) {
+		return nil
+	}
+	harness := ""
+	if h, err := home.Resolve(); err == nil {
+		if c, up := d.daemonUp(ctx, h); up {
+			harness = harnessOf(ctx, c, id)
+		}
+	}
+	if err := model.CheckReply(text, harness); err != nil {
+		return err
+	}
+	return model.CheckCommand(text, harness, "; --command sends it as one")
 }
 
 // readReply reads at most MaxReplyBytes from r.
@@ -157,16 +183,17 @@ func replyError(id string, err error) error {
 	return fmt.Errorf("reply to %s: %w", id, err)
 }
 
-func printReply(w io.Writer, op model.Operation) {
+// printReply says how op, a reply to an agent of harness, word, went.
+func printReply(w io.Writer, op model.Operation, word string) {
 	switch op.State {
 	case model.OperationDelivered:
-		fmt.Fprintf(w, "%s  ✓ delivered  Claude took the reply (%s)\n", op.Agent, op.ID)
+		fmt.Fprintf(w, "%s  ✓ delivered  %s took the reply (%s)\n", op.Agent, word, op.ID)
 	case model.OperationFailed:
 		fmt.Fprintf(w, "%s  ✖ not typed  %s (%s)\n", op.Agent, notTyped(op), op.ID)
 	case model.OperationUnconfirmed:
 		fmt.Fprintf(w, "%s  ✖ not confirmed  %s (%s)\n", op.Agent, op.Detail, op.ID)
 	case model.OperationTyping, model.OperationSent:
-		fmt.Fprintf(w, "%s  … still waiting for Claude (%s): attn agent events %s says how it ends\n", op.Agent, op.ID, op.Agent)
+		fmt.Fprintf(w, "%s  … still waiting for %s (%s): attn agent events %s says how it ends\n", op.Agent, word, op.ID, op.Agent)
 	case model.OperationStarting, model.OperationStarted, model.OperationSkipped, model.OperationWaiting, model.OperationSaving,
 		model.OperationEnding:
 		// Resume, restart and move states: a reply never has them.

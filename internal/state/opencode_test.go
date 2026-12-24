@@ -96,6 +96,14 @@ func TestWhatAttnDoesWithOpenCodeAgents(t *testing.T) {
 		!strings.HasPrefix(err.Error(), "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line") {
 		t.Errorf("reply: %v", err)
 	}
+	// Nor what would be a command to Claude, or keys: sending it any other way
+	// would do no better.
+	for _, text := range []string{"!ls", "/new", "a\x1bb"} {
+		if _, err := f.BeginReply(id, model.ReplyRequest{Text: text}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrInvalid) ||
+			err.Error() != "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line, where other processes and its log would read it; reply in its own window" {
+			t.Errorf("reply %q: %v", text, err)
+		}
+	}
 
 	// Held, it stays on the board as its run ends, and resumes in attn's tmux.
 	f.act(live.Key, model.ActionPark, model.ActionRequest{}, t0.Add(1500*time.Millisecond))
@@ -107,6 +115,50 @@ func TestWhatAttnDoesWithOpenCodeAgents(t *testing.T) {
 	res, started, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Second))
 	if err != nil || !started || res.Harness != model.HarnessOpenCode || res.Session != "ses_a" {
 		t.Errorf("resume: %+v, %v, %v", res, started, err)
+	}
+}
+
+// Resumed again as it starts from Archived, an OpenCode agent is on the board
+// once OpenCode shows it; where attn starts none, the refusal has OpenCode's
+// own command.
+func TestAnEndedOpenCodeAgentIsItsOwn(t *testing.T) {
+	f := openCodeFixture(t)
+	r := openCodeRun("ses_a", model.ActivityNeedsYou, model.BecauseTurnDone)
+	id := AgentID("local", r.Key)
+	resume := func(at time.Time) error {
+		_, _, err := f.BeginResume(id, nextKey(), at)
+		return err
+	}
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.act(r.Key, model.ActionDone, model.ActionRequest{}, t0.Add(time.Second))
+	f.Apply(node.Snapshot{Health: openCodeObserved}, t0.Add(2*time.Second))
+	if err := resume(t0.Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := resume(t0.Add(4 * time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != "attn is resuming it already: it's on the board once OpenCode shows it" {
+		t.Errorf("resumed twice: %v", err)
+	}
+
+	f = openCodeFixture(t)
+	f.hosts = false
+	f.restart()
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.act(r.Key, model.ActionPark, model.ActionRequest{}, t0.Add(time.Second))
+	f.Apply(node.Snapshot{Health: openCodeObserved}, t0.Add(2*time.Second))
+	const want = "its process has ended, and attn can't start OpenCode here; to pick it up, run this in a terminal: cd /Users/test/projects/ses_a && opencode --session ses_a"
+	if err := resume(t0.Add(3 * time.Second)); !errors.Is(err, ErrEnded) || err.Error() != want {
+		t.Errorf("resumed where attn starts none: %v\nwant %s", err, want)
+	}
+
+	const run1 = "r-000000000001"
+	f = openCodeFixture(t)
+	r.RunID, r.Terminal, r.Conversation.SessionID = run1, model.TerminalTmux, ""
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{run1}}, t0)
+	f.Apply(node.Snapshot{Health: openCodeObserved}, t0.Add(time.Minute))
+	f.JudgeHosting(node.Hosting{}, t0.Add(2*time.Minute))
+	if a := f.agent(r.Key); a.Detail != "couldn't resume: OpenCode never gave it a conversation to resume" {
+		t.Errorf("lost with no conversation: %q", a.Detail)
 	}
 }
 
@@ -449,7 +501,7 @@ func TestTurnToStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	intents := f.rec.eventsOf(id, store.EventIntent)
-	if len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1]), " · attn ended its OpenCode · "+why) {
+	if len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1], model.HarnessOpenCode), " · attn ended its OpenCode · "+why) {
 		t.Errorf("events %+v", intents)
 	}
 	if _, _, ok := f.TurnToStop(id, model.ActionDone, end, done); ok {
@@ -706,12 +758,12 @@ func TestAResumeFailedAfterAttnsTmuxWasLostMidTurn(t *testing.T) {
 		t.Errorf("its turn ended: %s %q; want active, saying why it wasn't resumed", d.Agent.Intent, d.Agent.Detail)
 	}
 	ended := f.rec.eventsOf(id, store.EventRunEnded)
-	if len(ended) == 0 || summary(ended[len(ended)-1]) != "its process ended: its terminal closed, or it was stopped" {
+	if len(ended) == 0 || summary(ended[len(ended)-1], model.HarnessOpenCode) != "its process ended: its terminal closed, or it was stopped" {
 		t.Errorf("run ended: %+v", ended)
 	}
 	for _, e := range f.rec.eventsOf(id, store.EventIntent) {
-		if strings.Contains(summary(e), "you ended its session") {
-			t.Errorf("intent: %s", summary(e))
+		if strings.Contains(summary(e, model.HarnessOpenCode), "you ended its session") {
+			t.Errorf("intent: %s", summary(e, model.HarnessOpenCode))
 		}
 	}
 	if len(f.tuiEnds) != 0 {
@@ -744,12 +796,12 @@ func TestTheTurnOfAnAgentYouArchivedEnds(t *testing.T) {
 	f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(8*time.Second))
 	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(8*time.Second))
 	ended := f.rec.eventsOf(id, store.EventRunEnded)
-	if len(ended) == 0 || summary(ended[len(ended)-1]) != "its process ended: its terminal closed, or it was stopped" {
+	if len(ended) == 0 || summary(ended[len(ended)-1], model.HarnessOpenCode) != "its process ended: its terminal closed, or it was stopped" {
 		t.Errorf("run ended: %+v", ended)
 	}
 	for _, e := range f.rec.eventsOf(id, store.EventIntent) {
-		if strings.Contains(summary(e), "you ended its session") {
-			t.Errorf("intent: %s", summary(e))
+		if strings.Contains(summary(e, model.HarnessOpenCode), "you ended its session") {
+			t.Errorf("intent: %s", summary(e, model.HarnessOpenCode))
 		}
 	}
 	if _, live := f.hosted["r-000000000001"]; live {
@@ -789,7 +841,7 @@ func TestResumingAfterYouQuitMidTurn(t *testing.T) {
 	if err != nil || d.Agent.Intent != model.IntentDone {
 		t.Fatalf("its turn ended: %+v, %v; want done", d.Agent.Intent, err)
 	}
-	if intents := f.rec.eventsOf(id, store.EventIntent); len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1]), "you ended its session") {
+	if intents := f.rec.eventsOf(id, store.EventIntent); len(intents) == 0 || !strings.HasSuffix(summary(intents[len(intents)-1], model.HarnessOpenCode), "you ended its session") {
 		t.Errorf("intents %+v", intents)
 	}
 	res, ok, err := f.BeginResume(id, nextKey(), t0.Add(time.Minute))

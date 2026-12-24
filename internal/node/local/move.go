@@ -144,7 +144,7 @@ func (n *Node) End(ctx context.Context, run string) error {
 	case err != nil:
 		return err
 	}
-	n.log.Info("asked a Claude you started to end, to move it into attn's tmux", "harness", h.ID(), "pid", pid)
+	n.log.Info("asked "+model.HarnessWordsOf(h.ID()).A()+" you started to end, to move it into attn's tmux", "harness", h.ID(), "pid", pid)
 	deadline := time.Now().Add(wait)
 	pace := time.NewTicker(endPace)
 	defer pace.Stop()

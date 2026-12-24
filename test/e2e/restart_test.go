@@ -160,7 +160,7 @@ func TestRestart(t *testing.T) {
 	}
 	awaitRestart(t, bin, env, id, "it on 2.1.302", func(a model.Agent) bool { return a.Version == "2.1.302" && a.Restart == nil })
 	if saving {
-		if got := promptsOf(t, work); !slices.Equal(got, []string{state.SavePrompt}) {
+		if got := promptsOf(t, work); !slices.Equal(got, []string{state.SavePrompt("Claude Code", "Claude")}) {
 			t.Errorf("the fake took %q; want the save prompt alone", got)
 		}
 		for _, want := range []string{"attn asked it to save what it would keep before the restart, and waits for Claude to take that", "Claude took the save prompt"} {

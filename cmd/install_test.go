@@ -481,6 +481,30 @@ func TestPutOnPath(t *testing.T) {
 	}
 }
 
+// Only a new terminal has the new PATH, for the sessions of each harness
+// config.yaml has attn run, which are those that get its hooks.
+func TestPutOnPathNamesTheHarnessesHere(t *testing.T) {
+	adaptertest.Add(t)
+	h := home.Home{Path: t.TempDir()}
+	t.Setenv("ATTN_HOME", h.Path)
+	t.Setenv("PATH", "/usr/bin")
+	c := &testCLI{t: t}
+	for file, want := range map[string]string{
+		"": "Claude",
+		"harnesses:\n  opencode:\n    enabled: true\n":                              "Claude and OpenCode",
+		"harnesses:\n  opencode:\n    enabled: true\n  third:\n    enabled: true\n": "Claude, OpenCode and third",
+		"harnesses:\n  nobodys: true\n":                                             "Claude",
+	} {
+		if err := os.WriteFile(h.Config(), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want = "Add /opt/attn/bin to PATH in your shell's startup file, then start " + want + " sessions from a new terminal"
+		if got := putOnPath(c.deps(), "/opt/attn/bin/attn"); got != want {
+			t.Errorf("%q: %q, want %q", file, got, want)
+		}
+	}
+}
+
 // With OpenCode enabled, attn install hooks also writes attn's plugin into
 // OpenCode's config folder, running the attn on PATH by path, and notes
 // the home it reports to when this home isn't the default. attn uninstall

@@ -39,10 +39,8 @@ func NormalizeReply(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// CheckReply says why normalized text can't be a reply. Control characters
-// other than tabs and line breaks are refused because they would reach
-// Claude as keys.
-func CheckReply(text string) error {
+// CheckReplyText says why normalized text can't be a reply to any agent.
+func CheckReplyText(text string) error {
 	switch {
 	case strings.TrimSpace(text) == "":
 		return notReply{"there is nothing to send"}
@@ -50,14 +48,48 @@ func CheckReply(text string) error {
 		return notReply{fmt.Sprintf("%d bytes, past the %d a reply takes", len(text), MaxReplyBytes)}
 	case !utf8.ValidString(text):
 		return notReply{"it isn't UTF-8"}
-	case strings.ContainsFunc(text, func(r rune) bool { return r != '\t' && r != '\n' && unicode.IsControl(r) }):
-		return notReply{"it holds a control character, which would reach Claude as a key"}
 	}
 	return nil
 }
 
+// CheckReply says why normalized text can't be a reply to an agent of
+// harness. Control characters other than tabs and line breaks are refused
+// because they would reach it as keys.
+func CheckReply(text, harness string) error {
+	w := HarnessWordsOf(harness)
+	switch err := CheckReplyText(text); {
+	case err != nil:
+		return err
+	case holdsKeys(text) && w.NoReply != "":
+		return notReply{w.WhyNoReply(w.Word)}
+	case holdsKeys(text):
+		return notReply{"it holds a control character, which would reach " + w.Word + " as a key"}
+	}
+	return nil
+}
+
+// holdsKeys reports whether text has a control character other than a tab or a
+// line break.
+func holdsKeys(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return r != '\t' && r != '\n' && unicode.IsControl(r) })
+}
+
+// CheckCommand says why a reply that IsCommand isn't sent to an agent of
+// harness as any other is, and how to send it: unless attn doesn't reply to
+// that harness, which nothing you send would change.
+func CheckCommand(text, harness, how string) error {
+	w := HarnessWordsOf(harness)
+	switch {
+	case !IsCommand(text):
+		return nil
+	case w.NoReply != "":
+		return notReply{w.WhyNoReply(w.Word)}
+	}
+	return notReply{"it begins with ! or /, which " + w.Word + " " + w.Commands + how}
+}
+
 // IsCommand reports whether text begins, past any spaces, with ! or /,
-// which Claude runs as a shell or slash command.
+// which a harness may run as a shell or slash command (CheckCommand).
 func IsCommand(text string) bool {
 	text = strings.TrimLeftFunc(text, unicode.IsSpace)
 	return strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/")

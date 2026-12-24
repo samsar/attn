@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"runtime/debug"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/state"
 )
 
 // Problem types, as RFC 7807 type URIs.
@@ -67,6 +69,8 @@ const (
 	problemInternal         = "urn:attn:problem:internal"
 )
 
+// problemTitles are the problems' titles, but for the two that name the agent's
+// harness (refuseEnding).
 var problemTitles = map[string]string{
 	problemNotFound:         "not found",
 	problemMethodNotAllowed: "method not allowed",
@@ -85,9 +89,7 @@ var problemTitles = map[string]string{
 	problemCantRestart:      "attn can't restart it now",
 	problemCantMove:         "attn can't move it into its tmux now",
 	problemMovedOn:          "it moved on from the turn the reply answers",
-	problemWorking:          "it is working: say whether to end its Claude",
 	problemCantEnd:          "attn never ends a process it didn't start",
-	problemEnding:           "attn is ending its Claude already",
 	problemStaleCard:        "its card changed since it was read",
 	problemYours:            "you wrote that field",
 	problemNoVersion:        "the write names no version of the card",
@@ -123,9 +125,29 @@ var problemTitles = map[string]string{
 // writeProblem answers r with a problem of type typ. It logs nothing;
 // serverError logs the server errors it reports.
 func writeProblem(w http.ResponseWriter, r *http.Request, status int, typ, detail string) {
+	writeTitled(w, r, status, typ, problemTitles[typ], detail)
+}
+
+// refuseEnding answers r with err, the state's refusal of done or drop over
+// what becomes of the agent's process: it is working (problemWorking), or attn
+// ends it already (problemEnding).
+func refuseEnding(w http.ResponseWriter, r *http.Request, err error) {
+	harness := ""
+	if refusal, ok := errors.AsType[*state.Refusal](err); ok {
+		harness = refusal.Harness
+	}
+	word := model.HarnessWordsOf(harness).Word
+	typ, title := problemWorking, "it is working: say whether to end its "+word
+	if errors.Is(err, state.ErrEnding) {
+		typ, title = problemEnding, "attn is ending its "+word+" already"
+	}
+	writeTitled(w, r, http.StatusConflict, typ, title, err.Error())
+}
+
+func writeTitled(w http.ResponseWriter, r *http.Request, status int, typ, title, detail string) {
 	p := model.Problem{
 		Type:      typ,
-		Title:     problemTitles[typ],
+		Title:     title,
 		Status:    status,
 		Detail:    detail,
 		Instance:  r.URL.Path,

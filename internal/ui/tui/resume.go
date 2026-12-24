@@ -136,15 +136,16 @@ const whyFresh = "it had no conversation yet"
 
 // sayBeside says that a, which u brought back, is beside the board: back or
 // resuming, or started fresh. From Archived, the view returns to the board
-// with a selected; an agent you archived stays in Archived until Claude lists
-// it.
+// with a selected; an agent you archived stays in Archived until its harness
+// shows it.
 func (m *Model) sayBeside(a model.Agent, title string, fresh bool) tea.Cmd {
 	starting := a.Activity == model.ActivityEnded
 	beside, comma := " beside the board", ","
 	if a.Remote() {
 		beside, comma = " on "+a.Host+","+beside, ""
 	}
-	back, how, waiting := title+" is back"+comma+beside, shown(a), "Claude is starting"
+	h := m.harnessWords(a)
+	back, how, waiting := title+" is back"+comma+beside, shown(a), h.Word+" is starting"
 	switch {
 	case fresh && starting:
 		back, how, waiting = title+" is starting again"+beside, whyFresh, whyFresh
@@ -155,7 +156,7 @@ func (m *Model) sayBeside(a model.Agent, title string, fresh bool) tea.Cmd {
 	}
 	switch {
 	case !a.State.OnBoard():
-		m.addToast(toastInfo, back+": it's on the board once Claude lists it")
+		m.addToast(toastInfo, back+": it's on the board once "+h.Word+" "+h.Shows)
 	case m.archived.open:
 		if m.open.id == "" {
 			m.archived = archivedView{}
@@ -192,16 +193,17 @@ func (m *Model) sayResumed(a model.Agent, title string, fresh bool) tea.Cmd {
 }
 
 // sayResuming says that a is still resuming (or, fresh, starting) because
-// Claude hasn't listed it yet; an agent you archived reaches the board only
-// once Claude lists it.
+// its harness hasn't shown it yet; an agent you archived reaches the board
+// only once it does.
 func (m *Model) sayResuming(a model.Agent, title string, fresh bool) tea.Cmd {
-	doing, how, waiting := title+" is resuming", shown(a), "Claude is starting"
+	h := m.harnessWords(a)
+	doing, how, waiting := title+" is resuming", shown(a), h.Word+" is starting"
 	if fresh {
 		doing, how, waiting = title+" is starting again", whyFresh, whyFresh
 	}
 	switch {
 	case !a.State.OnBoard():
-		m.addToast(toastInfo, doing+" "+runsIn(a)+": it's on the board once Claude lists it")
+		m.addToast(toastInfo, doing+" "+runsIn(a)+": it's on the board once "+h.Word+" "+h.Shows)
 	case m.archived.open:
 		return m.broughtBack(a, doing+" on the board, "+runsIn(a)+": "+how)
 	default:

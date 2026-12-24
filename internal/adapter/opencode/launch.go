@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/textutil"
@@ -61,10 +62,6 @@ const (
 	maxCmdStdout     = 4 << 10
 	maxCmdStderr     = 4 << 10
 )
-
-// EndWait is how long an OpenCode TUI may take to end: 10 s of teardown,
-// then 1.5 s to flush its log, rounded up.
-const EndWait = 12 * time.Second
 
 // ErrPluginNotCurrent means attn's plugin in OpenCode is missing or another
 // attn's, so attn wouldn't see an agent it started.
@@ -336,8 +333,10 @@ func saidBy(err error) string {
 }
 
 // End is SIGTERM, which OpenCode tears down from as from its terminal
-// closing, restoring the terminal's modes; EndWait bounds it.
-func (*Adapter) End() (syscall.Signal, time.Duration) { return syscall.SIGTERM, EndWait }
+// closing, restoring the terminal's modes.
+func (*Adapter) End() (syscall.Signal, time.Duration) {
+	return syscall.SIGTERM, model.HarnessWordsOf(ID).ExitWait(nil)
+}
 
 // NewSession mints a session id as OpenCode does (schema/src/identifier.ts,
 // descending): ses_, then the creation time in milliseconds times 4096

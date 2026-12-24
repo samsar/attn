@@ -75,7 +75,7 @@ func logAgentCmd(ctx context.Context, d deps, id string, o logOptions) error {
 		case err != nil:
 			return err
 		case next.Reset && !o.asJSON:
-			fmt.Fprintln(d.stdout, "※ the transcript was replaced or cut short (a /clear?): its end")
+			fmt.Fprintln(d.stdout, "※ "+model.HarnessWordsOf(harnessOf(ctx, c, id)).Cuts+": its end")
 		}
 		if next.Reset || next.Missing || t.Missing {
 			err = printEnd(ctx, d, c, id, next, o)
@@ -119,15 +119,17 @@ func printEnd(ctx context.Context, d deps, c *client.Client, id string, t model.
 // has (model.AgentTranscript.AbsentWords).
 func whyMissing(ctx context.Context, c *client.Client, id, session, copied string) (string, error) {
 	d, err := c.Agent(ctx, id)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", err
-	case session != "" && session != d.Agent.SessionID:
-		return model.NoEarlierTranscript, nil
-	case d.Transcript != nil:
-		return cmp.Or(d.Transcript.AbsentWords(copied), model.NoTranscriptYet), nil
 	}
-	return model.NoTranscriptYet, nil
+	h := model.HarnessWordsOf(d.Agent.Harness)
+	switch {
+	case session != "" && session != d.Agent.SessionID:
+		return h.NoEarlierTranscript(), nil
+	case d.Transcript != nil:
+		return cmp.Or(d.Transcript.AbsentWords(copied), h.NoTranscript()), nil
+	}
+	return h.NoTranscript(), nil
 }
 
 // busy reports whether the daemon answered 503: too many reads are

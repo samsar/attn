@@ -1,0 +1,199 @@
+package model
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// HarnessWords is what attn's words and commands need to know of one
+// harness, beyond what its adapter does. An empty field is something the
+// harness doesn't do, or attn doesn't know: attn leaves it out or says so
+// plainly, never in another harness's words.
+type HarnessWords struct {
+	// ID is the harness's id, and Word names it in a sentence.
+	ID, Word string
+	// Command is its executable as you type it, which needn't be its id.
+	Command string
+	// Site is where it says how to install it.
+	Site string
+	// Resume and Begin go between Command and a conversation's id, an
+	// option or a subcommand: Resume resumes the conversation, Begin begins
+	// one under that id. The same words in both do either, as the id is
+	// known or not.
+	Resume, Begin string
+	// Next is what begins the next conversation in a running session.
+	Next string
+	// Shows says that a session is there to be seen, after Word: "shows it"
+	// unless given.
+	Shows string
+	// Unseen says that a session isn't there to be seen yet, after Word:
+	// "hasn't shown it yet" unless given.
+	Unseen string
+	// Background says that a session runs with no terminal showing it, after
+	// the agent's name; Unshown says so as a sentence. Attach goes before
+	// such a session's job id to show it in a terminal, and Lists is the
+	// command that lists them.
+	Background, Unshown, Attach, Lists string
+	// Served says its sessions run in one server of its own, with no process
+	// each: Resume shows one no terminal does, in its folder.
+	Served bool
+	// PrintsResume says it prints the command that resumes its conversation
+	// as it ends.
+	PrintsResume bool
+	// Unwritten is why a conversation in progress may have no transcript yet.
+	Unwritten string
+	// Cuts says what became of a transcript once what was read of it no
+	// longer fits, and what may have done it.
+	Cuts string
+	// NoVersion is why a run doesn't say its version.
+	NoVersion string
+	// HooksIn is where attn's hooks go in it: Word unless given.
+	HooksIn string
+	// Commands is how it takes a prompt that begins with ! or /, after Word.
+	Commands string
+	// NoReply is why attn doesn't reply to its agents; empty for one attn
+	// replies to, and for one it gives no reason for.
+	NoReply string
+	// ExitWait is how long it may take to exit once attn ends it, given the
+	// environment it began in as far as attn knows.
+	ExitWait func(env []string) time.Duration
+	// Facts are what attn does by a kind of harness, whatever its words.
+	Facts HarnessFacts
+}
+
+// Harnesses is the one table of what attn says and types for each harness
+// it runs. HarnessWordsOf looks one up.
+var Harnesses = []HarnessWords{
+	{
+		ID: HarnessClaude, Word: "Claude", Command: "claude", Site: "https://code.claude.com/docs/en/setup",
+		Resume: "--resume", Begin: "--session-id", Next: "/clear, a resume or a rollover", Shows: "lists it", Unseen: "hasn't listed it yet",
+		Background: "runs in Claude's background, and no terminal attn can find shows it",
+		Unshown:    "Claude runs it in the background, and no terminal attn can find shows it",
+		Attach:     "claude attach", Lists: "claude agents", PrintsResume: true,
+		Unwritten: "Claude writes it from the conversation's first message",
+		Cuts:      "the transcript was replaced or cut short (a /clear?)",
+		NoVersion: "Claude's session registry doesn't say",
+		HooksIn:   "Claude's settings", Commands: "takes as a shell command or a slash command",
+		ExitWait: claudeExitWait,
+		Facts:    HarnessFacts{Polled: true, NeedsSignIn: true},
+	},
+	{
+		ID: HarnessOpenCode, Word: "OpenCode", Command: "opencode", Site: "https://opencode.ai",
+		Resume: "--session", Begin: "--session",
+		Background: "is in no TUI attn can find",
+		Unshown:    "attn found no TUI showing it", Served: true,
+		Cuts:     "the transcript was cut short (a revert?), or more changed than attn reads at once",
+		NoReply:  "OpenCode takes a reply only on its command line, where other processes and its log would read it",
+		ExitWait: func([]string) time.Duration { return openCodeExitWait },
+		Facts:    HarnessFacts{Plugin: true},
+	},
+}
+
+// HarnessWordsOf returns the table's entry for harness id, Claude's when id
+// is empty. For an id it doesn't hold, the words are neutral and name the id,
+// and there are no commands.
+func HarnessWordsOf(id string) HarnessWords {
+	if id == "" {
+		id = HarnessClaude
+	}
+	w := HarnessWords{ID: id, Word: id}
+	if i := slices.IndexFunc(Harnesses, func(h HarnessWords) bool { return h.ID == id }); i >= 0 {
+		w = Harnesses[i]
+	}
+	if w.Shows == "" {
+		w.Shows = "shows it"
+	}
+	if w.Unseen == "" {
+		w.Unseen = "hasn't shown it yet"
+	}
+	if w.Background == "" {
+		w.Background = "runs in the background, and no terminal attn can find shows it"
+	}
+	if w.Unshown == "" {
+		w.Unshown = "it runs in the background, and no terminal attn can find shows it"
+	}
+	if w.Cuts == "" {
+		w.Cuts = "the transcript was replaced or cut short"
+	}
+	if w.HooksIn == "" {
+		w.HooksIn = w.Word
+	}
+	if w.Commands == "" {
+		w.Commands = "may take as a command"
+	}
+	if w.ExitWait == nil {
+		w.ExitWait = func([]string) time.Duration { return unknownExitWait }
+	}
+	return w
+}
+
+// A is w's Word with its article: a Claude, an OpenCode.
+func (w HarnessWords) A() string {
+	if strings.ContainsAny(w.Word[:min(1, len(w.Word))], "AEIOUaeiou") {
+		return "an " + w.Word
+	}
+	return "a " + w.Word
+}
+
+// ResumeCommand is the command that resumes a conversation, less its id, or
+// "" when attn doesn't know it.
+func (w HarnessWords) ResumeCommand() string {
+	if w.Command == "" || w.Resume == "" {
+		return ""
+	}
+	return w.Command + " " + w.Resume
+}
+
+// SeeWhy ends a sentence on a run of w in dir that exited at once with the
+// command that shows why: the one that resumed session, or began it afresh.
+// It is "" when attn doesn't know the command.
+func (w HarnessWords) SeeWhy(dir, session string, fresh bool) string {
+	r := RunRequest{Harness: w.ID, Dir: dir}
+	switch {
+	case w.Command == "", !fresh && w.Resume == "":
+		return ""
+	case !fresh:
+		r.Args = []string{w.Resume, session}
+	case w.Begin != "":
+		r.Args = []string{w.Begin, session}
+	}
+	return "; to see why, run this in a terminal: " + r.Command()
+}
+
+// WhyNoReply is why attn replies to none of w's agents, name being the node's
+// name for the harness.
+func (w HarnessWords) WhyNoReply(name string) string {
+	why := "attn doesn't reply to " + name + " agents yet: "
+	if w.NoReply != "" {
+		why += w.NoReply + "; "
+	}
+	return why + "reply in its own window"
+}
+
+// jobShape is the shape of a background session's id, as Claude's API
+// documents it; anything else counts as none.
+var jobShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// Opening is the command that opens a session no terminal shows, or lists it:
+// Does says which ("opens", "lists"). Folder is where it must run, "" for
+// anywhere.
+type Opening struct {
+	Command, Does, Folder string
+}
+
+// OpensUnshown is what opens a, a session that runs in the background with no
+// terminal showing it: by its job id, or, without one, what lists it; zero
+// when attn knows no such command.
+func (w HarnessWords) OpensUnshown(a Agent) Opening {
+	switch {
+	case w.Attach != "" && jobShape.MatchString(a.Job):
+		return Opening{Command: w.Attach + " " + a.Job, Does: "opens"}
+	case w.Lists != "":
+		return Opening{Command: w.Lists, Does: "lists"}
+	case w.Served && a.SessionID != "":
+		return Opening{Command: w.ResumeCommand() + " " + a.SessionID, Does: "opens", Folder: a.Cwd}
+	}
+	return Opening{}
+}

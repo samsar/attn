@@ -34,20 +34,20 @@ var (
 	ErrMovedOn = errors.New("it moved on")
 )
 
-// Why a reply wasn't confirmed or typed, in words for the person who sent it.
-// The terminal-showing reason is fixed text clients build on
-// (model.ReplyOpenInTerminal).
+// Why a reply wasn't confirmed or typed, in words for the person who sent it;
+// %s is its agent's harness (whyReply). The terminal-showing reason is fixed
+// text clients build on (model.ReplyOpenInTerminal).
 const (
 	whyAttached   = model.ReplyOpenInTerminal
 	whyNotReady   = "it isn't taking a paste at its prompt"
 	whyNoRun      = "attn's tmux no longer runs it"
 	whyMaybeTyped = "typing failed partway, so some or all of it may be in its prompt: look in its session"
-	whyTimedOut   = "Claude didn't say it took it within 15s: look in its session before you send it again"
-	whyCommand    = "Claude doesn't say when it takes a command: look in its session"
-	whyAnother    = "Claude took a prompt other than this reply (was something left typed at its prompt?): look in its session"
-	whyOldHook    = "Claude took a prompt, but the attn its hooks run is older than the daemon and didn't say which: look in its session"
-	whyUnreadable = "Claude took a prompt, but attn's hook couldn't read which from what Claude gave it: look in its session"
-	whyEnded      = "its process ended before Claude took it"
+	whyTimedOut   = "%s didn't say it took it within 15s: look in its session before you send it again"
+	whyCommand    = "%s doesn't say when it takes a command: look in its session"
+	whyAnother    = "%s took a prompt other than this reply (was something left typed at its prompt?): look in its session"
+	whyOldHook    = "%s took a prompt, but the attn its hooks run is older than the daemon and didn't say which: look in its session"
+	whyUnreadable = "%[1]s took a prompt, but attn's hook couldn't read which from what %[1]s gave it: look in its session"
+	whyEnded      = "its process ended before %s took it"
 	whyRestarted  = "the daemon stopped as it typed it: look in its session"
 )
 
@@ -68,11 +68,8 @@ func (s *State) BeginReply(id string, req model.ReplyRequest, key string, now ti
 	defer s.mu.Unlock()
 	now = stamp(now)
 	text := model.NormalizeReply(req.Text)
-	if err := model.CheckReply(text); err != nil {
-		return Begun{}, refuse(ErrInvalid, "%s", err)
-	}
-	if model.IsCommand(text) && !req.Command {
-		return Begun{}, refuse(ErrInvalid, "it begins with ! or /, which Claude takes as a shell command or a slash command: send it as a command to mean it")
+	if err := s.checkReply(id, text, req.Command); err != nil {
+		return Begun{}, err
 	}
 	hash, err := replyHash(id, text, req)
 	if err != nil {
@@ -100,6 +97,25 @@ func (s *State) BeginReply(id string, req model.ReplyRequest, key string, now ti
 	return Begun{Op: opView(op), Text: text, New: true}, nil
 }
 
+// checkReply refuses text that can't be a reply, or a command not sent as one,
+// in the words of agent id's harness. Callers hold mu.
+func (s *State) checkReply(id, text string, command bool) error {
+	harness := ""
+	if rec, err := s.agentRecord(id); err == nil {
+		harness = rec.Harness // without one, replying says why
+	}
+	if err := model.CheckReply(text, harness); err != nil {
+		return refuse(ErrInvalid, "%s", err)
+	}
+	if command {
+		return nil
+	}
+	if err := model.CheckCommand(text, harness, ": send it as a command to mean it"); err != nil {
+		return refuse(ErrInvalid, "%s", err)
+	}
+	return nil
+}
+
 // replying returns agent id as long as it can take a reply now for turn.
 // Callers hold mu.
 func (s *State) replying(id, turn string) (agent, error) {
@@ -122,9 +138,10 @@ func (s *State) replying(id, turn string) (agent, error) {
 // cantReply says why a can't take a reply now, or "" when it can. Callers hold
 // mu.
 func (s *State) cantReply(a agent) string {
+	harness := model.HarnessWordsOf(a.rec.Harness)
 	switch {
 	case !s.harnessCan(a.rec.Harness, model.CapReply):
-		return fmt.Sprintf("attn doesn't reply to %s agents yet: %s takes a reply only on its command line, where other processes and its log would read it; reply in its own window", s.harnessName(a.rec.Harness), s.harnessName(a.rec.Harness))
+		return harness.WhyNoReply(s.harnessName(harness.ID))
 	case a.run == "" || a.activity == model.ActivityEnded:
 		return "its process has ended"
 	case a.runID == "":
@@ -138,11 +155,11 @@ func (s *State) cantReply(a agent) string {
 		// own words say why.
 		return cmp.Or(s.reachOf(a.rec.Host, a.rec.Harness).host.Why, a.rec.Host+" isn't answering")
 	case !s.hooked(a.rec) && s.remote(a):
-		return "attn's hooks aren't in Claude's settings on " + a.rec.Host + ", and they are how Claude says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
+		return "attn's hooks aren't in " + harness.HooksIn + " on " + a.rec.Host + ", and they are how " + harness.Word + " says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
 	case !s.hooked(a.rec):
-		return "attn's hooks aren't installed, and they are how Claude says it took a reply: run attn install hooks"
+		return "attn's hooks aren't installed, and they are how " + harness.Word + " says it took a reply: run attn install hooks"
 	case s.inFlight(a.rec.ID):
-		return "a reply to it is on its way already: wait for Claude to take it"
+		return "a reply to it is on its way already: wait for " + harness.Word + " to take it"
 	}
 	return atPrompt(a)
 }
@@ -240,6 +257,12 @@ func whyFailed(err error) string {
 	return "attn's tmux failed: " + firstLine(err.Error())
 }
 
+// whyReply is why, one of the reasons above that name a harness, of reply op's
+// agent's. Callers hold mu.
+func (s *State) whyReply(why string, op store.Operation) string {
+	return fmt.Sprintf(why, s.wordOf(op.AgentID))
+}
+
 // endReply ends op in state with reason why.
 func endReply(op *store.Operation, state model.OperationState, why string, now time.Time) {
 	op.State, op.Detail, op.EndedAt = state, why, now
@@ -292,6 +315,9 @@ func (s *State) harnessOf(id string) string {
 	return rec.Harness
 }
 
+// wordOf names agent id's harness in a sentence. Callers hold mu.
+func (s *State) wordOf(id string) string { return model.HarnessWord(s.harnessOf(id)) }
+
 // agentRecord returns agent id's row as the state follows it or the store keeps
 // it. Callers hold mu.
 func (s *State) agentRecord(id string) (store.Agent, error) {
@@ -318,14 +344,14 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 		case ok && p.Hash == op.PromptHash:
 			op.State, op.EndedAt = model.OperationDelivered, now
 		case ok && p.Hash == "":
-			endReply(&op, model.OperationUnconfirmed, whyOldHook, now)
+			endReply(&op, model.OperationUnconfirmed, s.whyReply(whyOldHook, op), now)
 		case ok && p.Hash == model.PromptUnreadable:
-			endReply(&op, model.OperationUnconfirmed, whyUnreadable, now)
+			endReply(&op, model.OperationUnconfirmed, s.whyReply(whyUnreadable, op), now)
 		case ok:
-			endReply(&op, model.OperationUnconfirmed, whyAnother, now)
+			endReply(&op, model.OperationUnconfirmed, s.whyReply(whyAnother, op), now)
 		case op.State == model.OperationSent && !live[op.RunKey] && s.healthOf(s.harnessOf(op.AgentID)).LastSuccess.After(op.CreatedAt):
 			source = store.SourcePoll
-			endReply(&op, model.OperationUnconfirmed, whyEnded, now)
+			endReply(&op, model.OperationUnconfirmed, s.whyReply(whyEnded, op), now)
 		default:
 			continue
 		}
@@ -351,7 +377,7 @@ func firstPromptSince(prompts []node.Prompt, since time.Time) (node.Prompt, bool
 // logOutcome logs how op ended, by its id and words alone.
 func (s *State) logOutcome(op store.Operation) {
 	if op.State == model.OperationDelivered {
-		s.log.Info("Claude took a reply", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
+		s.log.Info(s.wordOf(op.AgentID)+" took a reply", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
 		return
 	}
 	s.log.Warn("a reply wasn't confirmed", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "why", op.Detail)
@@ -378,7 +404,7 @@ func (s *State) expireReplies(now time.Time) bool {
 		if op.Command {
 			why = whyCommand
 		}
-		endReply(&op, model.OperationUnconfirmed, why, now)
+		endReply(&op, model.OperationUnconfirmed, s.whyReply(why, op), now)
 		s.logOutcome(op)
 		if err := s.writeReply(newBatch(), op, store.SourceTimer, now); err != nil {
 			s.log.Error("record how a reply ended", "operation", op.ID, "err", err)

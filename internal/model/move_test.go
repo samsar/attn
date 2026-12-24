@@ -17,7 +17,7 @@ func TestMoveWords(t *testing.T) {
 		{Move{State: OperationEnding, NotExited: true}, "into attn: the Claude attn ended in your tab hasn't exited, so attn starts nothing", true},
 		{Move{State: OperationStarting}, "into attn: resuming its conversation in attn's tmux", false},
 	} {
-		if got := tt.m.Words(); got != tt.words {
+		if got := tt.m.Words(HarnessClaude); got != tt.words {
 			t.Errorf("%+v: Words = %q, want %q", tt.m, got, tt.words)
 		}
 		if got := tt.m.CanCallOff(); got != tt.callOff {

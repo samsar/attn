@@ -24,13 +24,14 @@ import (
 // its move off; the reason says why.
 var ErrCantMove = errors.New("can't move")
 
-// Why a move ended as it did, other than reasons built from what went wrong.
+// Why a move ended as it did, other than reasons built from what went wrong; %s
+// is its agent's harness.
 const (
 	whyMoveCalledOff = "you called it off"
 	whyMoveArchived  = "you archived it"
-	whyMoveEnded     = "its Claude ended before attn moved it"
+	whyMoveEnded     = "its %s ended before attn moved it"
 	whyMoveOtherRun  = "it runs in another process now"
-	whyMoveOutlived  = "the Claude attn ended to move it took longer to exit than attn waits for it, so attn didn't start it again: " +
+	whyMoveOutlived  = "the %s attn ended to move it took longer to exit than attn waits for it, so attn didn't start it again: " +
 		"resume brings it back"
 )
 
@@ -40,8 +41,8 @@ const noteMoving = "moving it into attn's tmux"
 
 // moveNotExited is the detail of an ending move whose Claude has outlived End's
 // wait. attn.db keeps it, so a daemon taking the move up knows that Claude was
-// already asked to end and waited for.
-const moveNotExited = "the Claude attn ended in your tab hasn't exited, so attn starts nothing"
+// already asked to end and waited for. %s is its agent's harness.
+const moveNotExited = "the %s attn ended in your tab hasn't exited, so attn starts nothing"
 
 // move is an open move: its operation, its Claude's arguments, step, whether a
 // previous daemon left it, and whether its ended Claude outlived End's wait
@@ -90,7 +91,7 @@ func (s *State) BeginMove(id, key string, now time.Time) (op model.Operation, ta
 	if why := s.cantMove(a); why != "" {
 		return model.Operation{}, false, refuse(ErrCantMove, "%s", why)
 	}
-	args, err := s.runArgs(a.run)
+	args, err := s.runArgs(a.run, a.rec.Harness)
 	if err != nil {
 		return model.Operation{}, false, err
 	}
@@ -133,7 +134,7 @@ func (s *State) MoveSource(id string) (string, error) {
 	if why := s.cantMove(a); why != "" {
 		return "", refuse(ErrCantMove, "%s", why)
 	}
-	if _, err := s.runArgs(a.run); err != nil {
+	if _, err := s.runArgs(a.run, a.rec.Harness); err != nil {
 		return "", err
 	}
 	return a.run, nil
@@ -143,6 +144,7 @@ func (s *State) MoveSource(id string) (string, error) {
 // Callers hold mu.
 func (s *State) cantMove(a agent) string {
 	_, stopping := s.stops(a)
+	word := model.HarnessWord(a.rec.Harness)
 	switch {
 	case !s.harnessCan(a.rec.Harness, model.CapMove):
 		return fmt.Sprintf("attn doesn't move %s agents into its tmux yet", s.harnessName(a.rec.Harness))
@@ -153,33 +155,33 @@ func (s *State) cantMove(a agent) string {
 	case a.runID != "":
 		return "attn hosts it already: it runs in attn's tmux"
 	case a.rec.Kind != model.KindInteractive || a.pane != "" || a.startedBy != "":
-		return "it runs as a background job of Claude's, in no terminal of yours"
+		return "it runs as a background job of " + word + "'s, in no terminal of yours"
 	case a.rec.SessionID == "":
-		return "Claude hasn't given it a conversation to resume yet"
+		return word + " hasn't given it a conversation to resume yet"
 	case archived(a.rec):
 		return "you archived it: resume brings it back first"
 	case s.movingNow(a.rec.ID):
 		return "attn is moving it already"
 	case s.resumingNow(a.rec.ID), s.restartingNow(a.rec.ID), stopping:
-		return "attn is ending or resuming its Claude: try again in a moment"
+		return "attn is ending or resuming its " + word + ": try again in a moment"
 	case !s.opts.Hosts:
-		return "attn can't start Claude here, so it has nowhere to move it"
+		return "attn can't start " + word + " here, so it has nowhere to move it"
 	case s.inChiefHome(a.rec.Cwd):
 		return WhyInChiefHome
 	}
 	return ""
 }
 
-// runArgs returns the arguments run's process was started with, as attn.db
-// keeps them for a resume; ErrCantMove when the node couldn't read them, since
-// a move would lose them. Callers hold mu.
-func (s *State) runArgs(run string) ([]string, error) {
+// runArgs returns the arguments run's process, of harness, was started with, as
+// attn.db keeps them for a resume; ErrCantMove when the node couldn't read
+// them, since a move would lose them. Callers hold mu.
+func (s *State) runArgs(run, harness string) ([]string, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
 	ra, err := s.store.RunArgs(ctx, run)
 	switch {
 	case isNotFound(err):
-		return nil, refuse(ErrCantMove, "attn couldn't read the arguments its Claude was started with, so moving it would lose them")
+		return nil, refuse(ErrCantMove, "attn couldn't read the arguments its %s was started with, so moving it would lose them", model.HarnessWord(harness))
 	case err != nil:
 		return nil, err
 	}
@@ -262,14 +264,14 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 		b := newBatch()
 		b.ops = append(b.ops, m.op)
 		if err := s.commit(b, now); err != nil {
-			s.log.Error("record that a move ends its agent's Claude", "operation", opID, "err", err)
+			s.log.Error("record that a move ends its agent's "+s.wordOf(m.op.AgentID), "operation", opID, "err", err)
 			m.op.State, m.step = model.OperationWaiting, stepNone
 			s.moves[m.op.AgentID] = m
 			s.settle(false, now)
 			return "", false
 		}
 		s.opChanged()
-		s.log.Info("moving a session you started: ending its Claude", "operation", opID, "agent", m.op.AgentID)
+		s.log.Info("moving a session you started: ending its "+s.wordOf(m.op.AgentID), "operation", opID, "agent", m.op.AgentID)
 	}
 	s.moves[m.op.AgentID] = m
 	s.settle(true, now)
@@ -289,21 +291,22 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 	}
 	m.step = stepNone
 	s.moves[m.op.AgentID] = m
+	word := s.wordOf(m.op.AgentID)
 	switch {
 	case errors.Is(err, context.Canceled):
 		return Resume{}, false
 	case errors.Is(err, node.ErrNotExited):
 		if !m.outlived {
-			m.outlived, m.op.Detail = true, moveNotExited
+			m.outlived, m.op.Detail = true, fmt.Sprintf(moveNotExited, word)
 			s.moves[m.op.AgentID] = m
-			s.log.Warn("the Claude a move asked to end hasn't exited; failing the move once it has",
+			s.log.Warn("the "+word+" a move asked to end hasn't exited; failing the move once it has",
 				"operation", m.op.ID, "agent", m.op.AgentID, "pid", s.agents[m.op.AgentID].pid)
 			b := newBatch()
 			b.ops = append(b.ops, m.op)
 			if err := s.commit(b, now); err != nil {
 				// This daemon asks that Claude nothing more; the next asks it
 				// to end once, then knows.
-				s.log.Error("record that the Claude a move asked to end hasn't exited", "operation", m.op.ID, "err", err)
+				s.log.Error("record that the "+word+" a move asked to end hasn't exited", "operation", m.op.ID, "err", err)
 			} else {
 				s.opChanged()
 			}
@@ -311,7 +314,7 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 		s.settle(true, now)
 		return Resume{}, false
 	case err != nil:
-		s.endMove(m, model.OperationFailed, Reason{Cause: CauseCantEnd, Text: "attn couldn't end its Claude, so it left it as it is: " + firstLine(err.Error())},
+		s.endMove(m, model.OperationFailed, Reason{Cause: CauseCantEnd, Text: "attn couldn't end its " + word + ", so it left it as it is: " + firstLine(err.Error())},
 			store.SourcePoll, now)
 		s.settle(true, now)
 		return Resume{}, false
@@ -337,7 +340,7 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 	}
 	delete(s.moves, op.AgentID)
 	s.takeResumed(op)
-	s.log.Info("moving a session you started: its Claude ended, resuming its conversation in attn's tmux", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
+	s.log.Info("moving a session you started: its "+word+" ended, resuming its conversation in attn's tmux", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
 	s.settle(true, now)
 	m.op = op
 	return moveResume(m, rec), true
@@ -374,7 +377,7 @@ func (s *State) advanceMoves(now time.Time) bool {
 		case m.op.State == model.OperationEnding:
 			s.moveEnding(m, a, gone, now)
 		case !live || a.run == "":
-			s.endMove(m, model.OperationSkipped, Reason{Text: whyMoveEnded}, store.SourcePoll, now)
+			s.endMove(m, model.OperationSkipped, Reason{Text: fmt.Sprintf(whyMoveEnded, s.wordOf(m.op.AgentID))}, store.SourcePoll, now)
 		case archived(a.rec):
 			s.endMove(m, model.OperationSkipped, Reason{Text: whyMoveArchived}, store.SourcePoll, now)
 		case gone || a.runID != "":
@@ -393,7 +396,7 @@ func (s *State) moveEnding(m move, a agent, gone bool, now time.Time) {
 	switch {
 	case m.step != stepNone:
 	case m.outlived && gone:
-		s.endMove(m, model.OperationFailed, Reason{Cause: CauseNotExited, Text: whyMoveOutlived}, store.SourcePoll, now)
+		s.endMove(m, model.OperationFailed, Reason{Cause: CauseNotExited, Text: fmt.Sprintf(whyMoveOutlived, s.wordOf(m.op.AgentID))}, store.SourcePoll, now)
 	case m.left && !m.outlived && (gone || s.moveWaits(a) == ""):
 		s.moveDueNow(m)
 	}
@@ -547,7 +550,7 @@ func (s *State) recoverMoves(open []store.Operation) error {
 		if err != nil && !isNotFound(err) {
 			return fmt.Errorf("load the arguments of a run a move ends: %w", err)
 		}
-		outlived := op.State == model.OperationEnding && op.Detail == moveNotExited
+		outlived := op.State == model.OperationEnding && op.Detail != "" // moveNotExited, the one detail such a move has
 		s.moves[op.AgentID] = move{op: op, args: ra.Args, left: true, outlived: outlived}
 	}
 	return nil
@@ -579,7 +582,7 @@ func (s *State) moveDetail(a agent, d string) string {
 	case m.op.State == model.OperationWaiting:
 		return d + " · will move into attn"
 	case m.notExited() && a.pid != 0 && a.run == m.op.RunKey:
-		return fmt.Sprintf("the Claude attn ended to move it hasn't exited (pid %d)", a.pid)
+		return fmt.Sprintf("the %s attn ended to move it hasn't exited (pid %d)", model.HarnessWord(a.rec.Harness), a.pid)
 	case a.run == "":
 		return noteMoving
 	}
@@ -594,13 +597,14 @@ type movePayload struct {
 	Why       string `json:"why,omitempty"`
 }
 
-// moveWords describes what became of a move, as the Events tab says it.
-func moveWords(typ string, p movePayload) string {
+// moveWords describes what became of a move of an agent of harness, word, as the
+// Events tab says it.
+func moveWords(typ string, p movePayload, word string) string {
 	switch typ {
 	case store.EventMoveAsked:
 		return "you asked attn to move it into its tmux once it can"
 	case store.EventMoved:
-		return "attn moved it into its tmux: its Claude ended in your tab, its conversation resumed there"
+		return "attn moved it into its tmux: its " + word + " ended in your tab, its conversation resumed there"
 	case store.EventMoveFailed:
 		return "attn didn't move it: " + p.Why
 	}

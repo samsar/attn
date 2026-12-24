@@ -227,8 +227,18 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 			agents = fmt.Sprintf("%d agents there leave the board, their sessions running on.", n)
 		}
 	}
-	return fmt.Sprintf("attn host remove %s takes off %s: %s. Claude's and OpenCode's files there stay, and the node's lines in the journal. %s Remove %s?",
-		name, name, strings.Join(goes, "; "), agents, name)
+	return fmt.Sprintf("attn host remove %s takes off %s: %s. %s files there stay, and the node's lines in the journal. %s Remove %s?",
+		name, name, strings.Join(goes, "; "), whoseFiles(), agents, name)
+}
+
+// whoseFiles names each harness attn runs, as whose files a removal leaves:
+// Claude's and OpenCode's.
+func whoseFiles() string {
+	whose := make([]string, 0, len(config.Known))
+	for _, k := range config.Known {
+		whose = append(whose, model.HarnessWord(k.ID)+"'s")
+	}
+	return inWords(whose)
 }
 
 // removedWords says what the removal did on the host.

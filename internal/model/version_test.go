@@ -55,7 +55,7 @@ func TestRestartWords(t *testing.T) {
 		{Restart{State: OperationSaving, Save: true, Version: "2.1.301", Waits: "its save to end"}, "on Claude 2.1.301: saving first, waits for its save to end"},
 		{Restart{State: OperationStarting, Save: true, Version: "2.1.301"}, "on Claude 2.1.301: ending its Claude and resuming its conversation"},
 	} {
-		if got := tt.r.Words(); got != tt.want {
+		if got := tt.r.Words(HarnessClaude); got != tt.want {
 			t.Errorf("%+v: %q, want %q", tt.r, got, tt.want)
 		}
 	}

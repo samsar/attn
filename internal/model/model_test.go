@@ -336,8 +336,9 @@ func TestAHostsHarnessWords(t *testing.T) {
 // A harness attn sees without its hooks isn't given them as an agent starts, so
 // the words name what puts them there; the doctors and Hosts say the same.
 func TestHooksWordsOfAPolledHarness(t *testing.T) {
-	harnessFacts["third"] = HarnessFacts{Polled: true}
-	t.Cleanup(func() { delete(harnessFacts, "third") })
+	known := Harnesses
+	t.Cleanup(func() { Harnesses = known })
+	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: HarnessFacts{Polled: true}})
 	for _, c := range []struct {
 		on   Host
 		hh   HostHarness

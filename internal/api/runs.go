@@ -131,8 +131,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, node.ErrExited):
 		req.Harness = harness
-		writeProblem(w, r, http.StatusUnprocessableEntity, problemExited,
-			model.HarnessWord(harness)+" exited as it started; to see why, run it in a terminal"+onHostWords(host)+": "+req.Command())
+		writeProblem(w, r, http.StatusUnprocessableEntity, problemExited, startExited(req, host))
 		return
 	case err != nil:
 		s.serverError(w, r, fmt.Errorf("start run %s: %w", id, err))
@@ -194,7 +193,9 @@ func (s *Server) wordStart(err error, harness, host, dir string) error {
 		if dir != "" {
 			command = model.RunRequest{Host: host, Harness: harness, Dir: dir, Hooks: true}.NewCommand()
 		}
-		return &startError{fmt.Sprintf("attn's plugin isn't in %s on %s, so attn wouldn't see its agents: %s puts it in", name, host, command), err}
+		facts := model.HarnessFactsOf(harness)
+		return &startError{fmt.Sprintf("attn's %s %s in %s on %s, so attn wouldn't see its agents: %s puts %s in",
+			facts.HooksWord(), facts.Agree("isn't", "aren't"), name, host, command, facts.Agree("it", "them")), err}
 	}
 	return err
 }
@@ -228,6 +229,17 @@ func (s *Server) signedOutWords(host model.Host, harness string) string {
 		return fmt.Sprintf("%s on %s has no account connected, and no model to run: %s connects one", s.harnessName(harness), host.Name, command)
 	}
 	return fmt.Sprintf("%s on %s isn't signed in: %s signs it in", s.harnessName(harness), host.Name, command)
+}
+
+// startExited says that req's run ended as it began, on host, and, where attn
+// knows its harness's command, how to see why.
+func startExited(req model.RunRequest, host string) string {
+	h := model.HarnessWordsOf(req.Harness)
+	exited := h.Word + " exited as it started"
+	if h.Command == "" {
+		return exited
+	}
+	return exited + "; to see why, run it in a terminal" + onHostWords(host) + ": " + req.Command()
 }
 
 // onHostWords names host after "in a terminal", where it isn't this Mac.

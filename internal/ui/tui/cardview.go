@@ -275,8 +275,5 @@ func (m Model) titleWritten(a model.Agent) string {
 // titleOwner is who owns a's title when you gave none: its harness
 // (Claude, OpenCode).
 func (m Model) titleOwner(a model.Agent) string {
-	if a.Harness == "" || a.Harness == model.HarnessClaude {
-		return "Claude's"
-	}
-	return m.harnessName(a.Harness) + "'s"
+	return m.harnessWord(a) + "'s"
 }

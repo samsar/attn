@@ -38,6 +38,9 @@ func TestHarnessCore(t *testing.T) {
 	if got := harness.Capabilities(a); !slices.Equal(got, want) {
 		t.Errorf("capabilities %v, want %v", got, want)
 	}
+	if why := model.HarnessWordsOf(a.ID()).NoReply; why != "" {
+		t.Errorf("attn replies to it, and yet says it doesn't: %s", why)
+	}
 }
 
 // A run starts the poll's claude with the arguments asked for, or with

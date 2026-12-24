@@ -95,7 +95,7 @@ func (f *fixture) moveEventsOf() []string {
 		store.EventMoveSkipped, store.EventRunEnded, store.EventResumed, store.EventResumeFailed)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
-		out = append(out, summary(e))
+		out = append(out, summary(e, model.HarnessClaude))
 	}
 	return out
 }
@@ -406,7 +406,7 @@ func TestMoveClaudeEndedFirst(t *testing.T) {
 	gone := ended()
 	gone.Exits[yoursRun] = model.ExitOnPurpose
 	f.Apply(gone, t0.Add(3*time.Second))
-	if got, _ := f.Operation(op.ID); got.State != model.OperationSkipped || got.Detail != whyMoveEnded {
+	if got, _ := f.Operation(op.ID); got.State != model.OperationSkipped || got.Detail != claudes(whyMoveEnded) {
 		t.Errorf("its Claude ended first: %+v", got)
 	}
 	if a, ok := f.find(yoursRun); ok {
@@ -432,11 +432,11 @@ func TestMoveOutlived(t *testing.T) {
 	f.noMoveStep("outlived")
 	f.Apply(ended(), t0.Add(90*time.Second))
 	got, _ := f.Operation(op.ID)
-	if got.State != model.OperationFailed || got.Detail != whyMoveOutlived {
+	if got.State != model.OperationFailed || got.Detail != claudes(whyMoveOutlived) {
 		t.Errorf("once it ended: %+v", got)
 	}
 	a := f.agent(yoursRun)
-	if a.State != model.StateNeedsYou || a.Detail != "couldn't resume: "+whyMoveOutlived {
+	if a.State != model.StateNeedsYou || a.Detail != "couldn't resume: "+claudes(whyMoveOutlived) {
 		t.Errorf("after: %s, %q", a.State, a.Detail)
 	}
 	if !strings.Contains(f.logs.String(), `"cause":"not_exited"`) {
@@ -620,7 +620,7 @@ func TestMoveOutlivedAcrossADaemonRestart(t *testing.T) {
 			f.restart()
 			f.Apply(snapshot(yours(model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(2*time.Minute))
 			f.noMoveStep("outlived, after a restart")
-			if got, _ := f.Operation(op.ID); got.State != model.OperationEnding || got.Detail != moveNotExited {
+			if got, _ := f.Operation(op.ID); got.State != model.OperationEnding || got.Detail != claudes(moveNotExited) {
 				t.Errorf("outlived, after a restart: %+v; want it ending, saying so", got)
 			}
 			a := f.agent(yoursRun)
@@ -634,7 +634,7 @@ func TestMoveOutlivedAcrossADaemonRestart(t *testing.T) {
 				return
 			}
 			f.Apply(ended(), t0.Add(3*time.Minute))
-			if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != whyMoveOutlived {
+			if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != claudes(whyMoveOutlived) {
 				t.Errorf("once it exited: %+v", got)
 			}
 		})
@@ -663,7 +663,7 @@ func TestArchiveCallsTheMoveOff(t *testing.T) {
 				t.Errorf("archived: %+v", got)
 			}
 			events := f.rec.eventsOf(id, store.EventIntent, store.EventMoveSkipped)
-			if len(events) != 2 || events[0].Type != store.EventIntent || events[0].Seq != res.Change || summary(events[1]) != "the move was called off: you archived it" {
+			if len(events) != 2 || events[0].Type != store.EventIntent || events[0].Seq != res.Change || summary(events[1], model.HarnessClaude) != "the move was called off: you archived it" {
 				t.Errorf("events: %+v, the change %d", events, res.Change)
 			}
 			if at == model.OperationStarting && !f.Stopping(op.Run) {

@@ -48,7 +48,7 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 	case tv.missing && tv.item != "":
 		return []string{faint.Render("nothing of it to read: attn can't find a transcript or output of it, or " + m.harnessWord(a) + " no longer keeps it")}
 	case tv.missing && tv.session != "" && tv.session != a.SessionID:
-		return []string{faint.Render(model.NoEarlierTranscript)}
+		return []string{faint.Render(m.harnessWords(a).NoEarlierTranscript())}
 	case tv.missing:
 		return []string{faint.Render(m.noTranscript(a, model.NoCopyNow))}
 	}

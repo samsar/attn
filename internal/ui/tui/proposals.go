@@ -255,12 +255,12 @@ func (m Model) proposalsBadge(short bool) string {
 	return "◇ " + countOf(n, "proposal")
 }
 
-// proposalLines is the Overview's PROPOSALS for agent id, w cells wide:
+// proposalLines is the Overview's PROPOSALS for agent a, w cells wide:
 // each open one in full, oldest first, the first ending with its keys; or
 // that they can't be read. None while there are none.
-func (m Model) proposalLines(id string, w int) []string {
+func (m Model) proposalLines(a model.Agent, w int) []string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	mine := m.proposalsOf(id)
+	mine := m.proposalsOf(a.ID)
 	switch {
 	case len(mine) == 0 && m.proposals.err == "":
 		return nil
@@ -269,16 +269,16 @@ func (m Model) proposalLines(id string, w int) []string {
 	}
 	lines := []string{m.sectionTitle("PROPOSALS")}
 	for i, p := range mine {
-		lines = append(lines, m.proposalBlock(p, w, i == 0)...)
+		lines = append(lines, m.proposalBlock(p, a.Harness, w, i == 0)...)
 	}
 	return lines
 }
 
-// proposalBlock is one proposal in full, w cells wide: what it would do
+// proposalBlock is one proposal, on an agent of harness, in full, w cells wide: what it would do
 // beside its label (a field's value now, then the one proposed, each
 // whole), then the chief's why and its events, faint, and when it was
 // made, with the keys that answer it on the first.
-func (m Model) proposalBlock(p model.Proposal, w int, first bool) []string {
+func (m Model) proposalBlock(p model.Proposal, harness string, w int, first bool) []string {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	room := max(w-cardLabelWidth, 1)
@@ -287,7 +287,7 @@ func (m Model) proposalBlock(p model.Proposal, w int, first bool) []string {
 		label = model.FieldLabel(f.Name)
 		now := "nothing yet"
 		if v := valueWords(f.Now); v != "" {
-			now = strings.TrimSpace(whose(f.NowBy) + " “" + v + "”")
+			now = strings.TrimSpace(whose(f.NowBy, harness) + " “" + v + "”")
 		}
 		what = append(wrapped(text, now, room), wrapped(text, "→ “"+valueWords(f.To)+"”", room)...)
 	}
@@ -323,16 +323,16 @@ func (m Model) answerHints() string {
 	return lipgloss.NewStyle().Foreground(m.pal.subtle).Render(strings.Join(hints, " · "))
 }
 
-// whose names a field's writer as its value's owner: yours, the chief's,
-// Claude's.
-func whose(a model.Author) string {
+// whose names a field's writer as its value's owner: yours, the chief's, or,
+// for a title an agent of harness gave itself, its harness's (Claude's).
+func whose(a model.Author, harness string) string {
 	switch a {
 	case model.AuthorYou:
 		return "yours"
 	case model.AuthorChief:
 		return "the chief's"
 	case model.AuthorClaude:
-		return "Claude's"
+		return model.HarnessWordsOf(harness).Word + "'s"
 	}
 	return ""
 }

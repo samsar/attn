@@ -92,12 +92,20 @@ func (t AgentTranscript) AbsentWords(copied string) string {
 // NoCopyNow is AbsentWords' copied for a copy gone since attn last looked.
 const NoCopyNow = "attn has no copy now"
 
-// NoEarlierTranscript says so of an agent's earlier conversation, which may
-// never have had one.
-const NoEarlierTranscript = "Claude keeps no transcript of it, and attn has no copy"
+// NoEarlierTranscript says so of an earlier conversation of an agent of w's,
+// which may never have had one.
+func (w HarnessWords) NoEarlierTranscript() string {
+	return w.Word + " keeps no transcript of it, and attn has no copy"
+}
 
-// NoTranscriptYet says so of a conversation nothing was said in.
-const NoTranscriptYet = "no transcript yet: Claude writes it from the conversation's first message"
+// NoTranscript says so of the conversation an agent of w's is in. Whether one
+// never began or is gone, the read doesn't tell, unless w says what it writes.
+func (w HarnessWords) NoTranscript() string {
+	if w.Unwritten != "" {
+		return "no transcript yet: " + w.Unwritten
+	}
+	return "nothing to read: nothing has been said in it yet, or " + w.Word + " no longer keeps it"
+}
 
 // keptDay is t's day as the words about a transcript write it at now, with its
 // year when that isn't now's: a period can be years long.

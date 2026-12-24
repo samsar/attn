@@ -106,7 +106,7 @@ func (f *fixture) restartEventsOf() []string {
 		store.EventRunEnded)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
-		out = append(out, summary(e))
+		out = append(out, summary(e, model.HarnessClaude))
 	}
 	return out
 }
@@ -122,11 +122,11 @@ func TestRestartSavesFirst(t *testing.T) {
 		t.Fatalf("taken at its safe point: %+v; want it saving first, onto the Claude installed", op)
 	}
 	save := f.step()
-	if save.Save == nil || save.Start != nil || save.Save.Text != SavePrompt || save.Save.Op.Run != restartRunID || save.Save.Op.State != model.OperationTyping {
+	if save.Save == nil || save.Start != nil || save.Save.Text != claudesPrompt || save.Save.Op.Run != restartRunID || save.Save.Op.State != model.OperationTyping {
 		t.Fatalf("the step: %+v; want the save prompt to type", save)
 	}
 	f.noStep("handed already")
-	if a := f.agent(restartRun); a.Restart == nil || a.Restart.State != model.OperationSaving || a.Restart.Waits != waitsSave ||
+	if a := f.agent(restartRun); a.Restart == nil || a.Restart.State != model.OperationSaving || a.Restart.Waits != claudes(waitsSave) ||
 		a.Detail != "needs_you · saving before a restart" {
 		t.Errorf("its view as it types: restart %+v, detail %q", a.Restart, a.Detail)
 	}
@@ -134,7 +134,7 @@ func TestRestartSavesFirst(t *testing.T) {
 	// Typed; Claude takes it, works the save, then is back at its prompt.
 	f.SaveTyped(op.ID, nil, t0.Add(2*time.Second))
 	f.noStep("Claude hasn't taken it")
-	took := node.Prompt{Hash: model.PromptHash(SavePrompt), At: t0.Add(2500 * time.Millisecond)}
+	took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2500 * time.Millisecond)}
 	f.Apply(restartSnap([]node.Prompt{took}, behind(model.ActivityRunning, "")), t0.Add(3*time.Second))
 	f.noStep("it saves")
 	if a := f.agent(restartRun); a.Restart == nil || a.Restart.Waits != waitsSaved {
@@ -199,7 +199,7 @@ func TestRestartWaitsForTheSaveTurn(t *testing.T) {
 	op := f.beginRestart(true, t0.Add(time.Second))
 	f.step()
 	f.SaveTyped(op.ID, nil, t0.Add(2*time.Second))
-	took := node.Prompt{Hash: model.PromptHash(SavePrompt), At: t0.Add(2500 * time.Millisecond)}
+	took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2500 * time.Millisecond)}
 	f.Apply(restartSnap([]node.Prompt{took}, behind(model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(3*time.Second))
 	if got, _ := f.Operation(saveID(op.ID)); got.State != model.OperationDelivered {
 		t.Fatalf("the save prompt: %+v", got)
@@ -298,7 +298,7 @@ func TestRestartWaitsForItsSafePoint(t *testing.T) {
 	snap.Health = withClaude(snap.Health, func(c *node.HarnessHealth) { c.Hooks.Installed = false })
 	unhooked.Apply(snap, t0.Add(time.Minute))
 	unhooked.noStep("no hooks to confirm the save")
-	if a := unhooked.agent(restartRun); a.Restart.Waits != waitsHooks {
+	if a := unhooked.agent(restartRun); a.Restart.Waits != claudes(waitsHooks) {
 		t.Errorf("its hooks gone: %+v", a.Restart)
 	}
 
@@ -310,7 +310,7 @@ func TestRestartWaitsForItsSafePoint(t *testing.T) {
 	}
 	f.beginRestart(true, t0.Add(2*time.Second))
 	f.noStep("a reply on its way")
-	if a := f.agent(restartRun); a.Restart.Waits != waitsReply {
+	if a := f.agent(restartRun); a.Restart.Waits != claudes(waitsReply) {
 		t.Errorf("with a reply on its way: %+v", a.Restart)
 	}
 }
@@ -343,7 +343,7 @@ func TestRestartRefused(t *testing.T) {
 		{"on the one installed", restartRun, current, nil, true, "it runs Claude 2.1.301, the one installed"},
 		{"newer", restartRun, newer, nil, true, "it runs Claude 2.1.302, newer than the 2.1.301 installed"},
 		{"its version untold", restartRun, untold, nil, true, "attn can't tell which Claude it runs: Claude's session registry doesn't say"},
-		{"the one installed untold", restartRun, current, func(h *node.HarnessHealth) { h.Version = "" }, true, whyNoInstalled},
+		{"the one installed untold", restartRun, current, func(h *node.HarnessHealth) { h.Version = "" }, true, whyNoInstalled(model.HarnessWordsOf(model.HarnessClaude))},
 		{"no hooks, saving", restartRun, behind(model.ActivityNeedsYou, model.BecauseTurnDone), func(h *node.HarnessHealth) { h.Hooks.Installed = false },
 			true, "attn's hooks aren't installed"},
 	} {
@@ -441,7 +441,7 @@ func TestCancelRestart(t *testing.T) {
 
 	// Starting is too late: the save prompt was typed, Claude took it, and the
 	// agent is back at its prompt with nothing of yours on its way.
-	took := node.Prompt{Hash: model.PromptHash(SavePrompt), At: t0.Add(2*time.Minute + 1500*time.Millisecond)}
+	took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2*time.Minute + 1500*time.Millisecond)}
 	f.Apply(restartSnap([]node.Prompt{took}, behind(model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(2*time.Minute+3*time.Second))
 	plain := f.beginRestart(false, t0.Add(3*time.Minute))
 	f.step()
@@ -456,7 +456,7 @@ func TestCancelRestart(t *testing.T) {
 	ended := f.rec.eventsOf(id, store.EventRestartSkipped)
 	got := make([]string, 0, len(ended))
 	for _, e := range ended {
-		got = append(got, summary(e))
+		got = append(got, summary(e, model.HarnessClaude))
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("events %q", got)
@@ -476,10 +476,10 @@ func TestRestartSaveFails(t *testing.T) {
 		failure string
 	}{
 		{name: "another prompt", prompt: "something left at its prompt", after: behind(model.ActivityRunning, ""),
-			failure: "Claude didn't say it took the save prompt (" + whyAnother + "), so attn didn't restart it"},
+			failure: "Claude didn't say it took the save prompt (" + claudes(whyAnother) + "), so attn didn't restart it"},
 		{name: "not typed", typed: node.ErrAttached, failure: "attn couldn't type the save prompt (" + whyAttached + "), so it didn't restart it"},
-		{name: "a save past its time", prompt: SavePrompt, after: behind(model.ActivityRunning, ""), expire: true, failure: whySaveTooLong},
-		{name: "work left behind it", prompt: SavePrompt, after: withBackground(behind(model.ActivityRunning, "")), expire: true, failure: whySaveTooLong},
+		{name: "a save past its time", prompt: claudesPrompt, after: behind(model.ActivityRunning, ""), expire: true, failure: whySaveTooLong},
+		{name: "work left behind it", prompt: claudesPrompt, after: withBackground(behind(model.ActivityRunning, "")), expire: true, failure: whySaveTooLong},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := restartFixture(t)
@@ -554,7 +554,7 @@ func TestRestartAcrossADaemonRestart(t *testing.T) {
 		t.Fatalf("after a restart, at its safe point: %+v", save)
 	}
 	f.SaveTyped(waiting.ID, nil, t0.Add(2*time.Minute+time.Second))
-	took := node.Prompt{Hash: model.PromptHash(SavePrompt), At: t0.Add(2*time.Minute + 1500*time.Millisecond)}
+	took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2*time.Minute + 1500*time.Millisecond)}
 	f.Apply(restartSnap([]node.Prompt{took}, behind(model.ActivityRunning, "")), t0.Add(2*time.Minute+2*time.Second))
 
 	// Saved, back at its prompt as the daemon restarts.
@@ -571,7 +571,7 @@ func TestRestartAcrossADaemonRestart(t *testing.T) {
 	// Left starting with the old process still the run's: it never ended.
 	f.restart()
 	f.Apply(restartSnap(nil, behind(model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(5*time.Minute))
-	if got, _ := f.Operation(waiting.ID); got.State != model.OperationFailed || got.Detail != whyLeft {
+	if got, _ := f.Operation(waiting.ID); got.State != model.OperationFailed || got.Detail != claudes(whyLeft) {
 		t.Errorf("left before it ended Claude: %+v", got)
 	}
 
@@ -618,7 +618,7 @@ func TestRestartRunEnds(t *testing.T) {
 		switch {
 		case lost && (got.State != model.OperationFailed || got.Detail != whyRestartLost || len(judged.Resumes) != 1):
 			t.Errorf("lost: %+v, %d resumes; want it failed, the agent resumed", got, len(judged.Resumes))
-		case !lost && (got.State != model.OperationFailed || !strings.HasPrefix(got.Detail, whyRestartExited+"; to see why, run this in a terminal: cd ")):
+		case !lost && (got.State != model.OperationFailed || !strings.HasPrefix(got.Detail, claudes(whyRestartExited)+"; to see why, run this in a terminal: cd ")):
 			t.Errorf("ended: %+v", got)
 		case !lost && (a.State != model.StateNeedsYou || a.Detail != "couldn't resume: "+got.Detail):
 			t.Errorf("ended: its card %s, %q", a.State, a.Detail)
@@ -683,7 +683,7 @@ func TestRestartAll(t *testing.T) {
 	snap = restartSnap(nil, behind(model.ActivityNeedsYou, model.BecauseTurnDone))
 	snap.Health = withClaude(snap.Health, func(c *node.HarnessHealth) { c.Hooks.Installed = false })
 	g.Apply(snap, t0)
-	if _, err := g.RestartAll(model.RestartRequest{}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != whyNoHooks {
+	if _, err := g.RestartAll(model.RestartRequest{}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != claudes(whyNoHooks) {
 		t.Errorf("saving first without hooks: %v", err)
 	}
 	if ops, err := g.RestartAll(model.RestartRequest{NoSave: true}, nextKey(), t0.Add(2*time.Second)); err != nil || len(ops) != 1 || ops[0].Save {
@@ -703,7 +703,7 @@ func TestArchiveCallsTheRestartOff(t *testing.T) {
 		t.Errorf("archived as it waited: %+v", got)
 	}
 	events := f.rec.eventsOf(AgentID("local", restartRun), store.EventIntent, store.EventRestartSkipped)
-	if n := len(events); n != 2 || events[0].Type != store.EventIntent || summary(events[1]) != "the restart was called off: "+whyArchived {
+	if n := len(events); n != 2 || events[0].Type != store.EventIntent || summary(events[1], model.HarnessClaude) != "the restart was called off: "+whyArchived {
 		t.Fatalf("its events: %+v; want the intent's change, then the restart called off", events)
 	}
 	if done.Change != events[0].Seq {
@@ -778,11 +778,11 @@ func TestRestartOutlivedItsRun(t *testing.T) {
 		if judged := f.JudgeHosting(node.Hosting{}, t0.Add(90*time.Second)); len(judged.Resumes) != 0 {
 			t.Errorf("by node %v, once it ended: %d resumes; want none, its run ended, not lost", byNode, len(judged.Resumes))
 		}
-		if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != whyRestartOutlived {
+		if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != claudes(whyRestartOutlived) {
 			t.Errorf("by node %v, once it ended: %+v", byNode, got)
 		}
 		a := f.agent(restartRun)
-		if a.State != model.StateNeedsYou || a.Intent != model.IntentActive || a.Detail != "couldn't resume: "+whyRestartOutlived {
+		if a.State != model.StateNeedsYou || a.Intent != model.IntentActive || a.Detail != "couldn't resume: "+claudes(whyRestartOutlived) {
 			t.Errorf("by node %v, after: %s (%s), %q; want it needing you, saying why", byNode, a.State, a.Intent, a.Detail)
 		}
 		if logs := f.logs.String(); !strings.Contains(logs, `"cause":"not_exited"`) || strings.Count(logs, "hasn't exited, and its run has ended") != 1 {
@@ -834,11 +834,11 @@ func TestRestartOutlivedAcrossADaemonRestart(t *testing.T) {
 	if judged := f.JudgeHosting(node.Hosting{}, t0.Add(90*time.Second)); len(judged.Resumes) != 0 {
 		t.Errorf("once it ended: %d resumes; want none", len(judged.Resumes))
 	}
-	if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != whyRestartOutlived {
+	if got, _ := f.Operation(op.ID); got.State != model.OperationFailed || got.Detail != claudes(whyRestartOutlived) {
 		t.Fatalf("once it ended: %+v; want it failed, outlived", got)
 	}
 	a := f.agent(restartRun)
-	if a.State != model.StateNeedsYou || a.Intent != model.IntentActive || a.Detail != "couldn't resume: "+whyRestartOutlived {
+	if a.State != model.StateNeedsYou || a.Intent != model.IntentActive || a.Detail != "couldn't resume: "+claudes(whyRestartOutlived) {
 		t.Errorf("after: %s (%s), %q; want it needing you, saying why", a.State, a.Intent, a.Detail)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"cause":"not_exited"`) || strings.Count(logs, "hasn't exited, and its run has ended") != 1 {
@@ -867,7 +867,7 @@ func TestRestartSaveTurnBetweenObservations(t *testing.T) {
 	op := f.beginRestart(true, t0.Add(time.Second))
 	f.step()
 	f.SaveTyped(op.ID, nil, t0.Add(2*time.Second))
-	took := node.Prompt{Hash: model.PromptHash(SavePrompt), At: t0.Add(2500 * time.Millisecond)}
+	took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2500 * time.Millisecond)}
 	saved := withHint(behind(model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(20*time.Second))
 	f.Apply(restartSnap([]node.Prompt{took}, saved), t0.Add(21*time.Second))
 	if step := f.step(); step.Start == nil || step.Op.ID != op.ID {

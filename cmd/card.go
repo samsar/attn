@@ -117,7 +117,7 @@ func editAgentCmd(ctx context.Context, d deps, id string, p model.CardPatch, asJ
 	fmt.Fprintf(tw, "%s\tits card, version %d\n", card.Agent, card.Version)
 	title := card.Title.Value
 	if card.Title.By == model.AuthorClaude {
-		title += " (Claude's)"
+		title += " (" + model.HarnessWordsOf(harnessOf(ctx, c, id)).Word + "'s)"
 	}
 	fmt.Fprintf(tw, "title\t%s%s\n", title, writtenWords(card.Title.Written, d.now()))
 	printCard(tw, card, d.now())

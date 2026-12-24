@@ -282,8 +282,8 @@ func TestRestartAllByEachAgentsHooks(t *testing.T) {
 		t.Fatalf("RestartAll = %+v, %v; want pi's agent alone, saving first", ops, err)
 	}
 	// Only Claude's agent left, its harness without attn's hooks.
-	if _, err := f.RestartAll(model.RestartRequest{}, nextKey(), t0.Add(2*time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != whyNoHooks {
-		t.Errorf("Claude's alone left: %v; want %q", err, whyNoHooks)
+	if _, err := f.RestartAll(model.RestartRequest{}, nextKey(), t0.Add(2*time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != claudes(whyNoHooks) {
+		t.Errorf("Claude's alone left: %v; want %q", err, claudes(whyNoHooks))
 	}
 }
 

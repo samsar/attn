@@ -159,11 +159,11 @@ func TestResumeAfresh(t *testing.T) {
 	}
 	started := f.rec.eventsOf(a.ID, store.EventRunStarted)
 	var p runPayload
-	if len(started) != 1 || json.Unmarshal(started[0].Payload, &p) != nil || !p.Afresh || summary(started[0]) != "a new process: attn started its conversation afresh" {
+	if len(started) != 1 || json.Unmarshal(started[0].Payload, &p) != nil || !p.Afresh || summary(started[0], model.HarnessClaude) != "a new process: attn started its conversation afresh" {
 		t.Errorf("its new process: %+v", started)
 	}
 	resumed := f.rec.eventsOf(a.ID, store.EventResumed)
-	if len(resumed) != 1 || summary(resumed[0]) != "attn's tmux had stopped: attn started it again there; it had no conversation yet" {
+	if len(resumed) != 1 || summary(resumed[0], model.HarnessClaude) != "attn's tmux had stopped: attn started it again there; it had no conversation yet" {
 		t.Errorf("its resume's event: %+v", resumed)
 	}
 	if !strings.Contains(f.logs.String(), `"msg":"resumed an agent in attn's tmux","agent":"`+a.ID+`","run":"`+res.Op.Run+`","fresh":true`) {
@@ -216,7 +216,7 @@ func TestResumeAfreshFindsATranscript(t *testing.T) {
 		t.Errorf("its Claude exited first: %q", a.Detail)
 	}
 	failed := g.rec.eventsOf(AgentID("local", "pid:42:1"), store.EventResumeFailed)
-	if len(failed) != 1 || summary(failed[0]) != "attn couldn't resume its conversation: "+why {
+	if len(failed) != 1 || summary(failed[0], model.HarnessClaude) != "attn couldn't resume its conversation: "+why {
 		t.Errorf("its events: %+v", failed)
 	}
 }
@@ -248,8 +248,8 @@ func TestBeginResumeAfresh(t *testing.T) {
 		t.Errorf("its Claude exited first: %q", a.Detail)
 	}
 	failed := f.rec.eventsOf(AgentID("local", "pid:42:1"), store.EventResumeFailed)
-	if len(failed) != 2 || summary(failed[0]) != "attn couldn't start it again: its folder, /Users/test/projects/pid:42:1, is gone" ||
-		!strings.HasPrefix(summary(failed[1]), "attn couldn't start it again: Claude exited as it started it again") {
+	if len(failed) != 2 || summary(failed[0], model.HarnessClaude) != "attn couldn't start it again: its folder, /Users/test/projects/pid:42:1, is gone" ||
+		!strings.HasPrefix(summary(failed[1], model.HarnessClaude), "attn couldn't start it again: Claude exited as it started it again") {
 		t.Errorf("its events: %+v", failed)
 	}
 }
@@ -270,7 +270,7 @@ func TestResumeAfreshLost(t *testing.T) {
 		t.Errorf("the resume lost: %+v, %v", op, err)
 	}
 	failed := f.rec.eventsOf(AgentID("local", "pid:42:1"), store.EventResumeFailed)
-	if len(failed) != 1 || summary(failed[0]) != "attn couldn't start it again: attn's tmux stopped as it started it again" {
+	if len(failed) != 1 || summary(failed[0], model.HarnessClaude) != "attn couldn't start it again: attn's tmux stopped as it started it again" {
 		t.Errorf("its events: %+v", failed)
 	}
 }

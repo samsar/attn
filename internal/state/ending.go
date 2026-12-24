@@ -51,11 +51,12 @@ const (
 const exitWait = 70 * time.Second
 
 // exitWatch is when judging first found a stopped run whose Claude attn ends
-// still exiting, or a served harness's turn going on, which served says, and
-// whether the log has said it took longer than exitWait.
+// still exiting, or a served harness's turn going on, which served says,
+// whether the log has said it took longer than exitWait, and its harness.
 type exitWatch struct {
 	since        time.Time
 	late, served bool
+	harness      string
 }
 
 // hostsLive reports whether attn hosts a's live run, so its Claude is one attn
@@ -129,14 +130,6 @@ func (s *State) endsAs(a agent, r store.Hosted) bool {
 	return !a.started.Before(r.CreatedAt) && a.started.Before(a.rec.Intent.At)
 }
 
-// an is the "n" "an" takes before harness's word (an OpenCode).
-func an(harness string) string {
-	if harness == model.HarnessOpenCode {
-		return "n"
-	}
-	return ""
-}
-
 // TurnToStop is the turn that req, done or drop with process end under key,
 // would cut short in agent id, for a harness whose turns outlive its
 // process (CapInterrupt), which the caller stops before it acts: an agent
@@ -186,19 +179,19 @@ func (s *State) claudeFor(a agent, p model.ProcessChoice) (claudeFate, error) {
 	case a.run == "":
 		return claudeFate{}, nil
 	case stopping && p == model.ProcessKeep:
-		return claudeFate{}, refuse(ErrEnding, whyCantKeep, model.HarnessWord(a.rec.Harness))
+		return claudeFate{}, &Refusal{Kind: ErrEnding, Reason: fmt.Sprintf(whyCantKeep, model.HarnessWord(a.rec.Harness)), Harness: a.rec.Harness}
 	case stopping:
 		return claudeFate{ending: run}, nil
 	case !hostsLive(a) && p == model.ProcessEnd:
 		where := cmp.Or(a.terminal.Name(), "a terminal of yours")
-		return claudeFate{}, refuse(ErrCantEnd, "attn never ends a%s %s it didn't start: “%s” runs in %s", an(a.rec.Harness), model.HarnessWord(a.rec.Harness), s.view(a).Title, where)
+		return claudeFate{}, refuse(ErrCantEnd, "attn never ends %s it didn't start: “%s” runs in %s", model.HarnessWordsOf(a.rec.Harness).A(), s.view(a).Title, where)
 	case !hostsLive(a):
 		return claudeFate{}, nil
 	case p == model.ProcessKeep:
 		return claudeFate{claude: claudeKept}, nil
 	case p == "":
 		if b := busy(a); b != "" {
-			return claudeFate{}, refuse(ErrWorking, "“%s” %s", s.view(a).Title, b)
+			return claudeFate{}, &Refusal{Kind: ErrWorking, Reason: fmt.Sprintf("“%s” %s", s.view(a).Title, b), Harness: a.rec.Harness}
 		}
 	}
 	return claudeFate{claude: claudeEnded, ends: true, ending: a.runID}, nil
@@ -250,7 +243,7 @@ func (s *State) stillExits(r store.Hosted, now time.Time) {
 	w, seen := s.exits[r.RunID]
 	switch {
 	case !seen:
-		s.exits[r.RunID] = exitWatch{since: now, served: s.harnessCan(r.Harness, model.CapServed)}
+		s.exits[r.RunID] = exitWatch{since: now, served: s.harnessCan(r.Harness, model.CapServed), harness: r.Harness}
 	case w.late || now.Sub(w.since) < exitWait:
 	case w.served:
 		w.late = true
@@ -260,7 +253,7 @@ func (s *State) stillExits(r store.Hosted, now time.Time) {
 	default:
 		w.late = true
 		s.exits[r.RunID] = w
-		s.log.Warn("the Claude attn ended as you archived its agent hasn't exited; resume waits until it has",
+		s.log.Warn("the "+model.HarnessWord(r.Harness)+" attn ended as you archived its agent hasn't exited; resume waits until it has",
 			"agent", r.AgentID, "run", r.RunID, "pid", s.agents[r.AgentID].pid, "waited", now.Sub(w.since).String())
 	}
 }
@@ -278,6 +271,6 @@ func (s *State) exited(run string) {
 	case w.late && w.served:
 		s.log.Info("the turn of an agent you archived that went on in its harness's server has ended", "run", run)
 	case w.late:
-		s.log.Info("the Claude attn ended that hadn't exited has", "run", run)
+		s.log.Info("the "+model.HarnessWord(w.harness)+" attn ended that hadn't exited has", "run", run)
 	}
 }

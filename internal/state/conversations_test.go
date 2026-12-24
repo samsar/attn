@@ -193,12 +193,12 @@ func TestEventSummaries(t *testing.T) {
 		{"future.kind", struct{}{}, "future kind"},
 	}
 	for _, tt := range tests {
-		if got := summary(store.Event{Type: tt.typ, Source: store.SourceYou, Payload: payload(tt.payload)}); got != tt.want {
+		if got := summary(store.Event{Type: tt.typ, Source: store.SourceYou, Payload: payload(tt.payload)}, model.HarnessClaude); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.typ, got, tt.want)
 		}
 	}
 	chief := store.Event{Type: store.EventCard, Source: store.SourceChief, Payload: payload(cardPayload{Version: 4, Fields: []string{model.FieldNeeds}})}
-	if got, want := summary(chief), "the chief of staff wrote on its card: needs from you · version 4"; got != want {
+	if got, want := summary(chief, model.HarnessClaude), "the chief of staff wrote on its card: needs from you · version 4"; got != want {
 		t.Errorf("the chief's write: %q, want %q", got, want)
 	}
 }

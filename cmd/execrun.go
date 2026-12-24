@@ -6,8 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -29,11 +28,9 @@ folder, with its environment. Each pane of attn's tmux runs it as it starts.`,
 	}
 }
 
-// shutdownOf is how a run attn's tmux hosts ends, by its harness: OpenCode's
-// teardown and log flush, or Claude's SessionEnd hooks' budget.
+// shutdownOf is how a run attn's tmux hosts ends: its harness's name in a
+// sentence, and how long its shutdown may take.
 func shutdownOf(harness string, env []string) (string, time.Duration) {
-	if harness == opencode.ID {
-		return "OpenCode", opencode.EndWait
-	}
-	return "Claude", claude.ShutdownWait(env)
+	h := model.HarnessWordsOf(harness)
+	return h.Word, h.ExitWait(env)
 }

@@ -235,7 +235,7 @@ func (f *fixture) restart() {
 		ClaudeConfigDir: "/Users/test/.claude",
 		Hosts:           f.hosts,
 		Harnesses:       harnesses,
-		DefaultHarness:  "claude",
+		DefaultHarness:  harnesses[0].ID,
 		ChiefHome:       f.chiefHome,
 		Scrub:           scrubSecret,
 		Store:           f.rec,
@@ -251,6 +251,13 @@ func (f *fixture) restart() {
 func scrubSecret(s string) (string, int) {
 	return strings.ReplaceAll(s, "sk-secret", "[removed]"), strings.Count(s, "sk-secret")
 }
+
+// claudes is why, one of the reasons that name a harness, as said of Claude's
+// agents.
+func claudes(why string) string { return fmt.Sprintf(why, "Claude") }
+
+// claudesPrompt is the save prompt attn types to Claude's agents.
+var claudesPrompt = SavePrompt("Claude Code", "Claude")
 
 func run(key string, a model.Activity, b model.Because) node.Run {
 	return node.Run{

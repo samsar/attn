@@ -31,6 +31,9 @@ var (
 type Refusal struct {
 	Kind   error
 	Reason string
+	// Harness is the harness of the agent whose process Kind is about, for
+	// ErrWorking and ErrEnding.
+	Harness string
 }
 
 func (r *Refusal) Error() string { return r.Reason }
@@ -211,13 +214,12 @@ func (s *State) admit(id, action string, req model.ActionRequest, key string) (a
 
 // endedRefusal says why v, whose process has ended, can't be resumed here and
 // how to resume its session yourself; without a session it names only the
-// folder, since a fresh claude there would be another agent.
+// folder, since a fresh start there would be another agent.
 func endedRefusal(v model.Agent) string {
-	commands := strings.Join(v.PickUp(), " && ")
 	if v.SessionID == "" {
-		return "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal: " + commands
+		return "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal: " + strings.Join(v.PickUp(), " && ")
 	}
-	return "its process has ended, and attn can't start Claude here; to pick it up, run this in a terminal: " + commands
+	return "its process has ended, and attn can't start " + model.HarnessWordsOf(v.Harness).Word + " here" + v.PickUpWords("")
 }
 
 // replay returns the answer to a request already taken under key, if any.

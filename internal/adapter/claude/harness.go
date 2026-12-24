@@ -143,7 +143,9 @@ func (a *Adapter) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, er
 // terminal modes, saving the conversation) without losing the terminal as
 // a hangup would. The wait assumes the default SessionEnd budget, as attn
 // reads nothing from the environment of a Claude it didn't start.
-func (*Adapter) End() (syscall.Signal, time.Duration) { return syscall.SIGTERM, ShutdownWait(nil) }
+func (*Adapter) End() (syscall.Signal, time.Duration) {
+	return syscall.SIGTERM, model.HarnessWordsOf(ID).ExitWait(nil)
+}
 
 // Carried returns the Claude arguments in argv a resume carries over.
 func (*Adapter) Carried(argv []string) []string { return ResumeArgs(CommandArgs(argv)) }

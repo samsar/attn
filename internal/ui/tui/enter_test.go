@@ -33,7 +33,7 @@ func TestEnterFocusesAndMarksRead(t *testing.T) {
 	open, _ := opens(t, cmd)
 	next, mark := m.Update(open())
 	m = next.(Model)
-	want := terminal.Ref{TTY: "/dev/ttys001", Cwd: "/Users/test/projects/curio", Title: "M5 weekly digest", TitleSource: model.TitleFromAITitle}
+	want := terminal.Ref{TTY: "/dev/ttys001", Cwd: "/Users/test/projects/curio", Title: "M5 weekly digest", TitleSource: model.TitleFromAITitle, Harness: model.HarnessClaude}
 	if len(term.refs) != 1 || term.refs[0] != want {
 		t.Errorf("focused %+v, want %+v", term.refs, want)
 	}

@@ -121,9 +121,9 @@ func runOf(a model.Agent) *runOut {
 func underWay(a model.Agent) string {
 	switch {
 	case a.Restart != nil:
-		return "restart: " + clean(a.Restart.Words())
+		return "restart: " + clean(a.Restart.Words(a.Harness))
 	case a.Move != nil:
-		return "move: " + clean(a.Move.Words())
+		return "move: " + clean(a.Move.Words(a.Harness))
 	}
 	return ""
 }

@@ -339,7 +339,7 @@ func TestJudgeHostingDecides(t *testing.T) {
 			t.Errorf("judged %+v, want nothing resumed", j)
 		}
 		a := f.agent("pid:42:1")
-		if a.State != model.StateNeedsYou || a.Detail != "couldn't resume: "+WhyNoConversation || slices.Contains(a.Actions, model.ActionResume) {
+		if a.State != model.StateNeedsYou || a.Detail != "couldn't resume: "+claudes(whyNoConversation) || slices.Contains(a.Actions, model.ActionResume) {
 			t.Errorf("the agent: %s, %q, actions %v", a.State, a.Detail, a.Actions)
 		}
 	})
@@ -614,7 +614,7 @@ func TestResumeLostWithItsServer(t *testing.T) {
 		t.Errorf("resumed again: in %q, %q", f.columnOf("pid:42:1"), a.Detail)
 	}
 	failed := f.rec.eventsOf(a.ID, store.EventResumeFailed)
-	if len(failed) != 1 || summary(failed[0]) != "attn couldn't resume its conversation: attn's tmux stopped as it resumed it" {
+	if len(failed) != 1 || summary(failed[0], model.HarnessClaude) != "attn couldn't resume its conversation: attn's tmux stopped as it resumed it" {
 		t.Errorf("events %+v", failed)
 	}
 	if !strings.Contains(f.logs.String(), `"cause":"lost"`) {
@@ -1007,7 +1007,7 @@ func TestResumeStarted(t *testing.T) {
 		t.Errorf("the agent: run %s, %s, %q, unread %v", a.RunID, a.State, a.Detail, a.Unread)
 	}
 	events := f.rec.eventsOf(a.ID, store.EventResumed)
-	if len(events) != 1 || summary(events[0]) != "attn's tmux had stopped: attn resumed its conversation there" {
+	if len(events) != 1 || summary(events[0], model.HarnessClaude) != "attn's tmux had stopped: attn resumed its conversation there" {
 		t.Errorf("events %+v", events)
 	}
 	if live := f.liveHosted(); len(live) != 1 || live[0].RunID != res.Op.Run || live[0].AgentID != a.ID || !slices.Equal(live[0].Args, []string{"--model", "opus"}) {
@@ -1041,7 +1041,7 @@ func TestResumeFailed(t *testing.T) {
 		}
 	}
 	events := f.rec.eventsOf(a.ID, store.EventResumeFailed)
-	if len(events) != 1 || summary(events[0]) != "attn couldn't resume its conversation: "+why {
+	if len(events) != 1 || summary(events[0], model.HarnessClaude) != "attn couldn't resume its conversation: "+why {
 		t.Errorf("events %+v", events)
 	}
 	if live := f.liveHosted(); len(live) != 0 {

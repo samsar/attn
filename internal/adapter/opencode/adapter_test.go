@@ -543,6 +543,9 @@ func TestTheHarness(t *testing.T) {
 	if got := strings.Join(harness.Capabilities(a), ","); got != "hooks,transcripts,end,arguments,versions,served,begin,interrupt" {
 		t.Errorf("capabilities %s", got)
 	}
+	if model.HarnessWordsOf(a.ID()).NoReply == "" {
+		t.Error("attn doesn't reply to it, and doesn't say why")
+	}
 	if a.ID() != model.HarnessOpenCode || a.Name() != "OpenCode" {
 		t.Errorf("%s, %s", a.ID(), a.Name())
 	}

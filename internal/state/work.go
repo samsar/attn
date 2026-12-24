@@ -39,14 +39,14 @@ func (s *State) SettleWork(id string, w model.Work, live bool) model.Work {
 	if w.Items == nil {
 		w.Items = []model.WorkItem{}
 	}
-	host := s.opts.NodeID
+	host, harness := s.opts.NodeID, ""
 	if a, err := s.followed(id); err == nil {
-		host = a.rec.Host
+		host, harness = a.rec.Host, a.rec.Harness
 	}
 	for i := range w.Items {
 		it := &w.Items[i]
 		if it.Kind == model.WorkJob {
-			s.settleJob(host, it)
+			s.settleJob(host, harness, it)
 			continue
 		}
 		if !live && it.Status == model.WorkRunning {
@@ -57,13 +57,13 @@ func (s *State) SettleWork(id string, w model.Work, live bool) model.Work {
 	return w
 }
 
-// settleJob fills in job it on host from its own agent: title, status and end
-// time. A job whose agent attn no longer follows can't be told. Callers hold
-// mu.
-func (s *State) settleJob(host string, it *model.WorkItem) {
+// settleJob fills in job it, of an agent of harness on host, from its own
+// agent: title, status and end time. A job whose agent attn no longer follows
+// can't be told. Callers hold mu.
+func (s *State) settleJob(host, harness string, it *model.WorkItem) {
 	id, a, ok := s.agentOfRun(s.keyOn(host, jobRunPrefix+it.ID))
 	if !ok {
-		it.Status, it.Detail = model.WorkUnknown, "Claude doesn't list it"
+		it.Status, it.Detail = model.WorkUnknown, model.HarnessWord(harness)+" doesn't list it"
 		return
 	}
 	v := s.view(a)

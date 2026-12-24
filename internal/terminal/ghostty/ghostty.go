@@ -200,7 +200,8 @@ func ttyOf(ref terminal.Ref) string {
 // directory whose title ends with ref's, and returns that terminal's id.
 func (t Terminal) Focus(ctx context.Context, ref terminal.Ref) (string, error) {
 	if !t.CanFocus(ref) {
-		return "", fmt.Errorf("%s, with no tty, and no directory and title from Claude, to match its terminal by: %w", app, terminal.ErrNotFound)
+		return "", fmt.Errorf("%s, with no tty, and no directory and title from %s, to match its terminal by: %w",
+			app, model.HarnessWordsOf(ref.Harness).Word, terminal.ErrNotFound)
 	}
 	var dir, title string
 	if searchable(ref) {

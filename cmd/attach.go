@@ -650,7 +650,7 @@ func hostedRun(ctx context.Context, d deps, id string) (a model.Agent, seen func
 	case !a.Hosted() && a.Remote():
 		return model.Agent{}, nil, fmt.Errorf("%s runs on %s in a terminal there, which attn can't enter: attn attach opens the agents attn starts", id, a.Host)
 	case !a.Hosted() && a.Kind == model.KindBackground && a.Terminal == "":
-		return model.Agent{}, nil, fmt.Errorf("%s runs in Claude's background, and no terminal attn can find shows it: %s", id, opensInBackground(a))
+		return model.Agent{}, nil, fmt.Errorf("%s %s%s", id, model.HarnessWordsOf(a.Harness).Background, opensInBackground(a))
 	case !a.Hosted():
 		return model.Agent{}, nil, fmt.Errorf("%s isn't an agent attn started (it runs %s); attn attach opens those attn new starts", id, whereWords(a))
 	}
@@ -663,17 +663,18 @@ func hostedRun(ctx context.Context, d deps, id string) (a model.Agent, seen func
 	return a, seen, nil
 }
 
-// jobPattern is the shape of a background session's id, as Claude's API
-// documents it.
-var jobPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-// opensInBackground says what opens a background session in a terminal:
-// claude attach on its id, or claude agents when the daemon gave none.
+// opensInBackground ends a sentence on a, a background session no terminal
+// shows, with the command that opens it in one, or lists it; "" when attn knows
+// none.
 func opensInBackground(a model.Agent) string {
-	if !jobPattern.MatchString(a.Job) {
-		return "claude agents lists it"
+	o := model.HarnessWordsOf(a.Harness).OpensUnshown(a)
+	switch {
+	case o.Command == "":
+		return ""
+	case o.Folder != "":
+		o.Command = strings.Join(a.PickUp(), " && ")
 	}
-	return "claude attach " + a.Job + " opens it"
+	return ": " + o.Command + " " + o.Does + " it"
 }
 
 // whereWords says where an agent attn didn't start runs: its terminal and

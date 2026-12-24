@@ -77,6 +77,7 @@ linters:
             - "!**/internal/api/apitest/**"
             - "!**/internal/store/sqlite/sqlitetest/**"
             - "!**/internal/termtest/**"
+            - "!**/internal/model/modeltest/**"
             - "!**/internal/node/nodetest/**"
             - "!**/internal/adapter/adaptertest/**"
             - "!**/internal/provider/providertest/**"
@@ -95,6 +96,8 @@ linters:
               desc: sqlitetest is test support; the daemon opens the store through internal/store/sqlite
             - pkg: github.com/samsar/attn/internal/termtest
               desc: termtest is test support; it replays what a terminal was sent
+            - pkg: github.com/samsar/attn/internal/model/modeltest
+              desc: modeltest adds a made-up harness to the table; production code must never hold it
             - pkg: github.com/samsar/attn/internal/node/nodetest
               desc: nodetest is the node contract's test; production code reaches nodes through internal/node
             - pkg: github.com/samsar/attn/internal/adapter/adaptertest

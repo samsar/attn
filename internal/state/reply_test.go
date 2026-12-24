@@ -70,7 +70,7 @@ func (f *fixture) replyEventsOf() []string {
 	events := f.rec.eventsOf(f.agent(replyRun).ID, store.EventReplySent, store.EventReplyDelivered, store.EventReplyUnconfirmed, store.EventReplyFailed)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
-		out = append(out, string(e.Source)+" "+summary(e))
+		out = append(out, string(e.Source)+" "+summary(e, model.HarnessClaude))
 	}
 	return out
 }
@@ -281,9 +281,9 @@ func TestReplyAnotherPrompt(t *testing.T) {
 		hash string
 		says string
 	}{
-		{"another prompt", model.PromptHash("left typed yes"), whyAnother},
-		{"no hash", "", whyOldHook},
-		{"unreadable", model.PromptUnreadable, whyUnreadable},
+		{"another prompt", model.PromptHash("left typed yes"), claudes(whyAnother)},
+		{"no hash", "", claudes(whyOldHook)},
+		{"unreadable", model.PromptUnreadable, claudes(whyUnreadable)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := replyFixture(t)
@@ -316,7 +316,7 @@ func TestReplyTimesOut(t *testing.T) {
 		text    string
 		command bool
 		says    string
-	}{{"yes", false, whyTimedOut}, {"/compact", true, whyCommand}} {
+	}{{"yes", false, claudes(whyTimedOut)}, {"/compact", true, claudes(whyCommand)}} {
 		t.Run(tt.text, func(t *testing.T) {
 			f := replyFixture(t)
 			a := f.agent(replyRun)
@@ -352,8 +352,8 @@ func TestReplyRunEnded(t *testing.T) {
 	snap := withReplyHooks(snapshot())
 	snap.Health = withClaude(snap.Health, func(c *node.HarnessHealth) { c.LastSuccess = t0.Add(3 * time.Second) })
 	f.Apply(snap, t0.Add(3*time.Second))
-	if op, _ := f.Operation(b.Op.ID); op.State != model.OperationUnconfirmed || op.Detail != whyEnded {
-		t.Errorf("%+v, want unconfirmed saying %q", op, whyEnded)
+	if op, _ := f.Operation(b.Op.ID); op.State != model.OperationUnconfirmed || op.Detail != claudes(whyEnded) {
+		t.Errorf("%+v, want unconfirmed saying %q", op, claudes(whyEnded))
 	}
 }
 
@@ -396,7 +396,7 @@ func TestReplyAcrossARestart(t *testing.T) {
 	if !f.Expire(late.Deadline.Add(time.Minute)) {
 		t.Error("not expired after the first poll")
 	}
-	if op, _ := f.Operation(late.ID); op.State != model.OperationUnconfirmed || op.Detail != whyTimedOut {
+	if op, _ := f.Operation(late.ID); op.State != model.OperationUnconfirmed || op.Detail != claudes(whyTimedOut) {
 		t.Errorf("past its wait: %+v", op)
 	}
 }

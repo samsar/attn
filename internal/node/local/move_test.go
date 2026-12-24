@@ -12,7 +12,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
@@ -115,7 +114,7 @@ func TestEnd(t *testing.T) {
 	}{
 		{"at once", []platform.Proc{{PID: 4242, Start: began}}, 0, key, nil, 1, 0},
 		{"after its shutdown", []platform.Proc{{PID: 4242, Start: began}}, 30 * time.Second, key, nil, 1, 30 * time.Second},
-		{"never", []platform.Proc{{PID: 4242, Start: began}}, -1, key, node.ErrNotExited, 1, claude.ShutdownWait(nil)},
+		{"never", []platform.Proc{{PID: 4242, Start: began}}, -1, key, node.ErrNotExited, 1, model.HarnessWordsOf("claude").ExitWait(nil)},
 		{"gone already", nil, 0, key, nil, 0, 0},
 		{"its pid another's", []platform.Proc{{PID: 4242, Start: began.Add(time.Minute)}}, 0, key, nil, 0, 0},
 		{"no process's key", []platform.Proc{{PID: 4242, Start: began}}, 0, "bg:4242", node.ErrNoRun, 0, 0},
