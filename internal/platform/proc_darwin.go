@@ -35,10 +35,9 @@ func ProcInfo(pid int) (Proc, error) {
 	return p, nil
 }
 
-// Processes lists every process in one sysctl (kern.proc.all), about
-// 0.3 ms for 900 processes. TTY is left empty, since it would take a stat
-// each.
-func Processes() ([]Proc, error) {
+// processes lists every process in one sysctl (kern.proc.all), about
+// 0.3 ms for 900 processes.
+func processes() ([]Proc, error) {
 	kps, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, fmt.Errorf("list the processes: %w", err)

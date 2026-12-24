@@ -11,7 +11,8 @@ import (
 // far as /proc lets this user read them (empty on a system without one):
 // its executable (a deleted one by its old path), and its argv[0] where
 // that is absolute, which an emulator (Rosetta, QEMU) leaves as it was
-// where it takes the executable's place.
+// where it takes the executable's place. It lists every process in the tests' attn
+// too, unlike Processes: what a process still runs isn't to be deleted.
 func RunFiles() map[int][]string {
 	out := map[int][]string{}
 	entries, err := os.ReadDir("/proc")

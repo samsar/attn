@@ -57,6 +57,12 @@ type Proc struct {
 	Dead bool
 }
 
+// Processes lists every process, without TTY, which would take a stat each. The
+// attn that the end-to-end tests build lists theirs alone (proc_e2e.go).
+func Processes() ([]Proc, error) { return list() }
+
+var list = processes
+
 // Usage is what a process has used since it started.
 type Usage struct {
 	// CPU is user plus system time, including waited-for children (added

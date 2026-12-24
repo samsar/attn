@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -116,15 +114,8 @@ func TestTheUserManagersRuntimeDir(t *testing.T) {
 // login shell, returning its handshake's node id, or the dial's error.
 func dialWith(t *testing.T, h home.Home, sd *systemd, login func(context.Context) ([]string, error)) (string, error) {
 	t.Helper()
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW,
-			Log: slog.New(slog.DiscardHandler), StartTimeout: 5 * time.Second, systemd: sd, loginEnv: login})
-		outW.Close()
-	}()
-	stream, _, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
+	piped, done := dialPiped(t, DialOptions{Home: h, StartTimeout: 5 * time.Second, systemd: sd, loginEnv: login})
+	stream, _, err := wire.AfterLine(t.Context(), piped, 10*time.Second)
 	if err != nil {
 		return "", err
 	}

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -677,20 +676,8 @@ func TestEnterFindsAttachTypedInGhostty(t *testing.T) {
 // a process by its file's name.
 func copyAs(t *testing.T, src, dir, name string) string {
 	t.Helper()
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
 	path := filepath.Join(dir, name)
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, cerr := io.Copy(out, in)
-	if err := errors.Join(cerr, out.Close()); err != nil {
-		t.Fatal(err)
-	}
+	copyFile(t, src, path)
 	return path
 }
 

@@ -10,7 +10,9 @@ package e2e
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,7 +119,17 @@ func TestMain(m *testing.M) {
 	if err := moveHome(homeDir); err != nil {
 		panic(err)
 	}
+	// Nor is a node that a test starts kept by your systemd, which would start it again
+	// for good once the test has killed it, or taken for one that is, where a unit of
+	// systemd's runs the tests.
+	run := filepath.Join(homeDir, "run")
+	if err := errors.Join(os.Mkdir(run, 0o700), os.Setenv("XDG_RUNTIME_DIR", run), os.Unsetenv("INVOCATION_ID")); err != nil {
+		panic(err)
+	}
 	if refusals, err = os.MkdirTemp("", "attn-e2e-refused"); err != nil {
+		panic(err)
+	}
+	if err := beginOurs(); err != nil {
 		panic(err)
 	}
 	// Likewise OpenCode's config and database, and Codex's home, which install,
@@ -149,6 +162,7 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 	os.RemoveAll(refusals)
+	os.Remove(ours)
 	os.RemoveAll(filepath.Dir(shell))
 	os.RemoveAll(ocDir)
 	os.RemoveAll(homeDir)
@@ -618,20 +632,74 @@ func buildVersion(t *testing.T, path, version, launchctl string) {
 // goBuild builds the attn that a test runs on this machine, at path, with the
 // build tags tags, none where empty. It refuses to run where a harness's folder
 // is your own (main_e2e.go), and a test in which it did fails, however it was
-// started. An attn built for Linux, to run in a container, has a home of its own
-// there and doesn't refuse.
+// started. It finds no process but the tests' own (internal/platform's
+// proc_e2e.go). An attn built for Linux, to run in a container, has a home of its
+// own there and doesn't refuse, and all it finds there is the test's.
 func goBuild(t *testing.T, path, tags, ldflags string) {
 	t.Helper()
-	ldflags = fmt.Sprintf("%s -X 'main.refusedNote=%s'", ldflags, refusedNote(path))
+	ldflags = fmt.Sprintf("%s -X 'main.refusedNote=%s' -X 'github.com/samsar/attn/internal/platform.testRun=%s'", ldflags, refusedNote(path), ours)
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", strings.TrimSuffix("e2e,"+tags, ","), "-o", path, "-ldflags", ldflags, "github.com/samsar/attn")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build attn: %v\n%s", err, out)
+	}
+	if err := runsOurs(path); err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if why := refusal(t, path); why != "" {
 			t.Error(why)
 		}
 	})
+}
+
+// ours is a file that tells the attn under test which processes are the tests':
+// the test process's pid and start, then the programs made for them to run (runsOurs).
+var ours string
+
+func beginOurs() error {
+	f, err := os.CreateTemp("", "attn-e2e-ours")
+	if err != nil {
+		return err
+	}
+	ours = f.Name()
+	self, err := os.Executable()
+	start, serr := platform.ProcStart(os.Getpid())
+	_, werr := fmt.Fprintln(f, os.Getpid(), start.UnixMicro())
+	return errors.Join(err, serr, werr, f.Close(), runsOurs(self))
+}
+
+// runsOurs says that what runs program is the tests', even where nothing of theirs
+// began it, as an agent in attn's tmux. Name only a program that the tests built or
+// copied themselves, never one that others run too, such as the installed tmux or
+// /bin/sh: what you begin with it meanwhile would count as the tests'.
+func runsOurs(program string) error {
+	program, err := filepath.EvalSymlinks(program) // as the system names it
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(ours, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, program)
+	return errors.Join(err, f.Close())
+}
+
+// findsOursAlone fails the test unless the attn at bin is one that finds no process
+// but the tests' (goBuild): any other would find the agents you run.
+func findsOursAlone(t *testing.T, bin string) {
+	t.Helper()
+	info, err := buildinfo.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool {
+		return s.Key == "-ldflags" && strings.Contains(s.Value, "platform.testRun="+ours+"'")
+	}) || !slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool {
+		return s.Key == "-tags" && slices.Contains(strings.Split(s.Value, ","), "e2e")
+	}) {
+		t.Fatalf("%s would find the agents you run: build it with goBuild, and with no -trimpath in GOFLAGS, which hides how it was built", bin)
+	}
 }
 
 // refusals is the folder where each attn that goBuild built says why it refused
@@ -643,7 +711,7 @@ func refusedNote(path string) string {
 }
 
 // refusal is why the attn that goBuild built at path last refused to run, "" where
-// it hasn't since this was asked.
+// it hasn't since this was asked. A note left empty is a refusal too.
 func refusal(t *testing.T, path string) string {
 	t.Helper()
 	why, err := os.ReadFile(refusedNote(path))
@@ -653,8 +721,10 @@ func refusal(t *testing.T, path string) string {
 	if err := errors.Join(err, os.Remove(refusedNote(path))); err != nil {
 		t.Fatal(err)
 	}
-	return string(why)
+	return cmp.Or(string(why), emptyNote)
 }
+
+const emptyNote = "it didn't get to say why\n"
 
 // refusedSince is what no test has asked for: why an attn that outlived its test
 // refused to run.
@@ -669,7 +739,7 @@ func refusedSince() string {
 		if err != nil {
 			why = []byte(err.Error() + "\n")
 		}
-		out.Write(why)
+		out.WriteString(cmp.Or(string(why), emptyNote))
 	}
 	return out.String()
 }
@@ -907,6 +977,7 @@ func stopDaemonAtEnd(t *testing.T, h home.Home) {
 
 func attn(t *testing.T, bin string, env []string, args ...string) (string, int) {
 	t.Helper()
+	findsOursAlone(t, bin)
 	cmd := exec.CommandContext(t.Context(), bin, args...)
 	cmd.Env = env
 	var out bytes.Buffer

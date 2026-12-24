@@ -284,6 +284,8 @@ func installVersion(t *testing.T, self, dir, version string) {
 	}
 	if err := os.Link(self, file); err != nil {
 		copyFile(t, self, file)
+	} else if err := runsOurs(file); err != nil {
+		t.Fatal(err)
 	}
 	next := filepath.Join(dir, ".claude-next")
 	if err := os.Symlink(file, next); err != nil {
@@ -294,7 +296,7 @@ func installVersion(t *testing.T, self, dir, version string) {
 	}
 }
 
-// copyFile copies from to to, as an executable.
+// copyFile copies from to to, as an executable of the tests' (runsOurs).
 func copyFile(t *testing.T, from, to string) {
 	t.Helper()
 	src, err := os.Open(from)
@@ -307,7 +309,7 @@ func copyFile(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 	_, cerr := io.Copy(dst, src)
-	if err := errors.Join(cerr, dst.Close()); err != nil {
+	if err := errors.Join(cerr, dst.Close(), runsOurs(to)); err != nil {
 		t.Fatal(err)
 	}
 }

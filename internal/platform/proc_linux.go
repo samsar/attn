@@ -44,9 +44,8 @@ func ProcInfo(pid int) (Proc, error) {
 	return p, nil
 }
 
-// Processes lists every process in /proc, read as ProcInfo does but
-// without TTY, which would take a stat each.
-func Processes() ([]Proc, error) {
+// processes lists every process in /proc, read as ProcInfo does but for TTY.
+func processes() ([]Proc, error) {
 	boot, err := bootTime()
 	if err != nil {
 		return nil, err

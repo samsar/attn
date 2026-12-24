@@ -90,7 +90,7 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 // find your harnesses' folders. Those listed build for Linux, to run in a
 // container, or ask go a question.
 func TestOnlyGoBuildBuildsAttn(t *testing.T) {
-	runGo := []string{"goBuild", "moveHome", "build", "buildForLinux", "newExeBox", "linuxClaude", "TestTheAttnYouRunHasNoGuard"}
+	runGo := []string{"goBuild", "moveHome", "build", "buildForLinux", "newExeBox", "linuxClaude", "TestTheAttnYouRunHasNoGuard", "TestTheAttnYouRunFindsAllProcesses"}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

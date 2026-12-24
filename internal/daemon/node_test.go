@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -226,6 +227,26 @@ type pipeStream struct {
 	io.WriteCloser
 }
 
+// dialPiped runs DialStdio with opts, this test binary the node it starts, over the
+// stream it returns. The user manager is opts', else one that keeps nothing: never
+// this machine's, which would keep a copy of the tests. Once the dial is over,
+// whoever still talks to it gets its error too.
+func dialPiped(t *testing.T, opts DialOptions) (pipeStream, <-chan error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	opts.Executable, opts.Stdin, opts.Stdout, opts.Log = os.Args[0], inR, outW, slog.New(slog.DiscardHandler)
+	opts.systemd = cmp.Or(opts.systemd, &systemd{})
+	done := make(chan error, 1)
+	go func() {
+		err := DialStdio(t.Context(), opts)
+		done <- err
+		outW.CloseWithError(err)
+		inR.CloseWithError(err)
+	}()
+	return pipeStream{Reader: outR, WriteCloser: inW}, done
+}
+
 // dial runs DialStdio for h, starting this test binary as its node if none
 // answers, until the returned stream is closed. The stream begins just
 // after attn's line, which must come first.
@@ -237,15 +258,8 @@ func dial(t *testing.T, h home.Home) (io.ReadWriteCloser, <-chan error) {
 // dialLogin is dial with login as the user's login shell.
 func dialLogin(t *testing.T, h home.Home, login func(context.Context) ([]string, error)) (io.ReadWriteCloser, <-chan error) {
 	t.Helper()
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		done <- DialStdio(t.Context(), DialOptions{Home: h, Executable: os.Args[0], Stdin: inR, Stdout: outW, Log: slog.New(slog.DiscardHandler),
-			loginEnv: login})
-		outW.Close()
-	}()
-	stream, skipped, err := wire.AfterLine(t.Context(), pipeStream{Reader: outR, WriteCloser: inW}, 10*time.Second)
+	piped, done := dialPiped(t, DialOptions{Home: h, loginEnv: login})
+	stream, skipped, err := wire.AfterLine(t.Context(), piped, 10*time.Second)
 	if err != nil || skipped != 0 {
 		t.Errorf("attn's line: skipped %d, %v", skipped, err)
 	}

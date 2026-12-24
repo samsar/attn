@@ -93,6 +93,7 @@ test:
 # with go build.
 .PHONY: test-e2e
 test-e2e:
+	$(GO) test -count=1 -tags=e2e -run '^(TestProcessesAreTheTestsOwn|TestTheProgramUnderRosetta)$$' ./internal/platform
 	$(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e ./test/e2e/...
 
 ## test-linux: make test and make test-e2e in Linux containers, arm64 and amd64 (test-linux-<arch> for one); needs Docker

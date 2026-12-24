@@ -60,6 +60,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeNodeEnv) != "" {
 		os.Exit(runFakeNode())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "node" {
+		// It would run the tests again, and each run start the next. No failure, or
+		// systemd would start it anew.
+		fmt.Fprintln(os.Stderr, "the tests, started as a node without "+fakeNodeEnv+": not running them again")
+		os.Exit(0)
+	}
 	// Every harness's things are in a home of the tests' own.
 	dir, err := os.MkdirTemp("", "attn-daemon")
 	if err != nil {

@@ -17,8 +17,8 @@ func ProcInfo(int) (Proc, error) {
 	return Proc{}, errors.ErrUnsupported
 }
 
-// Processes is supported only on macOS and Linux.
-func Processes() ([]Proc, error) {
+// processes is supported only on macOS and Linux.
+func processes() ([]Proc, error) {
 	return nil, errors.ErrUnsupported
 }
 

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -234,21 +233,7 @@ func sessionHeld(database, session string) bool {
 func openCodeBin(t *testing.T, self, attn string) string {
 	t.Helper()
 	dir := t.TempDir()
-	src, err := os.Open(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(filepath.Join(dir, "opencode"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		t.Fatal(err)
-	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
+	copyAs(t, self, dir, "opencode")
 	if err := os.Symlink(attn, filepath.Join(dir, "attn")); err != nil {
 		t.Fatal(err)
 	}
