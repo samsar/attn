@@ -402,7 +402,7 @@ func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
 		a.noteServer(e)
 		return e, false
 	}
-	a.noteServer(e)
+	server, served := a.noteServer(e)
 	if e.Event == EventCreated && e.Parent != "" && e.Parent != e.SessionID {
 		a.parents[e.SessionID], a.learned[e.SessionID] = e.Parent, e.Parent
 	}
@@ -412,8 +412,8 @@ func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
 	if root := a.rootOf(e.SessionID); root != e.SessionID {
 		e.SessionID, e.Subagent = root, true
 	}
-	if key, _, _, ok := reporter(e); ok {
-		a.servedBy[e.SessionID] = key
+	if served {
+		a.servedBy[e.SessionID] = server
 	}
 	return e, true
 }
@@ -459,6 +459,7 @@ func (a *Adapter) tuiOf(e model.HookEvent) *tui {
 		if !ok || (e.PID != 0 && pid != e.PID) {
 			continue
 		}
+		key = knownAs(a.tuis, key, pid, start)
 		t := a.tuis[key]
 		if t == nil {
 			t = &tui{key: key, pid: pid, start: start}
@@ -474,15 +475,36 @@ func (a *Adapter) tuiOf(e model.HookEvent) *tui {
 	return nil
 }
 
-// noteServer records the server that ran e's hook. Callers hold mu.
-func (a *Adapter) noteServer(e model.HookEvent) {
+// noteServer records the server that ran e's hook, and returns its key;
+// false if e names none. Callers hold mu.
+func (a *Adapter) noteServer(e model.HookEvent) (string, bool) {
 	key, pid, start, ok := reporter(e)
 	if !ok {
-		return
+		return "", false
 	}
+	key = knownAs(a.servers, key, pid, start)
 	if _, known := a.servers[key]; !known {
 		a.servers[key] = &server{key: key, pid: pid, start: start}
 	}
+	return key, true
+}
+
+// knownAs maps key, the process pid begun at start as a hook named it, to
+// the key known holds that process under, if any: the same pid, its start
+// within platform.StartSlack. Each hook reads the start itself, and on Linux
+// two readings of one process can differ by a hundredth of a second. A
+// process given the pid since began later than that: the first had begun,
+// reported and ended, and every other pid had been used.
+func knownAs[P any](known map[string]P, key string, pid int, start time.Time) string {
+	if _, ok := known[key]; ok {
+		return key
+	}
+	for k := range known {
+		if p, s, ok := node.ParseProcessKey(k); ok && p == pid && s.Sub(start).Abs() <= platform.StartSlack {
+			return k
+		}
+	}
+	return key
 }
 
 // reporter is the hook's parent process: the OpenCode TUI or server that
@@ -608,6 +630,9 @@ func (a *Adapter) prune() {
 			t.missed = true
 		default:
 			delete(a.tuis, key)
+			// Dropped at a look whose read failed, then named by another
+			// start in its closing report, it is still the TUI that went.
+			key = knownAs(a.gone, key, t.pid, t.start)
 			a.gone[key] = model.ExitVanished
 			if t.closing {
 				a.gone[key] = model.ExitOnPurpose

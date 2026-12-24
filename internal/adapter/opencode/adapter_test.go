@@ -58,6 +58,13 @@ func (p *procs) args(pid int) ([]string, error) {
 	return argv, nil
 }
 
+// begin has pid be a process begun at start, whichever had it before gone.
+func (p *procs) begin(pid int, start time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.start[pid] = start
+}
+
 // end makes pid's process exit.
 func (p *procs) end(pid int) {
 	p.mu.Lock()
@@ -369,6 +376,132 @@ func TestAClosingReportAsItsTUIExits(t *testing.T) {
 	a.Take(closing(902))
 	if got := observe(t, a).Exits["opencode:ses_fakefail0004"]; got != model.ExitOnPurpose {
 		t.Errorf("its closing report came after an observation found it gone: exit %q", got)
+	}
+}
+
+// Two hooks of one TUI may name it by starts a hundredth of a second apart,
+// as on Linux, where each reads the start itself: it is one TUI, under the
+// key it was first known by, and whichever its closing report names, its
+// session ends on purpose at the first look after it exits.
+func TestATUINamedByTwoStarts(t *testing.T) {
+	path, _ := openCodeDB(t)
+	later := node.ProcessKey(901, tuiStart.Add(10*time.Millisecond))
+	for name, tt := range map[string]struct{ first, then, closes string }{
+		"closing as first named":                 {tuiKey, later, tuiKey},
+		"closing as named next":                  {tuiKey, later, later},
+		"the later start first":                  {later, tuiKey, later},
+		"the later start first, closing as next": {later, tuiKey, tuiKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, p := testAdapter(t, path, nil)
+			tuiShows(a, tt.first, "ses_fakedone0002")
+			tuiShows(a, tt.then, "ses_fakedone0002")
+			obs := observe(t, a)
+			if len(obs.Runs) != 1 || obs.Runs[0].Pane.Key != tt.first || a.Reporting().TUIs != 1 {
+				t.Errorf("reported twice: %v, reporting %+v; want one TUI, %s", runStrings(obs.Runs), a.Reporting(), tt.first)
+			}
+			tuiCloses(a, tt.closes)
+			p.end(901)
+			if obs := observe(t, a); len(obs.Runs) != 0 || obs.Exits["opencode:ses_fakedone0002"] != model.ExitOnPurpose {
+				t.Errorf("once it exited: %v, exits %v; want its session ended on purpose", runStrings(obs.Runs), obs.Exits)
+			}
+		})
+	}
+}
+
+// A TUI found gone at a look whose database read failed, its closing report
+// still coming, is the one that report names, by whichever start: its
+// session ends on purpose.
+func TestAClosingReportAfterAFailedRead(t *testing.T) {
+	for name, closes := range map[string]string{"as first named": tuiKey, "by another start": node.ProcessKey(901, tuiStart.Add(10*time.Millisecond))} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := openCodeDB(t)
+			a, p := testAdapter(t, path, nil)
+			tuiShows(a, tuiKey, "ses_fakedone0002")
+			observe(t, a)
+			p.end(901)
+			observe(t, a) // one more look, for its closing report
+			if err := os.Rename(path, path+".aside"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Observe(t.Context()); !errors.Is(err, ErrNoDatabase) || a.Reporting().TUIs != 0 {
+				t.Fatalf("the look that drops it: %v, reporting %+v; want ErrNoDatabase and no TUI", err, a.Reporting())
+			}
+			if err := os.Rename(path+".aside", path); err != nil {
+				t.Fatal(err)
+			}
+			tuiCloses(a, closes)
+			if got := observe(t, a).Exits["opencode:ses_fakedone0002"]; got != model.ExitOnPurpose {
+				t.Errorf("its closing report came after: exit %q", got)
+			}
+		})
+	}
+}
+
+// A TUI under a pid another had, begun past platform.StartSlack after it, is
+// a TUI of its own: the first one's session ends, and its own shows.
+func TestATUIUnderAPidUsedAgain(t *testing.T) {
+	path, _ := openCodeDB(t)
+	a, p := testAdapter(t, path, nil)
+	tuiShows(a, tuiKey, "ses_fakedone0002")
+	observe(t, a)
+	tuiCloses(a, tuiKey)
+	start := tuiStart.Add(platform.StartSlack + 10*time.Millisecond)
+	p.begin(901, start)
+	again := node.ProcessKey(901, start)
+	tuiShows(a, again, "ses_fakefail0004")
+	obs := observe(t, a)
+	if len(obs.Runs) != 1 || obs.Runs[0].Key != "opencode:ses_fakefail0004" || obs.Runs[0].Pane.Key != again {
+		t.Errorf("under the pid used again: %v, want ses_fakefail0004 in %s", runStrings(obs.Runs), again)
+	}
+	if got := obs.Exits["opencode:ses_fakedone0002"]; got != model.ExitOnPurpose {
+		t.Errorf("the first one's session: exit %q", got)
+	}
+}
+
+// One server named by two starts is one server, so the only one: it serves a
+// session whose events none has passed. Beside a second one, it still serves
+// the session whose event named it by its other start.
+func TestAServerNamedByTwoStarts(t *testing.T) {
+	path, _ := openCodeDB(t)
+	a, p := testAdapter(t, path, nil)
+	later := node.ProcessKey(950, tuiStart.Add(10*time.Millisecond))
+	a.Take(withReporter(ServerReport(time.Now()), later))
+	a.Take(withReporter(model.HookEvent{V: 1, Harness: ID, Event: EventExecutionStarted, At: time.Now(), SessionID: "ses_fakebusy0001"}, later))
+	if n := a.Reporting().Servers; n != 1 {
+		t.Errorf("%d servers reporting, want 1", n)
+	}
+	serves := func(session string) {
+		t.Helper()
+		if pid, start, ok := a.Server(session); !ok || pid != 950 || !start.Equal(tuiStart) {
+			t.Errorf("the server of %s: %d, %s, %v; want 950 as first named", session, pid, start, ok)
+		}
+	}
+	serves("ses_fakedone0002")
+	p.begin(951, tuiStart)
+	a.Take(withReporter(ServerReport(time.Now()), node.ProcessKey(951, tuiStart)))
+	if n := a.Reporting().Servers; n != 2 {
+		t.Errorf("%d servers reporting beside a second one, want 2", n)
+	}
+	serves("ses_fakebusy0001")
+}
+
+// A server under a pid another had, begun past platform.StartSlack after it,
+// is a server of its own: it serves the sessions whose events it passes, and
+// the first one goes.
+func TestAServerUnderAPidUsedAgain(t *testing.T) {
+	path, _ := openCodeDB(t)
+	a, p := testAdapter(t, path, nil) // whose 950 has reported
+	start := tuiStart.Add(platform.StartSlack + 10*time.Millisecond)
+	p.begin(950, start)
+	again := node.ProcessKey(950, start)
+	a.Take(withReporter(model.HookEvent{V: 1, Harness: ID, Event: EventExecutionStarted, At: time.Now(), SessionID: "ses_fakebusy0001"}, again))
+	if pid, began, ok := a.Server("ses_fakebusy0001"); !ok || pid != 950 || !began.Equal(start) {
+		t.Errorf("its server: %d, %s, %v; want 950 begun %s", pid, began, ok, start)
+	}
+	observe(t, a)
+	if n := a.Reporting().Servers; n != 1 {
+		t.Errorf("%d servers reporting once the first has gone, want 1", n)
 	}
 }
 
