@@ -89,9 +89,11 @@ func TestErrandOnOpening(t *testing.T) {
 	if got := decode[model.AgentDetail](t, c.do(t, http.MethodGet, "/v1/agents/"+id, nil), "application/json"); got.Agent.Unread {
 		t.Error("the chief's write made the agent unread")
 	}
-	if w := c.node.watchedCalls(); len(w) < 2 || !w[0] || w[len(w)-1] {
-		t.Errorf("watched %v: want the node watched while the errand was due, then not", w)
-	}
+	// The runner lets go of the watch on its next look, after the errand reads as done.
+	waitFor(t, func() bool {
+		w := c.node.watchedCalls()
+		return len(w) >= 2 && w[0] && !w[len(w)-1]
+	})
 }
 
 // The pause shows on GET /v1/chief and GET /v1/chief/errands; chief: off
