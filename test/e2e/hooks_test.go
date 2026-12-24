@@ -34,7 +34,7 @@ func TestHooks(t *testing.T) {
 	h := shortHome(t)
 	configDir := t.TempDir()
 	settingsPath := filepath.Join(configDir, "settings.json")
-	original, err := os.ReadFile("../../internal/adapter/claude/settings/testdata/settings.json")
+	original, err := os.ReadFile("../../internal/hookfile/testdata/settings.json")
 	if err != nil {
 		t.Fatal(err)
 	}

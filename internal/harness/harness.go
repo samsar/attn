@@ -82,6 +82,14 @@ type Hooked interface {
 	Rules() Rules
 }
 
+// Approved is a Hooked harness that runs no hook until you approve it.
+type Approved interface {
+	// HooksWaiting is what you do before the harness runs attn's hooks, which
+	// are in it; "" where it runs them or has none. HooksInstalled is false
+	// while they wait.
+	HooksWaiting() string
+}
+
 // Rules says how a node merges what a harness's hooks say with what its
 // observations show. Each flag is false for a harness that doesn't behave
 // as it says.

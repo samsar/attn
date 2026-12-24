@@ -87,6 +87,47 @@ func TestAHostRunsLoginEnvironment(t *testing.T) {
 	})
 }
 
+// A run starts with what its harness needs beside the environment it would
+// have, worked out from that: a host's, from its login shell's, and this
+// Mac's, from the one its spec carries.
+func TestARunGetsWhatItsHarnessNeeds(t *testing.T) {
+	complete := func(id string, env []string) []string {
+		if slices.Contains(env, "KEYRING=system") {
+			return env
+		}
+		return append(slices.Clip(env), "KEYRING=file-for-"+id)
+	}
+	for _, tt := range []struct {
+		name        string
+		login, spec []string
+		want        []string
+	}{
+		{"on a host", []string{"HOME=/home/dev"}, []string{"KEYRING=system"}, []string{"HOME=/home/dev", "KEYRING=file-for-claude"}},
+		{"on a host that has it", []string{"KEYRING=system"}, nil, []string{"KEYRING=system"}},
+		{"on this Mac", nil, []string{"HOME=/Users/test"}, []string{"HOME=/Users/test", "KEYRING=file-for-claude"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rt := &fakeRuntime{}
+				rt.host(tmux.Session{ID: "r-1", PID: 42})
+				opts := Options{Runtime: rt, Complete: complete}
+				if tt.login != nil {
+					opts.Served = &Served{LoginEnv: func(context.Context) ([]string, error) { return tt.login, nil }}
+				}
+				n := startWith(t, &fakeObserver{auths: []harness.Auth{{}}}, opts)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if _, err := n.Start(ctx, node.RunSpec{ID: "r-1", Harness: "claude", Dir: t.TempDir(), Env: tt.spec}); err != nil {
+					t.Fatal(err)
+				}
+				if len(rt.created) != 1 || !slices.Equal(rt.created[0].Env, tt.want) {
+					t.Errorf("started %+v, want it in %q", rt.created, tt.want)
+				}
+			})
+		})
+	}
+}
+
 // This Mac's node starts a run in the environment its spec carries, in
 // any folder (the daemon checked it), and never asks whether a harness is
 // signed in.

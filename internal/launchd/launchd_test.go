@@ -60,7 +60,7 @@ func newAgent(t *testing.T, f *fakeLaunchctl) *Agent {
 
 var spec = Spec{
 	Program: "/opt/homebrew/bin/attn", Home: "/Users/test/.attn", Log: "/Users/test/.attn/logs/daemon.log",
-	ClaudeBin: "/Users/test/.local/bin/claude",
+	Harness: "/Users/test/.local/bin/claude", Env: []Var{{"ATTN_CLAUDE_BIN", "/Users/test/.local/bin/claude"}},
 }
 
 func TestRender(t *testing.T) {
@@ -82,27 +82,26 @@ func TestRender(t *testing.T) {
 		t.Errorf("plist differs from %s (run with -update if intended):\n%s", path, got)
 	}
 
-	// Strings are escaped as XML, and a config directory is carried.
+	// Strings are escaped as XML, and each variable is carried, in order.
 	odd := spec
-	odd.Home, odd.ClaudeConfigDir = "/Users/test/a<b>&c", "/Users/test/.claude-work"
+	odd.Home, odd.Env = "/Users/test/a<b>&c", []Var{{"CLAUDE_CONFIG_DIR", "/Users/test/.claude-work"}, {"XDG_CONFIG_HOME", "/Users/test/x&y"}}
 	got, err = Render(BaseLabel, odd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(got); !strings.Contains(s, "<string>/Users/test/a&lt;b&gt;&amp;c</string>") || !strings.Contains(s, "<key>CLAUDE_CONFIG_DIR</key>\n\t\t<string>/Users/test/.claude-work</string>") {
+	if s := string(got); !strings.Contains(s, "<string>/Users/test/a&lt;b&gt;&amp;c</string>") || !strings.Contains(s, "<key>CLAUDE_CONFIG_DIR</key>\n\t\t<string>/Users/test/.claude-work</string>\n\t\t<key>XDG_CONFIG_HOME</key>\n\t\t<string>/Users/test/x&amp;y</string>\n\t\t<key>PATH</key>") {
 		t.Errorf("plist:\n%s", s)
 	}
 
-	// A claude named in config.yaml is left to it: no ATTN_CLAUDE_BIN, which
-	// would override it, though its folder stays first on PATH.
+	// With no variables, the harness's folder is still first on PATH.
 	named := spec
-	named.ClaudeBinInConfig = true
+	named.Env = nil
 	got, err = Render(BaseLabel, named)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(got); strings.Contains(s, "ATTN_CLAUDE_BIN") || !strings.Contains(s, "<key>PATH</key>\n\t\t<string>"+filepath.Dir(spec.ClaudeBin)+":") {
-		t.Errorf("plist of a claude config.yaml names:\n%s", s)
+	if s := string(got); strings.Contains(s, "ATTN_CLAUDE_BIN") || !strings.Contains(s, "<key>PATH</key>\n\t\t<string>"+filepath.Dir(spec.Harness)+":") {
+		t.Errorf("plist without variables:\n%s", s)
 	}
 }
 
@@ -220,7 +219,7 @@ func TestInstallRefusals(t *testing.T) {
 		t.Errorf("without a GUI session: %v", err)
 	}
 	relative := spec
-	relative.ClaudeBin = "claude"
+	relative.Harness = "claude"
 	if err := newAgent(t, &fakeLaunchctl{}).Install(t.Context(), relative); err == nil || !strings.Contains(err.Error(), "claude's absolute path") {
 		t.Errorf("a relative claude: %v", err)
 	}

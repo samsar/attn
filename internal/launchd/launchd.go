@@ -44,7 +44,7 @@ const (
 	exitNoService = 113 // the agent isn't loaded
 )
 
-// systemPATH follows claude's own directory in the daemon's PATH.
+// systemPATH follows the harness's own directory in the daemon's PATH.
 // launchd's default (/usr/bin:/bin:/usr/sbin:/sbin) lacks Homebrew's,
 // where an npm-installed claude finds node.
 const systemPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -108,7 +108,7 @@ func (a *Agent) Path() string { return filepath.Join(a.opts.AgentsDir, a.label+"
 func (a *Agent) domain() string { return "gui/" + strconv.Itoa(a.opts.UID) }
 func (a *Agent) target() string { return a.domain() + "/" + a.label }
 
-// Spec is what the agent runs: `attn daemon` for a home, polling a claude.
+// Spec is what the agent runs: `attn daemon` for a home.
 type Spec struct {
 	// Program is the attn binary's absolute path as installed, not
 	// resolved through symlinks, so an upgrade behind one needs no new
@@ -117,18 +117,16 @@ type Spec struct {
 	Home    string
 	// Log receives the daemon's output, its JSON log.
 	Log string
-	// ClaudeBin is the absolute path of the claude to poll: launchd's
-	// PATH wouldn't find ~/.local/bin, where Claude's installer puts it.
-	// Its folder starts the daemon's PATH.
-	ClaudeBin string
-	// ClaudeBinInConfig says config.yaml names ClaudeBin (harnesses:
-	// claude: path:), which the daemon reads at startup, so the plist
-	// omits ATTN_CLAUDE_BIN, which would override it.
-	ClaudeBinInConfig bool
-	// ClaudeConfigDir is CLAUDE_CONFIG_DIR, if the installing shell set
-	// it.
-	ClaudeConfigDir string
+	// Harness is the absolute path of the harness the daemon always polls
+	// (claude): launchd's PATH wouldn't find ~/.local/bin, where Claude's
+	// installer puts it. Its folder starts the daemon's PATH.
+	Harness string
+	// Env is what else the daemon's environment holds, in order.
+	Env []Var
 }
+
+// Var is an environment variable.
+type Var struct{ Name, Value string }
 
 // Render returns the plist for spec under label:
 //
@@ -140,10 +138,9 @@ type Spec struct {
 //     home, or refusing to start until the cause is fixed.
 //   - ExitTimeOut: see exitTimeout.
 //   - StandardOutPath and StandardErrorPath: the daemon's JSON log.
-//   - EnvironmentVariables: the home, the claude to poll unless
-//     config.yaml names it, Claude's config directory if not the default,
-//     and a PATH starting with claude's directory. Nothing else from the
-//     installing shell is carried over.
+//   - EnvironmentVariables: the home, spec's Env, and a PATH starting with
+//     the harness's directory. Nothing else from the installing shell is
+//     carried over.
 //
 // Strings are XML-escaped, the only escaping a plist needs.
 func Render(label string, spec Spec) ([]byte, error) {
@@ -153,7 +150,7 @@ func Render(label string, spec Spec) ([]byte, error) {
 		Label       string
 		PATH        string
 		ExitTimeout int
-	}{spec, label, filepath.Dir(spec.ClaudeBin) + ":" + systemPATH, int(exitTimeout.Seconds())})
+	}{spec, label, filepath.Dir(spec.Harness) + ":" + systemPATH, int(exitTimeout.Seconds())})
 	if err != nil {
 		return nil, fmt.Errorf("render the launchd plist: %w", err)
 	}
@@ -191,13 +188,9 @@ var plist = template.Must(template.New("plist").Funcs(template.FuncMap{"xml": xm
 	<dict>
 		<key>ATTN_HOME</key>
 		<string>{{xml .Home}}</string>
-{{- if not .ClaudeBinInConfig}}
-		<key>ATTN_CLAUDE_BIN</key>
-		<string>{{xml .ClaudeBin}}</string>
-{{- end}}
-{{- if .ClaudeConfigDir}}
-		<key>CLAUDE_CONFIG_DIR</key>
-		<string>{{xml .ClaudeConfigDir}}</string>
+{{- range .Env}}
+		<key>{{xml .Name}}</key>
+		<string>{{xml .Value}}</string>
 {{- end}}
 		<key>PATH</key>
 		<string>{{xml .PATH}}</string>
@@ -280,7 +273,7 @@ func (a *Agent) check(spec Spec) error {
 	if a.opts.Geteuid() == 0 {
 		return errors.New("install the launchd agent as your own user, not root: it is a per-user agent, and attn never needs sudo")
 	}
-	for name, path := range map[string]string{"daemon": spec.Program, "claude": spec.ClaudeBin} {
+	for name, path := range map[string]string{"daemon": spec.Program, filepath.Base(spec.Harness): spec.Harness} {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("the launchd agent needs the %s's absolute path, not %q", name, path)
 		}

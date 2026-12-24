@@ -17,8 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/hookfile"
+
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -144,7 +145,7 @@ func TestASecondNode(t *testing.T) {
 
 	// An agent attn starts on the box, in its home's tmux, attn's hooks in
 	// the box's Claude's settings.
-	hooked, err := settings.AddHooks(nil, claude.SettingsHooks(bin))
+	hooked, err := hookfile.AddHooks(nil, claude.SettingsHooks(bin))
 	if err != nil {
 		t.Fatal(err)
 	}

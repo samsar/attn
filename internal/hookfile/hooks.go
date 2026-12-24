@@ -1,4 +1,4 @@
-package settings
+package hookfile
 
 import (
 	"bytes"
@@ -6,13 +6,13 @@ import (
 	"strings"
 )
 
-// Hook is one command hook: the event it runs on, its command, whether
-// Claude runs it in the background, and how long Claude waits for it.
+// Hook is one command hook: the event it runs on, its command, whether the
+// harness runs it in the background, and how long it waits for it.
 type Hook struct {
 	Event   string
 	Command string
 	Async   bool
-	// Timeout is in seconds; zero leaves it to Claude.
+	// Timeout is in seconds; zero leaves it to the harness.
 	Timeout int
 }
 
@@ -50,7 +50,7 @@ func AddHooks(doc []byte, hooks []Hook) ([]byte, error) {
 		return addHooksObject(doc, root, hooks, l)
 	}
 	if obj.kind != '{' {
-		return nil, fmt.Errorf("%w: its hooks aren't an object", ErrNotSettings)
+		return nil, fmt.Errorf("%w: its hooks aren't an object", ErrNotEditable)
 	}
 	var (
 		edits   []edit
@@ -71,7 +71,7 @@ func AddHooks(doc []byte, hooks []Hook) ([]byte, error) {
 			}
 			members = append(members, member)
 		case list.kind != '[':
-			return nil, fmt.Errorf("%w: its %s hooks aren't a list", ErrNotSettings, h.Event)
+			return nil, fmt.Errorf("%w: its %s hooks aren't a list", ErrNotEditable, h.Event)
 		case runs(list, h.Command):
 		default:
 			text, err := render(groupOf(h), itemIndent(doc, list, l), l)
@@ -112,8 +112,8 @@ func RemoveHooks(doc []byte, ours func(command string) bool) ([]byte, error) {
 	if len(bytes.TrimSpace(doc)) == 0 {
 		return doc, nil
 	}
-	// Each pass removes one hook, or the container it leaves empty; a settings
-	// file holds a few dozen at most.
+	// Each pass removes one hook, or the container it leaves empty; a file
+	// holds a few dozen at most.
 	for range 1 << 12 {
 		root, err := parse(doc)
 		if err != nil {
@@ -125,7 +125,7 @@ func RemoveHooks(doc []byte, ours func(command string) bool) ([]byte, error) {
 		}
 		doc = apply(doc, []edit{e})
 	}
-	return nil, fmt.Errorf("%w: too many attn hooks to remove", ErrNotSettings)
+	return nil, fmt.Errorf("%w: too many attn hooks to remove", ErrNotEditable)
 }
 
 // nextRemoval returns the edit that removes the first of attn's hooks in
@@ -161,38 +161,41 @@ func nextRemoval(doc []byte, root *node, ours func(string) bool) (edit, bool) {
 	return edit{}, false
 }
 
-// Report is what a settings file says of attn's hooks.
-type Report struct {
-	// Events lists the events that run one of attn's hooks, in file order.
-	Events []string
-	// Disabled: disableAllHooks turns every hook off.
-	Disabled bool
-}
-
-// Inspect reports which events in doc run a hook whose command ours
-// matches, and whether hooks are turned off.
-func Inspect(doc []byte, ours func(command string) bool) (Report, error) {
-	var r Report
+// Events lists the events in doc that run a hook whose command ours
+// matches, in file order.
+func Events(doc []byte, ours func(command string) bool) ([]string, error) {
 	if len(bytes.TrimSpace(doc)) == 0 {
-		return r, nil
+		return nil, nil
 	}
 	root, err := parse(doc)
 	if err != nil {
-		return Report{}, err
-	}
-	if _, v := root.member("disableAllHooks"); v != nil {
-		r.Disabled = string(doc[v.start:v.end]) == "true"
+		return nil, err
 	}
 	_, obj := root.member("hooks")
 	if obj == nil || obj.kind != '{' {
-		return r, nil
+		return nil, nil
 	}
+	var events []string
 	for _, m := range obj.items {
 		if m.val.kind == '[' && runsAny(m.val, ours) {
-			r.Events = append(r.Events, m.key)
+			events = append(events, m.key)
 		}
 	}
-	return r, nil
+	return events, nil
+}
+
+// IsTrue reports whether doc's own key is true, as one that turns every hook
+// off may be.
+func IsTrue(doc []byte, key string) (bool, error) {
+	if len(bytes.TrimSpace(doc)) == 0 {
+		return false, nil
+	}
+	root, err := parse(doc)
+	if err != nil {
+		return false, err
+	}
+	_, v := root.member(key)
+	return v != nil && string(doc[v.start:v.end]) == "true", nil
 }
 
 // runs reports whether list, an event's groups, runs command.

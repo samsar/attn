@@ -392,16 +392,19 @@ func (n *Node) drainSpool() {
 	}
 }
 
-// watchHooks records whether each harness has attn's hooks installed.
-// Callers must not hold mu.
+// watchHooks records whether each harness has attn's hooks installed, or in it
+// and waiting for you. Callers must not hold mu.
 func (n *Node) watchHooks() {
-	installed := make([]bool, len(n.watches))
+	installed, waiting := make([]bool, len(n.watches)), make([]string, len(n.watches))
 	for i, w := range n.watches {
 		installed[i] = w.hooked != nil && w.hooked.HooksInstalled()
+		if approved, ok := w.h.(harness.Approved); ok && !installed[i] {
+			waiting[i] = approved.HooksWaiting()
+		}
 	}
 	n.mu.Lock()
 	for i, w := range n.watches {
-		w.installed = installed[i]
+		w.installed, w.waiting = installed[i], waiting[i]
 	}
 	n.mu.Unlock()
 }

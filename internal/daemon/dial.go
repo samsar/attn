@@ -15,8 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/opencode"
-	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/node/wire"
 )
@@ -120,10 +119,10 @@ func startNode(ctx context.Context, opts DialOptions) (net.Conn, error) {
 }
 
 // nodeVars are what a node takes of the environment it starts in: PATH,
-// which finds tmux and each harness, and, where set, CLAUDE_CONFIG_DIR, the
-// Claude home whose sign-in and sessions it reads, and what says where
-// OpenCode keeps its database and config.
-var nodeVars = append([]string{"PATH", config.ClaudeHomeEnv}, opencode.PlaceEnv...)
+// which finds tmux and each harness, and, where set, what says where each
+// harness keeps its things, such as CLAUDE_CONFIG_DIR, the Claude home whose
+// sign-in and sessions it reads.
+func nodeVars() []string { return append([]string{"PATH"}, adapter.Kinds.Places()...) }
 
 // nodeEnv is what a node starts with of the user's login shell's
 // environment (nodeVars), as a terminal tab's, which agents on a Mac start
@@ -135,7 +134,7 @@ func nodeEnv(ctx context.Context, h home.Home, login func(context.Context) ([]st
 	env, err := login(ctx)
 	if err == nil {
 		if lookupEnv(env, "PATH") != "" {
-			return pick(env, nodeVars)
+			return pick(env, nodeVars())
 		}
 		err = errors.New("it sets no PATH")
 	}

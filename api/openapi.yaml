@@ -5565,6 +5565,9 @@ components:
         hooks:
           type: boolean
           description: Whether attn's hooks run there.
+        hooks_waiting:
+          type: string
+          description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `hooks` is false until then. Absent for any other.
     HostKept:
       type: object
       description: How the node keeps running, as its last handshake said.
@@ -6394,6 +6397,9 @@ components:
         installed:
           type: boolean
           description: The harness runs attn's hooks (Claude's user settings run them, and don't turn hooks off; OpenCode's config holds attn's plugin).
+        waiting:
+          type: string
+          description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `installed` is false until then. Absent for any other.
         last_event_at:
           type: string
           format: date-time

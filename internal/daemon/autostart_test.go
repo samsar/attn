@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 )
 
@@ -186,9 +188,31 @@ func TestEnsureRunningScrubsTheEnvironment(t *testing.T) {
 }
 
 func TestSpawnEnv(t *testing.T) {
-	got := spawnEnv([]string{"PATH=/bin", "ATTN_HOME=/old", "CLAUDE_PID=1", "CLAUDE_CODE_X=y", "OSC7577_TOKEN=dummy-token-replace-me", "HOME=/Users/test"}, "/new")
+	got := spawnEnv([]string{"PATH=/bin", "ATTN_HOME=/old", "CLAUDE_PID=1", "CLAUDE_CODE_X=y", "OPENCODE_SESSION_ID=ses_1", "OSC7577_TOKEN=dummy-token-replace-me", "HOME=/Users/test"}, "/new")
 	if want := []string{"PATH=/bin", "HOME=/Users/test", "ATTN_HOME=/new"}; !slices.Equal(got, want) {
 		t.Errorf("spawnEnv = %q, want %q", got, want)
+	}
+}
+
+// A harness attn has an adapter for has its environment read by all that
+// starts a daemon or a node: a node takes the variables that say where it
+// keeps its things, and neither keeps those of one of its sessions.
+func TestAThirdHarnesssEnvironment(t *testing.T) {
+	kinds := adapter.Kinds
+	t.Cleanup(func() { adapter.Kinds = kinds })
+	adapter.Kinds = append(slices.Clip(kinds), harness.Kind{ID: "third", Env: harness.Env{
+		Places:  []string{"THIRD_HOME", "XDG_CONFIG_HOME"},
+		Session: func(name string) bool { return name == "THIRD_THREAD_ID" },
+	}})
+	env := []string{"PATH=/bin", "THIRD_HOME=/third", "THIRD_THREAD_ID=1", "XDG_CONFIG_HOME=/x", "CLAUDECODE=1", "HOME=/Users/test"}
+	if got, want := pick(env, nodeVars()), []string{"PATH=/bin", "XDG_CONFIG_HOME=/x", "THIRD_HOME=/third"}; !slices.Equal(got, want) {
+		t.Errorf("a node takes %q, want %q", got, want)
+	}
+	if got, want := spawnEnv(env, "/h"), []string{"PATH=/bin", "THIRD_HOME=/third", "XDG_CONFIG_HOME=/x", "HOME=/Users/test", "ATTN_HOME=/h"}; !slices.Equal(got, want) {
+		t.Errorf("a daemon starts in %q, want %q", got, want)
+	}
+	if got, want := HostEnv(env), []string{"PATH=/bin", "THIRD_HOME=/third", "XDG_CONFIG_HOME=/x", "HOME=/Users/test"}; !slices.Equal(got, want) {
+		t.Errorf("a host is reached in %q, want %q", got, want)
 	}
 }
 

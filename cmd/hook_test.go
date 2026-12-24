@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/hook"
 	"github.com/samsar/attn/internal/model"
@@ -298,6 +301,157 @@ func TestHookFailsOpen(t *testing.T) {
 				t.Errorf("handHook = %v, want %v", err, tt.want)
 			}
 		})
+	}
+}
+
+// failingHooks are the ways a hook ends before its event is handed on, and
+// one that hands it on; "done" stands for an event of its harness's.
+var failingHooks = []struct {
+	name string
+	args []string
+	want error
+	says string // what the error says, for one that isn't a sentinel
+	set  func(t *testing.T, d *deps)
+}{
+	{name: "handed on", args: []string{"done"}},
+	{name: "attn's own session", args: []string{"done"}, want: errNotForAttn, set: func(t *testing.T, _ *deps) { t.Setenv("ATTN_INTERNAL", "1") }},
+	{name: "no attn home", args: []string{"done"}, want: home.ErrForeignHome, set: func(t *testing.T, _ *deps) { t.Setenv("ATTN_HOME", filepath.Join(t.TempDir(), "none")) }},
+	{name: "no event", want: errNotForAttn},
+	{name: "an unknown event", args: []string{"other"}, want: errNotForAttn},
+	{name: "a flag for an event", args: []string{"--help"}, want: errNotForAttn},
+	{name: "input that never ends", args: []string{"done"}, set: func(t *testing.T, d *deps) {
+		r, w := io.Pipe()
+		t.Cleanup(func() { w.Close() })
+		d.stdin = r
+	}},
+	{name: "a panic", args: []string{"done"}, says: "attn hook panicked", set: func(_ *testing.T, d *deps) { d.ancestry = func() []string { panic("no process table") } }},
+}
+
+// A harness that reads its hooks' output gets its reply, one JSON value alone
+// on stdout, however the hook ends, and Claude and OpenCode get nothing at
+// all; the hook exits 0, and gives up within the harness's budget.
+func TestHookReplies(t *testing.T) {
+	const reply = `{"continue":true}`
+	intakes := hookIntakes
+	t.Cleanup(func() { hookIntakes = intakes })
+	hookIntakes = maps.Clone(intakes)
+	hookIntakes["third"] = hookIntake{reply: reply, budget: 20 * time.Millisecond,
+		read: func(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
+			if !slices.Equal(args, []string{"done"}) {
+				return model.HookEvent{}, false
+			}
+			if at, ok := ctx.Deadline(); !ok || time.Until(at) > 20*time.Millisecond {
+				t.Errorf("the hook has until %v (%v), past its harness's budget", at, ok)
+			}
+			readInput(ctx, d.stdin, maxHookInput)
+			return model.HookEvent{V: model.HookEventVersion, Harness: "third", Event: args[0], At: at}, true
+		}}
+	marked := t.TempDir()
+	markHome(t, marked)
+	for _, h := range []struct {
+		name   string
+		prefix []string // what its hooks give before the event
+		done   string   // an event of its own
+		prints string
+	}{
+		{"third", []string{"third"}, "done", reply + "\n"},
+		{"claude, alone", nil, "Stop", ""},
+		{"claude, named", []string{"claude"}, "Stop", ""},
+		{"opencode", []string{"opencode"}, "event", ""},
+	} {
+		for _, tt := range failingHooks {
+			t.Run(h.name+"/"+tt.name, func(t *testing.T) {
+				t.Setenv("ATTN_HOME", marked)
+				t.Setenv("ATTN_INTERNAL", "")
+				inSession(t)
+				c := &testCLI{t: t, stdin: `{"type":"permission.replied"}`}
+				d := c.deps()
+				if tt.set != nil {
+					tt.set(t, &d)
+				}
+				args := slices.Clone(h.prefix)
+				for _, arg := range tt.args {
+					if arg == "done" {
+						arg = h.done
+					}
+					args = append(args, arg)
+				}
+				hookCmd := newHookCmd(d)
+				hookCmd.SetArgs(args)
+				if err := hookCmd.ExecuteContext(t.Context()); err != nil {
+					t.Errorf("the hook failed: %v", err)
+				}
+				if c.stdout.String() != h.prints || c.stderr.Len() != 0 {
+					t.Errorf("stdout %q, stderr %q; want %q alone", c.stdout.String(), c.stderr.String(), h.prints)
+				}
+				if h.name != "third" {
+					return
+				}
+				err := handHook(t.Context(), d, args)
+				if tt.says != "" && (err == nil || !strings.Contains(err.Error(), tt.says)) {
+					t.Errorf("handHook = %v, want %q", err, tt.says)
+				} else if tt.says == "" && !errors.Is(err, tt.want) {
+					t.Errorf("handHook = %v, want %v", err, tt.want)
+				}
+			})
+		}
+	}
+	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
+	if err != nil || bad != 0 || !slices.ContainsFunc(events, func(e model.HookEvent) bool { return e.Harness == "third" && e.Event == "done" && e.ID != "" }) {
+		t.Errorf("spooled %+v, %d, %v; want the third harness's events among them", events, bad, err)
+	}
+}
+
+// Every harness attn installs hooks in has its hooks read: one without would
+// have them taken for Claude's, and dropped, saying nothing.
+func TestEveryHarnessesHooksAreRead(t *testing.T) {
+	for _, id := range adapter.Kinds.IDs() {
+		if hookIntakes[id].read == nil {
+			t.Errorf("attn hook reads none of %s's hooks: hookIntakes lacks it", id)
+		}
+	}
+}
+
+// unreadHome names the attn home of the hook this test binary runs as below.
+const unreadHome = "ATTN_TEST_UNREAD_HOME"
+
+// A harness gone before it reads the reply costs the hook its reply alone: the
+// event is handed on, and the hook exits 0. The hook is a process of its own,
+// as only a closed standard output of a process's raises SIGPIPE.
+func TestHookOutlivesItsReader(t *testing.T) {
+	if dir := os.Getenv(unreadHome); dir != "" {
+		t.Setenv("ATTN_HOME", dir)
+		hookIntakes["third"] = hookIntake{reply: "{}", read: func(_ context.Context, _ deps, _ []string, at time.Time) (model.HookEvent, bool) {
+			return model.HookEvent{V: model.HookEventVersion, Harness: "third", Event: "done", At: at}, true
+		}}
+		if code := Execute(t.Context(), []string{"hook", "third", "done"}); code != 0 {
+			t.Errorf("exit %d", code)
+		}
+		return
+	}
+	marked := t.TempDir()
+	markHome(t, marked)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooking := exec.CommandContext(t.Context(), self, "-test.run=^TestHookOutlivesItsReader$")
+	hooking.Env = append(os.Environ(), unreadHome+"="+marked, "ATTN_INTERNAL=")
+	hooking.Stdout = w
+	if err := hooking.Run(); err != nil {
+		t.Errorf("the hook: %v", err)
+	}
+	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
+	if err != nil || bad != 0 || len(events) != 1 || events[0].Event != "done" {
+		t.Errorf("spooled %+v, %d, %v; want its event", events, bad, err)
 	}
 }
 

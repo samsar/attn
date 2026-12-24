@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -18,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
@@ -154,21 +155,23 @@ func InstallNode(ctx context.Context, o NodeInstallOptions) (hostinstall.Install
 	next := hostinstall.Record{Build: o.Build, Previous: previous, At: o.now().UTC(), By: o.Attn, Linger: linger}
 	if rec != nil {
 		// attn node hooks keeps these; an install leaves them as they are.
-		next.Hooks, next.Settings, next.Plugin, next.PluginIn = rec.Hooks, rec.Settings, rec.Plugin, rec.PluginIn
+		for _, id := range rec.Recorded() {
+			next.SetHooks(id, rec.HooksOf(id))
+		}
 	}
-	if folder := o.unrecordedPlugin(next); folder != "" {
-		next.Plugin, next.PluginIn = hostinstall.HooksAttn, folder
-	}
-	if rec == nil || rec.PluginIn != next.PluginIn || rec.Build != next.Build || rec.Previous != next.Previous || rec.By != next.By || rec.Linger != next.Linger {
+	recordUnrecorded(h, &next, os.Getenv, o.now())
+	if !sameRecord(rec, next) {
 		if err := writeRecord(h, next); err != nil {
 			return hostinstall.Installed{}, err
 		}
 	}
-	switch changed, err := refreshPlugin(h, &next); {
-	case err != nil:
-		note("couldn't bring attn's plugin in OpenCode up to this build: %v", err)
-	case changed:
-		note("brought attn's plugin in OpenCode up to this build")
+	for _, k := range adapter.Kinds {
+		switch changed, err := refreshPlugin(h, next, k, o.now()); {
+		case err != nil:
+			note("couldn't bring attn's plugin in %s up to this build: %v", model.HarnessWord(k.ID), err)
+		case changed:
+			note("brought attn's plugin in %s up to this build", model.HarnessWord(k.ID))
+		}
 	}
 	in.Linger, in.Kept = linger, model.HostKept{By: model.KeptDetached}
 	if o.systemd.keeps() {
@@ -180,22 +183,15 @@ func InstallNode(ctx context.Context, o NodeInstallOptions) (hostinstall.Install
 	return in, nil
 }
 
-// unrecordedPlugin is the config folder of the user's OpenCode where it holds
-// a plugin that runs this home's attn and r says nothing of one, as an
-// install by an attn that knew no OpenCode leaves it; "" for none. It looks
-// where this command's environment puts that folder.
-func (o NodeInstallOptions) unrecordedPlugin(r hostinstall.Record) string {
-	if r.Plugin != "" {
-		return ""
+// sameRecord reports whether rec, nil for none, says what next does, whenever
+// each was written.
+func sameRecord(rec *hostinstall.Record, next hostinstall.Record) bool {
+	if rec == nil {
+		return false
 	}
-	userHome, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	if folder := opencode.ConfigDir(os.Getenv, userHome); opencode.PluginRuns(folder, o.Home.Bin()) {
-		return folder
-	}
-	return ""
+	was := *rec
+	was.At = next.At
+	return reflect.DeepEqual(was, next)
 }
 
 // check refuses what Install won't install: on macOS, a daemon's home or

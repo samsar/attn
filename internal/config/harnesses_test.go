@@ -24,20 +24,20 @@ func TestParseHarnesses(t *testing.T) {
 		{name: "none", file: "mouse: on\n"},
 		{name: "with nothing", file: "harnesses:\n"},
 		{name: "the design's", file: "harnesses:\n  default: claude\n  claude:\n    path: /opt/claude/bin/claude   # ATTN_CLAUDE_BIN wins\n",
-			want: Harnesses{Default: "claude", ClaudePath: "/opt/claude/bin/claude"}},
+			want: Harnesses{Default: "claude", Set: map[string]HarnessSetting{"claude": {Path: "/opt/claude/bin/claude"}}}},
 		{name: "the default alone", file: "harnesses:\n  default: claude\n", want: Harnesses{Default: "claude"}},
-		{name: "a path from ~", file: "harnesses:\n  claude:\n    path: ~/.local/bin/claude\n", want: Harnesses{ClaudePath: "~/.local/bin/claude"}},
+		{name: "a path from ~", file: "harnesses:\n  claude:\n    path: ~/.local/bin/claude\n", want: Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "~/.local/bin/claude"}}}},
 		{name: "claude with nothing", file: "harnesses:\n  claude:\n"},
 		{name: "beside the keys", file: "keys:\n  archived: A\nharnesses:\n  claude:\n    path: /usr/local/bin/claude\ntheme: dark\n",
-			want: Harnesses{ClaudePath: "/usr/local/bin/claude"}},
+			want: Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/usr/local/bin/claude"}}}},
 
-		{name: "opencode on", file: "harnesses:\n  opencode:\n    enabled: true\n", want: Harnesses{OpenCodeEnabled: true}},
+		{name: "opencode on", file: "harnesses:\n  opencode:\n    enabled: true\n", want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}},
 		{name: "opencode off", file: "harnesses:\n  opencode:\n    enabled: false\n"},
 		{name: "opencode with nothing", file: "harnesses:\n  opencode:\n"},
 		{name: "opencode's path", file: "harnesses:\n  opencode:\n    enabled: true\n    path: ~/bin/opencode\n",
-			want: Harnesses{OpenCodeEnabled: true, OpenCodePath: "~/bin/opencode"}},
+			want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "~/bin/opencode"}}}},
 		{name: "opencode's path, off", file: "harnesses:\n  opencode:\n    path: /opt/homebrew/bin/opencode\n",
-			want: Harnesses{OpenCodePath: "/opt/homebrew/bin/opencode"}},
+			want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Path: "/opt/homebrew/bin/opencode"}}}},
 		{name: "enabled, not a boolean", file: "harnesses:\n  opencode:\n    enabled: yes\n",
 			errs: []string{"3:14: harnesses: opencode: enabled: give it true or false"}},
 		{name: "opencode's relative path", file: "harnesses:\n  opencode:\n    path: bin/opencode\n",
@@ -52,7 +52,7 @@ func TestParseHarnesses(t *testing.T) {
 		{name: "a default that is off", file: "harnesses:\n  default: opencode\n",
 			errs: []string{"2:12: harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"}},
 		{name: "OpenCode the default", file: "harnesses:\n  default: opencode\n  opencode:\n    enabled: true\n",
-			want: Harnesses{Default: "opencode", OpenCodeEnabled: true}},
+			want: Harnesses{Default: "opencode", Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}},
 		{name: "a default attn doesn't run yet", file: "harnesses:\n  default: codex\n",
 			errs: []string{"2:12: harnesses: default: attn doesn't run codex yet; it runs claude, opencode"}},
 		{name: "a default that is no harness", file: "harnesses:\n  default: gpt\n",
@@ -82,9 +82,9 @@ func TestParseHarnesses(t *testing.T) {
 		{name: "a name that isn't a word", file: "harnesses:\n  [claude]: {}\n", errs: []string{"2:3: harnesses: a name in it is a word, such as claude"}},
 		{name: "the default twice", file: "harnesses:\n  default: claude\n  default: claude\n", want: Harnesses{Default: "claude"},
 			errs: []string{"3:3: harnesses: default: is given twice"}},
-		{name: "claude twice", file: "harnesses:\n  claude:\n    path: /a/claude\n  claude:\n    path: /b/claude\n", want: Harnesses{ClaudePath: "/a/claude"},
+		{name: "claude twice", file: "harnesses:\n  claude:\n    path: /a/claude\n  claude:\n    path: /b/claude\n", want: Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/a/claude"}}},
 			errs: []string{"4:3: harnesses: claude: is given twice"}},
-		{name: "the path twice", file: "harnesses:\n  claude:\n    path: /a/claude\n    path: /b/claude\n", want: Harnesses{ClaudePath: "/a/claude"},
+		{name: "the path twice", file: "harnesses:\n  claude:\n    path: /a/claude\n    path: /b/claude\n", want: Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/a/claude"}}},
 			errs: []string{"4:5: harnesses: claude: path: is given twice"}},
 		{name: "harnesses twice", file: "harnesses:\n  default: claude\nharnesses:\n  default: claude\n", want: Harnesses{Default: "claude"},
 			errs: []string{"3:1: harnesses: is given twice"}},
@@ -92,7 +92,7 @@ func TestParseHarnesses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			file, problems := Parse([]byte(tt.file))
-			if file.Harnesses != tt.want {
+			if !file.Harnesses.Equal(tt.want) {
 				t.Errorf("harnesses %+v, want %+v", file.Harnesses, tt.want)
 			}
 			var errs []string
@@ -106,17 +106,57 @@ func TestParseHarnesses(t *testing.T) {
 	}
 }
 
+// A harness joins harnesses: by its line in Known alone: its settings, what
+// is wrong with them, its place on this machine and whether attn runs it.
+func TestAThirdHarness(t *testing.T) {
+	known := Known
+	t.Cleanup(func() { Known = known })
+	Known = append(slices.Clip(known), Harness{ID: "third", Command: "third-cli", BinEnv: "ATTN_THIRD_BIN", HomeEnv: "THIRD_HOME", Home: ".third", Example: "~/bin/third-cli"})
+
+	for file, want := range map[string]string{
+		"harnesses:\n  third:\n    home: ~/x\n":  "3:5: harnesses: third: home: isn't set here: third's home is THIRD_HOME's, else ~/.third",
+		"harnesses:\n  third:\n    model: x\n":   `3:5: harnesses: third: there is no "model"; third: takes enabled: and path:`,
+		"harnesses:\n  third:\n    path: x\n":    `3:11: harnesses: third: path: "x" isn't an absolute path; give one from / or ~/`,
+		"harnesses:\n  third:\n    path: \"\"\n": "3:11: harnesses: third: path: give it third's absolute path, such as ~/bin/third-cli",
+		"harnesses:\n  third:\n    enabled: 1\n": "3:14: harnesses: third: enabled: give it true or false",
+		"harnesses:\n  third: on\n":              "2:10: harnesses: third: takes enabled: and path:, such as enabled: true",
+		"harnesses:\n  default: third\n":         "2:12: harnesses: default: third is off: turn it on with harnesses: third: enabled: true",
+		"harnesses:\n  default: fourth\n":        `2:12: harnesses: default: there is no harness "fourth"; attn runs claude, opencode, third`,
+	} {
+		_, problems := Parse([]byte(file))
+		if len(problems) != 1 || fmt.Sprintf("%d:%d: %s", problems[0].Line, problems[0].Column, problems[0].Message) != want {
+			t.Errorf("%q: problems %+v, want %q", file, problems, want)
+		}
+	}
+
+	file, problems := Parse([]byte("harnesses:\n  default: third\n  third:\n    enabled: true\n    path: ~/bin/third-cli\n"))
+	if h := file.Harnesses; len(problems) != 0 || !h.Runs("third") || h.Runs("opencode") || h.TheDefault() != "third" {
+		t.Fatalf("read %+v, problems %+v", h, problems)
+	}
+	env := map[string]string{}
+	getenv := func(name string) string { return env[name] }
+	want := Install{ID: "third", Command: "third-cli", Path: "/Users/test/bin/third-cli", PathFrom: FromConfig, Home: "/Users/test/.third"}
+	if got := file.Harnesses.Resolve(getenv, "/Users/test"); len(got) != 2 || got[0].ID != "claude" || got[1] != want {
+		t.Errorf("resolved %+v, want Claude's and %+v", got, want)
+	}
+	env["ATTN_THIRD_BIN"], env["THIRD_HOME"] = "/opt/third", "/srv/third"
+	want = Install{ID: "third", Command: "third-cli", Path: "/opt/third", PathFrom: "ATTN_THIRD_BIN", Home: "/srv/third", HomeFrom: "THIRD_HOME"}
+	if got := file.Harnesses.Install("third", getenv, "/Users/test"); got != want {
+		t.Errorf("with its variables: %+v, want %+v", got, want)
+	}
+}
+
 // A problem in harnesses: refuses the whole file, as any problem does;
 // attn keeps its own harnesses and default keys.
 func TestCheckHarnesses(t *testing.T) {
 	defaults := keys.Defaults(state.Actions())
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	write(t, path, "keys:\n  archived: O\nharnesses:\n  default: claude\n  claude:\n    path: ~/bin/claude\n")
-	if _, s, problems := Check(path, defaults); len(problems) != 0 || s.Harnesses != (Harnesses{Default: "claude", ClaudePath: "~/bin/claude"}) {
+	if _, s, problems := Check(path, defaults); len(problems) != 0 || !s.Harnesses.Equal(Harnesses{Default: "claude", Set: map[string]HarnessSetting{"claude": {Path: "~/bin/claude"}}}) {
 		t.Errorf("a good file: %+v, %v", s.Harnesses, problems)
 	}
 	write(t, path, "keys:\n  archived: O\nharnesses:\n  default: opencode\n")
-	if _, s, problems := Check(path, defaults); len(problems) != 1 || s.Harnesses != (Harnesses{}) || s.Bindings != nil {
+	if _, s, problems := Check(path, defaults); len(problems) != 1 || !s.Harnesses.Equal(Harnesses{}) || s.Bindings != nil {
 		t.Errorf("a default that is off: %+v, %v; want nothing taken, one problem", s, problems)
 	}
 }
@@ -126,7 +166,7 @@ func TestCheckHarnesses(t *testing.T) {
 // the file can't be read.
 func TestHarnessesIn(t *testing.T) {
 	const good = "harnesses:\n  default: claude\n  claude:\n    path: ~/bin/claude\n"
-	taken := Harnesses{Default: "claude", ClaudePath: "~/bin/claude"}
+	taken := Harnesses{Default: "claude", Set: map[string]HarnessSetting{"claude": {Path: "~/bin/claude"}}}
 	for _, tt := range []struct {
 		name, file string
 		want       Harnesses
@@ -144,12 +184,12 @@ func TestHarnessesIn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			write(t, path, tt.file)
-			if got, read := HarnessesIn(path); got != tt.want || read != tt.read {
+			if got, read := HarnessesIn(path); !got.Equal(tt.want) || read != tt.read {
 				t.Errorf("HarnessesIn = %+v, %v; want %+v, %v", got, read, tt.want, tt.read)
 			}
 		})
 	}
-	if got, read := HarnessesIn(filepath.Join(t.TempDir(), "config.yaml")); got != (Harnesses{}) || !read {
+	if got, read := HarnessesIn(filepath.Join(t.TempDir(), "config.yaml")); !got.Equal(Harnesses{}) || !read {
 		t.Errorf("no file: %+v, %v; want attn's own, read well", got, read)
 	}
 }
@@ -195,10 +235,10 @@ func TestResolveOpenCode(t *testing.T) {
 		config Harnesses
 		want   []string // id and the source of its path, each
 	}{
-		{"off", nil, Harnesses{OpenCodePath: "/opt/oc"}, []string{"claude PATH "}},
-		{"on, from PATH", nil, Harnesses{OpenCodeEnabled: true}, []string{"claude PATH ", "opencode PATH "}},
-		{"config.yaml's, from ~", nil, Harnesses{OpenCodeEnabled: true, OpenCodePath: "~/bin/opencode"}, []string{"claude PATH ", "opencode config.yaml /Users/test/bin/opencode"}},
-		{"the variable over it", map[string]string{"ATTN_OPENCODE_BIN": "/env/opencode"}, Harnesses{OpenCodeEnabled: true, OpenCodePath: "/opt/oc"},
+		{"off", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Path: "/opt/oc"}}}, []string{"claude PATH "}},
+		{"on, from PATH", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}, []string{"claude PATH ", "opencode PATH "}},
+		{"config.yaml's, from ~", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "~/bin/opencode"}}}, []string{"claude PATH ", "opencode config.yaml /Users/test/bin/opencode"}},
+		{"the variable over it", map[string]string{"ATTN_OPENCODE_BIN": "/env/opencode"}, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "/opt/oc"}}},
 			[]string{"claude PATH ", "opencode ATTN_OPENCODE_BIN /env/opencode"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -227,11 +267,11 @@ func TestResolve(t *testing.T) {
 	}{
 		{"neither", nil, Harnesses{},
 			Install{ID: "claude", Command: "claude", PathFrom: FromPATH, Home: "/Users/test/.claude"}},
-		{"config.yaml's", nil, Harnesses{ClaudePath: "/opt/claude/claude"},
+		{"config.yaml's", nil, Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/opt/claude/claude"}}},
 			Install{ID: "claude", Command: "claude", Path: "/opt/claude/claude", PathFrom: FromConfig, Home: "/Users/test/.claude"}},
-		{"config.yaml's, from ~", nil, Harnesses{ClaudePath: "~/.local/bin/claude"},
+		{"config.yaml's, from ~", nil, Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "~/.local/bin/claude"}}},
 			Install{ID: "claude", Command: "claude", Path: "/Users/test/.local/bin/claude", PathFrom: FromConfig, Home: "/Users/test/.claude"}},
-		{"the variable over config.yaml's", map[string]string{"ATTN_CLAUDE_BIN": "/env/claude"}, Harnesses{ClaudePath: "/opt/claude/claude"},
+		{"the variable over config.yaml's", map[string]string{"ATTN_CLAUDE_BIN": "/env/claude"}, Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/opt/claude/claude"}}},
 			Install{ID: "claude", Command: "claude", Path: "/env/claude", PathFrom: "ATTN_CLAUDE_BIN", Home: "/Users/test/.claude"}},
 		{"the variable alone, as it is", map[string]string{"ATTN_CLAUDE_BIN": "relative/claude"}, Harnesses{},
 			Install{ID: "claude", Command: "claude", Path: "relative/claude", PathFrom: "ATTN_CLAUDE_BIN", Home: "/Users/test/.claude"}},

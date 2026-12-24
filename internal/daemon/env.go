@@ -8,19 +8,19 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/shellenv"
 )
 
 // spawnEnv is an auto-started daemon's environment: the client's, minus
-// the variables tying a process to one Claude session (a client run from
+// the variables tying a process to one harness's session (a client run from
 // a session's Bash tool would hand them to a daemon outliving it) and the
 // resume token of the terminal pane the client ran in (OSC7577_TOKEN, which
 // the daemon, tmux and the agents it starts have no use for), with
 // ATTN_HOME set to the home it must serve. Nothing calls os.Setenv.
 func spawnEnv(environ []string, home string) []string {
-	env := claude.ScrubEnv(environ)
+	env := adapter.Kinds.Scrub(environ)
 	out := env[:0]
 	for _, kv := range env {
 		if !strings.HasPrefix(kv, "ATTN_HOME=") && !strings.HasPrefix(kv, ansi.ProgramResumeTokenEnv+"=") {
@@ -57,7 +57,7 @@ var sessionVars = []string{
 // ssh session or the unit that started it. Where SHELL is unset, as in a
 // systemd unit, the shell is the account's.
 func HostLoginEnv(ctx context.Context) ([]string, error) {
-	base := slices.DeleteFunc(claude.ScrubEnv(os.Environ()), func(kv string) bool {
+	base := slices.DeleteFunc(adapter.Kinds.Scrub(os.Environ()), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(sessionVars, name)
 	})

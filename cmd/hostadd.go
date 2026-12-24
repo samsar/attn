@@ -16,9 +16,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
@@ -56,8 +58,8 @@ type hostSide interface {
 	Build(arch string) (hostinstall.Build, error)
 	Push(ctx context.Context, p hostinstall.Probe, b hostinstall.Build, progress func(sent int64)) (hostinstall.Pushed, error)
 	Install(ctx context.Context, b hostinstall.Build, take, linger bool) (hostinstall.Installed, error)
-	Hooks(ctx context.Context, do hostinstall.HooksDo, claude bool) (hostinstall.HookedAll, error)
-	Doctor(ctx context.Context) (hostinstall.Diagnosis, error)
+	Hooks(ctx context.Context, do hostinstall.HooksDo, harnesses []string) (hostinstall.HookedAll, error)
+	Doctor(ctx context.Context, with []string) (hostinstall.Diagnosis, error)
 	Remove(ctx context.Context) (hostinstall.Removed, error)
 	// Hello dials the host's node and returns its handshake.
 	Hello(ctx context.Context) (wire.Hello, error)
@@ -596,7 +598,7 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 	if err := d.hold(ctx, p); err != nil {
 		return err
 	}
-	d.sayDoctor(ctx, p.name, p.side)
+	d.sayDoctor(ctx, p.name, p.side, askedOf(harnessesOf(p.h)))
 	return nil
 }
 
@@ -674,17 +676,17 @@ func newKeyNeedsYou(dest string, key sshconn.HostKey, said string) error {
 	return fmt.Errorf("%w: %s; if it is the host's, %s %s trusts it", wire.ErrNeedsYou, words, hostKeyFlag, key.Fingerprint)
 }
 
-// sayDoctor prints what host has for agents, as its doctor says, under a
-// line naming it.
-func (d deps) sayDoctor(ctx context.Context, host string, side hostSide) {
+// sayDoctor prints what host has for agents, those of the harnesses with
+// names among them, as its doctor says, under a line naming it.
+func (d deps) sayDoctor(ctx context.Context, host string, side hostSide, with []string) {
 	fmt.Fprintf(d.stdout, "on %s:\n", host)
-	_ = printFindings(d.stdout, hostDoctor(ctx, side)) // stdout's own failure has nowhere to go
+	_ = printFindings(d.stdout, hostDoctor(ctx, side, with)) // stdout's own failure has nowhere to go
 }
 
-// hostDoctor is what a host has for agents, as its doctor says there;
-// where its doctor can't answer, why.
-func hostDoctor(ctx context.Context, side hostSide) []finding {
-	found, err := side.Doctor(ctx)
+// hostDoctor is what a host has for agents, those of the harnesses with names
+// among them, as its doctor says there; where its doctor can't answer, why.
+func hostDoctor(ctx context.Context, side hostSide, with []string) []finding {
+	found, err := side.Doctor(ctx, with)
 	if err != nil {
 		return []finding{{warn, "doctor", fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
 	}
@@ -698,37 +700,54 @@ func hostDoctor(ctx context.Context, side hostSide) []finding {
 // verdictOf is each verdict a host's doctor says, as attn doctor shows it.
 var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
 
-// putHooks has attn's hooks put in Claude's settings there, and attn's
-// plugin in OpenCode, where that is there and config.yaml turns it on here,
-// where you say so: a terminal asks once for both (--hooks answers yes;
+// putHooks has attn's hooks put in the harness attn always runs there
+// (Claude), and in each other that is there and config.yaml turns on here,
+// where you say so: a terminal asks once for all (--hooks answers yes;
 // without one the answer is no), unless Claude's are there already, attn's or
 // someone else's, which an add again puts right without asking. A yes to
-// Claude's alone, before OpenCode was there, is none to OpenCode's: its first
-// start there asks. The answer is recorded there; a failure leaves the add
-// going on without them, saying so.
+// Claude's alone, before another harness was there, is none to that one's: its
+// first start there asks. The answer is recorded there; a failure leaves the
+// add going on without them, saying so.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
 	var rec hostinstall.Record
 	if probe.Record != nil {
 		rec = *probe.Record
 	}
-	install := p.hooks || rec.Hooks == hostinstall.HooksAttn || rec.Hooks == hostinstall.HooksTheirs
-	openCode := harnessesOf(p.h).OpenCodeEnabled && (p.hooks || rec.Plugin == hostinstall.HooksAttn)
+	var always, on, others harness.Kinds // on: those config.yaml turns on; others: of on, those to put hooks in
+	install := p.hooks
+	cfg := harnessesOf(p.h)
+	for _, k := range adapter.Kinds {
+		stand := rec.HooksOf(k.ID).Hooks
+		switch known, _ := config.HarnessOf(k.ID); {
+		case known.Always:
+			always = append(always, k)
+			install = install || stand == hostinstall.HooksAttn || stand == hostinstall.HooksTheirs
+		case cfg.Runs(k.ID):
+			on = append(on, k)
+			if p.hooks || stand == hostinstall.HooksAttn {
+				others = append(others, k)
+			}
+		}
+	}
 	if !install && d.isTerminal() {
 		what := "attn's hooks in Claude's settings there"
-		if harnessesOf(p.h).OpenCodeEnabled {
+		if len(on) > 0 {
 			// Unanswered, the question is Claude's alone.
-			if stand, err := p.side.Hooks(ctx, hostinstall.HooksStatus, false); err == nil && stand.OpenCode != nil {
-				openCode = true
-				what = "attn's hooks in Claude's settings there, and its plugin in OpenCode"
+			if stand, err := p.side.Hooks(ctx, hostinstall.HooksStatus, slices.Concat(always, on).IDs()); err == nil {
+				var too []string
+				others, too = askedToo(on, others, stand)
+				if len(too) > 0 {
+					what += ", and " + strings.Join(too, " and ")
+				}
 			}
 		}
 		install = d.confirm(fmt.Sprintf("%s: put %s, so each agent's turn reaches the board at once? attn host remove takes them out", p.name, what), false, "") == nil
 	}
 	do := hostinstall.HooksInstall
 	if !install {
-		do, openCode = hostinstall.HooksUninstall, false
+		do, others = hostinstall.HooksUninstall, nil
 	}
-	hooked, err := p.side.Hooks(ctx, do, !openCode)
+	hooked, err := p.side.Hooks(ctx, do, slices.Concat(always, others).IDs())
 	if err != nil {
 		p.say("attn's hooks didn't all go in there: %s; attn host add %s again puts them there", textutil.Clean(err.Error(), 200), p.name)
 		return
@@ -739,13 +758,31 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 	case hooked.Changed:
 		p.say("attn's hooks taken out of %s", hooked.Path)
 	}
-	switch plugin := hooked.OpenCode; {
-	case plugin == nil:
-	case plugin.Hooks == hostinstall.HooksTheirs:
-		p.say("%s holds a plugin this attn didn't write, which attn left alone", plugin.Path)
-	case plugin.Changed:
-		p.say("attn's plugin put in OpenCode, at %s", plugin.Path)
+	for _, k := range others {
+		switch one := hooked.Of(k.ID); {
+		case one == nil:
+		case model.HarnessFactsOf(k.ID).Plugin && one.Hooks == hostinstall.HooksTheirs:
+			p.say("%s holds a plugin this attn didn't write, which attn left alone", one.Path)
+		case one.Changed:
+			p.say("attn's %s put in %s, at %s", model.HarnessFactsOf(k.ID).HooksWord(), model.HarnessWord(k.ID), one.Path)
+		}
 	}
+}
+
+// askedToo are the harnesses of on that stand says are there, beside those
+// already in others, and each in words, for the question to name.
+func askedToo(on, others harness.Kinds, stand hostinstall.HookedAll) (harness.Kinds, []string) {
+	var words []string
+	for _, k := range on {
+		if stand.Of(k.ID) == nil {
+			continue
+		}
+		if _, already := others.Get(k.ID); !already {
+			others = append(others, k)
+		}
+		words = append(words, "its "+model.HarnessFactsOf(k.ID).HooksWord()+" in "+model.HarnessWord(k.ID))
+	}
+	return others, words
 }
 
 // secondName refuses a host whose node another host already reaches.

@@ -329,9 +329,9 @@ func holdLock(t *testing.T, path string) {
 	})
 }
 
-// attn doctor says the OpenCode of each host connected, where this Mac takes
-// it: nothing to fix where it isn't installed or has no account, a warning
-// where it has no model to run.
+// attn doctor says each harness but Claude of each host connected, where this
+// Mac takes it: nothing to fix where it isn't installed or has no account, a
+// warning where it has no model to run, or attn's hooks in it wait for you.
 func TestDoctorHostsOpenCode(t *testing.T) {
 	host := func(name string, hh model.HostHarness) model.Host {
 		hh.ID, hh.Name = "opencode", "OpenCode"
@@ -345,6 +345,8 @@ func TestDoctorHostsOpenCode(t *testing.T) {
 			o.Hosts = heldHosts{
 				{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected},
 				host("vm", model.HostHarness{Version: "2.6.7", SignedIn: new(true), Accounts: &model.HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true}),
+				{Name: "arc", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@arc.example", Harnesses: []model.HostHarness{
+					{ID: "claude", Name: "Claude Code"}, {ID: "third", Name: "Third", Version: "1.1", HooksWaiting: "run third-cli and approve attn's hooks"}}},
 				host("lab", model.HostHarness{Missing: true}),
 				host("bare", model.HostHarness{Version: "2.6.7", SignedIn: new(false), Accounts: &model.HostAccounts{}}),
 				{Name: "old", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@old.example", Harnesses: []model.HostHarness{{ID: "claude", Name: "Claude Code"}}},
@@ -355,12 +357,13 @@ func TestDoctorHostsOpenCode(t *testing.T) {
 	c.run("doctor")
 	var got []string
 	for l := range strings.SplitSeq(c.stdout.String(), "\n") {
-		if strings.Contains(l, " opencode ") {
+		if strings.Contains(l, " opencode ") || strings.Contains(l, " third ") {
 			got = append(got, l)
 		}
 	}
 	want := []string{
 		"✓ opencode     vm: OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it",
+		"! third        arc: Third 1.1 · attn's hooks in it wait for you: run third-cli and approve attn's hooks",
 		"✓ opencode     lab: OpenCode · not installed",
 		"! opencode     bare: OpenCode 2.6.7 · no account connected, and no model to run: attn host signin bare --harness opencode · attn's plugin goes in as an agent starts",
 	}

@@ -59,10 +59,10 @@ Agents attn hosts run on in attn's tmux through a stop or restart. The next daem
 
 `attn daemon install` hands the daemon to a per-user launchd agent, which starts it at every login and again if it crashes (at most every 10 s).
 
-- **What it writes:** `~/Library/LaunchAgents/com.github.samsar.attn.daemon.plist` (another home gets the label plus 8 hex digits of its path). The plist runs this `attn daemon` and sets `ATTN_HOME`, `CLAUDE_CONFIG_DIR` when you set it, and `ATTN_CLAUDE_BIN` to the `claude` your shell finds, unless `config.yaml` names one. launchd's own PATH wouldn't find `claude` in `~/.local/bin`.
+- **What it writes:** `~/Library/LaunchAgents/com.github.samsar.attn.daemon.plist` (another home gets the label plus 8 hex digits of its path). The plist runs this `attn daemon` and sets `ATTN_HOME`, `CLAUDE_CONFIG_DIR` when you set it, OpenCode's own variables you set (`OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the XDG folders) where it is on, and `ATTN_CLAUDE_BIN` to the `claude` your shell finds, unless `config.yaml` names one. launchd's own PATH wouldn't find `claude` in `~/.local/bin`.
 - **The handover.** A daemon already running is stopped first, so launchd's is the only one.
 - **What it refuses:** running as root, an `attn` in a temporary place (a `go run` build), Linux, and an ssh session with no desktop login.
-- **Run it again** after moving the `attn` binary or `claude`, or changing `CLAUDE_CONFIG_DIR`.
+- **Run it again** after moving the `attn` binary or `claude`, or changing `CLAUDE_CONFIG_DIR` or OpenCode's variables.
 - **A daemon that exits 0** (stopped, or refusing to start for a cause only you can fix) stays down until the next login or the next attn command.
 - **Undo it:** `attn daemon uninstall` unloads the agent, which stops its daemon, and removes the plist.
 

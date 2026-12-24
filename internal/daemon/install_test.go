@@ -3,8 +3,10 @@ package daemon
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -217,7 +220,7 @@ func TestNodeInstall(t *testing.T) {
 	if in, err = InstallNode(t.Context(), x.options(third, sd)); err != nil || len(in.Changed) != 0 {
 		t.Errorf("run again: %+v, %v", in, err)
 	}
-	if r := x.record(t); r != before {
+	if r := x.record(t); !reflect.DeepEqual(r, before) {
 		t.Errorf("install.json rewritten: %+v, was %+v", r, before)
 	}
 }
@@ -406,6 +409,41 @@ func TestNodeInstallKeepsTheHooks(t *testing.T) {
 	}
 	if r := x.record(t); r.Hooks != before.Hooks || r.Settings != before.Settings || r.Plugin != before.Plugin || r.PluginIn != config {
 		t.Errorf("install.json %+v; want its hooks as %+v", r, before)
+	}
+}
+
+// An install keeps the record of a harness's hooks beside Claude's and
+// OpenCode's, and leaves its shared file as it is. One by an attn that didn't
+// know the harness drops that part: the next records the hooks again where they
+// still run this home's attn, so a removal takes them out.
+func TestNodeInstallKeepsAThirdHarnesssHooks(t *testing.T) {
+	k := adaptertest.Add(t)
+	x := newHostHome(t)
+	sd := (&fakeSystemd{}).systemd(t, false, false)
+	thirdHome := t.TempDir()
+	t.Setenv(adaptertest.HomeEnv, thirdHome)
+	path := filepath.Join(thirdHome, "hooks.json")
+	if _, err := InstallNode(t.Context(), x.options(x.build(t, "one"), sd)); err != nil || x.record(t).Harnesses != nil {
+		t.Fatalf("with no hooks: %+v, %v", x.record(t), err)
+	}
+	if _, err := k.Hooks.Put(hostSite(x.h, path, time.Unix(1, 0))); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]hostinstall.HooksRecord{adaptertest.ID: {Hooks: hostinstall.HooksAttn, In: path}}
+	before := files(t, thirdHome)
+	for _, body := range []string{"two", "three"} { // recorded by one install, kept by the next
+		in, err := InstallNode(t.Context(), x.options(x.build(t, body), sd))
+		if err != nil || !maps.Equal(x.record(t).Harnesses, want) || !maps.Equal(files(t, thirdHome), before) {
+			t.Errorf("build %s: %+v, install.json %+v, %v", body, in, x.record(t), err)
+		}
+	}
+	rec := x.record(t)
+	rec.SetHooks(adaptertest.ID, hostinstall.HooksRecord{Hooks: hostinstall.HooksOff, In: path})
+	if err := writeRecord(x.h, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallNode(t.Context(), x.options(x.build(t, "four"), sd)); err != nil || x.record(t).HooksOf(adaptertest.ID).Hooks != hostinstall.HooksOff {
+		t.Errorf("recorded off, then installed: %+v, %v", x.record(t), err)
 	}
 }
 

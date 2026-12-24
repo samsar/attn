@@ -6,22 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
-// ErrHooksRefused means attn node hooks won't edit Claude's settings here:
+// ErrHooksRefused means attn node hooks won't edit any harness's hooks here:
 // the error says why.
 var ErrHooksRefused = errors.New("attn node hooks refused")
 
@@ -32,12 +32,15 @@ const startHooksWait = 2 * time.Second
 // HooksOptions configure InstallHooks, UninstallHooks and LookAtHooks.
 type HooksOptions struct {
 	Home home.Home
-	// LoginEnv reads the login shell's environment, whose
-	// CLAUDE_CONFIG_DIR names the Claude home its sessions use, whose PATH
-	// finds OpenCode, and whose variables say where OpenCode's config is.
+	// LoginEnv reads the login shell's environment, whose PATH finds each
+	// harness and whose variables say where it keeps its things.
 	LoginEnv func(context.Context) ([]string, error)
-	// Harnesses are those whose hooks to edit, by id; none means Claude's
-	// and OpenCode's.
+	// Harnesses are those whose hooks to edit, by id. None means
+	// hostinstall.OwnFields, and an uninstall then takes out every other's too,
+	// leaving those out of its answer: an attn that asks for none by name may not
+	// know them. An uninstall passes over one attn here doesn't know, leaving it
+	// out as well: the record may name one a newer attn put hooks in, which must
+	// not keep the others' in.
 	Harnesses []string
 
 	lockWait time.Duration
@@ -58,23 +61,20 @@ func (o HooksOptions) withDefaults() HooksOptions {
 	return o
 }
 
-// InstallHooks puts attn's hooks in the settings file of the Claude that
-// runs here, and attn's plugin in the config of the OpenCode on the login
-// shell's PATH, where there is one (attn node hooks install, which attn host
-// add runs on a host), each running the home's bin/attn by its absolute path.
-// settings.Edit backs Claude's file up into the home first and replaces it
-// whole, only if Claude hasn't rewritten it meanwhile. Hooks of attn's there
-// already that attn didn't put there are someone else's: they stay, and none
-// are added beside them; so does a plugin folder with another attn's plugin,
-// or anyone else's files. It records how each stands in install.json, under
-// the install's lock; one failing leaves the other done.
+// InstallHooks puts attn's hooks in each harness here (attn node hooks
+// install, which attn host add runs on a host), each running the home's
+// bin/attn by its absolute path: in the harness attn always runs, and in any
+// other the login shell's PATH finds. Hooks of attn's there already that attn
+// didn't put there are someone else's: they stay, and none are added beside
+// them; so does a plugin's folder with another attn's plugin, or anyone else's
+// files. It records how each stands in install.json, under the install's lock;
+// one failing leaves the others done.
 func InstallHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll, error) {
 	return editHooks(ctx, o.withDefaults(), true)
 }
 
-// UninstallHooks takes attn's own hooks out of the settings file attn put
-// them in, and its plugin out of OpenCode's config (attn node hooks
-// uninstall, which attn host remove runs first): exactly the commands and
+// UninstallHooks takes attn's own hooks out of where attn put them (attn node
+// hooks uninstall, which attn host remove runs first): exactly the commands and
 // files it added, nothing of anyone else's. Where attn put none, it changes
 // nothing. Either way install.json records them off.
 func UninstallHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll, error) {
@@ -83,41 +83,48 @@ func UninstallHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll,
 
 // LookAtHooks says how attn's hooks stand here, as install.json records them,
 // changing nothing (attn node hooks status, which attn host add asks before
-// it asks you); OpenCode's only where it is on the login shell's PATH.
+// it asks you); of a harness attn doesn't always run, only where it is on the
+// login shell's PATH.
 func LookAtHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll, error) {
-	e, err := o.withDefaults().begin(ctx)
+	o = o.withDefaults()
+	e, err := o.begin(ctx)
 	if err != nil {
 		return hostinstall.HookedAll{}, err
 	}
-	path := e.rec.Settings
-	if path == "" {
-		if path, err = e.settingsFile(); err != nil {
-			return hostinstall.HookedAll{}, err
+	if err := o.knowsAll(); err != nil {
+		return hostinstall.HookedAll{}, err
+	}
+	var all hostinstall.HookedAll
+	for _, k := range adapter.Kinds {
+		if !slices.Contains(o.asked(), k.ID) {
+			continue
+		}
+		part, err := e.look(k)
+		if err != nil {
+			return all, err
+		}
+		if part != nil {
+			all.Set(k.ID, *part)
 		}
 	}
-	all := hostinstall.HookedAll{Path: path, Hooks: cmp.Or(e.rec.Hooks, hostinstall.HooksOff)}
-	folder, err := e.openCodeConfig()
-	if err != nil || folder == "" {
-		return all, err
-	}
-	all.OpenCode = &hostinstall.Hooked{Path: opencode.PluginDir(folder), Hooks: cmp.Or(e.rec.Plugin, hostinstall.HooksOff)}
 	return all, nil
 }
 
 // StartHooks is how h's node puts attn's hooks in a harness for its first
 // run there (local.Served), in env, the login shell's environment.
-func StartHooks(h home.Home) func(ctx context.Context, harness string, env []string) error {
-	return func(ctx context.Context, harness string, env []string) error {
+func StartHooks(h home.Home) func(ctx context.Context, id string, env []string) error {
+	return func(ctx context.Context, id string, env []string) error {
 		o := HooksOptions{
-			Home: h, Harnesses: []string{harness}, lockWait: startHooksWait,
+			Home: h, Harnesses: []string{id}, lockWait: startHooksWait,
 			LoginEnv: func(context.Context) ([]string, error) { return env, nil },
 		}
 		put, err := InstallHooks(ctx, o)
-		switch {
-		case err != nil:
+		if err != nil {
 			return fmt.Errorf("attn's hooks didn't go in: %w", err)
-		case put.OpenCode != nil && put.OpenCode.Hooks == hostinstall.HooksTheirs:
-			return fmt.Errorf("%s holds a plugin this attn didn't write, which attn leaves alone: move it away, and start OpenCode again", put.OpenCode.Path)
+		}
+		k, _ := adapter.Kinds.Get(id)
+		if one := put.Of(id); isPlugin(k) && one != nil && one.Hooks == hostinstall.HooksTheirs {
+			return fmt.Errorf("%s holds a plugin this attn didn't write, which attn leaves alone: move it away, and start %s again", one.Path, model.HarnessWord(id))
 		}
 		return nil
 	}
@@ -129,6 +136,14 @@ type hooksEdit struct {
 	HooksOptions
 	rec *hostinstall.Record
 	env func() ([]string, error)
+}
+
+// asked are the harnesses an answer says how attn's hooks stand in.
+func (o HooksOptions) asked() []string {
+	if len(o.Harnesses) == 0 {
+		return hostinstall.OwnFields
+	}
+	return o.Harnesses
 }
 
 // begin checks that the hooks here may be edited, and reads their record.
@@ -148,6 +163,11 @@ func editHooks(ctx context.Context, o HooksOptions, install bool) (hostinstall.H
 	if err := o.check(); err != nil {
 		return hostinstall.HookedAll{}, err
 	}
+	if install {
+		if err := o.knowsAll(); err != nil {
+			return hostinstall.HookedAll{}, err
+		}
+	}
 	lock, err := takeLock(o.Home.NodeInstallLock(), o.lockWait, fmt.Errorf("%w: an install runs here", ErrHooksRefused))
 	if err != nil {
 		return hostinstall.HookedAll{}, err
@@ -158,23 +178,26 @@ func editHooks(ctx context.Context, o HooksOptions, install bool) (hostinstall.H
 		return hostinstall.HookedAll{}, err
 	}
 	was := *e.rec
+	edit := e.takeOut
+	if install {
+		edit = e.putIn
+	}
 	var all hostinstall.HookedAll
 	var failed []error
-	if e.edits(claude.ID) {
-		if all.Hooked, err = e.claudeHooks(install); err != nil {
+	for _, k := range adapter.Kinds {
+		asked := slices.Contains(o.asked(), k.ID)
+		if everything := !install && len(o.Harnesses) == 0; !asked && !everything {
+			continue
+		}
+		part, err := edit(k)
+		if err != nil {
 			failed = append(failed, err)
 		}
-	}
-	if e.edits(opencode.ID) {
-		plugin := e.takePluginOut
-		if install {
-			plugin = e.putPluginIn
-		}
-		if all.OpenCode, err = plugin(); err != nil {
-			failed = append(failed, err)
+		if part != nil && asked {
+			all.Set(k.ID, *part)
 		}
 	}
-	if *e.rec != was {
+	if !reflect.DeepEqual(*e.rec, was) {
 		if err := writeRecord(o.Home, *e.rec); err != nil {
 			failed = append(failed, err)
 		}
@@ -182,129 +205,152 @@ func editHooks(ctx context.Context, o HooksOptions, install bool) (hostinstall.H
 	return all, errors.Join(failed...)
 }
 
-// edits reports whether e edits harness's hooks.
-func (e *hooksEdit) edits(harness string) bool {
-	return len(e.Harnesses) == 0 || slices.Contains(e.Harnesses, harness)
-}
-
-// claudeHooks installs or uninstalls attn's hooks in Claude's settings.
-func (e *hooksEdit) claudeHooks(install bool) (hostinstall.Hooked, error) {
-	h, rec, path := e.Home, e.rec, e.rec.Settings
-	if install || path == "" {
-		var err error
-		if path, err = e.settingsFile(); err != nil {
-			return hostinstall.Hooked{}, err
+// look says how attn's hooks stand in k, nil where k isn't here.
+func (e *hooksEdit) look(k harness.Kind) (*hostinstall.Hooked, error) {
+	rec := e.rec.HooksOf(k.ID)
+	in := rec.In
+	if in == "" || !alwaysRun(k.ID) {
+		s, here, err := e.find(k)
+		if err != nil || !here {
+			return nil, err
 		}
+		in = s.In
 	}
-	ours := claude.SettingsHooks(h.Bin())
-	isOurs := func(command string) bool {
-		return slices.ContainsFunc(ours, func(hk settings.Hook) bool { return hk.Command == command })
-	}
-	stand := hostinstall.HooksOff
-	var edited settings.Edited
-	var err error
-	switch {
-	case install:
-		edited, err = settings.Edit(path, h.BackupsDir(), e.now(), func(doc []byte) ([]byte, error) {
-			theirs, err := settings.Inspect(doc, func(c string) bool { return claude.IsHookCommand(c) && !isOurs(c) })
-			if err != nil {
-				return nil, err
-			}
-			if stand = hostinstall.HooksAttn; len(theirs.Events) > 0 {
-				stand = hostinstall.HooksTheirs
-				return doc, nil
-			}
-			return settings.AddHooks(doc, ours)
-		})
-	case rec.Hooks == hostinstall.HooksAttn:
-		edited, err = settings.Edit(path, h.BackupsDir(), e.now(), func(doc []byte) ([]byte, error) {
-			return settings.RemoveHooks(doc, isOurs)
-		})
-	}
-	if err != nil {
-		return hostinstall.Hooked{}, err
-	}
-	if !install && rec.Hooks != hostinstall.HooksAttn && rec.Hooks != "" {
-		// Theirs, or off: nothing of attn's to take out, and theirs stay as
-		// theirs.
-		stand = rec.Hooks
-	}
-	rec.Hooks, rec.Settings = stand, path
-	return hostinstall.Hooked{Changed: edited.Changed, Path: path, Backup: edited.Backup, Hooks: stand}, nil
+	return &hostinstall.Hooked{Path: k.Hooks.Path(in), Hooks: cmp.Or(rec.Hooks, hostinstall.HooksOff)}, nil
 }
 
-// putPluginIn puts attn's plugin in the config of the OpenCode on the login
-// shell's PATH, nil where there is none, and takes it out of the config
-// folder it was in before, if that moved.
-func (e *hooksEdit) putPluginIn() (*hostinstall.Hooked, error) {
-	folder, err := e.openCodeConfig()
-	if err != nil || folder == "" {
+// putIn puts attn's hooks in k, nil where k isn't here, and takes a plugin out
+// of the folder it was in before, if k's config moved.
+func (e *hooksEdit) putIn(k harness.Kind) (*hostinstall.Hooked, error) {
+	s, here, err := e.find(k)
+	if err != nil || !here {
 		return nil, err
 	}
-	if e.rec.Plugin == hostinstall.HooksAttn && e.rec.PluginIn != folder {
-		if _, err := e.takePluginOut(); err != nil {
+	if was := e.rec.HooksOf(k.ID); isPlugin(k) && was.Hooks == hostinstall.HooksAttn && was.In != s.In {
+		if _, err := e.takeOut(k); err != nil {
 			return nil, err
 		}
 	}
-	state, changed, err := opencode.PutPlugin(folder, e.Home.Bin())
+	put, err := k.Hooks.Put(s)
 	if err != nil {
 		return nil, err
 	}
-	e.rec.Plugin, e.rec.PluginIn = hostinstall.HooksAttn, folder
-	if state != opencode.PluginCurrent {
-		e.rec.Plugin = hostinstall.HooksTheirs
+	stand := hostinstall.HooksAttn
+	if put.Theirs {
+		stand = hostinstall.HooksTheirs
 	}
-	return &hostinstall.Hooked{Changed: changed, Path: opencode.PluginDir(folder), Hooks: e.rec.Plugin}, nil
+	return e.record(k, s.In, stand, put), nil
 }
 
-// takePluginOut takes out the plugin attn put in OpenCode, nil where it put
-// none or another attn's has replaced it since.
-func (e *hooksEdit) takePluginOut() (*hostinstall.Hooked, error) {
-	folder := e.rec.PluginIn
-	if e.rec.Plugin != hostinstall.HooksAttn || folder == "" {
+// takeOut takes out of k the hooks attn put in it. Where it put none, or they
+// are someone else's, they stay as they are recorded: nil for a harness attn
+// doesn't always run.
+func (e *hooksEdit) takeOut(k harness.Kind) (*hostinstall.Hooked, error) {
+	was := e.rec.HooksOf(k.ID)
+	if !alwaysRun(k.ID) && (was.Hooks != hostinstall.HooksAttn || was.In == "") {
 		return nil, nil //nolint:nilnil // nothing of attn's is there, which is no failure
 	}
-	out := &hostinstall.Hooked{Path: opencode.PluginDir(folder), Hooks: hostinstall.HooksOff}
-	if opencode.PluginRuns(folder, e.Home.Bin()) {
+	s := e.site(was.In)
+	if was.In == "" {
 		var err error
-		if out.Changed, err = opencode.UninstallPlugin(folder); err != nil {
+		if s, _, err = e.find(k); err != nil {
 			return nil, err
 		}
 	}
-	e.rec.Plugin = hostinstall.HooksOff
-	return out, nil
-}
-
-// refreshPlugin brings the plugin attn put in OpenCode up to this build's,
-// where rec says it did and it runs the home's attn still, reporting whether
-// that changed it.
-func refreshPlugin(h home.Home, rec *hostinstall.Record) (bool, error) {
-	if rec.Plugin != hostinstall.HooksAttn || !opencode.PluginRuns(rec.PluginIn, h.Bin()) {
-		return false, nil
+	if was.Hooks == hostinstall.HooksTheirs {
+		return e.record(k, s.In, hostinstall.HooksTheirs, harness.Edit{}), nil
 	}
-	_, changed, err := opencode.PutPlugin(rec.PluginIn, h.Bin())
-	return changed, err
+	var took harness.Edit
+	if was.Hooks == hostinstall.HooksAttn {
+		var err error
+		if took, err = k.Hooks.Take(s); err != nil {
+			return nil, err
+		}
+	}
+	return e.record(k, s.In, hostinstall.HooksOff, took), nil
 }
 
-// openCodeConfig is the config folder of the OpenCode the login shell runs,
-// "" where it finds none.
-func (e *hooksEdit) openCodeConfig() (string, error) {
+// record records how attn's hooks now stand in k, at in, and returns what the
+// answer says of them after edit.
+func (e *hooksEdit) record(k harness.Kind, in, stand string, edit harness.Edit) *hostinstall.Hooked {
+	e.rec.SetHooks(k.ID, hostinstall.HooksRecord{Hooks: stand, In: in})
+	return &hostinstall.Hooked{Changed: edit.Changed, Path: k.Hooks.Path(in), Backup: edit.Backup, Hooks: stand}
+}
+
+// find is where attn's hooks go in the k the login shell runs; false where its
+// PATH finds none, unless attn always runs k.
+func (e *hooksEdit) find(k harness.Kind) (harness.Site, bool, error) {
+	known, _ := config.HarnessOf(k.ID)
 	env, err := e.env()
 	if err != nil {
-		return "", fmt.Errorf("read the login shell's environment, for its OpenCode: %w", err)
+		return harness.Site{}, false, fmt.Errorf("read the login shell's environment, for its %s: %w", cmp.Or(known.HomeEnv, model.HarnessWord(k.ID)), err)
 	}
-	if len(tmux.OnPath(lookupEnv(env, "PATH"), "opencode")) == 0 {
-		return "", nil
+	found := tmux.OnPath(lookupEnv(env, "PATH"), known.Command)
+	if len(found) == 0 && !known.Always {
+		return harness.Site{}, false, nil
 	}
 	userHome, err := e.userHome()
 	if err != nil {
-		return "", fmt.Errorf("find the home directory: %w", err)
+		return harness.Site{}, false, fmt.Errorf("find the home directory: %w", err)
 	}
-	return opencode.ConfigDir(func(name string) string { return lookupEnv(env, name) }, userHome), nil
+	s := e.site(k.Hooks.In(harness.Place{Getenv: func(name string) string { return lookupEnv(env, name) }, UserHome: userHome, OnHost: true}))
+	if len(found) > 0 {
+		s.Bin = found[0]
+	}
+	return s, true, nil
 }
 
-// check refuses on macOS, where attn install hooks edits the settings, and
-// in a home that isn't attn's or is a daemon's.
+func (e *hooksEdit) site(in string) harness.Site { return hostSite(e.Home, in, e.now()) }
+
+// hostSite is in, a place on a host, where hooks run h's attn.
+func hostSite(h home.Home, in string, now time.Time) harness.Site {
+	return harness.Site{In: in, Attn: h.Bin(), OnHost: true, Backups: h.BackupsDir(), Now: now}
+}
+
+func isPlugin(k harness.Kind) bool { return model.HarnessFactsOf(k.ID).Plugin }
+
+// alwaysRun reports whether attn runs harness id whatever config.yaml says.
+func alwaysRun(id string) bool {
+	known, _ := config.HarnessOf(id)
+	return known.Always
+}
+
+// refreshPlugin brings k's plugin up to this build's, where rec says attn put
+// one in and it runs h's attn still, reporting whether that changed it. Hooks
+// that aren't a plugin run attn by its path alone, so a build changes nothing
+// of them.
+func refreshPlugin(h home.Home, rec hostinstall.Record, k harness.Kind, now time.Time) (bool, error) {
+	was := rec.HooksOf(k.ID)
+	s := hostSite(h, was.In, now)
+	if !isPlugin(k) || was.Hooks != hostinstall.HooksAttn || !k.Hooks.Stand(s).In {
+		return false, nil
+	}
+	put, err := k.Hooks.Put(s)
+	return put.Changed, err
+}
+
+// recordUnrecorded adds to rec the hooks that run h's attn in a harness rec
+// says nothing of, as an install by an attn that didn't know the harness
+// leaves them, so attn host remove still takes them out. It looks where env
+// puts them. Every attn that kept a record knew the harness attn always runs.
+func recordUnrecorded(h home.Home, rec *hostinstall.Record, getenv func(string) string, now time.Time) {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	for _, k := range adapter.Kinds {
+		if alwaysRun(k.ID) || rec.HooksOf(k.ID).Hooks != "" {
+			continue
+		}
+		in := k.Hooks.In(harness.Place{Getenv: getenv, UserHome: userHome, OnHost: true})
+		if k.Hooks.Stand(hostSite(h, in, now)).In {
+			rec.SetHooks(k.ID, hostinstall.HooksRecord{Hooks: hostinstall.HooksAttn, In: in})
+		}
+	}
+}
+
+// check refuses on macOS, where attn install hooks edits the hooks, in a home
+// that isn't attn's or is a daemon's.
 func (o HooksOptions) check() error {
 	if o.goos == "darwin" {
 		return fmt.Errorf("%w: on a Mac, attn install hooks puts attn's hooks in", ErrHooksRefused)
@@ -318,20 +364,12 @@ func (o HooksOptions) check() error {
 	return nil
 }
 
-// settingsFile is the settings file of the Claude the login shell runs:
-// in its CLAUDE_CONFIG_DIR, else ~/.claude.
-func (e *hooksEdit) settingsFile() (string, error) {
-	env, err := e.env()
-	if err != nil {
-		return "", fmt.Errorf("read the login shell's environment, for its CLAUDE_CONFIG_DIR: %w", err)
+// knowsAll refuses a harness attn here doesn't know.
+func (o HooksOptions) knowsAll() error {
+	for _, id := range o.Harnesses {
+		if _, ok := adapter.Kinds.Get(id); !ok {
+			return fmt.Errorf("%w: attn here knows no harness %q", ErrHooksRefused, id)
+		}
 	}
-	userHome, err := e.userHome()
-	if err != nil {
-		return "", fmt.Errorf("find the home directory: %w", err)
-	}
-	dir := filepath.Join(userHome, ".claude")
-	if d := lookupEnv(env, config.ClaudeHomeEnv); filepath.IsAbs(d) {
-		dir = d
-	}
-	return filepath.Join(dir, "settings.json"), nil
+	return nil
 }

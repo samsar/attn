@@ -60,6 +60,9 @@ type Options struct {
 	// Served, set for the node attn node serve serves, makes it a host's
 	// (served.go); nil for this Mac's.
 	Served *Served
+	// Complete returns env, the environment a command of harness would have,
+	// with what it needs beside it; nil for harnesses that need nothing.
+	Complete func(harness string, env []string) []string
 }
 
 // Node is the local node. Run owns the observation loop; every other
@@ -122,8 +125,9 @@ type Node struct {
 	samples   map[string]sample
 	reads     singleflight.Group
 
-	runtime Runtime
-	served  *Served // Options.Served
+	runtime  Runtime
+	served   *Served                                     // Options.Served
+	complete func(harness string, env []string) []string // Options.Complete
 	// Only the observation loop touches the fields below (host.go).
 	// hosted maps run key to the runtime's run id, "" for runs it doesn't
 	// host; shown maps run id to where a terminal showed it at the last
@@ -191,6 +195,9 @@ type watch struct {
 	polledAt time.Time
 	// installed says the harness runs attn's hooks, as last seen.
 	installed bool
+	// waiting is what you do before the harness runs those that are in it, as
+	// last seen; "" for one that waits for nothing.
+	waiting string
 }
 
 // saidExit is how a run ended per its harness, and when the node heard it.
@@ -235,6 +242,9 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 	if opts.Processes == nil {
 		opts.Processes = machine{}
 	}
+	if opts.Complete == nil {
+		opts.Complete = func(_ string, env []string) []string { return env }
+	}
 	capabilities := []string{"runs", "conversations", "titles", "hooks", "usage", "processes", "transcripts"}
 	if opts.Runtime != nil {
 		capabilities = append(capabilities, "start")
@@ -266,6 +276,7 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		samples:    map[string]sample{},
 		runtime:    opts.Runtime,
 		served:     opts.Served,
+		complete:   opts.Complete,
 		hosted:     map[string]string{},
 		args:       map[string]runArgs{},
 	}
@@ -583,7 +594,7 @@ func (w *watch) snapshot(now time.Time, staleAfter time.Duration) ([]node.Run, n
 	runs := make([]node.Run, 0, len(w.runs)+len(w.ending))
 	runs = append(append(runs, w.runs...), w.held()...)
 	h.Hooks = w.hooks
-	h.Hooks.Installed = w.installed
+	h.Hooks.Installed, h.Hooks.Waiting = w.installed, w.waiting
 	if w.reported != nil {
 		reporting := w.reported.Reporting()
 		h.Hooks.Reporting = &reporting

@@ -14,8 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/hookfile"
+
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/hook"
 	"github.com/samsar/attn/internal/model"
@@ -71,11 +72,11 @@ func hookEvent(id, event string, at time.Time) model.HookEvent {
 // installedSettings writes a Claude settings file with attn's hooks.
 func installedSettings(t *testing.T) string {
 	t.Helper()
-	hooks := make([]settings.Hook, 0, len(claude.Hooks))
+	hooks := make([]hookfile.Hook, 0, len(claude.Hooks))
 	for _, h := range claude.Hooks {
-		hooks = append(hooks, settings.Hook{Event: h.Event, Command: claude.HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
+		hooks = append(hooks, hookfile.Hook{Event: h.Event, Command: claude.HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
 	}
-	b, err := settings.AddHooks(nil, hooks)
+	b, err := hookfile.AddHooks(nil, hooks)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -29,8 +30,9 @@ func TestDaemonInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := filepath.Join(dir, "h")
-	want := launchdSpec(exe, h, "/opt/test/claude", "/Users/test/.claude-work")
-	if c.installed == nil || *c.installed != want {
+	want := launchd.Spec{Program: exe, Home: h, Log: filepath.Join(h, "logs", "daemon.log"), Harness: "/opt/test/claude",
+		Env: []launchd.Var{{Name: "ATTN_CLAUDE_BIN", Value: "/opt/test/claude"}, {Name: "CLAUDE_CONFIG_DIR", Value: "/Users/test/.claude-work"}}}
+	if c.installed == nil || !reflect.DeepEqual(*c.installed, want) {
 		t.Errorf("installed %+v, want %+v", c.installed, want)
 	}
 	if out := c.stdout.String(); !strings.Contains(out, "installed the launchd agent com.github.samsar.attn.daemon") || !strings.Contains(out, "(pid 4242)") {
@@ -44,8 +46,8 @@ func TestDaemonInstall(t *testing.T) {
 	}
 	t.Setenv("ATTN_CLAUDE_BIN", "")
 	t.Setenv("PATH", bin)
-	if code := c.run("daemon", "install"); code != 0 || c.installed.ClaudeBin != filepath.Join(bin, "claude") {
-		t.Errorf("exit %d, claude %q", code, c.installed.ClaudeBin)
+	if code := c.run("daemon", "install"); code != 0 || c.installed.Harness != filepath.Join(bin, "claude") {
+		t.Errorf("exit %d, claude %q", code, c.installed.Harness)
 	}
 	// With neither, the daemon couldn't poll anything.
 	t.Setenv("PATH", t.TempDir())
@@ -77,10 +79,6 @@ func TestDaemonUninstall(t *testing.T) {
 	if code := c.run("daemon", "uninstall"); code != 0 || c.stdout.String() != "attn daemon: no launchd agent was installed\n" {
 		t.Errorf("exit %d, %q", code, c.stdout.String())
 	}
-}
-
-func launchdSpec(program, home, claude, configDir string) launchd.Spec {
-	return launchd.Spec{Program: program, Home: home, Log: filepath.Join(home, "logs", "daemon.log"), ClaudeBin: claude, ClaudeConfigDir: configDir}
 }
 
 func TestDaemonStop(t *testing.T) {

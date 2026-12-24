@@ -312,6 +312,12 @@ func TestAHostsHarnessWords(t *testing.T) {
 			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · 2 accounts connected (anthropic, openai) · attn's plugin in it"}},
 		{"no model", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(false), Accounts: &HostAccounts{}, Hooks: true},
 			Finding{VerdictWarn, "opencode", "OpenCode 2.6.7 · no account connected, and no model to run: attn host signin box --harness opencode · attn's plugin in it"}},
+		{"hooks waiting for you", HostHarness{ID: "third", Name: "Third", Version: "1.1", HooksWaiting: "run third-cli and approve attn's hooks"},
+			Finding{VerdictWarn, "third", "Third 1.1 · attn's hooks in it wait for you: run third-cli and approve attn's hooks"}},
+		{"hooks that go in as it starts", HostHarness{ID: "third", Name: "Third"}, Finding{VerdictPass, "third", "Third · attn's hooks go in as an agent starts"}},
+		{"another's hooks in it", HostHarness{ID: "third", Name: "Third", Hooks: true}, Finding{VerdictPass, "third", "Third · attn's hooks in it"}},
+		{"a plugin waiting for you", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", HooksWaiting: "turn it on"},
+			Finding{VerdictWarn, "opencode", "OpenCode · attn's plugin in it waits for you: turn it on"}},
 		{"Claude signed out", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(false), Hooks: true},
 			Finding{VerdictFail, "claude", "Claude Code 2.1.322 · not signed in: attn host signin box · attn's hooks there"}},
 		{"Claude without hooks", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai"},
@@ -327,8 +333,33 @@ func TestAHostsHarnessWords(t *testing.T) {
 	}
 }
 
+// A harness attn sees without its hooks isn't given them as an agent starts, so
+// the words name what puts them there; the doctors and Hosts say the same.
+func TestHooksWordsOfAPolledHarness(t *testing.T) {
+	harnessFacts["third"] = HarnessFacts{Polled: true}
+	t.Cleanup(func() { delete(harnessFacts, "third") })
+	for _, c := range []struct {
+		on   Host
+		hh   HostHarness
+		want string
+	}{
+		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{}, "attn's hooks not there: attn host add box --hooks puts them there"},
+		{Host{Name: "local", Kind: HostKindLocal}, HostHarness{}, "attn's hooks not there: attn install hooks puts them there"},
+		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{Hooks: true}, "attn's hooks there"},
+		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{HooksWaiting: "approve them"}, "attn's hooks in it wait for you: approve them"},
+	} {
+		c.hh.ID, c.hh.Name = "third", "Third"
+		if got := c.on.HooksWords(c.hh); got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
+		}
+		if got := c.on.HarnessFinding(c.hh); got.Text != "Third · "+c.want {
+			t.Errorf("the doctors say %q, want %q after its name", got.Text, c.want)
+		}
+	}
+}
+
 // Claude's agents start without attn's hooks; any other harness there needs
-// them in it first. One that isn't there says where to get it.
+// them in it first, though not approved yet. One that isn't there says where to get it.
 func TestWhatAHostsHarnessLacks(t *testing.T) {
 	for _, c := range []struct {
 		hh   HostHarness
@@ -338,6 +369,8 @@ func TestWhatAHostsHarnessLacks(t *testing.T) {
 		{HostHarness{ID: HarnessOpenCode}, true},
 		{HostHarness{ID: HarnessOpenCode, Hooks: true}, false},
 		{HostHarness{ID: HarnessOpenCode, Missing: true}, false},
+		{HostHarness{ID: "third"}, true},
+		{HostHarness{ID: "third", HooksWaiting: "approve them"}, false},
 	} {
 		if got := c.hh.LacksHooks(); got != c.want {
 			t.Errorf("%+v lacks hooks: %v", c.hh, got)

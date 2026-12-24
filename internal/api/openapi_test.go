@@ -247,7 +247,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	})
 	f.node.snap.Health.Harnesses = append(f.node.snap.Health.Harnesses, node.HarnessHealth{
 		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0", ServerVersion: "2.0.32",
-		Hooks: model.Hooks{Installed: true, LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
+		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
 	})
 	f.node.snap.Usage = []model.AccountUsage{{
 		Harness:  "claude",
@@ -779,7 +779,7 @@ func (specHosts) Hosts() []model.Host {
 			Node:      &model.HostNode{ID: "n-ba9876543210", Machine: "vm", OS: "linux", Arch: "amd64", Version: "old", Commit: "fed4321", Hash: "6abdffedcd664c1b"},
 			Kept:      &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
 			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
-			Harnesses: []model.HostHarness{{ID: "opencode", Name: "OpenCode", Missing: true}},
+			Harnesses: []model.HostHarness{{ID: "opencode", Name: "OpenCode", Missing: true}, {ID: "third", Name: "Third", HooksWaiting: "approve attn's hooks in third"}},
 			Upgrade:   &model.HostUpgrade{To: "test (abc1234)", Step: "pushing the build", Since: testNow, Failed: "the host took no byte for 1m0s"}},
 		{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@lab.example", Home: "/home/dev",
 			Node: &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},

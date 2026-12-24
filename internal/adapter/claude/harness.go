@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -115,7 +114,7 @@ func (a *Adapter) settingsRunHooks() bool {
 		a.cfg.Log.Debug("can't read Claude's settings", ErrAttr(err))
 		return false
 	}
-	r, err := settings.Inspect(b, IsHookCommand)
+	r, err := InspectSettings(b)
 	if err != nil {
 		a.cfg.Log.Debug("can't read Claude's settings", ErrAttr(err))
 		return false

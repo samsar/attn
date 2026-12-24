@@ -1,12 +1,15 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,8 +34,8 @@ const (
 	// maxHookInput caps what is read of a hook's input: PostToolUse carries
 	// the tool's whole output, and attn needs only a few fields.
 	maxHookInput = 8 << 20
-	// hookAncestors is how many ancestors the hook names: Claude runs a hook
-	// directly or through a shell.
+	// hookAncestors is how many ancestors the hook names: a harness runs a
+	// hook directly or through a shell.
 	hookAncestors = 2
 )
 
@@ -53,59 +56,97 @@ its JSON on stdin.`,
 		// the hook print usage and fail.
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// A hook fails open: it exits 0 and prints nothing, since Claude treats a
-			// failing hook as something to show or act on. The error is only for
-			// tests.
+			// A hook fails open: it exits 0 and prints nothing but its harness's
+			// reply, since a harness treats a failing hook as something to show or act
+			// on. The error is only for tests.
 			_ = handHook(cmd.Context(), d, args)
 			return nil
 		},
 	}
 }
 
+// hookIntake is how attn hook takes one harness's hooks.
+type hookIntake struct {
+	// read reads the event a hook hands on, given what follows the harness's id
+	// on its command line; false for one attn doesn't take.
+	read func(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool)
+	// report tells an event that describes the present, which the harness
+	// repeats within a beat, from the rest; nil for a harness without any. A
+	// spooled report would be stale when read, and would fill the spool the
+	// other events share while the daemon is down.
+	report func(e model.HookEvent) bool
+	// reply is what the hook prints, for a harness that reads its hooks' output
+	// as an answer: one JSON value that asks for nothing and decides nothing,
+	// whatever the event. Empty for a harness its hooks print nothing for.
+	reply string
+	// budget is hookBudget for a harness that waits on its hooks and wants them
+	// sooner; 0 for hookBudget itself.
+	budget time.Duration
+}
+
+// hookIntakes are the harnesses whose hooks run attn hook, by id.
+var hookIntakes = map[string]hookIntake{
+	claude.ID:   {read: readClaudeHook},
+	opencode.ID: {read: readOpenCodeHook, report: opencode.IsReport},
+}
+
+// intakeOf finds whose hook ran attn hook args, and what follows the
+// harness's id there. An event alone is Claude's.
+func intakeOf(args []string) (hookIntake, []string) {
+	if len(args) > 0 {
+		if in, ok := hookIntakes[args[0]]; ok {
+			return in, args[1:]
+		}
+	}
+	return hookIntakes[claude.ID], args
+}
+
 // errNotForAttn: there is nothing to hand on. The hook had no event name,
 // ran in a session attn runs for itself or in a print or SDK session
-// (which attn doesn't show), or OpenCode's plugin sent nothing attn takes.
+// (which attn doesn't show), or its input holds nothing attn takes.
 var errNotForAttn = errors.New("no event for attn")
 
-// handHook hands the event to the daemon, else to the node (on a host,
-// where a node serves the home), or to the spool when neither takes it
-// within hookSendTimeout, all within hookBudget. OpenCode process reports
-// aren't spooled. A non-nil error is why the event was lost.
-func handHook(ctx context.Context, d deps, args []string) (err error) {
+// handHook answers the harness and hands the event on. The reply goes first,
+// so nothing that goes wrong with the event can lose it, repeat it or print
+// beside it. A non-nil error is why the event, or the reply, was lost.
+func handHook(ctx context.Context, d deps, args []string) error {
+	at := d.now()
+	in, args := intakeOf(args)
+	var unsaid error
+	if in.reply != "" {
+		// A harness gone before it reads the reply would otherwise end the hook
+		// by SIGPIPE, its event with it.
+		signal.Ignore(syscall.SIGPIPE)
+		if _, err := fmt.Fprintln(d.stdout, in.reply); err != nil {
+			unsaid = fmt.Errorf("answer the hook: %w", err)
+		}
+	}
+	return errors.Join(unsaid, in.hand(ctx, d, args, at))
+}
+
+// hand hands the event to the daemon, else to the node (on a host, where a
+// node serves the home), or to the spool when neither takes it within
+// hookSendTimeout, all within the harness's budget. A report isn't spooled.
+func (in hookIntake) hand(ctx context.Context, d deps, args []string, at time.Time) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("attn hook panicked: %v", r)
 		}
 	}()
-	at := d.now()
 	if d.getenv("ATTN_INTERNAL") == "1" {
 		return errNotForAttn
 	}
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(in.budget, hookBudget))
+	defer cancel()
 	// Read the ancestry before the input: a process may exit as soon as it
 	// has written it (an OpenCode TUI closing).
 	ancestry := d.ancestry()
-	ctx, cancel := context.WithTimeout(ctx, hookBudget)
-	defer cancel()
-	var e model.HookEvent
-	switch {
-	case len(args) > 0 && args[0] == opencode.ID:
-		var ok bool
-		if len(args) == 2 {
-			e, ok = readOpenCodeHook(ctx, d, args[1], at)
-		}
-		if !ok {
-			return errNotForAttn
-		}
-	case len(args) != 1 || !claude.ValidHookEvent(args[0]) || claude.NonInteractive(d.getenv("CLAUDE_CODE_ENTRYPOINT")):
+	e, ok := in.read(ctx, d, args, at)
+	if !ok {
 		return errNotForAttn
-	default:
-		e = claude.ReadHook(args[0], readInput(ctx, d.stdin, maxHookInput))
-		e.ID, e.At = rand.Text(), at
-		// Every event carries the tab its Claude runs in, as iTerm2 or Rex put it
-		// in the environment: it's free to read, and a daemon started since the
-		// run's last event learns it from the next one. The daemon works out
-		// which app it is from the ancestry.
-		e.TerminalID = model.TerminalIDIn(d.getenv)
+	}
+	if e.ID == "" {
+		e.ID = rand.Text()
 	}
 	e.Ancestry = ancestry
 	h, err := home.Resolve()
@@ -122,11 +163,8 @@ func handHook(ctx context.Context, d deps, args []string) (err error) {
 	switch {
 	case err == nil:
 		return nil
-	case opencode.IsReport(e):
-		// A report describes the present and the plugin repeats it within a beat.
-		// A spooled one would be stale when read and would fill the spool Claude's
-		// events share while the daemon is down.
-		return fmt.Errorf("OpenCode's %s report not taken: %w", e.Event, err)
+	case in.report != nil && in.report(e):
+		return fmt.Errorf("%s's %s report not taken: %w", model.HarnessWord(e.HarnessOf()), e.Event, err)
 	}
 	return hook.Spool{Path: h.HookSpool()}.Append(e)
 }
@@ -138,34 +176,46 @@ func handTo(ctx context.Context, hand func(context.Context) error) error {
 	return hand(ctx)
 }
 
+// readClaudeHook reads the event Claude's hooks hand on as attn hook <event>,
+// its JSON on stdin. ok is false for an event Claude has none of, and in a
+// print or SDK session. Every event carries the tab its Claude runs in, as
+// iTerm2 or Rex put it in the environment: it's free to read, and a daemon
+// started since the run's last event learns it from the next one. The daemon
+// works out which app it is from the ancestry.
+func readClaudeHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
+	if len(args) != 1 || !claude.ValidHookEvent(args[0]) || claude.NonInteractive(d.getenv("CLAUDE_CODE_ENTRYPOINT")) {
+		return model.HookEvent{}, false
+	}
+	e := claude.ReadHook(args[0], readInput(ctx, d.stdin, maxHookInput))
+	e.At, e.TerminalID = at, model.TerminalIDIn(d.getenv)
+	return e, true
+}
+
 // readOpenCodeHook reads the event attn's OpenCode plugin hands on as
 // `attn hook opencode <kind>`: a server's word that it runs, a TUI's
 // report of its tabs (JSON on stdin, plus the tab the TUI runs in), or
 // one of the server's events (JSON on stdin). ok is false for an unknown
 // kind or an event attn doesn't take. Server events carry no tab, since
 // the server's environment belongs to no run.
-func readOpenCodeHook(ctx context.Context, d deps, kind string, at time.Time) (model.HookEvent, bool) {
-	var (
-		e  model.HookEvent
-		ok bool
-	)
-	switch kind {
+func readOpenCodeHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
+	if len(args) != 1 {
+		return model.HookEvent{}, false
+	}
+	switch args[0] {
 	case opencode.KindServer:
-		e, ok = opencode.ServerReport(at), true
+		return opencode.ServerReport(at), true
 	case opencode.KindTabs:
-		e, ok = opencode.ReadTabs(readInput(ctx, d.stdin, maxHookInput), at)
+		e, ok := opencode.ReadTabs(readInput(ctx, d.stdin, maxHookInput), at)
 		e.TerminalID = model.TerminalIDIn(d.getenv)
+		return e, ok
 	case opencode.KindEvent:
-		e, ok = opencode.ReadEvent(readInput(ctx, d.stdin, maxHookInput), at)
+		return opencode.ReadEvent(readInput(ctx, d.stdin, maxHookInput), at)
 	}
-	if ok && e.ID == "" {
-		e.ID = rand.Text()
-	}
-	return e, ok
+	return model.HookEvent{}, false
 }
 
-// readInput reads up to limit bytes of Claude's JSON input and drains the
-// rest so Claude's write never fails. Input still arriving when ctx ends
+// readInput reads up to limit bytes of a hook's JSON input and drains the
+// rest so the harness's write never fails. Input still arriving when ctx ends
 // is given up on.
 func readInput(ctx context.Context, r io.Reader, limit int64) []byte {
 	read := make(chan []byte, 1)
@@ -188,7 +238,7 @@ func readInput(ctx context.Context, r io.Reader, limit int64) []byte {
 }
 
 // hookAncestry is the run keys of this process's parent and grandparent;
-// one of them is the Claude that ran the hook, unless it has exited or the
+// one of them is the agent that ran the hook, unless it has exited or the
 // walk fails. The daemon then links the event by its session instead.
 func hookAncestry() []string {
 	var keys []string

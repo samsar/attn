@@ -31,7 +31,7 @@ func TestExitAfterThePoll(t *testing.T) {
 	bin := buildAttn(t)
 	h := shortHome(t)
 	configDir := t.TempDir()
-	settings, err := os.ReadFile("../../internal/adapter/claude/settings/testdata/settings.json")
+	settings, err := os.ReadFile("../../internal/hookfile/testdata/settings.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -112,7 +112,9 @@ func (n *Node) ready(ctx context.Context, spec node.RunSpec) (node.RunSpec, tmux
 		return spec, tmux.Spec{}, err
 	}
 	if r, ok := part[harness.Readies](n, spec.Harness); ok {
-		if err := r.Ready(ctx, spec); err != nil {
+		readied := spec
+		readied.Env = n.complete(spec.Harness, spec.Env)
+		if err := r.Ready(ctx, readied); err != nil {
 			return spec, tmux.Spec{}, err
 		}
 		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
@@ -130,7 +132,7 @@ func (n *Node) runSpec(spec node.RunSpec) (tmux.Spec, error) {
 	if err != nil {
 		return tmux.Spec{}, err
 	}
-	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: cmd.Env, Note: spec.Note}, nil
+	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.complete(spec.Harness, cmd.Env), Note: spec.Note}, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the

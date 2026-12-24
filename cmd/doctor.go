@@ -20,7 +20,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
@@ -197,7 +196,7 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 		}
 		return nil, err
 	}
-	there := hostDoctor(ctx, side)
+	there := hostDoctor(ctx, side, askedOf(harnessesOf(h)))
 	width := topicWidth(mac, there)
 	if err := printTable(d.stdout, width, mac); err != nil {
 		return nil, err
@@ -217,24 +216,19 @@ func diagnose(ctx context.Context, d deps) []finding {
 	}
 	exists, s, problems := config.Check(h.Config(), keys.Defaults(state.Actions()))
 	cfg, read := config.HarnessesIn(h.Config())
-	inst := cfg.Claude(d.getenv, userHome)
 	st, running := daemonStatus(ctx, d, h)
 	installed, server := checkTmux(ctx, d.tmux(h))
 	c := d.newClient(h.Socket())
 	desk, errands := checkChief(ctx, c, running)
-	findings := []finding{
-		checkPath(d),
-		checkHooks(filepath.Join(inst.Home, "settings.json")),
-		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running),
-		checkClaude(d, inst, userHome),
-		checkSignIn(ctx, d, claudeFound(d, inst), userHome),
-		checkOpenCode(ctx, d, cfg, userHome),
-		checkPlugin(d, cfg, userHome, st, running),
+	harnesses, kept := checkEach(ctx, d, macLook{cfg: cfg, userHome: userHome, st: st, running: running},
+		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running))
+	findings := append([]finding{checkPath(d)}, harnesses...)
+	findings = append(findings,
 		checkDaemon(h, st, running),
 		checkClients(st, running, d.now()),
 		checkHookEvents(st, running, d.now()),
-	}
-	findings = append(findings, checkTranscripts(inst, userHome, st, running, d.now())...)
+	)
+	findings = append(findings, kept...)
 	findings = append(findings,
 		checkKeys(h, exists, s, problems),
 		installed,
@@ -336,7 +330,7 @@ func hooksFinding(path string, b []byte, readErr error, fix string) finding {
 	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
 		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, readErr)}
 	}
-	r, err := settings.Inspect(b, claude.IsHookCommand)
+	r, err := claude.InspectSettings(b)
 	switch {
 	case err != nil:
 		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, err)}
@@ -389,16 +383,12 @@ func checkClaude(d deps, inst config.Install, userHome string) finding {
 	return finding{pass, "claude", fmt.Sprintf("%s (%s)%s", path, inst.PathFrom, elsewhere)}
 }
 
-// checkOpenCode, when config.yaml enables OpenCode, reports which opencode
-// attn reads the version of and from where, whether it is OpenCode 2 (the
-// only version attn supports), and whether its database exists in the
-// shape attn reads. It opens the database read-only, as an observation
-// does.
+// checkOpenCode reports which opencode attn reads the version of and from
+// where, whether it is OpenCode 2 (the only version attn supports), and
+// whether its database exists in the shape attn reads. It opens the database
+// read-only, as an observation does.
 func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome string) finding {
-	if !cfg.OpenCodeEnabled {
-		return finding{}
-	}
-	inst := cfg.OpenCode(d.getenv, userHome)
+	inst := cfg.Install(opencode.ID, d.getenv, userHome)
 	path := inst.Path
 	if path == "" {
 		found, err := d.lookPath(inst.Command)
@@ -433,16 +423,12 @@ func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome s
 	return finding{pass, "opencode", fmt.Sprintf("%s; its database %s, OpenCode 2's", text, db)}
 }
 
-// checkPlugin, when config.yaml enables OpenCode, checks that attn's
-// plugin in OpenCode's config is the one this attn writes and which
-// servers and TUIs report through it. A TUI started before the plugin was
-// written loaded none of it and reports once restarted. Fewer TUIs
-// reporting than running, once the daemon has observed OpenCode, means a
-// TUI didn't load or run the plugin.
-func checkPlugin(d deps, cfg config.Harnesses, userHome string, st model.Status, running bool) finding {
-	if !cfg.OpenCodeEnabled {
-		return finding{}
-	}
+// checkPlugin checks that attn's plugin in OpenCode's config is the one this
+// attn writes, and which servers and TUIs report through it. A TUI started
+// before the plugin was written loaded none of it and reports once restarted.
+// Fewer TUIs reporting than running, once the daemon has observed OpenCode,
+// means a TUI didn't load or run the plugin.
+func checkPlugin(d deps, userHome string, st model.Status, running bool) finding {
 	ocConfig := opencode.ConfigDir(d.getenv, userHome)
 	dir := opencode.PluginDir(ocConfig)
 	onPath, _ := whichAttn(d)
@@ -730,7 +716,7 @@ func checkSignIn(ctx context.Context, d deps, path, dir string) finding {
 	}
 	ctx, cancel := context.WithTimeout(ctx, signInTimeout)
 	defer cancel()
-	auth, err := d.auth(ctx, path, d.environ(), dir)
+	auth, err := d.auth(ctx, path, completing(false)(claude.ID, d.environ()), dir)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return finding{warn, "signin", "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
@@ -849,8 +835,9 @@ const (
 )
 
 // checkHosts says, where the daemon runs, whether each host config.yaml
-// names is connected, and of each that isn't its state and why; then the
-// OpenCode of each connected, where this Mac takes it. Nothing with none.
+// names is connected, and of each that isn't its state and why; then each
+// harness of those connected that attn runs only where config.yaml says so.
+// Nothing with none.
 func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	if !running {
 		return nil
@@ -861,15 +848,17 @@ func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	}
 	var up []string
 	var down []model.Host
-	var openCodes []finding
+	var optional []finding
 	for _, h := range held.Hosts {
 		switch {
 		case h.Kind == model.HostKindLocal:
 		case h.State == model.HostConnected:
 			up = append(up, h.Name+" connected")
-			if hh, ok := h.Harness(opencode.ID); ok {
-				f := h.HarnessFinding(hh)
-				openCodes = append(openCodes, finding{verdictOf[f.Verdict], f.Topic, h.Name + ": " + f.Text})
+			for _, hh := range h.Harnesses {
+				if known, _ := config.HarnessOf(hh.ID); !known.Always {
+					f := h.HarnessFinding(hh)
+					optional = append(optional, finding{verdictOf[f.Verdict], f.Topic, h.Name + ": " + f.Text})
+				}
 			}
 		default:
 			down = append(down, h)
@@ -877,11 +866,11 @@ func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	}
 	switch {
 	case len(down) > 0:
-		return append([]finding{{warn, "hosts", hostsDown(down)}}, openCodes...)
+		return append([]finding{{warn, "hosts", hostsDown(down)}}, optional...)
 	case len(up) == 0:
 		return nil
 	}
-	return append([]finding{{pass, "hosts", strings.Join(up, "; ")}}, openCodes...)
+	return append([]finding{{pass, "hosts", strings.Join(up, "; ")}}, optional...)
 }
 
 // hostsDown names the hosts down, up to maxHostsNamed, each with its state

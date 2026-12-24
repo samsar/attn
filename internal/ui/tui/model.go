@@ -612,7 +612,7 @@ func cleanHosts(hosts []model.Host) []model.Host {
 		}
 		for _, hh := range h.Harnesses {
 			there := model.HostHarness{ID: clean(hh.ID), Name: clean(hh.Name), Missing: hh.Missing, Version: clean(hh.Version),
-				ServerVersion: clean(hh.ServerVersion), SignedIn: hh.SignedIn, Method: clean(hh.Method), Hooks: hh.Hooks}
+				ServerVersion: clean(hh.ServerVersion), SignedIn: hh.SignedIn, Method: clean(hh.Method), Hooks: hh.Hooks, HooksWaiting: clean(hh.HooksWaiting)}
 			if a := hh.Accounts; a != nil {
 				there.Accounts = &model.HostAccounts{Count: a.Count}
 				for _, to := range a.To {

@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
@@ -187,10 +190,9 @@ attn command starts the daemon itself, as before the install.`,
 	}
 }
 
-// agentSpec is what the launchd agent runs. When config.yaml names a
-// claude, the plist leaves out ATTN_CLAUDE_BIN, which would override it;
-// otherwise it pins the claude this shell finds, since launchd's PATH
-// wouldn't find it.
+// agentSpec is what the launchd agent runs, with what the daemon needs of
+// this shell: the harness attn always runs, and what says where each it runs
+// keeps its things.
 func agentSpec(h home.Home) (launchd.Spec, error) {
 	program, err := os.Executable()
 	if err != nil {
@@ -200,32 +202,55 @@ func agentSpec(h home.Home) (launchd.Spec, error) {
 	if err != nil {
 		return launchd.Spec{}, fmt.Errorf("find the home directory: %w", err)
 	}
+	spec := launchd.Spec{Program: program, Home: h.Path, Log: h.DaemonLog()}
 	cfg := harnessesOf(h)
-	named := cfg.ClaudePath != ""
-	getenv := os.Getenv
-	if named {
-		getenv = func(name string) string {
-			if name == config.ClaudeBinEnv {
-				return ""
+	for _, known := range config.Known {
+		if !cfg.Runs(known.ID) {
+			continue
+		}
+		if known.Always {
+			if err := pin(&spec, cfg, known, userHome); err != nil {
+				return launchd.Spec{}, err
 			}
-			return os.Getenv(name)
 		}
-	}
-	inst := cfg.Claude(getenv, userHome)
-	bin := inst.Path
-	if bin == "" {
-		if bin, err = exec.LookPath(inst.Command); err != nil {
-			return launchd.Spec{}, fmt.Errorf("find claude for the daemon to poll (set ATTN_CLAUDE_BIN to its path): %w", err)
+		kind, _ := adapter.Kinds.Get(known.ID)
+		for _, name := range kind.Env.Places {
+			if v := os.Getenv(name); v != "" && !slices.ContainsFunc(spec.Env, func(have launchd.Var) bool { return have.Name == name }) {
+				spec.Env = append(spec.Env, launchd.Var{Name: name, Value: v})
+			}
 		}
-	}
-	if bin, err = filepath.Abs(bin); err != nil {
-		return launchd.Spec{}, fmt.Errorf("find claude for the daemon to poll: %w", err)
-	}
-	spec := launchd.Spec{Program: program, Home: h.Path, Log: h.DaemonLog(), ClaudeBin: bin, ClaudeBinInConfig: named}
-	if inst.HomeFrom != "" {
-		spec.ClaudeConfigDir = inst.Home
 	}
 	return spec, nil
+}
+
+// pin has spec's daemon run the known harness this shell finds, since
+// launchd's PATH wouldn't find it. One config.yaml names is left to it: the
+// harness's variable in the plist would override it at every restart.
+func pin(spec *launchd.Spec, cfg config.Harnesses, known config.Harness, userHome string) error {
+	named := cfg.Set[known.ID].Path != ""
+	inst := cfg.Install(known.ID, func(name string) string {
+		if named && name == known.BinEnv {
+			return ""
+		}
+		return os.Getenv(name)
+	}, userHome)
+	bin := inst.Path
+	if bin == "" {
+		found, err := exec.LookPath(inst.Command)
+		if err != nil {
+			return fmt.Errorf("find %s for the daemon to poll (set %s to its path): %w", known.Command, known.BinEnv, err)
+		}
+		bin = found
+	}
+	bin, err := filepath.Abs(bin)
+	if err != nil {
+		return fmt.Errorf("find %s for the daemon to poll: %w", known.Command, err)
+	}
+	spec.Harness = bin
+	if !named {
+		spec.Env = append(spec.Env, launchd.Var{Name: known.BinEnv, Value: bin})
+	}
+	return nil
 }
 
 // runDaemon runs the daemon until the context ends. Every failure is
@@ -255,7 +280,7 @@ func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
 		Executable:      m.exe,
 		Log:             log,
 		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil) },
-		ClaudeConfigDir: m.cfg.Claude(os.Getenv, m.userHome).Home,
+		ClaudeConfigDir: m.cfg.Install(claude.ID, os.Getenv, m.userHome).Home,
 		DefaultHarness:  m.cfg.TheDefault(),
 		UserHome:        m.userHome,
 	}, nil
@@ -290,10 +315,19 @@ func thisMachine(h home.Home, log *slog.Logger) (machine, error) {
 	return machine{h: h, cfg: harnessesOf(h), userHome: userHome, host: host, exe: exe}, nil
 }
 
+// completing is what a node here, a host's or this Mac's, adds to the
+// environment of each command it runs of a harness's.
+func completing(onHost bool) func(id string, env []string) []string {
+	return func(id string, env []string) []string {
+		kind, _ := adapter.Kinds.Get(id)
+		return kind.Env.Complete(env, onHost)
+	}
+}
+
 // node is this machine's node, logging to log: the daemon's own, or, with
 // on set, a host's as attn node serve serves it.
 func (m machine) node(log *slog.Logger, on *hostNode) node.Node {
-	o := local.Options{Host: m.host, Log: log, Spool: m.h.HookSpool()}
+	o := local.Options{Host: m.host, Log: log, Spool: m.h.HookSpool(), Complete: completing(on != nil)}
 	t := tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}}
 	var harnesses *harness.Registry
 	if on == nil {

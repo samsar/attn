@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
 )
@@ -265,20 +266,41 @@ func (h *Host) Install(ctx context.Context, b Build, take, linger bool) (Install
 type HooksDo string
 
 const (
-	// HooksInstall puts attn's hooks in Claude's settings, and its plugin in
-	// OpenCode where that is there; HooksUninstall takes out what attn put
-	// in; HooksStatus says how they stand, changing nothing.
+	// HooksInstall puts attn's hooks in Claude's settings, and in each other
+	// harness where that is there; HooksUninstall takes out what attn put in;
+	// HooksStatus says how they stand, changing nothing.
 	HooksInstall   HooksDo = "install"
 	HooksUninstall HooksDo = "uninstall"
 	HooksStatus    HooksDo = "status"
 )
 
-// Hooks has attn node hooks do as do says there, for Claude alone (claude) or
-// for OpenCode too, and reads its answer strictly.
-func (h *Host) Hooks(ctx context.Context, do HooksDo, claude bool) (HookedAll, error) {
+// Hooks has attn node hooks do as do says there for harnesses, and for Claude
+// always, and reads its answer strictly. A harness beside OwnFields is named to
+// it, so one whose attn doesn't know the harness refuses to install rather than
+// leaving it out; an uninstall takes out the hooks of those that attn knows, and
+// its answer leaves out the rest.
+func (h *Host) Hooks(ctx context.Context, do HooksDo, harnesses []string) (HookedAll, error) {
+	hooked, err := h.hooks(ctx, do, harnesses)
+	if exit, ok := errors.AsType[*sshconn.ExitError](err); ok && exit.Code == usageExit && do == HooksUninstall {
+		// An attn from before harnesses were named to it knows only OwnFields.
+		own := slices.DeleteFunc(slices.Clone(harnesses), func(id string) bool { return !slices.Contains(OwnFields, id) })
+		if len(own) < len(harnesses) {
+			return h.hooks(ctx, do, own)
+		}
+	}
+	return hooked, err
+}
+
+// hooks runs attn node hooks there once.
+func (h *Host) hooks(ctx context.Context, do HooksDo, harnesses []string) (HookedAll, error) {
 	args := []string{string(do)}
-	if claude {
+	if !slices.Contains(harnesses, model.HarnessOpenCode) {
 		args = append(args, "--claude")
+	}
+	for _, id := range harnesses {
+		if !slices.Contains(OwnFields, id) {
+			args = append(args, "--with", id)
+		}
 	}
 	out, err := h.Conn.Exec(ctx, sshconn.Call{Script: hooksScript, Args: args, Timeout: hooksWait})
 	if err != nil {

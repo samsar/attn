@@ -14,11 +14,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samsar/attn/internal/hookfile"
+
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/sshconn"
@@ -255,7 +256,7 @@ func (r *rented) dial(t *testing.T, name string) []string {
 	if installed, err := server.Find(t.Context()); err == nil {
 		t.Cleanup(func() { killTmux(t, there, server, installed) })
 	}
-	hooked, err := settings.AddHooks(nil, claude.SettingsHooks(r.bin))
+	hooked, err := hookfile.AddHooks(nil, claude.SettingsHooks(r.bin))
 	if err != nil {
 		t.Fatal(err)
 	}

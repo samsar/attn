@@ -1,4 +1,4 @@
-package settings
+package hookfile
 
 import (
 	"errors"
@@ -14,15 +14,15 @@ var editTime = time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 
 func appendX(b []byte) ([]byte, error) { return append(b, 'x'), nil }
 
-// RemoveBackups takes every settings copy and nothing else.
+// RemoveBackups takes every copy of its file and nothing else.
 func TestRemoveBackups(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"settings-1.json", "settings-2.json", "attn-1.db", "other.json"} {
+	for _, name := range []string{"settings-1.json", "settings-2.json", "hooks-1.json", "attn-1.db", "other.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := RemoveBackups(dir); err != nil {
+	if err := RemoveBackups(dir, "/Users/test/.claude/settings.json"); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -33,8 +33,8 @@ func TestRemoveBackups(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if !slices.Equal(names, []string{"attn-1.db", "other.json"}) {
-		t.Errorf("kept %v, want the database and the foreign file", names)
+	if !slices.Equal(names, []string{"attn-1.db", "hooks-1.json", "other.json"}) {
+		t.Errorf("kept %v, want the database, the foreign file and another file's copies", names)
 	}
 }
 
@@ -214,7 +214,7 @@ func TestEditRefusesWhatIsNotAFile(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Edit(path, filepath.Join(dir, "backups"), editTime, appendX); !errors.Is(err, ErrNotSettings) {
+	if _, err := Edit(path, filepath.Join(dir, "backups"), editTime, appendX); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("Edit of a directory = %v", err)
 	}
 }

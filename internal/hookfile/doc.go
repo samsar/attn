@@ -1,8 +1,10 @@
-// Package settings edits Claude Code's settings.json the way a person
-// would: it inserts and deletes attn's own entries as text, leaving every
-// other byte in place. Edit replaces the file atomically, with a backup,
-// and only if nothing else changed it meanwhile.
-package settings
+// Package hookfile edits the file a harness reads its hooks from, such as
+// Claude Code's settings.json, the way a person would: it inserts and
+// deletes attn's own entries as text, leaving every other byte in place.
+// Edit replaces the file atomically, with a backup, and only if nothing
+// else changed it meanwhile. The file is a JSON object whose hooks: maps
+// each event to a list of groups, each with a list of commands.
+package hookfile
 
 import (
 	"encoding/json"
@@ -12,9 +14,9 @@ import (
 	"strings"
 )
 
-// ErrNotSettings: the file isn't a JSON object attn can edit, so attn
+// ErrNotEditable: the file isn't a JSON object attn can edit, so attn
 // leaves it alone.
-var ErrNotSettings = errors.New("not a settings file attn can edit")
+var ErrNotEditable = errors.New("not a settings file attn can edit")
 
 // node is one JSON value of a document, located by its text.
 type node struct {
@@ -36,7 +38,7 @@ func (i item) end() int { return i.val.end }
 // parse parses doc, which must be one JSON object.
 func parse(doc []byte) (*node, error) {
 	if !json.Valid(doc) {
-		return nil, fmt.Errorf("%w: it isn't valid JSON", ErrNotSettings)
+		return nil, fmt.Errorf("%w: it isn't valid JSON", ErrNotEditable)
 	}
 	p := parser{doc: doc}
 	root := p.value()
@@ -44,7 +46,7 @@ func parse(doc []byte) (*node, error) {
 		return nil, p.err
 	}
 	if root.kind != '{' {
-		return nil, fmt.Errorf("%w: it isn't a JSON object", ErrNotSettings)
+		return nil, fmt.Errorf("%w: it isn't a JSON object", ErrNotEditable)
 	}
 	return root, nil
 }
@@ -118,7 +120,7 @@ func (p *parser) string() string {
 	p.pos++
 	var s string
 	if err := json.Unmarshal(p.doc[start:p.pos], &s); err != nil && p.err == nil {
-		p.err = fmt.Errorf("%w: %w", ErrNotSettings, err)
+		p.err = fmt.Errorf("%w: %w", ErrNotEditable, err)
 	}
 	return s
 }
@@ -236,7 +238,7 @@ func render(v any, indent string, l layout) (string, error) {
 		enc.SetIndent(indent, l.unit)
 	}
 	if err := enc.Encode(v); err != nil {
-		return "", fmt.Errorf("render a settings entry: %w", err)
+		return "", fmt.Errorf("render a hook: %w", err)
 	}
 	return strings.TrimSuffix(b.String(), "\n"), nil
 }

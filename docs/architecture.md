@@ -200,7 +200,6 @@ migrations/                      attn.db's schema, goose migrations
 test/e2e                         end-to-end tests (build tag e2e): the real binary against a fake claude
 test/linux                       the image make test-linux runs the tests in
 internal/adapter/claude          Claude Code behind the harness interface: poll, mapping, hooks, transcripts, usage, desk, errands, tokens
-internal/adapter/claude/settings editing Claude's settings.json as text: attn's hooks in and out
 internal/adapter/opencode        OpenCode: its plugin, its events, opencode.db read-only, transcripts; starting, readying and interrupting it
 internal/agenttext               a conversation cut to prompts, replies and a line per tool call, within a budget
 internal/api                     the HTTP handlers, the watch stream, recovery, restarts, moves, the chief's desk and errands
@@ -215,6 +214,7 @@ internal/gitcommit               the commits a shell command line makes, from th
 internal/harness                 the harness interface: its core, its optional parts, the shared hook vocabulary
 internal/home                    ATTN_HOME's layout and marker
 internal/hook                    the hook spool, written by attn hook and read by the node
+internal/hookfile                editing Claude's settings.json, or another harness's file of its shape, as text: attn's hooks in and out
 internal/keys                    the keys attn takes, the default bindings, yours over them, and conflicts
 internal/launchd                 the daemon's per-user launchd agent
 internal/mcpserver               attn mcp: its read-only tools over the API client's reads, the chief's memory tools, the daemon's catalog of them, and the relay

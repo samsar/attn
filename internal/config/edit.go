@@ -393,7 +393,7 @@ func sameSettings(a, b File, skip string) bool {
 			return false
 		}
 	}
-	return a.Harnesses == b.Harnesses && slices.EqualFunc(a.Hosts, b.Hosts, Host.same) && a.Providers.HandsOff == b.Providers.HandsOff &&
+	return a.Harnesses.Equal(b.Harnesses) && slices.EqualFunc(a.Hosts, b.Hosts, Host.same) && a.Providers.HandsOff == b.Providers.HandsOff &&
 		slices.Equal(a.Providers.Blocks, b.Providers.Blocks)
 }
 

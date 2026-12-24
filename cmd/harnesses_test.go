@@ -19,6 +19,7 @@ import (
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/launchd"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -250,8 +251,32 @@ func TestDaemonInstallLeavesConfigYAMLsClaude(t *testing.T) {
 	if code := c.run("daemon", "install"); code != 0 {
 		t.Fatalf("exit %d: %s", code, c.stderr.String())
 	}
-	if c.installed == nil || c.installed.ClaudeBin != filepath.Join(userHome, ".local", "bin", "claude") || !c.installed.ClaudeBinInConfig || c.installed.ClaudeConfigDir != "" {
+	if c.installed == nil || c.installed.Harness != filepath.Join(userHome, ".local", "bin", "claude") || len(c.installed.Env) != 0 {
 		t.Errorf("installed %+v; want config.yaml's claude, left to it", c.installed)
+	}
+}
+
+// The plist carries what this shell sets of where each harness attn runs
+// keeps its things, and nothing of one config.yaml leaves off.
+func TestDaemonInstallCarriesWhereEachHarnessKeepsItsThings(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("launchd is macOS's")
+	}
+	always := []launchd.Var{{Name: "ATTN_CLAUDE_BIN", Value: "/opt/test/claude"}, {Name: "CLAUDE_CONFIG_DIR", Value: "/c"}}
+	for file, want := range map[string][]launchd.Var{
+		"": always,
+		"harnesses:\n  opencode:\n    enabled: true\n": append(slices.Clip(always), launchd.Var{Name: "OPENCODE_DB", Value: "/o/db"}, launchd.Var{Name: "XDG_CONFIG_HOME", Value: "/x"}),
+	} {
+		c, _ := harnessCLI(t, file)
+		for _, kv := range [][2]string{{"ATTN_CLAUDE_BIN", "/opt/test/claude"}, {"CLAUDE_CONFIG_DIR", "/c"}, {"OPENCODE_DB", "/o/db"}, {"OPENCODE_CONFIG_DIR", ""}, {"XDG_CONFIG_HOME", "/x"}, {"XDG_DATA_HOME", ""}, {"XDG_STATE_HOME", ""}} {
+			t.Setenv(kv[0], kv[1])
+		}
+		if code := c.run("daemon", "install"); code != 0 {
+			t.Fatalf("exit %d: %s", code, c.stderr.String())
+		}
+		if !slices.Equal(c.installed.Env, want) {
+			t.Errorf("with %q the plist carries %v, want %v", file, c.installed.Env, want)
+		}
 	}
 }
 
@@ -271,13 +296,13 @@ func TestDaemonHarnesses(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(config.Harnesses{ClaudePath: "~/bin/claude"}); !slices.Equal(got, []string{"claude"}) {
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}); !slices.Equal(got, []string{"claude"}) {
 		t.Errorf("OpenCode off: the daemon runs %q", got)
 	}
-	if got := ids(config.Harnesses{OpenCodeEnabled: true}); !slices.Equal(got, config.KnownHarnesses()) {
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
 		t.Errorf("OpenCode on: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
 	}
-	reg := daemonHarnesses(config.Harnesses{ClaudePath: "~/bin/claude"}, noEnv, home.Home{Path: t.TempDir()}, userHome, slog.New(slog.DiscardHandler))
+	reg := daemonHarnesses(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}, noEnv, home.Home{Path: t.TempDir()}, userHome, slog.New(slog.DiscardHandler))
 	a, ok := reg.Get(state.HarnessClaude)
 	if !ok {
 		t.Fatal("no claude")
@@ -310,8 +335,8 @@ func TestHarnessesOf(t *testing.T) {
 		want         config.Harnesses
 	}{
 		{"none", "", config.Harnesses{}},
-		{"read well", "harnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{ClaudePath: "/opt/claude/claude"}},
-		{"a typo in keys:", "keys:\n  archivd: A\nharnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{ClaudePath: "/opt/claude/claude"}},
+		{"read well", "harnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "/opt/claude/claude"}}}},
+		{"a typo in keys:", "keys:\n  archivd: A\nharnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "/opt/claude/claude"}}}},
 		{"a problem in harnesses:", "keys:\n  archived: A\nharnesses:\n  claude:\n    path: bin/claude\n", config.Harnesses{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -320,7 +345,7 @@ func TestHarnessesOf(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := harnessesOf(h); got != tt.want {
+			if got := harnessesOf(h); !got.Equal(tt.want) {
 				t.Errorf("harnessesOf = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -481,8 +506,7 @@ func TestDoctorOnThePluginsReports(t *testing.T) {
 		{PID: 902, Start: written.Add(time.Minute), TTY: "/dev/ttys004"},
 	}
 	st := model.Status{Harnesses: []model.HarnessStatus{{ID: "opencode", Hooks: model.Hooks{Installed: true, Reporting: &model.Reporting{Servers: 1, TUIs: 1}}}}}
-	cfg, _ := config.HarnessesIn(home.Home{Path: os.Getenv("ATTN_HOME")}.Config())
-	got := checkPlugin(c.deps(), cfg, userHome, st, true)
+	got := checkPlugin(c.deps(), userHome, st, true)
 	want := "installed in " + opencode.PluginDir(ocConfig) + "; 1 server and 1 TUI report; " +
 		"the OpenCode TUI on ttys003 started before it was written, so it doesn't report: restart it"
 	if got.verdict != warn || got.text != want {
@@ -512,17 +536,16 @@ func TestDoctorOnTUIsThatDontReport(t *testing.T) {
 	for i := range 3 {
 		c.openCodeTUIs = append(c.openCodeTUIs, opencode.TUI{PID: 901 + i, Start: written.Add(time.Minute), TTY: "/dev/ttys00" + strconv.Itoa(i)})
 	}
-	cfg, _ := config.HarnessesIn(home.Home{Path: os.Getenv("ATTN_HOME")}.Config())
 	status := func(observed time.Time) model.Status {
 		return model.Status{Harnesses: []model.HarnessStatus{{ID: "opencode", Poll: model.Poll{LastSuccessAt: observed},
 			Hooks: model.Hooks{Installed: true, Reporting: &model.Reporting{Servers: 1, TUIs: 1}}}}}
 	}
 	text := "installed in " + opencode.PluginDir(ocConfig) + "; 1 server and 1 TUI report"
-	if got := checkPlugin(c.deps(), cfg, userHome, status(time.Time{}), true); got.verdict != pass || got.text != text {
+	if got := checkPlugin(c.deps(), userHome, status(time.Time{}), true); got.verdict != pass || got.text != text {
 		t.Errorf("before the daemon observed OpenCode: %v %q", got.verdict, got.text)
 	}
 	want := text + "; 2 OpenCode TUIs running don't report: restart them, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin"
-	if got := checkPlugin(c.deps(), cfg, userHome, status(cliNow), true); got.verdict != warn || got.text != want {
+	if got := checkPlugin(c.deps(), userHome, status(cliNow), true); got.verdict != warn || got.text != want {
 		t.Errorf("plugin: %v %q\nwant  %q", got.verdict, got.text, want)
 	}
 }

@@ -349,7 +349,21 @@ func TestProbeReadStrictly(t *testing.T) {
 	if p, err := readProbe([]byte(strings.Replace(good, "user=dev", "user=dev@corp.example", 1))); err != nil || p.User != "dev@corp.example" {
 		t.Errorf("a directory's user: %+v, %v", p, err)
 	}
+	third := func(part string) string {
+		return good + `install={"build":"` + strings.Repeat("a", 64) + `","at":"2026-11-17T10:00:00Z","by":"c-0123456789ab","linger":"off","hooks":"attn","settings":"/s.json","harnesses":{` + part + `}}` + "\n"
+	}
+	p, err := readProbe([]byte(third(`"third":{"hooks":"attn","in":"/t/hooks.json"},"fourth":{"hooks":"off","in":"/f"}`)))
+	if err != nil {
+		t.Fatalf("other harnesses' hooks: %v", err)
+	}
+	if r := p.Record; r.HooksOf("third") != (HooksRecord{HooksAttn, "/t/hooks.json"}) || r.HooksOf("claude") != (HooksRecord{HooksAttn, "/s.json"}) || r.HooksOf("opencode") != (HooksRecord{}) ||
+		!slices.Equal(r.Recorded(), []string{"claude", "opencode", "fourth", "third"}) {
+		t.Errorf("other harnesses' hooks: %+v, recorded %q", r, r.Recorded())
+	}
 	for name, out := range map[string]string{
+		"a harness's hooks":      third(`"third":{"hooks":"yes","in":"/t"}`),
+		"where a harness's are":  third(`"third":{"hooks":"attn","in":"t"}`),
+		"a harness's name":       third(`"$(reboot)":{"hooks":"attn","in":"/t"}`),
 		"an unknown key":         good + "extra=1\n",
 		"a key twice":            good + "os=Linux\n",
 		"a value out of pattern": strings.Replace(good, "uid=1000", "uid=root", 1),
@@ -715,6 +729,10 @@ func TestTheHooksAnswer(t *testing.T) {
 				OpenCode: &Hooked{Changed: true, Path: "/home/dev/.config/opencode/plugins/attn", Hooks: HooksAttn}}, true},
 		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"theirs"}`, HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: HooksTheirs}, true},
 		{`{"changed":false,"path":"/home/dev/.claude/settings.json","hooks":"off"}`, HookedAll{Path: "/home/dev/.claude/settings.json", Hooks: HooksOff}, true},
+		{`{"changed":false,"path":"/s.json","hooks":"off","harnesses":{"third":{"changed":true,"path":"/t/hooks.json","hooks":"attn"}}}`,
+			HookedAll{Path: "/s.json", Hooks: HooksOff, Harnesses: map[string]Hooked{"third": {Changed: true, Path: "/t/hooks.json", Hooks: HooksAttn}}}, true},
+		{`{"changed":false,"path":"/s.json","hooks":"off","harnesses":{"third":{"changed":true,"path":"t","hooks":"attn"}}}`, HookedAll{}, false},
+		{`{"changed":false,"path":"/s.json","hooks":"off","harnesses":{"a b":{"changed":true,"path":"/t","hooks":"attn"}}}`, HookedAll{}, false},
 		{`{"changed":false,"path":"settings.json","hooks":"off"}`, HookedAll{}, false},
 		{`{"changed":false,"path":"/s.json","hooks":"some"}`, HookedAll{}, false},
 		{`{"changed":false,"path":"/s.json","hooks":"off","email":"x"}`, HookedAll{}, false},
@@ -723,9 +741,51 @@ func TestTheHooksAnswer(t *testing.T) {
 	} {
 		b := newBox(t)
 		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\n[ \"$*\" = \"node hooks install --claude\" ] || exit 9\necho '"+c.answer+"'\n", 0o700)
-		got, err := b.host(t, builds).Hooks(t.Context(), HooksInstall, true)
+		got, err := b.host(t, builds).Hooks(t.Context(), HooksInstall, []string{"claude"})
 		if (err == nil) != c.ok || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, %v", c.answer, got, err)
+		}
+	}
+	for asked, harnesses := range map[string][]string{
+		"node hooks status --claude":              {"claude"},
+		"node hooks status":                       {"claude", "opencode"},
+		"node hooks status --with third":          {"claude", "opencode", "third"},
+		"node hooks status --claude --with third": {"claude", "third"},
+	} {
+		b := newBox(t)
+		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\n[ \"$*\" = \""+asked+"\" ] || exit 9\necho '{\"changed\":false,\"path\":\"/s.json\",\"hooks\":\"off\"}'\n", 0o700)
+		if _, err := b.host(t, builds).Hooks(t.Context(), HooksStatus, harnesses); err != nil {
+			t.Errorf("%v: %v; want %s asked", harnesses, err, asked)
+		}
+	}
+}
+
+// An uninstall that an attn from before --with refuses is asked again for the
+// harnesses it knows; an install isn't, nor an uninstall that fails otherwise.
+func TestHooksAskedOfAnAttnFromBeforeWith(t *testing.T) {
+	builds := fakeBuilds(t, installedJSON)
+	for _, c := range []struct {
+		name  string
+		do    HooksDo
+		exit  string
+		asked string
+		ok    bool
+	}{
+		{"uninstall", HooksUninstall, "2", "node hooks uninstall --with third\nnode hooks uninstall\n", true},
+		{"install", HooksInstall, "2", "node hooks install --with third\n", false},
+		{"an uninstall that fails", HooksUninstall, "1", "node hooks uninstall --with third\n", false},
+	} {
+		b := newBox(t)
+		log := filepath.Join(b.attn(), "asked")
+		write(t, filepath.Join(b.attn(), "bin", "attn"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\ncase \"$*\" in *--with*) exit "+c.exit+";; esac\n"+
+			`echo '{"changed":true,"path":"/s.json","hooks":"off"}'`+"\n", 0o700)
+		hooked, err := b.host(t, builds).Hooks(t.Context(), c.do, []string{"claude", "opencode", "third"})
+		asked, readErr := os.ReadFile(log)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if (err == nil) != c.ok || hooked.Changed != c.ok || string(asked) != c.asked {
+			t.Errorf("%s: %+v, %v, asked %q", c.name, hooked, err, asked)
 		}
 	}
 }

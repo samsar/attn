@@ -136,7 +136,10 @@ const (
 type Hooks struct {
 	// Installed: Claude's user settings run attn's hooks, or OpenCode's
 	// config holds attn's plugin.
-	Installed   bool      `json:"installed"`
+	Installed bool `json:"installed"`
+	// Waiting is what you do before the harness runs attn's hooks, which are in
+	// it (Installed is false until then); "" for any other.
+	Waiting     string    `json:"waiting,omitempty"`
 	LastEventAt time.Time `json:"last_event_at,omitzero"`
 	// Events counts hook events since the daemon started; FromSpool, those
 	// read from the spool.

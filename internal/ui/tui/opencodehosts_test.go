@@ -113,6 +113,36 @@ func TestNewAgentOpenCodeOnAHost(t *testing.T) {
 	}
 }
 
+// A harness that has attn's hooks but waits for you to approve them says so in
+// the picker, with what you do, on a host and on this Mac; a start there puts
+// no hooks in it first.
+func TestNewAgentHooksWaitForYou(t *testing.T) {
+	const says = "attn's plugin in it waits for you: turn it on in OpenCode"
+	m, api := boxPicker(t, 120, 32, openCodeThere(func(hh *model.HostHarness) { hh.HooksWaiting = "turn it on in OpenCode" }))
+	if strings.Contains(ansi.Strip(m.View().Content), says) {
+		t.Errorf("on Claude:\n%s", ansi.Strip(m.View().Content))
+	}
+	m = press(t, m, "shift+tab")
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, says) || strings.Contains(plain, "puts attn's plugin") {
+		t.Errorf("on box:\n%s", plain)
+	}
+	m, cmd := pressCmd(t, m, "enter")
+	if run(t, m, cmd); len(api.starts) != 1 || api.starts[0].Hooks {
+		t.Errorf("started %+v", api.starts)
+	}
+
+	m, _ = boxPicker(t, 120, 32, openCodeThere(plugged))
+	i := slices.IndexFunc(m.status.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == model.HarnessOpenCode })
+	m.status.Harnesses[i].Hooks.Waiting = "turn it on in OpenCode"
+	m = press(t, press(t, m, "shift+tab"), "tab")
+	for m.picker.host != model.HostLocal {
+		m = press(t, m, "tab")
+	}
+	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode || !strings.Contains(plain, says) {
+		t.Errorf("on this Mac, on %q:\n%s", m.picker.harness, plain)
+	}
+}
+
 // The picker on a host with OpenCode, on one that lacks it, once Enter said
 // so, and on one whose node runs Claude alone.
 func TestNewAgentOpenCodeOnAHostGolden(t *testing.T) {
@@ -284,7 +314,7 @@ func TestHostsOpenCode(t *testing.T) {
 		{openCodeThere(plugged, noModel), "2.6.7 · no account connected · no model to run · attn's plugin in it"},
 		{openCodeThere(missing), "not on its login PATH"},
 	} {
-		if got := otherWords(c.hh); got != c.want {
+		if got := otherWords(model.Host{Name: "fresh", Kind: model.HostKindSSH}, c.hh); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
 		}
 		m, _, _ := freshWith(t, 120, 32, new(true), c.hh)

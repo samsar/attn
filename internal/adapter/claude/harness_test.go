@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/claude/settings"
+	"github.com/samsar/attn/internal/hookfile"
+
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -106,11 +107,11 @@ func TestHooksInstalled(t *testing.T) {
 	if a.HooksInstalled() {
 		t.Error("installed without a settings file")
 	}
-	hooks := make([]settings.Hook, 0, len(Hooks))
+	hooks := make([]hookfile.Hook, 0, len(Hooks))
 	for _, h := range Hooks {
-		hooks = append(hooks, settings.Hook{Event: h.Event, Command: HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
+		hooks = append(hooks, hookfile.Hook{Event: h.Event, Command: HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
 	}
-	installed, err := settings.AddHooks(nil, hooks)
+	installed, err := hookfile.AddHooks(nil, hooks)
 	if err != nil {
 		t.Fatal(err)
 	}

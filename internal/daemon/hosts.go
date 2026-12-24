@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -335,10 +335,10 @@ func localHost(info node.Info, exe string, started time.Time, log *slog.Logger) 
 
 // HostEnv is the environment of the commands that reach a host (ssh, an
 // exec host's command): environ minus ATTN_HOME and the variables tying a
-// process to a Claude session, so a node it starts never takes the
+// process to a harness's session, so a node it starts never takes the
 // daemon's home or a session's identity by mistake.
 func HostEnv(environ []string) []string {
-	env := claude.ScrubEnv(environ)
+	env := adapter.Kinds.Scrub(environ)
 	out := env[:0]
 	for _, kv := range env {
 		if !strings.HasPrefix(kv, "ATTN_HOME=") {

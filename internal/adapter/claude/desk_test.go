@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 )
@@ -117,7 +116,7 @@ func TestDeskFiles(t *testing.T) {
 		t.Errorf("files %q, want %q", names, want)
 	}
 	set := r.Files[2].Data
-	report, err := settings.Inspect(set, IsHookCommand)
+	report, err := InspectSettings(set)
 	if err != nil {
 		t.Fatal(err)
 	}

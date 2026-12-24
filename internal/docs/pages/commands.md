@@ -1067,9 +1067,10 @@ version and the one attn uses (3.5 or later, else attn's own; replies
 need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
 OpenCode, where it is there: its version, the accounts connected in it,
-and attn's plugin in its config. attn doctor --host runs it over ssh;
---host names the host as the Mac does, for the commands it says to run
-there. --json answers in JSON. It changes nothing outside attn's home,
+and attn's plugin in its config. --with adds another harness, by its id:
+where it is, and how attn's hooks stand in it; one attn here doesn't know
+is passed over. attn doctor --host runs it over ssh; --host names the
+host as the Mac does, for the commands it says to run there. --json answers in JSON. It changes nothing outside attn's home,
 where it unpacks attn's own tmux if the host needs it, and refuses on a
 Mac and in a daemon's home.
 ```
@@ -1079,6 +1080,7 @@ Flags:
 ```text
       --host string   this host's name on the Mac, for the commands it says to run
       --json          answer in JSON, as attn doctor --host reads it
+      --with id       another harness to check, by its id
 ```
 
 ## attn node hooks
@@ -1101,13 +1103,16 @@ hasn't rewritten it meanwhile; every other key and hook stays as it was.
 Hooks of attn's there already that attn didn't put there are left alone,
 as someone else's, as is a plugins/attn with files attn didn't write, and
 uninstall takes out only what attn put there. node/install.json records
-which. It answers in JSON, and refuses on a Mac and in a daemon's home.
+which. --with does the same for another harness attn knows, whose part of
+the answer is under its id; uninstall passes over one attn here doesn't
+know. It answers in JSON, and refuses on a Mac and in a daemon's home.
 ```
 
 Flags:
 
 ```text
-      --claude   Claude's hooks alone, not OpenCode's plugin
+      --claude    Claude's hooks alone, not OpenCode's plugin
+      --with id   another harness's hooks too, by its id
 ```
 
 ## attn node hooks install

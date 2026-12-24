@@ -89,6 +89,37 @@ func HarnessSite(id string) string {
 	return ""
 }
 
+// HarnessFacts is what attn's words and its doctors go by for a harness where
+// no adapter of it runs.
+type HarnessFacts struct {
+	// Polled: attn sees its agents without attn's hooks, which then only say
+	// sooner what they do. The agents of any other report by the hooks alone.
+	Polled bool
+	// NeedsSignIn: signed out, it runs nothing, which a doctor calls a failure.
+	NeedsSignIn bool
+	// Plugin: attn's hooks in it are a plugin, a folder of attn's alone, rather
+	// than lines in a file others write too.
+	Plugin bool
+}
+
+// harnessFacts are the facts of each harness attn knows, by id.
+var harnessFacts = map[string]HarnessFacts{
+	HarnessClaude:   {Polled: true, NeedsSignIn: true},
+	HarnessOpenCode: {Plugin: true},
+}
+
+// HarnessFactsOf is harness id's facts; for one attn doesn't know, that it
+// reports by hooks in a file it shares.
+func HarnessFactsOf(id string) HarnessFacts { return harnessFacts[id] }
+
+// HooksWord is what attn's hooks in the harness are called.
+func (f HarnessFacts) HooksWord() string {
+	if f.Plugin {
+		return "plugin"
+	}
+	return "hooks"
+}
+
 // NewCommand is the attn new that asks for r on its host, less the harness's
 // arguments.
 func (r RunRequest) NewCommand() string {

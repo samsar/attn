@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -134,7 +135,9 @@ const (
 // Hooks is how attn's hooks stand in Claude's settings file there,
 // Settings (empty until attn node hooks first ran), and Plugin how its plugin
 // stands in OpenCode's config folder there, PluginIn (empty until attn put it
-// in, or found another's).
+// in, or found another's). Harnesses is how they stand in each other harness
+// attn put them in, by its id. HooksOf and SetHooks read and write any
+// harness's.
 type Record struct {
 	Build    string    `json:"build"`
 	Previous string    `json:"previous,omitempty"`
@@ -145,6 +148,57 @@ type Record struct {
 	Settings string    `json:"settings,omitempty"`
 	Plugin   string    `json:"plugin,omitempty"`
 	PluginIn string    `json:"plugin_in,omitempty"`
+
+	Harnesses map[string]HooksRecord `json:"harnesses,omitempty"`
+}
+
+// HooksRecord is how attn's hooks stand in one harness (HooksAttn,
+// HooksTheirs or HooksOff; "" where attn has never put any), and the file or
+// folder they are in.
+type HooksRecord struct {
+	Hooks string `json:"hooks"`
+	In    string `json:"in,omitempty"`
+}
+
+// OwnFields are the harnesses with fields of their own in install.json and in
+// attn node hooks' answer, which attns that know no other harness read. Every
+// other is in their harnesses.
+var OwnFields = []string{model.HarnessClaude, model.HarnessOpenCode}
+
+// Recorded are the harnesses r can say how attn's hooks stand in: OwnFields,
+// then each other it holds.
+func (r Record) Recorded() []string {
+	return slices.Concat(OwnFields, slices.Sorted(maps.Keys(r.Harnesses)))
+}
+
+// HooksOf is how attn's hooks stand in harness.
+func (r Record) HooksOf(harness string) HooksRecord {
+	switch harness {
+	case model.HarnessClaude:
+		return HooksRecord{Hooks: r.Hooks, In: r.Settings}
+	case model.HarnessOpenCode:
+		return HooksRecord{Hooks: r.Plugin, In: r.PluginIn}
+	}
+	return r.Harnesses[harness]
+}
+
+// SetHooks records how attn's hooks stand in harness.
+func (r *Record) SetHooks(harness string, h HooksRecord) {
+	switch harness {
+	case model.HarnessClaude:
+		r.Hooks, r.Settings = h.Hooks, h.In
+		return
+	case model.HarnessOpenCode:
+		r.Plugin, r.PluginIn = h.Hooks, h.In
+		return
+	}
+	harnesses := map[string]HooksRecord{harness: h}
+	for id, was := range r.Harnesses {
+		if id != harness {
+			harnesses[id] = was
+		}
+	}
+	r.Harnesses = harnesses
 }
 
 // valid checks each of r's fields by its pattern.
@@ -167,6 +221,16 @@ func (r Record) valid() error {
 	case r.PluginIn != "" && !absPath.MatchString(r.PluginIn):
 		return errors.New("its plugin's folder isn't an absolute path")
 	}
+	for id, h := range r.Harnesses {
+		switch {
+		case !word.MatchString(id):
+			return fmt.Errorf("%q isn't a harness", clean(id))
+		case !hooksStand(h.Hooks):
+			return fmt.Errorf("%s's hooks %q isn't attn, theirs or off", id, clean(h.Hooks))
+		case !absPath.MatchString(h.In):
+			return fmt.Errorf("where %s's hooks are isn't an absolute path", id)
+		}
+	}
 	return nil
 }
 
@@ -174,10 +238,42 @@ func (r Record) valid() error {
 func hooksStand(s string) bool { return s == HooksAttn || s == HooksTheirs || s == HooksOff }
 
 // HookedAll is attn node hooks' answer: how it left Claude's hooks, and
-// OpenCode's, nil where OpenCode isn't there or wasn't asked about.
+// OpenCode's, nil where OpenCode isn't there or wasn't asked about. Harnesses
+// is any other harness's, by its id, where it is there and was asked about: an
+// attn that knows no such harness would refuse the answer.
 type HookedAll struct {
 	Hooked
-	OpenCode *Hooked `json:"opencode,omitempty"`
+	OpenCode  *Hooked           `json:"opencode,omitempty"`
+	Harnesses map[string]Hooked `json:"harnesses,omitempty"`
+}
+
+// Of is harness's part of h, nil where it has none.
+func (h HookedAll) Of(harness string) *Hooked {
+	switch harness {
+	case model.HarnessClaude:
+		return &h.Hooked
+	case model.HarnessOpenCode:
+		return h.OpenCode
+	}
+	if one, ok := h.Harnesses[harness]; ok {
+		return &one
+	}
+	return nil
+}
+
+// Set makes one harness's part of h.
+func (h *HookedAll) Set(harness string, one Hooked) {
+	switch harness {
+	case model.HarnessClaude:
+		h.Hooked = one
+	case model.HarnessOpenCode:
+		h.OpenCode = &one
+	default:
+		if h.Harnesses == nil {
+			h.Harnesses = map[string]Hooked{}
+		}
+		h.Harnesses[harness] = one
+	}
 }
 
 // valid checks each part of h, as a host's answer.
@@ -185,11 +281,18 @@ func (h HookedAll) valid() error {
 	if err := h.Hooked.valid(); err != nil {
 		return err
 	}
-	if h.OpenCode == nil {
-		return nil
+	if h.OpenCode != nil {
+		if err := h.OpenCode.valid(); err != nil {
+			return fmt.Errorf("OpenCode's: %w", err)
+		}
 	}
-	if err := h.OpenCode.valid(); err != nil {
-		return fmt.Errorf("OpenCode's: %w", err)
+	for id, one := range h.Harnesses {
+		if !word.MatchString(id) {
+			return fmt.Errorf("%q isn't a harness", clean(id))
+		}
+		if err := one.valid(); err != nil {
+			return fmt.Errorf("%s's: %w", id, err)
+		}
 	}
 	return nil
 }

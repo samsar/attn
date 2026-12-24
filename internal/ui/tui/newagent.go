@@ -357,6 +357,20 @@ func (m Model) harnessThere(host, id string) (model.HostHarness, bool) {
 	return r.Harness(id)
 }
 
+// hooksWaiting is what you do before harness id on host runs attn's hooks,
+// which are in it; "" where it waits for nothing.
+func (m Model) hooksWaiting(host, id string) string {
+	if host != model.HostLocal {
+		there, _ := m.harnessThere(host, id)
+		return there.HooksWaiting
+	}
+	i := slices.IndexFunc(m.status.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == id })
+	if i < 0 {
+		return ""
+	}
+	return clean(m.status.Harnesses[i].Hooks.Waiting)
+}
+
 // defaultHarness is the daemon's default harness where ids has it and host
 // does, else the first of ids that is there, or the first.
 func (m Model) defaultHarness(host string, ids []string) string {
@@ -662,7 +676,10 @@ func (m Model) pickerBox(p folderPicker) string {
 		}
 	}
 	if there, known := m.harnessThere(p.host, p.harness); known && there.LacksHooks() {
-		say("puts attn's plugin in "+name+" on "+p.host+", which attn host remove takes out", subtle)
+		say("puts attn's "+model.HarnessFactsOf(p.harness).HooksWord()+" in "+name+" on "+p.host+", which attn host remove takes out", subtle)
+	}
+	if waiting := m.hooksWaiting(p.host, p.harness); waiting != "" {
+		say(model.HooksWaitingWords(p.harness, waiting), lipgloss.NewStyle().Foreground(m.pal.waiting))
 	}
 	if r, ok := m.replacing(p.host, p.harness); ok {
 		say(name+" "+r.To+" replaces its running server, "+r.From+", for every session", lipgloss.NewStyle().Foreground(m.pal.waiting))

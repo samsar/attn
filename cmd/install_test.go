@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/hookfile"
+
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/home"
@@ -73,6 +75,63 @@ func hooksCLI(t *testing.T, settingsJSON string) (*testCLI, string) {
 	return &testCLI{t: t, self: onPath, onPath: map[string]string{"attn": link, "claude": "/opt/test/claude"}}, path
 }
 
+// Another harness's hooks go in the file it shares with everyone's, once
+// config.yaml turns it on, and come out exactly, whatever config.yaml says by
+// then; one that refuses them, being too old, says why, and Claude's are done.
+func TestInstallHooksOfAThirdHarness(t *testing.T) {
+	adaptertest.Add(t)
+	c, claudes := hooksCLI(t, "")
+	thirdHome, bin := t.TempDir(), filepath.Join(t.TempDir(), adaptertest.Command)
+	t.Setenv(adaptertest.HomeEnv, thirdHome)
+	c.onPath[adaptertest.Command] = bin
+	path := filepath.Join(thirdHome, "hooks.json")
+	const others = `{"hooks": {"TurnEnded": [{"hooks": [{"type": "command", "command": "say done"}]}]}}`
+	for file, content := range map[string]string{path: others, bin: "old"} {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.run("install", "hooks"); code != 0 || strings.Contains(c.stdout.String(), path) {
+		t.Fatalf("with it off: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  third:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("install", "hooks"); code == 0 || !strings.Contains(c.stderr.String(), adaptertest.ErrTooOld.Error()) || c.stdout.String() != "attn: hooks already installed in "+claudes+"\n" {
+		t.Errorf("too old: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	for file, content := range map[string]string{bin: "new", path: "{not json"} {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.run("install", "hooks"); code == 0 || !strings.Contains(c.stderr.String(), path+": not a settings file attn can edit") {
+		t.Errorf("its file broken: exit %d, %s", code, c.stderr.String())
+	}
+	if err := os.WriteFile(path, []byte(others), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("install", "hooks"); code != 0 || !strings.HasSuffix(c.stdout.String(), "attn: installed hooks in "+path+"\nApprove them in third: "+adaptertest.Approve+".\n") {
+		t.Errorf("install: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), c.onPath["attn"]+" hook third TurnEnded") || !strings.Contains(string(b), "say done") {
+		t.Errorf("its hooks: %s, %v", b, err)
+	}
+	if err := os.Remove(h.Config()); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("uninstall", "hooks"); code != 0 || c.stdout.String() != "attn: removed attn's hooks from "+claudes+"\nattn: removed attn's hooks from "+path+"\n" {
+		t.Errorf("uninstall: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != others {
+		t.Errorf("its hooks after: %s, %v; want %s", b, err, others)
+	}
+	if left, err := filepath.Glob(filepath.Join(h.BackupsDir(), "*.json")); err != nil || len(left) != 0 {
+		t.Errorf("copies left: %q, %v", left, err)
+	}
+}
+
 // testAttn is the absolute path a test's hooks run.
 const testAttn = "/opt/attn/bin/attn"
 
@@ -92,7 +151,7 @@ func TestInstallAndUninstallHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := settings.Inspect(b, claude.IsHookCommand)
+	r, err := claude.InspectSettings(b)
 	if err != nil || len(r.Events) != len(claude.Hooks) {
 		t.Errorf("installed for %v, %v", r.Events, err)
 	}
@@ -232,7 +291,7 @@ func TestInstallHooksRefusesASettingsFileItCantRead(t *testing.T) {
 
 func installed(t *testing.T) string {
 	t.Helper()
-	b, err := settings.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn))
+	b, err := hookfile.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,11 +301,11 @@ func installed(t *testing.T) string {
 // An older attn's hooks run attn from PATH. Installing again replaces them
 // with this attn's absolute path instead of leaving both to run.
 func TestInstallHooksReplacesOlderPathHooks(t *testing.T) {
-	old := make([]settings.Hook, 0, len(claude.Hooks))
+	old := make([]hookfile.Hook, 0, len(claude.Hooks))
 	for _, h := range claude.Hooks {
-		old = append(old, settings.Hook{Event: h.Event, Command: claude.HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
+		old = append(old, hookfile.Hook{Event: h.Event, Command: claude.HookCommand(h.Event), Async: h.Async, Timeout: h.Timeout})
 	}
-	doc, err := settings.AddHooks([]byte(userSettings), old)
+	doc, err := hookfile.AddHooks([]byte(userSettings), old)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +323,7 @@ func TestInstallHooksReplacesOlderPathHooks(t *testing.T) {
 	if !strings.Contains(string(got), c.onPath["attn"]+` hook Stop`) {
 		t.Errorf("the absolute hook is missing:\n%s", got)
 	}
-	r, err := settings.Inspect(got, claude.IsHookCommand)
+	r, err := claude.InspectSettings(got)
 	if err != nil || len(r.Events) != len(claude.Hooks) {
 		t.Errorf("installed for %v, %v", r.Events, err)
 	}
@@ -356,7 +415,7 @@ func TestDoctorFindsWhatsBroken(t *testing.T) {
 }
 
 func TestDoctorOnHooks(t *testing.T) {
-	partial, err := settings.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn)[:3])
+	partial, err := hookfile.AddHooks([]byte(userSettings), claude.SettingsHooks(testAttn)[:3])
 	if err != nil {
 		t.Fatal(err)
 	}

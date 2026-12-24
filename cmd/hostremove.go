@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
@@ -133,8 +133,8 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	}
 	log, closeLog := hostLog(h)
 	defer closeLog()
-	if in := hooksIn(probe.Record); len(in) > 0 {
-		takeHooksOut(ctx, d, side, name, in)
+	if len(hooksIn(probe.Record)) > 0 {
+		takeHooksOut(ctx, d, side, name, *probe.Record)
 	}
 	r, err := side.Remove(ctx)
 	if err != nil {
@@ -148,31 +148,54 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 // hooksIn is where rec says attn put its hooks on a host: Claude's settings,
 // its plugin's folder in OpenCode.
 func hooksIn(rec *hostinstall.Record) []string {
-	var in []string
-	if rec != nil && rec.Hooks == hostinstall.HooksAttn {
-		in = append(in, rec.Settings)
+	if rec == nil {
+		return nil
 	}
-	if rec != nil && rec.Plugin == hostinstall.HooksAttn {
-		in = append(in, opencode.PluginDir(rec.PluginIn))
+	var in []string
+	for _, id := range rec.Recorded() {
+		if one := rec.HooksOf(id); one.Hooks == hostinstall.HooksAttn {
+			in = append(in, hooksPath(id, one.In))
+		}
 	}
 	return in
 }
 
-// takeHooksOut takes the hooks attn put on host name out of in, before the
-// rest of attn goes. Where it can't, it says what may stay, and the removal
-// goes on: each hook left runs an attn that is gone, and prints nothing.
-func takeHooksOut(ctx context.Context, d deps, side hostSide, name string, in []string) {
-	hooked, err := side.Hooks(ctx, hostinstall.HooksUninstall, false)
+// hooksPath is in, where harness id's hooks are, as attn names it. A harness
+// this attn doesn't know, which a newer one put hooks in, is named as recorded.
+func hooksPath(id, in string) string {
+	if k, ok := adapter.Kinds.Get(id); ok {
+		return k.Hooks.Path(in)
+	}
+	return in
+}
+
+// takeHooksOut takes the hooks attn put on host name, as rec says, out of the
+// harnesses there, before the rest of attn goes. Where it can't, or the attn
+// there doesn't know a harness a newer one put hooks in, it says what may stay,
+// and the removal goes on: each hook left runs an attn that is gone, and prints
+// nothing.
+func takeHooksOut(ctx context.Context, d deps, side hostSide, name string, rec hostinstall.Record) {
+	hooked, err := side.Hooks(ctx, hostinstall.HooksUninstall, rec.Recorded())
 	if err != nil {
 		fmt.Fprintf(d.stdout, "%s: attn's hooks may stay in %s (%s); without attn each does nothing: take them out there by hand\n",
-			name, strings.Join(in, " and "), textutil.Clean(err.Error(), 200))
+			name, strings.Join(hooksIn(&rec), " and "), textutil.Clean(err.Error(), 200))
 		return
 	}
-	if hooked.Changed {
-		fmt.Fprintf(d.stdout, "%s: attn's hooks taken out of %s\n", name, hooked.Path)
-	}
-	if plugin := hooked.OpenCode; plugin != nil && plugin.Changed {
-		fmt.Fprintf(d.stdout, "%s: attn's plugin taken out of OpenCode (%s)\n", name, plugin.Path)
+	for _, id := range rec.Recorded() {
+		one := hooked.Of(id)
+		if was := rec.HooksOf(id); one == nil && was.Hooks == hostinstall.HooksAttn {
+			fmt.Fprintf(d.stdout, "%s: attn's hooks may stay in %s (attn there doesn't know %s); without attn each does nothing: take them out there by hand\n",
+				name, hooksPath(id, was.In), model.HarnessWord(id))
+		}
+		if one == nil || !one.Changed {
+			continue
+		}
+		if known, _ := config.HarnessOf(id); known.Always {
+			fmt.Fprintf(d.stdout, "%s: attn's hooks taken out of %s\n", name, one.Path)
+			continue
+		}
+		k, _ := adapter.Kinds.Get(id)
+		fmt.Fprintf(d.stdout, "%s: attn's %s taken out of %s (%s)\n", name, model.HarnessFactsOf(k.ID).HooksWord(), model.HarnessWord(id), one.Path)
 	}
 }
 

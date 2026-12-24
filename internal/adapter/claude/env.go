@@ -3,6 +3,8 @@ package claude
 import (
 	"slices"
 	"strings"
+
+	"github.com/samsar/attn/internal/harness"
 )
 
 // Variables the user sets to sign Claude in through an OAuth endpoint
@@ -12,6 +14,16 @@ const (
 	customOAuthEnv   = "CLAUDE_CODE_CUSTOM_OAUTH_URL"
 	oauthClientIDEnv = "CLAUDE_CODE_OAUTH_CLIENT_ID"
 )
+
+// Kind is Claude Code as attn knows it whether or not one runs.
+var Kind = harness.Kind{
+	ID:    ID,
+	Env:   harness.Env{Places: []string{homeEnv}, Session: SessionVar},
+	Hooks: settingsHooks{},
+}
+
+// homeEnv names Claude's config directory, ~/.claude where it is unset.
+const homeEnv = "CLAUDE_CONFIG_DIR"
 
 // ScrubEnv returns env without the variables that tie a process to one
 // Claude session (SessionVar). Otherwise a daemon auto-started from inside

@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/hookfile"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
 )
@@ -101,10 +101,10 @@ func HookCommandAt(event, attn string) string {
 
 // SettingsHooks is attn's hooks with attn at path, as they go in Claude's
 // settings, each running that file directly (HookCommandAt).
-func SettingsHooks(attn string) []settings.Hook {
-	hooks := make([]settings.Hook, 0, len(Hooks))
+func SettingsHooks(attn string) []hookfile.Hook {
+	hooks := make([]hookfile.Hook, 0, len(Hooks))
 	for _, h := range Hooks {
-		hooks = append(hooks, settings.Hook{Event: h.Event, Command: HookCommandAt(h.Event, attn), Async: h.Async, Timeout: h.Timeout})
+		hooks = append(hooks, hookfile.Hook{Event: h.Event, Command: HookCommandAt(h.Event, attn), Async: h.Async, Timeout: h.Timeout})
 	}
 	return hooks
 }

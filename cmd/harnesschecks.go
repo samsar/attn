@@ -1,0 +1,237 @@
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node/hostinstall"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/runtime/tmux"
+)
+
+// harnessCheck is what the doctors check of one harness. A harness with none
+// is checked by its installer alone: where it is, and how attn's hooks stand
+// in it.
+type harnessCheck struct {
+	// here is what attn doctor says of it on this Mac, where config.yaml has
+	// attn run it, and kept what becomes of its transcripts, which comes after
+	// what it says of the daemon.
+	here, kept func(ctx context.Context, d deps, m macLook) []finding
+	// look reads it on a host, into the fields of l that are its own, as others
+	// read theirs, and there is what attn node doctor says of what it read.
+	look  func(ctx context.Context, h home.Home, in loginShell, l *hostLook)
+	there func(l hostLook) []finding
+}
+
+var harnessChecks = map[string]harnessCheck{
+	claude.ID: {
+		here: func(ctx context.Context, d deps, m macLook) []finding {
+			inst := m.cfg.Install(claude.ID, d.getenv, m.userHome)
+			return []finding{
+				checkHooks(filepath.Join(inst.Home, "settings.json")),
+				checkClaude(d, inst, m.userHome),
+				checkSignIn(ctx, d, claudeFound(d, inst), m.userHome),
+			}
+		},
+		kept: func(_ context.Context, d deps, m macLook) []finding {
+			return checkTranscripts(m.cfg.Install(claude.ID, d.getenv, m.userHome), m.userHome, m.st, m.running, d.now())
+		},
+		look: lookAtClaude,
+		there: func(l hostLook) []finding {
+			return []finding{l.claudeFinding(), hooksFinding(l.settings, l.doc, l.docErr, l.fix("attn host add", "--hooks"))}
+		},
+	},
+	opencode.ID: {
+		here: func(ctx context.Context, d deps, m macLook) []finding {
+			return []finding{checkOpenCode(ctx, d, m.cfg, m.userHome), checkPlugin(d, m.userHome, m.st, m.running)}
+		},
+		look: func(ctx context.Context, h home.Home, in loginShell, l *hostLook) {
+			l.opencode = lookAtOpenCode(ctx, h, in)
+		},
+		there: func(l hostLook) []finding { return []finding{l.openCodeFinding()} },
+	},
+}
+
+// macLook is what attn doctor read before it checks each harness: the
+// harnesses config.yaml says, and the running daemon's status.
+type macLook struct {
+	cfg      config.Harnesses
+	userHome string
+	st       model.Status
+	running  bool
+}
+
+// macTopics are the topics of the harnesses attn has checks for, with the list
+// of them, in the order attn doctor says them.
+var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin"}
+
+// checkEach checks each harness config.yaml has attn run, list being what
+// attn doctor says of them together, and what becomes of their transcripts.
+func checkEach(ctx context.Context, d deps, m macLook, list finding) (found, kept []finding) {
+	found = []finding{list}
+	for _, k := range adapter.Kinds {
+		if !m.cfg.Runs(k.ID) {
+			continue
+		}
+		check := harnessChecks[k.ID]
+		if check.here == nil {
+			found = append(found, checkOther(d, m, k))
+			continue
+		}
+		found = append(found, check.here(ctx, d, m)...)
+		if check.kept != nil {
+			kept = append(kept, check.kept(ctx, d, m)...)
+		}
+	}
+	return inOrder(found, macTopics), kept
+}
+
+// inOrder puts found in the order of topics, any other after them, as found.
+func inOrder(found []finding, topics []string) []finding {
+	at := func(f finding) int {
+		if i := slices.Index(topics, f.topic); i >= 0 {
+			return i
+		}
+		return len(topics)
+	}
+	slices.SortStableFunc(found, func(a, b finding) int { return cmp.Compare(at(a), at(b)) })
+	return found
+}
+
+// checkOther says where harness k's executable is and where that was set, and
+// how attn's hooks stand in it.
+func checkOther(d deps, m macLook, k harness.Kind) finding {
+	known, _ := config.HarnessOf(k.ID)
+	inst := m.cfg.Install(k.ID, d.getenv, m.userHome)
+	site := siteHere(d, m.cfg, k, m.userHome)
+	if site.Bin == "" {
+		return finding{warn, k.ID, fmt.Sprintf("%s isn't on your PATH; set %s to its path, or give it in config.yaml (harnesses: %s: path:)", inst.Command, known.BinEnv, k.ID)}
+	}
+	if why := cantRun(site.Bin); why != "" {
+		return finding{warn, k.ID, fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, k.ID))}
+	}
+	text, hooks := fmt.Sprintf("%s (%s)", site.Bin, inst.PathFrom), model.HarnessFactsOf(k.ID).HooksWord()
+	onPath, _ := whichAttn(d)
+	attn, err := filepath.Abs(onPath.Path)
+	if err != nil || onPath.Path == "" {
+		return finding{warn, k.ID, fmt.Sprintf("%s; attn isn't on your PATH, so doctor can't tell whether attn's %s in it runs this attn", text, hooks)}
+	}
+	site.Attn = attn
+	where := k.Hooks.Path(site.In)
+	switch stand := k.Hooks.Stand(site); {
+	case !stand.In:
+		return finding{warn, k.ID, fmt.Sprintf("%s; attn's %s not installed in %s: attn install hooks does it", text, hooks, where)}
+	case stand.Waiting != "":
+		return finding{warn, k.ID, fmt.Sprintf("%s; %s (%s)", text, model.HooksWaitingWords(k.ID, stand.Waiting), where)}
+	}
+	return finding{pass, k.ID, fmt.Sprintf("%s; attn's %s installed in %s", text, hooks, where)}
+}
+
+// loginShell is what a host's harnesses are asked in: the login shell's PATH
+// and environment, this process's where that can't be read, and the home
+// directory, or why there is none.
+type loginShell struct {
+	path     string
+	env      []string
+	userHome string
+	noHome   error
+}
+
+// place is where the login shell has the harnesses there keep their things.
+func (in loginShell) place() harness.Place {
+	return harness.Place{Getenv: func(name string) string { return lookupEnvIn(in.env, name) }, UserHome: in.userHome, OnHost: true}
+}
+
+// lookAtClaude reads the Claude on the login PATH, its sign-in and its
+// settings.
+func lookAtClaude(ctx context.Context, h home.Home, in loginShell, l *hostLook) {
+	if found := tmux.OnPath(in.path, "claude"); len(found) > 0 {
+		l.claude = found[0]
+		l.version = claude.InstalledVersion(l.claude)
+		l.auth, l.authErr = claude.AuthOf(ctx, procutil.Run, l.claude, completing(true)(claude.ID, in.env), h.Path)
+	}
+	l.settings = claude.Kind.Hooks.In(in.place())
+	l.doc, l.docErr = os.ReadFile(l.settings)
+	if in.noHome != nil && l.docErr != nil {
+		l.docErr = in.noHome
+	}
+}
+
+// lookAtOpenCode reads the OpenCode on the login PATH, starting no server of
+// its and making it no database.
+func lookAtOpenCode(ctx context.Context, h home.Home, in loginShell) openCodeLook {
+	found := tmux.OnPath(in.path, "opencode")
+	if len(found) == 0 {
+		return openCodeLook{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, openCodeWait)
+	defer cancel()
+	place := in.place()
+	l := openCodeLook{installed: daemon.Installed(h), path: found[0]}
+	if l.version, l.versionErr = opencode.VersionOf(ctx, procutil.Run, l.path); l.versionErr != nil || opencode.V2(l.version) {
+		l.accounts, l.accountsErr = opencode.AccountsOf(ctx, procutil.Run, opencode.Asking{
+			Path: l.path, Env: completing(true)(opencode.ID, in.env), Dir: h.Path, Database: opencode.DatabasePath(place.Getenv, place.UserHome),
+		})
+	}
+	folder := opencode.ConfigDir(place.Getenv, place.UserHome)
+	l.plugins = opencode.PluginDir(folder)
+	files, err := opencode.PluginFiles(h.Bin())
+	if err == nil {
+		l.plugin, err = opencode.InspectPlugin(folder, files)
+	}
+	l.pluginErr = err
+	return l
+}
+
+// lookAtOther is harness k on the login PATH, and how the hooks that run h's
+// attn stand in it, for a doctor to say as attn on the Mac does.
+func lookAtOther(h home.Home, in loginShell, k harness.Kind) model.HostHarness {
+	known, _ := config.HarnessOf(k.ID)
+	found := tmux.OnPath(in.path, known.Command)
+	if len(found) == 0 {
+		return model.HostHarness{ID: k.ID, Name: model.HarnessWord(k.ID), Missing: true}
+	}
+	stand := k.Hooks.Stand(harness.Site{In: k.Hooks.In(in.place()), Attn: h.Bin(), OnHost: true, Bin: found[0]})
+	return model.HostHarness{ID: k.ID, Name: "at " + found[0], Hooks: stand.In && stand.Waiting == "", HooksWaiting: stand.Waiting}
+}
+
+// asked reports whether the doctor, asked of the harnesses with names, says
+// anything of harness id: a Mac from before attn knew the harness refuses what
+// it never asked for.
+func asked(with []string, id string) bool {
+	return slices.Contains(hostinstall.OwnFields, id) || slices.Contains(with, id)
+}
+
+// harnessFindings is what the host has of each harness it was asked of.
+func (l hostLook) harnessFindings() []finding {
+	var out []finding
+	for _, k := range adapter.Kinds {
+		if there := harnessChecks[k.ID].there; there != nil && asked(l.with, k.ID) {
+			out = append(out, there(l)...)
+		}
+	}
+	on := model.Host{Name: cmp.Or(l.host, "<host>"), Kind: model.HostKindSSH}
+	for _, hh := range l.others {
+		f := on.HarnessFinding(hh)
+		out = append(out, finding{verdictOf[f.Verdict], f.Topic, f.Text})
+	}
+	return out
+}
+
+// askedOf are the harnesses config.yaml has attn run that a host's doctor
+// speaks of only when asked.
+func askedOf(cfg config.Harnesses) []string {
+	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool { return !cfg.Runs(id) || slices.Contains(hostinstall.Topics, id) })
+}

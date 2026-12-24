@@ -250,7 +250,7 @@ func loginsOf(hosts []model.Host) string {
 			if hh.Accounts != nil {
 				accounts = hh.Accounts.Words()
 			}
-			fmt.Fprintf(&b, "%s %s %t %s %s %t %s %s\n", h.Name, hh.ID, hh.Missing, signedIn, accounts, hh.Hooks, hh.Version, hh.ServerVersion)
+			fmt.Fprintf(&b, "%s %s %t %s %s %t %q %s %s\n", h.Name, hh.ID, hh.Missing, signedIn, accounts, hh.Hooks, hh.HooksWaiting, hh.Version, hh.ServerVersion)
 		}
 	}
 	return b.String()

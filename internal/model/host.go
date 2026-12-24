@@ -169,6 +169,9 @@ type HostHarness struct {
 	// none connected.
 	Accounts *HostAccounts `json:"accounts,omitempty"`
 	Hooks    bool          `json:"hooks"`
+	// HooksWaiting is what you do before the harness runs attn's hooks, which
+	// are in it (Hooks is false until then); "" for any other.
+	HooksWaiting string `json:"hooks_waiting,omitempty"`
 }
 
 // HostAccounts is the accounts a harness on a host has connected: how many,
@@ -486,19 +489,45 @@ func (hh HostHarness) Words(host string) string {
 	return words
 }
 
-// PluginWords says how attn's plugin stands in a harness attn hears from by
-// one.
-func (hh HostHarness) PluginWords() string {
-	if hh.Hooks {
-		return "attn's plugin in it"
+// HooksWords says how attn's hooks, or its plugin, stand in hh, a harness on h,
+// and what puts them there where a start of one of its agents doesn't.
+func (h Host) HooksWords(hh HostHarness) string {
+	facts := HarnessFactsOf(hh.ID)
+	what := "attn's " + facts.HooksWord()
+	switch {
+	case hh.HooksWaiting != "" && !hh.Hooks:
+		return HooksWaitingWords(hh.ID, hh.HooksWaiting)
+	case facts.Polled && hh.Hooks:
+		return what + " there"
+	case facts.Polled && h.Kind == HostKindLocal:
+		return what + " not there: attn install hooks puts them there"
+	case facts.Polled && h.Kind == HostKindExec:
+		return what + " not there: attn install hooks, run there in its node's home, puts them there"
+	case facts.Polled:
+		return what + " not there: attn host add " + h.Name + " --hooks puts them there"
+	case hh.Hooks:
+		return what + " in it"
+	case facts.Plugin:
+		return what + " goes in as an agent starts"
 	}
-	return "attn's plugin goes in as an agent starts"
+	return what + " go in as an agent starts"
+}
+
+// HooksWaitingWords says that attn's hooks are in harness id and don't run
+// until you do waiting.
+func HooksWaitingWords(id, waiting string) string {
+	if HarnessFactsOf(id).Plugin {
+		return "attn's plugin in it waits for you: " + waiting
+	}
+	return "attn's hooks in it wait for you: " + waiting
 }
 
 // LacksHooks reports whether a start of the harness there needs attn's hooks
-// put in it first: Claude's agents are polled without them, any other's
-// report by them.
-func (hh HostHarness) LacksHooks() bool { return hh.ID != HarnessClaude && !hh.Missing && !hh.Hooks }
+// put in it first, as one whose agents report by them alone does. Hooks that
+// wait for you are in it.
+func (hh HostHarness) LacksHooks() bool {
+	return !HarnessFactsOf(hh.ID).Polled && !hh.Missing && !hh.Hooks && hh.HooksWaiting == ""
+}
 
 // MissingWords says the harness isn't installed on host, and where it says how
 // to: OpenCode isn't on box's login PATH: install it there
@@ -569,25 +598,21 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 }
 
 // HarnessFinding is hh, a harness on h, as attn's doctors say it: its version
-// and sign-in or accounts, and whether attn's hooks run there. Claude signed
-// out fails and no hooks there warns; a harness that isn't there, has no
-// account or gets its hooks as an agent starts is nothing to fix.
+// and sign-in or accounts, and whether attn's hooks run there. One that needs
+// a sign-in and has none fails, and hooks that wait for you warn, as none does
+// where attn puts them in only at attn host add; a harness that isn't there,
+// has no account or gets its hooks as an agent starts is nothing to fix.
 func (h Host) HarnessFinding(hh HostHarness) Finding {
-	text, verdict := hh.Words(h.Name), VerdictPass
-	switch {
-	case hh.Missing:
-	case hh.ID != HarnessClaude:
-		text += " · " + hh.PluginWords()
-	case hh.Hooks:
-		text += " · attn's hooks there"
-	case h.Kind == HostKindExec:
-		text, verdict = text+" · attn's hooks not there: attn install hooks, run there in its node's home, puts them there", VerdictWarn
-	default:
-		text, verdict = text+" · attn's hooks not there: attn host add "+h.Name+" --hooks puts them there", VerdictWarn
+	text, verdict, facts := hh.Words(h.Name), VerdictPass, HarnessFactsOf(hh.ID)
+	if !hh.Missing {
+		text += " · " + h.HooksWords(hh)
+		if !hh.Hooks && (facts.Polled || hh.HooksWaiting != "") {
+			verdict = VerdictWarn
+		}
 	}
 	switch {
 	case !hh.NoModel():
-	case hh.ID == HarnessClaude:
+	case facts.NeedsSignIn:
 		verdict = VerdictFail
 	default:
 		verdict = VerdictWarn

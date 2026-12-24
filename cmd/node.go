@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -177,6 +178,7 @@ outlives it.`,
 
 func newNodeHooksCmd(d deps) *cobra.Command {
 	var claudeAlone bool
+	var with []string
 	cmd := &cobra.Command{
 		Use:   "hooks",
 		Short: "Put attn's hooks in Claude and OpenCode here, or take them out (attn host add and remove run it)",
@@ -191,10 +193,13 @@ hasn't rewritten it meanwhile; every other key and hook stays as it was.
 Hooks of attn's there already that attn didn't put there are left alone,
 as someone else's, as is a plugins/attn with files attn didn't write, and
 uninstall takes out only what attn put there. node/install.json records
-which. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
+which. --with does the same for another harness attn knows, whose part of
+the answer is under its id; uninstall passes over one attn here doesn't
+know. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 	}
 	cmd.PersistentFlags().BoolVar(&claudeAlone, "claude", false, "Claude's hooks alone, not OpenCode's plugin")
+	cmd.PersistentFlags().StringArrayVar(&with, "with", nil, "another harness's hooks too, by its `id`")
 	for _, c := range []struct {
 		use, short string
 		do         func(context.Context, daemon.HooksOptions) (hostinstall.HookedAll, error)
@@ -213,8 +218,11 @@ which. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
 					return err
 				}
 				o := daemon.HooksOptions{Home: h, LoginEnv: daemon.HostLoginEnv}
-				if claudeAlone {
-					o.Harnesses = []string{claude.ID}
+				switch {
+				case claudeAlone:
+					o.Harnesses = append([]string{claude.ID}, with...)
+				case len(with) > 0:
+					o.Harnesses = slices.Concat(hostinstall.OwnFields, with)
 				}
 				hooked, err := c.do(cmd.Context(), o)
 				if err != nil {
@@ -254,7 +262,7 @@ or copies a credential.`,
 			if err != nil {
 				return err
 			}
-			code, err := login.run(cmd.Context(), d)
+			code, err := login.run(cmd.Context(), d, args[0])
 			if err != nil {
 				return err
 			}
@@ -293,10 +301,10 @@ func tellSignedIn(ctx context.Context, d deps, h home.Home, code int) {
 	}
 }
 
-// run runs l in this terminal, in the login shell's environment, and
+// run runs l, harness's, in this terminal, in the login shell's environment, and
 // returns its exit code. A ctrl+c reaches the harness, which ends its
 // sign-in; attn waits for it.
-func (l harnessLogin) run(ctx context.Context, d deps) (int, error) {
+func (l harnessLogin) run(ctx context.Context, d deps, harness string) (int, error) {
 	env, err := daemon.HostLoginEnv(ctx)
 	if err != nil {
 		return 0, err
@@ -312,7 +320,7 @@ func (l harnessLogin) run(ctx context.Context, d deps) (int, error) {
 	if l.env != nil {
 		env = l.env(env)
 	}
-	login.Env, login.Stdin, login.Stdout, login.Stderr = env, d.stdin, d.stdout, d.stderr
+	login.Env, login.Stdin, login.Stdout, login.Stderr = completing(true)(harness, env), d.stdin, d.stdout, d.stderr
 	err = login.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return max(exit.ExitCode(), 1), nil

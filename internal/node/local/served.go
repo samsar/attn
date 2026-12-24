@@ -79,7 +79,7 @@ func (n *Node) login(ctx context.Context) ([]string, error) {
 	}
 	for _, w := range n.watches {
 		if h, ok := w.h.(harness.InLogin); ok {
-			h.Login(env)
+			h.Login(n.complete(w.h.ID(), env))
 		}
 	}
 	return env, nil
@@ -213,7 +213,7 @@ func (n *Node) askSignIn(ctx context.Context, w *watch) (signIn, error) {
 	if err != nil {
 		return signIn{}, fmt.Errorf("%w: %w", errNoLoginShell, err)
 	}
-	accounts, err := w.connected.Accounts(ctx, env)
+	accounts, err := w.connected.Accounts(ctx, n.complete(w.h.ID(), env))
 	if err != nil {
 		return signIn{}, err
 	}

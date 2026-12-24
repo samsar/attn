@@ -182,7 +182,7 @@ func (s *systemd) startNode(ctx context.Context, h home.Home, exe string, env []
 		return err
 	}
 	if env == nil {
-		env = pick(s.env, nodeVars)
+		env = pick(s.env, nodeVars())
 	}
 	if _, err := s.run(ctx, procutil.Cmd{Path: run, Args: unitArgs(h, exe, env), Env: s.env, Timeout: systemctlWait,
 		MaxStdout: 4 << 10, MaxStderr: 4 << 10}); err != nil {

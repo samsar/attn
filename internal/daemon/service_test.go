@@ -165,7 +165,7 @@ func calls(t *testing.T, state string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-var spec = launchd.Spec{Program: "/opt/test/attn", Home: "/tmp/h", Log: "/tmp/h/logs/daemon.log", ClaudeBin: "/opt/test/claude"}
+var spec = launchd.Spec{Program: "/opt/test/attn", Home: "/tmp/h", Log: "/tmp/h/logs/daemon.log", Harness: "/opt/test/claude"}
 
 // Install hands the daemon to launchd: the one running outside it stops,
 // and launchd's starts and answers. Uninstall stops it again.

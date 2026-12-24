@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/home"
@@ -47,6 +48,7 @@ type fakeSide struct {
 	// OpenCode's part where openCode has it there, or hooksErr.
 	took, lingered bool
 	hooks          []string
+	doctorWith     []string
 	hooked         hostinstall.HookedAll
 	openCode       bool
 	hooksErr       error
@@ -167,13 +169,18 @@ func newFakeSide() *fakeSide {
 	}
 }
 
-func (f *fakeSide) Hooks(_ context.Context, do hostinstall.HooksDo, claude bool) (hostinstall.HookedAll, error) {
+func (f *fakeSide) Hooks(_ context.Context, do hostinstall.HooksDo, harnesses []string) (hostinstall.HookedAll, error) {
 	f.steps = append(f.steps, "hooks")
-	asked := string(do)
+	asked, claude := []string{string(do)}, !slices.Contains(harnesses, "opencode")
 	if claude {
-		asked += " --claude"
+		asked = append(asked, "--claude")
 	}
-	f.hooks = append(f.hooks, asked)
+	for _, id := range harnesses {
+		if !slices.Contains(hostinstall.OwnFields, id) {
+			asked = append(asked, "--with", id)
+		}
+	}
+	f.hooks = append(f.hooks, strings.Join(asked, " "))
 	if f.hooked.Hooks != "" {
 		return f.hooked, f.hooksErr
 	}
@@ -194,7 +201,8 @@ func (*fakeSide) Terminal(args ...string) ([]string, error) {
 	return append([]string{"/usr/bin/ssh", "-t", "--", "dev@vm.example", "attn"}, args...), nil
 }
 
-func (f *fakeSide) Doctor(context.Context) (hostinstall.Diagnosis, error) {
+func (f *fakeSide) Doctor(_ context.Context, with []string) (hostinstall.Diagnosis, error) {
+	f.doctorWith = with
 	f.steps = append(f.steps, "doctor")
 	return f.diagnosis, nil
 }
@@ -832,6 +840,63 @@ func TestHostAddAsksAboutHooks(t *testing.T) {
 	}
 }
 
+// Another harness config.yaml turns on is asked about beside Claude and
+// OpenCode, by name, where it is there; its hooks go in with theirs, and come
+// out with them.
+func TestHostsAskOfAThirdHarness(t *testing.T) {
+	adaptertest.Add(t)
+	const settings, plugin, third = "/home/dev/.claude/settings.json", "/home/dev/.config/opencode/plugins/attn", "/home/dev/.third/hooks.json"
+	stand := func(hooks string) hostinstall.HookedAll {
+		return hostinstall.HookedAll{Changed: true, Path: settings, Hooks: hooks, OpenCode: &hostinstall.Hooked{Changed: true, Path: plugin, Hooks: hooks},
+			Harnesses: map[string]hostinstall.Hooked{adaptertest.ID: {Changed: true, Path: third, Hooks: hooks}}}
+	}
+	side := newFakeSide()
+	side.hooked = stand(hostinstall.HooksAttn)
+	cli, _ := hostsCLI(t, "harnesses:\n  opencode:\n    enabled: true\n  third:\n    enabled: true\n", side)
+	cli.term, cli.stdin = true, "y\n"
+	code := cli.run("host", "add", "vm", "ssh", "dev@vm.example")
+	for _, says := range []string{
+		"vm: put attn's hooks in Claude's settings there, and its plugin in OpenCode and its hooks in third, so each agent's turn",
+		"vm: attn's plugin put in OpenCode, at " + plugin + "\n",
+		"vm: attn's hooks put in third, at " + third + "\n",
+	} {
+		if !strings.Contains(cli.stdout.String(), says) {
+			t.Errorf("exit %d, no %q in\n%s%s", code, says, cli.stdout.String(), cli.stderr.String())
+		}
+	}
+	if !slices.Equal(side.hooks, []string{"status --with third", "install --with third"}) {
+		t.Errorf("asked %q", side.hooks)
+	}
+
+	side = newFakeSide()
+	side.probe.Attn = hostinstall.HomeAttn
+	side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs,
+		Harnesses: map[string]hostinstall.HooksRecord{adaptertest.ID: {Hooks: hostinstall.HooksAttn, In: third}}}
+	side.hooked, side.removed = stand(hostinstall.HooksOff), hostinstall.Removed{Gone: true}
+	cli, _ = hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+	if code := cli.run("host", "remove", "vm", "--yes"); code != 0 || !slices.Equal(side.hooks, []string{"uninstall --with third"}) || !strings.Contains(cli.stdout.String(), "vm: attn's hooks taken out of third ("+third+")\n") {
+		t.Errorf("remove: exit %d, asked %q\n%s%s", code, side.hooks, cli.stdout.String(), cli.stderr.String())
+	}
+}
+
+// A harness the attn there doesn't know, which a newer one put hooks in, keeps
+// no other's in: attn host remove says which came out and what may stay.
+func TestHostRemoveWithAHarnessAttnThereDoesntKnow(t *testing.T) {
+	const settings = "/home/dev/.claude/settings.json"
+	side := newFakeSide()
+	side.probe.Attn = hostinstall.HomeAttn
+	side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: hostinstall.HooksAttn, Settings: settings,
+		Harnesses: map[string]hostinstall.HooksRecord{"fourth": {Hooks: hostinstall.HooksAttn, In: "/home/dev/.fourth/hooks.json"}, "fifth": {Hooks: hostinstall.HooksOff, In: "/home/dev/.fifth"}}}
+	side.hooked, side.removed = hostinstall.HookedAll{Changed: true, Path: settings, Hooks: hostinstall.HooksOff}, hostinstall.Removed{Gone: true}
+	cli, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+	code := cli.run("host", "remove", "vm", "--yes")
+	want := "vm: attn's hooks taken out of " + settings + "\n" +
+		"vm: attn's hooks may stay in /home/dev/.fourth/hooks.json (attn there doesn't know fourth); without attn each does nothing: take them out there by hand\n"
+	if out := cli.stdout.String(); code != 0 || !strings.HasPrefix(out, want) || strings.Contains(out, "fifth") || !slices.Equal(side.hooks, []string{"uninstall --with fifth --with fourth"}) {
+		t.Errorf("exit %d, asked %q\n%s%s", code, side.hooks, out, cli.stderr.String())
+	}
+}
+
 // A plugin folder in OpenCode there that this attn didn't write is left
 // alone, and the add says so.
 func TestHostAddLeavesAnothersPlugin(t *testing.T) {
@@ -902,6 +967,16 @@ func TestDoctorOfAHost(t *testing.T) {
 	}
 	if code := c.run("doctor", "--host", "nowhere"); code == 0 || !strings.Contains(c.stderr.String(), "config.yaml names no host nowhere") {
 		t.Errorf("no such host: exit %d\n%s", code, c.stderr.String())
+	}
+	if len(side.doctorWith) != 0 {
+		t.Errorf("asked of %q, with no other harness on", side.doctorWith)
+	}
+
+	adaptertest.Add(t)
+	side = newFakeSide()
+	c, _ = hostsCLI(t, "harnesses: {opencode: {enabled: true}, third: {enabled: true}}\nhosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+	if c.run("doctor", "--host", "vm"); !slices.Equal(side.doctorWith, []string{adaptertest.ID}) {
+		t.Errorf("with a third harness on, asked of %q\n%s", side.doctorWith, c.stderr.String())
 	}
 }
 

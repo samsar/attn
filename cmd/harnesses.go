@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,21 +20,12 @@ func harnessesOf(h home.Home) config.Harnesses {
 	return cfg
 }
 
-// claudeInstall finds Claude Code from the environment and config.yaml.
-func claudeInstall(h home.Home, getenv func(string) string) (config.Install, error) {
-	userHome, err := os.UserHomeDir()
-	if err != nil {
-		return config.Install{}, fmt.Errorf("find the home directory: %w", err)
-	}
-	return harnessesOf(h).Claude(getenv, userHome), nil
-}
-
 // daemonHarnesses is the harnesses the daemon runs: Claude's, and
 // OpenCode's when config.yaml enables it.
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
-	hs := []harness.Harness{claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log)}
-	if cfg.OpenCodeEnabled {
-		cc := openCodeHere(cfg, getenv, userHome, log)
+	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, false, log)}
+	if cfg.Runs(opencode.ID) {
+		cc := openCodeHere(cfg, getenv, userHome, false, log)
 		attn, err := os.Executable()
 		if err != nil {
 			// With no executable to compare, Launch takes the plugin for
@@ -55,9 +45,9 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 // where attn didn't put itself, as on a host reached by a command of yours,
 // there is none for it to run, and Claude's agents alone.
 func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, on *hostNode, log *slog.Logger) *harness.Registry {
-	hs := []harness.Harness{claudeAdapter(cfg.Claude(getenv, userHome), h, userHome, log)}
+	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, true, log)}
 	if on.installed {
-		cc := openCodeHere(cfg, getenv, userHome, log)
+		cc := openCodeHere(cfg, getenv, userHome, true, log)
 		cc.OnHost, cc.UserHome, cc.Attn, cc.WorkDir, cc.Scope = true, userHome, h.Bin(), h.Path, on.openCode
 		hs = append(hs, opencode.New(cc))
 	}
@@ -69,10 +59,10 @@ func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home
 // paths from its environment variables, and a wait for attn's plugins to
 // report. Attn, the attn whose plugin an agent it starts must run, is the
 // caller's to set.
-func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome string, log *slog.Logger) opencode.Config {
+func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome string, onHost bool, log *slog.Logger) opencode.Config {
 	return opencode.Config{
-		Bin:       cfg.OpenCode(getenv, userHome).Path,
-		Env:       os.Environ(),
+		Bin:       cfg.Install(opencode.ID, getenv, userHome).Path,
+		Env:       completing(onHost)(opencode.ID, os.Environ()),
 		Database:  opencode.DatabasePath(getenv, userHome),
 		ConfigDir: opencode.ConfigDir(getenv, userHome),
 		Warmup:    opencode.Warmup,
@@ -83,13 +73,13 @@ func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome str
 // claudeAdapter configures Claude Code's adapter. With no binary in inst
 // it looks up claude on PATH at every poll. Its usage cache is in Claude's
 // global config, under userHome unless CLAUDE_CONFIG_DIR says otherwise.
-func claudeAdapter(inst config.Install, h home.Home, userHome string, log *slog.Logger) *claude.Adapter {
+func claudeAdapter(inst config.Install, h home.Home, userHome string, onHost bool, log *slog.Logger) *claude.Adapter {
 	return claude.New(claude.Config{
 		ClaudeBin:  inst.Path,
 		ConfigDir:  inst.Home,
 		ManagedDir: claude.ManagedDir(),
 		WorkDir:    h.Path,
-		Env:        os.Environ(),
+		Env:        completing(onHost)(claude.ID, os.Environ()),
 		Settings:   filepath.Join(inst.Home, "settings.json"),
 		UsageFile:  claude.GlobalConfig(os.Getenv, userHome),
 		Log:        log,

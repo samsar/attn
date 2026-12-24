@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/hookfile"
+
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -263,7 +264,7 @@ func newSleeper(t *testing.T, self string) *sleeper {
 		t.Fatal(err)
 	}
 	// Agents attn starts there run attn's hooks, as Claude's settings say.
-	hooked, err := settings.AddHooks(nil, claude.SettingsHooks(s.bin))
+	hooked, err := hookfile.AddHooks(nil, claude.SettingsHooks(s.bin))
 	if err != nil {
 		t.Fatal(err)
 	}

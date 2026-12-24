@@ -1,4 +1,4 @@
-package settings
+package hookfile
 
 import (
 	"bytes"
@@ -139,12 +139,12 @@ func TestAddThenRemoveIsExact(t *testing.T) {
 			if !json.Valid(added) {
 				t.Fatalf("not JSON:\n%s", added)
 			}
-			r, err := Inspect(added, ours)
+			events, err := Events(added, ours)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(r.Events) != len(testHooks) {
-				t.Errorf("events %v, want all %d", r.Events, len(testHooks))
+			if len(events) != len(testHooks) {
+				t.Errorf("events %v, want all %d", events, len(testHooks))
 			}
 			again, err := AddHooks(added, testHooks)
 			if err != nil || !bytes.Equal(again, added) {
@@ -168,8 +168,8 @@ func TestAddHooksToNoFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := Inspect(added, ours); err != nil || len(r.Events) != len(testHooks) {
-		t.Fatalf("Inspect = %+v, %v", r, err)
+	if events, err := Events(added, ours); err != nil || len(events) != len(testHooks) {
+		t.Fatalf("Events = %v, %v", events, err)
 	}
 	removed, err := RemoveHooks(added, ours)
 	if err != nil {
@@ -201,21 +201,26 @@ func TestRemoveHooksKeepsTheUsers(t *testing.T) {
 	}
 }
 
-func TestInspect(t *testing.T) {
+// A file's events that run attn's hooks, and a key of its own that is true.
+func TestEventsAndIsTrue(t *testing.T) {
 	tests := []struct {
-		doc  string
-		want Report
+		doc    string
+		events []string
+		off    bool
 	}{
-		{"", Report{}},
-		{`{}`, Report{}},
-		{`{"disableAllHooks": true}`, Report{Disabled: true}},
-		{`{"disableAllHooks": false, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "attn hook Stop"}]}]}}`, Report{Events: []string{"Stop"}}},
-		{`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}], "X": {}}}`, Report{}},
+		{"", nil, false},
+		{`{}`, nil, false},
+		{`{"off": true}`, nil, true},
+		{`{"off": "true"}`, nil, false},
+		{`{"off": false, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "attn hook Stop"}]}]}}`, []string{"Stop"}, false},
+		{`{"hooks": {"off": true, "Stop": [{"hooks": [{"type": "command", "command": "other"}]}], "X": {}}}`, nil, false},
 	}
 	for _, tt := range tests {
-		got, err := Inspect([]byte(tt.doc), ours)
-		if err != nil || !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("Inspect(%s) = %+v, %v; want %+v", tt.doc, got, err, tt.want)
+		if got, err := Events([]byte(tt.doc), ours); err != nil || !slices.Equal(got, tt.events) {
+			t.Errorf("Events(%s) = %v, %v; want %v", tt.doc, got, err, tt.events)
+		}
+		if got, err := IsTrue([]byte(tt.doc), "off"); err != nil || got != tt.off {
+			t.Errorf("IsTrue(%s) = %v, %v; want %v", tt.doc, got, err, tt.off)
 		}
 	}
 }
@@ -230,11 +235,11 @@ func TestRefusesWhatItCannotEdit(t *testing.T) {
 		`{"hooks": []}`,
 		`{"hooks": {"Stop": {}}}`,
 	} {
-		if _, err := AddHooks([]byte(doc), testHooks); !errors.Is(err, ErrNotSettings) {
-			t.Errorf("AddHooks(%q) = %v, want ErrNotSettings", doc, err)
+		if _, err := AddHooks([]byte(doc), testHooks); !errors.Is(err, ErrNotEditable) {
+			t.Errorf("AddHooks(%q) = %v, want ErrNotEditable", doc, err)
 		}
 	}
-	if _, err := RemoveHooks([]byte(`[1]`), ours); !errors.Is(err, ErrNotSettings) {
+	if _, err := RemoveHooks([]byte(`[1]`), ours); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("RemoveHooks of an array = %v", err)
 	}
 }
@@ -255,7 +260,7 @@ func FuzzAddThenRemove(f *testing.F) {
 		}
 		added, err := AddHooks([]byte(doc), testHooks)
 		if err != nil {
-			if !errors.Is(err, ErrNotSettings) {
+			if !errors.Is(err, ErrNotEditable) {
 				t.Fatalf("AddHooks(%q): %v", doc, err)
 			}
 			return
@@ -287,8 +292,8 @@ func readFixtureF(f *testing.F) []byte {
 // holdsOurs reports whether doc runs attn's hooks already, which
 // RemoveHooks would take out too.
 func holdsOurs(doc string) bool {
-	r, err := Inspect([]byte(doc), ours)
-	return err != nil || len(r.Events) > 0
+	events, err := Events([]byte(doc), ours)
+	return err != nil || len(events) > 0
 }
 
 // addsToEmpty reports whether AddHooks would add to an empty hooks object

@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/hookfile"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 )
@@ -214,11 +214,7 @@ func deskSettingsFile(tui, attn string, ask []string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's settings: %w", err)
 	}
-	hooks := make([]settings.Hook, 0, len(Hooks))
-	for _, h := range Hooks {
-		hooks = append(hooks, settings.Hook{Event: h.Event, Command: HookCommandAt(h.Event, attn), Async: h.Async, Timeout: h.Timeout})
-	}
-	b, err := settings.AddHooks(append(base, '\n'), hooks)
+	b, err := hookfile.AddHooks(append(base, '\n'), SettingsHooks(attn))
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's settings: %w", err)
 	}

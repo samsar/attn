@@ -20,7 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
@@ -49,6 +49,7 @@ func newNodeDoctorCmd(d deps) *cobra.Command {
 	var (
 		asJSON bool
 		host   string
+		with   []string
 	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -60,9 +61,10 @@ version and the one attn uses (3.5 or later, else attn's own; replies
 need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
 OpenCode, where it is there: its version, the accounts connected in it,
-and attn's plugin in its config. attn doctor --host runs it over ssh;
---host names the host as the Mac does, for the commands it says to run
-there. --json answers in JSON. It changes nothing outside attn's home,
+and attn's plugin in its config. --with adds another harness, by its id:
+where it is, and how attn's hooks stand in it; one attn here doesn't know
+is passed over. attn doctor --host runs it over ssh; --host names the
+host as the Mac does, for the commands it says to run there. --json answers in JSON. It changes nothing outside attn's home,
 where it unpacks attn's own tmux if the host needs it, and refuses on a
 Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
@@ -77,7 +79,7 @@ Mac and in a daemon's home.`,
 			if err := checkNodeHome(h, runtime.GOOS); err != nil {
 				return err
 			}
-			findings := lookAtHost(cmd.Context(), h, host).findings()
+			findings := lookAtHost(cmd.Context(), h, host, with).findings()
 			if asJSON {
 				return json.NewEncoder(d.stdout).Encode(diagnosisOf(findings))
 			}
@@ -92,6 +94,7 @@ Mac and in a daemon's home.`,
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "answer in JSON, as attn doctor --host reads it")
 	cmd.Flags().StringVar(&host, "host", "", "this host's name on the Mac, for the commands it says to run")
+	cmd.Flags().StringArrayVar(&with, "with", nil, "another harness to check, by its `id`")
 	return cmd
 }
 
@@ -135,6 +138,10 @@ type hostLook struct {
 	gitErr   error
 	keeping  daemon.Keeping
 	opencode openCodeLook
+	// with are the harnesses it was asked of beside those a doctor always says
+	// (hostinstall.OwnFields), and others those of them attn has no checks for.
+	with   []string
+	others []model.HostHarness
 }
 
 // openCodeLook is OpenCode on the host: whether attn runs its agents here,
@@ -153,11 +160,12 @@ type openCodeLook struct {
 }
 
 // lookAtHost reads what this host has for agents, host being its name on
-// the Mac.
-func lookAtHost(ctx context.Context, h home.Home, host string) hostLook {
-	l := hostLook{host: host, ownPath: os.Getenv("PATH"), cpus: runtime.NumCPU(), keeping: daemon.KeepingOf(ctx, h)}
-	var homeErr error
-	l.userHome, homeErr = os.UserHomeDir()
+// the Mac, and with the harnesses it is asked of beside Claude and OpenCode.
+func lookAtHost(ctx context.Context, h home.Home, host string, with []string) hostLook {
+	l := hostLook{host: host, with: with, ownPath: os.Getenv("PATH"), cpus: runtime.NumCPU(), keeping: daemon.KeepingOf(ctx, h)}
+	var in loginShell
+	in.userHome, in.noHome = os.UserHomeDir()
+	l.userHome = in.userHome
 	began := time.Now()
 	l.shell, l.envErr = shellenv.Shell(ctx, procutil.Run, os.Environ(), shellenv.UserName())
 	if l.envErr == nil {
@@ -167,61 +175,31 @@ func lookAtHost(ctx context.Context, h home.Home, host string) hostLook {
 	l.path = cmp.Or(lookupEnvIn(l.env, "PATH"), l.ownPath)
 	l.memory = memTotal()
 	l.free, l.freeErr = freeSpace(l.userHome)
-	if homeErr != nil {
-		l.freeErr = homeErr
+	if in.noHome != nil {
+		l.freeErr = in.noHome
 	}
-	env := l.env
-	if env == nil {
-		env = os.Environ()
+	in.path, in.env = l.path, l.env
+	if in.env == nil {
+		in.env = os.Environ()
 	}
 	var looking sync.WaitGroup
-	looking.Go(func() { l.opencode = lookAtOpenCode(ctx, h, l.path, env, l.userHome) })
+	for _, k := range adapter.Kinds {
+		look := harnessChecks[k.ID].look
+		switch {
+		case !asked(with, k.ID):
+		case look != nil:
+			looking.Go(func() { look(ctx, h, in, &l) })
+		default:
+			l.others = append(l.others, lookAtOther(h, in, k))
+		}
+	}
 	l.tmux = tmux.New(h.Tmux(), tmux.Options{Env: l.env, Homebrew: []string{},
 		LookPaths: func(file string) []string { return tmux.OnPath(l.path, file) }}).Candidates(ctx)
-	if found := tmux.OnPath(l.path, "claude"); len(found) > 0 {
-		l.claude = found[0]
-		l.version = claude.InstalledVersion(l.claude)
-		l.auth, l.authErr = claude.AuthOf(ctx, procutil.Run, l.claude, env, h.Path)
-	}
-	dir := filepath.Join(l.userHome, ".claude")
-	if d := lookupEnvIn(l.env, config.ClaudeHomeEnv); filepath.IsAbs(d) {
-		dir = d
-	}
-	l.settings = filepath.Join(dir, "settings.json")
-	l.doc, l.docErr = os.ReadFile(l.settings)
-	if homeErr != nil && l.docErr != nil {
-		l.docErr = homeErr
-	}
 	if found := tmux.OnPath(l.path, "git"); len(found) > 0 {
 		out, err := procutil.Run(ctx, procutil.Cmd{Path: found[0], Args: []string{"--version"}, Env: l.env, Timeout: toolWait, MaxStdout: 4 << 10, MaxStderr: 4 << 10})
 		l.git, l.gitErr = strings.TrimSpace(strings.TrimPrefix(string(out), "git version ")), err
 	}
 	looking.Wait()
-	return l
-}
-
-// lookAtOpenCode reads the OpenCode on path, the login PATH, in env, starting
-// no server of its and making it no database.
-func lookAtOpenCode(ctx context.Context, h home.Home, path string, env []string, userHome string) openCodeLook {
-	found := tmux.OnPath(path, "opencode")
-	if len(found) == 0 {
-		return openCodeLook{}
-	}
-	ctx, cancel := context.WithTimeout(ctx, openCodeWait)
-	defer cancel()
-	getenv := func(name string) string { return lookupEnvIn(env, name) }
-	l := openCodeLook{installed: daemon.Installed(h), path: found[0]}
-	if l.version, l.versionErr = opencode.VersionOf(ctx, procutil.Run, l.path); l.versionErr != nil || opencode.V2(l.version) {
-		l.accounts, l.accountsErr = opencode.AccountsOf(ctx, procutil.Run,
-			opencode.Asking{Path: l.path, Env: env, Dir: h.Path, Database: opencode.DatabasePath(getenv, userHome)})
-	}
-	folder := opencode.ConfigDir(getenv, userHome)
-	l.plugins = opencode.PluginDir(folder)
-	files, err := opencode.PluginFiles(h.Bin())
-	if err == nil {
-		l.plugin, err = opencode.InspectPlugin(folder, files)
-	}
-	l.pluginErr = err
 	return l
 }
 
@@ -233,9 +211,8 @@ func (l hostLook) findings() []finding {
 		l.shellFinding(),
 	}
 	out = append(out, l.tmuxFindings()...)
-	out = append(out, l.claudeFinding(), hooksFinding(l.settings, l.doc, l.docErr, l.fix("attn host add", "--hooks")), l.gitFinding(),
-		l.diskFinding(), l.nodeFinding())
-	return append(out, l.openCodeFinding())
+	out = append(out, l.gitFinding(), l.diskFinding(), l.nodeFinding())
+	return inOrder(append(out, l.harnessFindings()...), hostinstall.Topics)
 }
 
 // openCodeFinding says what an OpenCode agent finds here. That none is

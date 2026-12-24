@@ -27,7 +27,7 @@ import (
 // The command runs in the daemon's environment minus ATTN_HOME and the
 // variables tying a process to a Claude session.
 func TestHostEnv(t *testing.T) {
-	env := HostEnv([]string{"PATH=/usr/bin", "ATTN_HOME=/Users/test/.attn", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"})
+	env := HostEnv([]string{"PATH=/usr/bin", "ATTN_HOME=/Users/test/.attn", "CLAUDECODE=1", "OPENCODE_SESSION_ID=ses_1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"})
 	if want := []string{"PATH=/usr/bin", "HOME=/Users/test", "ATTN_LOG_LEVEL=debug"}; !slices.Equal(env, want) {
 		t.Errorf("env %q, want %q", env, want)
 	}

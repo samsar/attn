@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/platform"
 )
@@ -22,9 +23,16 @@ const (
 	ConfigDirEnv = "OPENCODE_CONFIG_DIR"
 )
 
-// PlaceEnv are the variables that say where OpenCode keeps its database,
+// placeEnv are the variables that say where OpenCode keeps its database,
 // config and running server's address.
-var PlaceEnv = []string{DatabaseEnv, ConfigDirEnv, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}
+var placeEnv = []string{DatabaseEnv, ConfigDirEnv, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}
+
+// Kind is OpenCode as attn knows it whether or not one runs.
+var Kind = harness.Kind{
+	ID:    ID,
+	Env:   harness.Env{Places: placeEnv, Session: func(name string) bool { return name == sessionEnv }},
+	Hooks: pluginHooks{},
+}
 
 // DatabasePath is OpenCode's database: OPENCODE_DB (relative to the data
 // folder), else opencode.db in $XDG_DATA_HOME/opencode or

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"iter"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,29 +18,64 @@ import (
 // none.
 const DefaultHarness = model.HarnessClaude
 
-// KnownHarnesses returns the harnesses attn runs, by the ids attn.db, the
-// API and config.yaml use: Claude Code, and OpenCode, which attn runs, here
-// and on every host, when config.yaml enables it (harnesses: opencode:
-// enabled: true).
-func KnownHarnesses() []string { return []string{DefaultHarness, model.HarnessOpenCode} }
+// Harness is a harness attn runs, as config.yaml and the environment name it.
+type Harness struct {
+	// ID is its id in attn.db, the API and config.yaml.
+	ID string
+	// Command is its executable's name, looked up on PATH where neither
+	// BinEnv, a variable of attn's, nor config.yaml's path: says where it is.
+	Command string
+	BinEnv  string
+	// HomeEnv is its own variable for the folder it keeps its things in, and
+	// Home that folder below the user's home where the variable is unset. Both
+	// are empty for one whose folders its adapter finds. config.yaml doesn't
+	// set it: the harness's sessions, which don't read config.yaml, wouldn't
+	// follow.
+	HomeEnv string
+	Home    string
+	// Always means attn runs it whatever config.yaml says; any other runs, here
+	// and on every host, only where config.yaml turns it on (enabled: true).
+	Always bool
+	// Example is a path: its problems cite.
+	Example string
+}
+
+// Variables that name a harness's executable, or its home, each over
+// config.yaml.
+const (
+	ClaudeBinEnv   = "ATTN_CLAUDE_BIN"
+	ClaudeHomeEnv  = "CLAUDE_CONFIG_DIR"
+	OpenCodeBinEnv = "ATTN_OPENCODE_BIN"
+)
+
+// Known are the harnesses attn runs, in the order it names them. Only a test
+// changes it, adding a harness of its own.
+var Known = []Harness{
+	{ID: model.HarnessClaude, Command: "claude", BinEnv: ClaudeBinEnv, HomeEnv: ClaudeHomeEnv, Home: ".claude", Always: true, Example: "~/.local/bin/claude"},
+	{ID: model.HarnessOpenCode, Command: "opencode", BinEnv: OpenCodeBinEnv, Example: "/opt/homebrew/bin/opencode"},
+}
 
 // comingHarnesses are harnesses attn plans to run; config.yaml naming one
 // gets a "not yet" problem.
 var comingHarnesses = []string{"codex"}
 
-// Environment variables that locate Claude, each overriding config.yaml:
-// attn's ATTN_CLAUDE_BIN, the claude to run, and Claude's own
-// CLAUDE_CONFIG_DIR, its home. config.yaml doesn't set the latter, since
-// that would move Claude's global config into that directory.
-const (
-	ClaudeBinEnv  = "ATTN_CLAUDE_BIN"
-	ClaudeHomeEnv = "CLAUDE_CONFIG_DIR"
-)
+// KnownHarnesses returns the ids of the harnesses attn runs, in order.
+func KnownHarnesses() []string {
+	ids := make([]string, 0, len(Known))
+	for _, k := range Known {
+		ids = append(ids, k.ID)
+	}
+	return ids
+}
 
-// OpenCodeBinEnv names the OpenCode whose version attn reads, overriding
-// config.yaml. OpenCode's own variables locate its database and config
-// (internal/adapter/opencode).
-const OpenCodeBinEnv = "ATTN_OPENCODE_BIN"
+// HarnessOf returns harness id as attn knows it; false for one it doesn't run.
+func HarnessOf(id string) (Harness, bool) {
+	i := slices.IndexFunc(Known, func(k Harness) bool { return k.ID == id })
+	if i < 0 {
+		return Harness{}, false
+	}
+	return Known[i], true
+}
 
 // Where a harness's executable came from, besides its variable's name.
 const (
@@ -47,26 +83,43 @@ const (
 	FromPATH   = "PATH"
 )
 
-// Harnesses is config.yaml's harnesses: the default harness for new
-// agents, Claude's executable, whether attn observes OpenCode (off unless
-// true), and OpenCode's executable, each zero when unset. Paths are as
-// written, absolute or from ~, which Resolve expands.
+// Harnesses is config.yaml's harnesses: the default harness for new agents,
+// "" when unset, and each harness's own settings by its id, for those that
+// have any.
 type Harnesses struct {
-	Default         string
-	ClaudePath      string
-	OpenCodeEnabled bool
-	OpenCodePath    string
+	Default string
+	Set     map[string]HarnessSetting
+}
+
+// HarnessSetting is what config.yaml says of one harness: whether it turns it
+// on, and its executable's path as written, absolute or from ~, which Resolve
+// expands.
+type HarnessSetting struct {
+	Enabled bool
+	Path    string
+}
+
+// Equal reports whether h and o say the same.
+func (h Harnesses) Equal(o Harnesses) bool {
+	return h.Default == o.Default && maps.Equal(h.Set, o.Set)
 }
 
 // TheDefault returns the harness new agents start on: config.yaml's, else
 // attn's.
 func (h Harnesses) TheDefault() string { return cmp.Or(h.Default, DefaultHarness) }
 
+// Runs reports whether attn runs harness id, as config.yaml says.
+func (h Harnesses) Runs(id string) bool {
+	k, ok := HarnessOf(id)
+	return ok && (k.Always || h.Set[id].Enabled)
+}
+
 // Install is a harness as found on this machine: its id; Path, its
 // executable when a variable or config.yaml names one, else "" and Command
 // is looked up on PATH at run time; PathFrom, the source (the variable's
 // name, FromConfig or FromPATH); and Home, its config directory, with
-// HomeFrom naming the variable that set it, or "" for the default.
+// HomeFrom naming the variable that set it, or "" for the default. Home is ""
+// for a harness whose folders its adapter finds.
 type Install struct {
 	ID       string
 	Command  string
@@ -76,49 +129,45 @@ type Install struct {
 	HomeFrom string
 }
 
-// Resolve returns each harness attn runs, in KnownHarnesses order: Claude,
-// and OpenCode when enabled. Each is found from the environment (getenv),
-// then config.yaml, then its default; userHome is what ~ means. It is the
-// one place attn decides where a harness is: the daemon, attn install,
-// attn doctor and attn daemon install all use it.
+// Resolve returns each harness attn runs, in KnownHarnesses order, as Install
+// finds it. It is the one place attn decides where a harness is: the daemon,
+// attn install, attn doctor and attn daemon install all use it.
 func (h Harnesses) Resolve(getenv func(string) string, userHome string) []Install {
-	out := []Install{h.Claude(getenv, userHome)}
-	if h.OpenCodeEnabled {
-		out = append(out, h.OpenCode(getenv, userHome))
+	var out []Install
+	for _, k := range Known {
+		if h.Runs(k.ID) {
+			out = append(out, h.install(k, getenv, userHome))
+		}
 	}
 	return out
 }
 
-// OpenCode returns OpenCode as Resolve finds it: its executable from
-// ATTN_OPENCODE_BIN, else config.yaml's path:, else opencode on PATH. Its
-// homes are OpenCode's to define (OPENCODE_DB, OPENCODE_CONFIG_DIR, the
-// XDG folders), as the adapter reads them.
-func (h Harnesses) OpenCode(getenv func(string) string, userHome string) Install {
-	opencode := Install{ID: model.HarnessOpenCode, Command: "opencode", PathFrom: FromPATH}
-	switch {
-	case getenv(OpenCodeBinEnv) != "":
-		opencode.Path, opencode.PathFrom = getenv(OpenCodeBinEnv), OpenCodeBinEnv
-	case h.OpenCodePath != "":
-		opencode.Path, opencode.PathFrom = expandHome(h.OpenCodePath, userHome), FromConfig
-	}
-	return opencode
+// Install returns harness id, one of KnownHarnesses, whether or not attn runs
+// it: its executable from its variable, else config.yaml's path:, else its
+// command on PATH; its home from its own variable, else the default. userHome
+// is what ~ means.
+func (h Harnesses) Install(id string, getenv func(string) string, userHome string) Install {
+	k, _ := HarnessOf(id)
+	return h.install(k, getenv, userHome)
 }
 
-// Claude returns Claude Code as Resolve finds it: its executable from
-// ATTN_CLAUDE_BIN, else config.yaml's path:, else claude on PATH; its home
-// from CLAUDE_CONFIG_DIR, else ~/.claude.
-func (h Harnesses) Claude(getenv func(string) string, userHome string) Install {
-	claude := Install{ID: model.HarnessClaude, Command: "claude", PathFrom: FromPATH, Home: filepath.Join(userHome, ".claude")}
-	switch {
-	case getenv(ClaudeBinEnv) != "":
-		claude.Path, claude.PathFrom = getenv(ClaudeBinEnv), ClaudeBinEnv
-	case h.ClaudePath != "":
-		claude.Path, claude.PathFrom = expandHome(h.ClaudePath, userHome), FromConfig
+func (h Harnesses) install(k Harness, getenv func(string) string, userHome string) Install {
+	in := Install{ID: k.ID, Command: k.Command, PathFrom: FromPATH}
+	path := h.Set[k.ID].Path
+	switch bin := getenv(k.BinEnv); {
+	case bin != "":
+		in.Path, in.PathFrom = bin, k.BinEnv
+	case path != "":
+		in.Path, in.PathFrom = expandHome(path, userHome), FromConfig
 	}
-	if dir := getenv(ClaudeHomeEnv); dir != "" {
-		claude.Home, claude.HomeFrom = dir, ClaudeHomeEnv
+	if k.HomeEnv == "" {
+		return in
 	}
-	return claude
+	in.Home = filepath.Join(userHome, k.Home)
+	if dir := getenv(k.HomeEnv); dir != "" {
+		in.Home, in.HomeFrom = dir, k.HomeEnv
+	}
+	return in
 }
 
 // expandHome expands a leading ~/ in path to userHome.
@@ -129,12 +178,16 @@ func expandHome(path, userHome string) string {
 	return path
 }
 
-// How problems with harnesses: describe what it accepts.
-const (
-	harnessesWords = "harnesses: takes default: and a harness's settings, such as claude:"
-	claudeWords    = "claude: takes path:"
-	openCodeWords  = "opencode: takes enabled: and path:"
-)
+// harnessesWords says what harnesses: accepts, in its problems.
+const harnessesWords = "harnesses: takes default: and a harness's settings, such as " + DefaultHarness + ":"
+
+// takes says what k's settings accept, in their problems.
+func (k Harness) takes() string {
+	if k.Always {
+		return k.ID + ": takes path:"
+	}
+	return k.ID + ": takes enabled: and path:"
+}
 
 // harnesses parses the harnesses: mapping. An empty harnesses: keeps
 // attn's defaults.
@@ -146,28 +199,27 @@ func (p *parser) harnesses(n *yaml.Node) {
 		p.problem(n, harnessesWords)
 		return
 	}
-	known := KnownHarnesses()
+	runs := KnownHarnesses()
 	var def *yaml.Node
-	for name, value := range p.entries(n, "harnesses: ", "claude") {
+	for name, value := range p.entries(n, "harnesses: ", DefaultHarness) {
+		k, ok := HarnessOf(name.Value)
 		switch {
 		case name.Value == "default":
-			if p.harnessID(value, known) {
+			if p.harnessID(value, runs) {
 				def = value
 			}
-		case name.Value == model.HarnessClaude:
-			p.claude(value)
-		case name.Value == model.HarnessOpenCode:
-			p.openCode(value)
+		case ok:
+			p.harness(k, value)
 		case slices.Contains(comingHarnesses, name.Value):
-			p.problem(name, fmt.Sprintf("harnesses: attn doesn't run %s yet; it runs %s", name.Value, strings.Join(known, ", ")))
+			p.problem(name, fmt.Sprintf("harnesses: attn doesn't run %s yet; it runs %s", name.Value, strings.Join(runs, ", ")))
 		default:
 			p.problem(name, fmt.Sprintf("harnesses: there is no %q; %s", name.Value, harnessesWords))
 		}
 	}
 	switch {
 	case def == nil:
-	case def.Value == model.HarnessOpenCode && !p.file.Harnesses.OpenCodeEnabled:
-		p.problem(def, "harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true")
+	case !p.file.Harnesses.Runs(def.Value):
+		p.problem(def, fmt.Sprintf("harnesses: default: %s is off: turn it on with harnesses: %s: enabled: true", def.Value, def.Value))
 	default:
 		p.file.Harnesses.Default = def.Value
 	}
@@ -190,55 +242,45 @@ func (p *parser) harnessID(n *yaml.Node, known []string) bool {
 	return false
 }
 
-// claude parses harnesses: claude:, whose path: is absolute or from ~
-// (~/.local/bin/claude). An empty claude: sets nothing.
-func (p *parser) claude(n *yaml.Node) {
+// harness parses harnesses: <k's id>:: path:, absolute or from ~, and, for
+// one attn doesn't always run, enabled:, true or false (off when unset). An
+// empty one sets nothing.
+func (p *parser) harness(k Harness, n *yaml.Node) {
+	at, first, such := "harnesses: "+k.ID+": ", "enabled", "enabled: true"
+	if k.Always {
+		first, such = "path", "path: "+k.Example
+	}
 	switch {
 	case isNull(n):
 		return
 	case n.Kind != yaml.MappingNode:
-		p.problem(n, "harnesses: "+claudeWords+", such as path: ~/.local/bin/claude")
+		p.problem(n, "harnesses: "+k.takes()+", such as "+such)
 		return
 	}
-	for name, value := range p.entries(n, "harnesses: claude: ", "path") {
-		switch name.Value {
-		case "path":
-			if p.absolute(value, model.HarnessClaude, "~/.local/bin/claude") {
-				p.file.Harnesses.ClaudePath = value.Value
+	var set HarnessSetting
+	for name, value := range p.entries(n, at, first) {
+		switch {
+		case name.Value == "path":
+			if p.absolute(value, k.ID, k.Example) {
+				set.Path = value.Value
 			}
-		case "home":
-			p.problem(name, fmt.Sprintf("harnesses: claude: home: isn't set here: Claude's home is %s's, else ~/.claude", ClaudeHomeEnv))
+		case name.Value == "enabled" && !k.Always:
+			if on, ok := p.boolean(value, at+"enabled:"); ok {
+				set.Enabled = on
+			}
+		case name.Value == "home" && k.HomeEnv != "":
+			p.problem(name, fmt.Sprintf("%shome: isn't set here: %s's home is %s's, else ~/%s", at, model.HarnessWord(k.ID), k.HomeEnv, k.Home))
 		default:
-			p.problem(name, fmt.Sprintf("harnesses: claude: there is no %q; %s", name.Value, claudeWords))
+			p.problem(name, fmt.Sprintf("%sthere is no %q; %s", at, name.Value, k.takes()))
 		}
 	}
-}
-
-// openCode parses harnesses: opencode:: enabled: (true or false, off when
-// unset) and path:, as for Claude (/opt/homebrew/bin/opencode). An empty
-// opencode: sets nothing.
-func (p *parser) openCode(n *yaml.Node) {
-	switch {
-	case isNull(n):
-		return
-	case n.Kind != yaml.MappingNode:
-		p.problem(n, "harnesses: "+openCodeWords+", such as enabled: true")
+	if set == (HarnessSetting{}) {
 		return
 	}
-	for name, value := range p.entries(n, "harnesses: opencode: ", "enabled") {
-		switch name.Value {
-		case "enabled":
-			if on, ok := p.boolean(value, "harnesses: opencode: enabled:"); ok {
-				p.file.Harnesses.OpenCodeEnabled = on
-			}
-		case "path":
-			if p.absolute(value, model.HarnessOpenCode, "/opt/homebrew/bin/opencode") {
-				p.file.Harnesses.OpenCodePath = value.Value
-			}
-		default:
-			p.problem(name, fmt.Sprintf("harnesses: opencode: there is no %q; %s", name.Value, openCodeWords))
-		}
+	if p.file.Harnesses.Set == nil {
+		p.file.Harnesses.Set = map[string]HarnessSetting{}
 	}
+	p.file.Harnesses.Set[k.ID] = set
 }
 
 // boolean parses n, the value of setting at, as true or false, recording a

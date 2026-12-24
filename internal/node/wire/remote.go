@@ -66,7 +66,7 @@ const (
 	// callWait bounds calls that have no deadline of their own: the
 	// handshake, a snapshot read, ServerGone.
 	callWait = 10 * time.Second
-	// maxWhyRunes caps why a host isn't connected; maxWordRunes caps each
+	// maxWhyRunes caps why a host isn't connected, and what hooks wait for; maxWordRunes caps each
 	// one-word handshake field (machine, OS, hash, ...).
 	maxWhyRunes  = 200
 	maxWordRunes = 64
@@ -277,7 +277,8 @@ func (r *Remote) harnesses() []model.HostHarness {
 		health := r.snap.Health.Harness(hi.ID)
 		hh := model.HostHarness{ID: hi.ID, Name: hi.Name, Version: textutil.Clean(health.Version, maxWordRunes),
 			ServerVersion: textutil.Clean(health.ServerVersion, maxWordRunes), Missing: health.Missing(),
-			Method: textutil.Clean(health.Method, maxWordRunes), Accounts: accounts(health.Accounts), Hooks: health.Hooks.Installed}
+			Method: textutil.Clean(health.Method, maxWordRunes), Accounts: accounts(health.Accounts), Hooks: health.Hooks.Installed,
+			HooksWaiting: textutil.Clean(health.Hooks.Waiting, maxWhyRunes)}
 		if health.SignedIn != nil {
 			signedIn := *health.SignedIn
 			hh.SignedIn = &signedIn

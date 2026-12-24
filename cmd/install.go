@@ -9,11 +9,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/hookfile"
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -72,6 +73,9 @@ folder its install made, once empty.`,
 // this one. The error says how to fix it; attn never edits PATH.
 var errNotOnPath = errors.New("attn isn't on your PATH")
 
+// installHooks puts attn's hooks in each harness config.yaml has attn run, in
+// order; one that refuses them leaves the others done. They run attn by the
+// absolute path it has on PATH, which must be this one (attnOnPath).
 func installHooks(d deps) error {
 	onPath, err := attnOnPath(d)
 	if err != nil {
@@ -85,108 +89,69 @@ func installHooks(d deps) error {
 	if err != nil {
 		return err
 	}
-	path, err := settingsPath(d, h)
+	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return fmt.Errorf("find the home directory: %w", err)
 	}
 	if err := h.Ensure(slog.Default()); err != nil {
 		return err
 	}
-	edited, err := settings.Edit(path, h.BackupsDir(), d.now(), func(b []byte) ([]byte, error) {
-		return addAttnHooks(b, attn)
-	})
-	if err != nil {
-		return err
-	}
-	if !edited.Changed {
-		fmt.Fprintf(d.stdout, "attn: hooks already installed in %s\n", path)
-		return installPlugin(d, h, attn)
-	}
-	fmt.Fprintf(d.stdout, "attn: installed hooks for %d events in %s%s\n", len(claude.Hooks), path, backedUp(edited))
-	fmt.Fprintln(d.stdout, "Running Claude sessions pick them up by themselves; attn uninstall hooks takes them out.")
-	if note := homeNote(h, "the hooks report", "each Claude session's environment"); note != "" {
-		fmt.Fprintln(d.stderr, "attn: "+note)
-	}
-	return installPlugin(d, h, attn)
-}
-
-// installPlugin writes attn's plugin into OpenCode's config folder when
-// config.yaml enables OpenCode. Like Claude's hooks, the plugin runs attn
-// by this absolute path, which must be this one (attnOnPath).
-func installPlugin(d deps, h home.Home, attn string) error {
-	if !harnessesOf(h).OpenCodeEnabled {
-		return nil
-	}
-	files, err := opencode.PluginFiles(attn)
-	if err != nil {
-		return err
-	}
-	config, err := openCodeConfig(d)
-	if err != nil {
-		return err
-	}
-	changed, err := opencode.InstallPlugin(config, files)
-	switch {
-	case err != nil:
-		return err
-	case !changed:
-		fmt.Fprintf(d.stdout, "attn: its plugin already installed in %s\n", opencode.PluginDir(config))
-	default:
-		fmt.Fprintf(d.stdout, "attn: installed its plugin in %s\n", opencode.PluginDir(config))
-		fmt.Fprintln(d.stdout, "OpenCode's server loads it at once, each OpenCode TUI at its next start; attn uninstall hooks takes it out.")
-		if note := homeNote(h, "its plugin in OpenCode reports", "OpenCode's environment"); note != "" {
-			fmt.Fprintln(d.stderr, "attn: "+note)
+	cfg := harnessesOf(h)
+	var failed []error
+	for _, k := range adapter.Kinds {
+		if !cfg.Runs(k.ID) {
+			continue
 		}
+		s := siteHere(d, cfg, k, userHome)
+		s.Attn, s.Backups = attn, h.BackupsDir()
+		edit, err := k.Hooks.Put(s)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		sayEdit(d, h, edit)
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
-// uninstallPlugin removes attn's plugin whatever config.yaml now says of
-// OpenCode.
-func uninstallPlugin(d deps) error {
-	config, err := openCodeConfig(d)
-	if err != nil {
-		return err
+// siteHere is where attn's hooks go in k on this Mac.
+func siteHere(d deps, cfg config.Harnesses, k harness.Kind, userHome string) harness.Site {
+	s := harness.Site{In: k.Hooks.In(harness.Place{Getenv: d.getenv, UserHome: userHome}), Now: d.now()}
+	if inst := cfg.Install(k.ID, d.getenv, userHome); inst.Path != "" {
+		s.Bin = inst.Path
+	} else if found, err := d.lookPath(inst.Command); err == nil {
+		s.Bin = found
 	}
-	removed, err := opencode.UninstallPlugin(config)
-	switch {
-	case err != nil:
-		return err
-	case removed:
-		fmt.Fprintf(d.stdout, "attn: removed its plugin from %s\n", opencode.PluginDir(config))
-	}
-	return nil
+	return s
 }
 
-func openCodeConfig(d deps) (string, error) {
-	userHome, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find the home directory: %w", err)
+// sayEdit prints what an edit of a harness's hooks did, and warns where they
+// report to an attn home other than h.
+func sayEdit(d deps, h home.Home, edit harness.Edit) {
+	if edit.Did != "" {
+		fmt.Fprintln(d.stdout, "attn: "+edit.Did)
 	}
-	return opencode.ConfigDir(d.getenv, userHome), nil
+	if edit.Next != "" {
+		fmt.Fprintln(d.stdout, edit.Next)
+	}
+	if def, err := home.Default(); edit.Reports != "" && err == nil && h.Path != def.Path {
+		fmt.Fprintf(d.stderr, "attn: %s, ~/.attn unless it sets ATTN_HOME, not to %s\n", edit.Reports, h.Path)
+	}
 }
 
-// homeNote warns when h isn't the attn home that what reports to, since
-// it runs in env, where ATTN_HOME is normally unset.
-func homeNote(h home.Home, what, env string) string {
-	def, err := home.Default()
-	if err != nil || h.Path == def.Path {
-		return ""
-	}
-	return what + " to the attn home of " + env + ", ~/.attn unless it sets ATTN_HOME, not to " + h.Path
-}
-
+// uninstallHooks takes attn's hooks out of every harness, whatever config.yaml
+// now says of it; one it can't edit leaves the others done.
 func uninstallHooks(d deps) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
 	}
-	path, err := settingsPath(d, h)
+	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return fmt.Errorf("find the home directory: %w", err)
 	}
 	isHome := h.Check() == nil
-	backupDir := h.BackupsDir()
+	backups := h.BackupsDir()
 	if !isHome {
 		// Not an attn home: don't write into its backups or prune its
 		// files. The uninstall's own copy goes to a temporary folder and
@@ -196,53 +161,26 @@ func uninstallHooks(d deps) error {
 			return fmt.Errorf("make a temporary settings backup folder: %w", err)
 		}
 		defer func() { _ = os.RemoveAll(temp) }()
-		backupDir = temp
+		backups = temp
 	}
-	edited, err := settings.Edit(path, backupDir, d.now(), func(b []byte) ([]byte, error) {
-		return settings.RemoveHooks(b, claude.IsHookCommand)
-	})
-	if err != nil {
-		return err
-	}
-	if isHome {
-		if err := settings.RemoveBackups(h.BackupsDir()); err != nil {
-			fmt.Fprintf(d.stderr, "attn: couldn't remove attn's settings backups: %v\n", err)
+	cfg := harnessesOf(h)
+	var failed []error
+	for _, k := range adapter.Kinds {
+		s := siteHere(d, cfg, k, userHome)
+		s.Backups = backups
+		edit, err := k.Hooks.Take(s)
+		if err != nil {
+			failed = append(failed, err)
+			continue
 		}
+		if isHome && !model.HarnessFactsOf(k.ID).Plugin {
+			if err := hookfile.RemoveBackups(backups, s.In); err != nil {
+				fmt.Fprintf(d.stderr, "attn: couldn't remove attn's settings backups: %v\n", err)
+			}
+		}
+		sayEdit(d, h, edit)
 	}
-	if !edited.Changed {
-		fmt.Fprintf(d.stdout, "attn: no attn hooks in %s\n", path)
-		return uninstallPlugin(d)
-	}
-	fmt.Fprintf(d.stdout, "attn: removed attn's hooks from %s\n", path)
-	return uninstallPlugin(d)
-}
-
-func backedUp(e settings.Edited) string {
-	if e.Backup == "" {
-		return ""
-	}
-	return " (backed up to " + e.Backup + ")"
-}
-
-// addAttnHooks replaces attn's hooks, including ones an older attn wrote
-// with attn on PATH, with the absolute-path forms: install must not leave
-// both behind to run twice.
-func addAttnHooks(doc []byte, attn string) ([]byte, error) {
-	doc, err := settings.RemoveHooks(doc, claude.IsHookCommand)
-	if err != nil {
-		return nil, err
-	}
-	return settings.AddHooks(doc, claude.SettingsHooks(attn))
-}
-
-// settingsPath is the Claude settings file attn's hooks go in, in the
-// Claude home the daemon of h uses.
-func settingsPath(d deps, h home.Home) (string, error) {
-	inst, err := claudeInstall(h, d.getenv)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(inst.Home, "settings.json"), nil
+	return errors.Join(failed...)
 }
 
 // attnOnPath returns attn on PATH, the absolute file install writes into

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/claude/settings"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/node/hostinstall"
 )
@@ -63,7 +63,7 @@ func TestHooksRecordedAndUndone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := settings.Inspect(after, claude.IsHookCommand)
+		report, err := claude.InspectSettings(after)
 		if err != nil || len(report.Events) != len(claude.Hooks) || !strings.Contains(string(after), `"theme": "dark"`) ||
 			!strings.Contains(string(after), `"`+o.Home.Bin()+` hook Stop 2>/dev/null || true"`) {
 			t.Errorf("%q: the settings after install:\n%s", config, after)
@@ -310,6 +310,120 @@ func TestTheHooksOfAStart(t *testing.T) {
 	}
 }
 
+// thirdAt puts the third harness on the login shell's PATH of o, its home
+// holding someone else's hook, and returns its hooks' file and what that says.
+func thirdAt(t *testing.T, o *HooksOptions) (path, others string) {
+	t.Helper()
+	userHome := filepath.Dir(o.Home.Path)
+	bin := filepath.Join(userHome, "bin")
+	writeFile(t, filepath.Join(bin, adaptertest.Command), "")
+	if err := os.Chmod(filepath.Join(bin, adaptertest.Command), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin, adaptertest.HomeEnv + "=" + filepath.Join(userHome, "third-home")}
+	o.LoginEnv = func(context.Context) ([]string, error) { return env, nil }
+	path, others = filepath.Join(userHome, "third-home", "hooks.json"), `{"hooks": {"TurnEnded": [{"hooks": [{"type": "command", "command": "say done"}]}]}}`
+	writeFile(t, path, others)
+	return path, others
+}
+
+// A harness beside Claude and OpenCode has attn's hooks put in the file it
+// shares, and taken out exactly, by the same commands; its part of the record
+// and the answer is under its id, and only where it was asked for: an attn that
+// didn't ask may refuse a part it doesn't know, and its uninstall takes the
+// hooks out all the same.
+func TestHooksOfAThirdHarness(t *testing.T) {
+	adaptertest.Add(t)
+	o, _ := hookedHome(t, "")
+	path, others := thirdAt(t, &o)
+	asking := o
+	asking.Harnesses = []string{"claude", "opencode", adaptertest.ID}
+	off := hostinstall.Hooked{Path: path, Hooks: hostinstall.HooksOff}
+
+	if stand, err := LookAtHooks(t.Context(), asking); err != nil || stand.Harnesses[adaptertest.ID] != off || stand.OpenCode != nil {
+		t.Errorf("status = %+v, %v", stand, err)
+	}
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.Harnesses != nil || readRecord(o.Home).Harnesses != nil {
+		t.Errorf("not asked for: install = %+v, %v", put, err)
+	}
+	put, err := InstallHooks(t.Context(), asking)
+	one := put.Harnesses[adaptertest.ID]
+	if err != nil || put.Hooks != hostinstall.HooksAttn || !one.Changed || one.Path != path || one.Hooks != hostinstall.HooksAttn || !strings.HasPrefix(one.Backup, filepath.Join(o.Home.BackupsDir(), "hooks-")) {
+		t.Fatalf("install = %+v, %v", put, err)
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), o.Home.Bin()+" hook third TurnEnded") || !strings.Contains(string(b), "say done") {
+		t.Errorf("its hooks: %s, %v", b, err)
+	}
+	if rec := readRecord(o.Home); rec.Harnesses[adaptertest.ID] != (hostinstall.HooksRecord{Hooks: hostinstall.HooksAttn, In: path}) {
+		t.Errorf("install.json %+v", rec)
+	}
+	for name, by := range map[string]HooksOptions{"an attn that asks for it": asking, "one that doesn't": o} {
+		if _, err := InstallHooks(t.Context(), asking); err != nil {
+			t.Fatal(err)
+		}
+		gone, err := UninstallHooks(t.Context(), by)
+		if _, said := gone.Harnesses[adaptertest.ID]; err != nil || said != (len(by.Harnesses) > 0) {
+			t.Errorf("%s: uninstall = %+v, %v", name, gone, err)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != others {
+			t.Errorf("%s: its hooks after: %s, %v; want %s", name, b, err, others)
+		}
+		if rec := readRecord(o.Home); rec.HooksOf(adaptertest.ID).Hooks != hostinstall.HooksOff {
+			t.Errorf("%s: install.json %+v", name, rec)
+		}
+	}
+
+	writeFile(t, path, `{"hooks": {"TurnEnded": [{"hooks": [{"type": "command", "command": "/opt/other/attn hook third TurnEnded"}]}]}}`)
+	before := files(t, filepath.Dir(path))
+	if put, err := InstallHooks(t.Context(), asking); err != nil || put.Harnesses[adaptertest.ID].Hooks != hostinstall.HooksTheirs || !maps.Equal(files(t, filepath.Dir(path)), before) {
+		t.Errorf("another attn's there: install = %+v, %v", put, err)
+	}
+
+	writeFile(t, filepath.Join(filepath.Dir(o.Home.Path), "bin", adaptertest.Command), "old")
+	if put, err := InstallHooks(t.Context(), asking); !errors.Is(err, adaptertest.ErrTooOld) || put.Hooks != hostinstall.HooksAttn {
+		t.Errorf("too old: install = %+v, %v; want its reason, and Claude's done", put, err)
+	}
+	asking.Harnesses = []string{"claude", "fourth"}
+	if _, err := InstallHooks(t.Context(), asking); !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), `no harness "fourth"`) {
+		t.Errorf("a harness this attn doesn't know: %v", err)
+	}
+}
+
+// An uninstall asked for a harness this attn doesn't know, which a newer one put
+// hooks in, takes the others' out all the same: its answer leaves that one out,
+// and the record still says where its hooks are. A status refuses it.
+func TestUninstallPassesOverAnUnknownHarness(t *testing.T) {
+	o, path := hookedHome(t, "")
+	config := filepath.Join(openCodeAt(t, &o), "opencode")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallHooks(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	newer := hostinstall.HooksRecord{Hooks: hostinstall.HooksAttn, In: "/home/dev/.fourth/hooks.json"}
+	rec := readRecord(o.Home)
+	rec.SetHooks("fourth", newer)
+	if err := writeRecord(o.Home, *rec); err != nil {
+		t.Fatal(err)
+	}
+	o.Harnesses = rec.Recorded()
+	if _, err := LookAtHooks(t.Context(), o); !errors.Is(err, ErrHooksRefused) {
+		t.Errorf("status: %v", err)
+	}
+	gone, err := UninstallHooks(t.Context(), o)
+	if err != nil || !gone.Changed || gone.OpenCode == nil || !gone.OpenCode.Changed || gone.Of("fourth") != nil {
+		t.Errorf("uninstall = %+v, %v", gone, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(before) || opencode.PluginRuns(config, o.Home.Bin()) {
+		t.Errorf("Claude's settings after: %s, %v; the plugin runs: %v", after, err, opencode.PluginRuns(config, o.Home.Bin()))
+	}
+	if rec := readRecord(o.Home); rec.Hooks != hostinstall.HooksOff || rec.Plugin != hostinstall.HooksOff || rec.HooksOf("fourth") != newer {
+		t.Errorf("install.json %+v", rec)
+	}
+}
+
 // One harness's hooks failing leaves the other's done, and says so.
 func TestHooksFailingApart(t *testing.T) {
 	o, path := hookedHome(t, "")
@@ -357,13 +471,13 @@ func TestHooksFollowOpenCodesConfig(t *testing.T) {
 func TestRefreshPlugin(t *testing.T) {
 	o, _ := hookedHome(t, "")
 	config := filepath.Join(openCodeAt(t, &o), "opencode")
-	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil {
+	if changed, err := refreshPlugin(o.Home, *readRecord(o.Home), opencode.Kind, o.now()); changed || err != nil {
 		t.Errorf("none put in: %v, %v", changed, err)
 	}
 	if _, err := InstallHooks(t.Context(), o); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil {
+	if changed, err := refreshPlugin(o.Home, *readRecord(o.Home), opencode.Kind, o.now()); changed || err != nil {
 		t.Errorf("this build's: %v, %v", changed, err)
 	}
 	tui := filepath.Join(opencode.PluginDir(config), "tui.js")
@@ -372,7 +486,7 @@ func TestRefreshPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, tui, string(b)+"// older\n")
-	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); !changed || err != nil {
+	if changed, err := refreshPlugin(o.Home, *readRecord(o.Home), opencode.Kind, o.now()); !changed || err != nil {
 		t.Errorf("an older build's: %v, %v", changed, err)
 	}
 	if now, err := os.ReadFile(tui); err != nil || string(now) != string(b) {
@@ -385,7 +499,7 @@ func TestRefreshPlugin(t *testing.T) {
 	if _, err := opencode.InstallPlugin(config, other); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := refreshPlugin(o.Home, readRecord(o.Home)); changed || err != nil || !opencode.PluginRuns(config, "/opt/other/attn") {
+	if changed, err := refreshPlugin(o.Home, *readRecord(o.Home), opencode.Kind, o.now()); changed || err != nil || !opencode.PluginRuns(config, "/opt/other/attn") {
 		t.Errorf("another attn's: %v, %v", changed, err)
 	}
 }

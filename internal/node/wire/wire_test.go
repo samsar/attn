@@ -854,8 +854,10 @@ func TestAHostsOpenCode(t *testing.T) {
 			Harness: "opencode", LastSuccess: at, Path: "/usr/local/bin/opencode", Version: "2.6.7", ServerVersion: "2.6.6\x1b[31m", SignedIn: &yes,
 			Accounts: &model.HostAccounts{Count: 2, To: []string{"anthropic", "open\x1bai", "\x07"}}, Hooks: model.Hooks{Installed: true},
 		}
+		third := node.HarnessHealth{Harness: "third", LastSuccess: at, Path: "/usr/local/bin/third", Hooks: model.Hooks{Waiting: "approve attn's\x1b hooks"}}
+		n.also = append(n.also, node.HarnessInfo{ID: "third", Name: "Third"})
 		n.snapshot = func() node.Snapshot {
-			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, said}}}
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, said, third}}}
 		}
 		l := serve(t, n, hello(n))
 		awaitState(t, l.remote, model.HostConnected)
@@ -864,6 +866,9 @@ func TestAHostsOpenCode(t *testing.T) {
 			Accounts: &model.HostAccounts{Count: 2, To: []string{"anthropic", "openai"}}, Hooks: true}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("OpenCode there: %+v; want %+v", got, want)
+		}
+		if got, _ := l.remote.Status().Harness("third"); got != (model.HostHarness{ID: "third", Name: "Third", HooksWaiting: "approve attn's hooks"}) {
+			t.Errorf("a harness whose hooks wait for you: %+v", got)
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {

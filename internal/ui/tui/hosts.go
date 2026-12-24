@@ -930,7 +930,7 @@ func (m Model) hostDetails(r hostRow, w, ht int) string {
 	d.add("claude", m.claudeWords(h), text)
 	for _, hh := range h.Harnesses {
 		if hh.ID != model.HarnessClaude {
-			d.add(hh.ID, otherWords(hh), text)
+			d.add(hh.ID, otherWords(h, hh), text)
 		}
 	}
 	home := h.Home
@@ -1066,11 +1066,11 @@ func (m Model) claudeWords(h model.Host) string {
 // notThere says a harness isn't on a host, in its details.
 const notThere = "not on its login PATH"
 
-// otherWords is a harness other than Claude on a host for its details: its
-// version, the accounts connected in it, and whether attn's plugin is in it,
+// otherWords is hh, a harness other than Claude on h, for its details: its
+// version, the accounts connected in it, and how attn's hooks in it stand,
 // or that it isn't there. None of it is wrong: it blocks nothing until you
 // start one of its agents.
-func otherWords(hh model.HostHarness) string {
+func otherWords(h model.Host, hh model.HostHarness) string {
 	if hh.Missing {
 		return notThere
 	}
@@ -1081,7 +1081,7 @@ func otherWords(hh model.HostHarness) string {
 	if hh.NoModel() {
 		words = append(words, "no model to run")
 	}
-	return strings.Join(append(words, hh.PluginWords()), " · ")
+	return strings.Join(append(words, h.HooksWords(hh)), " · ")
 }
 
 // hostFixes are the commands that fix what needs you on h: starting a

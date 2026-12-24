@@ -37,6 +37,7 @@ type plugin struct {
 	shown     map[string]bool
 	server    tree
 	installed bool
+	waiting   string
 	reports   int
 	calls     int
 }
@@ -94,6 +95,12 @@ func (p *plugin) HooksInstalled() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.installed
+}
+
+func (p *plugin) HooksWaiting() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.waiting
 }
 
 func (*plugin) Recheck(string)       {}
@@ -403,6 +410,25 @@ func TestQuietPluginsMakeAClaimedRunUnknown(t *testing.T) {
 		}
 		if q := s.Health.Harness(pluginID).Hooks.Quiet; q != 1 {
 			t.Errorf("quiet = %d, want 1", q)
+		}
+	})
+}
+
+// A harness that has attn's hooks but waits for you to approve them says so in
+// the node's health, which calls them installed only once it runs them.
+func TestHooksWaitingForYou(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &plugin{waiting: "approve them in plugin"}
+		n := startTwo(t, &fakeObserver{}, p, Options{})
+		if h := n.Snapshot().Health.Harness(pluginID).Hooks; h.Installed || h.Waiting != "approve them in plugin" {
+			t.Errorf("waiting: %+v", h)
+		}
+		p.mu.Lock()
+		p.installed = true
+		p.mu.Unlock()
+		poll(t, n)
+		if h := n.Snapshot().Health.Harness(pluginID).Hooks; !h.Installed || h.Waiting != "" {
+			t.Errorf("approved: %+v", h)
 		}
 	})
 }
