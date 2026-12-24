@@ -594,7 +594,7 @@ func (w *watch) mergeHooks(runs []node.Run, now time.Time) (quiet int) {
 		r := &runs[i]
 		g := w.heard[processKey(*r)]
 		if g == nil {
-			shellLeftUnheard(r)
+			w.shellLeftUnheard(r)
 			continue
 		}
 		r.HeardAt = g.last
@@ -626,7 +626,7 @@ func (w *watch) mergeHooks(runs []node.Run, now time.Time) (quiet int) {
 		case g.at.IsZero():
 			// No activity heard since the daemon started (e.g. only a
 			// SessionStart or a background agent's end).
-			shellLeftUnheard(r)
+			w.shellLeftUnheard(r)
 		case g.activity == "":
 		case compacted:
 			r.Activity, r.Because, r.Detail, r.Pending, r.By = model.ActivityNeedsYou, model.BecauseTurnDone, detailTurnDone, model.Pending{}, node.ByHook

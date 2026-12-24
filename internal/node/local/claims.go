@@ -271,7 +271,7 @@ func (w *watch) hasEnded(e model.HookEvent) bool {
 }
 
 // lostWhy is why a hook event was lost: the causes model.UnmatchedHooks
-// counts, which has lostNoProcess among the unknown sessions.
+// counts.
 type lostWhy string
 
 const (
@@ -289,10 +289,12 @@ func (w *watch) lose(e model.HookEvent, why lostWhy, now time.Time) {
 	switch why {
 	case lostAfterEnd:
 		u.AfterEnd++
-	case lostUnknownSession, lostNoProcess:
+	case lostUnknownSession:
 		u.UnknownSession++
 	case lostNoSession:
 		u.NoSession++
+	case lostNoProcess:
+		u.NoProcess++
 	}
 	w.log.Info("hook event lost", "harness", w.h.ID(), "event", e.Event, "why", string(why), "after", now.Sub(e.At).Round(time.Millisecond).String(), "ancestry", e.Ancestry)
 }

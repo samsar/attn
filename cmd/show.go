@@ -26,6 +26,10 @@ type shown struct {
 	FactsError   string         `json:"facts_error,omitempty"`
 	Process      *model.Process `json:"process,omitempty"`
 	ProcessError string         `json:"process_error,omitempty"`
+
+	// unread says that attn doesn't read its harness's sessions, where Facts are
+	// missing for that; untold, that the daemon couldn't be asked.
+	unread, untold string
 }
 
 // showAgentCmd prints agent id as the board's agent view shows it, in
@@ -66,6 +70,18 @@ func readShown(ctx context.Context, c *client.Client, id string) (shown, error) 
 		switch {
 		case err == nil:
 			s.Facts = &f
+			if f.Missing {
+				// The rest stands without it.
+				st, err := c.Status(ctx)
+				switch {
+				case ctx.Err() != nil:
+					return shown{}, ctx.Err()
+				case err != nil:
+					s.untold = model.UntoldWords(detail.Agent.Harness, err)
+				default:
+					s.unread = st.UnreadWords(detail.Agent.Harness)
+				}
+			}
 		case ctx.Err() != nil:
 			return shown{}, err
 		default:
@@ -104,8 +120,8 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 	if s.FactsError != "" {
 		fmt.Fprintf(tw, "since\tcan't read what its conversation says since you looked: %s\n", s.FactsError)
 	}
-	if f := s.Facts; f != nil {
-		printFacts(tw, *f, s.Transcript, now)
+	if s.Facts != nil {
+		printFacts(tw, s, now)
 	}
 	fmt.Fprintf(tw, "folder\t%s\n", a.Cwd)
 	fmt.Fprintf(tw, "terminal\t%s%s\n", terminalWords(a), tabWords(a))

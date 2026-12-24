@@ -93,9 +93,10 @@ func keepWorkLeft(r *node.Run) {
 // shellLeftUnheard turns a run Claude records as running only for a shell
 // command into a turn done with the shell running, for when no hook has
 // said so: the daemon started after the turn ended, or hooks aren't
-// installed. Claude records that state only while no turn runs.
-func shellLeftUnheard(r *node.Run) {
-	if !r.Background || r.Activity != model.ActivityRunning {
+// installed. Claude records that state only while no turn runs. A harness whose
+// record shows other work too (Rules.RecordsWork) is taken at its word.
+func (w *watch) shellLeftUnheard(r *node.Run) {
+	if w.rules.RecordsWork || !r.Background || r.Activity != model.ActivityRunning {
 		return
 	}
 	r.Activity, r.Because, r.Detail, r.Pending, r.Background, r.ShellLeft = model.ActivityNeedsYou, model.BecauseTurnDone, detailTurnDone, model.Pending{}, false, true

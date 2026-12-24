@@ -97,6 +97,7 @@ func TestWhoseEventItIs(t *testing.T) {
 type alone struct {
 	mu   sync.Mutex
 	runs []node.Run
+	work bool // Rules.RecordsWork
 }
 
 const aloneID = "alone"
@@ -122,6 +123,9 @@ func (*alone) Launch(node.RunSpec) (harness.Command, error) {
 func (*alone) Matches([]string) bool { return false }
 
 func (*alone) Interpret(e model.HookEvent) harness.Signal {
+	if e.Event == "other" {
+		return harness.Signal{}
+	}
 	if e.Event == "stop" {
 		return harness.Signal{Event: harness.EventTurnEnd, Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone, Detail: "turn done"}
 	}
@@ -130,8 +134,8 @@ func (*alone) Interpret(e model.HookEvent) harness.Signal {
 
 func (*alone) HooksInstalled() bool { return true }
 func (*alone) Recheck(string)       {}
-func (*alone) Rules() harness.Rules {
-	return harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true}
+func (a *alone) Rules() harness.Rules {
+	return harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsWork: a.work}
 }
 
 // The processes a hook of such a harness can name, and the terminal each
@@ -217,8 +221,12 @@ func TestAnEventNoRunMatchesChangesNothing(t *testing.T) {
 				time.Sleep(claimWithin)
 				poll(t, n)
 				unchanged("once it is lost")
-				if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != (model.UnmatchedHooks{UnknownSession: 2}) {
-					t.Errorf("lost: %+v, want both", u)
+				lost := model.UnmatchedHooks{UnknownSession: 2}
+				if len(tt.walk) == 0 {
+					lost = model.UnmatchedHooks{NoProcess: 2}
+				}
+				if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != lost {
+					t.Errorf("lost: %+v, want %+v", u, lost)
 				}
 			})
 		})
@@ -232,7 +240,7 @@ func TestAnEventNamingNoProcessIsLostAtOnce(t *testing.T) {
 		var log syncBuffer
 		n := startBeside(t, &fakeObserver{}, &alone{runs: []node.Run{aloneRun(aloneAgent, 101)}}, Options{Log: slog.New(slog.NewJSONHandler(&log, nil))})
 		n.Ingest(aloneEvent("e1", "stop", anotherTerminal))
-		if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != (model.UnmatchedHooks{UnknownSession: 1}) {
+		if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != (model.UnmatchedHooks{NoProcess: 1}) || u.Total() != 1 {
 			t.Errorf("lost: %+v, want it", u)
 		}
 		if want := `"msg":"hook event lost","harness":"alone","event":"stop","why":"naming no process"`; !strings.Contains(log.String(), want) {

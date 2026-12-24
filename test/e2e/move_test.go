@@ -61,8 +61,8 @@ func TestMove(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "attn")
 	build(t, bin, "-X github.com/samsar/attn/internal/terminal.osascriptPath=/usr/bin/false")
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	configDir := t.TempDir()
 	env := moveEnv(t, h, bin, self, configDir, sessions)
 	if out, code := attn(t, bin, env, "install", "hooks"); code != 0 {
@@ -416,8 +416,8 @@ func TestMoveFromTheBoard(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "attn")
 	build(t, bin, "-X github.com/samsar/attn/internal/terminal.osascriptPath="+osascript)
 	terminalApp := copyAs(t, self, fakes, fakeTerminalName)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	configDir := t.TempDir()
 	env := append(slices.DeleteFunc(moveEnv(t, h, bin, self, configDir, sessions), func(kv string) bool { return strings.HasPrefix(kv, "TMPDIR=") }),
 		"TMPDIR="+fakes)

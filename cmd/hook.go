@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
@@ -42,6 +43,9 @@ const (
 	// reviewerWithin bounds the look through a Codex session's record for who
 	// answers a request.
 	reviewerWithin = 250 * time.Millisecond
+	// antigravityBudget is hookBudget for agy, which waits for its hooks before
+	// each call of its model and as a turn ends.
+	antigravityBudget = 250 * time.Millisecond
 )
 
 // hookShells are the names of a shell a harness runs hooks through: sh, and
@@ -50,8 +54,8 @@ var hookShells = []string{"sh", "bash", "dash", "zsh"}
 
 func newHookCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "hook <event> | hook opencode <server|tabs|event> | hook codex <event>",
-		Short: "Hand one hook event to the daemon; Claude's and Codex's hooks and attn's plugin in OpenCode run it",
+		Use:   "hook <event> | hook opencode <server|tabs|event> | hook codex <event> | hook antigravity <event>",
+		Short: "Hand one hook event to the daemon; Claude's and Codex's hooks and attn's plugins in OpenCode and Antigravity run it",
 		Long: `Read a Claude Code hook event's input on stdin and hand what attn uses of it to
 the daemon, or to the spool when the daemon doesn't take it at once. attn
 install hooks has Claude run it. It always exits 0 and prints nothing, so
@@ -59,7 +63,9 @@ it never changes what Claude does.
 
 attn hook opencode does the same for attn's plugin in OpenCode: a server
 saying it runs, a TUI's report of its tabs, or one of the server's events,
-its JSON on stdin. attn hook codex does it for a hook of Codex's.`,
+its JSON on stdin. attn hook codex does it for a hook of Codex's, and attn
+hook antigravity for one of Antigravity's, which reads what its hooks print:
+that prints {}, which asks for nothing and decides nothing.`,
 		Hidden: true,
 		// The harness decides what follows the event's name; nothing in it may make
 		// the hook print usage and fail.
@@ -113,6 +119,13 @@ var hookIntakes = map[string]hookIntake{
 	claude.ID:   {read: readClaudeHook},
 	opencode.ID: {read: readOpenCodeHook, report: opencode.IsReport},
 	codex.ID:    {read: readCodexHook},
+	antigravity.ID: {
+		read: readAntigravityHook, reply: "{}", budget: antigravityBudget,
+		// Its headless copies (agy -p) and its shared server run the same hooks.
+		// Whether agy adopts orphans on Linux isn't known yet: settle it before its
+		// hooks go in on a host.
+		ranBy: antigravity.RanBy,
+	},
 }
 
 // intakeOf finds whose hook ran attn hook args, and what follows the
@@ -258,6 +271,20 @@ func readCodexHook(ctx context.Context, d deps, args []string, at time.Time) (mo
 	})
 	e.At = at
 	return e, ok && e.Event == args[0]
+}
+
+// readAntigravityHook reads the event Antigravity's hooks hand on as attn hook
+// antigravity <event>, its JSON on stdin. ok is false for an event attn doesn't
+// take. It carries the tab of the environment agy runs in, which only an event
+// of a session's own process gives a run: the shared server's is of whichever
+// terminal started it, and its events go to no run.
+func readAntigravityHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
+	if len(args) != 1 {
+		return model.HookEvent{}, false
+	}
+	e, ok := antigravity.ReadHook(args[0], readInput(ctx, d.stdin, maxHookInput))
+	e.At, e.TerminalID = at, model.TerminalIDIn(d.getenv)
+	return e, ok
 }
 
 // readInput reads up to limit bytes of a hook's JSON input and drains the

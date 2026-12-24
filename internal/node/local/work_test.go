@@ -678,6 +678,64 @@ func TestATurnDoneWithAShellRunningAcrossADaemonRestart(t *testing.T) {
 	}
 }
 
+// Where the record shows a subagent at work after a turn (Rules.RecordsWork), the
+// run is at work until it is over, whether or not a hook has been heard: without
+// the rule, as with Claude's record, only a shell is left and the turn is done.
+func TestWorkOnlyTheRecordShows(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		rule     bool
+		activity model.Activity
+		detail   string
+	}{
+		{"its record shows its work", true, model.ActivityRunning, "1 subagent"},
+		{"its record shows a shell alone", false, model.ActivityNeedsYou, "turn done · 1 subagent running"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				left := aloneRun(aloneAgent, 101)
+				left.Background, left.Work, left.ChangedAt = true, model.WorkCounts{Subagents: 1}, time.Now().Add(-time.Hour)
+				h := &alone{runs: []node.Run{left}, work: tt.rule}
+				n := startBeside(t, &fakeObserver{}, h, Options{})
+				is := func(when string) {
+					t.Helper()
+					if r := runOf(t, n.Snapshot(), aloneAgent); r.Activity != tt.activity || r.Detail != tt.detail || r.Background != tt.rule || r.ShellLeft == tt.rule || !r.ChangedAt.Equal(left.ChangedAt) {
+						t.Errorf("%s: %+v", when, r)
+					}
+				}
+				is("with nothing heard")
+				n.Ingest(aloneEvent("e1", "other", "", aloneAgent)) // says nothing of its activity
+				is("with a hook heard")
+
+				done := left
+				done.Activity, done.Because, done.Detail = model.ActivityNeedsYou, model.BecauseTurnDone, "turn done"
+				done.Background, done.Work, done.ChangedAt = false, model.WorkCounts{}, time.Now()
+				h.set(done)
+				poll(t, n)
+				if r := runOf(t, n.Snapshot(), aloneAgent); r.Activity != model.ActivityNeedsYou || r.Detail != "turn done" || r.ShellLeft {
+					t.Errorf("once its subagent is done: %+v", r)
+				}
+			})
+		})
+	}
+}
+
+// A harness whose record shows its work (Rules.RecordsWork) says itself when only a
+// command is left of a turn: the turn is done, a shell running.
+func TestOnlyACommandLeftInTheRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		left := aloneRun(aloneAgent, 101)
+		left.Activity, left.Because, left.Detail, left.ShellLeft = model.ActivityNeedsYou, model.BecauseTurnDone, "turn done", true
+		n := startBeside(t, &fakeObserver{}, &alone{runs: []node.Run{left}, work: true}, Options{})
+		for _, when := range []string{"with nothing heard", "with a hook heard"} {
+			if r := runOf(t, n.Snapshot(), aloneAgent); r.Activity != model.ActivityNeedsYou || r.Because != model.BecauseTurnDone || r.Detail != "turn done · a shell running" || !r.ShellLeft || r.Background {
+				t.Errorf("%s: %+v", when, r)
+			}
+			n.Ingest(aloneEvent("e1", "other", "", aloneAgent)) // says nothing of its activity
+		}
+	})
+}
+
 // After a restart a busy record is still a running turn; only a shell
 // record reads as turn done.
 func TestABusyRecordAcrossADaemonRestart(t *testing.T) {

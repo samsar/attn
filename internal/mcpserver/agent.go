@@ -29,7 +29,7 @@ type agentOut struct {
 	Left    string    `json:"left,omitempty" jsonschema:"how it left the board, while it is off it"`
 	Folder  string    `json:"folder" jsonschema:"its working directory"`
 	Host    string    `json:"host" jsonschema:"the machine it runs on"`
-	Harness string    `json:"harness" jsonschema:"the coding agent it is a session of, by its id: claude (Claude Code), opencode (OpenCode) or codex (Codex)"`
+	Harness string    `json:"harness" jsonschema:"the coding agent it is a session of, by its id: claude (Claude Code), opencode (OpenCode), codex (Codex) or antigravity (Antigravity)"`
 	Run     *runOut   `json:"run,omitempty" jsonschema:"its live run; absent once its process has ended"`
 	Session string    `json:"session_id,omitempty" jsonschema:"its current conversation's session id"`
 	Parent  string    `json:"parent,omitempty" jsonschema:"the agent whose conversation started it, a background job (claude --bg), and whose background work it is"`
@@ -286,14 +286,15 @@ func (t tools) agentWork(ctx context.Context, in idIn) (string, workOut, error) 
 		}
 		out.Items = append(out.Items, row)
 	}
+	if out.Missing {
+		return t.noTranscript(ctx, in.ID), out, nil
+	}
 	return workText(out), out, nil
 }
 
 func workText(w workOut) string {
 	var s strings.Builder
 	switch {
-	case w.Missing:
-		return fmt.Sprintf("%s's conversation has no transcript attn can find.\n", w.Agent)
 	case len(w.Items) == 0:
 		fmt.Fprintf(&s, "%s has no background work.\n", w.Agent)
 	case w.Running == "":

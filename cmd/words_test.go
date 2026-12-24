@@ -34,6 +34,8 @@ func harnessAPI(t *testing.T, harness string, runs ...node.Run) *apitest.Server 
 	switch harness {
 	case model.HarnessOpenCode:
 		n.WithOpenCode()
+	case model.HarnessAntigravity:
+		n.WithHarness(node.HarnessInfo{ID: harness, Name: "Antigravity", Capabilities: []string{"hooks", "versions"}})
 	case modeltest.Meridian:
 		n.WithHarness(node.HarnessInfo{ID: modeltest.Meridian, Name: modeltest.MeridianName,
 			Capabilities: []string{model.CapTranscripts, model.CapRestart, model.CapMove, model.CapReply}})
@@ -142,6 +144,114 @@ func TestCommandsOfAnOpenCodeAgent(t *testing.T) {
 	}
 }
 
+// Of an agent whose harness's sessions attn doesn't read, the commands that would
+// show what was said say that, as the board does, and not that nothing was.
+func TestCommandsOfAnAgentAttnDoesntRead(t *testing.T) {
+	run := boardRuns()[1]
+	s := harnessAPI(t, model.HarnessAntigravity, run)
+	s.Node.SetTranscripts(&cliTranscripts{missing: 10})
+	id := state.AgentID("local", run.Key)
+	const unread = "attn doesn't read Antigravity's sessions\n"
+	for _, tt := range []struct {
+		want string
+		args []string
+	}{
+		{"※ " + unread, []string{"agent", "log", id}},
+		{"※ " + unread, []string{"agent", "work", id}},
+		{"you never looked: from its beginning; " + unread, []string{"agent", "show", id}},
+	} {
+		c := &testCLI{t: t}
+		if code := c.run(tt.args...); code != 0 || !strings.Contains(c.stdout.String(), tt.want) {
+			t.Errorf("attn %s: exit %d, %q\nwant 0, %q", strings.Join(tt.args, " "), code, c.stdout.String()+c.stderr.String(), tt.want)
+		}
+	}
+}
+
+// Where the daemon can't say what it reads, the commands that ask say the rest.
+func TestCommandsWithNoStatusToAsk(t *testing.T) {
+	run := boardRuns()[1]
+	s := harnessAPI(t, model.HarnessAntigravity, run)
+	s.Node.SetTranscripts(&cliTranscripts{missing: 10})
+	noStatus(t, s)
+	id := state.AgentID("local", run.Key)
+	const untold = "; attn can't tell whether it reads Antigravity's sessions: "
+	for _, tt := range []struct {
+		want string
+		args []string
+	}{
+		{untold, []string{"agent", "log", id}},
+		{untold, []string{"agent", "work", id}},
+		{"you never looked: from its beginning; its transcript can't be found" + untold, []string{"agent", "show", id}},
+	} {
+		c := &testCLI{t: t}
+		if code := c.run(tt.args...); code != 0 || !strings.Contains(c.stdout.String(), tt.want) {
+			t.Errorf("attn %s: exit %d, %q\nwant 0, %q", strings.Join(tt.args, " "), code, c.stdout.String()+c.stderr.String(), tt.want)
+		}
+	}
+}
+
+// Of a transcript known to be deleted they say that alone: attn does read those
+// sessions.
+func TestADeletedTranscriptWithNoStatusToAsk(t *testing.T) {
+	keeper := &keptTranscripts{}
+	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Runs: boardRuns(), Health: healthy}), apitest.Options{
+		Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) { o.Transcripts = keeper },
+	})
+	s.Node.SetTranscripts(readsCopy{missing: true})
+	s.Node.SetWork(noWork{})
+	noStatus(t, s)
+	id := state.AgentID("local", "pid:1:1")
+	for _, tt := range []struct {
+		of              model.AgentTranscript
+		log, work, show string
+	}{
+		{model.AgentTranscript{PeriodDays: 30, KeptAt: cliNow.AddDate(0, 0, -4), DeletedAt: cliNow.AddDate(0, 0, -1)}, "Claude deleted its transcript · attn has no copy now",
+			"Claude deleted its transcript · attn agent log reads attn's copy, without its background work", "Claude deleted its transcript · attn agent log reads attn's copy"},
+		{model.AgentTranscript{PeriodDays: 30, Gone: true}, "Claude deleted its transcript after 30 days unused · attn kept no copy",
+			"Claude deleted its transcript after 30 days unused · attn kept no copy", "Claude deleted its transcript after 30 days unused · attn kept no copy"},
+	} {
+		keeper.of = tt.of
+		for command, want := range map[string]string{"log": "※ " + tt.log, "work": "※ " + tt.work, "show": "you never looked: from its beginning; " + tt.show} {
+			c := &testCLI{t: t}
+			if code := c.run("agent", command, id); code != 0 || !strings.Contains(c.stdout.String(), want+"\n") {
+				t.Errorf("attn agent %s: exit %d, %q\nwant 0, %q", command, code, c.stdout.String()+c.stderr.String(), want)
+			}
+		}
+	}
+}
+
+// noStatus has attn's commands ask s, which fails to say how attn is doing.
+func noStatus(t *testing.T, s *apitest.Server) {
+	t.Helper()
+	daemon := s.API.Handler()
+	inFront(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			http.Error(w, "no luck", http.StatusInternalServerError)
+			return
+		}
+		daemon.ServeHTTP(w, r)
+	})
+}
+
+// inFront has attn's commands ask answer, in an attn home of its own.
+func inFront(t *testing.T, answer http.HandlerFunc) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("ATTN_HOME", dir)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", filepath.Join(dir, "attn.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: answer}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}
+
 // A reply that waits still names the harness that hasn't taken it, and a move
 // of an agent whose harness prints no resume command has no word on one.
 func TestWordsWithNoDaemonAsked(t *testing.T) {
@@ -178,27 +288,14 @@ func TestARefusalAsksForTheHarnessItNames(t *testing.T) {
 	const poll = 2 * time.Second // what the daemon waits for a poll before it answers without one
 	r := boardRuns()[1]
 	daemon := harnessAPI(t, modeltest.Meridian, r).API.Handler()
-	dir, err := os.MkdirTemp("", "attn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	t.Setenv("ATTN_HOME", dir)
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "unix", filepath.Join(dir, "attn.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var asked atomic.Int32
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	inFront(t, func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
 		if strings.HasPrefix(r.URL.Path, "/v1/agents/") {
 			time.Sleep(poll + 100*time.Millisecond)
 		}
 		daemon.ServeHTTP(w, r)
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	})
 
 	c, id := &testCLI{t: t}, state.AgentID("local", r.Key)
 	for _, text := range []string{" ", strings.Repeat("x", model.MaxReplyBytes+1), "\xff"} {

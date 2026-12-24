@@ -176,10 +176,11 @@ func writtenWords(wr model.Written, now time.Time) string {
 	return words
 }
 
-// printFacts prints what f says since you last looked, one fact a line,
-// each with its source, or why it can't: t is how the transcript stands, nil
-// when attn can't tell.
-func printFacts(w io.Writer, f model.Facts, t *model.AgentTranscript, now time.Time) {
+// printFacts prints what s.Facts says since you last looked, one fact a line, each
+// with its source, or why it can't: s.unread, where given, else by how the
+// transcript stands, nil when attn can't tell, else with s.untold.
+func printFacts(w io.Writer, s shown, now time.Time) {
+	f, t := s.Facts, s.Transcript
 	since := "you never looked: from its beginning"
 	if !f.Since.IsZero() {
 		since = "you last looked, " + model.FormatSince(now.Sub(f.Since)) + " ago"
@@ -188,9 +189,13 @@ func printFacts(w io.Writer, f model.Facts, t *model.AgentTranscript, now time.T
 		since += "; its transcript was read from after then"
 	}
 	if f.Missing {
-		why := "its transcript can't be found"
+		absent := ""
 		if t != nil {
-			why = cmp.Or(t.AbsentWords("attn agent log reads attn's copy"), why)
+			absent = t.AbsentWords("attn agent log reads attn's copy")
+		}
+		why := cmp.Or(s.unread, absent, "its transcript can't be found")
+		if s.untold != "" && absent == "" {
+			why += "; " + s.untold
 		}
 		fmt.Fprintf(w, "since\t%s; %s\n", since, why)
 		return

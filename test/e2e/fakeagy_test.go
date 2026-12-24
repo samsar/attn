@@ -1,0 +1,607 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/samsar/attn/internal/adapter/antigravity"
+	"github.com/samsar/attn/internal/adapter/realhome"
+	"github.com/samsar/attn/internal/model"
+)
+
+// fakeAgy is Google's agy (1.6.4), as copies of this binary called agy run it. It
+// keeps in ~/.gemini what the real one does and attn reads: a log each agy holds
+// open, the lock of the conversation it shows, a database for each conversation
+// and a list of them; and it runs the hooks of the plugins there, by sh -c. It
+// takes agy's own options: --conversation, --no-server, -i and -p among them.
+//
+// A test drives one by lines on hooksEnv's FIFO (startFIFOHelper), each a verb of
+// agyRun.do. Without that FIFO it waits until it is ended.
+//
+// To have it do more: what a line has it do is a case of do, a step written goes
+// through set, and what it answers without a session is in answers.
+func fakeAgy(argv []string) int {
+	args := readAgyArgs(argv)
+	home := filepath.Join(os.Getenv("HOME"), ".gemini")
+	if err := realhome.CheckPath(model.HarnessAntigravity, home); err != nil { // the real one's things are there
+		fmt.Fprintln(os.Stderr, "fake agy:", err)
+		return 97
+	}
+	if out, code, ok := answers(home, argv, args); ok {
+		fmt.Print(out)
+		return code
+	}
+	a := &agyRun{args: args, home: home, dbs: map[string]*sql.DB{}}
+	if err := a.serve(); err != nil {
+		fmt.Fprintln(os.Stderr, "fake agy:", err)
+		return 1
+	}
+	return 0
+}
+
+const agyVersion = "1.6.4"
+
+// agyAccount is what login --status names, which attn must never repeat.
+const agyAccount = "planted-account@fake.example"
+
+// answers is what agy prints and exits with for a command that shows no session;
+// ok is false for any other. A test sets what it says by a file in its home:
+// signed-out, by being there, and usage.json, by what it holds.
+func answers(home string, argv []string, args agyArgs) (out string, code int, ok bool) {
+	switch {
+	case slices.Contains(argv, "--version"):
+		return agyVersion + "\n", 0, true
+	case args.command == "login" && slices.Contains(argv, "--status"):
+		if _, err := os.Stat(filepath.Join(home, "signed-out")); err == nil {
+			return "not signed in; run 'agy login' to sign in\n", 1, true
+		}
+		return "signed in as " + agyAccount + "\n", 0, true
+	case args.command == "usage" && slices.Contains(argv, "--json"):
+		if b, err := os.ReadFile(filepath.Join(home, "usage.json")); err == nil {
+			return string(b), 0, true
+		}
+		return agyUsage, 0, true
+	}
+	return "", 0, false
+}
+
+const agyUsage = `{"conversation_id":"","status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","buckets":[
+  {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2030-01-08T12:00:00Z"},
+  {"id":"gemini-5h","window":"5h","remaining_fraction":0.5,"reset_time":"2030-01-01T05:00:00Z"}]},
+ {"name":"Claude and GPT models","buckets":[
+  {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+  {"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}
+`
+
+// agyArgs is what a fake agy reads of its command line: the subcommand, "" for a
+// session, and its options, by name, each with its value or "".
+type agyArgs struct {
+	command string
+	options map[string]string
+}
+
+func readAgyArgs(argv []string) agyArgs {
+	valued := []string{"--conversation", "--resume", "-r", "-i", "--prompt-interactive", "-p", "--print", "--prompt", "--model", "--effort", "--mode", "--add-dir", "--agent", "--settings", "--log-file", "--gemini_dir"}
+	args := agyArgs{options: map[string]string{}}
+	for i := 0; i < len(argv); i++ {
+		name, value, inline := strings.Cut(argv[i], "=")
+		if !strings.HasPrefix(name, "-") {
+			args.command = name
+			break
+		}
+		if !inline && slices.Contains(valued, name) && i+1 < len(argv) {
+			i++
+			value = argv[i]
+		}
+		args.options[name] = value
+	}
+	return args
+}
+
+// one is the value of the first of names given, and whether one was.
+func (a agyArgs) one(names ...string) (string, bool) {
+	for _, name := range names {
+		if v, ok := a.options[name]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// agyRun is a fake agy that runs.
+type agyRun struct {
+	args agyArgs
+	home string // ~/.gemini
+	mu   sync.Mutex
+	log  *os.File
+	list *sql.DB
+	// shows is the conversation it is on, "" before its first prompt, and child
+	// its subagent's there. lock is that of shows, nil where another agy has it.
+	shows, child string
+	lock         *os.File
+	dbs          map[string]*sql.DB // the conversations it has open
+	invocations  int
+}
+
+// The steps' types and statuses, as agy numbers them.
+const (
+	agyPrompt, agyReply, agyTool                                         = 14, 15, 132
+	agyRunning, agyDone, agyCanceled, agyFailed, agyWriting, agyAwaiting = 2, 3, 6, 7, 8, 9
+)
+
+func (a *agyRun) path(name ...string) string {
+	return filepath.Join(append([]string{a.home, "antigravity-cli"}, name...)...)
+}
+
+// serve is what agy does from its start to its end.
+func (a *agyRun) serve() error {
+	if text, once := a.args.one("-p", "--print", "--prompt"); once {
+		return a.print(text)
+	}
+	if a.args.command == "" {
+		if err := a.begin(); err != nil {
+			return err
+		}
+	}
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-ended
+		a.mu.Lock() // for good: it does nothing more
+		a.says("server.go:6959", "Language server shutting down")
+		os.Exit(0) //nolint:revive // it is agy's own process, which ends on the signal
+	}()
+	if os.Getenv(hooksEnv) == "" {
+		select {}
+	}
+	fifo, err := os.Open(os.Getenv(hooksEnv))
+	if err != nil {
+		return err
+	}
+	defer fifo.Close()
+	lines := bufio.NewScanner(fifo)
+	for lines.Scan() {
+		verb, rest, _ := strings.Cut(lines.Text(), " ")
+		a.mu.Lock()
+		out, err := a.do(verb, rest)
+		a.mu.Unlock()
+		ack, openErr := os.OpenFile(os.Getenv(acksEnv), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if openErr != nil {
+			return openErr
+		}
+		fmt.Fprintf(ack, "%s exit=%v output=%q\n", verb, err, out)
+		ack.Close()
+	}
+	select {} // until the test ends it
+}
+
+// do does what a line says, and returns what a hook printed other than {}:
+//
+//	prompt <text>    begins a turn, in a new conversation if it is on none
+//	waits <tool>     has the turn wait on you, to approve tool or, for ask_question, to answer
+//	answer <yes|no>  ends that wait: the turn goes on, or is over
+//	stop [left]      ends the turn; with left, a command it began runs on, its step before the reply
+//	wakes            ends that command, and has the agent go on by itself, as agy does
+//	agent <line>     does line in a subagent, begun by the first
+//	clear            goes to a new conversation, which has no prompt yet
+//	hook <event> <conversation>  runs event's hooks for a conversation, and does nothing else
+//	run <args>       runs an agy below this one, and waits for it
+func (a *agyRun) do(verb, rest string) (string, error) {
+	switch verb {
+	case "prompt":
+		return a.prompt(a.shows, rest)
+	case "waits", "answer", "stop", "wakes":
+		return a.goOn(a.shows, verb, rest)
+	case "agent":
+		verb, rest, _ := strings.Cut(rest, " ")
+		if verb == "prompt" {
+			return a.prompt(a.child, rest)
+		}
+		return a.goOn(a.child, verb, rest)
+	case "clear":
+		if err := a.leave(); err != nil {
+			return "", err
+		}
+		return "", a.open(newAgyID(), true)
+	case "hook":
+		event, id, _ := strings.Cut(rest, " ")
+		return a.hook(event, id, id, "", nil)
+	case "run":
+		cmd := exec.Command(os.Args[0], strings.Fields(rest)...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	return "", fmt.Errorf("no such verb: %q", verb)
+}
+
+// begin makes agy's folders and its log, and opens the conversation it was told
+// to.
+func (a *agyRun) begin() (err error) {
+	for _, dir := range []string{"presence", "conversations", "log"} {
+		if err := os.MkdirAll(a.path(dir), 0o700); err != nil {
+			return err
+		}
+	}
+	name := fmt.Sprintf("cli-%s_%d.log", time.Now().Format("20060102_150405"), os.Getpid())
+	if a.log, err = os.OpenFile(a.path("log", name), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+		return err
+	}
+	a.says("main.go:10", fmt.Sprintf("Starting language server process with pid %d", os.Getpid()))
+	a.says("main.go:11", "Language server version: "+agyVersion)
+	if a.list, err = openAgyDB(a.path("conversation_summaries.db"), "summaries-1.6.4.sql"); err != nil {
+		return err
+	}
+	if id, ok := a.args.one("--conversation", "--resume", "-r"); ok {
+		// One it doesn't know is passed over, and the session begins with none.
+		if _, err := os.Stat(a.path("conversations", id+".db")); err == nil {
+			if err := a.open(id, false); err != nil {
+				return err
+			}
+		}
+	}
+	if text, ok := a.args.one("-i", "--prompt-interactive"); ok {
+		_, err = a.prompt(a.shows, text)
+	}
+	return err
+}
+
+// says writes a line in its log, as agy does.
+func (a *agyRun) says(from, text string) {
+	if a.log != nil {
+		fmt.Fprintf(a.log, "I%s     282 %s] %s\n", time.Now().Format("0102 15:04:05.000000"), from, text)
+	}
+}
+
+// open puts it on conversation id, a new one it makes where made is set. The first
+// agy there gets its lock, and keeps it; one that comes to a conversation marks
+// its unfinished steps canceled, and says so nowhere else.
+func (a *agyRun) open(id string, made bool) error {
+	lock, err := os.OpenFile(a.path("presence", id+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		lock = nil
+	}
+	a.lock, a.shows, a.child = lock, id, ""
+	if err := a.openSteps(id); err != nil {
+		return err
+	}
+	a.says("conversation_manager.go:2297", "Streaming conversation "+id)
+	if made {
+		return a.lists(id, "", "", false, "IDLE")
+	}
+	if _, err := a.dbs[id].Exec("UPDATE steps SET status = ? WHERE status IN (1, 2, 8, 9)", agyCanceled); err != nil {
+		return err
+	}
+	return a.now(id, false, "IDLE")
+}
+
+func (a *agyRun) openSteps(id string) (err error) {
+	a.dbs[id], err = openAgyDB(a.path("conversations", id+".db"), "conversation-1.6.4.sql")
+	return err
+}
+
+// leave lets go of the conversation it is on.
+func (a *agyRun) leave() error {
+	var errs []error
+	for id, db := range a.dbs {
+		errs = append(errs, db.Close())
+		delete(a.dbs, id)
+	}
+	if a.lock != nil {
+		errs = append(errs, a.lock.Close())
+	}
+	a.lock, a.shows, a.child = nil, "", ""
+	return errors.Join(errs...)
+}
+
+// prompt begins a turn in conversation id, or in a new one for "": yours, or, once
+// yours is there, a subagent's.
+func (a *agyRun) prompt(id, text string) (string, error) {
+	if id == "" {
+		id = newAgyID()
+		var err error
+		if a.shows == "" {
+			err = a.open(id, true)
+		} else {
+			a.child = id
+			err = errors.Join(a.openSteps(id), a.lists(id, a.shows, "", false, "IDLE"))
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	title := text
+	if words := strings.Fields(text); len(words) > 4 {
+		title = strings.Join(words[:4], " ")
+	}
+	at, err := a.last(id)
+	if err == nil {
+		err = errors.Join(a.set(id, at+1, agyPrompt, agyDone, ""), a.names(id, title), a.now(id, true, "RUNNING"))
+	}
+	if err != nil {
+		return "", err
+	}
+	return a.calls(id, text)
+}
+
+// calls has the agent of conversation id call its model, and write its reply.
+func (a *agyRun) calls(id, prompt string) (string, error) {
+	out, err := a.hook("PreInvocation", id, a.shows, prompt, map[string]any{"invocationNum": a.invocations, "initialNumSteps": 1})
+	a.invocations++
+	at, lastErr := a.last(id)
+	return out, errors.Join(err, lastErr, a.set(id, at+1, agyReply, agyWriting, ""))
+}
+
+// goOn has the turn of conversation id do verb.
+func (a *agyRun) goOn(id, verb, rest string) (string, error) {
+	at, err := a.last(id)
+	if id == "" || err != nil {
+		return "", fmt.Errorf("%s in no conversation: %w", verb, err)
+	}
+	switch verb + " " + rest {
+	case "answer yes":
+		if err := a.set(id, at, agyTool, agyDone, ""); err != nil {
+			return "", err
+		}
+		return a.calls(id, "")
+	case "answer no":
+		return "", errors.Join(a.set(id, at, agyTool, agyCanceled, ""), a.now(id, false, "IDLE"))
+	case "wakes ":
+		if err := errors.Join(a.set(id, at-1, agyTool, agyDone, "run_command"), a.now(id, true, "RUNNING")); err != nil {
+			return "", err
+		}
+		return a.calls(id, "")
+	case "stop ", "stop left":
+		left := rest == "left"
+		if left {
+			if err := errors.Join(a.set(id, at, agyReply, agyDone, ""), a.set(id, at+1, agyTool, agyRunning, "run_command")); err != nil {
+				return "", err
+			}
+			at += 2
+		}
+		if err := errors.Join(a.set(id, at, agyReply, agyDone, ""), a.now(id, left, "IDLE")); err != nil {
+			return "", err
+		}
+		return a.hook("Stop", id, a.shows, "", map[string]any{"fullyIdle": !left, "terminationReason": "NO_TOOL_CALL", "error": ""})
+	}
+	if verb != "waits" {
+		return "", fmt.Errorf("no such verb: %s %s", verb, rest)
+	}
+	return "", errors.Join(a.set(id, at, agyReply, agyDone, ""), a.set(id, at+1, agyTool, agyAwaiting, rest))
+}
+
+// set writes step idx of conversation id: its row, and the payload, whose history
+// says when it came to status. tool is the tool it calls, "" for none.
+func (a *agyRun) set(id string, idx, kind, status int, tool string) error {
+	db := a.dbs[id]
+	if db == nil {
+		return fmt.Errorf("conversation %s isn't open", id)
+	}
+	now := time.Now()
+	meta := agyTime(1, now)
+	if tool != "" {
+		meta = append(meta, agyMessage(4, agyMessage(1, []byte("call_1")), agyMessage(2, []byte(tool)), agyMessage(3, []byte(`{"CommandLine":"planted arguments"}`)))...)
+	}
+	meta = append(meta, agyMessage(26, agyMessage(1, agyNumber(1, status), agyTime(2, now)))...)
+	payload := slices.Concat(agyNumber(1, kind), agyNumber(4, status), agyMessage(5, meta))
+	_, err := db.Exec("INSERT OR REPLACE INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)", idx, kind, status, payload)
+	return err
+}
+
+// last is the number of conversation id's newest step, 0 before any.
+func (a *agyRun) last(id string) (idx int, err error) {
+	db := a.dbs[id]
+	if db == nil {
+		return 0, fmt.Errorf("conversation %q isn't open", id)
+	}
+	err = db.QueryRow("SELECT coalesce(max(idx), 0) FROM steps").Scan(&idx)
+	return idx, err
+}
+
+// lists puts conversation id in agy's list.
+func (a *agyRun) lists(id, parent, title string, busy bool, status string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	folders, err := json.Marshal([]string{"file://" + cwd})
+	if err != nil {
+		return err
+	}
+	_, err = a.list.Exec(`INSERT INTO conversation_summaries
+		(conversation_id, parent_conversation_id, title, preview, status, not_fully_idle, workspace_uris, last_modified_time, last_user_input_time)
+		VALUES (?, ?, ?, 'planted preview', ?, ?, ?, ?, ?)`, id, parent, title, "CASCADE_RUN_STATUS_"+status, busy, string(folders), agyListed(), agyListed())
+	return err
+}
+
+func (a *agyRun) names(id, title string) error {
+	_, err := a.list.Exec("UPDATE conversation_summaries SET title = ? WHERE conversation_id = ? AND title = ''", title, id)
+	return err
+}
+
+// now is what agy's list says conversation id is doing.
+func (a *agyRun) now(id string, busy bool, status string) error {
+	_, err := a.list.Exec("UPDATE conversation_summaries SET status = ?, not_fully_idle = ?, last_modified_time = ? WHERE conversation_id = ?",
+		"CASCADE_RUN_STATUS_"+status, busy, agyListed(), id)
+	return err
+}
+
+func agyListed() string { return time.Now().Format("2006-01-02 15:04:05.999999-07:00") }
+
+// print is agy -p: one prompt, answered at once, in a conversation of its own or
+// the one it is told, and the hooks of that turn.
+func (a *agyRun) print(text string) error {
+	id, ok := a.args.one("--conversation", "--resume", "-r")
+	if !ok {
+		id = newAgyID()
+	}
+	begun, err := a.hook("PreInvocation", id, id, text, map[string]any{"invocationNum": 0})
+	ended, stopErr := a.hook("Stop", id, id, text, map[string]any{"fullyIdle": true})
+	fmt.Print(begun, ended)
+	return errors.Join(err, stopErr)
+}
+
+// hook runs what each plugin in agy's home has for event, one after another, with
+// agy's input for conversation id under root. It fails where one of them fails, or
+// answers no JSON, and returns the answers that aren't {}.
+func (a *agyRun) hook(event, id, root, prompt string, more map[string]any) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	input := map[string]any{
+		"hookEventName": event, "conversationId": id, "rootConversationId": root, "cwd": cwd, "workspacePaths": []string{cwd},
+		"lastUserInput": prompt, "modelName": "gemini-4-hydrogen-low", "transcriptPath": a.path("brain", id, ".system_generated", "logs", "transcript_full.jsonl"),
+	}
+	maps.Copy(input, more)
+	b, err := json.Marshal(input)
+	if err != nil {
+		return "", err
+	}
+	commands, err := agyHooks(a.home, event)
+	if err != nil {
+		return "", err
+	}
+	var said strings.Builder
+	for _, command := range commands {
+		cmd := exec.Command("/bin/sh", "-c", command)
+		cmd.Stdin = bytes.NewReader(b)
+		cmd.Env = append(os.Environ(), "ANTIGRAVITY_CONVERSATION_ID="+id, "ANTIGRAVITY_CSRF_TOKEN=planted-token")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return string(out), err
+		}
+		if !json.Valid(out) {
+			return string(out), errors.New("a hook answered no JSON")
+		}
+		if answer := string(bytes.TrimSpace(out)); answer != "{}" {
+			said.WriteString(answer)
+		}
+	}
+	return said.String(), nil
+}
+
+// agyHooks are the commands the plugins in agy's home have for event, but for
+// those you turned off.
+func agyHooks(home, event string) ([]string, error) {
+	var config struct {
+		Plugins map[string]struct{ Enabled *bool }
+	}
+	if b, err := os.ReadFile(filepath.Join(home, "config", "config.json")); err == nil {
+		if err := json.Unmarshal(b, &config); err != nil {
+			return nil, err
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(home, "config", "plugins", "*", "hooks.json"))
+	if err != nil {
+		return nil, err
+	}
+	var commands []string
+	for _, file := range files {
+		if on := config.Plugins[filepath.Base(filepath.Dir(file))].Enabled; on != nil && !*on {
+			continue
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		var sets map[string]map[string]json.RawMessage
+		if err := json.Unmarshal(b, &sets); err != nil {
+			return nil, err
+		}
+		for _, set := range sets {
+			var hooks []struct{ Type, Command string }
+			if len(set[event]) == 0 || string(set["enabled"]) == "false" {
+				continue
+			}
+			if err := json.Unmarshal(set[event], &hooks); err != nil {
+				return nil, err
+			}
+			for _, h := range hooks {
+				commands = append(commands, h.Command)
+			}
+		}
+	}
+	return commands, nil
+}
+
+// openAgyDB opens the database at path as agy does, made from schema, one of the
+// adapter's fixtures, where there is none.
+func openAgyDB(path, schema string) (*sql.DB, error) {
+	_, missing := os.Stat(path)
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if missing == nil {
+		return db, db.Ping()
+	}
+	text, err := os.ReadFile(filepath.Join(os.Getenv(agySchemasEnv), schema))
+	if err == nil {
+		_, err = db.Exec("BEGIN IMMEDIATE;" + string(text) + "COMMIT;")
+	}
+	return db, err
+}
+
+// agySchemasEnv names the folder of agy's database schemas, for a fake agy that
+// runs in another.
+const agySchemasEnv = "FAKE_AGY_SCHEMAS"
+
+func newAgyID() string {
+	n := time.Now().UnixNano()
+	return fmt.Sprintf("%08x-0000-4000-8000-%012x", uint32(os.Getpid()), n&0xffffffffffff)
+}
+
+// The parts of agy's payloads, which are protobuf messages.
+func agyNumber(field, v int) []byte {
+	return binary.AppendUvarint(binary.AppendUvarint(nil, uint64(field)<<3), uint64(v))
+}
+
+func agyMessage(field int, parts ...[]byte) []byte {
+	body := slices.Concat(parts...)
+	b := binary.AppendUvarint(nil, uint64(field)<<3|2)
+	return append(binary.AppendUvarint(b, uint64(len(body))), body...)
+}
+
+func agyTime(field int, t time.Time) []byte {
+	return agyMessage(field, agyNumber(1, int(t.Unix())), agyNumber(2, t.Nanosecond()))
+}
+
+// putAgyPlugin puts attn's plugin, which runs the attn at bin, in the agy whose
+// home is home, as attn install hooks will.
+func putAgyPlugin(home, bin string) error {
+	files, err := antigravity.PluginFiles(bin)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, "config", "plugins", "attn")
+	errs := []error{os.MkdirAll(dir, 0o700)}
+	for name, text := range files {
+		errs = append(errs, os.WriteFile(filepath.Join(dir, name), text, 0o600))
+	}
+	return errors.Join(errs...)
+}

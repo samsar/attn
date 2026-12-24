@@ -43,11 +43,11 @@ func NoReplies(t testing.TB) {
 	t.Cleanup(func() { model.Harnesses[i].NoReply = "" })
 }
 
-// anothers matches what names Claude, OpenCode or Codex, with the words around it.
-var anothers = regexp.MustCompile(`(?i).{0,60}(claude|opencode|codex).{0,60}`)
+// anothers matches what names a harness attn runs, with the words around it.
+var anothers = regexp.MustCompile(`(?i).{0,60}(claude|opencode|codex|antigravity|\bagy\b).{0,60}`)
 
-// NoClaude fails t for each of said, what attn says or logs of a harness that
-// is none of them, that names Claude, OpenCode or Codex.
+// NoClaude fails t for each of said, what attn says or logs of a harness
+// attn doesn't run, that names one it does.
 func NoClaude(t testing.TB, said ...string) {
 	t.Helper()
 	for _, s := range said {

@@ -53,6 +53,15 @@ func TestParseHarnesses(t *testing.T) {
 		{name: "codex with nothing", file: "harnesses:\n  codex: {}\n"},
 		{name: "codex's home", file: "harnesses:\n  codex:\n    home: ~/.codex\n",
 			errs: []string{"3:5: harnesses: codex: home: isn't set here: Codex's home is CODEX_HOME's, else ~/.codex"}},
+		{name: "antigravity on", file: "harnesses:\n  antigravity:\n    enabled: true\n    path: ~/.local/bin/agy\n",
+			want: Harnesses{Set: map[string]HarnessSetting{"antigravity": {Enabled: true, Path: "~/.local/bin/agy"}}}},
+		{name: "antigravity's home", file: "harnesses:\n  antigravity:\n    home: ~/.gemini\n",
+			errs: []string{`3:5: harnesses: antigravity: there is no "home"; antigravity: takes enabled: and path:`}},
+		{name: "antigravity by its command", file: "harnesses:\n  agy:\n    enabled: true\n",
+			errs: []string{`2:3: harnesses: there is no "agy"; harnesses: takes default: and a harness's settings, such as claude:`}},
+		{name: "antigravity the default", file: "harnesses:\n  default: antigravity\n  antigravity:\n    enabled: true\n",
+			want: Harnesses{Set: map[string]HarnessSetting{"antigravity": {Enabled: true}}},
+			errs: []string{"2:12: harnesses: default: attn doesn't start antigravity yet; it starts claude, opencode"}},
 		{name: "a default that is off", file: "harnesses:\n  default: opencode\n",
 			errs: []string{"2:12: harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"}},
 		{name: "OpenCode the default", file: "harnesses:\n  default: opencode\n  opencode:\n    enabled: true\n",
@@ -167,6 +176,32 @@ func TestAThirdHarness(t *testing.T) {
 	}
 }
 
+// A harness's home can have no variable of its own: it is the default one then,
+// whatever the environment holds. One with no home either is its adapter's to
+// find.
+func TestAHomeWithNoVariable(t *testing.T) {
+	known := Known
+	t.Cleanup(func() { Known = known })
+	Known = append(slices.Clip(known), Harness{ID: "third", Command: "third-cli", BinEnv: "ATTN_THIRD_BIN", Home: ".third", Example: "~/bin/third-cli"})
+	env := func(name string) string {
+		if name == "" {
+			t.Error("asked for a variable with no name")
+		}
+		return ""
+	}
+	want := Install{ID: "third", Command: "third-cli", PathFrom: FromPATH, Home: "/Users/test/.third"}
+	if got := (Harnesses{}).Install("third", env, "/Users/test"); got != want {
+		t.Errorf("found %+v, want %+v", got, want)
+	}
+	if got := (Harnesses{}).Install("opencode", env, "/Users/test"); got.Home != "" {
+		t.Errorf("OpenCode's home is %q, want none", got.Home)
+	}
+	const file = "harnesses:\n  third:\n    home: ~/x\n"
+	if _, problems := Parse([]byte(file)); len(problems) != 1 || problems[0].Message != `harnesses: third: there is no "home"; third: takes enabled: and path:` {
+		t.Errorf("%q: problems %+v", file, problems)
+	}
+}
+
 // A problem in harnesses: refuses the whole file, as any problem does;
 // attn keeps its own harnesses and default keys.
 func TestCheckHarnesses(t *testing.T) {
@@ -271,6 +306,28 @@ func TestResolveOpenCode(t *testing.T) {
 				t.Errorf("Resolve = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// Antigravity is off until config.yaml enables it; its command isn't its id,
+// and its home is one folder, whatever the environment says.
+func TestResolveAntigravity(t *testing.T) {
+	env := map[string]string{"GEMINI_HOME": "/elsewhere"}
+	on := Harnesses{Set: map[string]HarnessSetting{"antigravity": {Enabled: true}}}
+	getenv := func(name string) string { return env[name] }
+	for _, off := range []Harnesses{{}, {Set: map[string]HarnessSetting{"antigravity": {}}}, {Set: map[string]HarnessSetting{"antigravity": {Path: "/opt/agy"}}}} {
+		if got := off.Resolve(getenv, "/Users/test"); len(got) != 1 || off.Runs("antigravity") {
+			t.Errorf("off, by %+v: %+v", off, got)
+		}
+	}
+	want := Install{ID: "antigravity", Command: "agy", PathFrom: FromPATH, Home: "/Users/test/.gemini"}
+	if got := on.Resolve(getenv, "/Users/test"); len(got) != 2 || got[1] != want {
+		t.Errorf("on: %+v, want %+v", got, want)
+	}
+	env["ATTN_AGY_BIN"] = "/opt/agy"
+	want.Path, want.PathFrom = "/opt/agy", "ATTN_AGY_BIN"
+	if got := on.Resolve(getenv, "/Users/test"); len(got) != 2 || got[1] != want {
+		t.Errorf("by its variable: %+v, want %+v", got, want)
 	}
 }
 

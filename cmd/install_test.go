@@ -17,6 +17,7 @@ import (
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -129,6 +130,38 @@ func TestInstallHooksOfAThirdHarness(t *testing.T) {
 	}
 	if left, err := filepath.Glob(filepath.Join(h.BackupsDir(), "*.json")); err != nil || len(left) != 0 {
 		t.Errorf("copies left: %q, %v", left, err)
+	}
+}
+
+// attn's hooks stay out of a harness they aren't ready for: an install says so
+// and fails nothing, and an uninstall still takes out what is there.
+func TestInstallHooksHeldBack(t *testing.T) {
+	third := adaptertest.Add(t)
+	adaptertest.HoldHooks("its log says as much")
+	c, claudes := hooksCLI(t, "")
+	thirdHome := t.TempDir()
+	t.Setenv(adaptertest.HomeEnv, thirdHome)
+	c.onPath[adaptertest.Command] = filepath.Join(t.TempDir(), adaptertest.Command)
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  third:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const held = "attn doesn't put its hooks in third yet: its log says as much"
+	if code := c.run("install", "hooks"); code != 0 || !strings.HasSuffix(c.stdout.String(), "\n"+held+"\n") || !strings.Contains(c.stdout.String(), "in "+claudes) {
+		t.Errorf("exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if left, err := os.ReadDir(thirdHome); err != nil || len(left) != 0 {
+		t.Errorf("wrote %v, %v", left, err)
+	}
+	path := filepath.Join(thirdHome, "hooks.json")
+	if _, err := third.Hooks.Put(harness.Site{In: path, Attn: testAttn, Backups: t.TempDir(), Now: cliNow}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("uninstall", "hooks"); code != 0 || !strings.HasSuffix(c.stdout.String(), "attn: removed attn's hooks from "+path+"\n") {
+		t.Errorf("uninstall: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
 	}
 }
 

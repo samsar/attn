@@ -56,8 +56,8 @@ func TestChief(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "attn")
 	build(t, bin, "-X github.com/samsar/attn/internal/terminal.osascriptPath="+osascript)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	claudeDir, hostedDir, configDir := t.TempDir(), t.TempDir(), t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
@@ -222,8 +222,8 @@ func TestChiefEndsResumed(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	claudeDir, hostedDir, configDir, work := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool {

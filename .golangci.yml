@@ -116,6 +116,7 @@ linters:
             - "!**/internal/store/sqlite/**"
             - "!**/internal/api/apitest/**"
             - "!**/internal/adapter/opencode/**"
+            - "!**/internal/adapter/antigravity/**"
             - "!**/internal/adapter/codex/**"
           deny:
             - pkg: github.com/samsar/attn/internal/store/sqlite
@@ -128,13 +129,14 @@ linters:
               desc: migrations run in internal/store/sqlite
             - pkg: github.com/samsar/attn/migrations
               desc: internal/store/sqlite applies the migrations
-        # OpenCode's adapter and Codex's each read their harness's own
-        # database, read-only, with the SQLite driver; attn's records stay
-        # behind internal/store.
+        # OpenCode's, Codex's and Antigravity's adapters each read their
+        # harness's own databases, read-only, with the SQLite driver; attn's
+        # records stay behind internal/store.
         adapters-read-their-own-db:
           list-mode: lax
           files:
             - "**/internal/adapter/opencode/**"
+            - "**/internal/adapter/antigravity/**"
             - "**/internal/adapter/codex/**"
             - "!$test"
           deny:

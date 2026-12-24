@@ -47,6 +47,10 @@ const openCodeExitWait = 12 * time.Second
 // within 20 ms, and one you quit gives attn's hooks 3 s at most.
 const codexExitWait = 5 * time.Second
 
+// antigravityExitWait is how long an agy may take to end, with room to spare:
+// a signal ends it within 0.2 s, at rest and in a turn.
+const antigravityExitWait = 5 * time.Second
+
 // unknownExitWait is the wait for a harness whose table entry gives none:
 // long enough for the slowest attn knows.
 const unknownExitWait = 75 * time.Second

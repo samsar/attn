@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -494,8 +495,8 @@ func TestHosted(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	hostedDir, work := t.TempDir(), filepath.Join(t.TempDir(), "e2e project")
 	if err := os.Mkdir(work, 0o700); err != nil {
 		t.Fatal(err)
@@ -678,7 +679,6 @@ func TestNewWithoutTmux(t *testing.T) {
 	}
 	bin := buildAttn(t)
 	h := shortHome(t)
-	stopDaemonAtEnd(t, h)
 	env := []string{"HOME=" + os.Getenv("HOME"), "PATH=" + path, "ATTN_HOME=" + h.Path, "CLAUDE_CONFIG_DIR=" + t.TempDir(), "TERM=xterm-256color",
 		"ATTN_CLAUDE_BIN=" + self, modeEnv + "=claude", agentsEnv + "=" + writeAgents(t, nil), hostedEnv + "=" + t.TempDir(), "GORACE=atexit_sleep_ms=0"}
 	if runtime.GOOS != "darwin" {
@@ -691,6 +691,7 @@ func TestNewWithoutTmux(t *testing.T) {
 			}
 		})
 	}
+	stopDaemonAtEnd(t, h)
 	out, code := attn(t, bin, env, "new", t.TempDir())
 	if runtime.GOOS == "darwin" {
 		if code != 1 || !strings.Contains(out, "tmux isn't installed") || !strings.Contains(out, "brew install tmux") {
@@ -769,12 +770,24 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// killTmux kills attn's tmux server in h, if running, and waits until it
-// has gone.
+// killTmux kills attn's tmux server in h, if running, and waits until it has
+// gone, and every agent it hung up: one still runs its SessionEnd hook then, and
+// writes in its folder, which the test's end removes. One that hasn't exited 15 s
+// later fails the test, by name, and is killed. At a test's end the daemon goes
+// first, or it could start the agents again meanwhile.
 func killTmux(t *testing.T, h home.Home, srv *tmux.Server, installed tmux.Binary) {
 	t.Helper()
-	if _, err := srv.List(context.Background()); errors.Is(err, tmux.ErrNoServer) {
+	l, err := srv.List(context.Background())
+	if errors.Is(err, tmux.ErrNoServer) {
 		return
+	}
+	agents := map[string]platform.Proc{} // by run
+	for _, s := range l.Sessions {
+		if p, err := platform.ProcInfo(s.PID); err == nil {
+			agents[s.ID] = p
+		} else if !errors.Is(err, platform.ErrNoProcess) {
+			t.Errorf("look at %s, which attn's tmux runs: %v", s.ID, err)
+		}
 	}
 	cmd := exec.Command(installed.Path, "-S", srv.Socket(), "kill-server")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -784,6 +797,63 @@ func killTmux(t *testing.T, h home.Home, srv *tmux.Server, installed tmux.Binary
 		_, err := srv.List(context.Background())
 		return errors.Is(err, tmux.ErrNoServer)
 	})
+	for deadline := time.Now().Add(15 * time.Second); len(agents) > 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		maps.DeleteFunc(agents, func(_ string, was platform.Proc) bool {
+			p, err := platform.ProcInfo(was.PID)
+			return errors.Is(err, platform.ErrNoProcess) || err == nil && (p.Dead || p.Start.Sub(was.Start).Abs() > platform.StartSlack)
+		})
+	}
+	for run, p := range agents {
+		t.Errorf("15s after attn's tmux was killed, %s's %s (pid %d) hasn't exited", run, p.Comm, p.PID)
+		_ = syscall.Kill(p.PID, syscall.SIGKILL)
+	}
+}
+
+// killTmux waits for an agent that takes its time to end once it is hung up.
+func TestKillTmuxWaitsForItsAgents(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := shortHome(t)
+	srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
+	installed, err := srv.Find(t.Context())
+	if err != nil {
+		t.Skipf("no tmux to test with: %v", err)
+	}
+	bin := buildAttn(t)
+	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
+	work := t.TempDir()
+	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TMUX=") }),
+		"ATTN_HOME="+h.Path,
+		"CLAUDE_CONFIG_DIR="+t.TempDir(),
+		"ATTN_CLAUDE_BIN="+self,
+		modeEnv+"=claude",
+		agentsEnv+"="+writeAgents(t, nil),
+		hostedEnv+"="+t.TempDir(),
+		sessionEndEnv+"=1",
+		"TERM=xterm-256color",
+		"GORACE=atexit_sleep_ms=0",
+	)
+	if err := os.WriteFile(filepath.Join(work, lingerName), []byte("1s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, code := attn(t, bin, env, "new", work)
+	id, _ := startedAgent(t, out, code)
+	tm := attachIn(t, bin, env, id)
+	tm.waitFor(t, "its screen", func(s string) bool { return strings.Contains(s, hostedMark) })
+	tm.send(t, "x") // which it reads once it heeds a hangup
+	tm.waitFor(t, "what was typed", func(s string) bool { return strings.Contains(s, "TYPED[x]") })
+	tm.send(t, "\x1c")
+	if err := tm.exited(t); err != nil {
+		t.Errorf("detached: %v", err)
+	}
+	stopDaemon(t, bin, env, h, daemonPID(t, h))
+	killTmux(t, h, srv, installed)
+	if ends := endsOf(t, work); !slices.Equal(ends, []string{"other"}) {
+		t.Errorf("as killTmux returns, the agent's ends are %q, want its own", ends)
+	}
 }
 
 // attached is a command in a pseudo-terminal, drawn by an emulator that

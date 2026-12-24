@@ -88,9 +88,9 @@ test:
 
 ## test-e2e: run the end-to-end test (builds attn, drives it against a fake claude)
 # HOME is a folder of the tests' own. An attn they start where a harness's
-# folder (~/.claude, ~/.codex, OpenCode's, or where your variables put them) is
-# yours ends at once and fails its test; build one with goBuild there, never
-# with go build.
+# folder (~/.claude, ~/.codex, ~/.gemini, OpenCode's, or where your variables
+# put them) is yours ends at once and fails its test; build one with goBuild
+# there, never with go build.
 .PHONY: test-e2e
 test-e2e:
 	$(GO) test -count=1 -tags=e2e -run '^(TestProcessesAreTheTestsOwn|TestTheProgramUnderRosetta)$$' ./internal/platform

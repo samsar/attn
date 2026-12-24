@@ -56,7 +56,8 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 					t.Errorf("%s hooks with %s's folder in %s: exit %d, noted %q\n%s", verb, k.ID, home, code, noted, out)
 				}
 				for _, other := range adapter.Kinds {
-					if other.ID != k.ID && strings.Contains(out, model.HarnessWord(other.ID)+": ") {
+					// One that no variable moves is there too, whichever was forgotten.
+					if other.ID != k.ID && len(other.Env.Places) > 0 && strings.Contains(out, model.HarnessWord(other.ID)+": ") {
 						t.Errorf("%s hooks with %s's folder in %s names %s\n%s", verb, k.ID, home, other.ID, out)
 					}
 				}

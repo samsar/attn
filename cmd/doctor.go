@@ -66,7 +66,9 @@ the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from, and where it enables Codex, its
 version, whether attn can read its sessions, and whether Codex runs attn's
-hooks, which doctor asks it (codex app-server, which starts no session); how the daemon and the hook events
+hooks, which doctor asks it (codex app-server, which starts no session),
+and where it enables Antigravity, its version, whether attn can read its
+conversations, and attn's plugin in it; how the daemon and the hook events
 reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
 in, with attn's own tmux server; whether Claude is signed in (it runs claude auth

@@ -145,6 +145,9 @@ harnesses:
   codex:
     enabled: true
     path: ~/.local/bin/codex
+  antigravity:
+    enabled: true
+    path: ~/.local/bin/agy
 chief:
   errands: on            # or cards, memory, [cards, memory]; off by default
   rotate: daily          # or context, never: when the desk changes shift
@@ -172,6 +175,8 @@ hosts:
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode attn reads the version of and starts. `ATTN_OPENCODE_BIN` wins |
 | `harnesses: codex: enabled:` | `true`, `false` | `false` | Shows the Codex sessions you start on the board (see Codex) |
 | `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
+| `harnesses: antigravity: enabled:` | `true`, `false` | `false` | Shows the Antigravity sessions you start on the board (see Antigravity) |
+| `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn asks for its version, and runs for nothing else. `ATTN_AGY_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -476,6 +481,28 @@ attn shows the Codex sessions you start (0.180 or later) on the board: what each
 - **When attn restarts,** an approval you haven't answered stays on its card, with the tool's name but not the command. After a crash it doesn't: answer it in Codex.
 - **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks, or have it ask for your limits.
 
+## Antigravity
+
+attn shows the sessions of Antigravity's CLI, `agy`, that you start on the board: what each is doing and when it needs you. It doesn't start, resume, end or reply to them yet, or show their transcript, tokens or limits, and it shows none on a host.
+
+1. Add `harnesses: antigravity: enabled: true` to `config.yaml`.
+2. Run `attn daemon restart`.
+
+To turn it off, mark its agents done first, or they stay on the board as `unknown`. Then take the section out and restart the daemon. An older attn refuses `config.yaml` while the section is there.
+
+- **No hooks yet.** attn goes by what agy keeps on disk, and `attn install hooks` leaves Antigravity out. What an agent does shows at attn's next look: within about 2 s with a board open, 15 s without.
+- **Which sessions are agents:** each `agy` in a terminal. `agy -p` and agy's other commands never are. A session on agy's shared server shows as `unknown`, since nothing says which terminal shows it.
+- **What a card says:** an approval or a question by its tool's name, a subagent's too, and never the command. After attn restarts, an approval in an agy with a very long log can take some looks to show, `unknown` until then.
+- **The same conversation open in two agys** shows both as `unknown`: agy lets you, and its records then don't say which of the two waits for you. Once one is closed, the other stays `unknown`, `it may be waiting for you in its window; another agy used this conversation`, until its own next reply. Look in that window. agy's `/fork` avoids it.
+- **attn can still get two agys on one conversation wrong:** it can miss that the first one waits for you, or show an approval on the wrong one, once attn has restarted (an upgrade does), or if the second came and went between two of its looks, was there more than an hour before attn learned of it, or keeps a log attn can't read whole. Where it can't read the second one's log, a short visit can also go unnoticed for good, and a second agy that waits for you could read as done. One agy window per conversation is never affected. Antigravity stays off by default until this is fixed.
+- **A subagent that agy never says is over** keeps its agent at work, so the board never says that the agent's turn is done; an approval or a question still shows. Ending or resuming that agy clears it.
+- **Picking one up:** `u` on an ended one shows the command that resumes it, `agy --conversation <id>`; the same agent goes on.
+- **What attn writes:** nothing of its own in `~/.gemini`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
+- **What attn reads of `~/.gemini`:** the conversations' databases, read-only, the names of the lock files, the version, and which conversations each running agy's log names. It reads a step whole, and keeps its kind, status, times and tool's name. Never your sign-in.
+- **When agy updates itself** to a version that keeps its records another way, its agents show as `unknown`, and `attn doctor` says what differs.
+- **What attn runs:** `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, and by the daemon once for each `agy` file, or every 10 minutes while one doesn't say.
+- **Under launchd,** the daemon may not find `agy` on its PATH: set `harnesses: antigravity: path:`, or attn can't tell which version is installed.
+
 ## The chief of staff
 
 `~` (or `` ` ``) on the board, or `attn chief`, opens the chief of staff: a Claude session attn hosts in `$ATTN_HOME/chief`, which reads attn through `attn mcp`, writes its own lines on cards and proposes the rest. `ctrl+\` brings the board back. It is on no column of the board; the top right says when it waits on you.
@@ -602,7 +629,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 
 It reads a Claude session's environment only when you ask to move it, compares it with your login shell's, and keeps only the names that differ.
 
-**It reads, with OpenCode or Codex enabled,** what their own sections name (see OpenCode, Codex). Of a Codex process's environment it takes the home and the terminal's tab, and of the commands it runs, the session's id.
+**It reads, with OpenCode, Codex or Antigravity enabled,** what their own sections name (see OpenCode, Codex, Antigravity). Of a Codex process's environment it takes the home and the terminal's tab, and of the commands it runs, the session's id.
 
 **It writes:**
 
@@ -629,6 +656,8 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `codex app-server`,** with Codex enabled, to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most. That starts no session and no daemon.
 
+**It runs `agy --version`,** with Antigravity enabled, and nothing else of agy's (see Antigravity).
+
 **Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
 ## Environment variables
@@ -644,6 +673,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
 | `CODEX_HOME` | `~/.codex` | Codex's own: where attn reads its sessions and puts its hooks |
+| `ATTN_AGY_BIN` | `harnesses: antigravity: path:`, else `agy` on PATH | The Antigravity CLI attn asks for its version, and runs for nothing else |
 | `ATTN_INTERNAL` | unset | Set to `1` in sessions attn starts for its own work, whose hooks then send nothing |
 | `ATTN_SSH_CONFIG` | unset | A config file attn's ssh reads in place of `~/.ssh/config` |
 
@@ -763,6 +793,15 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `terminal unknown` on its card | Its session runs in Codex's daemon, and more than one terminal could show it. Go to it yourself, or start it with `codex resume <id>` or `--no-daemon` |
 | `attn doesn't start Codex yet` | Run `codex` in a terminal: it is on the board |
 
+### Trouble with Antigravity
+
+| What you see | What to do |
+|---|---|
+| No Antigravity agents | Check `enabled: true` and an `attn daemon restart` since, then `attn doctor`'s `antigravity` line: it names the folder attn reads |
+| `unknown: it may be waiting for you in its window; …` | Another agy has, or had, its conversation open. Look in its window; attn can tell again from its next reply |
+| `unknown: its steps are written in a way attn doesn't know`, or `unknown: agy keeps it in a way attn doesn't know: …` | A newer agy than this attn knows: `attn doctor` says what differs. Upgrade attn |
+| `attn doesn't start Antigravity yet` | Run `agy` in a terminal: it is on the board |
+
 ### Trouble with OpenCode
 
 | What you see | What to do |
@@ -795,6 +834,8 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `opencode` | Where OpenCode is on: it isn't on your PATH, isn't OpenCode 2, or has no database of OpenCode 2's yet: upgrade it, or run it once |
 | `codex` | Where Codex is on: it isn't on your PATH, has no home yet (run it once), or attn can't read its sessions, or some of them |
 | `codex-hooks` | attn's hooks aren't in Codex (`attn install hooks`), wait for you to trust them (`codex`, then `/hooks`), are turned off by Codex's config, run but the daemon can't tell (set `path:`), or run and yet none has reached attn (open the sessions again) |
+| `antigravity` | Where Antigravity is on: `agy` isn't on your PATH, or attn can't read its conversations, or some of its sessions; or the running daemon doesn't know Antigravity yet |
+| `antigravity-hooks` | attn puts no hooks in Antigravity yet, which is no warning; or a folder in its place holds something that isn't attn's |
 | `plugin` | attn's plugin isn't in OpenCode's config (`attn install hooks`), is another attn's, or a TUI started before it (restart the TUI). `✗`: files there attn didn't write |
 | `daemon` | Not running (any attn command starts it), or attn can't trust what it shows: `attn status` says why |
 | `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |

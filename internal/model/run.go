@@ -94,6 +94,9 @@ type HarnessFacts struct {
 	SignIn, SignInHow string
 	// Install says to install it, where a sign-in finds it missing.
 	Install string
+	// HooksHeld is what attn goes by instead, for a harness it puts no hooks in
+	// yet: nothing then does, whoever asks. "" for one it does.
+	HooksHeld string
 }
 
 // SignInDefault is the harness attn host signin signs in where none is named.
@@ -121,6 +124,16 @@ func WatchedWords(id string) string {
 		return ""
 	}
 	return "attn doesn't start " + w.Word + " yet; run " + w.Command + " in a terminal, and it is on the board"
+}
+
+// HooksHeldWords says that attn puts no hooks in harness id yet, and what it
+// goes by instead; "" for one it does.
+func HooksHeldWords(id string) string {
+	f := HarnessFactsOf(id)
+	if f.HooksHeld == "" {
+		return ""
+	}
+	return "attn doesn't put its " + f.HooksWord() + " in " + HarnessWord(id) + " yet: " + f.HooksHeld
 }
 
 // HooksWord is what attn's hooks in the harness are called.

@@ -336,8 +336,8 @@ func TestOpenCodeHosted(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	ocBin, ocDir := openCodeBin(t, self, bin), t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "opencode.db")
 	db := openCodeDB(t, dbPath)

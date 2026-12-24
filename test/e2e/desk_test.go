@@ -62,8 +62,8 @@ func TestDeskKeepsItselfCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	claudeDir, hostedDir, configDir := t.TempDir(), t.TempDir(), t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool {

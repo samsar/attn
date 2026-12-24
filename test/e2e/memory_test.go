@@ -104,8 +104,8 @@ func TestMemory(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	env, bin, _ := memoryEnv(t, self, h)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 {
 		t.Fatalf("attn agents, which starts the daemon: exit %d\n%s", code, out)
 	}
@@ -199,8 +199,8 @@ func TestShiftChange(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	env, bin, configDir := memoryEnv(t, self, h)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 {
 		t.Fatalf("attn agents, which starts the daemon: exit %d\n%s", code, out)
 	}

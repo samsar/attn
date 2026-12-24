@@ -15,6 +15,7 @@ import (
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
 )
 
@@ -386,6 +387,46 @@ func TestHooksOfAThirdHarness(t *testing.T) {
 	asking.Harnesses = []string{"claude", "fourth"}
 	if _, err := InstallHooks(t.Context(), asking); !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), `no harness "fourth"`) {
 		t.Errorf("a harness this attn doesn't know: %v", err)
+	}
+}
+
+// Nothing puts attn's hooks in a harness they aren't ready for: neither attn node
+// hooks nor a start of its. The others' go in all the same.
+func TestHooksHeldBack(t *testing.T) {
+	adaptertest.Add(t)
+	adaptertest.HoldHooks("its log says as much")
+	o, claudes := hookedHome(t, "")
+	path, others := thirdAt(t, &o)
+	o.Harnesses = []string{"claude", adaptertest.ID}
+	const held = "attn doesn't put its hooks in third yet: its log says as much"
+	put, err := InstallHooks(t.Context(), o)
+	if !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), held) || put.Hooks != hostinstall.HooksAttn || put.Harnesses != nil {
+		t.Errorf("install = %+v, %v", put, err)
+	}
+	if b, err := os.ReadFile(claudes); err != nil || !strings.Contains(string(b), "attn hook Stop") {
+		t.Errorf("Claude's settings: %s, %v", b, err)
+	}
+	if err := StartHooks(o.Home)(t.Context(), adaptertest.ID, nil); err == nil || runtime.GOOS == "linux" && !strings.Contains(err.Error(), held) {
+		t.Errorf("a start: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != others {
+		t.Errorf("its hooks: %s, %v; want %s", b, err, others)
+	}
+
+	// Antigravity's are held back now, though its agy is there.
+	agyHome := filepath.Join(filepath.Dir(o.Home.Path), ".gemini")
+	writeFile(t, filepath.Join(filepath.Dir(o.Home.Path), "bin", "agy"), "#!/bin/sh\necho 1.6.4\n")
+	if err := os.Chmod(filepath.Join(filepath.Dir(o.Home.Path), "bin", "agy"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(agyHome, "settings.json"), "{}")
+	before := files(t, agyHome)
+	o.Harnesses = []string{model.HarnessAntigravity}
+	if put, err := InstallHooks(t.Context(), o); !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), model.HooksHeldWords(model.HarnessAntigravity)) || put.Harnesses != nil {
+		t.Errorf("Antigravity: install = %+v, %v", put, err)
+	}
+	if after := files(t, agyHome); !maps.Equal(after, before) {
+		t.Errorf("Antigravity: left %q", after)
 	}
 }
 

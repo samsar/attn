@@ -62,8 +62,8 @@ func TestKeptTranscript(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	configDir, project := t.TempDir(), filepath.Join(t.TempDir(), "kept-project")
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)

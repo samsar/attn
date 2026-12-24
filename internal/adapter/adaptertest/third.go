@@ -56,6 +56,10 @@ func Add(t *testing.T) harness.Kind {
 	return k
 }
 
+// HoldHooks has attn put no hooks in the third harness, which Add added, for
+// what it goes by instead.
+func HoldHooks(goesBy string) { model.Harnesses[len(model.Harnesses)-1].Facts.HooksHeld = goesBy }
+
 // Hooks are attn's hooks in it, running attn.
 func Hooks(attn string) []hookfile.Hook {
 	return []hookfile.Hook{{Event: "TurnStarted", Command: attn + " hook third TurnStarted", Timeout: 5}, {Event: "TurnEnded", Command: attn + " hook third TurnEnded", Timeout: 5}}

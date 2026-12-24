@@ -116,20 +116,31 @@ func printEnd(ctx context.Context, d deps, c *client.Client, id string, t model.
 
 // whyMissing says why agent id's conversation session, its current one when
 // empty, has no transcript, as the board does; copied says what attn's copy
-// has (model.AgentTranscript.AbsentWords).
+// has (model.AgentTranscript.AbsentWords). Where neither tells, it says so if the
+// daemon can't be asked whether it reads that harness's sessions.
 func whyMissing(ctx context.Context, c *client.Client, id, session, copied string) (string, error) {
 	d, err := c.Agent(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	h := model.HarnessWordsOf(d.Agent.Harness)
-	switch {
-	case session != "" && session != d.Agent.SessionID:
-		return h.NoEarlierTranscript(), nil
-	case d.Transcript != nil:
-		return cmp.Or(d.Transcript.AbsentWords(copied), h.NoTranscript()), nil
+	st, unasked := c.Status(ctx)
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	return h.NoTranscript(), nil
+	h := model.HarnessWordsOf(d.Agent.Harness)
+	why := h.NoTranscript()
+	switch unread := st.UnreadWords(d.Agent.Harness); {
+	case unread != "":
+		return unread, nil
+	case session != "" && session != d.Agent.SessionID:
+		why = h.NoEarlierTranscript()
+	case d.Transcript != nil && d.Transcript.AbsentWords(copied) != "":
+		return d.Transcript.AbsentWords(copied), nil
+	}
+	if unasked != nil {
+		why += "; " + model.UntoldWords(d.Agent.Harness, unasked)
+	}
+	return why, nil
 }
 
 // busy reports whether the daemon answered 503: too many reads are

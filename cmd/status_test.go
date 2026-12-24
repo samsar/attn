@@ -114,6 +114,10 @@ func TestHooksLine(t *testing.T) {
 			model.Hooks{Installed: true, LastEventAt: cliNow.Add(-time.Second), Events: 9, Unmatched: model.UnmatchedHooks{AfterEnd: 2, UnknownSession: 3, NoSession: 1}},
 			"installed · last heard 1s ago · 9 events, 0 from the spool · 6 unmatched: 2 after their sessions ended, 3 from sessions attn doesn't show, 1 naming no session",
 		},
+		{
+			model.Hooks{Installed: true, LastEventAt: cliNow.Add(-time.Second), Events: 9, Unmatched: model.UnmatchedHooks{UnknownSession: 1, NoProcess: 4}},
+			"installed · last heard 1s ago · 9 events, 0 from the spool · 5 unmatched: 1 from a session attn doesn't show, 4 not from a session's own process",
+		},
 	}
 	for _, tt := range tests {
 		if got := hooksLine(tt.hooks, cliNow); got != tt.want {

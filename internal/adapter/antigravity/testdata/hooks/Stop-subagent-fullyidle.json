@@ -1,0 +1,18 @@
+{
+ "artifactDirectoryPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000003-0000-4000-8000-5b354c474146",
+ "continuationActive": false,
+ "conversationId": "00000003-0000-4000-8000-5b354c474146",
+ "cwd": "/Users/you/agy-home/work",
+ "error": "",
+ "executionNum": 0,
+ "fullyIdle": true,
+ "hookEventName": "Stop",
+ "lastUserInput": "",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "00000002-0000-4000-8000-953ccece723c",
+ "terminationReason": "NO_TOOL_CALL",
+ "transcriptPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000003-0000-4000-8000-5b354c474146/.system_generated/logs/transcript_full.jsonl",
+ "workspacePaths": [
+  "/Users/you/agy-home/work"
+ ]
+}

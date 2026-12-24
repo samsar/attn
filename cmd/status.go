@@ -176,15 +176,19 @@ func pluginLine(hs model.HarnessStatus, now time.Time) string {
 	return strings.Join(parts, " · ")
 }
 
-// watchedLine says how the hooks of a harness attn only watches (Codex) reach
-// it, and its looks' failure while they fail.
+// watchedLine says how the hooks of a harness attn only watches reach it, and
+// its looks' failure while they fail.
 func watchedLine(hs model.HarnessStatus, now time.Time) string {
-	line := "hooks " + hooksLine(hs.Hooks, now)
+	word := model.HarnessFactsOf(hs.ID).HooksWord()
+	line := word + " " + hooksLine(hs.Hooks, now)
+	if held := model.HooksHeldWords(hs.ID); held != "" && !hs.Hooks.Installed {
+		line = held
+	}
 	if w := hs.Hooks.Waiting; w != "" {
-		line = "hooks waiting for you: " + w
+		line = word + " waiting for you: " + w
 	}
 	if w := hs.Hooks.Unsure; w != "" {
-		line = "hooks installed, but " + w
+		line = word + " installed, but " + w
 	}
 	if n := hs.Poll.SkippedEntries; n > 0 {
 		line += " · ⚠ " + unseenWords(n)
@@ -259,6 +263,9 @@ func unmatchedWords(u model.UnmatchedHooks) string {
 	}
 	if u.NoSession > 0 {
 		why = append(why, fmt.Sprintf("%d naming no session", u.NoSession))
+	}
+	if u.NoProcess > 0 {
+		why = append(why, fmt.Sprintf("%d not from a session's own process", u.NoProcess))
 	}
 	return fmt.Sprintf("%d unmatched: %s", u.Total(), strings.Join(why, ", "))
 }

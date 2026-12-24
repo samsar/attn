@@ -28,6 +28,7 @@ operations: Operations
 - operations#hosts-and-linux-nodes Hosts and Linux nodes
 - operations#opencode OpenCode
 - operations#codex Codex
+- operations#antigravity Antigravity
 - operations#the-chief-of-staff The chief of staff
 - operations#attn-mcp attn mcp
 - operations#the-api The API
@@ -199,6 +200,10 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         {
           "id": "operations#codex",
           "title": "Codex"
+        },
+        {
+          "id": "operations#antigravity",
+          "title": "Antigravity"
         },
         {
           "id": "operations#the-chief-of-staff",

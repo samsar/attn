@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
@@ -65,6 +66,8 @@ var harnessChecks = map[string]harnessCheck{
 		there: func(l hostLook) []finding { return []finding{l.openCodeFinding()} },
 	},
 	codex.ID: {here: checkCodex},
+	// Here alone: attn watches agy on this Mac, and no host's.
+	antigravity.ID: {here: checkAntigravity},
 }
 
 // macLook is what attn doctor read before it checks each harness: the
@@ -78,7 +81,7 @@ type macLook struct {
 
 // macTopics are the topics of the harnesses attn has checks for, with the list
 // of them, in the order attn doctor says them.
-var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin", codex.ID, codexHooksTopic}
+var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin", codex.ID, codexHooksTopic, antigravity.ID, antigravityHooksTopic}
 
 // checkEach checks each harness config.yaml has attn run, list being what
 // attn doctor says of them together, and what becomes of their transcripts.

@@ -363,7 +363,9 @@ the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
 the servers and TUIs it hears from, and where it enables Codex, its
 version, whether attn can read its sessions, and whether Codex runs attn's
-hooks, which doctor asks it (codex app-server, which starts no session); how the daemon and the hook events
+hooks, which doctor asks it (codex app-server, which starts no session),
+and where it enables Antigravity, its version, whether attn can read its
+conversations, and attn's plugin in it; how the daemon and the hook events
 reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
 in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
@@ -1299,7 +1301,7 @@ attn uninstall
 
 ## attn uninstall hooks
 
-Remove attn's hooks from Claude Code and Codex, and attn's plugin from OpenCode
+Remove attn's hooks from Claude Code and Codex, and attn's plugins from OpenCode and Antigravity
 
 ```text
 attn uninstall hooks
@@ -1314,7 +1316,9 @@ removed when it finishes.
 Remove attn's plugin from OpenCode's config folder too, whether or not
 config.yaml enables OpenCode now: the files attn wrote, then the plugins
 folder its install made, once empty. attn's hooks come out of Codex's
-hooks.json likewise, and every other hook there stays where it was.
+hooks.json likewise, and every other hook there stays where it was. A
+plugin of attn's comes out of Antigravity (~/.gemini/config/plugins/attn),
+and a folder of that name that is anyone else's stays.
 ```
 
 ## attn usage

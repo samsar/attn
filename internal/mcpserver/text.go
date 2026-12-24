@@ -76,7 +76,29 @@ func (t tools) agentText(ctx context.Context, in textIn) (string, textOut, error
 	}
 	out := textOutOf(read)
 	out.Agent = in.ID
+	if out.Missing {
+		return t.noTranscript(ctx, in.ID), out, nil
+	}
 	return textText(out), out, nil
+}
+
+// noTranscript says of agent id's conversation that it has no transcript, or that
+// attn doesn't read its harness's, or that it can't tell which: a slow daemon can
+// use up textTimeout before it is asked.
+func (t tools) noTranscript(ctx context.Context, id string) string {
+	none := id + "'s conversation has no transcript attn can find"
+	d, err := t.r.Agent(ctx, id)
+	if err != nil {
+		return none + "; attn can't tell whether it reads its harness's sessions: " + toolError(err).Error() + ".\n"
+	}
+	st, err := t.r.Status(ctx)
+	if err != nil {
+		return none + "; " + model.UntoldWords(d.Agent.Harness, toolError(err)) + ".\n"
+	}
+	if unread := st.UnreadWords(d.Agent.Harness); unread != "" {
+		return unread + ", so it can't tell what " + id + "'s conversation says.\n"
+	}
+	return none + ".\n"
 }
 
 // textOutOf is read as agent_text returns it.
@@ -92,12 +114,9 @@ func textOutOf(read agenttext.Text) textOut {
 // further lines indented, so no text in a record can pass for another.
 func textText(t textOut) string {
 	var s strings.Builder
-	switch {
-	case t.Missing:
-		return fmt.Sprintf("%s's conversation has no transcript attn can find.\n", t.Agent)
-	case t.Before != "":
+	if t.Before != "" {
 		fmt.Fprintf(&s, "%s, conversation %s: %d records, the newest last; more before them: before=%s\n", t.Agent, t.Session, len(t.Records), t.Before)
-	default:
+	} else {
 		fmt.Fprintf(&s, "%s, conversation %s: %d records from its start, the newest last\n", t.Agent, t.Session, len(t.Records))
 	}
 	for _, r := range t.Records {

@@ -54,6 +54,7 @@ func TestWithin(t *testing.T) {
 		{"Codex's", filepath.Join(home, ".codex"), true},
 		{"OpenCode's config", filepath.Join(home, ".config", "opencode", "plugins"), true},
 		{"OpenCode's database", filepath.Join(home, ".local", "share", "opencode", "opencode.db"), true},
+		{"Antigravity's", filepath.Join(home, ".gemini", "config", "plugins", "attn"), true},
 		{"in another case", filepath.Join(home, ".Claude", "config"), true},
 		{"with dots in it", home + "/x/../.claude/projects", true},
 		{"a link to it", link("claude", filepath.Join(home, ".claude")), true},

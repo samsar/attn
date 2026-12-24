@@ -121,6 +121,19 @@ var Harnesses = []HarnessWords{
 			SignIn: "codex login", Install: "install Codex",
 		},
 	},
+	{
+		ID: HarnessAntigravity, Word: "Antigravity", Command: "agy", Site: "https://antigravity.google/cli",
+		Resume: "--conversation", Next: "/clear, a resume or a fork",
+		ExitWait: func([]string) time.Duration { return antigravityExitWait },
+		Facts: HarnessFacts{
+			Polled: true, Plugin: true, Watched: true,
+			SignIn: "agy login", Install: "install Antigravity's CLI",
+			// Until a waiting step in agy's records stands over a hook's word
+			// (docs/roadmap.md, "Antigravity step 1", "Before its hooks are
+			// installed"). Without this line attn install hooks puts them in.
+			HooksHeld: "it goes by Antigravity's own records",
+		},
+	},
 }
 
 // HarnessWordsOf returns the table's entry for harness id, Claude's when id

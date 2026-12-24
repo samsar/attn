@@ -472,6 +472,67 @@ func checkGolden(t *testing.T, name string, res *mcp.CallToolResult) {
 	golden(t, name+".golden", textOfResult(t, res)+"---\n"+string(structured)+"\n")
 }
 
+// Of an agent whose conversation has no transcript, agent_text and agent_work say
+// whether attn reads its harness's sessions at all.
+func TestNoTranscript(t *testing.T) {
+	const id = "a-0000000000a1"
+	for want, capabilities := range map[string][]string{
+		id + "'s conversation has no transcript attn can find.\n":                                           {model.CapTranscripts},
+		"attn doesn't read Antigravity's sessions, so it can't tell what " + id + "'s conversation says.\n": {"hooks"},
+	} {
+		r := fixture()
+		d := r.agents[id]
+		d.Agent.Harness = model.HarnessAntigravity
+		r.agents[id] = d
+		r.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessAntigravity, Name: "Antigravity", Capabilities: capabilities}}
+		r.text.missing, r.work = true, model.Work{Agent: id, Missing: true}
+		cs := connect(t, r, "")
+		for _, tool := range []string{"agent_text", "agent_work"} {
+			if got := textOfResult(t, call(t, cs, tool, map[string]any{"id": id})); got != want {
+				t.Errorf("%s with %q: %q, want %q", tool, capabilities, got, want)
+			}
+		}
+	}
+}
+
+// slowAfter is a daemon that doesn't say in time what an agent is, or what attn
+// reads.
+type slowAfter struct {
+	*fakeReader
+	agent bool
+}
+
+func (s slowAfter) Agent(ctx context.Context, id string) (model.AgentDetail, error) {
+	if !s.agent {
+		return model.AgentDetail{}, fmt.Errorf("ask: %w", context.DeadlineExceeded)
+	}
+	return s.fakeReader.Agent(ctx, id)
+}
+
+func (slowAfter) Status(context.Context) (model.Status, error) {
+	return model.Status{}, fmt.Errorf("ask: %w", context.DeadlineExceeded)
+}
+
+// Where the daemon is too slow to say whether attn reads those sessions, they say
+// that too: that there is no transcript alone would tell of an agent without one.
+func TestNoTranscriptFromASlowDaemon(t *testing.T) {
+	const id = "a-0000000000a1"
+	for whose, agent := range map[string]bool{"Antigravity's": true, "its harness's": false} {
+		r := fixture()
+		d := r.agents[id]
+		d.Agent.Harness = model.HarnessAntigravity
+		r.agents[id] = d
+		r.text.missing, r.work = true, model.Work{Agent: id, Missing: true}
+		cs := connect(t, slowAfter{r, agent}, "")
+		want := id + "'s conversation has no transcript attn can find; attn can't tell whether it reads " + whose + " sessions: the attn daemon didn't answer in time: it may be busy or stuck; ask again in a moment.\n"
+		for _, tool := range []string{"agent_text", "agent_work"} {
+			if got := textOfResult(t, call(t, cs, tool, map[string]any{"id": id})); got != want {
+				t.Errorf("%s: %q, want %q", tool, got, want)
+			}
+		}
+	}
+}
+
 // agent_text gives no tool output or notices, and reads further back from
 // its cursor.
 func TestAgentText(t *testing.T) {

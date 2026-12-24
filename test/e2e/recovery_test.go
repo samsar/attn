@@ -42,8 +42,8 @@ func TestRecovery(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	configDir, hostedDir, projects := t.TempDir(), t.TempDir(), t.TempDir()
 	agentsFile := writeAgents(t, nil)
 	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TMUX=") }),

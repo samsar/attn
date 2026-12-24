@@ -249,7 +249,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	})
 	f.node.snap.Health.Harnesses = append(f.node.snap.Health.Harnesses, node.HarnessHealth{
 		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0", ServerVersion: "2.0.32",
-		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", Unsure: "OpenCode didn't say", LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
+		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", Unsure: "OpenCode didn't say", LastEventAt: testNow, Events: 4, Unmatched: model.UnmatchedHooks{NoProcess: 1}, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
 	})
 	f.node.snap.Usage = []model.AccountUsage{claudeUsage(61.4), model.AccountUsage{
 		Harness: "metered", ConfigDir: "/Users/test/.metered", Host: "box",

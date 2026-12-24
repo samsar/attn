@@ -584,8 +584,8 @@ func enterSetup(t *testing.T) enterTest {
 		t.Fatal(err)
 	}
 	build(t, e.bin, "-X github.com/samsar/attn/internal/terminal.osascriptPath="+osascript)
-	stopDaemonAtEnd(t, e.home)
 	t.Cleanup(func() { killTmux(t, e.home, e.srv, installed) })
+	stopDaemonAtEnd(t, e.home)
 	hostedDir := t.TempDir()
 	e.work, e.report = filepath.Join(t.TempDir(), "e2e project"), filepath.Join(t.TempDir(), "shell.json")
 	if err := os.Mkdir(e.work, 0o700); err != nil {

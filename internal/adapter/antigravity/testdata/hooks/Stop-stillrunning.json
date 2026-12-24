@@ -1,0 +1,18 @@
+{
+ "artifactDirectoryPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000002-0000-4000-8000-953ccece723c",
+ "continuationActive": false,
+ "conversationId": "00000002-0000-4000-8000-953ccece723c",
+ "cwd": "/Users/you/agy-home/work",
+ "error": "",
+ "executionNum": 0,
+ "fullyIdle": false,
+ "hookEventName": "Stop",
+ "lastUserInput": "Do this without waiting for any of it to finish:\n1. Run the shell command `sleep 40` in the background (WaitMsBeforeAsync 500).\n2. Invoke one subagent of type self, whose task is: \"Run the shell command `touch b.txt`, then reply with the word done.\"\n3. Then answer with only the word: started",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "00000002-0000-4000-8000-953ccece723c",
+ "terminationReason": "NO_TOOL_CALL",
+ "transcriptPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000002-0000-4000-8000-953ccece723c/.system_generated/logs/transcript_full.jsonl",
+ "workspacePaths": [
+  "/Users/you/agy-home/work"
+ ]
+}

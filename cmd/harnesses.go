@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
@@ -22,8 +23,8 @@ func harnessesOf(h home.Home) config.Harnesses {
 	return cfg
 }
 
-// daemonHarnesses is the harnesses the daemon runs: Claude's, and OpenCode's
-// and Codex's where config.yaml enables them.
+// daemonHarnesses is the harnesses the daemon runs: Claude's, and each other
+// where config.yaml enables it.
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, false, log)}
 	if cfg.Runs(opencode.ID) {
@@ -42,6 +43,10 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 		hs = append(hs, codex.New(codex.Config{
 			Bin: inst.Path, Home: inst.Home, User: os.Getuid(), Env: completing(false)(codex.ID, adapter.Kinds.Scrub(os.Environ())), Log: log,
 		}))
+	}
+	if cfg.Runs(antigravity.ID) {
+		inst := cfg.Install(antigravity.ID, getenv, userHome)
+		hs = append(hs, antigravity.New(antigravity.Config{Bin: inst.Path, Home: inst.Home, UID: os.Getuid(), Log: log}))
 	}
 	return harness.NewRegistry(hs...)
 }

@@ -323,6 +323,7 @@ func TestPickUp(t *testing.T) {
 func TestPickUpInItsHarness(t *testing.T) {
 	for harness, want := range map[string]string{
 		"": "claude --resume s1", HarnessClaude: "claude --resume s1", HarnessOpenCode: "opencode --session s1", HarnessCodex: "codex resume s1",
+		HarnessAntigravity: "agy --conversation s1",
 	} {
 		if got := (Agent{Harness: harness, Cwd: "/p", SessionID: "s1"}).PickUp(); !slices.Equal(got, []string{"cd /p", want}) {
 			t.Errorf("%q: %q, want %q", harness, got, want)
@@ -331,8 +332,13 @@ func TestPickUpInItsHarness(t *testing.T) {
 }
 
 func TestWatchedWords(t *testing.T) {
-	if got := WatchedWords(HarnessCodex); got != "attn doesn't start Codex yet; run codex in a terminal, and it is on the board" {
-		t.Errorf("Codex: %q", got)
+	for id, want := range map[string]string{
+		HarnessCodex:       "attn doesn't start Codex yet; run codex in a terminal, and it is on the board",
+		HarnessAntigravity: "attn doesn't start Antigravity yet; run agy in a terminal, and it is on the board",
+	} {
+		if got := WatchedWords(id); got != want {
+			t.Errorf("%s: %q, want %q", id, got, want)
+		}
 	}
 	for _, id := range []string{HarnessClaude, HarnessOpenCode, "another"} {
 		if got := WatchedWords(id); got != "" {
@@ -432,6 +438,25 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 		}
 		if got := c.on.HarnessFinding(c.hh); got.Text != "Third · "+c.want {
 			t.Errorf("the doctors say %q, want %q after its name", got.Text, c.want)
+		}
+	}
+
+	// One whose hooks are a plugin, and one attn puts none in yet.
+	local := Host{Name: "local", Kind: HostKindLocal}
+	for _, c := range []struct {
+		facts HarnessFacts
+		hh    HostHarness
+		want  string
+	}{
+		{HarnessFacts{Polled: true, Plugin: true}, HostHarness{}, "attn's plugin not there: attn install hooks puts it there"},
+		{HarnessFacts{Polled: true, Plugin: true}, HostHarness{Hooks: true}, "attn's plugin there"},
+		{HarnessFacts{Polled: true, Plugin: true, HooksHeld: "it goes by its records"}, HostHarness{}, "attn doesn't put its plugin in Third yet: it goes by its records"},
+		{HarnessFacts{Polled: true, HooksHeld: "it goes by its records"}, HostHarness{Hooks: true}, "attn's hooks there"},
+	} {
+		Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: c.facts})
+		c.hh.ID = "third"
+		if got := local.HooksWords(c.hh); got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
 		}
 	}
 }

@@ -1,0 +1,18 @@
+{
+ "artifactDirectoryPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000002-0000-4000-8000-953ccece723c",
+ "continuationActive": false,
+ "conversationId": "00000002-0000-4000-8000-953ccece723c",
+ "cwd": "/Users/you/agy-home/work",
+ "error": "",
+ "executionNum": 0,
+ "fullyIdle": true,
+ "hookEventName": "Stop",
+ "lastUserInput": "Do these three things in order:\n1. Ask me one multiple-choice question with your question tool: \"Red or blue?\"\n2. Run the shell command `touch a.txt`.\n3. Answer with only the word: ok",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "00000002-0000-4000-8000-953ccece723c",
+ "terminationReason": "NO_TOOL_CALL",
+ "transcriptPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000002-0000-4000-8000-953ccece723c/.system_generated/logs/transcript_full.jsonl",
+ "workspacePaths": [
+  "/Users/you/agy-home/work"
+ ]
+}

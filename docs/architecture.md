@@ -2,7 +2,7 @@
 
 How attn is built, for anyone who wants to read the code or change it. For what it does on screen, see [ui.md](ui.md). For every setting, file and log line, see [operations.md](operations.md).
 
-attn is one Go binary. With no arguments it opens the board; with a subcommand it is the CLI, the daemon, a node, the hook or the MCP server. It is not a terminal multiplexer and not an agent harness: your terminal keeps its tabs, and Claude Code, OpenCode or Codex does the agent work.
+attn is one Go binary. With no arguments it opens the board; with a subcommand it is the CLI, the daemon, a node, the hook or the MCP server. It is not a terminal multiplexer and not an agent harness: your terminal keeps its tabs, and Claude Code, OpenCode, Codex or Antigravity does the agent work.
 
 ## The pieces
 
@@ -33,7 +33,7 @@ The board runs the terminal drivers itself (iTerm2, Ghostty, Rex), since only it
 
 **Agent.** A row on the board: one harness session, followed across everything that happens to it. attn gives it an id (`a-…`) that stays the same across `/clear`, a resume, a restart of its process and a reboot. An agent is either *adopted* (a session you started in a tab of your own, which attn finds) or *hosted* (one attn started in its own tmux, with `attn new`).
 
-**Harness.** The agent CLI a session runs in: Claude Code (`claude`), OpenCode (`opencode`) or Codex (`codex`). attn reaches each through an adapter behind one interface. attn starts sessions of the first two in its own tmux, and shows the Codex sessions you start.
+**Harness.** The agent CLI a session runs in: Claude Code (`claude`), OpenCode (`opencode`), Codex (`codex`) or Antigravity (`agy`). attn reaches each through an adapter behind one interface. attn starts sessions of the first two in its own tmux, and shows the Codex and Antigravity sessions you start.
 
 **Conversation.** One harness session id and its transcript. An agent goes through a sequence of them: `/clear` starts a new one, a resume continues one.
 
@@ -113,6 +113,8 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 **OpenCode** (`internal/adapter/opencode`), turned on with `harnesses: opencode: enabled: true`. Its sessions live in a shared server, not in the TUIs that show them. attn installs a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. attn starts OpenCode's TUI in its tmux on a session it names (`opencode --session <id>`, OpenCode's tabs off), after `opencode service start` from an environment without attn's tmux, so OpenCode's shared server never carries it; it stops a working agent's turn you end with `opencode api POST /api/session/<id>/interrupt`. Replies, moves and restarts are Claude's alone for now. A host's node runs this adapter too, where OpenCode is on the login PATH there: attn puts the plugin in as you first start OpenCode on the host, and asks OpenCode itself how many accounts are connected, and to what, never reading a credential.
 
 **Codex** (`internal/adapter/codex`), turned on with `harnesses: codex: enabled: true`. attn watches the Codex sessions you start, and starts none yet. Which there are comes from Codex's processes and the lock files they hold open, a TUI's own session or a thread of Codex's shared daemon; what each is doing comes from the end of its transcript, and from attn's hooks in Codex's `hooks.json` once you trust them there. A subagent's or a reviewer's transcript names the conversation it works for in its first line, and a command left running counts while Codex has a process for it. Each look is bounded, and none ends an agent by itself. Codex doesn't say which terminal shows a thread of its daemon, so attn names one only where it can be no other. attn asks Codex whether it runs the hooks with a one-shot `codex app-server`, which starts no daemon. Your account's limits come from what Codex writes in its transcripts as models answer, and, while a board is open or the chief's errands are due, from OpenAI through another such `codex app-server`, every 10 minutes at most; the newer holds, limit by limit. Neither says which account it is of, and attn doesn't open Codex's sign-in, so once that file changes, what was read before counts for nothing.
+
+**Antigravity** (`internal/adapter/antigravity`), turned on with `harnesses: antigravity: enabled: true`. attn watches the `agy` sessions you start, and starts none yet. Which there are comes from the processes and the lock files they hold open; what each is doing comes from the databases agy keeps, opened read-only, one short transaction a file. Two agys can have one conversation open, and its records don't say whose a step is, so attn then calls both `unknown` rather than guess. attn puts nothing in agy, whose sessions show at attn's next look. Each look is bounded, and none ends an agent by itself.
 
 ## How attn observes sessions
 
@@ -204,6 +206,7 @@ test/linux                       the image make test-linux runs the tests in
 internal/adapter/claude          Claude Code behind the harness interface: poll, mapping, hooks, transcripts, usage, desk, errands, tokens
 internal/adapter/opencode        OpenCode: its plugin, its events, opencode.db read-only, transcripts; starting, readying and interrupting it
 internal/adapter/codex           Codex, observed: its processes and the threads they hold, its transcripts read-only, its hooks and whether you trust them, its account's limits
+internal/adapter/antigravity     Antigravity's agy, observed: its processes and the conversations they hold, its databases read-only
 internal/agenttext               a conversation cut to prompts, replies and a line per tool call, within a budget
 internal/api                     the HTTP handlers, the watch stream, recovery, restarts, moves, the chief's desk and errands
 internal/api/apitest             test support: the real API served on a temporary socket
@@ -262,6 +265,7 @@ internal/version                 the build's identity, set by the Makefile
 - Accounts beyond the default Claude config directory, read from `claude auth status`.
 - Typing into, restarting or moving OpenCode sessions.
 - Starting Codex sessions, resuming or ending them, and Codex on a host.
+- The same for Antigravity, and its hooks, transcripts, tokens and limits.
 - Entering an adopted agent on a remote host.
 - systemd units for Linux nodes.
 - Rollover: a handoff written to the card, then a fresh conversation in the same agent.

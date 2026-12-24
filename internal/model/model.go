@@ -5,6 +5,7 @@
 package model
 
 import (
+	"slices"
 	"strconv"
 	"time"
 )
@@ -399,6 +400,10 @@ const HarnessOpenCode = "opencode"
 // on this Mac but starts none of them yet.
 const HarnessCodex = "codex"
 
+// HarnessAntigravity is the id of Antigravity's CLI, agy (from 1.6.3). attn
+// observes its sessions on this Mac but starts none of them yet.
+const HarnessAntigravity = "antigravity"
+
 // The harness capabilities attn gates on, as a node's handshake and the
 // daemon's status name them (internal/harness, Capabilities).
 const (
@@ -447,6 +452,22 @@ type HarnessStatus struct {
 	// Usage is where this harness's usage numbers come from, for one that
 	// meters its use; absent for Claude, whose status.usage is.
 	Usage *UsageSource `json:"usage,omitempty"`
+}
+
+// UnreadWords says that attn doesn't read the sessions of harness id, as the board
+// does; "" where it does, or where s doesn't list that harness.
+func (s Status) UnreadWords(id string) string {
+	i := slices.IndexFunc(s.Harnesses, func(h HarnessStatus) bool { return h.ID == id })
+	if i < 0 || slices.Contains(s.Harnesses[i].Capabilities, CapTranscripts) {
+		return ""
+	}
+	return "attn doesn't read " + s.Harnesses[i].Name + "'s sessions"
+}
+
+// UntoldWords says that attn can't tell whether it reads the sessions of harness id,
+// where err kept the daemon's status from it.
+func UntoldWords(id string, err error) string {
+	return "attn can't tell whether it reads " + HarnessWordsOf(id).Word + "'s sessions: " + err.Error()
 }
 
 // StoreInfo is how attn.db is doing.

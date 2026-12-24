@@ -1,0 +1,15 @@
+{
+ "artifactDirectoryPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000001-0000-4000-8000-3c28390d2911",
+ "conversationId": "00000001-0000-4000-8000-3c28390d2911",
+ "cwd": "/Users/you/agy-home/work",
+ "hookEventName": "PreInvocation",
+ "initialNumSteps": 1,
+ "invocationNum": 0,
+ "lastUserInput": "Ask me one multiple-choice question with your question tool: \"A or B?\". Then run the shell command `touch f1.txt`, then `touch f2.txt`, one at a time. Then say ok.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "00000001-0000-4000-8000-3c28390d2911",
+ "transcriptPath": "/Users/you/agy-home/gem/antigravity-cli/brain/00000001-0000-4000-8000-3c28390d2911/.system_generated/logs/transcript_full.jsonl",
+ "workspacePaths": [
+  "/Users/you/agy-home/work"
+ ]
+}

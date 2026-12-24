@@ -154,6 +154,28 @@ func TestCodexsWords(t *testing.T) {
 	}
 }
 
+// Antigravity's words, whose command isn't its id. attn doesn't claim that a
+// server of its serves a session with no window, nor a reason for not replying.
+func TestAntigravitysWords(t *testing.T) {
+	a := model.Agent{Harness: model.HarnessAntigravity, Cwd: "/p", SessionID: "s-1"}
+	w := model.HarnessWordsOf(model.HarnessAntigravity)
+	for _, tt := range []struct{ name, got, want string }{
+		{"its word", w.A(), "an Antigravity"},
+		{"picked up", strings.Join(a.PickUp(), " && "), "cd /p && agy --conversation s-1"},
+		{"why a fresh start exited", w.SeeWhy("/p", "s-1", true), "; to see why, run this in a terminal: cd /p && agy"},
+		{"where its hooks go", w.HooksIn, "Antigravity"},
+		{"what attn's hooks in it are called", w.Facts.HooksWord(), "plugin"},
+		{"what opens one no terminal shows", w.OpensUnshown(a).Command, ""},
+		{"why it can't be replied to", w.WhyNoReply("Antigravity"), "attn doesn't reply to Antigravity agents yet: reply in its own window"},
+		{"what to install", model.InstallWords(model.HarnessAntigravity), "install Antigravity's CLI (https://antigravity.google/cli)"},
+		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
 // Every harness in the table has what attn can't make up for it, its own id
 // and its own command.
 func TestTheTablesHarnesses(t *testing.T) {
@@ -170,8 +192,10 @@ func TestTheTablesHarnesses(t *testing.T) {
 			t.Errorf("%q looked up has the command %q, want %q", h.ID, got.Command, h.Command)
 		}
 	}
-	if !ids[model.HarnessClaude] || !ids[model.HarnessOpenCode] || !ids[model.HarnessCodex] {
-		t.Errorf("the table lacks Claude, OpenCode or Codex: %v", ids)
+	for _, id := range []string{model.HarnessClaude, model.HarnessOpenCode, model.HarnessCodex, model.HarnessAntigravity} {
+		if !ids[id] {
+			t.Errorf("the table lacks %s: %v", id, ids)
+		}
 	}
 }
 
@@ -203,7 +227,7 @@ var claudesAlone = map[string]string{
 
 // harnessFact matches what is one harness's alone: its name, or a command of
 // its or a key in it, as you type them.
-var harnessFact = regexp.MustCompile(`Claude|OpenCode|Codex|\b(claude|opencode|codex) (-|attach|agents|resume)|/clear`)
+var harnessFact = regexp.MustCompile(`Claude|OpenCode|Codex|Antigravity|\b(claude|opencode|codex|agy) (-|attach|agents|resume|login)|/clear`)
 
 // saidOfClaude are the strings elsewhere that only a Claude agent reaches: no
 // other harness's begins a second conversation in one process, that attn sees.

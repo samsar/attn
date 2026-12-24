@@ -60,7 +60,7 @@ func newUninstallCmd(d deps) *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "hooks",
-		Short: "Remove attn's hooks from Claude Code and Codex, and attn's plugin from OpenCode",
+		Short: "Remove attn's hooks from Claude Code and Codex, and attn's plugins from OpenCode and Antigravity",
 		Long: `Remove every attn hook from Claude Code's user settings, and nothing else:
 the file comes back byte for byte as it was before attn install hooks, with
 whatever changed in it since. attn's settings backups in the attn home are
@@ -69,7 +69,9 @@ removed when it finishes.
 Remove attn's plugin from OpenCode's config folder too, whether or not
 config.yaml enables OpenCode now: the files attn wrote, then the plugins
 folder its install made, once empty. attn's hooks come out of Codex's
-hooks.json likewise, and every other hook there stays where it was.`,
+hooks.json likewise, and every other hook there stays where it was. A
+plugin of attn's comes out of Antigravity (~/.gemini/config/plugins/attn),
+and a folder of that name that is anyone else's stays.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error { return uninstallHooks(d) },
 	})
@@ -107,6 +109,10 @@ func installHooks(d deps) error {
 	var failed []error
 	for _, k := range adapter.Kinds {
 		if !cfg.Runs(k.ID) {
+			continue
+		}
+		if held := model.HooksHeldWords(k.ID); held != "" {
+			fmt.Fprintln(d.stdout, held)
 			continue
 		}
 		s := siteHere(d, cfg, k, userHome)

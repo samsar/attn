@@ -1,0 +1,689 @@
+package antigravity
+
+import (
+	"cmp"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+)
+
+// onTurn puts an agy on conversation A a minute after it started, its turn
+// begun ten seconds ago, with last as the turn's last step.
+func onTurn(w *world, last ...written) *proc {
+	p := w.agy(100).holds(convA)
+	w.pass(time.Minute)
+	w.steps(convA, append([]written{at(w.now.Add(-10*time.Second), 0, stepPrompt, statusDone)}, last...)...)
+	w.summary(convA, row{status: summaryRunning, busy: true, title: "Fix the tests"})
+	return p
+}
+
+func TestWhatARunCarries(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepTool, statusWaiting, 1, 2, 9).calls("run_command"))
+		since := w.now
+		w.steps(convA, at(since.Add(-10*time.Second), 0, stepPrompt, statusDone), at(since, 1, stepTool, statusWaiting, 1, 2, 9).calls("run_command"))
+		w.pass(time.Second)
+		r := w.look().Runs[0]
+		want := node.Run{
+			Key: node.ProcessKey(100, p.Start), Harness: "antigravity", PID: 100, StartedAt: p.Start, Kind: model.KindInteractive,
+			Cwd: "/work", TTY: "/dev/ttys100", Terminal: model.TerminalGhostty, Conversation: node.Conversation{SessionID: convA, Title: "Fix the tests"},
+			Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: "approve run_command", ChangedAt: r.ChangedAt, By: node.ByPoll, Version: "1.6.4",
+			Pending: model.Pending{ID: r.Pending.ID, Kind: model.PendingApproval, Tool: "run_command", Since: r.ChangedAt},
+		}
+		if got, want := describe(r), describe(want); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+		if !r.ChangedAt.Equal(since) {
+			t.Errorf("changed at %v, want %v", r.ChangedAt, since)
+		}
+		if id := r.Pending.ID; id == "" || strings.Contains(id, convA[:8]) {
+			t.Errorf("pending id %q, want one that doesn't hold the conversation's", id)
+		}
+	})
+}
+
+// Before its first prompt an agy has no conversation, and waits for you. Its
+// folder is the process's.
+func TestBeforeTheFirstPrompt(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := w.agy(100)
+		r := w.look().Runs[0]
+		if said(r) != saysDone || r.Conversation.SessionID != "" || !r.ChangedAt.Equal(p.Start) || r.Cwd != "/work" || r.Version != "1.6.4" {
+			t.Errorf("%s on %q since %v in %q, version %q", said(r), r.Conversation.SessionID, r.ChangedAt, r.Cwd, r.Version)
+		}
+	})
+}
+
+// With no log of its own in agy's home, an agy isn't known to wait for its
+// first prompt: it may keep its files elsewhere.
+func TestAnAgyWithAnotherHome(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := w.agy(100, "--gemini_dir", "/elsewhere")
+		p.open = []platform.OpenFile{{Path: "/elsewhere/antigravity-cli/log/cli-20261224_1.log", Write: true}, {Path: "/elsewhere/antigravity-cli/presence/" + convA + ".lock", Write: true}}
+		if got := w.says(); got != "unknown | "+unknownLog {
+			t.Errorf("says %q", got)
+		}
+	})
+}
+
+// A folder of agy's reached by a link is still agy's.
+func TestAHomeThroughALink(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		link := t.TempDir() + "/gemini"
+		if err := os.Symlink(w.home, link); err != nil {
+			t.Fatal(err)
+		}
+		w.cfg.Home = link
+		w.restart()
+		onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		if got := w.says(); got != saysBusy {
+			t.Errorf("says %q, want %q", got, saysBusy)
+		}
+	})
+}
+
+// Told to go on with its last conversation, an agy isn't idle while it opens it.
+func TestGoingOnWithTheLastConversation(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100, "-c")
+		if got := w.says(); got != "unknown | "+unknownOpening {
+			t.Errorf("as it starts it says %q", got)
+		}
+		w.pass(time.Minute)
+		if got := w.says(); got != saysDone {
+			t.Errorf("with none to go on with it says %q", got)
+		}
+	})
+}
+
+// A /clear moves an agy to a new conversation at once, which waits for its
+// first prompt.
+func TestClear(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		w.says()
+		p.holds(convB)
+		w.steps(convB)
+		if got := w.says(); got != "unknown | "+unknownMaking {
+			t.Errorf("before agy lists it: %q", got)
+		}
+		w.summary(convB, row{status: summaryIdle})
+		r := w.look().Runs[0]
+		if said(r) != saysDone || r.Conversation.SessionID != convB {
+			t.Errorf("says %q on %q, want %q on B", said(r), r.Conversation.SessionID, saysDone)
+		}
+	})
+}
+
+// A file agy only reads isn't one it holds: another's lock, or another's log.
+func TestFilesOnlyRead(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		lock, log := w.path(locksDir, convB+lockEnd), w.path(logDir, "cli-20261224_999999.log")
+		w.write(lock, "")
+		w.newLog(log, "1.6.3")
+		p.open = append(p.open, platform.OpenFile{Path: lock}, platform.OpenFile{Path: log})
+		r := w.look().Runs[0]
+		if said(r) != saysBusy || r.Conversation.SessionID != convA || r.Version != "1.6.4" {
+			t.Errorf("says %q on %q, version %q", said(r), r.Conversation.SessionID, r.Version)
+		}
+	})
+}
+
+// An agy can start itself anew in its own process, with other arguments.
+func TestAnAgyStartedAnew(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := w.agy(100)
+		w.look()
+		p.argv = []string{"agy", "--conversation", convA}
+		if got := w.says(); got != "unknown | "+unknownUnheld {
+			t.Errorf("says %q", got)
+		}
+		p.argv = []string{"agy", "server", "run"}
+		if obs := w.look(); len(obs.Runs) != 0 {
+			t.Errorf("a server is a run: %q", said(obs.Runs[0]))
+		}
+	})
+}
+
+func TestTwoLocks(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100).holds(convA, convB)
+		if got := w.says(); got != "unknown | "+unknownMany {
+			t.Errorf("says %q", got)
+		}
+	})
+}
+
+// On the shared server, or while one runs, an agy without a lock is unknown.
+// One that holds its own is read as ever, and the server is no run.
+func TestASharedServer(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		server func(w *world)
+	}{
+		{"started as one", func(w *world) { w.agy(200, "server", "run").TTY = "" }},
+		{"started as one in a terminal", func(w *world) { w.agy(200, "server", "run").holds(convC) }},
+		{"one agy starts by itself", func(w *world) { w.agy(200).holds(convC).TTY = "" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				w.agy(101).shows(convC)
+				w.agy(102)
+				tt.server(w)
+				got := w.saying()
+				unknown := "unknown | " + unknownServer
+				if len(got) != 3 || got[100] != saysBusy || got[101] != unknown || got[102] != unknown {
+					t.Errorf("%v", got)
+				}
+				w.end(200)
+				w.look()
+				if got := w.saying(); got[102] != saysDone {
+					t.Errorf("once the server has gone, a new agy says %q", got[102])
+				}
+			})
+		})
+	}
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100, "--server")
+		if got := w.says(); got != "unknown | "+unknownServer {
+			t.Errorf("one told to use a server says %q", got)
+		}
+	})
+}
+
+// What a look says is gone counts at the second look in a row that says so. One
+// that failed says neither.
+func TestTwoLooksInARow(t *testing.T) {
+	type step struct {
+		do   func(w *world, p *proc)
+		want string
+	}
+	nothing := func(_ *world, p *proc) { p.closes(convA) }
+	again := func(_ *world, p *proc) { p.openErr = nil; p.reopens(convA) }
+	fails := func(_ *world, p *proc) { p.openErr = errors.New("no such luck") }
+	works := func(_ *world, p *proc) { p.openErr = nil }
+	gone := func(w *world, _ *proc) { w.end(100) }
+	back := func(w *world, p *proc) { w.procs[100] = p }
+	unread := func(w *world, _ *proc) { w.infoErr = errors.New("no such luck") }
+	read := func(w *world, _ *proc) { w.infoErr = nil }
+	unlisted := func(w *world, _ *proc) { w.listErr = errors.New("no such luck") }
+	listed := func(w *world, _ *proc) { w.listErr = nil }
+	const ended, failed = "ended", "failed"
+	unheld := "unknown | " + unknownUnheld
+	for _, tt := range []struct {
+		name  string
+		steps []step
+	}{
+		{"nothing open once", []step{{nothing, saysBusy}, {again, saysBusy}, {nothing, saysBusy}, {again, saysBusy}}},
+		{"nothing open twice", []step{{nothing, saysBusy}, {nothing, unheld}}},
+		{"nothing open, a failed look, nothing open", []step{{nothing, saysBusy}, {fails, saysBusy}, {works, saysBusy}, {works, unheld}}},
+		{"no such process once", []step{{gone, saysBusy}, {back, saysBusy}, {gone, saysBusy}, {back, saysBusy}}},
+		{"no such process twice", []step{{gone, saysBusy}, {gone, ended}}},
+		{"no such process, one that can't be asked about, no such process", []step{{gone, saysBusy}, {unread, saysBusy}, {read, saysBusy}, {read, ended}}},
+		{"no such process, no list at all, no such process", []step{{gone, saysBusy}, {unlisted, failed}, {listed, saysBusy}, {listed, ended}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				if got := w.says(); got != saysBusy {
+					t.Fatalf("at first it says %q", got)
+				}
+				for i, s := range tt.steps {
+					s.do(w, p)
+					obs, err := w.a.Observe(t.Context())
+					got := failed
+					switch {
+					case err != nil:
+					case len(obs.Runs) == 0:
+						got = ended
+						if _, ok := obs.Exits[node.ProcessKey(100, p.Start)]; !ok {
+							t.Errorf("look %d says nothing of how it ended", i)
+						}
+					default:
+						got = said(obs.Runs[0])
+						if id := obs.Runs[0].Conversation.SessionID; id != convA {
+							t.Errorf("look %d: on %q, want A", i, id)
+						}
+					}
+					if got != s.want {
+						t.Errorf("look %d says %q, want %q", i, got, s.want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// An agy that a look missed, and that the next one finds but can't read, is the
+// agent it was, until it is read again or has gone: what is known of it goes by its
+// pid and start. Another process under its pid is another agent, or none that can
+// be read yet, and the agy has ended.
+func TestAMissedAgyThatCantBeRead(t *testing.T) {
+	no := errors.New("no such luck")
+	for name, fail := range map[string]func(p *proc, err error){
+		"its arguments":  func(p *proc, err error) { p.argsErr = err },
+		"its terminal":   func(p *proc, err error) { p.placeErr = err },
+		"its open files": func(p *proc, err error) { p.openErr = err },
+		"its program":    func(p *proc, err error) { p.Comm, p.exeErr = "gravity", err },
+		"all of it":      func(p *proc, err error) { p.argsErr, p.placeErr, p.openErr, p.exeErr = err, err, err, err },
+	} {
+		// missed is an agy at work, which the last look missed.
+		missed := func(t *testing.T, w *world) (*proc, node.Run) {
+			p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+			was := w.look().Runs[0]
+			if said(was) != saysBusy || was.TTY != p.TTY || was.Conversation.SessionID != convA {
+				t.Fatalf("at first: %q in %s on %q", said(was), was.TTY, was.Conversation.SessionID)
+			}
+			w.end(p.PID)
+			w.pass(2 * time.Second)
+			isStill(t, "missed", w.look(), was, saysBusy)
+			w.pass(2 * time.Second)
+			return p, was
+		}
+		t.Run(name+", for a while", func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p, was := missed(t, w)
+				seen := w.now.Add(-4 * time.Second)
+				w.procs[p.PID] = p
+				fail(p, no)
+				unread := saysBusy
+				if p.openErr != nil {
+					unread = "unknown | " + lastSeen(unknownFiles, seen)
+				}
+				isStill(t, "unread", w.look(), was, saysBusy)
+				for range 10 {
+					w.pass(2 * time.Second)
+					isStill(t, "still unread", w.look(), was, unread)
+				}
+				w.end(p.PID)
+				isStill(t, "missed again", w.look(), was, unread)
+				w.procs[p.PID] = p
+				isStill(t, "unread again", w.look(), was, unread)
+				fail(p, nil)
+				isStill(t, "read again", w.look(), was, saysBusy)
+				w.end(p.PID)
+				w.look()
+				if obs := w.look(); len(obs.Runs) != 0 || len(obs.Exits) != 1 {
+					t.Errorf("gone: %d runs, exits %v", len(obs.Runs), obs.Exits)
+				}
+			})
+		})
+		t.Run(name+", its pid another's", func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p, was := missed(t, w)
+				fail(w.agy(p.PID), no)
+				obs := w.look()
+				if len(obs.Exits) != 1 || obs.Exits[was.Key] == "" {
+					t.Errorf("the agy that was there: exits %v", obs.Exits)
+				}
+				for _, r := range obs.Runs {
+					if r.Key == was.Key || r.Conversation.SessionID == convA {
+						t.Errorf("the other is taken for it: %s on %q", r.Key, r.Conversation.SessionID)
+					}
+				}
+			})
+		})
+	}
+}
+
+// isStill fails t unless obs has one agent, was, in its terminal and on its
+// conversation, that says so, and none that ended.
+func isStill(t *testing.T, when string, obs harness.Observation, was node.Run, says string) {
+	t.Helper()
+	if len(obs.Runs) != 1 || len(obs.Exits) != 0 {
+		t.Fatalf("%s: %d runs, exits %v", when, len(obs.Runs), obs.Exits)
+	}
+	r := obs.Runs[0]
+	if r.Key != was.Key || !r.StartedAt.Equal(was.StartedAt) || r.TTY != was.TTY || r.Conversation.SessionID != was.Conversation.SessionID || said(r) != says {
+		t.Errorf("%s: %s in %s on %q says %q; want %s in %s on %q, %q", when, r.Key, r.TTY, r.Conversation.SessionID, said(r), was.Key, was.TTY, was.Conversation.SessionID, says)
+	}
+}
+
+// A lock lost for good, with nothing to say which conversation the agy is on,
+// leaves it with none: unknown, not waiting for a first prompt.
+func TestALockLost(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		w.newLog(p.log, "1.6.4")
+		w.look()
+		p.closes(convA)
+		w.look()
+		r := w.look().Runs[0]
+		if said(r) != "unknown | "+unknownLock || r.Conversation.SessionID != "" {
+			t.Errorf("says %q on %q", said(r), r.Conversation.SessionID)
+		}
+	})
+}
+
+// Another process under its pid, or another program in its place, is seen, not
+// missed: the agy has ended at that look.
+func TestAnEndSeenAtOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		do   func(w *world, p *proc)
+	}{
+		{"its pid is another agy's", func(w *world, _ *proc) { w.agy(100, "-p", "hi").TTY = "" }},
+		{"its pid is another program's", func(w *world, _ *proc) { p := w.agy(100); p.Comm, p.exe = "vim", "/usr/bin/vim" }},
+		{"it runs another program", func(_ *world, p *proc) { p.Comm, p.exe = "zsh", "/bin/zsh" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				key := node.ProcessKey(100, p.Start)
+				w.look()
+				w.pass(time.Minute)
+				tt.do(w, p)
+				obs := w.look()
+				if len(obs.Runs) != 0 || obs.Exits[key] == "" {
+					t.Errorf("%d runs, exits %v", len(obs.Runs), obs.Exits)
+				}
+			})
+		})
+	}
+}
+
+// An agy that died leaves its database's WAL and no word of its end, but another
+// agy on the conversation takes the WAL away. One that ended in order says so,
+// on a quit and a closed terminal alike, and leaves the WAL only where another
+// had the database open just then, as attn's reads do.
+func TestHowAnAgyEnded(t *testing.T) {
+	ends := func(w *world) map[string]model.Exit {
+		w.end(100)
+		w.look()
+		return w.look().Exits
+	}
+	for _, tt := range []struct {
+		name string
+		do   func(w *world)
+		want model.Exit
+	}{
+		{"killed", func(*world) {}, model.ExitVanished},
+		{"closed", func(w *world) { w.closeDB(convA) }, model.ExitClosed},
+		{"closed, its database open elsewhere", func(w *world) {
+			p := w.procs[100]
+			w.write(p.log, strings.Repeat("before\n", 200<<10))
+			p.ends()
+			w.write(p.log, strings.Repeat("after\n", 10<<10))
+		}, model.ExitClosed},
+		{"killed, the same words in a prompt", func(w *world) { w.write(w.procs[100].log, "say ] Language server shutting down\n") }, model.ExitVanished},
+		{"killed, a line of agy's that says more", func(w *world) { w.procs[100].logs("server.go:1", "Language server shutting down idle workers") }, model.ExitVanished},
+		{"killed, its log gone", func(w *world) {
+			w.look()
+			if err := os.Remove(w.procs[100].log); err != nil {
+				w.t.Fatal(err)
+			}
+		}, ""},
+		{"killed, another agy on its conversation", func(w *world) {
+			w.agy(101, "--conversation", convA).opens(convA)
+			w.closeDB(convA) // it takes the WAL away
+		}, model.ExitVanished},
+		{"closed, another agy on its conversation", func(w *world) {
+			w.agy(101, "--conversation", convA).opens(convA)
+			w.procs[100].ends()
+		}, model.ExitClosed},
+		{"its database can't be looked at", func(w *world) { w.look(); w.statErr = errors.New("no such luck") }, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				w.look()
+				tt.do(w)
+				if got := ends(w)[node.ProcessKey(100, p.Start)]; got != tt.want {
+					t.Errorf("exit %q, want %q", got, tt.want)
+				}
+			})
+		})
+	}
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100)
+		w.look()
+		if got := ends(w); len(got) != 0 {
+			t.Errorf("one that never had a conversation: %v, want nothing said", got)
+		}
+	})
+}
+
+// A title is agy's own. The folder is the process's, else the one agy lists.
+func TestTheFolder(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		w.summary(convA, row{status: summaryRunning, folders: `["file:///projects/a%20b","file:///other"]`})
+		p.dir = ""
+		if got := w.look().Runs[0].Cwd; got != "/projects/a b" {
+			t.Errorf("in %q, want the folder agy lists", got)
+		}
+		p.dir = "/moved"
+		if got := w.look().Runs[0].Cwd; got != "/moved" {
+			t.Errorf("in %q, want the process's", got)
+		}
+		p.dir = ""
+		if got := w.look().Runs[0].Cwd; got != "/moved" {
+			t.Errorf("in %q, want the process's as last seen", got)
+		}
+	})
+}
+
+// The version is the one the agy runs, as its log says, whatever is installed
+// since.
+func TestTheVersionAnAgyRuns(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		p.exe = "/opt/agy.1798086561585268000.old"
+		w.newLog(p.log, "1.6.3")
+		if got := w.look().Runs[0].Version; got != "1.6.3" {
+			t.Errorf("version %q, want 1.6.3", got)
+		}
+	})
+}
+
+// A subagent's waits, work and unreadable steps are its agent's.
+func TestSubagents(t *testing.T) {
+	reply := func(w *world) written { return at(w.now.Add(-5*time.Second), 1, stepReply, statusDone, 8, 3) }
+	for _, tt := range []struct {
+		name string
+		set  func(w *world)
+		want string
+		work int
+		left bool
+	}{
+		{"one waits for approval", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, saysApproval, 0, false},
+		{"one's approval gave up unanswered, and it goes on", func(w *world) {
+			w.steps(convB, at(w.now.Add(-time.Second), 1, stepTool, statusError, 1, 2, 9, 2, 7).calls("run_command"), at(w.now, 2, stepReply, statusGenerating))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, "running | " + detailBackground, 1, false},
+		{"the same, just given up", func(w *world) {
+			w.steps(convB, at(w.now, 1, stepTool, statusError, 1, 2, 9, 2, 7).calls("run_command"))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, "running | " + detailBackground, 1, false},
+		{"one's own subagent asks", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusDone))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+			w.steps(convC, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusWaiting).calls("ask_question"))
+			w.summary(convC, row{parent: convB, status: summaryRunning})
+		}, saysQuestion, 1, false},
+		{"one listed as idle waits, its database open", func(w *world) {
+			w.steps(convB, at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+			w.summary(convB, row{parent: convA, status: summaryIdle})
+			w.procs[100].opens(convB)
+		}, saysApproval, 0, false},
+		{"two work on after the turn", func(w *world) {
+			for _, id := range []string{convB, convC} {
+				w.steps(id, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepReply, statusGenerating))
+				w.summary(id, row{parent: convA, status: summaryRunning})
+			}
+		}, "running | " + detailBackground, 2, false},
+		{"one is about to begin", func(w *world) { w.summary(convB, row{parent: convA, status: summaryRunning}) }, "running | " + detailBackground, 1, false},
+		{"one has finished", func(w *world) {
+			w.steps(convB, at(w.now.Add(-5*time.Second), 0, stepReply, statusDone, 8, 3))
+			w.summary(convB, row{parent: convA, status: summaryIdle})
+			w.procs[100].opens(convB)
+		}, saysDone, 0, false},
+		{"a command runs on, and no subagent", func(w *world) {
+			w.summary(convA, row{status: summaryIdle, busy: true})
+		}, saysDone, 0, true},
+		{"a turn just over, agy's list behind", func(w *world) {
+			w.steps(convA, at(w.now, 1, stepReply, statusDone, 8, 3))
+			w.summary(convA, row{status: summaryRunning, busy: true})
+		}, saysBusy, 0, false},
+		{"one can't be read", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepReply, statusGenerating))
+			w.exec(stepsName(convB), "PRAGMA user_version = 9")
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, "unknown | " + unknownAgent, 0, false},
+		{"one has a status attn doesn't know", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepTool, 10))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, "unknown | " + unknownAgent, 0, false},
+		{"an earlier process left one waiting", func(w *world) {
+			w.steps(convB, at(w.now.Add(-time.Hour), 0, stepTool, statusWaiting).calls("run_command"))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, saysDone, 0, false},
+		{"another conversation's waits", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepTool, statusWaiting).calls("run_command"))
+			w.summary(convB, row{parent: convD, status: summaryRunning})
+		}, saysDone, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w)
+				w.steps(convA, at(w.now.Add(-10*time.Second), 0, stepPrompt, statusDone), reply(w))
+				w.summary(convA, row{status: summaryIdle})
+				tt.set(w)
+				r := w.look().Runs[0]
+				if said(r) != tt.want || r.Work.Subagents != tt.work || r.ShellLeft != tt.left || r.Background != (tt.want == "running | "+detailBackground) {
+					t.Errorf("says %q, %d subagents, a command left: %v, background: %v", said(r), r.Work.Subagents, r.ShellLeft, r.Background)
+				}
+			})
+		})
+	}
+}
+
+// While an agent waits on you itself, what its subagents do doesn't hide it,
+// and a subagent that can't be read doesn't either.
+func TestAnAgentsOwnWaitComesFirst(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		onTurn(w, at(w.now, 1, stepTool, statusWaiting).calls("ask_question"))
+		w.steps(convB, at(w.now, 0, stepTool, 10))
+		w.summary(convB, row{parent: convA, status: summaryRunning})
+		if got := w.says(); got != saysQuestion {
+			t.Errorf("says %q", got)
+		}
+	})
+}
+
+func TestMoreSubagentsThanAreRead(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		onTurn(w, at(w.now, 1, stepReply, statusDone))
+		for i := range maxChildren + 1 {
+			w.summary(strings.Replace(convB, "0000000b", "f"+string(rune('a'+i%26))+string(rune('a'+i/26))+"00000", 1), row{parent: convA, status: summaryRunning})
+		}
+		if got := w.says(); got != "unknown | "+unknownAgents {
+			t.Errorf("says %q", got)
+		}
+	})
+}
+
+// Only the agy whose files or databases can't be read is unknown, and says why.
+// Its conversation stays, and nothing of it goes into the log.
+func TestWhatCantBeRead(t *testing.T) {
+	const luck = "no such luck"
+	for _, tt := range []struct {
+		name string
+		do   func(w *world, p *proc)
+		// first and second are what the next two looks say.
+		first, second string
+	}{
+		{"its open files", func(_ *world, p *proc) { p.openErr = errors.New(luck) }, saysBusy, "unknown | " + unknownFiles + " (last seen at "},
+		{"its database is locked", func(w *world, _ *proc) { w.lockDB(convA) }, "unknown | " + unknownLocked, ""},
+		{"its database is another version's", func(w *world, _ *proc) { w.exec(stepsName(convA), "PRAGMA user_version = 2") }, "unknown | unknown: agy keeps it in a way attn doesn't know: version 2 of steps, where attn knows 1", ""},
+		{"its database has no status", func(w *world, _ *proc) {
+			w.exec(stepsName(convA), "DROP INDEX idx_steps_status")
+			w.exec(stepsName(convA), "ALTER TABLE steps RENAME COLUMN status TO state")
+		}, "unknown | unknown: agy keeps it in a way attn doesn't know: steps has no status", ""},
+		{"its database has gone", func(w *world, _ *proc) { w.dropDB(convA) }, "unknown | " + unknownMaking, ""},
+		{"its database is being made", func(w *world, _ *proc) {
+			w.dropDB(convA)
+			w.write(w.path(stepsName(convA)), "")
+		}, "unknown | " + unknownMaking, ""},
+		{"its database is no database", func(w *world, _ *proc) {
+			w.dropDB(convA)
+			w.write(w.path(stepsName(convA)), strings.Repeat("not a database ", 100))
+		}, "unknown | " + unknownRead, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				w.agy(101)
+				w.look()
+				tt.do(w, p)
+				for i, want := range []string{tt.first, cmp.Or(tt.second, tt.first)} {
+					obs := w.look()
+					if len(obs.Runs) != 2 || said(obs.Runs[1]) != saysDone {
+						t.Fatalf("look %d: %d runs, the other says %q", i, len(obs.Runs), said(obs.Runs[1]))
+					}
+					r := obs.Runs[0]
+					if got := said(r); !strings.HasPrefix(got, want) || r.Conversation.SessionID != convA {
+						t.Errorf("look %d says %q on %q, want %q on A", i, got, r.Conversation.SessionID, want)
+					}
+				}
+				if log := w.log.String(); strings.Contains(log, convA) || strings.Contains(log, w.home) {
+					t.Errorf("the log names the conversation:\n%s", log)
+				}
+			})
+		})
+	}
+}
+
+// Without the summaries only what waits on you is sure: they say whether a turn
+// or a subagent runs.
+func TestWithoutTheSummaries(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		do   func(w *world)
+	}{
+		{"locked", func(w *world) { w.lockDB(summaries) }},
+		{"of another version", func(w *world) { w.exec(summaries, "PRAGMA user_version = 4") }},
+		{"not made", func(w *world) { w.dropDB(summaries) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w, at(w.now, 1, stepReply, statusDone))
+				tt.do(w)
+				if got := w.says(); got != "unknown | "+unknownList {
+					t.Errorf("a finished turn says %q", got)
+				}
+				w.steps(convA, at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+				if got := w.says(); got != saysApproval {
+					t.Errorf("a wait says %q", got)
+				}
+			})
+		})
+	}
+}
+
+// Nothing agy or its user wrote comes out of an observation but the title.
+func TestNothingElseComesOut(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, at(w.now, 1, stepTool, statusWaiting).calls("run_command"), at(w.now, 2, stepError, statusDone))
+		p.argv = append(p.argv, "-i", "PLANTED-prompt")
+		p.logs("x.go:1", "PLANTED-log")
+		w.steps(convB, at(w.now, 0, stepTool, 10))
+		w.summary(convB, row{parent: convA, status: summaryRunning})
+		out := describe(w.look().Runs[0]) + w.log.String()
+		if strings.Contains(out, "PLANTED") {
+			t.Errorf("a planted word came out:\n%s", out)
+		}
+	})
+}

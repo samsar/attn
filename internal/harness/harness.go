@@ -138,6 +138,11 @@ type Rules struct {
 	// ends (Codex's rollouts), so a run whose hooks go quiet goes by it.
 	// Otherwise nothing is known of what such a run does.
 	RecordsTurns bool
+	// RecordsWork means a run that the harness's record shows running for its
+	// background work alone (node.Run.Background) is at work, as when a subagent
+	// goes on after its turn. Otherwise (Claude) only a shell command is left of
+	// the turn, which is done.
+	RecordsWork bool
 }
 
 // Listens is a harness that hears each of its hook events before the node

@@ -359,6 +359,7 @@ func TestHookReplies(t *testing.T) {
 		{"claude, alone", nil, "Stop", ""},
 		{"claude, named", []string{"claude"}, "Stop", ""},
 		{"opencode", []string{"opencode"}, "event", ""},
+		{"antigravity", []string{"antigravity"}, "Stop", "{}\n"},
 	} {
 		for _, tt := range failingHooks {
 			t.Run(h.name+"/"+tt.name, func(t *testing.T) {

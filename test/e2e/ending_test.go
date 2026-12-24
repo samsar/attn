@@ -33,8 +33,8 @@ func TestDoneEndsHostedClaude(t *testing.T) {
 		t.Skipf("no tmux to test with: %v", err)
 	}
 	bin := buildAttn(t)
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	configDir, hostedDir, projects := t.TempDir(), t.TempDir(), t.TempDir()
 	yours := startHelper(t, self)
 	mine := session{pid: yours.Process.Pid, cwd: filepath.Join(projects, "yours"), name: "e2e yours", sessionID: "00000000-0000-4000-8000-0000000000aa", status: "idle"}

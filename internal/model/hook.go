@@ -182,7 +182,11 @@ type UnmatchedHooks struct {
 	UnknownSession int `json:"unknown_session"`
 	// NoSession: it named no session and no readable process.
 	NoSession int `json:"no_session"`
+	// NoProcess: it named no process of the harness's, in a harness whose events
+	// go by that alone, whatever session it named: one of a headless copy, or of
+	// a server its sessions share.
+	NoProcess int `json:"no_process,omitempty"`
 }
 
 // Total counts all lost hook events.
-func (u UnmatchedHooks) Total() int { return u.AfterEnd + u.UnknownSession + u.NoSession }
+func (u UnmatchedHooks) Total() int { return u.AfterEnd + u.UnknownSession + u.NoSession + u.NoProcess }

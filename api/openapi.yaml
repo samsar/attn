@@ -6482,13 +6482,14 @@ components:
           description: Spool lines attn couldn't read.
         quiet:
           type: integer
-          description: Agents whose hooks went quiet (a turn began that no hook reported), which show as unknown.
+          description: Agents whose hooks went quiet (a turn began that no hook reported). They show as unknown, but for a harness whose own records say how each turn goes.
         unmatched:
           type: object
           description: >-
             Hook events attn took in and couldn't link to a session it shows, by why; each was
-            lost. An event goes to its run by the hook's process, or else by its session id; one
-            attn knows no run for waits up to 30 s for a poll that shows one.
+            lost. An event goes to its run by the hook's process, or else by its session id, but
+            for a harness that goes by the process alone; one attn knows no run for waits up to
+            30 s for a poll that shows one.
           required: [after_end, unknown_session, no_session]
           properties:
             after_end:
@@ -6504,6 +6505,12 @@ components:
             no_session:
               type: integer
               description: It named no session and no process attn could read.
+            no_process:
+              type: integer
+              description: >-
+                No process of the harness's own was seen to run its hook, for a harness whose events
+                go to a run by that alone, whatever session they name, as one of a server its
+                sessions share isn't; absent for 0.
         reporting:
           type: object
           description: How many of the harness's own processes report through attn's plugin, alive as the node last looked, for a harness whose hooks are a plugin inside them (OpenCode's servers and TUIs); absent for any other.

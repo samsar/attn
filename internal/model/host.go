@@ -497,6 +497,10 @@ func (h Host) HooksWords(hh HostHarness) string {
 	switch {
 	case hh.HooksWaiting != "" && !hh.Hooks:
 		return HooksWaitingWords(hh.ID, hh.HooksWaiting)
+	case facts.HooksHeld != "" && !hh.Hooks:
+		return HooksHeldWords(hh.ID)
+	case facts.Polled && facts.Plugin && !hh.Hooks && h.Kind == HostKindLocal:
+		return what + " not there: attn install hooks puts it there"
 	case facts.Polled && hh.Hooks:
 		return what + " there"
 	case facts.Polled && h.Kind == HostKindLocal:

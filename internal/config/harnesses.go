@@ -26,11 +26,11 @@ type Harness struct {
 	// BinEnv, a variable of attn's, nor config.yaml's path: says where it is.
 	Command string
 	BinEnv  string
-	// HomeEnv is its own variable for the folder it keeps its things in, and
-	// Home that folder below the user's home where the variable is unset. Both
-	// are empty for one whose folders its adapter finds. config.yaml doesn't
-	// set it: the harness's sessions, which don't read config.yaml, wouldn't
-	// follow.
+	// HomeEnv is its own variable for the folder it keeps its things in, empty
+	// for one that has none, and Home that folder below the user's home where no
+	// variable says otherwise, empty for one whose folders its adapter finds.
+	// config.yaml doesn't set it: the harness's sessions, which don't read
+	// config.yaml, wouldn't follow.
 	HomeEnv string
 	Home    string
 	// Always means attn runs it whatever config.yaml says; any other runs, here
@@ -48,6 +48,8 @@ const (
 	OpenCodeBinEnv = "ATTN_OPENCODE_BIN"
 	CodexBinEnv    = "ATTN_CODEX_BIN"
 	CodexHomeEnv   = "CODEX_HOME"
+
+	AntigravityBinEnv = "ATTN_AGY_BIN"
 )
 
 // Known are the harnesses attn runs, in the order it names them. Only a test
@@ -56,6 +58,7 @@ var Known = []Harness{
 	{ID: model.HarnessClaude, Command: "claude", BinEnv: ClaudeBinEnv, HomeEnv: ClaudeHomeEnv, Home: ".claude", Always: true, Example: "~/.local/bin/claude"},
 	{ID: model.HarnessOpenCode, Command: "opencode", BinEnv: OpenCodeBinEnv, Example: "/opt/homebrew/bin/opencode"},
 	{ID: model.HarnessCodex, Command: "codex", BinEnv: CodexBinEnv, HomeEnv: CodexHomeEnv, Home: ".codex", Example: "~/.local/bin/codex"},
+	{ID: model.HarnessAntigravity, Command: "agy", BinEnv: AntigravityBinEnv, Home: ".gemini", Example: "~/.local/bin/agy"},
 }
 
 // KnownHarnesses returns the ids of the harnesses attn runs, in order.
@@ -159,10 +162,13 @@ func (h Harnesses) install(k Harness, getenv func(string) string, userHome strin
 	case path != "":
 		in.Path, in.PathFrom = expandHome(path, userHome), FromConfig
 	}
-	if k.HomeEnv == "" {
+	if k.Home == "" {
 		return in
 	}
 	in.Home = filepath.Join(userHome, k.Home)
+	if k.HomeEnv == "" {
+		return in
+	}
 	if dir := getenv(k.HomeEnv); dir != "" {
 		in.Home, in.HomeFrom = dir, k.HomeEnv
 	}

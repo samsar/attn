@@ -1,0 +1,232 @@
+// Package antigravity is attn's adapter for Antigravity's CLI, agy: it finds
+// the agys running in terminals and says what each is doing. Each holds its
+// session itself, so a run is a process. The conversation it is on comes from
+// the files it holds open (observe.go), what that conversation is doing from
+// agy's own databases, read-only (db.go, step.go, status.go), and its hooks
+// (hooks.go) say the start and the end of a turn at once. It starts no agy but
+// to ask for its version (version.go), and never opens a file that holds a
+// sign-in or a token.
+package antigravity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/looks"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/terminal/locate"
+)
+
+// ID is Antigravity's harness id.
+const ID = "antigravity"
+
+// Name is Antigravity's display name.
+const Name = "Antigravity"
+
+var (
+	_ harness.Harness   = (*Adapter)(nil)
+	_ harness.Hooked    = (*Adapter)(nil)
+	_ harness.Versioned = (*Adapter)(nil)
+)
+
+// Config configures an Adapter. The function fields are test seams; New
+// fills in the real ones when nil.
+type Config struct {
+	// Bin is agy's executable (ATTN_AGY_BIN, else config.yaml's path:); empty
+	// looks it up on PATH.
+	Bin string
+	// Home is the folder agy keeps everything in, ~/.gemini unless it is told
+	// otherwise (--gemini_dir). An agy that uses another is unknown.
+	Home string
+	// UID is the user whose agys are looked at.
+	UID int
+
+	LookPath  func(string) (string, error)
+	Processes func() ([]platform.Proc, error)
+	ProcInfo  func(int) (platform.Proc, error)
+	ProcArgs  func(int) ([]string, error)
+	// ProcExe, ProcDir and OpenFiles ask the volumes that hold the files, as
+	// does LookPath, so each is called through a looks.Looks.
+	ProcExe   func(int) (string, error)
+	ProcDir   func(int) (string, error)
+	OpenFiles func(int) ([]platform.OpenFile, error)
+	// Stat looks at agy's folders and files, and at its executable, by one too.
+	Stat func(string) (fs.FileInfo, error)
+	// Locate finds a process's tty and terminal app.
+	Locate func(int) (locate.Place, error)
+	// Run runs agy to ask its version (procutil.Run).
+	Run func(context.Context, procutil.Cmd) ([]byte, error)
+	Now func() time.Time
+	Log *slog.Logger
+	// Statements, for tests, sees each database statement run.
+	Statements func(query string)
+
+	// lookLimit and observeLimit bound the calls that can hang (observe.go);
+	// zero means the constants there.
+	lookLimit, observeLimit time.Duration
+}
+
+// Adapter is agy behind the harness interface. Observe is called at each
+// poll, the rest from anywhere.
+type Adapter struct {
+	cfg      Config
+	db       reader
+	versions *versions
+	plugin   plugin
+	// programs, files and reads bound the calls that can hang, apart, so that
+	// one kind stuck doesn't stop the others: which file a process runs, what
+	// it holds open, and what agy keeps on disk. path and hooks have their own.
+	programs, files, reads *looks.Looks
+	path                   kept[string]
+	hooks                  kept[bool]
+
+	// observing guards what one observation leaves the next.
+	observing sync.Mutex
+	// agys are agy's processes at the last look, by key. ran is what the user's
+	// other processes were found to run, by pid.
+	agys map[string]*agy
+	ran  map[int]program
+	// passing are the agys the last look left out as another's own (isPassing).
+	passing map[string]bool
+	// visits is when each agy was last on a conversation (meet), and began when this
+	// adapter was made.
+	visits map[visit]visited
+	began  time.Time
+	// list tells of the looks at agy's list of conversations, and unread of the
+	// agys whose command line or terminal couldn't be read.
+	list, unread trouble
+}
+
+// kept is an answer asked for each time, and the last one there was for when
+// none comes.
+type kept[T any] struct {
+	looks *looks.Looks
+
+	mu      sync.Mutex // held while it asks, so that it asks once at a time
+	last    T
+	trouble trouble
+}
+
+func (k *kept[T]) ask(ctx context.Context, log *slog.Logger, what string, call func() (T, error)) T {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	got, err := looks.Do(ctx, k.looks, what, call)
+	k.trouble.note(log, what, err)
+	if !looks.Unanswered(err) {
+		k.last = got
+	}
+	return k.last
+}
+
+// New returns an adapter for cfg.
+func New(cfg Config) *Adapter {
+	if cfg.LookPath == nil {
+		cfg.LookPath = exec.LookPath
+	}
+	if cfg.Processes == nil {
+		cfg.Processes = platform.Processes
+	}
+	if cfg.ProcInfo == nil {
+		cfg.ProcInfo = platform.ProcInfo
+	}
+	if cfg.ProcArgs == nil {
+		cfg.ProcArgs = platform.ProcArgs
+	}
+	if cfg.ProcExe == nil {
+		cfg.ProcExe = platform.ProcExe
+	}
+	if cfg.ProcDir == nil {
+		cfg.ProcDir = platform.ProcDir
+	}
+	if cfg.OpenFiles == nil {
+		cfg.OpenFiles = platform.OpenFiles
+	}
+	if cfg.Stat == nil {
+		cfg.Stat = os.Stat
+	}
+	if cfg.Locate == nil {
+		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+	}
+	if cfg.Run == nil {
+		cfg.Run = procutil.Run
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.lookLimit == 0 {
+		cfg.lookLimit = lookLimit
+	}
+	if cfg.observeLimit == 0 {
+		cfg.observeLimit = observeLimit
+	}
+	return &Adapter{
+		cfg:      cfg,
+		db:       reader{log: cfg.Statements},
+		versions: newVersions(cfg),
+		plugin:   plugin{dir: filepath.Join(cfg.Home, "config", "plugins", pluginName)},
+		programs: looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		files:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		reads:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		path:     kept[string]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
+		hooks:    kept[bool]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
+		agys:     map[string]*agy{},
+		ran:      map[int]program{},
+		passing:  map[string]bool{},
+		visits:   map[visit]visited{},
+		began:    cfg.Now(),
+	}
+}
+
+func (*Adapter) ID() string { return ID }
+
+func (*Adapter) Name() string { return Name }
+
+// Matches reports whether argv is an agy with a session in a terminal.
+func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
+
+// Launch refuses: attn only watches the agys you start.
+func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
+	return harness.Command{}, fmt.Errorf("%w: attn doesn't start Antigravity agents yet", node.ErrCantStart)
+}
+
+// Path is the configured agy, else the one on PATH; "" for none.
+func (a *Adapter) Path() string { return a.found(context.Background()) }
+
+func (a *Adapter) found(ctx context.Context) string {
+	if a.cfg.Bin != "" {
+		return a.cfg.Bin
+	}
+	return a.path.ask(ctx, a.cfg.Log, "the folders on PATH", func() (string, error) {
+		path, err := a.cfg.LookPath(command)
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", nil
+		}
+		return path, err
+	})
+}
+
+// InstalledVersion is the version of the agy at path, as it says itself.
+func (a *Adapter) InstalledVersion(path string) string { return a.versions.of(path) }
+
+// HooksInstalled reports whether attn's plugin folder in agy runs attn's hook
+// for each event it takes.
+func (a *Adapter) HooksInstalled() bool {
+	return a.hooks.ask(context.Background(), a.cfg.Log, "attn's plugin in Antigravity", a.plugin.installed)
+}
+
+// Recheck has nothing to do: each look reads anew all it goes by.
+func (*Adapter) Recheck(string) {}

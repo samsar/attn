@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
@@ -223,6 +224,22 @@ func TestStatusHarnesses(t *testing.T) {
 	if !slices.Equal(lines, want) {
 		t.Errorf("lines\n %q\nwant\n %q", lines, want)
 	}
+	// One attn puts no hooks in yet says so, not how to put them in; hooks that
+	// are there all the same are told of.
+	adaptertest.Add(t)
+	adaptertest.HoldHooks("its log says as much")
+	model.Harnesses[len(model.Harnesses)-1].Facts.Watched = true
+	for _, tt := range []struct {
+		hooks model.Hooks
+		want  string
+	}{
+		{model.Hooks{}, "/opt/third · attn doesn't put its hooks in third yet: its log says as much"},
+		{model.Hooks{Installed: true}, "/opt/third · hooks installed · none heard yet"},
+	} {
+		if got := harnessLine(model.HarnessStatus{ID: adaptertest.ID, Path: "/opt/third", Hooks: tt.hooks}, st.Claude, now); got != tt.want {
+			t.Errorf("held back, %+v: %q, want %q", tt.hooks, got, tt.want)
+		}
+	}
 	// An older daemon lists none: Claude's line comes from status.claude.
 	if got := runningHarnesses(model.Status{Claude: st.Claude}); len(got) != 1 || got[0].ID+" "+harnessLine(got[0], st.Claude, now) != want[0] {
 		t.Errorf("from an older daemon: %+v", got)
@@ -315,7 +332,10 @@ func TestDaemonHarnesses(t *testing.T) {
 	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"codex": {Enabled: true}}}); !slices.Equal(got, []string{"claude", "codex"}) {
 		t.Errorf("Codex on: the daemon runs %q", got)
 	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}, "codex": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"antigravity": {Enabled: true}}}); !slices.Equal(got, []string{"claude", "antigravity"}) {
+		t.Errorf("Antigravity on: the daemon runs %q", got)
+	}
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}, "codex": {Enabled: true}, "antigravity": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
 		t.Errorf("all on: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
 	}
 	reg := daemonHarnesses(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}, noEnv, home.Home{Path: t.TempDir()}, userHome, slog.New(slog.DiscardHandler))

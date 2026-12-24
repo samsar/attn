@@ -54,8 +54,8 @@ func TestRestart(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "attn")
 	build(t, bin, "-X github.com/samsar/attn/internal/terminal.osascriptPath=/usr/bin/false")
-	stopDaemonAtEnd(t, h)
 	t.Cleanup(func() { killTmux(t, h, srv, installed) })
+	stopDaemonAtEnd(t, h)
 	claudeDir, hostedDir, configDir, work := t.TempDir(), t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "e2e project")
 	if err := os.Mkdir(work, 0o700); err != nil {
 		t.Fatal(err)
@@ -185,6 +185,7 @@ func TestRestart(t *testing.T) {
 	if err := os.WriteFile(linger, []byte("32s"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.Remove(linger) }) // where the test fails before that, killTmux needn't wait 32 s
 	if out, code = attn(t, bin, env, "agent", "restart", id, "--no-save"); code != 0 {
 		t.Fatalf("attn agent restart, lingering: exit %d\n%s", code, out)
 	}
