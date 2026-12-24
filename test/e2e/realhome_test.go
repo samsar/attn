@@ -82,8 +82,53 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 			t.Errorf("started as %s, its test fails by %q, want %q, and nothing left of it", started, noted, out)
 		}
 	}
-	if left, err := os.ReadDir(yours); err != nil || len(left) != 0 {
-		t.Errorf("written in the stand-in home: %v (%v)", left, err)
+	if left := writtenIn(t, yours); len(left) != 0 {
+		t.Errorf("written in the stand-in home: %q", left)
+	}
+}
+
+// writtenIn is what home holds, which was empty before attn ran with it. Rosetta's
+// cache isn't attn's: where it runs the tests' programs, as in an amd64 container on
+// Apple silicon, each leaves a .cache/rosetta in its home.
+func writtenIn(t *testing.T, home string) []string {
+	t.Helper()
+	names := func(dir string) []string {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, len(entries))
+		for i, e := range entries {
+			out[i] = e.Name()
+		}
+		return out
+	}
+	left := names(home)
+	if slices.Equal(left, []string{".cache"}) && slices.Equal(names(filepath.Join(home, ".cache")), []string{"rosetta"}) {
+		return nil
+	}
+	return left
+}
+
+// Rosetta's cache alone passes: beside anything else, all of it is told.
+func TestWrittenIn(t *testing.T) {
+	for _, tt := range []struct{ holds, want []string }{
+		{nil, nil},
+		{[]string{".cache/rosetta"}, nil},
+		{[]string{".cache"}, []string{".cache"}},
+		{[]string{".cache/attn"}, []string{".cache"}},
+		{[]string{".cache/attn", ".cache/rosetta"}, []string{".cache"}},
+		{[]string{".cache/rosetta", ".claude"}, []string{".cache", ".claude"}},
+	} {
+		home := t.TempDir()
+		for _, dir := range tt.holds {
+			if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := writtenIn(t, home); !slices.Equal(got, tt.want) {
+			t.Errorf("a home with %q: %q, want %q", tt.holds, got, tt.want)
+		}
 	}
 }
 

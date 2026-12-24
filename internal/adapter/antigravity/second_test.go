@@ -22,7 +22,8 @@ const (
 	saysLeft   = "unknown | " + unknownLeft
 )
 
-// approval is step 1, waiting since t: as it is, or as a second agy marks it.
+// approval is a command's step that waits for your yes since t: as it is, or as a
+// second agy marks it.
 func approval(t time.Time, marked bool) written {
 	if marked {
 		return at(t, 1, stepTool, statusCanceled, 1, 2, 9).calls("run_command")

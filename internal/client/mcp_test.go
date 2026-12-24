@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
@@ -58,6 +60,46 @@ func TestInProcess(t *testing.T) {
 	got = nil
 	if _, err := c.Status(ctx); !errors.Is(err, context.Canceled) || got != nil {
 		t.Errorf("a cancelled request: %v, handled %v", err, got != nil)
+	}
+}
+
+// A request that ends while the handler works, by its limit or cancelled by
+// its caller, fails as just that where the handler wrote nothing, a status
+// alone or part of an answer; a whole answer is returned however late.
+func TestInProcessCut(t *testing.T) {
+	const whole = `{"agent":"a-1","session_id":"s-1","items":[]}`
+	for _, end := range []error{context.DeadlineExceeded, context.Canceled} {
+		for _, tt := range []struct {
+			name   string
+			answer func(w http.ResponseWriter)
+			want   error // nil for the whole answer
+		}{
+			{"nothing", func(http.ResponseWriter) {}, end},
+			{"a status", func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) }, end},
+			{"part of an answer", func(w http.ResponseWriter) { io.WriteString(w, whole[:20]) }, end},
+			{"a whole answer", func(w http.ResponseWriter) { io.WriteString(w, whole) }, nil},
+		} {
+			t.Run(tt.name+", "+end.Error(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := client.InProcess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						<-r.Context().Done()
+						tt.answer(w)
+					}))
+					ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+					defer cancel()
+					if errors.Is(end, context.Canceled) {
+						time.AfterFunc(time.Second, cancel)
+					}
+					got, err := c.Work(ctx, "a-1")
+					if !errors.Is(err, tt.want) {
+						t.Fatalf("%v, want %v", err, tt.want)
+					}
+					if whole := got.SessionID == "s-1"; whole != (tt.want == nil) {
+						t.Errorf("read %+v with %v", got, err)
+					}
+				})
+			})
+		}
 	}
 }
 

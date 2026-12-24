@@ -28,7 +28,7 @@ type shown struct {
 	ProcessError string         `json:"process_error,omitempty"`
 
 	// unread says that attn doesn't read its harness's sessions, where Facts are
-	// missing for that; untold, that the daemon couldn't be asked.
+	// missing for that; untold, that the daemon couldn't be asked (askUnread).
 	unread, untold string
 }
 
@@ -45,7 +45,7 @@ func showAgentCmd(ctx context.Context, d deps, id string, asJSON bool) error {
 	}
 	if asJSON {
 		err = printJSON(d.stdout, s)
-	} else {
+	} else if err = s.askUnread(ctx, c); err == nil {
 		err = printShown(d.stdout, s, d.now())
 	}
 	if err != nil || (s.ProcessError == "" && s.FactsError == "") {
@@ -70,18 +70,6 @@ func readShown(ctx context.Context, c *client.Client, id string) (shown, error) 
 		switch {
 		case err == nil:
 			s.Facts = &f
-			if f.Missing {
-				// The rest stands without it.
-				st, err := c.Status(ctx)
-				switch {
-				case ctx.Err() != nil:
-					return shown{}, ctx.Err()
-				case err != nil:
-					s.untold = model.UntoldWords(detail.Agent.Harness, err)
-				default:
-					s.unread = st.UnreadWords(detail.Agent.Harness)
-				}
-			}
 		case ctx.Err() != nil:
 			return shown{}, err
 		default:
@@ -104,6 +92,24 @@ func readShown(ctx context.Context, c *client.Client, id string) (shown, error) 
 		s.ProcessError = err.Error()
 	}
 	return s, nil
+}
+
+// askUnread asks the daemon, where Facts are missing, whether attn reads those
+// sessions, which printShown says. The rest stands without an answer.
+func (s *shown) askUnread(ctx context.Context, c *client.Client) error {
+	if s.Facts == nil || !s.Facts.Missing {
+		return nil
+	}
+	st, err := c.Status(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		s.untold = model.UntoldWords(s.Agent.Harness, err)
+	default:
+		s.unread = st.UnreadWords(s.Agent.Harness)
+	}
+	return nil
 }
 
 func printShown(w io.Writer, s shown, now time.Time) error {

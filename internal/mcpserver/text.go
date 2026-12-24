@@ -77,19 +77,25 @@ func (t tools) agentText(ctx context.Context, in textIn) (string, textOut, error
 	out := textOutOf(read)
 	out.Agent = in.ID
 	if out.Missing {
-		return t.noTranscript(ctx, in.ID), out, nil
+		return t.noTranscript(ctx, in.ID, out.Session, model.NoCopyNow), out, nil
 	}
 	return textText(out), out, nil
 }
 
-// noTranscript says of agent id's conversation that it has no transcript, or that
-// attn doesn't read its harness's, or that it can't tell which: a slow daemon can
-// use up textTimeout before it is asked.
-func (t tools) noTranscript(ctx context.Context, id string) string {
+// noTranscript says of agent id's conversation session that it has no transcript, or
+// that attn doesn't read its harness's, or that it can't tell which: a slow daemon can
+// use up the tool's time before it is asked. Where Claude deleted it, it says that
+// alone; copied says what attn's copy has (model.AgentTranscript.AbsentWords).
+func (t tools) noTranscript(ctx context.Context, id, session, copied string) string {
 	none := id + "'s conversation has no transcript attn can find"
 	d, err := t.r.Agent(ctx, id)
 	if err != nil {
 		return none + "; attn can't tell whether it reads its harness's sessions: " + toolError(err).Error() + ".\n"
+	}
+	if d.Transcript != nil && session == d.Agent.SessionID {
+		if why := d.Transcript.AbsentWords(copied); why != "" {
+			return id + ": " + why + ".\n"
+		}
 	}
 	st, err := t.r.Status(ctx)
 	if err != nil {

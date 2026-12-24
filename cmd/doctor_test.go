@@ -2,22 +2,27 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/api/apitest"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 )
 
 // attn doctor --json answers its findings as JSON alone, each with its
@@ -330,6 +335,59 @@ func holdLock(t *testing.T, path string) {
 			t.Error(err)
 		}
 	})
+}
+
+// The daemon takes every topic attn doctor says with every harness on: GET
+// /v1/doctor serves each finding of a run, and the run says every topic of a
+// harness that attn doctor has.
+func TestDoctorReadByTheDaemon(t *testing.T) {
+	c := doctorCLI(t)
+	t.Setenv("CODEX_HOME", t.TempDir()) // without a home, nothing is said of its hooks
+	answer := make(chan []byte, 1)
+	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Runs: boardRuns(), Health: healthy}), apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow },
+		API: func(o *api.Options) {
+			o.Doctor = api.Doctor{Run: func(context.Context, procutil.Cmd) ([]byte, error) { return <-answer, nil }}
+		}})
+	t.Setenv("ATTN_HOME", s.Home)
+	holdLock(t, s.Home)
+	var on strings.Builder
+	on.WriteString("harnesses:\n")
+	for _, k := range config.Known {
+		if !k.Always {
+			on.WriteString("  " + k.ID + ":\n    enabled: true\n")
+		}
+	}
+	if err := os.WriteFile(home.Home{Path: s.Home}.Config(), []byte(on.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("doctor", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	topicsOf := func(findings []model.Finding) []string {
+		topics := make([]string, 0, len(findings))
+		for _, f := range findings {
+			topics = append(topics, f.Topic)
+		}
+		return topics
+	}
+	var said model.Diagnosis
+	if err := json.Unmarshal(c.stdout.Bytes(), &said); err != nil {
+		t.Fatal(err)
+	}
+	topics := topicsOf(said.Findings)
+	for _, topic := range append(adapter.Kinds.IDs(), macTopics...) {
+		if !slices.Contains(topics, topic) {
+			t.Errorf("attn doctor said %q, nothing of %s", topics, topic)
+		}
+	}
+	answer <- c.stdout.Bytes()
+	d, err := s.Client.Doctor(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := topicsOf(d.Findings); !slices.Equal(got, topics) {
+		t.Errorf("the daemon read %q of %q: %+v", got, topics, d.Findings)
+	}
 }
 
 // attn doctor says each harness but Claude of each host connected, where this

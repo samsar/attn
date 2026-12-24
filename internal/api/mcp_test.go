@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -17,8 +18,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/samsar/attn/internal/agenttext"
+	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
 )
 
 // relayAs is what a relay acting for actor sends: its version, its client
@@ -269,6 +274,108 @@ func TestMCPCall(t *testing.T) {
 	if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, " act") }) {
 		t.Errorf("a line names a tool no list has: %q", lines)
 	}
+}
+
+// textsFunc and worksFunc read transcripts and background work for a fake
+// node.
+type (
+	textsFunc func(context.Context, node.TranscriptQuery) (model.Transcript, error)
+	worksFunc func(context.Context) (model.Work, error)
+)
+
+func (f textsFunc) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
+	return f(ctx, q)
+}
+func (f worksFunc) Work(ctx context.Context, _ node.WorkQuery) (model.Work, error) { return f(ctx) }
+
+// A read that agent_work's or agent_text's own limit cuts says to ask again,
+// keeping the pages agent_text has by then; one that answers past the limit all
+// the same is shown; and polls too slow to wait for hide no answer.
+func TestMCPCallInTime(t *testing.T) {
+	const (
+		again   = "the attn daemon didn't answer in time: it may be busy or stuck; ask again in a moment"
+		session = "00000000-0000-4000-8000-000000000001"
+	)
+	id := state.AgentID("local", "pid:1:1")
+	untilCut := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	stuckWork := worksFunc(func(ctx context.Context) (model.Work, error) { return model.Work{}, untilCut(ctx) })
+	lateWork := worksFunc(func(context.Context) (model.Work, error) {
+		time.Sleep(6 * time.Second) // as Claude's reader, which doesn't stop with the call
+		return model.Work{SessionID: session, Items: []model.WorkItem{{ID: "sh-1", Kind: model.WorkShell, Label: "make test", Status: model.WorkFinished}}}, nil
+	})
+	stuckAt := func(page string) textsFunc {
+		return func(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
+			if q.Before == page {
+				return model.Transcript{}, untilCut(ctx)
+			}
+			return model.Transcript{SessionID: session, Start: "c1", End: "c2", Records: []model.Record{{ID: "r-2", Kind: model.RecordText, Text: "Pushed the fix."}}}, nil
+		}
+	}
+	for _, tt := range []struct {
+		name  string
+		tool  string
+		node  func(n *fakeNode)
+		want  string
+		fails bool
+		took  time.Duration
+	}{
+		{"agent_work cut", "agent_work", func(n *fakeNode) { n.works = stuckWork }, again, true, 4500 * time.Millisecond},
+		{"agent_work late", "agent_work", func(n *fakeNode) { n.works = lateWork }, id + "'s background work, none of it running:\n- shell sh-1 “make test” · finished\n", false, 6 * time.Second},
+		{"agent_work with slow polls", "agent_work", func(n *fakeNode) { n.block = true }, id + "'s conversation has no transcript attn can find.\n", false, 4500 * time.Millisecond},
+		{"agent_text cut at its first page", "agent_text", func(n *fakeNode) { n.transcripts = stuckAt("") }, again, true, 4 * time.Second},
+		{"agent_text cut after a page", "agent_text", func(n *fakeNode) { n.transcripts = stuckAt("c1") }, id + ", conversation " + session + ": 1 records, the newest last; more before them: before=" + agenttext.Cursor{Session: session, Page: "c1"}.String() + "\n[agent] Pushed the fix.\n", false, 4 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, nil, testRun("pid:1:1", model.ActivityRunning, ""))
+				f.node.mu.Lock()
+				tt.node(f.node)
+				f.node.mu.Unlock()
+				start := time.Now()
+				res := decode[mcp.CallToolResult](t, f.callOf(t, "", tt.tool, `{"id":"`+id+`"}`), "application/json")
+				took := time.Since(start)
+				var said strings.Builder
+				for _, c := range res.Content {
+					if text, ok := c.(*mcp.TextContent); ok {
+						said.WriteString(text.Text)
+					}
+				}
+				if got := said.String(); got != tt.want || res.IsError != tt.fails || took != tt.took {
+					t.Errorf("after %v: %q, an error: %v; want %q after %v", took, got, res.IsError, tt.want, tt.took)
+				}
+				if err := f.srv.Shutdown(t.Context()); err != nil {
+					t.Error(err)
+				}
+			})
+		})
+	}
+}
+
+// A read its caller cancels, through the handlers that answer nothing then,
+// stays a cancellation: it says nothing of the daemon.
+func TestInProcessReadCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil, testRun("pid:1:1", model.ActivityRunning, ""))
+		untilCut := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		f.node.mu.Lock()
+		f.node.works = worksFunc(func(ctx context.Context) (model.Work, error) { return model.Work{}, untilCut(ctx) })
+		f.node.transcripts = textsFunc(func(ctx context.Context, _ node.TranscriptQuery) (model.Transcript, error) {
+			return model.Transcript{}, untilCut(ctx)
+		})
+		f.node.mu.Unlock()
+		c, id := client.InProcess(f.srv.handler), state.AgentID("local", "pid:1:1")
+		for name, read := range map[string]func(context.Context) error{
+			"work":       func(ctx context.Context) error { _, err := c.Work(ctx, id); return err },
+			"transcript": func(ctx context.Context) error { _, err := c.Transcript(ctx, id, model.TranscriptQuery{}); return err },
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			time.AfterFunc(time.Second, cancel)
+			if err := read(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s: %v, want the cancellation", name, err)
+			}
+			cancel()
+		}
+	})
 }
 
 // While a desk runs, the chief's list leaves out a destructive tool its

@@ -246,6 +246,14 @@ func eventsText(e eventsOut, now time.Time) string {
 	return s.String()
 }
 
+// workTimeout bounds one answer of agent_work within OpenCode's default 5s per tool
+// call. The daemon can wait 2s for a fresh poll at each read, and two are still
+// answered: the work, and the agent, which can say why there is no transcript.
+// A read of Claude's, its transcript's last 4 MB at most, doesn't stop there: on this
+// machine the daemon's tools wait it out, on a host the next call finds it done.
+// Codex's and OpenCode's stop with the call, and the next starts over.
+const workTimeout = 4500 * time.Millisecond
+
 type workOut struct {
 	Agent   string    `json:"agent"`
 	Session string    `json:"session_id,omitempty"`
@@ -270,6 +278,8 @@ type workRow struct {
 }
 
 func (t tools) agentWork(ctx context.Context, in idIn) (string, workOut, error) {
+	ctx, cancel := context.WithTimeout(ctx, workTimeout)
+	defer cancel()
 	w, err := t.r.Work(ctx, in.ID)
 	if err != nil {
 		return "", workOut{}, err
@@ -287,7 +297,7 @@ func (t tools) agentWork(ctx context.Context, in idIn) (string, workOut, error) 
 		out.Items = append(out.Items, row)
 	}
 	if out.Missing {
-		return t.noTranscript(ctx, in.ID), out, nil
+		return t.noTranscript(ctx, in.ID, out.Session, "agent_text reads attn's copy, without its background work"), out, nil
 	}
 	return workText(out), out, nil
 }

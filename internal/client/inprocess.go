@@ -34,6 +34,11 @@ func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	in.RequestURI = req.URL.RequestURI()
 	w := &answer{header: http.Header{}}
 	t.h.ServeHTTP(w, in)
+	// A handler gives up without a word once its request has ended; one that
+	// answered all the same is heard, however late.
+	if err := req.Context().Err(); err != nil && w.status == 0 {
+		return nil, err
+	}
 	w.WriteHeader(http.StatusOK)
 	return &http.Response{
 		Status: http.StatusText(w.status), StatusCode: w.status, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
@@ -50,7 +55,8 @@ type answer struct {
 
 func (a *answer) Header() http.Header { return a.header }
 
-// WriteHeader keeps the first status, as a server sends only one.
+// WriteHeader keeps the first status, as a server sends only one: 0 until
+// the handler writes any of its answer.
 func (a *answer) WriteHeader(status int) {
 	if a.status == 0 {
 		a.status = status

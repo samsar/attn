@@ -748,6 +748,9 @@ func decodeAnswer(resp *http.Response, path string, v any) error {
 		return err
 	}
 	if err := json.Unmarshal(b, v); err != nil {
+		if ended := resp.Request.Context().Err(); ended != nil && !json.Valid(b) {
+			err = ended // it was cut short
+		}
 		return fmt.Errorf("decode %s: %w", path, err)
 	}
 	return nil

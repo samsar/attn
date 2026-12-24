@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -213,6 +214,59 @@ func TestDoctorFails(t *testing.T) {
 	f, _, _ := doctorFixture(t, fake)
 	if d := f.diagnosis(t); len(d.Findings) != 1 || d.Findings[0].Topic != "providers" || len([]rune(d.Findings[0].Text)) != model.MaxFindingRunes {
 		t.Errorf("a newer attn's topic, its words cut: %+v", d)
+	}
+}
+
+// A topic is lower-case words joined by single hyphens, 32 characters at most,
+// to the daemon as in api/openapi.yaml; anything else isn't one.
+func TestDoctorTopics(t *testing.T) {
+	schema := strictSpec(t).Components.Schemas["Finding"].Value
+	fake := &fakeDoctor{}
+	f, clk, _ := doctorFixture(t, fake)
+	for topic, ok := range map[string]bool{
+		"hooks": true, "codex-hooks": true, "antigravity-hooks": true, "a-b-c": true, strings.Repeat("a", 32): true,
+		"": false, "Codex-hooks": false, "codex hooks": false, "codex_hooks": false, "-hooks": false, "hooks-": false, "codex--hooks": false, "hooks\n": false,
+		strings.Repeat("a", 33): false, strings.Repeat("ab-", 11) + "ab": false,
+	} {
+		body, err := json.Marshal(model.Finding{Verdict: model.VerdictPass, Topic: topic, Text: "fine"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake.out = `{"findings":[` + string(body) + `]}`
+		clk.pass(doctorFresh + time.Second)
+		d := f.diagnosis(t)
+		if len(d.Findings) != 1 || (d.Findings[0].Topic == topic) != ok {
+			t.Errorf("%q: %+v, want it taken: %v", topic, d.Findings, ok)
+		}
+		if err := visit(schema, string(body)); (err == nil) != ok {
+			t.Errorf("%q in the spec: %v, want it taken: %v", topic, err, ok)
+		}
+	}
+}
+
+// A finding whose topic isn't one costs no other: it alone is left out, a last
+// finding says how many were, a failure among them or not, and one line of the
+// log names their topics; neither says anything of what they said. The answer
+// stays within 32 findings.
+func TestDoctorLeavesOutAFinding(t *testing.T) {
+	fake := &fakeDoctor{out: `{"findings":[{"verdict":"pass","topic":"hooks","text":"fine"},{"verdict":"fail","topic":"Codex\u001b hooks","text":"PLANTED one"},` +
+		`{"verdict":"warn","topic":"daemon","text":"slow"},{"verdict":"pass","topic":"keys_","text":"PLANTED two"}]}`}
+	f, clk, log := doctorFixture(t, fake)
+	leftOut := func(n, of int) model.Finding {
+		return model.Finding{Verdict: "warn", Topic: "doctor", Text: fmt.Sprintf("the daemon can't read %d of attn doctor's %d findings, left out here: attn doctor in a terminal says them all", n, of)}
+	}
+	want := []model.Finding{{Verdict: "pass", Topic: "hooks", Text: "fine"}, {Verdict: "warn", Topic: "daemon", Text: "slow"}, leftOut(2, 4)}
+	if d := f.diagnosis(t); !slices.Equal(d.Findings, want) {
+		t.Errorf("the findings %+v, want %+v", d.Findings, want)
+	}
+	if logs := log.String(); strings.Count(logs, "left out") != 1 || !strings.Contains(logs, `"topics":["Codex hooks","keys_"]`) || strings.Contains(logs, "PLANTED") {
+		t.Errorf("the log, want one line naming the two topics alone:\n%s", logs)
+	}
+
+	fake.out = `{"findings":[` + strings.Repeat(`{"verdict":"pass","topic":"hooks","text":"fine"},`, maxDoctorFindings-1) + `{"verdict":"fail","topic":"Codex hooks","text":"PLANTED"}]}`
+	clk.pass(doctorFresh + time.Second)
+	if d := f.diagnosis(t); len(d.Findings) != maxDoctorFindings || d.Findings[maxDoctorFindings-1] != leftOut(1, maxDoctorFindings) {
+		t.Errorf("a failure left out of 32: %d findings, %+v; want 32, the last saying so", len(d.Findings), d.Findings)
 	}
 }
 

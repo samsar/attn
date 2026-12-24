@@ -2489,10 +2489,12 @@ paths:
         within 10 s of a run's end takes that run's answer. A run that
         fails, runs out of time or answers what the daemon doesn't read
         (anything but its JSON, more than 32 findings, a verdict other than
-        pass, warn or fail, a topic other than 1 to 16 lower-case letters,
-        a finding with no words) is answered as one `doctor` finding,
-        `warn`, saying which, never as a server error. Each finding's words
-        are cleaned and cut to 600 characters.
+        pass, warn or fail, a finding with no words) is answered as one
+        `doctor` finding, `warn`, saying which, never as a server error. A
+        finding whose topic isn't one is left out, and a last `doctor`
+        finding, `warn`, says how many were; where that leaves none, the
+        answer is one `doctor` finding too. Each finding's words are cleaned
+        and cut to 600 characters.
       responses:
         "200":
           description: The findings of the last run, at most 10 s old.
@@ -5362,13 +5364,16 @@ components:
           description: "`warn`: attn works, with less than it could; `fail`: something attn needs is broken."
         topic:
           type: string
-          pattern: "^[a-z]{1,16}$"
+          pattern: "^[a-z]+(-[a-z]+)*$"
+          maxLength: 32
           description: |
-            What it is about: `attn`, `hooks`, `harnesses`, `claude`,
-            `signin`, `opencode`, `plugin`, `daemon`, `clients`, `events`,
-            `keys`, `tmux`, `hosted`, `chief`, `errands` or `hosts`, and
-            `doctor` for a run that didn't answer. A newer attn may add
-            others.
+            What it is about, in lower-case words joined by hyphens: `attn`,
+            `hooks`, `harnesses`, `claude`, `signin`, `opencode`, `plugin`,
+            `codex`, `codex-hooks`, `antigravity`, `antigravity-hooks`,
+            `daemon`, `clients`, `events`, `transcripts`, `keys`, `tmux`,
+            `hosted`, `chief`, `errands`, `hosts` or `home`, and `doctor` for
+            a run that didn't answer, or findings left out of its answer. A
+            newer attn may add others.
         text:
           type: string
           minLength: 1

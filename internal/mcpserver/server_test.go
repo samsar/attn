@@ -16,10 +16,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/samsar/attn/internal/agenttext"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
 )
@@ -495,6 +497,45 @@ func TestNoTranscript(t *testing.T) {
 	}
 }
 
+// Of a transcript Claude is known to have deleted they say that, and don't ask
+// whether attn reads those sessions: it does. It tells nothing of an earlier
+// conversation's.
+func TestNoTranscriptOnceDeleted(t *testing.T) {
+	const id = "a-0000000000a1"
+	for _, tt := range []struct {
+		of         model.AgentTranscript
+		text, work string
+	}{
+		{model.AgentTranscript{PeriodDays: 30, KeptAt: now.AddDate(0, 0, -4), DeletedAt: now.AddDate(0, 0, -1)},
+			"Claude deleted its transcript · attn has no copy now",
+			"Claude deleted its transcript · agent_text reads attn's copy, without its background work"},
+		{model.AgentTranscript{PeriodDays: 30, Gone: true},
+			"Claude deleted its transcript after 30 days unused · attn kept no copy",
+			"Claude deleted its transcript after 30 days unused · attn kept no copy"},
+	} {
+		r := fixture()
+		d := r.agents[id]
+		d.Transcript = &tt.of
+		r.agents[id] = d
+		r.text.missing, r.work = true, model.Work{Agent: id, SessionID: d.Agent.SessionID, Missing: true}
+		cs := connect(t, r, "")
+		for tool, want := range map[string]string{"agent_text": tt.text, "agent_work": tt.work} {
+			if got := textOfResult(t, call(t, cs, tool, map[string]any{"id": id})); got != id+": "+want+".\n" {
+				t.Errorf("%s: %q, want %q", tool, got, id+": "+want+".\n")
+			}
+		}
+		if slices.Contains(r.reads, "status") {
+			t.Errorf("read %q, want no status", r.reads)
+		}
+
+		r.text.session = "00000000-0000-4000-8000-0000000000a0"
+		before := agenttext.Cursor{Session: r.text.session, Page: "c1"}.String()
+		if got, want := textOfResult(t, call(t, cs, "agent_text", map[string]any{"id": id, "before": before})), id+"'s conversation has no transcript attn can find.\n"; got != want {
+			t.Errorf("agent_text of an earlier conversation: %q, want %q", got, want)
+		}
+	}
+}
+
 // slowAfter is a daemon that doesn't say in time what an agent is, or what attn
 // reads.
 type slowAfter struct {
@@ -530,6 +571,78 @@ func TestNoTranscriptFromASlowDaemon(t *testing.T) {
 				t.Errorf("%s: %q, want %q", tool, got, want)
 			}
 		}
+	}
+}
+
+// waitingDaemon is a daemon that waits each before it answers. It gives up on
+// work with its caller; of an agent and its status it says what it last knew.
+type waitingDaemon struct {
+	*fakeReader
+	each time.Duration
+}
+
+func (d waitingDaemon) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d.each):
+		return nil
+	}
+}
+
+func (d waitingDaemon) Work(ctx context.Context, _ string) (model.Work, error) {
+	return d.work, d.wait(ctx)
+}
+
+func (d waitingDaemon) Agent(ctx context.Context, id string) (model.AgentDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return model.AgentDetail{}, err
+	}
+	_ = d.wait(ctx) // as a poll waited for no longer
+	return d.agents[id], nil
+}
+
+func (d waitingDaemon) Status(ctx context.Context) (model.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Status{}, err
+	}
+	_ = d.wait(ctx)
+	return d.status, nil
+}
+
+// agent_work answers within OpenCode's 5 s for a tool call: what the daemon told by
+// then where it waits 2 s for a fresh poll at each read, and that it didn't answer
+// where it is stuck.
+func TestAgentWorkInTime(t *testing.T) {
+	const (
+		id   = "a-0000000000a1"
+		late = "the attn daemon didn't answer in time: it may be busy or stuck; ask again in a moment"
+	)
+	for _, tt := range []struct {
+		name string
+		each time.Duration
+		of   *model.AgentTranscript
+		want string
+	}{
+		{"slow, its transcript deleted", 2 * time.Second, &model.AgentTranscript{PeriodDays: 30, Gone: true}, id + ": Claude deleted its transcript after 30 days unused · attn kept no copy.\n"},
+		{"slow", 2 * time.Second, nil, id + "'s conversation has no transcript attn can find.\n"},
+		{"stuck", time.Hour, nil, late},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := fixture()
+				d := r.agents[id]
+				d.Transcript = tt.of
+				r.agents[id] = d
+				r.work = model.Work{Agent: id, SessionID: d.Agent.SessionID, Missing: true}
+				cat := newCatalog(t, waitingDaemon{r, tt.each}, chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
+				start := time.Now()
+				got := textOfResult(t, callOf(t, cat, "", "agent_work", `{"id":"`+id+`"}`))
+				if took := time.Since(start); got != tt.want || took >= 5*time.Second {
+					t.Errorf("after %v: %q, want %q within 5s", took, got, tt.want)
+				}
+			})
+		})
 	}
 }
 

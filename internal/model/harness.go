@@ -128,9 +128,9 @@ var Harnesses = []HarnessWords{
 		Facts: HarnessFacts{
 			Polled: true, Plugin: true, Watched: true,
 			SignIn: "agy login", Install: "install Antigravity's CLI",
-			// Until a waiting step in agy's records stands over a hook's word
-			// (docs/roadmap.md, "Antigravity step 1", "Before its hooks are
-			// installed"). Without this line attn install hooks puts them in.
+			// Until a waiting step in agy's records stands over a hook's word:
+			// a turn's end could hide an approval that still waits. Without this
+			// line attn install hooks puts them in.
 			HooksHeld: "it goes by Antigravity's own records",
 		},
 	},

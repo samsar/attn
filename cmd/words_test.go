@@ -220,6 +220,37 @@ func TestADeletedTranscriptWithNoStatusToAsk(t *testing.T) {
 	}
 }
 
+// What says nothing of whether attn reads an agent's sessions doesn't ask: show's
+// JSON never does, and the board's print asks once, for the board's own status.
+func TestNoStatusAskedForNothing(t *testing.T) {
+	run := boardRuns()[1]
+	s := harnessAPI(t, model.HarnessAntigravity, run)
+	s.Node.SetTranscripts(&cliTranscripts{missing: 10})
+	daemon := s.API.Handler()
+	var asked atomic.Int32
+	inFront(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			asked.Add(1)
+		}
+		daemon.ServeHTTP(w, r)
+	})
+	id := state.AgentID("local", run.Key)
+	for _, tt := range []struct {
+		want int32
+		args []string
+	}{
+		{1, []string{"agent", "show", id}},
+		{0, []string{"agent", "show", id, "--json"}},
+		{1, []string{"--snapshot", "120x30", "--snapshot-agent", id}},
+	} {
+		asked.Store(0)
+		c := &testCLI{t: t}
+		if code := c.run(tt.args...); code != 0 || asked.Load() != tt.want {
+			t.Errorf("attn %s: exit %d, asked for the status %d times, want %d\n%s", strings.Join(tt.args, " "), code, asked.Load(), tt.want, c.stderr.String())
+		}
+	}
+}
+
 // noStatus has attn's commands ask s, which fails to say how attn is doing.
 func noStatus(t *testing.T, s *apitest.Server) {
 	t.Helper()

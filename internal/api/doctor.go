@@ -35,11 +35,12 @@ const (
 	maxDoctorStdout   = 64 << 10
 	maxDoctorStderr   = 4 << 10
 	maxDoctorFindings = 32
+	maxDoctorTopic    = 32
 )
 
-// doctorTopic is a finding's topic as the daemon reads one: a topic a
-// newer attn adds is taken, so long as it is one.
-var doctorTopic = regexp.MustCompile(`^[a-z]{1,16}$`)
+// doctorTopic is a finding's topic as the daemon reads one, maxDoctorTopic
+// long at most: a topic a newer attn adds is taken, so long as it is one.
+var doctorTopic = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
 
 // Doctor is how the daemon runs attn doctor --json: its own executable
 // (Path), in Env and Dir, through Run (procutil.Run). A Run of nil runs
@@ -160,9 +161,14 @@ func (s *Server) doctorFindings(ctx context.Context) ([]model.Finding, string) {
 		f, kind := doctorFailed(err)
 		return []model.Finding{f}, kind
 	}
-	findings, err := readFindings(out)
+	findings, unread, err := readFindings(out)
 	if err != nil {
 		return []model.Finding{doctorWarns("attn doctor's answer isn't one the daemon reads (" + err.Error() + "): attn doctor in a terminal says what it found")}, doctorAnswered
+	}
+	if n := len(unread); n > 0 {
+		s.log.Warn("attn doctor's findings left out: the daemon can't read their topics", "topics", unread)
+		// In the place of one left out, so never past maxDoctorFindings.
+		findings = append(findings, doctorWarns(fmt.Sprintf("the daemon can't read %d of attn doctor's %d findings, left out here: attn doctor in a terminal says them all", n, len(findings)+n)))
 	}
 	return findings, ""
 }
@@ -189,38 +195,45 @@ func doctorWarns(text string) model.Finding {
 }
 
 // readFindings reads attn doctor --json's answer strictly: one JSON object
-// of findings alone, 32 at most, each a known verdict, a topic of 1 to 16
-// lower-case letters, and words, which it cleans and cuts.
-func readFindings(out []byte) ([]model.Finding, error) {
+// of findings alone, 32 at most, each a known verdict, a topic, and words,
+// which it cleans and cuts. A finding whose topic isn't one is left out, its
+// topic in unread, cleaned, unless that leaves none.
+func readFindings(out []byte) (findings []model.Finding, unread []string, err error) {
 	dec := json.NewDecoder(bytes.NewReader(out))
 	dec.DisallowUnknownFields()
 	var d struct {
 		Findings []model.Finding `json:"findings"`
 	}
 	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("not its JSON: %w", err)
+		return nil, nil, fmt.Errorf("not its JSON: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("more than its JSON")
+		return nil, nil, errors.New("more than its JSON")
 	}
 	switch {
 	case d.Findings == nil:
-		return nil, errors.New("no findings")
+		return nil, nil, errors.New("no findings")
 	case len(d.Findings) > maxDoctorFindings:
-		return nil, fmt.Errorf("%d findings, past %d", len(d.Findings), maxDoctorFindings)
+		return nil, nil, fmt.Errorf("%d findings, past %d", len(d.Findings), maxDoctorFindings)
 	}
-	for i, f := range d.Findings {
-		switch {
-		case !slices.Contains([]string{model.VerdictPass, model.VerdictWarn, model.VerdictFail}, f.Verdict):
-			return nil, fmt.Errorf("a verdict %q", textutil.Clean(f.Verdict, 16))
-		case !doctorTopic.MatchString(f.Topic):
-			return nil, fmt.Errorf("a topic %q", textutil.Clean(f.Topic, 16))
+	findings = make([]model.Finding, 0, len(d.Findings))
+	for _, f := range d.Findings {
+		if !slices.Contains([]string{model.VerdictPass, model.VerdictWarn, model.VerdictFail}, f.Verdict) {
+			return nil, nil, fmt.Errorf("a verdict %q", textutil.Clean(f.Verdict, 16))
 		}
-		if d.Findings[i].Text = textutil.Clean(f.Text, model.MaxFindingRunes); d.Findings[i].Text == "" {
-			return nil, fmt.Errorf("nothing said of %s", f.Topic)
+		if len(f.Topic) > maxDoctorTopic || !doctorTopic.MatchString(f.Topic) {
+			unread = append(unread, textutil.Clean(f.Topic, maxDoctorTopic))
+			continue
 		}
+		if f.Text = textutil.Clean(f.Text, model.MaxFindingRunes); f.Text == "" {
+			return nil, nil, fmt.Errorf("nothing said of %s", f.Topic)
+		}
+		findings = append(findings, f)
 	}
-	return d.Findings, nil
+	if len(findings) == 0 && len(unread) > 0 {
+		return nil, nil, fmt.Errorf("a topic %q", unread[0])
+	}
+	return findings, unread, nil
 }
 
 // verdicts counts findings of verdict v.
