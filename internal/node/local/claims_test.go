@@ -325,7 +325,7 @@ func TestQuietRunsArentHeld(t *testing.T) {
 	})
 }
 
-// Every lost event logs its kind, cause and process keys, never its
+// Every lost event logs its harness, kind, cause and process keys, never its
 // session.
 func TestLostEventsAreLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -343,8 +343,8 @@ func TestLostEventsAreLogged(t *testing.T) {
 			t.Fatalf("log:\n%s", log.String())
 		}
 		for i, want := range []string{
-			`"msg":"hook event lost","event":"Stop","why":"naming no session"`,
-			`"msg":"hook event lost","event":"SessionEnd","why":"from a session attn doesn't show","after":"30s","ancestry":["pid:7:7","pid:8:8"]`,
+			`"msg":"hook event lost","harness":"claude","event":"Stop","why":"naming no session"`,
+			`"msg":"hook event lost","harness":"claude","event":"SessionEnd","why":"from a session attn doesn't show","after":"30s","ancestry":["pid:7:7","pid:8:8"]`,
 		} {
 			if !strings.Contains(lines[i], want) {
 				t.Errorf("line %d = %s, want %s", i+1, lines[i], want)

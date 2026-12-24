@@ -65,7 +65,8 @@ const (
 // session. A full walk that names no run belongs to a Claude the poll
 // hasn't shown yet, so its events wait. A pane's events are its own, never
 // the job's. When hooks don't run in the runs' processes (OpenCode's run in
-// its server), events go by session alone. Callers hold mu.
+// its server), events go by session alone; under Rules.NeverBySession, by the
+// walk alone. Callers hold mu.
 func (w *watch) claimOf(e model.HookEvent) (string, claim) {
 	if !w.rules.ByProcess {
 		return w.claimOfSession(e.SessionID)
@@ -82,7 +83,7 @@ func (w *watch) claimOf(e model.HookEvent) (string, claim) {
 			return "", endedClaim(g)
 		}
 	}
-	if len(e.Ancestry) >= maxAncestry {
+	if len(e.Ancestry) >= maxAncestry || w.rules.NeverBySession {
 		return "", claimNone
 	}
 	return w.claimOfSession(e.SessionID)
@@ -165,11 +166,17 @@ func (w *watch) hear(key string, e model.HookEvent, s harness.Signal) {
 }
 
 // await keeps an unclaimed e until a poll shows its run. An event naming
-// neither a session nor a process can never be claimed and is lost, as is
-// the oldest waiting one when the queue is full. Callers hold mu.
+// nothing it could be claimed by, neither a process nor a session that counts
+// (Rules.NeverBySession), is lost, as is the oldest waiting one when the queue
+// is full. Callers hold mu.
 func (w *watch) await(e model.HookEvent, s harness.Signal, now time.Time) {
-	if e.SessionID == "" && len(e.Ancestry) == 0 {
+	switch {
+	case len(e.Ancestry) > 0:
+	case e.SessionID == "":
 		w.lose(e, lostNoSession, now)
+		return
+	case w.rules.NeverBySession:
+		w.lose(e, lostNoProcess, now)
 		return
 	}
 	if len(w.unclaimed) >= maxUnclaimed {
@@ -214,29 +221,30 @@ func (w *watch) expire(e model.HookEvent, now time.Time) {
 }
 
 // lostWhy is why a hook event was lost: the causes model.UnmatchedHooks
-// counts.
+// counts, which has lostNoProcess among the unknown sessions.
 type lostWhy string
 
 const (
 	lostAfterEnd       lostWhy = "after its session ended"
 	lostUnknownSession lostWhy = "from a session attn doesn't show"
 	lostNoSession      lostWhy = "naming no session"
+	lostNoProcess      lostWhy = "naming no process"
 )
 
-// lose counts e as lost and logs its kind, the cause, its delay and the
-// process keys its hook named. It never logs the session id or anything
-// else the event says. Callers hold mu.
+// lose counts e as lost and logs its harness, its kind, the cause, its delay
+// and the process keys its hook named. It never logs the session id or
+// anything else the event says. Callers hold mu.
 func (w *watch) lose(e model.HookEvent, why lostWhy, now time.Time) {
 	u := &w.hooks.Unmatched
 	switch why {
 	case lostAfterEnd:
 		u.AfterEnd++
-	case lostUnknownSession:
+	case lostUnknownSession, lostNoProcess:
 		u.UnknownSession++
 	case lostNoSession:
 		u.NoSession++
 	}
-	w.log.Info("hook event lost", "event", e.Event, "why", string(why), "after", now.Sub(e.At).Round(time.Millisecond).String(), "ancestry", e.Ancestry)
+	w.log.Info("hook event lost", "harness", w.h.ID(), "event", e.Event, "why", string(why), "after", now.Sub(e.At).Round(time.Millisecond).String(), "ancestry", e.Ancestry)
 }
 
 // follow takes in the runs a successful poll begun at polled shows. A run

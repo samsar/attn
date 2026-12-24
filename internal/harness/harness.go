@@ -99,6 +99,16 @@ type Rules struct {
 	// and its environment says where the run is. Otherwise (OpenCode, whose
 	// hooks run in its server) events match by session alone.
 	ByProcess bool
+	// NeverBySession, beside ByProcess, means an event whose walk names no run
+	// is nobody's, however short the walk. Otherwise one whose walk stopped
+	// short, as when the harness exited while its hook ran, goes by its
+	// session. It is for a harness that can also run hooks in a shared server,
+	// which is no run's process: that walk is as short, its session may be on
+	// show in another process too, and its environment, terminal id included,
+	// can be another terminal's. attn hook must then name the process that ran
+	// it and none above (ranBy, in cmd's hookIntakes), since the run may itself
+	// have started that server.
+	NeverBySession bool
 	// RecordsWaits means the harness's record shows every wait on the user
 	// (Claude's registry), so a request the record stops showing was settled
 	// without the user. Otherwise a request stands until its reply, the turn's

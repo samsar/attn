@@ -5697,7 +5697,7 @@ components:
           type: string
         ancestry:
           type: array
-          description: The run keys of the hook's parent and grandparent, one of which is the Claude process that ran it.
+          description: The run keys of the hook's parent and grandparent, one of which is the Claude process that ran it. For a harness whose events go by process alone, the run key of the process that ran the hook, if that is the harness's.
           items:
             type: string
         kind:

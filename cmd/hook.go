@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -34,10 +35,14 @@ const (
 	// maxHookInput caps what is read of a hook's input: PostToolUse carries
 	// the tool's whole output, and attn needs only a few fields.
 	maxHookInput = 8 << 20
-	// hookAncestors is how many ancestors the hook names: a harness runs a
+	// hookAncestors is how many ancestors the hook looks at: a harness runs a
 	// hook directly or through a shell.
 	hookAncestors = 2
 )
+
+// hookShells are the names of a shell a harness runs hooks through: sh, and
+// those macOS's sh goes by, since it runs one of the others.
+var hookShells = []string{"sh", "bash", "dash", "zsh"}
 
 func newHookCmd(d deps) *cobra.Command {
 	return &cobra.Command{
@@ -82,6 +87,21 @@ type hookIntake struct {
 	// budget is hookBudget for a harness that waits on its hooks and wants them
 	// sooner; 0 for hookBudget itself.
 	budget time.Duration
+	// ranBy reports whether a process is the harness's by its name, cut short as
+	// the kernel keeps it (platform.Proc.Comm). It is for a harness whose agents
+	// can start another process of its own that runs hooks, such as a server or
+	// a headless one: the event then names the process that ran the hook alone,
+	// never the agent above it, and none that isn't the harness's (hookRunner).
+	// It goes with harness.Rules.NeverBySession, without which an event so short
+	// of names would go by its session. Nil names the hook's parent and
+	// grandparent, whatever they are.
+	//
+	// Before setting it, check on Linux that the harness's agents don't adopt
+	// orphans (PR_SET_CHILD_SUBREAPER). If one does, and a headless one it
+	// started dies while its hook runs, the kernel makes the agent the parent of
+	// the hook, or of its shell, and the event names the agent: nothing tells
+	// that from a hook the agent ran.
+	ranBy func(name string) bool
 }
 
 // hookIntakes are the harnesses whose hooks run attn hook, by id.
@@ -140,7 +160,7 @@ func (in hookIntake) hand(ctx context.Context, d deps, args []string, at time.Ti
 	defer cancel()
 	// Read the ancestry before the input: a process may exit as soon as it
 	// has written it (an OpenCode TUI closing).
-	ancestry := d.ancestry()
+	ancestry := in.ancestry(d)
 	e, ok := in.read(ctx, d, args, at)
 	if !ok {
 		return errNotForAttn
@@ -237,22 +257,60 @@ func readInput(ctx context.Context, r io.Reader, limit int64) []byte {
 	}
 }
 
+// ancestry is the run keys the event names of the processes above the hook.
+func (in hookIntake) ancestry(d deps) []string {
+	if in.ranBy == nil {
+		return d.ancestry()
+	}
+	return hookRunner(hookWalk(os.Getppid(), platform.ProcInfo), in.ranBy)
+}
+
 // hookAncestry is the run keys of this process's parent and grandparent;
 // one of them is the agent that ran the hook, unless it has exited or the
 // walk fails. The daemon then links the event by its session instead.
 func hookAncestry() []string {
-	var keys []string
-	pid := os.Getppid()
+	walk := hookWalk(os.Getppid(), platform.ProcInfo)
+	keys := make([]string, 0, len(walk))
+	for _, p := range walk {
+		keys = append(keys, node.ProcessKey(p.PID, p.Start))
+	}
+	return keys
+}
+
+// hookWalk is the process pid and those above it, nearest first: hookAncestors
+// at most, and none past one that look can't tell of.
+func hookWalk(pid int, look func(pid int) (platform.Proc, error)) []platform.Proc {
+	var walk []platform.Proc
 	for range hookAncestors {
 		if pid <= 1 {
 			break
 		}
-		p, err := platform.ProcInfo(pid)
+		p, err := look(pid)
 		if err != nil {
 			break
 		}
-		keys = append(keys, node.ProcessKey(pid, p.Start))
+		walk = append(walk, p)
 		pid = p.PPID
 	}
-	return keys
+	return walk
+}
+
+// hookRunner is the run key of the process that ran the hook, alone: the
+// hook's parent, or the one above where the parent is a shell. There is none
+// if that isn't the harness's, by ranBy, or walk doesn't reach it. What is
+// above it is never named: that may be the agent, but it didn't run the hook.
+//
+// The name is enough, since one ranBy doesn't know only loses the event. An
+// update that renames a running program's file leaves it as it was, and asking
+// the kernel for it can't block, as asking for the file can.
+func hookRunner(walk []platform.Proc, ranBy func(name string) bool) []string {
+	for _, p := range walk {
+		if ranBy(p.Comm) {
+			return []string{node.ProcessKey(p.PID, p.Start)}
+		}
+		if !slices.Contains(hookShells, p.Comm) {
+			break
+		}
+	}
+	return nil
 }

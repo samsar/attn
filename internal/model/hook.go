@@ -24,7 +24,9 @@ type HookEvent struct {
 	// Ancestry is the run keys (pid plus kernel start time) of the hook's
 	// parent and grandparent, one of which is the Claude that ran it,
 	// directly or through a shell. Without it, the session id links the
-	// event to its run.
+	// event to its run. For a harness whose events go by process alone, it is
+	// the run key of the process that ran the hook, if that is the harness's,
+	// and without it the event has no run.
 	Ancestry []string `json:"ancestry,omitempty"`
 	// Kind is the event's own subtype where it has one: SessionStart's
 	// source, SessionEnd's reason, Notification's notification_type,
