@@ -1,0 +1,99 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/textutil"
+)
+
+// Codex writes a command's output once the command has ended, all at once and
+// at most 64 KiB of it. So a window on it is one of its lines, a cursor how
+// many come before it, and nothing ever follows.
+
+// output returns the window q asks for of the output of q.Item, a command that
+// thread q.SessionID began; fs.ErrNotExist when there is none, or none yet.
+func (r *Reader) output(ctx context.Context, q node.TranscriptQuery, from cursor, limit int) (window, error) {
+	text, err := r.outputOf(ctx, q.SessionID, q.Item)
+	if err != nil {
+		return window{}, err
+	}
+	var lines []string
+	if text = strings.TrimRight(text, "\r\n"); text != "" {
+		lines = strings.Split(text, "\n")
+	}
+	end := len(lines)
+	begin := max(end-limit, 0)
+	at := int(min(from.offset, int64(end)))
+	switch {
+	case q.Before != "":
+		begin, end = max(at-limit, 0), at
+	case q.After != "":
+		begin, end = at, min(at+limit, end)
+	}
+	if q.After != "" && begin == end {
+		if err := r.idle(ctx, q.Wait); err != nil {
+			return window{}, err
+		}
+	}
+	w := window{end: cursor{q.SessionID, int64(end)}}
+	if begin > 0 {
+		w.start = cursor{q.SessionID, int64(begin)}
+	}
+	for i := begin; i < end; i++ {
+		s, cut := textutil.Text(lines[i], recordRunes)
+		w.records = append(w.records, model.Record{ID: strconv.Itoa(i) + ".0", Kind: model.RecordOutput, Text: s, Cut: cut})
+	}
+	return w, nil
+}
+
+// outputOf is what the command whose item is id wrote.
+func (r *Reader) outputOf(ctx context.Context, thread, id string) (_ string, err error) {
+	all, err := r.rollouts()
+	if err != nil {
+		return "", err
+	}
+	h, err := all.open(thread)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, h.close()) }()
+	var found *item
+	_, _, err = h.back(ctx, h.newest(), func(l line) bool {
+		if it := l.payload.Item; l.kind == typeItem && it.Type == itemCommand && it.ID == id && !l.inherited {
+			found = &it
+		}
+		return found == nil && !l.inherited
+	})
+	if err == nil && found == nil {
+		err = fs.ErrNotExist
+	}
+	if err != nil {
+		return "", err
+	}
+	return commandOutput(*found), nil
+}
+
+// idle waits out a read for more where none can come, so that a client that
+// follows asks no sooner than of what may grow.
+func (r *Reader) idle(ctx context.Context, wait time.Duration) error {
+	deadline, done, err := r.await(wait)
+	if err != nil {
+		return err
+	}
+	defer done()
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}

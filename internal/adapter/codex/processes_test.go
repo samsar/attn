@@ -41,6 +41,7 @@ func TestProgramOf(t *testing.T) {
 		{"codex login", ProgramCommand},
 		{"codex update", ProgramCommand},
 		{"codex-code-mode-host", NotCodex},
+		{daemon + " --codex-run-as-fs-helper", NotCodex},
 		{"vim codex", NotCodex},
 		{"", NotCodex},
 	} {

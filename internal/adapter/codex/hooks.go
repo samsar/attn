@@ -62,10 +62,14 @@ const (
 	toolSleep         = "sleep"
 )
 
-// kindAwake is the Kind of a PreModelRequest or a Stop from a thread last seen
-// sleeping on a question: the sleep may only have run out, or the turn have
-// ended with the question still open, and its rollout says which.
-const kindAwake = "awake"
+// The Kind of an event that its thread's rollout has to say the meaning of:
+// kindAwake a PreModelRequest from one last seen sleeping on a question, whose
+// sleep may only have run out, and kindLeaves a Stop from one last seen with a
+// question open, which its turn may have left you.
+const (
+	kindAwake  = "awake"
+	kindLeaves = "leaves"
+)
 
 // Caps on what a hook event carries, in runes.
 const (
@@ -228,7 +232,7 @@ func signalOf(e model.HookEvent) harness.Signal {
 	case HookSubagentStop:
 		return harness.Signal{Settles: harness.SettlesThread}
 	case HookStop:
-		if e.Kind == kindAwake {
+		if e.Kind == kindLeaves {
 			return over(harness.Signal{})
 		}
 		return over(turnDone)

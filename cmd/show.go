@@ -112,7 +112,11 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 	fmt.Fprintf(tw, "host\t%s\n", s.HostName)
 	fmt.Fprintf(tw, "model\t%s · %s\n", orDash(a.Model), contextText(a.Context))
 	if sp := a.Spent; sp != nil {
-		fmt.Fprintf(tw, "spent\t%d tokens · $%.2f\n", sp.Tokens(), sp.CostUSD)
+		spent := fmt.Sprintf("%d tokens", sp.Tokens())
+		if sp.CostUSD > 0 {
+			spent += fmt.Sprintf(" · $%.2f", sp.CostUSD)
+		}
+		fmt.Fprintf(tw, "spent\t%s\n", spent)
 	}
 	if a.Version != "" {
 		fmt.Fprintf(tw, "%s\t%s\n", cmp.Or(a.Harness, model.HarnessClaude), a.Version)

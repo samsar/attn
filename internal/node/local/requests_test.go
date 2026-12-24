@@ -260,9 +260,28 @@ func TestAHookToldJustAfterTheTurnsEnd(t *testing.T) {
 	}
 }
 
-// A turn's end that doesn't say what it left changes nothing by itself, and has
-// the record looked at once it can say, however fresh the last look and with no
-// board open.
+// The end of a turn has its record looked at once that can say that it left you a
+// question, however fresh the last look and with no board open.
+func TestATurnsEndThatLeftAQuestion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		p := &plugin{runs: []node.Run{pluginRun("s1", model.ActivityRunning, "", t0)}}
+		n := startBeside(t, &fakeObserver{}, holder{p}, Options{})
+		looks := p.callCount()
+		n.Ingest(said{0, "stop", "", ""}.in(t0, "s1"))
+		p.set(pluginRun("s1", model.ActivityNeedsYou, model.BecauseQuestion, t0.Add(recordLag/2)))
+		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Because != model.BecauseTurnDone {
+			t.Errorf("at once: %+v", r)
+		}
+		time.Sleep(recordLag)
+		synctest.Wait()
+		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Because != model.BecauseQuestion || p.callCount() != looks+1 {
+			t.Errorf("once it is recorded: %+v, after %d looks", r, p.callCount()-looks)
+		}
+	})
+}
+
+// One that doesn't say what it left changes nothing by itself until then.
 func TestATurnsEndThatSaysNothingOfWhatItLeft(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t0 := time.Now()
@@ -304,6 +323,113 @@ func TestATurnsEndThatSaysNothingOfWhatItLeft(t *testing.T) {
 			t.Errorf("%d looks once it is recorded, want another", got)
 		}
 	})
+}
+
+// Nor does it bring back a question the last look had, once a hook has told that
+// the run goes on.
+func TestATurnsEndAfterYouAnswered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		p := &plugin{runs: []node.Run{pluginRun("s1", model.ActivityNeedsYou, model.BecauseQuestion, t0)}}
+		n := startBeside(t, &fakeObserver{}, holder{p}, Options{})
+		time.Sleep(5 * time.Second)
+		n.Ingest(said{4, "ran", "", ""}.in(t0, "s1"))
+		n.Ingest(said{5, "over", "", ""}.in(t0, "s1"))
+		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != model.ActivityRunning {
+			t.Errorf("not yet recorded: %+v", r)
+		}
+		p.set(pluginRun("s1", model.ActivityNeedsYou, model.BecauseTurnDone, t0.Add(5*time.Second)))
+		time.Sleep(recordLag)
+		synctest.Wait()
+		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Because != model.BecauseTurnDone {
+			t.Errorf("recorded: %+v", r)
+		}
+	})
+}
+
+// Once a turn's end is recorded, or should be, what a look has of its run counts,
+// however little that is and whatever came late of the turn: nothing else would
+// end what the hooks last said.
+func TestATurnsEndOfARunThatCantBeRead(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		shown  node.Run // by the looks
+		events []said
+	}{
+		{"unknown", pluginRun("s1", model.ActivityUnknown, "", time.Time{}), []said{{4, "ran", "", ""}, {5, "over", "", ""}}},
+		{"as before the turn", pluginRun("s1", model.ActivityNeedsYou, model.BecauseTurnDone, time.Time{}), []said{{4, "ran", "", ""}, {5, "over", "", ""}}},
+		{"unknown, a call of the turn told late", pluginRun("s1", model.ActivityUnknown, "", time.Time{}), []said{{5, "over", "", ""}, {4, "ran", "", ""}}},
+		{"unknown, one told as from just after", pluginRun("s1", model.ActivityUnknown, "", time.Time{}), []said{{4, "ran", "", ""}, {5, "over", "", ""}, {5.4, "ran", "", ""}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				t0 := time.Now()
+				tt.shown.ChangedAt = t0
+				p := &plugin{runs: []node.Run{tt.shown}}
+				n := startBeside(t, &fakeObserver{}, holder{p}, Options{})
+				time.Sleep(5 * time.Second)
+				for _, e := range tt.events {
+					n.Ingest(e.in(t0, "s1"))
+				}
+				time.Sleep(recordLag / 2)
+				signal(n.kick)
+				synctest.Wait()
+				if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != model.ActivityRunning {
+					t.Errorf("by a look too early: %+v", r)
+				}
+				time.Sleep(recordLag / 2)
+				synctest.Wait()
+				if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != tt.shown.Activity {
+					t.Errorf("once it should be recorded: %+v", r)
+				}
+				n.Ingest(said{4.5, "ran", "", ""}.in(t0, "s1"))
+				if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != tt.shown.Activity {
+					t.Errorf("a call of the turn told later still: %+v", r)
+				}
+				n.Ingest(said{6.5, "ran", "", ""}.in(t0, "s1"))
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != model.ActivityRunning {
+					t.Errorf("another turn, an hour on: %+v", r)
+				}
+			})
+		})
+	}
+}
+
+// What you type right after such an end begins another turn: a look that was out
+// then brings back no question that the end had left. Nor does the end, told late.
+func TestAPromptRightAfterATurnsEnd(t *testing.T) {
+	left := pluginRun("s1", model.ActivityNeedsYou, model.BecauseQuestion, time.Time{})
+	ran, over, prompt := said{4, "ran", "", ""}, said{5, "over", "", ""}, said{6.2, "started", "", ""}
+	for _, tt := range []struct {
+		events []said
+		then   node.Run // by the look that is out
+	}{
+		{[]said{ran, over, prompt}, left},
+		{[]said{prompt, over}, left},
+		{[]said{ran, over, {5.4, "started", "", ""}}, pluginRun("s1", model.ActivityUnknown, "", time.Time{})},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			t0 := time.Now()
+			p := &plugin{runs: []node.Run{pluginRun("s1", model.ActivityNeedsYou, model.BecauseQuestion, t0)}}
+			n := startBeside(t, &fakeObserver{}, holder{p}, Options{})
+			time.Sleep(5 * time.Second)
+			for _, e := range tt.events {
+				n.Ingest(e.in(t0, "s1"))
+			}
+			tt.then.ChangedAt = t0.Add(5 * time.Second)
+			p.set(tt.then)
+			for range 2 {
+				time.Sleep(recordLag)
+				synctest.Wait()
+				if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Activity != model.ActivityRunning {
+					t.Errorf("%v: %+v", tt.events, r)
+				}
+				time.Sleep(time.Minute)
+			}
+		})
+	}
 }
 
 // ownRun is a run of session s1 in a process of its own.

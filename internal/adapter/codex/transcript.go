@@ -39,9 +39,10 @@ const (
 const oldFormat = "Codex keeps this conversation in its older format, which attn doesn't read: `codex migrate-rollouts --apply` converts it"
 
 // Read returns the window q asks for of thread q.SessionID's transcript, or
-// of that of q.Item, one of its subagents.
+// of that of q.Item, one of its subagents, or of the output of q.Item, one of
+// its commands that went on behind its turn.
 func (r *Reader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
-	out := model.Transcript{SessionID: q.SessionID, Item: q.Item}
+	out := model.Transcript{SessionID: q.SessionID, Item: q.Item, Records: []model.Record{}}
 	if q.Before != "" && q.After != "" {
 		return out, fmt.Errorf("%w: before and after both given", node.ErrBadCursor)
 	}
@@ -58,9 +59,12 @@ func (r *Reader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transc
 	}
 	var got window
 	var err error
-	if q.After != "" {
+	switch {
+	case q.Item != "" && !threadID.MatchString(q.Item):
+		got, err = r.output(ctx, q, from, limit)
+	case q.After != "":
 		got, err = r.follow(ctx, q, from, limit)
-	} else {
+	default:
 		got, err = r.page(ctx, q, from, limit)
 	}
 	switch {
@@ -70,7 +74,7 @@ func (r *Reader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transc
 	case err != nil:
 		return out, pathless(err)
 	}
-	out.Records, out.Start, out.End, out.Reset = got.records, got.start.String(), got.end.String(), got.reset
+	out.Records, out.Start, out.End, out.Reset = append(out.Records, got.records...), got.start.String(), got.end.String(), got.reset
 	return out, nil
 }
 
@@ -177,16 +181,11 @@ func sizeOf(records []model.Record) int {
 // follow returns the records after from, waiting up to q.Wait for any. A
 // cursor the thread's rollout no longer has is answered with the end, reset.
 func (r *Reader) follow(ctx context.Context, q node.TranscriptQuery, from cursor, limit int) (window, error) {
-	wait := min(max(q.Wait, 0), maxWait)
-	if wait > 0 {
-		if r.waiting.Add(1) > maxWaiting {
-			r.waiting.Add(-1)
-			r.warnBusy()
-			return window{}, node.ErrBusy
-		}
-		defer r.waiting.Add(-1)
+	deadline, done, err := r.await(q.Wait)
+	if err != nil {
+		return window{}, err
 	}
-	deadline := time.Now().Add(wait)
+	defer done()
 	for {
 		w, path, err := r.followOnce(ctx, q, from, limit)
 		if err != nil || w.reset || w.end != from {
@@ -196,6 +195,20 @@ func (r *Reader) follow(ctx context.Context, q node.TranscriptQuery, from cursor
 			return w, err
 		}
 	}
+}
+
+// await counts a read that waits for wait, until done, and says until when it
+// may; node.ErrBusy when too many do.
+func (r *Reader) await(wait time.Duration) (deadline time.Time, done func(), err error) {
+	if wait = min(max(wait, 0), maxWait); wait == 0 {
+		return time.Now(), func() {}, nil
+	}
+	if r.waiting.Add(1) > maxWaiting {
+		r.waiting.Add(-1)
+		r.warnBusy()
+		return time.Time{}, nil, node.ErrBusy
+	}
+	return time.Now().Add(wait), func() { r.waiting.Add(-1) }, nil
 }
 
 // followOnce is follow without waiting; path is the rollout it read.

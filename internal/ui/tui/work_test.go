@@ -123,6 +123,12 @@ func TestBackgroundKeys(t *testing.T) {
 	if m.open.drilled() || !strings.Contains(m.toasts[len(m.toasts)-1].text, "can't find a transcript or output") {
 		t.Errorf("enter on what can't be read: drilled %v, toasts %+v", m.open.drilled(), m.toasts)
 	}
+	// Nor has a command whose output comes at its end, while it runs.
+	i := m.open.work.row
+	m.open.work.work.Items[i].Kind, m.open.work.work.Items[i].Status = model.WorkShell, model.WorkRunning
+	if m = pressAll(t, m, "enter"); m.open.drilled() || !strings.HasPrefix(m.toasts[len(m.toasts)-1].text, "No output of ") {
+		t.Errorf("enter on a command that runs: drilled %v, toasts %+v", m.open.drilled(), m.toasts)
+	}
 	// The subagent: its transcript, with the rule and the line over it.
 	m = pressAll(t, m, "k", "enter")
 	frame = stripped(m)

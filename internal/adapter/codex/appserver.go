@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,12 @@ import (
 	"io"
 	"os/exec"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
 )
 
 const (
@@ -21,15 +26,20 @@ const (
 	maxAnswer = 1 << 20
 )
 
-// ErrNoLimits means the account Codex is signed in with, if any, has no
-// limits to ask for: they come with a ChatGPT plan, not with an API key.
-var ErrNoLimits = errors.New("no usage limits: Codex isn't signed in with a ChatGPT plan")
+// errForm means attn can't read an answer. It quotes nothing of it, which may
+// hold the account's own.
+var errForm = errors.New("codex app-server's answer isn't of a form attn knows")
 
-// askID is the id of the request whose answer attn waits for; invalidRequest
-// is the JSON-RPC code Codex refuses one with that it can't answer.
+// askID is the id of the request whose answer attn waits for.
+const askID = 2
+
+// invalidRequest is the JSON-RPC code Codex refuses a request with that it
+// can't answer as things are, and needsAccount what it says with it when that
+// is for want of a ChatGPT account. The code alone could mean that it no longer
+// knows the request.
 const (
-	askID          = 2
 	invalidRequest = -32600
+	needsAccount   = "authentication required"
 )
 
 // question is what attn says to codex app-server, a JSON-RPC message a line:
@@ -39,25 +49,36 @@ const question = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"
 {"id":2,"method":%q,"params":%s}
 `
 
-// refused is codex app-server's refusal of a request, by its JSON-RPC code.
-type refused struct{ code int }
+// refused is codex app-server's refusal of a request, by its JSON-RPC code, and
+// whether it was for want of an account.
+type refused struct {
+	code      int
+	noAccount bool
+}
 
 func (e *refused) Error() string { return fmt.Sprintf("codex app-server refused (code %d)", e.code) }
 
 // AskUsage asks OpenAI, through the Codex at path run in env, for the limits
-// of the account the Reader's home is signed in to. The answer holds more of
-// the account than its limits, so nothing else of it is decoded.
-func (r *Reader) AskUsage(ctx context.Context, path string, env []string) (Usage, error) {
-	var a limitsAnswer
+// of the account the Reader's home is signed in to: none, UsageNoAccount, when
+// it is signed in to no ChatGPT plan, which they come with. FetchedAt is when
+// it answered, either way. The answer holds more of the account than its
+// limits, so nothing else of it is decoded.
+func (r *Reader) AskUsage(ctx context.Context, path string, env []string) (harness.Usage, error) {
+	var raw json.RawMessage
 	// Those Codex may reset early aren't asked for.
-	err := r.ask(ctx, path, env, "account/rateLimits/read", `{"excludeResetCreditDetails":true}`, &a)
-	if no, ok := errors.AsType[*refused](err); ok && no.code == invalidRequest {
-		return Usage{}, ErrNoLimits
+	err := r.ask(ctx, path, env, "account/rateLimits/read", `{"excludeResetCreditDetails":true}`, &raw)
+	now := r.now().Round(0) // a time to show and compare with those Codex wrote down
+	if no, ok := errors.AsType[*refused](err); ok && no.noAccount {
+		return harness.Usage{State: model.UsageNoAccount, FetchedAt: now}, nil
 	}
 	if err != nil {
-		return Usage{}, fmt.Errorf("read the limits: %w", err)
+		return harness.Usage{}, fmt.Errorf("read the limits: %w", err)
 	}
-	return a.usage(time.Now()), nil
+	limits, ok := parseLimits(raw, now)
+	if !ok {
+		return harness.Usage{}, fmt.Errorf("read the limits: %w", errForm)
+	}
+	return harness.Usage{State: model.UsageCached, FetchedAt: now, Limits: limits}, nil
 }
 
 // ask has the Codex at path, run in env, answer method for the Reader's home,
@@ -91,11 +112,11 @@ func (r *Reader) ask(ctx context.Context, path string, env []string, method, par
 	exitErr := cmd.Wait()
 	switch {
 	case a != nil && a.Error != nil:
-		return &refused{code: a.Error.Code}
+		return &refused{code: a.Error.Code, noAccount: a.Error.Code == invalidRequest && strings.Contains(a.Error.Message, needsAccount)}
 	case a != nil:
 		// How it ended once it answered changes nothing.
 		if !decode(a.Result, v) {
-			return errors.New("codex app-server's answer isn't of a form attn knows")
+			return errForm
 		}
 		return nil
 	case ctx.Err() != nil:
@@ -128,6 +149,8 @@ type answer struct {
 	Method string `json:"method"`
 	Error  *struct {
 		Code int `json:"code"`
+		// Message can hold the account's own, so nothing repeats it.
+		Message string `json:"message"`
 	} `json:"error"`
 	Result json.RawMessage `json:"result"`
 }
@@ -141,10 +164,17 @@ type limitsAnswer struct {
 
 // accountLimit is a limit as the app-server gives it.
 type accountLimit struct {
-	ID        string         `json:"limitId"`
-	Name      string         `json:"limitName"`
-	Primary   *accountWindow `json:"primary"`
-	Secondary *accountWindow `json:"secondary"`
+	ID        string      `json:"limitId"`
+	Name      string      `json:"limitName"`
+	Primary   givenWindow `json:"primary"`
+	Secondary givenWindow `json:"secondary"`
+}
+
+// givenWindow is a window, nil for null, and whether the answer had either: a
+// limit that names no window differs from one attn no longer finds them in.
+type givenWindow struct {
+	window *accountWindow
+	given  bool
 }
 
 type accountWindow struct {
@@ -153,21 +183,32 @@ type accountWindow struct {
 	ResetsAt int64    `json:"resetsAt"`
 }
 
-func (l accountLimit) limit(at time.Time) Limit {
-	return rolloutLimit{ID: l.ID, Name: l.Name, Primary: (*rolloutWindow)(l.Primary), Secondary: (*rolloutWindow)(l.Secondary)}.limit(at)
+func (w *givenWindow) UnmarshalJSON(b []byte) error {
+	w.given = true
+	return json.Unmarshal(b, &w.window)
 }
 
-// usage is a's limits, read at now.
-func (a limitsAnswer) usage(now time.Time) Usage {
-	var u Usage
+// parseLimits reads the limits, as of now, of an answer; none when it says that
+// the account has none. It is false for an answer whose limits aren't of the
+// form attn knows, as a guess at them would replace numbers that were read.
+func parseLimits(b []byte, now time.Time) ([]model.UsageLimit, bool) {
+	var a limitsAnswer
+	if json.Unmarshal(b, &a) != nil || a.Main == nil && len(a.All) == 0 {
+		return nil, false
+	}
+	if len(a.All) == 0 {
+		a.All = map[string]accountLimit{a.Main.ID: *a.Main}
+	}
+	limits := make([]model.UsageLimit, 0, len(a.All))
 	for id, l := range a.All {
-		if l.ID == "" {
-			l.ID = id
+		r := rolloutLimit{
+			ID: cmp.Or(l.ID, id), Name: l.Name,
+			Primary: (*rolloutWindow)(l.Primary.window), Secondary: (*rolloutWindow)(l.Secondary.window),
 		}
-		u = u.Merge(Usage{Limits: []Limit{l.limit(now)}})
+		if !l.Primary.given && !l.Secondary.given || !r.numbered() {
+			return nil, false
+		}
+		limits = append(limits, r.limit(now))
 	}
-	if len(u.Limits) == 0 && a.Main != nil {
-		u = u.Merge(Usage{Limits: []Limit{a.Main.limit(now)}})
-	}
-	return u
+	return newest(limits), true
 }

@@ -2275,7 +2275,9 @@ paths:
         config directory: one for each harness that meters its use, in the
         order the daemon runs them. A limit has windows of any length, the
         shortest first (Claude's one limit has a 5-hour and a 7-day), each
-        dated by when the harness fetched it. A window has no
+        dated by when the harness fetched it. An account has none while the
+        harness has reported none, or where it has none to report (Codex
+        signed in with an API key). A window has no
         `used_percent` while attn has no number for it: the harness holds
         none for that account (Claude fetches usage only on Pro and Max
         plans, as for /usage), or the window has reset since. `/v1/status`

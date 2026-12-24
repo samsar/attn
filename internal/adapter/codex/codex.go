@@ -6,8 +6,8 @@
 // the end of each thread's rollout, what they are doing (hooks.go, state.go).
 //
 // It changes nothing in Codex's home but attn's own hooks (install.go), and
-// runs Codex only to ask it whether you trust those (trust.go), and what
-// usage its account has left (AskUsage).
+// runs Codex only to ask it whether you trust those (trust.go), and how much
+// of its account's limits is used (metering.go).
 //
 // Codex's files also hold what attn must never keep, show or log: its
 // system prompt and developer messages, encrypted reasoning, and the ids of
@@ -48,10 +48,19 @@ type Reader struct {
 	warned  atomic.Int64
 	// indexing is held while Codex's index is read.
 	indexing sync.Mutex
+	// origins keeps what the first line of each rollout read says, by its id.
+	originsMu sync.Mutex
+	origins   map[string]origin
+	// listed are the rollouts as of listedAt, for reads of many
+	// conversations' files in a row.
+	listedMu sync.Mutex
+	listed   rollouts
+	listedAt time.Time
 	// statement, for tests, sees each SQL statement run.
 	statement func(query string)
 	// openFiles lists what a process holds open (platform.OpenFiles).
 	openFiles func(pid int) ([]platform.OpenFile, error)
+	now       func() time.Time
 }
 
 // NewReader returns a Reader of the Codex home at home, logging to log
@@ -60,7 +69,7 @@ func NewReader(home string, log *slog.Logger) *Reader {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Reader{home: home, log: log, openFiles: platform.OpenFiles}
+	return &Reader{home: home, log: log, origins: map[string]origin{}, openFiles: platform.OpenFiles, now: time.Now}
 }
 
 // pathless strips the path the os package puts in err: one under Codex's

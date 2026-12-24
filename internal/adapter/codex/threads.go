@@ -231,7 +231,7 @@ func (h *history) firstPrompt() (string, error) {
 		err := p.forward(p.base, func(start, stop int64) (bool, error) {
 			l, ok, err := p.line(start, stop)
 			if ok && l.kind == typeItem && p.theirs(l) && l.payload.Item.Type == itemPrompt {
-				if _, answer := answerOf(l.payload.Item); !answer {
+				if len(answersOf(l.payload.Item)) == 0 {
 					prompt = promptOf(l.payload.Item)
 				}
 			}

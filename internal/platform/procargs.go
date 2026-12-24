@@ -50,6 +50,12 @@ func parseProcArgs(buf []byte) (argv, env []string, err error) {
 		argv = append(argv, string(strs[:end]))
 		strs = strs[end+1:]
 	}
+	return argv, parseEnv(strs), nil
+}
+
+// parseEnv parses the environment that strs begins with.
+func parseEnv(strs []byte) []string {
+	var env []string
 	for len(strs) > 0 {
 		end := bytes.IndexByte(strs, 0)
 		if end <= 0 {
@@ -62,7 +68,25 @@ func parseProcArgs(buf []byte) (argv, env []string, err error) {
 		env = append(env, kv)
 		strs = strs[end+1:]
 	}
-	return argv, env, nil
+	return env
+}
+
+// envPastTitle is the environment in a KERN_PROCARGS2 record whose arguments
+// were overwritten by a title: it begins after the NULs that follow that.
+func envPastTitle(buf []byte) []string {
+	_, strs, _ := bytes.Cut(buf[min(4, len(buf)):], []byte{0})
+	_, strs, _ = bytes.Cut(bytes.TrimLeft(strs, "\x00"), []byte{0})
+	return parseEnv(bytes.TrimLeft(strs, "\x00"))
+}
+
+// lookup is the value env gives name, "" for none.
+func lookup(env []string, name string) string {
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, name+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // overwritten reports whether argv is a title written over the real

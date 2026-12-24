@@ -171,7 +171,7 @@ hosts:
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board, and lets attn start them (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode attn reads the version of and starts. `ATTN_OPENCODE_BIN` wins |
 | `harnesses: codex: enabled:` | `true`, `false` | `false` | Shows the Codex sessions you start on the board (see Codex) |
-| `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, and asks whether it runs attn's hooks. `ATTN_CODEX_BIN` wins |
+| `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -238,7 +238,7 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 - **What a card says:** nothing while attn keeps the transcript. `transcript goes in 3d` when Claude is about to delete one attn won't keep (`u` before then keeps it in use), and `transcript gone` when it is deleted and attn has no copy. The agent's view has a `transcript` row either way, and `attn doctor` says why attn isn't keeping one.
 - **A copy that is damaged** (`couldn't resume: attn's copy of its transcript is damaged`) is never put back. attn leaves it where it is: `gunzip -c` shows what is left of it.
 - **While `config.yaml` can't be read:** if the daemon starts on a `config.yaml` whose `transcripts:` it can't read, attn copies nothing and drops nothing for `keep:` or `max:` until you fix it. `attn doctor` says so.
-- **Not kept:** OpenCode's sessions, agents on hosts, the chief's desks, and what Claude stores beside a transcript (its subagents' transcripts, long tool outputs, `/rewind`'s file snapshots).
+- **Not kept:** OpenCode's and Codex's sessions, agents on hosts, the chief's desks, and what Claude stores beside a transcript (its subagents' transcripts, long tool outputs, `/rewind`'s file snapshots).
 - **Disk:** attn copies nothing while its volume would be left with under 2 GiB free.
 
 ### Replies
@@ -456,7 +456,7 @@ attn host signin vm --harness opencode        # connect an account there
 
 ## Codex
 
-attn shows the Codex sessions you start (0.180 or later) on the board: what each is doing and what it waits on you for. It doesn't start, resume, end or reply to them yet, or show their transcript or usage, and it shows none on a host.
+attn shows the Codex sessions you start (0.180 or later) on the board: what each is doing, what it waits on you for, its transcript, its background work, its context and what it spent. It doesn't start, resume, end or reply to them yet, and it shows none on a host. Your Codex limits are beside Claude's at the top of the board and in `attn usage`.
 
 1. Add `harnesses: codex: enabled: true` to `config.yaml`.
 2. Run `attn daemon restart`.
@@ -467,10 +467,14 @@ attn shows the Codex sessions you start (0.180 or later) on the board: what each
 - **Which sessions are agents:** each `codex` in a terminal that runs its own session (`--no-daemon`, `-c`, `--profile`), and each session of Codex's shared daemon, from its first prompt until about a minute after you close it. `codex exec` sessions, an editor's and subagents never are; a subagent's request shows on its root's card.
 - **Which terminal shows it:** Codex doesn't say for a session of its daemon. attn names one where it can be no other: the only Codex terminal and the only session in that folder, or one started with `codex resume <id>`. Otherwise, or while a Codex that can show any folder's session is open (`codex resume` without an id), the card says `terminal unknown`, and Enter names the folder.
 - **Picking one up:** `u` on an ended Codex shows the command that resumes it, `codex resume <id>`; the same agent goes on.
+- **Its transcript** shows a call once it has ended, when Codex writes it. A thread from an older Codex shows one line that says so; `codex migrate-rollouts --apply` converts them.
+- **Its background work:** its subagents, and the commands it left running, for as long as Codex has a process for them. A command's output opens once it has ended.
+- **What it spent** is tokens alone, as Codex says no cost. It counts its subagents' and automatic reviewers' tokens too, and a fork's only from its fork, so it can differ from Codex's `/status`. When `attn status` says that Codex's transcripts can't be read, the token stats of older sessions wait until you can read those files again: most often they belong to root, from a `sudo codex`.
 - **What attn writes:** its own entries in Codex's `hooks.json` (in `CODEX_HOME`, else `~/.codex`), after everyone else's, so the hooks you trust stay trusted. `attn uninstall hooks` takes out exactly those.
-- **What attn reads:** which lock files Codex's processes hold open, and those sessions' transcripts. Never your sign-in.
+- **Your limits** come with a ChatGPT plan; with an API key there are none. attn takes the newer of what Codex writes in its transcripts as models answer and what OpenAI answers when attn has Codex ask, every 10 minutes at most while a board is open or the chief's errands are due. After you sign in again, or Codex renews its sign-in, the numbers are gone until one of the two brings new ones.
+- **What attn reads:** which lock files Codex's processes hold open, each one's home, folder and terminal, the command line and session of the commands they run, those sessions' transcripts, the first line of the others, which says whose subagent each is, and the end of the 20 transcripts last written to, for your limits. Of your sign-in, only when its file changed, never what is in it.
 - **When attn restarts,** an approval you haven't answered stays on its card, with the tool's name but not the command. After a crash it doesn't: answer it in Codex.
-- **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks.
+- **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks, or have it ask for your limits.
 
 ## The chief of staff
 
@@ -596,7 +600,9 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 | Hook input | Each hook | What Hooks lists. A prompt only as a hash |
 | The process table | Per process | Start time, parents, controlling terminal, executable names; while an agent's view is open, its processes' CPU and memory; for a session you started, its arguments (never a positional prompt; options such as `--system-prompt` and `--settings` are kept so a resume can reproduce them), kept until 30 days after it ends |
 
-It reads a process's environment only when you ask to move a session, compares it with your login shell's, and keeps only the names that differ.
+It reads a Claude session's environment only when you ask to move it, compares it with your login shell's, and keeps only the names that differ.
+
+**It reads, with OpenCode or Codex enabled,** what their own sections name (see OpenCode, Codex). Of a Codex process's environment it takes the home and the terminal's tab, and of the commands it runs, the session's id.
 
 **It writes:**
 
@@ -621,9 +627,9 @@ It reads a process's environment only when you ask to move a session, compares i
 
 **It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
 
-**It runs `codex app-server`,** with Codex enabled, to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, and in `attn doctor`. That starts no session and no daemon.
+**It runs `codex app-server`,** with Codex enabled, to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most. That starts no session and no daemon.
 
-**Usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
+**Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
 ## Environment variables
 
@@ -633,7 +639,7 @@ It reads a process's environment only when you ask to move a session, compares i
 | `ATTN_LOG_LEVEL` | `info` | The daemon's log level: `debug`, `info`, `warn`, `error` |
 | `ATTN_CLAUDE_BIN` | `harnesses: claude: path:`, else `claude` on PATH | The `claude` attn polls and starts. A wrapper must `exec` claude. Wins over `config.yaml` |
 | `ATTN_OPENCODE_BIN` | `harnesses: opencode: path:`, else `opencode` on PATH | The OpenCode attn reads the version of and starts |
-| `ATTN_CODEX_BIN` | `harnesses: codex: path:`, else `codex` on PATH | The Codex attn reads the version of, and asks about its hooks |
+| `ATTN_CODEX_BIN` | `harnesses: codex: path:`, else `codex` on PATH | The Codex attn reads the version of, and asks about its hooks and your limits |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude's config directory: sessions, transcripts, `settings.json`, and `.claude.json` |
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
@@ -750,6 +756,8 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | One that waits for your approval shows as running | Codex doesn't run attn's hooks: `attn doctor`'s `codex-hooks` line says what to do |
 | `hooks installed, but attn finds no codex …` in `attn status` | Set `harnesses: codex: path:` in `config.yaml`, then `attn daemon restart` |
 | `⚠ attn can't see 1 of its processes or sessions`, an agent that stays `unknown` | attn couldn't read a Codex process or its transcript: the daemon's log says why. The agent comes back once it can |
+| No `codex` at the top, `Codex has no account with usage limits signed in` in `attn usage` | Codex isn't signed in, or is with an API key, which has no limits: `codex login` |
+| `attn's last refresh … failed` for Codex in `attn usage` | `attn finds no codex …`: set `harnesses: codex: path:`, then `attn daemon restart`. Otherwise Codex couldn't get your limits from OpenAI: the numbers there were stay, and attn asks again after 10 minutes |
 | `terminal unknown` on its card | Its session runs in Codex's daemon, and more than one terminal could show it. Go to it yourself, or start it with `codex resume <id>` or `--no-daemon` |
 | `attn doesn't start Codex yet` | Run `codex` in a terminal: it is on the board |
 

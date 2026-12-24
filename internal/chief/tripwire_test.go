@@ -20,7 +20,7 @@ func call(minute int, name, input string, failed bool) model.Record {
 // repeat returns n copies of r.
 func repeat(r model.Record, n int) []model.Record { return slices.Repeat([]model.Record{r}, n) }
 
-var openCode = toolsOf(model.HarnessOpenCode)
+var openCode, codex = toolsOf(model.HarnessOpenCode), toolsOf(model.HarnessCodex)
 
 func TestTripwires(t *testing.T) {
 	compacted := func(minutesAgo int) model.Record {
@@ -138,6 +138,46 @@ func TestTripwires(t *testing.T) {
 		{
 			name: "OpenCode: tokens with a commit trip nothing",
 			turn: turn{tools: openCode, grown: 120_000, records: []model.Record{call(1, "shell", "git commit -m fix", false)}},
+		},
+		// Codex's: a patch names each file it changed.
+		{
+			name: "Codex: a file in 6 patches while a test keeps failing",
+			turn: turn{tools: codex, records: slices.Concat(
+				repeat(call(1, "apply_patch", "go.mod, sync.go", false), 3), repeat(call(2, "apply_patch", "sync.go", false), 3),
+				repeat(call(3, "Bash", "go test ./sync", true), 2))},
+			rules: []string{model.TripEditsFailingTests},
+			lines: []string{"sync.go edited ×6", "Bash: go test ./sync · failed ×2"},
+		},
+		{
+			name: "Codex: what the cut of a long patch left of a file's name is none",
+			turn: turn{tools: codex, records: slices.Concat(repeat(call(1, "apply_patch", "a.go, very/long/na…", false), 5),
+				repeat(call(1, "apply_patch", "b.go, very/long/na…", false), 5), repeat(call(2, "Bash", "go test ./sync", true), 2))},
+		},
+		{
+			name: "Codex: a file a long patch names before its cut counts",
+			turn: turn{tools: codex, records: slices.Concat(repeat(call(1, "apply_patch", "sync.go, very/long/na…", false), 6),
+				repeat(call(3, "Bash", "go test ./sync", true), 2))},
+			rules: []string{model.TripEditsFailingTests},
+			lines: []string{"sync.go edited ×6", "Bash: go test ./sync · failed ×2"},
+		},
+		{
+			name: "Codex: a long turn that patched files trips nothing",
+			turn: turn{tools: codex, start: turnStart, now: turnStart.Add(40 * time.Minute), records: []model.Record{call(1, "apply_patch", "a.go, b.go", false)}},
+		},
+		{
+			name:  "Codex: a long turn of commands alone changed no file",
+			turn:  turn{tools: codex, start: turnStart, now: turnStart.Add(21 * time.Minute), records: []model.Record{call(1, "Bash", "make", false)}},
+			rules: []string{model.TripLongTurn},
+		},
+		{
+			name: "Codex: tokens with a commit trip nothing",
+			turn: turn{tools: codex, grown: 120_000, records: []model.Record{call(1, "Bash", "git commit -m fix", false)}},
+		},
+		{
+			name:  "Claude: one file whose name has a comma in it",
+			turn:  turn{records: append(repeat(call(1, "Edit", "a, b.go", false), 6), repeat(call(2, "Bash", "go test ./sync", true), 2)...)},
+			rules: []string{model.TripEditsFailingTests},
+			lines: []string{"a, b.go edited ×6", "Bash: go test ./sync · failed ×2"},
 		},
 		{
 			name:  "OpenCode's names are no Claude's",

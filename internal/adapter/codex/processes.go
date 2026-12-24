@@ -41,9 +41,14 @@ const (
 // a platform.
 var executable = regexp.MustCompile(`^codex(?:-(?:aarch64|x86_64)-[a-z0-9_-]+)?$`)
 
+// helperFlag begins the first argument of a Codex that another runs as its own
+// helper, to read files in the sandbox for one.
+const helperFlag = "--codex-run-as-"
+
 // ProgramOf says what argv, a process's command line, runs.
 func ProgramOf(argv []string) Program {
-	if len(argv) == 0 || !executable.MatchString(filepath.Base(argv[0])) {
+	if len(argv) == 0 || !executable.MatchString(filepath.Base(argv[0])) ||
+		len(argv) > 1 && strings.HasPrefix(argv[1], helperFlag) {
 		return NotCodex
 	}
 	switch commandOf(argv[1:]) {

@@ -140,6 +140,9 @@ func TestCodexsWords(t *testing.T) {
 		{"one its server runs", w.OpensUnshown(a).Command, "codex resume s-1"},
 		{"how a sign-in goes on", w.Facts.SignInHow, ""},
 		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
+		{"of its usage samples", strings.Join(w.UsageNotes, " "),
+			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open or errands are due. " +
+				"None from before attn kept them, and none while nothing brought any. One account: the Codex home attn follows, whoever is signed in there."},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)

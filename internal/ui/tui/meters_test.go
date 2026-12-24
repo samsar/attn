@@ -161,9 +161,9 @@ func TestUsageFitsTheLine(t *testing.T) {
 	}
 }
 
-// Every account fits, or the tightest (the one with the fullest window)
-// does with a count of the rest. Its numbers' age, once stale, outlasts the
-// count.
+// Every account is there as fully as all of them fit, or the tightest (the one
+// with the fullest window) is with a count of the rest. Its numbers' age, once
+// stale, outlasts the count.
 func TestUsageForSeveralAccounts(t *testing.T) {
 	f := withAccounts(t,
 		account("claude", window(12, testNow.Add(2*time.Hour)), window(9, testNow.Add(5*24*time.Hour))),
@@ -176,8 +176,13 @@ func TestUsageForSeveralAccounts(t *testing.T) {
 		want string
 	}{
 		{145, "claude 5h ▰▱▱▱▱ 12%  7d ▰▱▱▱▱ 9%     claude·work 5h ▰▰▰▰▱ 72% resets in 3 hrs  7d ▰▰▱▱▱ 41%     codex 5h ▰▰▱▱▱ 33%  7d ▰▰▰▰▱ 88% resets in 4 days"},
-		{144, "codex 5h ▰▰▱▱▱ 33%  7d ▰▰▰▰▱ 88% resets in 4 days   +2 accounts"},
-		{51, "codex 5h 33%  7d 88% resets in 4 days   +2 accounts"},
+		{144, "claude 5h 12%  7d 9%     claude·work 5h 72% resets in 3 hrs  7d 41%     codex 5h 33%  7d 88% resets in 4 days"},
+		{109, "claude 5h 12%  7d 9%     claude·work 5h 72% resets in 3 hrs  7d 41%     codex 5h 33%  7d 88% resets in 4 days"},
+		{108, "claude 5h 12%  7d 9%     claude·work 5h 72%  7d 41%     codex 5h 33%  7d 88%"},
+		{76, "claude 5h 12%  7d 9%     claude·work 5h 72%  7d 41%     codex 5h 33%  7d 88%"},
+		{75, "claude 5h 12%     claude·work 5h 72%     codex 7d 88%"},
+		{53, "claude 5h 12%     claude·work 5h 72%     codex 7d 88%"},
+		{52, "codex 5h 33%  7d 88% resets in 4 days   +2 accounts"},
 		{50, "codex 5h 33%  7d 88%   +2 accounts"},
 		{30, "codex 7d 88%   +2 accounts"},
 		{25, "codex 7d 88%"},
@@ -191,6 +196,8 @@ func TestUsageForSeveralAccounts(t *testing.T) {
 	f.Usage.Accounts[2].Limits[0].ReportedAt = testNow.Add(-time.Hour)
 	stale := boardModel(t, f, 120, 32)
 	for room, want := range map[int]string{
+		67: "claude 5h 12%     claude·work 5h 72%     codex 7d 88%  as of 1h ago",
+		66: "codex 5h 33%  7d 88% resets in 4 days  as of 1h ago   +2 accounts",
 		48: "codex 5h 33%  7d 88%  as of 1h ago   +2 accounts",
 		47: "codex 7d 88%  as of 1h ago   +2 accounts",
 		39: "codex 7d 88%  as of 1h ago",
@@ -201,15 +208,52 @@ func TestUsageForSeveralAccounts(t *testing.T) {
 		}
 	}
 	two := boardModel(t, withAccounts(t, f.Usage.Accounts[0], model.AccountUsage{Harness: "codex"}), 120, 32)
-	if got := ansi.Strip(two.usageLine(36)); got != "claude 5h 12%  7d 9%   +1 account" {
-		t.Errorf("an account without numbers and one with: %q", got)
+	if got := ansi.Strip(two.usageLine(90)); got != "claude 5h ▰▱▱▱▱ 12%  7d ▰▱▱▱▱ 9%" {
+		t.Errorf("an account without limits and one with: %q", got)
+	}
+}
+
+// Claude's account and Codex's are both there on a screen of 80 columns,
+// whatever they have to say, and with their meters while there is room.
+func TestUsageForClaudeAndCodex(t *testing.T) {
+	left := testNow.Add
+	const day = 24 * time.Hour
+	calm := []model.AccountUsage{
+		account("claude", window(12, left(2*time.Hour)), window(34, left(5*day))), account("codex", window(18, left(time.Hour)), window(41, left(4*day))),
+	}
+	tight := []model.AccountUsage{
+		account("claude", window(61, left(3*time.Hour)), window(85, left(5*day))), account("codex", window(100, left(25*time.Minute)), window(88, left(4*day))),
+	}
+	stale := []model.AccountUsage{
+		account("claude", reported(window(61, left(3*time.Hour)), time.Hour), reported(window(85, left(5*day)), time.Hour)),
+		account("codex", reported(window(100, left(25*time.Minute)), 2*time.Hour), reported(window(88, left(4*day)), 2*time.Hour)),
+	}
+	weekly := []model.AccountUsage{calm[0], account("codex", nil, window(41, left(4*day)))}
+	weekly[1].Limits[0].Windows = weekly[1].Limits[0].Windows[1:]
+	for _, tt := range []struct {
+		name     string
+		accounts []model.AccountUsage
+		width    int
+		want     string
+	}{
+		{"calm", calm, 80, "claude 5h ▰▱▱▱▱ 12%  7d ▰▰▱▱▱ 34%     codex 5h ▰▱▱▱▱ 18%  7d ▰▰▱▱▱ 41%"},
+		{"calm", calm, 60, "claude 5h 12%  7d 34%     codex 5h 18%  7d 41%"},
+		{"near their limits", tight, 124, "claude 5h 61% resets in 3 hrs  7d 85% resets in 5 days     codex 5h 100% resets in 25 min  7d 88% resets in 4 days"},
+		{"near their limits", tight, 80, "claude 5h 61%  7d 85%     codex 5h 100%  7d 88%"},
+		{"stale", stale, 120, "claude 5h 61%  7d 85%  as of 1h ago     codex 5h 100%  7d 88%  as of 2h ago"},
+		{"stale", stale, 80, "claude 7d 85%  as of 1h ago     codex 5h 100%  as of 2h ago"},
+		{"Codex's week alone", weekly, 80, "claude 5h ▰▱▱▱▱ 12%  7d ▰▰▱▱▱ 34%     codex 7d ▰▰▱▱▱ 41%"},
+	} {
+		if got := strings.TrimSpace(usageLine(boardModel(t, withAccounts(t, tt.accounts...), tt.width, 24))); got != tt.want {
+			t.Errorf("%s, on %d columns: %q, want %q", tt.name, tt.width, got, tt.want)
+		}
 	}
 }
 
 // An account shows its first limit alone, a window called by its length and
 // never by its harness's word for it: two of one length apart, one past 100%
 // with a full bar, one that says no reset without one, a dash for no number,
-// and one dash for no windows.
+// one dash for no windows, and nothing for no limit.
 func TestUsageOfAnyHarness(t *testing.T) {
 	limit := func(windows ...model.LimitWindow) model.UsageLimit {
 		return model.UsageLimit{ID: "main", Name: "Main models", ReportedAt: testNow.Add(-2 * time.Minute), Windows: windows}
@@ -237,7 +281,7 @@ func TestUsageOfAnyHarness(t *testing.T) {
 			limit(model.LimitWindow{Slot: "primary", Minutes: 60, UsedPercent: new(99.0)}),
 		}, 90, "other 5h ▰▱▱▱▱ 12%"},
 		{"no windows", []model.UsageLimit{limit()}, 90, "other –"},
-		{"no limits", nil, 90, "other –"},
+		{"no limits", nil, 90, ""},
 	}
 	for _, tt := range tests {
 		f := withAccounts(t, model.AccountUsage{Harness: "other", ConfigDir: "/o", Limits: tt.limits})

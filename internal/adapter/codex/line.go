@@ -17,6 +17,7 @@ import (
 //   - event_msg, by its payload's type: task_started, task_complete and
 //     turn_aborted; token_count, the tokens so far and the account's limits;
 //     and item_completed, what the transcript shows, written once done;
+//   - token_usage_record: the tokens of one response, the thread's own;
 //   - response_item: the model's own tool calls and their outputs, which
 //     alone say that a call hasn't returned;
 //   - retained_context: the answers to a question that blocked.
@@ -61,6 +62,7 @@ const (
 	typeTokens       = "token_count"
 	typeItem         = "item_completed"
 	typeTurnContext  = "turn_context"
+	typeUsage        = "token_usage_record"
 	typeAnswer       = "verified_answer"
 	// The model's calls and their outputs.
 	typeCall         = "function_call"
@@ -70,7 +72,7 @@ const (
 )
 
 var readTypes = []string{
-	typeTurnStarted, typeTurnComplete, typeTurnAborted, typeTokens, typeItem, typeTurnContext, typeAnswer,
+	typeTurnStarted, typeTurnComplete, typeTurnAborted, typeTokens, typeItem, typeTurnContext, typeUsage, typeAnswer,
 	typeCall, typeCallOutput, typeScript, typeScriptOutput,
 }
 
@@ -90,6 +92,14 @@ type line struct {
 	long int64
 }
 
+// usage is what l says of the tokens of thread's; nil for any other line.
+func (l line) usage(thread string) *usage {
+	if l.kind != typeUsage || l.payload.Thread != thread {
+		return nil
+	}
+	return &l.payload.usage
+}
+
 // payload is what attn reads of a line's payload, whatever its type.
 type payload struct {
 	Type   string `json:"type"`
@@ -107,6 +117,8 @@ type payload struct {
 	Info   *tokenInfo    `json:"info"`
 	Limits *rolloutLimit `json:"rate_limits"`
 
+	usage
+
 	// item_completed.
 	Item        item  `json:"item"`
 	StartedAt   int64 `json:"started_at_ms"`
@@ -123,6 +135,15 @@ type payload struct {
 		Question string `json:"question"`
 		Answer   string `json:"answer"`
 	} `json:"questions"`
+}
+
+// usage is what a token_usage_record says: one response's tokens, and what
+// its thread had used with them.
+type usage struct {
+	Thread   string `json:"thread_id"`
+	Response string `json:"response_id"`
+	Used     tokens `json:"usage"`
+	SoFar    tokens `json:"thread_token_usage"`
 }
 
 type turnError struct {
@@ -147,7 +168,6 @@ func (e turnError) code() string {
 }
 
 type tokenInfo struct {
-	Total  tokens `json:"total_token_usage"`
 	Last   tokens `json:"last_token_usage"`
 	Window int64  `json:"model_context_window"`
 }
@@ -161,6 +181,19 @@ type tokens struct {
 	Output     int64 `json:"output_tokens"`
 	Reasoning  int64 `json:"reasoning_output_tokens"`
 	Total      int64 `json:"total_tokens"`
+}
+
+// fresh is the input that no cache held.
+func (c tokens) fresh() int64 { return max(c.Input-c.CacheRead-c.CacheWrite, 0) }
+
+// add adds d to c so many times.
+func (c *tokens) add(d tokens, times int64) {
+	c.Input += times * d.Input
+	c.CacheRead += times * d.CacheRead
+	c.CacheWrite += times * d.CacheWrite
+	c.Output += times * d.Output
+	c.Reasoning += times * d.Reasoning
+	c.Total += times * d.Total
 }
 
 // rolloutLimit is a limit as a token_count line has it.
@@ -190,10 +223,13 @@ const (
 	itemAgent      = "SubAgentActivity"
 	itemSearch     = "WebSearch"
 	itemImage      = "ImageView"
+	itemMade       = "ImageGeneration"
+	itemReview     = "EnteredReviewMode"
 	itemCompaction = "ContextCompaction"
 	// itemExtension is another item in an envelope, its Kind saying which.
 	itemExtension   = "Extension"
 	extensionSearch = "web.search"
+	extensionMade   = "image_gen.generation"
 )
 
 // item is what attn reads of a completed item, whatever its type.
@@ -226,6 +262,11 @@ type item struct {
 	Returned  []content       `json:"content_items"`
 	Query     string          `json:"query"`
 	Path      string          `json:"path"`
+
+	// An image made, by either of Codex's tools, and a review begun.
+	Revised    string `json:"revised_prompt"`
+	RevisedExt string `json:"revisedPrompt"`
+	Hint       string `json:"user_facing_hint"`
 
 	// Subagents: those a call reached and what each was doing after it, or
 	// what one did (Kind).
@@ -316,8 +357,8 @@ func parseLine(b []byte) (line, bool) {
 		return line{}, false
 	}
 	l := line{at: parseTime(raw.Timestamp), ordinal: raw.Ordinal, kind: raw.Payload.Type, payload: raw.Payload}
-	if raw.Type == typeTurnContext {
-		l.kind = typeTurnContext
+	if raw.Type == typeTurnContext || raw.Type == typeUsage {
+		l.kind = raw.Type // its payload names none
 	}
 	return l, slices.Contains(readTypes, l.kind)
 }

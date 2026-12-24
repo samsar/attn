@@ -31,13 +31,18 @@ const keyPrefix = "codex:"
 func RunKey(thread string) string { return keyPrefix + thread }
 
 var (
-	_ harness.Harness    = (*Adapter)(nil)
-	_ harness.Hooked     = (*Adapter)(nil)
-	_ harness.Approved   = (*Adapter)(nil)
-	_ harness.Listens    = (*Adapter)(nil)
-	_ harness.Served     = (*Adapter)(nil)
-	_ harness.HostsAlone = (*Adapter)(nil)
-	_ harness.Versioned  = (*Adapter)(nil)
+	_ harness.Harness     = (*Adapter)(nil)
+	_ harness.Hooked      = (*Adapter)(nil)
+	_ harness.Approved    = (*Adapter)(nil)
+	_ harness.Listens     = (*Adapter)(nil)
+	_ harness.Served      = (*Adapter)(nil)
+	_ harness.HostsAlone  = (*Adapter)(nil)
+	_ harness.Versioned   = (*Adapter)(nil)
+	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Tokens      = (*Adapter)(nil)
+	_ harness.Metered     = (*Adapter)(nil)
+	_ harness.Refreshes   = (*Adapter)(nil)
+	_ harness.Homed       = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New fills
@@ -48,7 +53,7 @@ type Config struct {
 	Bin string
 	// Home is Codex's, CODEX_HOME or ~/.codex.
 	Home string
-	// Env is the environment Codex is asked about attn's hooks in, cleaned.
+	// Env is the environment Codex is asked things in, cleaned.
 	Env []string
 	// User is whose processes are looked at.
 	User int
@@ -58,6 +63,7 @@ type Config struct {
 	Processes func() ([]platform.Proc, error)
 	ProcArgs  func(int) ([]string, error)
 	ProcEnv   func(int) ([]string, error)
+	ProcVar   func(int, string) (string, error)
 	ProcExe   func(int) (string, error)
 	ProcDir   func(int) (string, error)
 	OpenFiles func(int) ([]platform.OpenFile, error)
@@ -74,10 +80,15 @@ type Adapter struct {
 	cfg   Config
 	read  *Reader
 	trust trust
+	meter metering
 	// whole bounds a look at all of Codex, each one at the locks of a process,
-	// about one at the file it runs or its folder, and dirs one at the folder a
-	// session or a TUI works in.
-	whole, each, about, dirs *looks.Looks
+	// about one at the file it runs or its folder, begun one at a process it has
+	// begun, and dirs one at the folder a session or a TUI works in.
+	whole, each, about, begun, dirs *looks.Looks
+	// late are the questions about a process that were answered too late when last
+	// asked, those of a look that failed since included. Only a look uses it, and
+	// one goes on at a time.
+	late map[string]lateAnswer
 
 	// mu guards what the hooks said and the last look's view.
 	mu   sync.Mutex
@@ -114,6 +125,9 @@ func New(cfg Config) *Adapter {
 	if cfg.ProcEnv == nil {
 		cfg.ProcEnv = platform.ProcEnv
 	}
+	if cfg.ProcVar == nil {
+		cfg.ProcVar = platform.ProcVar
+	}
 	if cfg.ProcExe == nil {
 		cfg.ProcExe = platform.ProcExe
 	}
@@ -139,10 +153,12 @@ func New(cfg Config) *Adapter {
 		cfg.Home = dir // Codex is asked about it from inside it
 	}
 	read := NewReader(cfg.Home, cfg.Log)
-	read.openFiles = cfg.OpenFiles
+	read.openFiles, read.now = cfg.OpenFiles, cfg.Now
 	return &Adapter{
 		cfg: cfg, read: read, whole: looks.New(cfg.Log, observeLimit, 1), each: looks.New(cfg.Log, lookLimit, maxStuck),
-		about: looks.New(cfg.Log, lookLimit, maxStuck), dirs: looks.New(cfg.Log, lookLimit, maxStuck),
+		meter: metering{looks: looks.New(cfg.Log, usageLimit, 1)},
+		about: looks.New(cfg.Log, lookLimit, maxStuck), begun: looks.New(cfg.Log, lookLimit, maxStuck), dirs: looks.New(cfg.Log, lookLimit, maxStuck),
+		late: map[string]lateAnswer{},
 		told: told{closed: map[string]time.Time{}, asked: map[string]time.Time{}, prompted: map[string]time.Time{}},
 	}
 }
@@ -207,6 +223,36 @@ func (a *Adapter) InstalledVersion(path string) string {
 	return InstalledVersion(path)
 }
 
+// Read reads a thread's transcript, a subagent's, or a command's output.
+func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
+	return a.read.Read(ctx, q)
+}
+
+// Facts is what a thread says since q.Since.
+func (a *Adapter) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error) {
+	return a.read.Facts(ctx, q)
+}
+
+// Running is nothing: a look reads each session's work with it.
+func (*Adapter) Running(node.WorkQuery) (model.WorkCounts, []string) { return model.WorkCounts{}, nil }
+
+// KeepWork does nothing: a look keeps what it read of the sessions it shows.
+func (*Adapter) KeepWork(int) {}
+
+// Work lists a thread's background work, less the commands that the last look
+// found no process for.
+func (a *Adapter) Work(ctx context.Context, q node.WorkQuery) (model.Work, error) {
+	w, err := a.read.Work(ctx, q)
+	if err != nil {
+		return w, err
+	}
+	a.mu.Lock()
+	seen := a.seen
+	a.mu.Unlock()
+	seen.settle(&w, q.SessionID)
+	return w, nil
+}
+
 // Path is the configured Codex executable, else codex on PATH; "" if none.
 func (a *Adapter) Path() string {
 	if a.cfg.Bin != "" {
@@ -237,8 +283,11 @@ func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
 		a.told.asked[e.Agent] = e.At
 	case e.Event == HookSubagentStop:
 		delete(a.told.asked, e.Agent)
-	case (e.Event == HookPreModelRequest || e.Event == HookStop) && !e.Subagent && a.sleepsOn(e.SessionID):
+	case e.Event == HookPreModelRequest && !e.Subagent && a.sleepsOn(e.SessionID):
 		e.Kind = kindAwake
+	case e.Event == HookStop && !e.Subagent && a.seen.leaves(e.SessionID):
+		// Whatever you typed since: it may have answered another.
+		e.Kind = kindLeaves
 	}
 	return e, true
 }

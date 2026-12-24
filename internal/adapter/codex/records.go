@@ -37,13 +37,14 @@ const (
 )
 
 // The names of tools as attn shows them: those Codex's own hooks give, but
-// for WebSearch and view_image, which have none.
+// for WebSearch, view_image and image_generation, which have none.
 const (
 	toolBash     = "Bash"
 	toolPatch    = "apply_patch"
 	toolQuestion = "request_user_input"
 	toolSearch   = "WebSearch"
 	toolImage    = "view_image"
+	toolMade     = "image_generation"
 	toolSpawn    = "spawn_agent"
 )
 
@@ -109,11 +110,13 @@ func (o *recorder) item(it item, cwd string) {
 	failed := it.Status == statusFailed || it.Status == statusDeclined
 	switch it.Type {
 	case itemPrompt:
-		if answer, ok := answerOf(it); ok {
-			o.tool(toolAsyncQuestion, "", resultOf(answer, false))
-			return
+		answers := answersOf(it)
+		for _, a := range answers {
+			o.tool(toolAsyncQuestion, a.Question, resultOf(a.Answer, false))
 		}
-		o.text(model.RecordPrompt, "", promptOf(it))
+		if len(answers) == 0 {
+			o.text(model.RecordPrompt, "", promptOf(it))
+		}
 	case itemWords:
 		o.text(model.RecordText, "", wordsOf(it))
 	case itemPlan:
@@ -132,12 +135,21 @@ func (o *recorder) item(it item, cwd string) {
 		o.tool(it.Tool, cmp.Or(it.Prompt, nicknames(it)), resultOf(agentStates(it), failed))
 	case itemAgent:
 		o.notice(model.NoticeTask, "subagent "+cmp.Or(it.AgentPath, it.AgentThread)+" "+it.Kind)
-	case itemSearch, itemExtension:
-		if it.Type == itemSearch || it.Kind == extensionSearch {
-			o.tool(toolSearch, it.Query, model.ToolResult{})
-		}
+	case itemSearch:
+		o.tool(toolSearch, it.Query, model.ToolResult{})
 	case itemImage:
 		o.tool(toolImage, relative(pathOfURI(it.Path), cwd), model.ToolResult{})
+	case itemMade:
+		o.tool(toolMade, it.Revised, model.ToolResult{Error: failed})
+	case itemReview:
+		o.notice(model.NoticeInfo, strings.TrimSuffix("code review started: "+it.Hint, ": "))
+	case itemExtension:
+		switch it.Kind {
+		case extensionSearch:
+			o.tool(toolSearch, it.Query, model.ToolResult{})
+		case extensionMade:
+			o.tool(toolMade, it.RevisedExt, model.ToolResult{Error: failed})
+		}
 	}
 }
 
@@ -159,18 +171,40 @@ func promptOf(it item) string {
 	return text
 }
 
-// answerTag begins the message in which Codex passes on your answer to a
-// question that didn't wait for it.
+// answerTag surrounds the message in which Codex passes on your answers to
+// questions that didn't wait for them, as JSON: an answer, or a list of them.
 const answerTag = "send_user_message_question_reply>"
 
-// answerOf is what that message says; false for one you typed.
-func answerOf(it item) (string, bool) {
-	answer, ok := strings.CutPrefix(textOf(it.Content), "<"+answerTag)
-	return strings.TrimSuffix(strings.TrimSpace(answer), "</"+answerTag), ok
+// asyncAnswer is your answer to one such question.
+type asyncAnswer struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	// Item is a list as JSON: the tool, then its call, whose id the message that
+	// asked has too.
+	Item string `json:"questionItemId"`
 }
 
-// reply is your answer to questions that didn't wait for it: which, by the id
-// of the message that asked each, or all, when it doesn't say.
+// answersOf are the answers that message has; none for one you typed. One in
+// another form is an answer whose question isn't known.
+func answersOf(it item) []asyncAnswer {
+	said, ok := strings.CutPrefix(strings.TrimSpace(promptOf(it)), "<"+answerTag)
+	if !ok {
+		return nil
+	}
+	said = strings.TrimSpace(strings.TrimSuffix(said, "</"+answerTag))
+	var several []asyncAnswer
+	if decode([]byte(said), &several) && len(several) > 0 && !slices.Contains(several, asyncAnswer{}) {
+		return several
+	}
+	var one asyncAnswer
+	if decode([]byte(said), &one) && one != (asyncAnswer{}) {
+		return []asyncAnswer{one}
+	}
+	return []asyncAnswer{{Answer: said}}
+}
+
+// reply says which questions such a message answers: by the id of the message
+// that asked each, or all, where an answer names none.
 type reply struct {
 	to  []string
 	all bool
@@ -178,44 +212,30 @@ type reply struct {
 
 func (r reply) answers(message string) bool { return r.all || slices.Contains(r.to, message) }
 
-// replyOf is the reply it, a message of yours, passes on; false for one you
-// typed.
-func replyOf(it item) (reply, bool) {
-	answer, ok := answerOf(it)
-	if !ok {
-		return reply{}, false
-	}
-	var given []struct {
-		// Question is a list as JSON: the tool, then its call, whose id the
-		// message has too.
-		Question string `json:"questionItemId"`
-	}
-	if !decode([]byte(answer), &given) || len(given) == 0 {
-		return reply{all: true}, true
-	}
+func replyOf(answers []asyncAnswer) reply {
 	var r reply
-	for _, g := range given {
+	for _, a := range answers {
 		var call []string
-		if !decode([]byte(g.Question), &call) || len(call) != 2 {
-			return reply{all: true}, true
+		if !decode([]byte(a.Item), &call) || len(call) != 2 {
+			return reply{all: true}
 		}
 		r.to = append(r.to, call[1])
 	}
-	return r, true
+	return r
 }
 
-// wordsOf is a message of Codex's, with the questions it asks without
-// waiting for an answer, and their options.
+// wordsOf is a message of Codex's. One that asks without waiting for an answer
+// has its questions, and their options, in its text; any that isn't there is
+// added.
 func wordsOf(it item) string {
-	var b strings.Builder
-	b.WriteString(textOf(it.Content))
+	text := textOf(it.Content)
+	words := []string{text}
 	for _, q := range it.Questions {
-		b.WriteString("\n\n" + q.Title)
-		for _, option := range q.Options {
-			b.WriteString("\n- " + option)
+		if !strings.Contains(text, q.Title) {
+			words = append(words, strings.Join(append([]string{q.Title}, q.Options...), "\n- "))
 		}
 	}
-	return b.String()
+	return strings.TrimSpace(strings.Join(words, "\n\n"))
 }
 
 // shellFlags are the flags after which a shell takes its script.

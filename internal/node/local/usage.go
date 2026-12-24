@@ -23,7 +23,8 @@ import (
 // A harness fetches its usage only when asked (Claude's /usage), so while a
 // board is open the node has each one that can refresh usage older than
 // refreshEvery, and at once one whose window has reset since its last
-// refresh.
+// refresh. One that keeps it in no one file is refreshed every refreshEvery,
+// however new its numbers: they may be of one of its limits alone.
 
 const (
 	// refreshEvery is how old a harness's usage may grow while a board is
@@ -173,8 +174,9 @@ func (n *Node) refreshUsageIfDue(ctx context.Context) {
 	}
 	for _, m := range n.meters() {
 		if m.refreshDue(now) {
+			before := m.refreshStarted
 			m.refreshing, m.refreshStarted = true, now
-			n.refreshes.Go(func() { n.refreshUsage(ctx, m, now) })
+			n.refreshes.Go(func() { n.refreshUsage(ctx, m, before, now) })
 		}
 	}
 }
@@ -184,21 +186,30 @@ func (n *Node) refreshUsageIfDue(ctx context.Context) {
 // last refresh began, or no refresh began within refreshEvery and the usage
 // is stale or not the signed-in account's. With nothing read yet, or no
 // account signed in, a fetch can't help a harness whose file will show when
-// that changes; one with no such file learns it only by fetching. Callers
-// hold the node's mu.
+// that changes. One with no such file is always worth a fetch by then: only
+// that tells it of a sign-in, or of a limit its newest numbers aren't of.
+// Callers hold the node's mu.
 func (m *meter) refreshDue(now time.Time) bool {
 	if m.refreshes == nil || m.refreshing {
 		return false
 	}
-	recent := !m.refreshStarted.IsZero() && now.Sub(m.refreshStarted) < refreshEvery
+	if m.usage.State == model.UsageCached && m.resetSinceRefresh(now) {
+		return true
+	}
+	if !m.refreshStarted.IsZero() && now.Sub(m.refreshStarted) < refreshEvery {
+		return false
+	}
+	if m.source.File == "" {
+		return true
+	}
 	switch m.usage.State {
 	case model.UsageCached:
-		return m.resetSinceRefresh(now) || (!recent && now.Sub(m.usage.FetchedAt) >= refreshEvery)
+		return now.Sub(m.usage.FetchedAt) >= refreshEvery
 	case model.UsageNotCached, model.UsageOtherAccount:
-		return !recent
+		return true
 	case model.UsageNoAccount:
 	}
-	return m.source.File == "" && !recent
+	return false
 }
 
 // resetSinceRefresh reports whether a usage window reset after the last
@@ -225,10 +236,17 @@ func (m *meter) resetSinceRefresh(now time.Time) bool {
 // refreshUsage has m's harness fetch its usage, rereads it, and notes
 // whether the refresh begun at started renewed it: fetched since, or just
 // before, within RefetchesAfter, or found no account signed in. A refresh cut
-// short by shutdown records nothing.
-func (n *Node) refreshUsage(ctx context.Context, m *meter, started time.Time) {
+// short by shutdown records nothing. One that tried no fetch is none: the last
+// one's start, before, holds again, so the next look tries anew.
+func (n *Node) refreshUsage(ctx context.Context, m *meter, before, started time.Time) {
 	err := fetchUsage(ctx, m.refreshes)
 	if ctx.Err() != nil {
+		return
+	}
+	if errors.Is(err, harness.ErrNotFetched) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		m.refreshing, m.refreshStarted = false, before
 		return
 	}
 	n.readUsage(m)

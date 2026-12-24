@@ -226,7 +226,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) {
 			so.Harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode", Capabilities: []string{"hooks", "versions"}},
 				node.HarnessInfo{ID: "metered", Name: "Metered", Capabilities: []string{"usage"}},
-				node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"hooks", "versions", "served", "hosts_alone"}})
+				node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"hooks", "transcripts", "versions", "tokens", "served", "hosts_alone"}})
 		})
 	}
 	f := newFixture(t, withOpenCode, waiting, testRun("pid:2:2", model.ActivityRunning, ""), asking, testRun("pid:4:4", model.ActivityEnded, ""), job, handedOver, hosted, replied, refusing, dropped, openCode)

@@ -29,8 +29,6 @@ type tui struct {
 	folder, terminalID string
 	place              locate.Place
 	placed             bool // place was read
-	// folderLate is when the folder was last answered too late, zero for never.
-	folderLate time.Time
 }
 
 // meetTUI reads what p, a TUI, says of where it is; false for one that shows
@@ -67,7 +65,7 @@ func (a *Adapter) meetTUI(now *view, p process) (tui, bool) {
 }
 
 // settle finds where p, a TUI, runs and works, until both are known.
-func (a *Adapter) settle(ctx context.Context, p *process, at time.Time) {
+func (a *Adapter) settle(ctx context.Context, now *view, p *process) {
 	if !p.tui.placed {
 		place, err := a.cfg.Locate(p.pid)
 		if err != nil {
@@ -75,13 +73,12 @@ func (a *Adapter) settle(ctx context.Context, p *process, at time.Time) {
 		}
 		p.tui.place, p.tui.placed = place, err == nil
 	}
-	if p.tui.folder != "" || at.Sub(p.tui.folderLate) < askLateAgain {
+	what := "folder of " + p.key()
+	if p.tui.folder != "" || !a.mayAsk(now, what) {
 		return
 	}
 	dir, err := looks.Do(ctx, a.about, p.key(), func() (string, error) { return a.cfg.ProcDir(p.pid) })
-	if errors.Is(err, looks.ErrSlow) {
-		p.tui.folderLate = at
-	}
+	a.answered(now, what, p.key(), err)
 	if err != nil && !errors.Is(err, platform.ErrNoProcess) {
 		a.cfg.Log.Debug("can't tell which folder a Codex works in", "pid", p.pid, "err", err)
 	}

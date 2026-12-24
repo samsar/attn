@@ -39,6 +39,13 @@ func ProcEnv(pid int) ([]string, error) {
 	return env, nil
 }
 
+// ProcVar returns the value that variable name had in the environment pid was
+// started with, "" where it wasn't set, with ProcEnv's errors.
+func ProcVar(pid int, name string) (string, error) {
+	env, err := ProcEnv(pid)
+	return lookup(env, name), err
+}
+
 // procFile returns the NUL-separated strings of /proc/<pid>/<name>, after
 // checking the process is this user's.
 func procFile(pid int, name string) ([]string, error) {

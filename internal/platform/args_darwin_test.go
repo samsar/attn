@@ -39,4 +39,7 @@ func TestProcEnvOfApplesProgram(t *testing.T) {
 	if _, err := ProcEnv(child.Process.Pid); !errors.Is(err, ErrNoEnv) {
 		t.Errorf("ProcEnv: %v, want ErrNoEnv", err)
 	}
+	if got, err := ProcVar(child.Process.Pid, "VIRTUAL_ENV"); !errors.Is(err, ErrNoEnv) || got != "" {
+		t.Errorf("ProcVar = %q, %v, want ErrNoEnv", got, err)
+	}
 }

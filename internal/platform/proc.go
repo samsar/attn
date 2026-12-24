@@ -21,7 +21,7 @@ var (
 	// they are lost.
 	ErrArgsOverwritten = errors.New("it wrote over the arguments it was started with")
 	// ErrNoEnv means no starting environment can be read: macOS keeps none
-	// for Apple's own programs, and none can be found past overwritten
+	// for Apple's own programs, and ProcEnv finds none past overwritten
 	// arguments.
 	ErrNoEnv = errors.New("no environment of its start to read")
 )

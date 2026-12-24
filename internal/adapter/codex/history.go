@@ -68,8 +68,12 @@ func (all rollouts) open(thread string) (*history, error) {
 // still writing it, or it isn't one.
 var errNoMeta = errors.New("a Codex rollout without its first line")
 
-func openPart(f rolloutFile) (*part, error) {
-	s, err := openRollout(f.path)
+func openPart(f rolloutFile) (*part, error) { return openPartWithin(context.Background(), f) }
+
+// openPartWithin opens f, giving up on unpacking a compressed one once ctx is
+// over.
+func openPartWithin(ctx context.Context, f rolloutFile) (*part, error) {
+	s, err := openRollout(ctx, f.path)
 	if err != nil {
 		return nil, err
 	}

@@ -18,8 +18,9 @@ import (
 // transcript and view: its tool calls, by the harness's tool names, and
 // whether each failed (Claude's PostToolUseFailure, written to the
 // transcript as the call's result; OpenCode's call state, or a shell
-// command's exit code), its compactions, how full its context is, and how
-// long it has run. The thresholds are initial guesses, to be tuned.
+// command's exit code; the status Codex ends a call with), its compactions,
+// how full its context is, and how long it has run. The thresholds are
+// initial guesses, to be tuned.
 const (
 	// sameFailures is how often the same tool call fails in a turn before
 	// it trips.
@@ -43,11 +44,25 @@ const (
 )
 
 // tools maps a harness's tool names to what the tripwires need: tools
-// that change the file named in their input (edits), tools that change
-// files their input doesn't name (patches), and tools whose input is a
-// command line (shells).
+// that change the files named in their input (edits), more than one with
+// fileSep between them, tools that change files their input doesn't name
+// (patches), and tools whose input is a command line (shells).
 type tools struct {
 	edits, patches, shells []string
+	fileSep                string
+}
+
+// files are those an edit whose input is given changed, less what a long
+// input's cut left out or cut short.
+func (t tools) files(input string) []string {
+	if t.fileSep == "" {
+		return []string{input}
+	}
+	files := strings.Split(input, t.fileSep)
+	if last := len(files) - 1; last > 0 && strings.HasSuffix(files[last], "…") {
+		files = files[:last]
+	}
+	return files
 }
 
 // harnessTools holds each harness's tools, by id. Calls nested in
@@ -55,6 +70,7 @@ type tools struct {
 var harnessTools = map[string]tools{
 	model.HarnessClaude:   {edits: []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}, shells: []string{"Bash"}},
 	model.HarnessOpenCode: {edits: []string{"edit", "write"}, patches: []string{"patch"}, shells: []string{"shell", "bash"}},
+	model.HarnessCodex:    {edits: []string{"apply_patch"}, shells: []string{"Bash"}, fileSep: ", "},
 }
 
 // toolsOf returns harness id's tools (Claude Code's for an empty id), or
@@ -133,7 +149,9 @@ func editsFailingTests(t turn) (Trip, bool) {
 		switch {
 		case r.Kind != model.RecordTool || r.Tool == nil:
 		case slices.Contains(t.tools.edits, r.Tool.Name) && r.Tool.Input != "":
-			edits[r.Tool.Input]++
+			for _, file := range t.tools.files(r.Tool.Input) {
+				edits[file]++
+			}
 		case slices.Contains(t.tools.shells, r.Tool.Name) && testCommand.MatchString(r.Tool.Input) && r.Tool.Result != nil && r.Tool.Result.Error:
 			line, _ := failedCall(r)
 			tests = append(tests, line)

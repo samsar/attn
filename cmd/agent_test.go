@@ -421,7 +421,7 @@ func TestAgentEdit(t *testing.T) {
 
 // An OpenCode agent's view names its harness and version, what its session
 // spent and which of its TUI's tabs it is, and reads its processes in the
-// TUI and in OpenCode's shared server.
+// TUI and in OpenCode's shared server. What it cost shows only where it is known.
 func TestShowAnOpenCodeAgent(t *testing.T) {
 	read := func(pid int, ago time.Duration, n int) model.Process {
 		return model.Process{PID: pid, StartedAt: cliNow.Add(-ago), Processes: n, CPUPercent: 3, CPUSince: cliNow.Add(-2 * time.Second), MemoryBytes: 230_000_000, ReadAt: cliNow}
@@ -451,12 +451,14 @@ func TestShowAnOpenCodeAgent(t *testing.T) {
 			t.Errorf("show lacks %q:\n%s", want, b.String())
 		}
 	}
-	s.Agent.Tab = nil
+	s.Agent.Tab, s.Agent.Spent.CostUSD = nil, 0
 	b.Reset()
 	if err := printShown(&b, s, cliNow); err != nil {
 		t.Fatal(err)
 	}
-	if want := "terminal         iTerm2, /dev/ttys001\n"; !strings.Contains(b.String(), want) {
-		t.Errorf("show lacks %q:\n%s", want, b.String())
+	for _, want := range []string{"terminal         iTerm2, /dev/ttys001\n", "spent            4200 tokens\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("show without a tab or a cost lacks %q:\n%s", want, b.String())
+		}
 	}
 }

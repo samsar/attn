@@ -92,7 +92,7 @@ func TestScanFindsEveryWholeLine(t *testing.T) {
 	h.rollout(threadN(1), content.String()+"half a line")
 	h.packed(threadN(2), content.String()+"half a line")
 	for _, id := range []string{threadN(1), threadN(2)} {
-		s, err := openRollout(h.path(id))
+		s, err := openRollout(t.Context(), h.path(id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +125,7 @@ func TestScanFindsEveryWholeLine(t *testing.T) {
 // it has uncompressed.
 func TestLastBytesKeepsOffsets(t *testing.T) {
 	content := strings.Repeat("0123456789\n", 50_000)
-	tail, size, err := lastBytes(strings.NewReader(content[3:]), []byte(content[:3]), 1000)
+	tail, size, err := lastBytes(t.Context(), strings.NewReader(content[3:]), []byte(content[:3]), 1000)
 	if err != nil || size != int64(len(content)) || !strings.HasSuffix(content, string(tail)) || len(tail) < 1000 || len(tail) > 2000+blockBytes {
 		t.Fatalf("lastBytes = %d bytes, %d, %v", len(tail), size, err)
 	}
@@ -141,14 +141,14 @@ func TestLastBytesKeepsOffsets(t *testing.T) {
 
 func TestOpenRolloutRefusesWhatIsNoFile(t *testing.T) {
 	h := newHome(t)
-	if _, err := openRollout(h.path(threadN(1))); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := openRollout(t.Context(), h.path(threadN(1))); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a rollout that is gone: %v", err)
 	}
-	if _, err := openRollout(h.dir); !errors.Is(err, errNotRegular) {
+	if _, err := openRollout(t.Context(), h.dir); !errors.Is(err, errNotRegular) {
 		t.Errorf("a folder: %v", err)
 	}
 	h.write(h.path(threadN(2))+packedExt, "not zstd")
-	if _, err := openRollout(h.path(threadN(2))); err == nil {
+	if _, err := openRollout(t.Context(), h.path(threadN(2))); err == nil {
 		t.Error("a broken compressed rollout opened")
 	}
 }

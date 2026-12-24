@@ -19,7 +19,7 @@ func codexFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: []node.HarnessInfo{
 		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}},
-		{ID: model.HarnessCodex, Name: "Codex", Capabilities: []string{"hooks", "versions", "served", "hosts_alone"}},
+		{ID: model.HarnessCodex, Name: "Codex", Capabilities: []string{"hooks", "transcripts", "versions", "tokens", "served", "hosts_alone"}},
 	}}
 	f.restart()
 	return f
@@ -197,5 +197,25 @@ func TestACodexThreadIsYoursToPickUp(t *testing.T) {
 	}
 	if a := f.agent(r.Key); a.Intent != model.IntentPaused {
 		t.Errorf("a refused resume left it %s", a.Intent)
+	}
+}
+
+// The chief keeps the card of a Codex agent you started, whose transcript attn
+// reads, and its work left running shows on it.
+func TestACodexAgentIsRead(t *testing.T) {
+	f := codexFixture(t)
+	r := node.Run{
+		Key: "codex:" + codexThread, Harness: model.HarnessCodex, Kind: model.KindInteractive, Cwd: "/Users/test/projects/x", StartedAt: t0, Version: "0.180.0",
+		Conversation: node.Conversation{SessionID: codexThread, Title: "a thread", Context: node.Context{Tokens: 64_600, Window: 258_400}, Spent: &model.Spent{Input: 40, Output: 12}},
+		Activity:     model.ActivityNeedsYou, Because: model.BecauseTurnDone, Detail: "turn done",
+		Work: model.WorkCounts{Shells: 1}, ShellLeft: true,
+	}
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: codexObserved}, t0)
+	got := f.ErrandAgents()
+	if len(got) != 1 || got[0].Agent.Harness != model.HarnessCodex || got[0].News == 0 {
+		t.Fatalf("errand agents %+v, want it", got)
+	}
+	if a := got[0].Agent; a.Context == nil || a.Context.UsedPercent != 25 || a.Spent == nil || a.Spent.Input != 40 {
+		t.Errorf("its context %+v and tokens %+v", a.Context, a.Spent)
 	}
 }

@@ -14,6 +14,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
 )
 
 // fakeMode has the test binary stand in for `codex app-server`.
@@ -37,6 +40,9 @@ func fakeAppServer(mode string) int {
 		return 64
 	}
 	fmt.Fprintln(os.Stderr, "PLANTED-stderr")
+	if err := noteAsked(); err != nil {
+		return 67
+	}
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		switch line := in.Text(); {
@@ -51,9 +57,11 @@ func fakeAppServer(mode string) int {
 			}
 			fmt.Printf(`{"id":2,"result":%s}`+"\n", strings.ReplaceAll(string(b), "\n", ""))
 		case strings.Contains(line, "account/rateLimits/read"):
-			if held := os.Getenv("ATTN_TEST_HOLDER"); held != "" {
-				if err := leaveHolder(held); err != nil {
-					return 66
+			for holder, attr := range map[string]*syscall.SysProcAttr{"ATTN_TEST_HOLDER": {Setsid: true}, "ATTN_TEST_CHILD": nil} {
+				if held := os.Getenv(holder); held != "" {
+					if err := leaveHolder(held, attr); err != nil {
+						return 66
+					}
 				}
 			}
 			switch mode {
@@ -64,7 +72,9 @@ func fakeAppServer(mode string) int {
 				}
 				fmt.Printf(`{"id":2,"result":%s}`+"\n", strings.ReplaceAll(string(b), "\n", ""))
 			case "signed out":
-				fmt.Println(`{"id":2,"error":{"code":-32600,"message":"PLANTED"}}`)
+				fmt.Println(`{"id":2,"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits, PLANTED"}}`)
+			case "doesn't know it":
+				fmt.Println(`{"id":2,"error":{"code":-32600,"message":"Invalid request: unknown variant PLANTED"}}`)
 			case "breaks":
 				fmt.Println(`{"id":2,"error":{"code":-32603,"message":"PLANTED"}}`)
 			case "another form":
@@ -80,13 +90,27 @@ func fakeAppServer(mode string) int {
 	return 0
 }
 
-// leaveHolder starts a process that outlives this one, and its group, with
-// its output open, and writes its pid to path.
-func leaveHolder(path string) error {
+// noteAsked adds a line to the file ATTN_TEST_ASKED names, if any.
+func noteAsked() error {
+	path := os.Getenv("ATTN_TEST_ASKED")
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, os.Getenv("CODEX_HOME"))
+	return errors.Join(err, f.Close())
+}
+
+// leaveHolder starts a process, as attr has it, that would outlive this one
+// with its output open, and writes its pid to path.
+func leaveHolder(path string, attr *syscall.SysProcAttr) error {
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = []string{fakeMode + "=holds its output"}
 	cmd.Stdout = os.Stdout
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = attr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -96,7 +120,7 @@ func leaveHolder(path string) error {
 	return os.Rename(path+".tmp", path)
 }
 
-func (h *testHome) ask(ctx context.Context, mode string, env ...string) (Usage, error) {
+func (h *testHome) ask(ctx context.Context, mode string, env ...string) (harness.Usage, error) {
 	h.t.Helper()
 	answer, err := filepath.Abs("testdata/rate-limits-0.180.0/read-synthetic-second-limit.json")
 	if err != nil {
@@ -117,14 +141,7 @@ func TestAskUsageOutlivedByAnother(t *testing.T) {
 		held := filepath.Join(h.dir, "holder")
 		ctx, cancel := context.WithCancel(t.Context())
 		if mode == "silent" {
-			go func() { // the time runs out once the holder is there
-				for ctx.Err() == nil {
-					if _, err := os.Stat(held); err == nil {
-						cancel()
-					}
-					time.Sleep(time.Millisecond)
-				}
-			}()
+			go cancelOnce(ctx, cancel, held)
 		}
 		began := time.Now()
 		u, err := h.ask(ctx, mode, "ATTN_TEST_HOLDER="+held)
@@ -138,16 +155,49 @@ func TestAskUsageOutlivedByAnother(t *testing.T) {
 		if mode == "silent" && !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v", mode, err)
 		}
-		b, err := os.ReadFile(held)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pid, err := strconv.Atoi(string(b))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		if err := syscall.Kill(pidIn(t, held), syscall.SIGKILL); err != nil {
 			t.Errorf("%s: the holder was gone: %v", mode, err)
+		}
+	}
+}
+
+// cancelOnce runs ctx's time out once there is a file at path.
+func cancelOnce(ctx context.Context, cancel context.CancelFunc, path string) {
+	for ctx.Err() == nil {
+		if _, err := os.Stat(path); err == nil {
+			cancel()
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func pidIn(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// When its time is up, what the app-server started ends with it.
+func TestAskUsageEndsItsChildren(t *testing.T) {
+	h := newHome(t)
+	child := filepath.Join(h.dir, "child")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cancelOnce(ctx, cancel, child)
+	if _, err := h.ask(ctx, "silent", "ATTN_TEST_CHILD="+child); !errors.Is(err, context.Canceled) {
+		t.Errorf("ask: %v", err)
+	}
+	pid := pidIn(t, child)
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("its child is still there")
 		}
 	}
 }
@@ -159,27 +209,31 @@ func TestAskUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(u.Limits) != 2 || u.Limits[1].ID != "codex_other" || u.Limits[1].Name != "fake-model" || u.Limits[0].ReadAt.Before(before) {
+	if u.State != model.UsageCached || len(u.Limits) != 2 || u.Limits[0].ID != mainLimit || u.Limits[1].ID != "codex_other" || u.Limits[1].Name != "fake-model" {
 		t.Errorf("usage = %+v", u)
 	}
-	if s := fmt.Sprintf("%+v", u); strings.Contains(s, "PLANTED") {
-		t.Errorf("more of the answer than its limits: %s", s)
+	if u.FetchedAt.Before(before.Round(0)) || !u.Limits[0].ReportedAt.Equal(u.FetchedAt) {
+		t.Errorf("fetched at %v, reported at %v, asked after %v", u.FetchedAt, u.Limits[0].ReportedAt, before)
+	}
+	unplanted(t, "the answer", u, nil)
+}
+
+// Without a ChatGPT account there are no limits, which is an answer.
+func TestAskUsageOfNoAccount(t *testing.T) {
+	u, err := newHome(t).ask(t.Context(), "signed out")
+	if err != nil || u.State != model.UsageNoAccount || u.FetchedAt.IsZero() || len(u.Limits) != 0 {
+		t.Errorf("usage = %+v, %v", u, err)
 	}
 }
 
 func TestAskUsageFails(t *testing.T) {
 	h := newHome(t)
-	if _, err := h.ask(t.Context(), "signed out"); !errors.Is(err, ErrNoLimits) {
-		t.Errorf("signed out: %v", err)
-	}
-	if _, err := h.ask(t.Context(), "breaks"); err == nil || errors.Is(err, ErrNoLimits) || !strings.Contains(err.Error(), "-32603") || strings.Contains(err.Error(), "PLANTED") {
-		t.Errorf("refused for another reason: %v", err)
-	}
-	if _, err := h.ask(t.Context(), "another form"); err == nil || !strings.Contains(err.Error(), "form") || strings.Contains(err.Error(), "PLANTED") {
-		t.Errorf("an answer of another form: %v", err)
-	}
-	if _, err := h.ask(t.Context(), "exits"); err == nil || !strings.Contains(err.Error(), "exit status 3") || strings.Contains(err.Error(), "PLANTED") {
-		t.Errorf("no answer: %v", err)
+	for mode, want := range map[string]string{
+		"doesn't know it": "refused (code -32600)", "breaks": "refused (code -32603)", "another form": "isn't of a form attn knows", "exits": "exit status 3",
+	} {
+		if u, err := h.ask(t.Context(), mode); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), planted) || u.State != "" {
+			t.Errorf("%s: %+v, %v", mode, u, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()

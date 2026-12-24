@@ -39,28 +39,58 @@ func ProcEnv(pid int) ([]string, error) {
 	return env, nil
 }
 
-// procArgs reads pid's KERN_PROCARGS2 record after checking its owner: the
-// kernel refuses another user's process with the same error as a missing
-// pid.
+// ProcVar returns the value that variable name had in the environment pid was
+// started with, "" where it wasn't set, with ProcEnv's errors. It is read too
+// of a process that wrote a title over its arguments.
+func ProcVar(pid int, name string) (string, error) {
+	buf, err := procRecord(pid)
+	if err != nil {
+		return "", err
+	}
+	argv, env, err := parseProcArgs(buf)
+	if err != nil {
+		return "", fmt.Errorf("read the arguments of process %d: %w", pid, err)
+	}
+	if overwritten(argv) {
+		env = envPastTitle(buf)
+	}
+	if len(env) == 0 {
+		return "", fmt.Errorf("pid %d: %w", pid, ErrNoEnv)
+	}
+	return lookup(env, name), nil
+}
+
+// procArgs reads pid's arguments and environment.
 func procArgs(pid int) (argv, env []string, err error) {
-	p, err := ProcInfo(pid)
+	buf, err := procRecord(pid)
 	if err != nil {
 		return nil, nil, err
-	}
-	if p.UID != os.Getuid() {
-		return nil, nil, fmt.Errorf("pid %d: %w", pid, ErrNotPermitted)
-	}
-	buf, err := unix.SysctlRaw("kern.procargs2", pid)
-	switch {
-	case errors.Is(err, unix.EINVAL), errors.Is(err, unix.ESRCH):
-		// It ended after ProcInfo.
-		return nil, nil, fmt.Errorf("pid %d: %w", pid, ErrNoProcess)
-	case err != nil:
-		return nil, nil, fmt.Errorf("read the arguments of process %d: %w", pid, err)
 	}
 	argv, env, err = parseProcArgs(buf)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the arguments of process %d: %w", pid, err)
 	}
 	return argv, env, nil
+}
+
+// procRecord reads pid's KERN_PROCARGS2 record after checking its owner: the
+// kernel refuses another user's process with the same error as a missing
+// pid.
+func procRecord(pid int) ([]byte, error) {
+	p, err := ProcInfo(pid)
+	if err != nil {
+		return nil, err
+	}
+	if p.UID != os.Getuid() {
+		return nil, fmt.Errorf("pid %d: %w", pid, ErrNotPermitted)
+	}
+	buf, err := unix.SysctlRaw("kern.procargs2", pid)
+	switch {
+	case errors.Is(err, unix.EINVAL), errors.Is(err, unix.ESRCH):
+		// It ended after ProcInfo.
+		return nil, fmt.Errorf("pid %d: %w", pid, ErrNoProcess)
+	case err != nil:
+		return nil, fmt.Errorf("read the arguments of process %d: %w", pid, err)
+	}
+	return buf, nil
 }

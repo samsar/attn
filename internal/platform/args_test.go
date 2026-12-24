@@ -74,8 +74,17 @@ func TestProcArgsOfAChild(t *testing.T) {
 		t.Errorf("ProcEnv = %d variables, want %d, in order", len(gotEnv), len(env))
 	}
 
+	for name, want := range map[string]string{"OPTS": "a=b", "EMPTY": "", "OPT": ""} {
+		if got, err := ProcVar(child.Process.Pid, name); err != nil || got != want {
+			t.Errorf("ProcVar(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+
 	_ = child.Process.Kill()
 	_ = child.Wait()
+	if _, err := ProcVar(child.Process.Pid, "OPTS"); !errors.Is(err, ErrNoProcess) {
+		t.Errorf("ProcVar of an ended process: %v, want ErrNoProcess", err)
+	}
 	if _, err := ProcArgs(child.Process.Pid); !errors.Is(err, ErrNoProcess) {
 		t.Errorf("ProcArgs of an ended process: %v, want ErrNoProcess", err)
 	}
@@ -83,8 +92,8 @@ func TestProcArgsOfAChild(t *testing.T) {
 
 // A process that wrote a title over its arguments, as node does when a
 // script sets process.title (Claude does), has neither arguments nor
-// environment read, since the kernel no longer holds them. Skipped
-// without node.
+// environment read, since the kernel no longer holds them where they were,
+// but for one variable at a time. Skipped without node.
 func TestProcArgsOfARetitledNode(t *testing.T) {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil || exec.Command(nodeBin, "--version").Run() != nil {
@@ -100,6 +109,7 @@ func TestProcArgsOfARetitledNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	child := exec.CommandContext(ctx, nodeBin, script, "--model", "opus", "fix the flaky test")
+	child.Env = append(os.Environ(), "ATTN_TITLED=a b")
 	stdin, err := child.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -128,5 +138,8 @@ func TestProcArgsOfARetitledNode(t *testing.T) {
 	}
 	if _, err := ProcEnv(pid); !errors.Is(err, ErrNoEnv) {
 		t.Errorf("ProcEnv: %v, want ErrNoEnv", err)
+	}
+	if got, err := ProcVar(pid, "ATTN_TITLED"); err != nil || got != "a b" {
+		t.Errorf("ProcVar = %q, %v", got, err)
 	}
 }

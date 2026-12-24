@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 )
 
@@ -15,13 +16,19 @@ const planted = "PLANTED"
 // messages, encrypted reasoning. None may come out of anything the package
 // returns or logs.
 func TestNothingPlantedComesOut(t *testing.T) {
-	h := recordedHome(t)
+	w := newWorld(t)
+	h := w.testHome
+	d := w.daemon(10)
+	for id, name := range recorded {
+		h.rollout(id, fixture(t, "rollouts-0.180.0/"+name+".jsonl"))
+		w.opens(d, id)
+	}
 	for _, name := range []string{"turns", "root", "child", "fork", "guardian", "killed"} {
 		if !strings.Contains(fixture(t, "rollouts-0.180.0/"+name+".jsonl"), planted) {
 			t.Errorf("%s.jsonl holds no marker", name)
 		}
 	}
-	results := 0
+	results, looked := 0, 0
 	for id := range recorded {
 		tr, err := h.read.Read(t.Context(), node.TranscriptQuery{SessionID: id})
 		unplanted(t, "transcript", tr, err)
@@ -32,13 +39,26 @@ func TestNothingPlantedComesOut(t *testing.T) {
 		}
 		s, err := h.read.Status(t.Context(), id)
 		unplanted(t, "status", s, err)
-		w, err := h.read.Work(t.Context(), node.WorkQuery{SessionID: id})
-		unplanted(t, "work", w, err)
+		work, err := h.read.Work(t.Context(), node.WorkQuery{SessionID: id})
+		unplanted(t, "work", work, err)
+		for _, it := range work.Items {
+			tr, err := h.read.Read(t.Context(), node.TranscriptQuery{SessionID: id, Item: it.ID})
+			unplanted(t, "what "+string(it.Kind)+" "+it.ID+" did", tr, err)
+			looked += len(tr.Records)
+		}
 		f, err := h.read.Facts(t.Context(), node.FactsQuery{SessionID: id})
 		unplanted(t, "facts", f, err)
+		for _, f := range w.tokenFiles(id) {
+			unplanted(t, "tokens", w.readTokens(f, harness.TokenPlace{}, allBytes), nil)
+		}
 	}
-	if results == 0 {
-		t.Error("no call's result was looked at")
+	if results == 0 || looked == 0 {
+		t.Error("no call's result was looked at, or nothing that ran behind a turn")
+	}
+	obs, err := w.a.Observe(t.Context())
+	unplanted(t, "a look", obs, err)
+	if len(obs.Runs) == 0 {
+		t.Error("no run was looked at")
 	}
 	fromRollouts, err := h.read.Threads(t.Context())
 	unplanted(t, "threads, from the rollouts", fromRollouts, err)
@@ -48,8 +68,7 @@ func TestNothingPlantedComesOut(t *testing.T) {
 	if indexed.NoIndex != "" {
 		t.Error("the index wasn't read")
 	}
-	u, err := h.read.Usage(t.Context())
-	unplanted(t, "usage", u, err)
+	unplanted(t, "usage", h.limits(), nil)
 	if log := h.log.String(); strings.Contains(log, planted) || strings.Contains(log, h.dir) {
 		t.Errorf("the log: %s", log)
 	}

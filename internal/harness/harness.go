@@ -313,7 +313,8 @@ type Arguments interface {
 // reading is cheap and never uses the network.
 type Metered interface {
 	// UsageFile is the file that holds its usage, "" when no one file does:
-	// a harness that Refreshes is then fetched to learn of a new sign-in.
+	// a harness that Refreshes is then fetched to learn of a new sign-in, and
+	// of all its limits, however new what it reads is.
 	UsageFile() string
 	// ReadUsage reads its usage when that changed since the last good read;
 	// fresh says it did, otherwise u is zero. The first good read after a
@@ -326,12 +327,18 @@ type Metered interface {
 // Refreshes is a Metered harness that can fetch its usage anew.
 type Refreshes interface {
 	// RefreshUsage makes the harness fetch its usage and waits for it, within
-	// a time bound of its own. The next ReadUsage returns what it brought.
+	// a time bound of its own. The next ReadUsage returns what it brought. It
+	// is ErrNotFetched when the harness wasn't asked to fetch.
 	RefreshUsage(ctx context.Context) error
 	// RefetchesAfter is the age past which a refresh fetches anew; before it,
 	// the harness answers from its record.
 	RefetchesAfter() time.Duration
 }
+
+// ErrNotFetched means that no fetch of a harness's usage was tried: it is too
+// soon after the last, or there is nothing to ask before a sign-in. That is
+// neither a refresh nor a failure of one.
+var ErrNotFetched = errors.New("no fetch was tried")
 
 // Homed is a harness with a config directory, which names the account it is
 // signed in to. A Metered harness without one shows its usage, but attn

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,27 +116,34 @@ const (
 )
 
 // usageLine is the accounts' usage in the widest form that fits room cells:
-// every account in full; then the tightest account plus a count of the
-// rest, as fully as fits, down to its fullest window and age; then without
-// the count, then without the age; "" if not even the fullest window fits.
+// every account, as fully as all of them fit, down to each one's fullest
+// window and age; then the tightest account, as fully as fits, plus a count of
+// the rest; then without the count, then without the age; "" if not even its
+// fullest window fits. An account without a limit isn't there: it has none, or
+// attn knows of none yet, which attn usage tells apart.
 func (m Model) usageLine(room int) string {
-	if len(m.usage.Accounts) == 0 {
+	accounts := slices.DeleteFunc(slices.Clone(m.usage.Accounts), func(a model.AccountUsage) bool { return len(a.Limits) == 0 })
+	if len(accounts) == 0 {
 		return ""
 	}
-	full := make([]string, len(m.usage.Accounts))
-	for i, a := range m.usage.Accounts {
-		full[i] = m.accountUsage(a, usageForms[0])
-	}
-	top, more := m.tightest(m.usage.Accounts), ""
-	if n := len(m.usage.Accounts) - 1; n > 0 {
+	top, more := m.tightest(accounts), ""
+	if n := len(accounts) - 1; n > 0 {
 		more = moreGap + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(fmt.Sprintf("+%d %s", n, plural(n, "account", "accounts")))
 	}
-	// The count is dropped before the age.
-	lines, n := []string{strings.Join(full, accountGap)}, len(usageForms)
-	for _, form := range usageForms[:n-1] {
+	var lines []string
+	aged := usageForms[:len(usageForms)-1]
+	for _, form := range aged {
+		each := make([]string, len(accounts))
+		for i, a := range accounts {
+			each[i] = m.accountUsage(a, form)
+		}
+		lines = append(lines, strings.Join(each, accountGap))
+	}
+	for _, form := range aged {
 		lines = append(lines, m.accountUsage(top, form)+more)
 	}
-	for _, form := range usageForms[n-2:] {
+	// The count is dropped before the age.
+	for _, form := range usageForms[len(aged)-1:] {
 		lines = append(lines, m.accountUsage(top, form))
 	}
 	for _, line := range lines {

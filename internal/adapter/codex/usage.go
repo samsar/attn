@@ -3,76 +3,91 @@ package codex
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
 )
 
-// Usage is how much of an account's limits is used, by limit, sorted by id.
-type Usage struct {
-	Limits []Limit
-}
-
-// Limit is one of an account's limits: "codex", which most plans have
-// alone, or one kept for some models.
-type Limit struct {
-	ID string
-	// Name is what OpenAI calls it; "" when it has no name.
-	Name    string
-	Windows []Window
-	// ReadAt is when it was read: when Codex wrote it down, or was asked.
-	ReadAt time.Time
-}
-
-// Window is one of a limit's one or two windows. Its slot names it, since
-// both may be of one length; the rest may be unknown.
-type Window struct {
-	Slot        Slot
-	Minutes     int      // 0 when unknown
-	UsedPercent *float64 // may be over 100
-	ResetsAt    time.Time
-}
-
-// Slot is a window's place in its limit.
-type Slot string
-
+// The names of a limit's one or two windows. Nothing else tells them apart,
+// since both may be of one length.
 const (
-	SlotPrimary   Slot = "primary"
-	SlotSecondary Slot = "secondary"
+	slotPrimary   = "primary"
+	slotSecondary = "secondary"
 )
 
 const (
-	// mainLimit is the id of a limit given without one.
+	// mainLimit is the limit every plan has, and the id of one given without
+	// any. The others are kept for some models.
 	mainLimit = "codex"
 	// usageRollouts is how many rollouts, the last written first, are read
 	// for limits, and usageBytes how much of each one's end.
 	usageRollouts = 20
 	usageBytes    = 1 << 20
+	// idleWithin is how far from a whole window away the reset of one that
+	// isn't running may be.
+	idleWithin = 2 * time.Minute
 )
 
+// UnmarshalJSON takes the limit only when all attn reads of it is of the form
+// it knows, and else leaves l empty, which says nothing: a number attn can't
+// read must never pass for 0%.
+func (l *rolloutLimit) UnmarshalJSON(b []byte) error {
+	type plain rolloutLimit
+	var p plain
+	if json.Unmarshal(b, &p) == nil && rolloutLimit(p).numbered() {
+		*l = rolloutLimit(p)
+	}
+	return nil
+}
+
+// numbered reports whether each window l has says how much of it is used.
+func (l rolloutLimit) numbered() bool {
+	return (l.Primary == nil || l.Primary.Used != nil) && (l.Secondary == nil || l.Secondary.Used != nil)
+}
+
 // limit is l as read at at.
-func (l rolloutLimit) limit(at time.Time) Limit {
-	out := Limit{ID: cmp.Or(textutil.Clean(l.ID, maxIDRunes), mainLimit), Name: textutil.Clean(l.Name, nameRunes), ReadAt: at}
+func (l rolloutLimit) limit(at time.Time) model.UsageLimit {
+	out := model.UsageLimit{ID: cmp.Or(textutil.Clean(l.ID, maxIDRunes), mainLimit), Name: textutil.Clean(l.Name, nameRunes), ReportedAt: at}
 	if l.Primary != nil {
-		out.Windows = append(out.Windows, l.Primary.window(SlotPrimary))
+		out.Windows = append(out.Windows, l.Primary.window(slotPrimary, at))
 	}
 	if l.Secondary != nil {
-		out.Windows = append(out.Windows, l.Secondary.window(SlotSecondary))
+		out.Windows = append(out.Windows, l.Secondary.window(slotSecondary, at))
 	}
 	return out
 }
 
-func (w rolloutWindow) window(slot Slot) Window {
-	out := Window{Slot: slot, Minutes: evenMinutes(w.Minutes), UsedPercent: w.Used}
-	if w.ResetsAt > 0 {
+// over reports whether l, in a line written at at, was read before one of its
+// windows last reset. Such a line only repeats what its session was once told,
+// at a time nothing says, so it mustn't pass for a reading of at.
+func (l rolloutLimit) over(at time.Time) bool {
+	return slices.ContainsFunc([]*rolloutWindow{l.Primary, l.Secondary}, func(w *rolloutWindow) bool {
+		return w != nil && w.ResetsAt > 0 && !time.Unix(w.ResetsAt, 0).After(at)
+	})
+}
+
+func (w rolloutWindow) window(slot string, at time.Time) model.LimitWindow {
+	out := model.LimitWindow{Slot: slot, Minutes: evenMinutes(w.Minutes), UsedPercent: w.Used}
+	if w.ResetsAt > 0 && !w.idle(at) {
 		out.ResetsAt = time.Unix(w.ResetsAt, 0).UTC()
 	}
 	return out
+}
+
+// idle reports whether w, as read at at, isn't running: nothing of it is
+// used, and its reset is a whole window away, as it is at every reading until
+// the window begins.
+func (w rolloutWindow) idle(at time.Time) bool {
+	begins := time.Unix(w.ResetsAt, 0).Add(-time.Duration(w.Minutes) * time.Minute)
+	return w.Minutes > 0 && w.Used != nil && *w.Used == 0 && begins.Sub(at).Abs() <= idleWithin
 }
 
 // commonMinutes are the lengths windows are meant to have: five hours, a
@@ -90,85 +105,86 @@ func evenMinutes(n int64) int {
 	return int(max(n, 0))
 }
 
-// Usage returns the limits as Codex last wrote them down, a limit's as of
-// the last answer from a model it covers: none when no rollout has any.
-func (r *Reader) Usage(ctx context.Context) (Usage, error) {
-	all, err := r.rollouts()
-	if err != nil {
-		return Usage{}, err
-	}
-	var out Usage
-	for _, f := range all.lastWritten(usageRollouts) {
-		got, err := limitsIn(ctx, f)
-		if ctx.Err() != nil {
-			return Usage{}, ctx.Err()
-		}
-		if err != nil {
-			// The others still say what they know.
-			r.log.Debug("no usage from a Codex rollout", "err", pathless(err))
+// newest returns each limit of lists once, as last read: the main one first,
+// then the others by id. One without a window says nothing, and never stands
+// for one that has them: a turn on an API key or another provider writes it,
+// whatever is used of the account's plan. Nor does one of no known time.
+func newest(lists ...[]model.UsageLimit) []model.UsageLimit {
+	last := map[string]model.UsageLimit{}
+	for _, l := range slices.Concat(lists...) {
+		if len(l.Windows) == 0 || l.ReportedAt.IsZero() {
 			continue
 		}
-		out = out.Merge(got)
-	}
-	return out, nil
-}
-
-// Merge returns the limits of u and v, of one in both the one read last. One
-// without a window says nothing, and never stands for one that has them: a
-// turn on an API key or another provider writes it, whatever is used of the
-// account's plan.
-func (u Usage) Merge(v Usage) Usage {
-	newest := map[string]Limit{}
-	for _, l := range slices.Concat(u.Limits, v.Limits) {
-		if known, ok := newest[l.ID]; len(l.Windows) > 0 && (!ok || l.ReadAt.After(known.ReadAt)) {
-			newest[l.ID] = l
+		if known, ok := last[l.ID]; !ok || l.ReportedAt.After(known.ReportedAt) {
+			last[l.ID] = l
 		}
 	}
-	return Usage{Limits: slices.SortedFunc(maps.Values(newest), func(a, b Limit) int { return strings.Compare(a.ID, b.ID) })}
+	return slices.SortedFunc(maps.Values(last), func(a, b model.UsageLimit) int {
+		switch {
+		case a.ID == b.ID:
+			return 0
+		case a.ID == mainLimit:
+			return -1
+		case b.ID == mainLimit:
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 }
 
-// lastWritten returns the n rollouts last written to, the last first.
-func (all rollouts) lastWritten(n int) []rolloutFile {
-	type written struct {
-		rolloutFile
-		at time.Time
-	}
-	files := make([]written, 0, len(all.byID))
+// writtenRollout is a rollout and its file as it was when looked at.
+type writtenRollout struct {
+	rolloutFile
+	info fs.FileInfo
+}
+
+// lastWritten returns the n rollouts last written to, the last first. It
+// leaves out those Codex has compressed: they were last written a week ago or
+// more, and finding the end of one takes expanding it all.
+func (all rollouts) lastWritten(n int) []writtenRollout {
+	files := make([]writtenRollout, 0, len(all.byID))
 	for _, f := range all.byID {
-		info, err := os.Stat(f.path)
-		if err != nil {
-			info, err = os.Stat(f.path + packedExt)
+		if info, err := os.Stat(f.path); err == nil {
+			files = append(files, writtenRollout{f, info})
 		}
-		if err != nil {
-			continue // gone since it was listed, or as good as
-		}
-		files = append(files, written{f, info.ModTime()})
 	}
-	slices.SortFunc(files, func(a, b written) int { return cmp.Or(b.at.Compare(a.at), strings.Compare(b.id, a.id)) })
-	out := make([]rolloutFile, 0, n)
-	for _, f := range files[:min(n, len(files))] {
-		out = append(out, f.rolloutFile)
-	}
-	return out
+	slices.SortFunc(files, func(a, b writtenRollout) int {
+		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(b.id, a.id))
+	})
+	return files[:min(n, len(files))]
 }
 
-// limitsIn returns the limits the end of rollout f names.
-func limitsIn(ctx context.Context, f rolloutFile) (_ Usage, err error) {
-	p, err := openPart(f)
+// readTo is how far a rollout was read, and its file as it was then.
+type readTo struct {
+	file fs.FileInfo
+	end  int64
+}
+
+// limitsIn returns the limits that the end of rollout f names, past what was
+// was read to, and where that end is. It passes over a limit that had reset
+// before its line was written.
+func limitsIn(ctx context.Context, f writtenRollout, was readTo) (limits []model.UsageLimit, end int64, err error) {
+	p, err := openPart(f.rolloutFile)
 	if err != nil {
-		return Usage{}, err
+		return nil, 0, err
 	}
 	defer func() { err = errors.Join(err, p.close()) }()
-	var out Usage
+	from := p.end - usageBytes
+	if was.file != nil && os.SameFile(was.file, f.info) && was.end <= p.end {
+		from = max(from, was.end)
+	}
 	err = p.back(p.end, func(start, stop int64) (bool, error) {
+		if stop <= from {
+			return false, nil
+		}
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
 		l, ok, err := p.line(start, stop)
-		if ok && l.kind == typeTokens && l.payload.Limits != nil {
-			out = out.Merge(Usage{Limits: []Limit{l.payload.Limits.limit(l.at)}})
+		if ok && l.kind == typeTokens && l.payload.Limits != nil && !l.payload.Limits.over(l.at) && p.theirs(l) {
+			limits = append(limits, l.payload.Limits.limit(l.at))
 		}
-		return p.end-start < usageBytes, err
+		return true, err
 	})
-	return out, err
+	return newest(limits), p.end, err
 }

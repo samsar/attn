@@ -46,9 +46,9 @@ func TestWorkOfRecordedThreads(t *testing.T) {
 		{"its command's call running", "turns", 28, nil},
 		{"its call returned, the command running on", "turns", 29, []string{`shell running "echo fake; sleep 45"`}},
 		{"the turn done, the command running on", "turns", 42, []string{`shell running "echo fake; sleep 45"`}},
-		{"the command ended", "turns", 43, []string{`shell finished "echo fake; sleep 45"`}},
-		{"a turn interrupted, its command running on", "turns", 114, []string{`shell running "sleep 60"`, `shell finished "echo fake; sleep 45"`}},
-		{"both ended", "turns", 0, []string{`shell finished "sleep 60"`, `shell finished "echo fake; sleep 45"`}},
+		{"the command ended", "turns", 43, []string{`shell finished "echo fake; sleep 45" readable`}},
+		{"a turn interrupted, its command running on", "turns", 114, []string{`shell running "sleep 60"`, `shell finished "echo fake; sleep 45" readable`}},
+		{"both ended", "turns", 0, []string{`shell finished "sleep 60" readable`, `shell finished "echo fake; sleep 45" readable`}},
 		{"a subagent, and a command that ended in its turn", "root", 0, []string{`subagent finished "fake prompt 89" Fakename readable`}},
 		{"a command cut off with its process", "killed", 0, nil},
 	} {
@@ -147,7 +147,7 @@ func TestWorkOfCommands(t *testing.T) {
 		{"one run twice, once ended", func(s *script) {
 			returned(run(returned(run(s, "a", "one"), "a"), "b", "one"), "b").command("one", "completed").done()
 		}, []string{`shell running "one"`}},
-		{"failed once its turn was done", func(s *script) { returned(run(s, "a", "one"), "a").done().command("one", "failed") }, []string{`shell failed "one"`}},
+		{"failed once its turn was done", func(s *script) { returned(run(s, "a", "one"), "a").done().command("one", "failed") }, []string{`shell failed "one" readable`}},
 		{"declined once its turn was done", func(s *script) { returned(run(s, "a", "one"), "a").done().command("one", "declined") }, nil},
 		{"one a script puts together", func(s *script) {
 			returned(s.line("response_item", `{"type":"custom_tool_call","call_id":"a","name":"exec","input":"tools.exec_command({cmd: c})"}`), "a").done()
@@ -252,7 +252,7 @@ func TestWorkIsCapped(t *testing.T) {
 	h.rollout(threadN(2), begin(threadN(2), "").turn().String())
 	w := h.work(node.WorkQuery{SessionID: threadN(1)})
 	got := showWork(w)
-	if len(got) != maxWork+1 || got[0] != `shell finished "n54"` || got[maxWork-1] != `shell finished "n5"` || w.Running.Subagents != 1 {
+	if len(got) != maxWork+1 || got[0] != `shell finished "n54" readable` || got[maxWork-1] != `shell finished "n5" readable` || w.Running.Subagents != 1 {
 		t.Errorf("%d items: %q", len(got), got)
 	}
 }

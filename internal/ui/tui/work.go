@@ -145,6 +145,9 @@ func (m Model) openWork() (tea.Model, tea.Cmd) {
 	case it.Kind == model.WorkWorkflow:
 		m.addToast(toastInfo, "A workflow has no transcript of its own: its agents, under it, do")
 		return m, nil
+	case !it.Readable && it.Kind == model.WorkShell && it.Status == model.WorkRunning:
+		m.addToast(toastInfo, "No output of "+quote(it.Label)+" to read yet")
+		return m, nil
 	case !it.Readable:
 		m.addToast(toastInfo, "attn can't find a transcript or output of "+quote(it.Label))
 		return m, nil

@@ -25,6 +25,9 @@ Claude's 5-hour and 7-day windows come from Claude Code's own cache of
 them, in its global config (~/.claude.json), which Claude writes each time
 it fetches them, as for /usage, on Pro and Max plans. While a board is
 open, attn has Claude fetch them every 10 minutes (claude -p /usage).
+Codex's come with a ChatGPT plan: those it writes down as its agents work,
+and those it asks OpenAI for when attn has it do so, every 10 minutes at most
+while a board is open (codex app-server).
 --json prints them as the API serves them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

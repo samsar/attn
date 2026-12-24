@@ -82,6 +82,25 @@ func TestParseProcArgs(t *testing.T) {
 	}
 }
 
+// Past a title, the environment is where it was; one that holds none, as an
+// Apple program's, has none there either.
+func TestEnvPastTitle(t *testing.T) {
+	env := []string{"HOME=/Users/someone", "EMPTY=", "OPTS=a=b"}
+	for name, tt := range map[string]struct {
+		buf  []byte
+		want []string
+	}{
+		"a title":                 {retitled("npm run dev", []string{"run", "dev", "--port=3000"}, env), env},
+		"without an environment":  {retitled("npm run dev", []string{"run", "dev", "--port=3000"}, nil), nil},
+		"nothing after the title": {procargs("/x", []string{"x"}, nil, 0, ""), nil},
+		"too short for argc":      {[]byte{1, 0}, nil},
+	} {
+		if got := envPastTitle(tt.buf); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
 // Linux's /proc keeps each string ended by a NUL.
 func TestSplitNUL(t *testing.T) {
 	for _, tt := range []struct {

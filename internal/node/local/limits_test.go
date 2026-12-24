@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -19,10 +21,12 @@ import (
 	"github.com/samsar/attn/internal/model"
 )
 
-// reader is a harness whose usage lives in its own memory, in no file.
+// reader is a harness whose usage lives in its own memory. file, "" for none,
+// is the file it says holds it.
 type reader struct {
 	plugin
 
+	file    string
 	usageMu sync.Mutex
 	usage   harness.Usage
 	fresh   bool
@@ -31,7 +35,7 @@ type reader struct {
 
 func (*reader) ConfigDir() string { return "/Users/test/.plugin" }
 
-func (*reader) UsageFile() string { return "" }
+func (r *reader) UsageFile() string { return r.file }
 
 func (r *reader) ReadUsage() (harness.Usage, bool, error) {
 	r.usageMu.Lock()
@@ -267,7 +271,7 @@ func TestUsageRefreshNeverEnding(t *testing.T) {
 // old the harness's window is: only age is.
 func TestNoRefreshForAWindowWithoutAReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &fetcher{fetch: func(context.Context) error { return errors.New("unwanted") }}
+		f := &fetcher{file: "usage.json", fetch: func(context.Context) error { return errors.New("unwanted") }}
 		// The reading is older than its window, so its number is over as well.
 		f.holds(fetchedNow(model.LimitWindow{Slot: "primary", Minutes: 1, UsedPercent: new(40.0)}, model.LimitWindow{Slot: "secondary"}))
 		n := startBeside(t, &fakeObserver{}, f, Options{})
@@ -360,6 +364,95 @@ func TestRefreshWithoutAFile(t *testing.T) {
 	})
 }
 
+// Numbers that no one file holds may be of one limit alone, so however new they
+// are, all are fetched every refreshEvery, while a board is open.
+func TestRefreshBesideNewNumbers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := func() harness.Usage { return fetchedNow(model.LimitWindow{Slot: "primary", UsedPercent: new(4.0)}) }
+		f := &fetcher{refetches: refreshEvery}
+		f.fetch = func(context.Context) error {
+			f.holds(now())
+			return nil
+		}
+		f.holds(now())
+		n := startBeside(t, &fakeObserver{}, f, Options{})
+		uses := func(length time.Duration) {
+			for range length / time.Minute {
+				time.Sleep(time.Minute)
+				f.holds(now())
+				poll(t, n)
+			}
+		}
+		uses(3 * refreshEvery)
+		if f.count() != 0 {
+			t.Fatalf("%d fetches with no board open", f.count())
+		}
+		watchBoard(t, n)
+		uses(3*refreshEvery - 5*time.Minute)
+		if f.count() != 3 {
+			t.Fatalf("%d fetches, want one at once and one each %s", f.count(), refreshEvery)
+		}
+		for i := 1; i < len(f.fetches); i++ {
+			if gap := f.fetches[i].Sub(f.fetches[i-1]); gap < refreshEvery || gap > refreshEvery+time.Minute {
+				t.Errorf("%s between two fetches, want %s", gap, refreshEvery)
+			}
+		}
+	})
+}
+
+// A refresh that tried no fetch is none: what the last one said stays, with its
+// time, and the harness is asked again at the next look, not at once.
+func TestRefreshThatTriedNoFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var tried atomic.Int32
+		var answer atomic.Pointer[error]
+		answers := func(err error) { answer.Store(&err) }
+		answers(harness.ErrNotFetched)
+		f := &fetcher{fetch: func(context.Context) error {
+			err := *answer.Load()
+			if !errors.Is(err, harness.ErrNotFetched) {
+				tried.Add(1)
+			}
+			return err
+		}}
+		f.holds(harness.Usage{State: model.UsageNoAccount})
+		var logs bytes.Buffer
+		n := startBeside(t, &fakeObserver{}, f, Options{Log: slog.New(slog.NewTextHandler(&logs, nil))})
+		watchBoard(t, n)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, src := pluginUsage(t, n); !src.RefreshedAt.IsZero() || src.RefreshError != "" {
+			t.Errorf("before a sign-in: %+v", src)
+		}
+		if got := f.count(); got < 2 || got > 60 {
+			t.Errorf("asked %d times in a minute, want once each look", got)
+		}
+
+		f.holds(harness.Usage{State: model.UsageNotCached})
+		answers(errors.New("offline"))
+		poll(t, n)
+		_, failed := pluginUsage(t, n)
+		if tried.Load() != 1 || failed.RefreshError != "offline" || failed.RefreshedAt.IsZero() {
+			t.Fatalf("at the look after a sign-in: %d fetches, %+v", tried.Load(), failed)
+		}
+
+		answers(fmt.Errorf("too soon: %w", harness.ErrNotFetched))
+		time.Sleep(refreshEvery + time.Minute)
+		poll(t, n)
+		if _, src := pluginUsage(t, n); src != failed {
+			t.Errorf("once it tried no fetch: %+v, want as before: %+v", src, failed)
+		}
+		answers(errors.New("offline"))
+		poll(t, n)
+		if _, src := pluginUsage(t, n); tried.Load() != 2 || !src.RefreshedAt.After(failed.RefreshedAt) {
+			t.Errorf("once it fetches again: %d fetches, %+v", tried.Load(), src)
+		}
+		if got := strings.Count(logs.String(), "usage failed\" harness="+pluginID); got != 1 || strings.Contains(logs.String(), "works again") {
+			t.Errorf("%d warnings of one failure that goes on:\n%s", got, logs.String())
+		}
+	})
+}
+
 // A harness whose every reading says its window resets a moment later is
 // fetched no more often than resetEvery, whenever it dates its readings.
 func TestRefreshForResetsAtEveryFetch(t *testing.T) {
@@ -409,7 +502,7 @@ func TestRefreshDueByReset(t *testing.T) {
 		{"reset, the harness still answering from its record", now, time.Time{}, false, 4 * time.Minute, false},
 		{"reset, the harness past that", now, time.Time{}, false, 3 * time.Minute, true},
 	} {
-		m := &meter{refreshes: &fetcher{refetches: tt.refetches}, refreshStarted: tt.started, refreshing: tt.running, usage: harness.Usage{
+		m := &meter{refreshes: &fetcher{refetches: tt.refetches}, source: model.UsageSource{File: "usage.json"}, refreshStarted: tt.started, refreshing: tt.running, usage: harness.Usage{
 			State: model.UsageCached, FetchedAt: now.Add(-3 * time.Minute),
 			Limits: []model.UsageLimit{{Windows: []model.LimitWindow{{Slot: "a"}}}, {Windows: []model.LimitWindow{{Slot: "b", Minutes: 300, ResetsAt: tt.resets}}}},
 		}}

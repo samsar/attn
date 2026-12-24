@@ -23,7 +23,7 @@ func codexSession(a *model.Agent) {
 // codexStatus lists Codex as its daemon does.
 func codexStatus(f *fixture) {
 	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{ID: model.HarnessCodex, Name: "Codex",
-		Capabilities: []string{"hooks", "versions", "served", "hosts_alone"}})
+		Capabilities: []string{"hooks", "transcripts", "versions", "tokens", "served", "hosts_alone"}})
 }
 
 // Where attn can't tell which terminal shows a thread, Enter and its view say
@@ -122,6 +122,72 @@ func TestACodexAgentsProcesses(t *testing.T) {
 	}
 	if got := startsNext(own); got != "/new, a resume or a fork" {
 		t.Errorf("its next conversation: %q", got)
+	}
+}
+
+// codexAPI makes the fake daemon answer for Codex agent id, with made-up
+// values in the shapes its adapter gives them: a question it asked without
+// waiting and your answer, a patch of two files, a subagent with one of its
+// own, and a command left running.
+func codexAPI(api *fakeAPI, id string) {
+	api.processes[id] = model.Process{Server: &model.Process{PID: 801, StartedAt: testNow.Add(-5 * time.Hour), Processes: 3, Under: []model.ProcessCount{{Name: "go", Count: 2}},
+		CPUPercent: 41, CPUSince: testNow.Add(-2 * time.Second), MemoryBytes: 604_000_000, ReadAt: testNow}}
+	api.facts[id] = model.Facts{
+		Prompt:    &model.Fact{Text: "fix the lexer", At: testNow.Add(-20 * time.Minute), From: model.FromTranscript},
+		Words:     &model.Fact{Text: "The lexer passes.", At: testNow.Add(-5 * time.Minute), From: model.FromTranscript},
+		ToolCalls: model.Fact{Count: 7, At: testNow.Add(-5 * time.Minute), From: model.FromTranscript},
+		Files:     model.Fact{Count: 2, Items: []string{"go.mod", "lexer.go"}, From: model.FromTranscript},
+		Commits:   model.Fact{Count: 1, Items: []string{"fix: fake lexer"}, From: model.FromTranscript},
+	}
+	call := func(name, input string, failed bool, lines ...string) *model.ToolCall {
+		return &model.ToolCall{Name: name, Input: input, Result: &model.ToolResult{Error: failed, Lines: len(lines), Head: lines}}
+	}
+	api.transcripts = map[string][]model.Record{transcriptKey(id, ""): {
+		{ID: "8.0", At: testNow.Add(-20 * time.Minute), Kind: model.RecordPrompt, Text: "fix the lexer"},
+		{ID: "12.0", At: testNow.Add(-19 * time.Minute), Kind: model.RecordTool, Tool: call("Bash", "go test ./lexer", true, "--- FAIL: TestFakeLex", "FAIL")},
+		{ID: "16.0", At: testNow.Add(-18 * time.Minute), Kind: model.RecordText, Text: "Keep the old tokens?\n- keep\n- drop"},
+		{ID: "20.0", At: testNow.Add(-16 * time.Minute), Kind: model.RecordTool, Tool: call("request_user_input_async", "Keep the old tokens?", false, "drop")},
+		{ID: "24.0", At: testNow.Add(-14 * time.Minute), Kind: model.RecordTool, Tool: call("apply_patch", "go.mod, lexer.go", false)},
+		{ID: "28.0", At: testNow.Add(-12 * time.Minute), Kind: model.RecordTool, Tool: call("spawn_agent", "look for callers", false, "Fakename: pending_init")},
+		{ID: "32.0", At: testNow.Add(-6 * time.Minute), Kind: model.RecordNotice, Notice: model.NoticeInterrupted, Text: "interrupted by you"},
+		{ID: "36.0", At: testNow.Add(-5 * time.Minute), Kind: model.RecordText, Text: "The lexer passes."},
+	}}
+	api.work = map[string]model.Work{id: {Running: model.WorkCounts{Subagents: 1, Shells: 1}, Items: []model.WorkItem{
+		{ID: "call_fake1.0", Kind: model.WorkShell, Label: "go test ./...", Status: model.WorkRunning, StartedAt: testNow.Add(-4 * time.Minute)},
+		{ID: "01b00000-0000-7000-8000-000000000056", Kind: model.WorkSubagent, Parent: "01b00000-0000-7000-8000-000000000055", Type: "Fakenick", Label: "look closer",
+			Status: model.WorkFinished, StartedAt: testNow.Add(-11 * time.Minute), EndedAt: testNow.Add(-10 * time.Minute), Readable: true},
+		{ID: "01b00000-0000-7000-8000-000000000055", Kind: model.WorkSubagent, Type: "Fakename", Label: "look for callers", Status: model.WorkRunning,
+			StartedAt: testNow.Add(-12 * time.Minute), Readable: true},
+		{ID: "exec-fake", Kind: model.WorkShell, Label: "make lint", Status: model.WorkFailed, StartedAt: testNow.Add(-15 * time.Minute), EndedAt: testNow.Add(-13 * time.Minute), Readable: true},
+	}}}
+}
+
+// A Codex agent's view says what any other's does, in Codex's words alone:
+// its Overview, its transcript and what runs behind its turn.
+func TestCodexAgentViewGolden(t *testing.T) {
+	for name, keys := range map[string][]string{
+		"agent_codex_160x40": nil, "agent_codex_transcript_160x40": {"2"}, "agent_codex_transcript_80x24": {"2"}, "agent_codex_background_160x40": {"5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := cardFixture(t)
+			codexStatus(&f)
+			a := &f.Board.Columns[0].Rows[0]
+			codexSession(a)
+			a.Model, a.Version = "gpt-fake", "0.180.0"
+			a.Context = model.ContextOf(64_600, 258_400)
+			a.Spent = &model.Spent{Input: 15_432, Output: 334, Reasoning: 106, CacheRead: 122_512}
+			w, h := 160, 40
+			if strings.HasSuffix(name, "_80x24") {
+				w, h = 80, 24
+			}
+			m, _ := openModelWith(t, f, w, h, 0, 0, func(api *fakeAPI) { codexAPI(api, a.ID) })
+			m = pressAll(t, m, keys...)
+			golden(t, name, m)
+			fitsTheWindow(t, m)
+			if s := ansi.Strip(m.View().Content); strings.Contains(s, "Claude") || strings.Contains(s, "OpenCode") {
+				t.Error("another harness's word on a Codex agent's view")
+			}
+		})
 	}
 }
 

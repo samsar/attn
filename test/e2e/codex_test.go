@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/home"
@@ -44,11 +47,13 @@ func readCodexHooks(dir string) (hooks codexHooks, trusted bool, err error) {
 	return hooks, strings.Contains(string(config), "trusted"), err
 }
 
-// fakeCodex is Codex: its app-server on stdin, which says how its hooks stand;
-// otherwise a TUI or its shared server, which does what the lines on
+// fakeCodex is Codex: its app-server on stdin, which says how its hooks stand,
+// and what is used of its account's limits (codexLimits); otherwise a TUI or its shared server, which does what the lines on
 // hooksEnv's FIFO say: open <thread> and close <thread>, whose lock file it
-// holds between, and hook <event> <json>, which runs what hooks.json has for
-// the event, where you trust it, as Codex does.
+// holds between, hook <event> <json>, which runs what hooks.json has for the
+// event, where you trust it, as Codex does, and begin <thread> <command> and end
+// <thread> <command>, the process of a command it runs. As it begins the first,
+// it begins its helper that runs scripts, which stays.
 func fakeCodex(args []string) int {
 	dir := os.Getenv("CODEX_HOME")
 	fail := func(err error) int {
@@ -66,7 +71,7 @@ func fakeCodex(args []string) int {
 		return fail(err)
 	}
 	defer fifo.Close()
-	held := map[string]*os.File{}
+	held, commands := map[string]*os.File{}, map[string]io.Closer{}
 	lines := bufio.NewScanner(fifo)
 	for lines.Scan() {
 		verb, rest, _ := strings.Cut(lines.Text(), " ")
@@ -79,6 +84,15 @@ func fakeCodex(args []string) int {
 			delete(held, rest)
 		case "hook":
 			out, err = runCodexHook(dir, rest)
+		case "begin":
+			thread, text, _ := strings.Cut(rest, " ")
+			commands[rest], err = beginProcess("CODEX_THREAD_ID="+thread, "/bin/sh", "-c", text)
+			if err == nil && commands[scriptHost] == nil {
+				commands[scriptHost], err = beginProcess("", scriptHost)
+			}
+		case "end":
+			err = commands[rest].Close()
+			delete(commands, rest)
 		}
 		ack, openErr := os.OpenFile(os.Getenv(acksEnv), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 		if openErr != nil {
@@ -89,6 +103,28 @@ func fakeCodex(args []string) int {
 	}
 	time.Sleep(10 * time.Minute) // until the test kills it
 	return 0
+}
+
+// scriptHost is the helper of Codex's that runs its scripts.
+const scriptHost = "codex-code-mode-host"
+
+// beginProcess begins a process run with argv, with set in its environment, that
+// ends with what is returned, or with this one. Codex's helper is a cat.
+func beginProcess(set string, argv ...string) (io.Closer, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if argv[0] == scriptHost {
+		cmd = exec.Command("/bin/cat")
+		cmd.Args = argv
+	}
+	if set != "" {
+		cmd.Env = append(os.Environ(), set)
+	}
+	in, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	go cmd.Wait()
+	return in, err
 }
 
 func openLock(dir, thread string) (*os.File, error) {
@@ -155,6 +191,11 @@ func answerAppServer(dir string) error {
 				}
 			}
 			result = map[string]any{"data": []any{map[string]any{"cwd": dir, "hooks": list}}}
+		case "account/rateLimits/read":
+			var err error
+			if result, err = codexLimits(dir); err != nil {
+				return err
+			}
 		default: // initialized, which has no answer
 			continue
 		}
@@ -687,4 +728,199 @@ func TestCodexThatCantBeSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	back()
+}
+
+// codexCommand runs until its input ends.
+const codexCommand = "cat && echo e2e made"
+
+// codexRuns is a call whose script runs commands, and codexRan the end of one.
+func codexRuns(call string, commands ...string) string {
+	var script strings.Builder
+	for _, command := range commands {
+		fmt.Fprintf(&script, "await tools.exec_command({cmd:%q});", command)
+	}
+	return fmt.Sprintf(`response_item {"type":"custom_tool_call","call_id":%q,"name":"exec","input":%q}`, call, script.String())
+}
+
+func codexReturned(call string) string {
+	return fmt.Sprintf(`response_item {"type":"custom_tool_call_output","call_id":%q,"output":"x"}`, call)
+}
+
+func codexRan(command, output string) string {
+	return fmt.Sprintf(`event_msg {"type":"item_completed","turn_id":"t","item":{"type":"CommandExecution","id":"exec-e2e","status":"completed","command":["/bin/zsh","-lc",%q],"exit_code":0,"aggregated_output":%q}}`, command, output)
+}
+
+func codexSays(text string) string {
+	return fmt.Sprintf(`event_msg {"type":"item_completed","turn_id":"t","item":{"type":"AgentMessage","id":"w","content":[{"type":"Text","text":%q}]}}`, text)
+}
+
+// codexUsed is what one response of thread n used: 100 tokens in, 60 of them
+// from the cache, and 7 out; before is how many it had before.
+func codexUsed(n int, id string, before int) string {
+	count := func(times int) string {
+		return fmt.Sprintf(`{"input_tokens":%d,"cached_input_tokens":%d,"cache_write_input_tokens":0,"output_tokens":%d,"reasoning_output_tokens":0,"total_tokens":%d}`, 100*times, 60*times, 7*times, 107*times)
+	}
+	return fmt.Sprintf(`token_usage_record {"thread_id":%q,"response_id":%q,"model":"gpt-fake","usage":%s,"thread_token_usage":%s}`, codexThread(n), id, count(1), count(before+1))
+}
+
+// A Codex agent's view, from its rollouts: its transcript, with a question and
+// your answer to it, followed as it grows and read once Codex compressed it; a
+// command and subagents it left running, counted on its card while Codex runs
+// them, each opened from its list; its context, what it spent, and its tokens in
+// the stats, its subagents' and its fork's each counted once. The daemon's log
+// holds none of it.
+func TestCodexView(t *testing.T) {
+	c := codexSetup(t)
+	c.restart(t)
+	dir := c.folder(t, "own")
+	_, send := c.start(t, dir, true, "--no-daemon")
+	send("open " + codexThread(1))
+	c.write(t, 1, codexBegin(1, 0, dir), `turn_context {"model":"gpt-fake"}`, codexTurn, codexPrompt("e2e own task"), codexRuns("a", codexCommand, "make e2e-never"))
+	send("begin " + codexThread(1) + " " + codexCommand)
+	c.write(t, 1, codexReturned("a"), codexUsed(1, "r1", 0),
+		`event_msg {"type":"token_count","info":{"last_token_usage":{"total_tokens":64600},"model_context_window":258400}}`,
+		codexQuestion("q", "e2e tea or coffee"), codexSleep("s1"), codexAwake("s1"),
+		codexPrompt("<send_user_message_question_reply>\n"+`[{"questionItemId":"[\"request_user_input_async\",\"q\"]","question":"e2e tea or coffee","answer":"e2e tea"}]`+"\n</send_user_message_question_reply>"),
+		fmt.Sprintf(`event_msg {"type":"item_completed","turn_id":"t","item":{"type":"CollabAgentToolCall","id":"s","tool":"spawn_agent","status":"completed","prompt":"e2e look","receiver_agents":[{"thread_id":%q,"agent_nickname":"Fakename"}]}}`, codexThread(4)),
+	)
+	send("open " + codexThread(4))
+	c.write(t, 4, codexBegin(4, 1, dir), codexTurn, codexPrompt("e2e look"), codexUsed(4, "r2", 0))
+	a := c.await(t, "its work, context and tokens", func(a map[string]model.Agent) bool {
+		one := a[codexThread(1)]
+		return one.Context != nil && one.Spent != nil && one.Spent.CacheRead == 120
+	})[codexThread(1)]
+	if a.Model != "gpt-fake" || a.Context.UsedPercent != 25 || *a.Spent != (model.Spent{Input: 80, Output: 14, CacheRead: 120}) {
+		t.Errorf("its card: model %q, context %+v, spent %+v", a.Model, a.Context, a.Spent)
+	}
+
+	read := func(q model.TranscriptQuery) (model.Transcript, string) {
+		t.Helper()
+		tr, err := client.New(c.attnHome.Socket()).Transcript(t.Context(), a.ID, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, r := range tr.Records {
+			switch {
+			case r.Tool != nil && r.Tool.Result != nil:
+				lines = append(lines, fmt.Sprintf("%s(%s) = %s", r.Tool.Name, r.Tool.Input, strings.Join(r.Tool.Result.Head, "|")))
+			case r.Tool != nil:
+				lines = append(lines, r.Tool.Name+"("+r.Tool.Input+")")
+			default:
+				lines = append(lines, string(r.Kind)+": "+r.Text)
+			}
+		}
+		return tr, strings.Join(lines, "\n")
+	}
+	const said = "prompt: e2e own task\ntext: e2e tea or coffee\nrequest_user_input_async(e2e tea or coffee) = e2e tea\nspawn_agent(e2e look)"
+	tr, got := read(model.TranscriptQuery{})
+	if !strings.HasPrefix(got, said) || tr.Missing || tr.Start != "" {
+		t.Errorf("its transcript:\n%s\nwant\n%s", got, said)
+	}
+	if out, code := attn(t, c.bin, c.env, "agent", "log", a.ID); code != 0 || !strings.Contains(out, "e2e own task") || !strings.Contains(out, "request_user_input_async(e2e tea or coffee)") {
+		t.Errorf("attn agent log: exit %d\n%s", code, out)
+	}
+	grew := make(chan string, 1)
+	go func() {
+		next, err := client.New(c.attnHome.Socket()).Transcript(t.Context(), a.ID, model.TranscriptQuery{After: tr.End, Wait: 5 * time.Second})
+		if err != nil || len(next.Records) != 1 {
+			grew <- fmt.Sprintf("%d records, %v", len(next.Records), err)
+			return
+		}
+		grew <- next.Records[0].Text
+	}()
+	time.Sleep(300 * time.Millisecond) // most often asked by then; it answers either way
+	c.write(t, 1, codexSays("e2e all is well"))
+	if got := <-grew; got != "e2e all is well" {
+		t.Errorf("followed, it read %q", got)
+	}
+
+	work := func() string {
+		t.Helper()
+		w, err := client.New(c.attnHome.Socket()).Work(t.Context(), a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := fmt.Appendf(nil, "%d and %d", w.Running.Subagents, w.Running.Shells)
+		for _, it := range w.Items {
+			out = fmt.Appendf(out, ", %s %s %s", it.Kind, it.Label, it.Status)
+		}
+		return string(out)
+	}
+	if got, want := work(), "1 and 1, subagent e2e look running, shell cat && echo e2e made running"; got != want {
+		t.Errorf("what it left running: %s; want %s", got, want)
+	}
+	if _, got := read(model.TranscriptQuery{Item: codexThread(4)}); got != "prompt: e2e look" {
+		t.Errorf("its subagent's transcript: %s", got)
+	}
+	c.write(t, 4, codexDone)
+	c.write(t, 1, codexDone)
+	c.await(t, "its turn's end, a command going on", func(a map[string]model.Agent) bool {
+		one := a[codexThread(1)]
+		return one.Because == model.BecauseTurnDone && strings.Contains(one.Detail, "1 shell")
+	})
+	send("end " + codexThread(1) + " " + codexCommand)
+	c.write(t, 1, codexRan(codexCommand, "e2e one\ne2e two\n"))
+	c.await(t, "the command's end", func(a map[string]model.Agent) bool {
+		one := a[codexThread(1)]
+		return one.Because == model.BecauseTurnDone && !strings.Contains(one.Detail, "shell")
+	})
+	if got, want := work(), "0 and 0, shell cat && echo e2e made finished, subagent e2e look finished"; got != want {
+		t.Errorf("once both ended: %s; want %s", got, want)
+	}
+	if _, got := read(model.TranscriptQuery{Item: "exec-e2e"}); got != "output: e2e one\noutput: e2e two" {
+		t.Errorf("the command's output: %s", got)
+	}
+
+	// A fork goes on from its parent's history, and counts its own responses.
+	b, err := os.ReadFile(c.rollout(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork := strings.Replace(codexBegin(5, 0, dir), `"history_mode"`, fmt.Sprintf(`"history_base":{"thread_id":%q,"end_ordinal_exclusive":%d,"end_byte_offset":%d},"history_mode"`,
+		codexThread(1), strings.Count(string(b), "\n"), len(b)), 1)
+	_, forkSend := c.start(t, dir, true, "--no-daemon")
+	forkSend("open " + codexThread(5))
+	c.write(t, 5, fork, codexTurn, codexPrompt("e2e go another way"), codexUsed(5, "r3", 1), codexDone)
+	forked := c.await(t, "the fork", func(a map[string]model.Agent) bool { return a[codexThread(5)].Spent != nil })[codexThread(5)]
+	if *forked.Spent != (model.Spent{Input: 40, Output: 7, CacheRead: 60}) {
+		t.Errorf("the fork spent %+v, want its own response's alone", forked.Spent)
+	}
+	parent := a
+	a = forked
+	if _, got := read(model.TranscriptQuery{}); !strings.HasPrefix(got, said) || !strings.HasSuffix(got, "prompt: e2e go another way") {
+		t.Errorf("the fork's transcript:\n%s", got)
+	}
+	a = parent
+
+	// Codex compresses a rollout nothing holds; attn reads it all the same.
+	if b, err = os.ReadFile(c.rollout(4)); err != nil {
+		t.Fatal(err)
+	}
+	packed, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(c.rollout(4)+".zst", packed.EncodeAll(b, nil), 0o600), os.Remove(c.rollout(4))); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := read(model.TranscriptQuery{Item: codexThread(4)}); got != "prompt: e2e look" {
+		t.Errorf("its subagent's transcript, compressed: %s", got)
+	}
+
+	// The stats count each response once, and again once attn restarted.
+	for _, when := range []string{"at first", "once attn restarted"} {
+		c.restart(t)
+		waitForOutputWithin(t, "the tokens, "+when, 30*time.Second, func() (string, bool) {
+			var stats model.TokenStats
+			if err := json.Unmarshal(get(t, c.attnHome, "/v1/stats/tokens?by=model"), &stats); err != nil {
+				t.Fatal(err)
+			}
+			out := fmt.Sprintf("%+v", stats.Rows)
+			return out, len(stats.Rows) == 1 && stats.Rows[0].Model == "gpt-fake" && stats.Rows[0].Responses == 3 && stats.Rows[0].SubResponses == 1 &&
+				stats.Rows[0].Input == 120 && stats.Rows[0].CacheRead == 180 && stats.Rows[0].Output == 21
+		})
+	}
+	stopDaemon(t, c.bin, c.env, c.attnHome, daemonPID(t, c.attnHome))
+	checkLog(t, c.attnHome, []string{"01b00000-0000-7000-9000", "e2e own task", "e2e tea", "e2e look", "e2e one", "e2e all", "e2e made", "e2e-never", c.home, "projects/"})
 }

@@ -18,6 +18,7 @@ var tokenNotes = []string{
 	"A conversation forked or continued from another can hold some of that one's responses, counted again.",
 	"Subagents' and workflow agents' responses are in every number, and in the sub_ numbers alone.",
 	"attn reads the transcripts of this machine's conversations only; the chief of staff's desk is left out (stats_chief has its tokens).",
+	"Codex's are counted once each, a compaction's too: its subagents' and its reviewer's are in the sub_ numbers, and a fork's begin where it was forked.",
 	"OpenCode's conversations aren't counted yet: what each OpenCode agent spent is on the agent (its spent), not here.",
 }
 

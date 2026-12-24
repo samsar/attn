@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,7 +23,7 @@ import (
 // ends, so one still running is known by the script that ran it: a command
 // written out there, whose call has returned, and which hasn't ended since.
 // That misses one a script put together, and takes one it never came to for
-// running until the process that would run it is gone.
+// running: whether anything runs it, Codex's processes tell (background.go).
 
 // maxWork caps the work listed, dropping the oldest that ended.
 const maxWork = 50
@@ -31,7 +32,8 @@ const maxWork = 50
 const earlierProcess = "an earlier process of its session began it"
 
 // Work lists what thread q.SessionID started that runs behind its turns, the
-// last begun first. A subagent's own work is its thread's.
+// last begun first, and its subagents' own subagents. A command of a
+// subagent's is its thread's.
 func (r *Reader) Work(ctx context.Context, q node.WorkQuery) (_ model.Work, err error) {
 	out := model.Work{SessionID: q.SessionID, Items: []model.WorkItem{}}
 	all, err := r.rollouts()
@@ -63,6 +65,9 @@ func (r *Reader) Work(ctx context.Context, q node.WorkQuery) (_ model.Work, err 
 	for _, l := range slices.Backward(lines) {
 		w.take(l)
 	}
+	if err := r.nest(ctx, all, &w, q.SessionID); err != nil {
+		return out, pathless(err)
+	}
 	ended := 0
 	for _, it := range slices.Backward(w.list()) {
 		if it.Kind == model.WorkSubagent {
@@ -83,6 +88,31 @@ func (r *Reader) Work(ctx context.Context, q node.WorkQuery) (_ model.Work, err 
 	}
 	out.Running = model.CountRunning(out.Items)
 	return out, nil
+}
+
+// nest adds to w the subagents that thread's own subagents started.
+func (r *Reader) nest(ctx context.Context, all rollouts, w *workLog, thread string) error {
+	family, _, err := r.family(ctx, all, thread)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		r.log.Debug("can't read whose some Codex rollouts are", "err", err)
+	}
+	for _, k := range family {
+		if !k.kind.subagent || k.parent == thread || all.byThread[k.thread].id != k.id {
+			continue
+		}
+		var c card
+		if err := all.introduce(k.thread, &c); err != nil {
+			continue // gone, or damaged: as a subagent nothing told of
+		}
+		w.items = append(w.items, model.WorkItem{
+			ID: k.thread, Kind: model.WorkSubagent, Parent: k.parent, Type: k.nickname,
+			Label: cmp.Or(oneLine(c.prompt), "subagent"), StartedAt: k.began,
+		})
+	}
+	return nil
 }
 
 // follow sets how it, a subagent, is doing, from its own thread: unknown
@@ -112,8 +142,13 @@ func (all rollouts) follow(ctx context.Context, it *model.WorkItem) {
 type workLog struct {
 	turn  string // the one the lines are in
 	over  map[string]bool
-	begun []*command
+	begun []command // in order
 	items []model.WorkItem
+}
+
+func (w workLog) clone() workLog {
+	w.over, w.begun, w.items = maps.Clone(w.over), slices.Clone(w.begun), slices.Clone(w.items)
+	return w
 }
 
 // command is one a script ran, that hasn't ended.
@@ -124,6 +159,12 @@ type command struct {
 	at         time.Time
 	returned   bool
 }
+
+func (c command) id() string { return c.call + "-" + strconv.Itoa(c.nth) }
+
+// behind reports whether c runs behind its turn, if it runs: until its call
+// returns, or its turn ends, a command is what the turn is doing.
+func (w workLog) behind(c command) bool { return c.returned || w.over[c.turn] }
 
 func (w *workLog) take(l line) {
 	p := l.payload
@@ -137,11 +178,11 @@ func (w *workLog) take(l line) {
 		w.over[p.TurnID] = true
 	case typeCall, typeScript:
 		for i, text := range commandsOf(p) {
-			w.begun = append(w.begun, &command{call: p.CallID, nth: i, turn: w.turn, text: text, at: l.at})
+			w.begun = append(w.begun, command{call: p.CallID, nth: i, turn: w.turn, text: text, at: l.at})
 		}
 	case typeCallOutput, typeScriptOutput:
-		for _, c := range w.begun {
-			c.returned = c.returned || c.call == p.CallID
+		for i := range w.begun {
+			w.begun[i].returned = w.begun[i].returned || w.begun[i].call == p.CallID
 		}
 	case typeItem:
 		w.item(l)
@@ -156,7 +197,7 @@ func (w *workLog) item(l line) {
 		w.ended(l.payload.TurnID, scriptOf(it.Command))
 		if status, ok := commandStatus(it.Status); ok && w.over[l.payload.TurnID] {
 			w.items = append(w.items, model.WorkItem{
-				ID: it.ID, Kind: model.WorkShell, Label: oneLine(scriptOf(it.Command)), Status: status,
+				ID: it.ID, Kind: model.WorkShell, Label: oneLine(scriptOf(it.Command)), Status: status, Readable: true,
 				StartedAt: began, EndedAt: cmp.Or(fromMillis(l.payload.CompletedAt), l.at),
 			})
 		}
@@ -182,7 +223,7 @@ func (w *workLog) subagent(thread, nickname, label string, began time.Time) {
 
 // ended takes the command text that turn began out of those running.
 func (w *workLog) ended(turn, text string) {
-	i := slices.IndexFunc(w.begun, func(c *command) bool {
+	i := slices.IndexFunc(w.begun, func(c command) bool {
 		return c.text == text && (c.turn == turn || c.turn == "")
 	})
 	if i >= 0 {
@@ -193,10 +234,8 @@ func (w *workLog) ended(turn, text string) {
 // list is all the work, in the order it began.
 func (w *workLog) list() []model.WorkItem {
 	for _, c := range w.begun {
-		// Until its call returns, or its turn ends, a command is what the turn
-		// is doing.
-		if c.returned || w.over[c.turn] {
-			w.items = append(w.items, model.WorkItem{ID: c.call + "." + strconv.Itoa(c.nth), Kind: model.WorkShell, Label: oneLine(c.text), Status: model.WorkRunning, StartedAt: c.at})
+		if w.behind(c) {
+			w.items = append(w.items, model.WorkItem{ID: c.id(), Kind: model.WorkShell, Label: oneLine(c.text), Status: model.WorkRunning, StartedAt: c.at})
 		}
 	}
 	slices.SortStableFunc(w.items, func(a, b model.WorkItem) int { return a.StartedAt.Compare(b.StartedAt) })

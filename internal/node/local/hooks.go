@@ -66,6 +66,9 @@ type heard struct {
 	// Claude's record, rewritten as it ends, says what comes next. Any
 	// later turn event overrides it.
 	compacting bool
+	// over is when a turn ended that didn't say what it left, zero once one was
+	// heard to begin since: activity then stands only until that is recorded.
+	over time.Time
 	// backgroundSince is when the session's own turn ended leaving
 	// background work, per its Stop; zero if none was left or a new turn
 	// began. backgroundAt is the latest hook bearing on it: that Stop, a
@@ -111,6 +114,15 @@ func (g *heard) take(e model.HookEvent, s harness.Signal) {
 	case g.movedBy(e, s):
 		g.at, g.lead, g.activity, g.because, g.detail, g.pending = e.At, leadOf(e), s.Activity, s.Because, s.Detail, s.Pending
 		g.followUp, g.compacting = s.FollowUp, s.Event == harness.EventCompact
+		if s.Event == harness.EventPrompt && e.At.After(g.over) || e.At.Sub(g.over) >= askedLead {
+			g.over = time.Time{} // else it can be one of the turn's own, told late
+		}
+	case s.Event == harness.EventTurnEnd && s.Activity == "" && e.Background == nil:
+		// It doesn't say what it left, so what g heard stands until the record
+		// should: one from before that may show a wait you have ended since.
+		if !e.Subagent && !e.At.Before(g.at) && e.At.After(g.over) {
+			g.over = e.At
+		}
 	case s.Event == harness.EventTurnEnd && !e.Subagent && !e.At.Before(g.at) && !g.waitsOnYou():
 		// The turn is over but its background work runs on: clear the
 		// turn's state, or the record that follows would be dated from the
@@ -198,9 +210,11 @@ func leadOf(e model.HookEvent) time.Duration {
 // movedBy reports whether e changes the run's activity: it carries one, is
 // not older than g, and adds to it. A tool's end or a dialog follow-up
 // doesn't end a wait for your approval or answer, since the tool may have
-// run alongside the one the request is for; the poll ends that wait.
+// run alongside the one the request is for; the poll ends that wait. After an
+// end that said nothing, the same activity is another turn's.
 func (g *heard) movedBy(e model.HookEvent, s harness.Signal) bool {
-	return s.Activity != "" && !e.At.Before(g.at) && !g.sameAs(s) &&
+	another := !g.over.IsZero() && e.At.After(g.over)
+	return s.Activity != "" && !e.At.Before(g.at) && (another || !g.sameAs(s)) &&
 		(!s.AfterTool || !g.waitsOnYou()) && (!s.FollowUp || !g.waitsOnYou())
 }
 
@@ -236,10 +250,14 @@ func (g *heard) heardSince(prev time.Time) bool {
 // OpenCode), the hook stands until a newer record, since only a hook
 // reports a request's reply. A record that says when a turn ended (RecordsTurns)
 // also beats a hook heard just after, which can be one of that turn's told
-// late, with none to follow it, or say less of how it ended.
+// late, with none to follow it, or say less of how it ended. And once the end of
+// a turn that didn't say what it left should be recorded, any poll wins, however
+// old what it shows: no other hook would end what the hook said.
 func (g *heard) stands(r node.Run, polled time.Time, rules harness.Rules) bool {
 	dated := !r.ChangedAt.IsZero()
 	switch {
+	case !g.over.IsZero() && !polled.Before(g.over.Add(recordLag)):
+		return false
 	case dated && r.ChangedAt.After(g.at), g.followUp && showsWaiting(r):
 		return false
 	case dated && rules.RecordsTurns && r.Activity == model.ActivityNeedsYou && g.at.Sub(r.ChangedAt) < askedLead:
@@ -271,11 +289,11 @@ func (n *Node) Ingest(e model.HookEvent) {
 // the node doesn't run are dropped (e.g. attn's plugin left installed in a
 // harness config.yaml no longer enables). A new session, a Stop leaving
 // background work, or a background agent's end triggers a poll soon; a
-// turn's end that doesn't say what it left, one once that is recorded; a
-// session's exit, one at once, so its agent leaves the board with it. A
-// harness's own reports (a TUI's tabs) are never news or counted: its
-// plugins report on every beat, which would poll constantly with no board
-// open and swamp the event count.
+// turn's end that doesn't say what it left, or whose record may say more
+// (RecordsTurns), one once that is recorded; a session's exit, one at once,
+// so its agent leaves the board with it. A harness's own reports (a TUI's
+// tabs) are never news or counted: its plugins report on every beat, which
+// would poll constantly with no board open and swamp the event count.
 func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 	w := n.watchOf(e.HarnessOf())
 	if w == nil {
@@ -302,7 +320,7 @@ func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 		news && s.Event == harness.EventAgentEnd,
 		news && s.Event == harness.EventTurnEnd && e.Background != nil && *e.Background > 0:
 		n.kickSoon()
-	case news && !unknown && s.Event == harness.EventTurnEnd && !e.Subagent && s.Activity == "":
+	case news && !unknown && s.Event == harness.EventTurnEnd && !e.Subagent && (s.Activity == "" || w.rules.RecordsTurns):
 		n.lookIn(recordLag)
 	case news && !unknown && !fromSpool && s.Exit != "":
 		// Only a poll ends a run, and the last one, however fresh, saw this

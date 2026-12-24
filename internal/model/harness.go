@@ -107,7 +107,14 @@ var Harnesses = []HarnessWords{
 	{
 		ID: HarnessCodex, Word: "Codex", Command: "codex", Site: "https://github.com/openai/codex",
 		Resume: "resume", Next: "/new, a resume or a fork", Served: true,
-		HooksIn:  "Codex's hooks.json",
+		Unwritten: "Codex writes it from the conversation's first prompt",
+		Cuts:      "the transcript was cut short (a revert?)",
+		HooksIn:   "Codex's hooks.json",
+		UsageNotes: []string{
+			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open or errands are due. " +
+				"None from before attn kept them, and none while nothing brought any.",
+			"One account: the Codex home attn follows, whoever is signed in there.",
+		},
 		ExitWait: func([]string) time.Duration { return codexExitWait },
 		Facts: HarnessFacts{
 			Polled: true, Watched: true, Unplaced: true,

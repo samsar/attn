@@ -146,6 +146,12 @@ func TestStatusOfQuestions(t *testing.T) {
 		{"another answered", func(s *script) {
 			s.turn().item(itemWords, async).item(itemWords, async).prompt(replyTo("item-3")).done()
 		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"another answered, in no words", func(s *script) {
+			s.turn().item(itemWords, async).item(itemWords, async).prompt(strings.Replace(replyTo("item-3"), `"Tea"`, `["Tea"]`, 1)).done()
+		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"answered with a list of something else", func(s *script) {
+			s.turn().item(itemWords, async).prompt("<" + answerTag + `["a"]</` + answerTag).done()
+		}, "needs_you turn_done turn done"},
 		{"another answered, after you typed something", func(s *script) {
 			s.turn().item(itemWords, async).prompt("a").item(itemWords, async).prompt(replyTo("item-4")).done()
 		}, "needs_you turn_done turn done"},
@@ -290,6 +296,17 @@ func TestStatusOfQuestionsLeftOpen(t *testing.T) {
 		{"asleep on the second still", sleep, asks("Milk?")},
 		{"answered too", func() { wake(); s.prompt(replyTo(second)); sleep() }, busy},
 		{"two more, answered at once", func() { wake(); s.prompt(replyTo(ask("Cup?"), ask("Pot?"))); sleep() }, busy},
+		{"another answered, by a reply that names one not asked yet", func() {
+			wake()
+			ask("Jam?")
+			next := fmt.Sprintf("item-%d", s.ordinal+1)
+			s.prompt(replyTo(next))
+			if id := ask("Pie?"); id != next {
+				t.Fatalf("asked by %s, want %s", id, next)
+			}
+			s.prompt(replyTo(next))
+			sleep()
+		}, busy},
 		{"one more, its turn over", func() { wake(); ask("Cake?"); s.done() }, asks("Cake?")},
 		{"and your next prompt's over", func() { s.turn().prompt("go on").done() }, "needs_you turn_done turn done"},
 	} {
@@ -351,7 +368,7 @@ func TestStatusOfAQuestionYouTypedAfter(t *testing.T) {
 	}
 }
 
-func TestStatusReadsModelAndTokens(t *testing.T) {
+func TestStatusReadsModelAndContext(t *testing.T) {
 	h := recordedHome(t)
 	for _, tt := range []struct {
 		thread, model, reviewer string
@@ -365,17 +382,14 @@ func TestStatusReadsModelAndTokens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Model != tt.model || s.Reviewer != tt.reviewer || s.Context == nil || s.Spent == (model.Spent{}) {
+		if s.Model != tt.model || s.Reviewer != tt.reviewer || s.Context == nil {
 			t.Errorf("%s: %+v", tt.thread, s)
 		}
 	}
-	h.rollout(threadN(1), begin(threadN(1), "").turn().event(typeTokens, `,"info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":700,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":10,"total_tokens":1050},"last_token_usage":{"total_tokens":64600},"model_context_window":258400}`).done().String())
+	h.rollout(threadN(1), begin(threadN(1), "").turn().event(typeTokens, `,"info":{"last_token_usage":{"total_tokens":64600},"model_context_window":258400}`).done().String())
 	s, err := h.read.Status(t.Context(), threadN(1))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if want := (model.Spent{Input: 200, Output: 40, Reasoning: 10, CacheRead: 700, CacheWrite: 100}); s.Spent != want {
-		t.Errorf("spent = %+v, want %+v", s.Spent, want)
 	}
 	if want := model.ContextOf(64600, 258400); s.Context == nil || *s.Context != *want {
 		t.Errorf("context = %+v, want %+v", s.Context, want)

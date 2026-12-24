@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                                                                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  M5 weekly digest ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                          agent 1 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                    2 running · 4 in all 
+                                                                                                                                                                
+   WHAT               STATUS       KIND       TYPE       STARTED       RAN                                                                                      
+ ▌ go test ./...      ● running    shell                 today 11:56    4m                                                                                      
+     look closer      ✓ finished   subagent   Fakenick   today 11:49    1m                                                                                      
+   look for callers   ● running    subagent   Fakename   today 11:48   12m                                                                                      
+   make lint          ✖ failed     shell                 today 11:45    2m                                                                                      
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  esc  board ←   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                                           ctrl+z  show less 

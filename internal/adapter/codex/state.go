@@ -83,7 +83,7 @@ func asks(question string) harness.Signal {
 	return harness.Signal{Activity: model.ActivityNeedsYou, Because: model.BecauseQuestion, Detail: textutil.Clean(detail, maxDetailRunes)}
 }
 
-// Status is what a thread is doing and has used, as its rollout says.
+// Status is what a thread is doing, as its rollout says.
 type Status struct {
 	// Signal is what the thread is doing, since Since, which is zero for a
 	// turn begun too far back to read. A turn that a process left unfinished
@@ -94,6 +94,8 @@ type Status struct {
 	// Slept is when it began to sleep on the question in Signal; zero for any
 	// other.
 	Slept time.Time
+	// Leaves: the turn goes on, and would leave a question open if it ended now.
+	Leaves bool
 	// Turn is the thread's last turn; the zero Turn before the first.
 	Turn Turn
 	// Model is the last turn's, and Reviewer who answers its permission
@@ -101,7 +103,6 @@ type Status struct {
 	Model    string
 	Reviewer string
 	Context  *model.Context
-	Spent    model.Spent
 	// Missing means the thread has no rollout, as before its first prompt.
 	Missing bool
 }
@@ -109,6 +110,11 @@ type Status struct {
 // sleepsOn reports whether the thread does nothing but wait for your answer to
 // a question that its turn didn't stop for.
 func (s Status) sleepsOn() bool { return !s.Slept.IsZero() }
+
+// open reports whether the thread's last turn has no end yet.
+func (s Status) open() bool {
+	return s.Turn.Ended.IsZero() && s.Signal.Because != model.BecauseTurnDone
+}
 
 // Turn is one turn of a thread: Ended is zero, and Outcome empty, while it
 // runs.
@@ -267,8 +273,8 @@ func (t *tail) item(l line) {
 	switch it := l.payload.Item; {
 	case it.Type == itemPrompt:
 		t.prompted, t.called = true, true
-		if r, ok := replyOf(it); ok {
-			t.replies = append(t.replies, r)
+		if answers := answersOf(it); len(answers) > 0 {
+			t.replies = append(t.replies, replyOf(answers))
 		} else {
 			t.typed = true
 		}
@@ -305,7 +311,6 @@ func (t *tail) status() Status {
 	}
 	if t.tokens != nil {
 		s.Context = model.ContextOf(t.tokens.Last.Total, t.tokens.Window)
-		s.Spent = t.tokens.Total.spent()
 	}
 	if !t.blocks {
 		t.findOpen()
@@ -329,8 +334,14 @@ func (t *tail) status() Status {
 		s.Since = latest(t.sleep.at, t.returned[t.sleep.payload.CallID])
 		s.Signal, s.Slept = t.asking(), t.sleep.at
 	}
+	s.Leaves = t.ended == nil && t.leaves()
 	return s
 }
+
+// leaves reports whether a question that didn't wait is open at the turn's end.
+// Codex takes its form away once you type anything, an answer or not, and a turn
+// that ended since took it for one.
+func (t *tail) leaves() bool { return t.question != nil && !t.blocks && !t.closed }
 
 // end is what a turn that ended leaves for you.
 func (t *tail) end() (harness.Signal, Outcome) {
@@ -343,9 +354,7 @@ func (t *tail) end() (harness.Signal, Outcome) {
 		s := harness.Signal{Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: detailPlan}
 		s.Pending = model.Pending{ID: pendingID(t.plan.payload.Item.ID), Kind: model.PendingApproval, Tool: itemPlan, Since: t.plan.at}
 		return s, OutcomeDone
-	case t.question != nil && !t.blocks && !t.closed:
-		// Codex takes its form away once you type anything, an answer or not,
-		// and a turn that ended since took it for one.
+	case t.leaves():
 		return t.asking(), OutcomeDone
 	}
 	return turnDone, OutcomeDone
@@ -359,15 +368,6 @@ func (t *tail) asking() harness.Signal {
 	}
 	s.Pending = model.Pending{ID: pendingID(id), Kind: model.PendingQuestion, Tool: tool, Wants: textutil.Clean(t.asked, maxWantsRunes), Since: t.question.at}
 	return s
-}
-
-// spent is c as attn counts: each token once.
-func (c tokens) spent() model.Spent {
-	return model.Spent{
-		Input:     max(c.Input-c.CacheRead-c.CacheWrite, 0),
-		Output:    max(c.Output-c.Reasoning, 0),
-		Reasoning: c.Reasoning, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite,
-	}
 }
 
 // Codex's models call tools from a script given to one tool, scriptTool,

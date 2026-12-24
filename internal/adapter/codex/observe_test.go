@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -64,6 +65,23 @@ func newWorld(t *testing.T) *world {
 		},
 		ProcArgs: func(pid int) ([]string, error) { return ofProc(w, pid, func(p *fakeProc) []string { return p.argv }) },
 		ProcEnv:  func(pid int) ([]string, error) { return ofProc(w, pid, func(p *fakeProc) []string { return p.env }) },
+		ProcVar: func(pid int, name string) (string, error) {
+			env, err := ofProc(w, pid, func(p *fakeProc) []string {
+				if p.hangs != nil {
+					<-p.hangs
+				}
+				return p.env
+			})
+			if err == nil && env == nil {
+				err = platform.ErrNoEnv
+			}
+			for _, kv := range env {
+				if value, ok := strings.CutPrefix(kv, name+"="); ok {
+					return value, nil
+				}
+			}
+			return "", err
+		},
 		ProcExe: func(pid int) (string, error) {
 			p, ok := w.procs[pid]
 			switch {
@@ -691,9 +709,10 @@ func TestTheVersionOfASessionReadLater(t *testing.T) {
 	}
 }
 
-// Once you typed something in a thread that slept on a question, its hooks say
-// what they do of any other, whether or not a look has seen it since: a look can
-// come before its rollout has what you typed. Until it sleeps on one again.
+// Once you typed something in a thread that slept on a question, a request to
+// the model says that it goes on, as any other's does, whether or not a look has
+// seen it since: a look can come before its rollout has what you typed. Until it
+// sleeps on one again. Its turn's end says nothing until a look has seen that.
 func TestATurnYouAnsweredBetweenLooks(t *testing.T) {
 	w := newWorld(t)
 	w.opens(w.run(100, "codex", "--no-daemon"), threadN(1))
@@ -717,15 +736,65 @@ func TestATurnYouAnsweredBetweenLooks(t *testing.T) {
 	w.a.Take(model.HookEvent{Harness: ID, Event: HookUserPromptSubmit, SessionID: threadN(1), Subagent: true, Agent: threadN(3), At: w.now})
 	says("another's prompt", nothing...)
 	w.hook(HookUserPromptSubmit, threadN(1), "")
-	says("yours", goesOn...)
+	says("yours", goesOn[0], nothing[1])
 	w.shows("a look too early", "p100 t1: question: Which one? in ttys100")
-	says("and after it", goesOn...)
+	says("and after it", goesOn[0], nothing[1])
 	w.pass(time.Second)
 	th.line("response_item", `{"type":"function_call_output","call_id":"s","output":"x"}`)
+	w.shows("the sleep over, what you typed not there yet", "p100 t1: question: Which one? in ttys100")
+	says("and after that", goesOn[0], nothing[1])
 	th.line("event_msg", `{"type":"item_completed","turn_id":"t","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":"in a moment"}]}}`)
 	th.line("response_item", `{"type":"function_call","call_id":"s2","name":"sleep","arguments":"{}"}`)
 	w.shows("asleep again", "p100 t1: question: Which one? in ttys100")
-	says("and so", nothing...)
+	says("and so", nothing[0], goesOn[1])
+}
+
+// The end of a turn last seen with a question open says nothing, whatever it did
+// since: it may leave that to you, and only its rollout tells.
+func TestATurnThatMayLeaveAQuestion(t *testing.T) {
+	const nothing, done = "turn_end settles-thread", "turn_end needs_you turn_done turn done settles-thread"
+	ask := func(th *rollout, id string) {
+		th.line("event_msg", fmt.Sprintf(`{"type":"item_completed","turn_id":"t","item":{"type":"AgentMessage","id":%q,"questions":[{"title":%q}]}}`, id, id+"?"))
+	}
+	reply := func(th *rollout, id string) {
+		th.line("event_msg", fmt.Sprintf(`{"type":"item_completed","turn_id":"t","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":%q}]}}`, replyTo(id)))
+	}
+	for _, tt := range []struct {
+		name        string
+		seen, then  func(*world, *rollout)
+		shows, over string
+		stop        string
+	}{
+		{
+			"asleep on two, one answered", func(_ *world, th *rollout) {
+				ask(th, "tea")
+				ask(th, "milk")
+				th.line("response_item", `{"type":"function_call","call_id":"s","name":"sleep","arguments":"{}"}`)
+			}, func(w *world, th *rollout) {
+				w.hook(HookUserPromptSubmit, threadN(1), "")
+				reply(th, "milk")
+			}, "question: milk?", "question: tea?", nothing,
+		},
+		{"working on after it asked", func(_ *world, th *rollout) { ask(th, "tea") }, func(*world, *rollout) {}, "busy", "question: tea?", nothing},
+		{"its question answered", func(_ *world, th *rollout) {
+			ask(th, "tea")
+			reply(th, "tea")
+		}, func(*world, *rollout) {}, "busy", "turn done", done},
+	} {
+		w := newWorld(t)
+		w.opens(w.run(100, "codex", "--no-daemon"), threadN(1))
+		th := w.thread(threadN(1), "/p").turn("one")
+		tt.seen(w, th)
+		w.shows(tt.name, "p100 t1: "+tt.shows+" in ttys100")
+		w.pass(time.Second)
+		tt.then(w, th)
+		th.done()
+		e, _ := w.a.Take(model.HookEvent{Harness: ID, Event: HookStop, SessionID: threadN(1), At: w.now})
+		if got := said(w.a.Interpret(e)); got != tt.stop {
+			t.Errorf("%s: its end says %q, want %q", tt.name, got, tt.stop)
+		}
+		w.shows(tt.name+", over", "p100 t1: "+tt.over+" in ttys100")
+	}
 }
 
 // answered waits until the last call about what, given up on, has answered.
@@ -765,7 +834,15 @@ func TestObserveAProcessThatHangs(t *testing.T) {
 // one of them, so that some that hang leave the others seen.
 func TestObserveBesideProcessesThatHang(t *testing.T) {
 	w := newWorld(t)
-	w.a.each, w.a.each = looks.New(nil, 20*time.Millisecond, maxStuck), looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.each, w.a.about = looks.New(nil, 20*time.Millisecond, maxStuck), looks.New(nil, 20*time.Millisecond, maxStuck)
+	exe := w.a.cfg.ProcExe
+	var asked atomic.Int32
+	w.a.cfg.ProcExe = func(pid int) (string, error) {
+		if pid != 200 {
+			asked.Add(1)
+		}
+		return exe(pid)
+	}
 	hangs := make(chan struct{})
 	defer close(hangs)
 	for pid := range maxStuck - 1 {
@@ -775,6 +852,9 @@ func TestObserveBesideProcessesThatHang(t *testing.T) {
 	for range 4 {
 		w.shows("beside them", "p200 t1: turn done in ttys200")
 		w.pass(time.Second)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("asked %d times which file one runs that hadn't said what it holds", n)
 	}
 }
 
@@ -794,6 +874,109 @@ func TestObserveAProcessWhoseFileHangs(t *testing.T) {
 	}
 	th.done()
 	w.shows("its turn over", "p100 t1: turn done in ttys100")
+}
+
+// However many processes answer too late which file they run, a look waits for
+// one, and none is asked again soon, the look that waited for it having failed
+// or not.
+func TestObserveProcessesThatAnswerLate(t *testing.T) {
+	const processes = 6
+	w := newWorld(t)
+	want := make([]string, 0, processes)
+	for i := range processes {
+		p := w.run(100+i, "codex", "--no-daemon")
+		p.exeFails = looks.ErrSlow
+		w.opens(p, threadN(1+i))
+		want = append(want, fmt.Sprintf("p%d t%d: turn done in ttys%d", 100+i, 1+i, 100+i))
+	}
+	asked := func(when string, want int) {
+		t.Helper()
+		n := 0
+		for _, p := range w.procs {
+			n += p.asked
+		}
+		if n != want {
+			t.Errorf("%s: %d files asked for, want %d", when, n, want)
+		}
+	}
+	sessions := filepath.Join(w.dir, "sessions")
+	if err := os.Chmod(sessions, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sessions, 0o700) })
+	if _, err := w.a.Observe(t.Context()); err == nil {
+		t.Fatal("a look at a home that can't be read didn't fail")
+	}
+	asked("a look that failed", 1)
+	if err := os.Chmod(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range processes - 1 {
+		w.pass(time.Second)
+		w.shows("each late", want...)
+		asked("each late", i+2)
+	}
+	w.pass(time.Second)
+	w.shows("all left alone", want...)
+	asked("all left alone", processes)
+	w.pass(askLateAgain)
+	w.shows("a while later", want...)
+	asked("a while later", processes+1)
+}
+
+// Processes that always answer late are asked once the others have been, each in
+// its turn, however seldom looks come: they keep nothing else from being told.
+func TestObserveBesideProcessesThatAreAlwaysLate(t *testing.T) {
+	w := newWorld(t)
+	list := w.a.cfg.Processes
+	w.a.cfg.Processes = func() ([]platform.Proc, error) {
+		all, err := list()
+		slices.SortFunc(all, func(p, q platform.Proc) int { return p.PID - q.PID })
+		return all, err
+	}
+	late := []*fakeProc{w.run(100, "codex", "--no-daemon"), w.run(101, "codex", "--no-daemon")}
+	for i, p := range late {
+		p.exeFails, p.dir = looks.ErrSlow, w.folder(fmt.Sprintf("late-%d", i))
+		w.opens(p, threadN(2+i))
+	}
+	p := w.run(200, "codex", "--no-daemon")
+	p.exe = "/Users/test/.codex/packages/standalone/releases/0.180.2-aarch64-apple-darwin/codex"
+	w.opens(p, threadN(1))
+	w.pass(time.Second)
+	w.thread(threadN(1), "/p").turn("one").runs("a", "make").returned("a").done()
+	w.begins(201, p, "make")
+	const apart = askLateAgain + 50*time.Millisecond
+	var obs harness.Observation
+	for range 8 {
+		obs = w.observe()
+		w.pass(apart)
+	}
+	folders := map[string]bool{}
+	for _, r := range obs.Runs {
+		folders[r.Cwd] = true
+		if r.Conversation.SessionID == threadN(1) && (r.Version != "0.180.2" || r.Work.Shells != 1) {
+			t.Errorf("beside them: version %q, %d commands", r.Version, r.Work.Shells)
+		}
+	}
+	for _, p := range late {
+		if !folders[p.dir] {
+			t.Errorf("%d: its folder was never told", p.pid)
+		}
+	}
+	if a, b := late[0].asked, late[1].asked; a+b != 8 || a != b {
+		t.Errorf("asked %d and %d times in 8 looks, want one of them at each", a, b)
+	}
+	if len(w.a.late) != len(late) {
+		t.Errorf("late: %v", w.a.late)
+	}
+	delete(w.procs, late[0].pid)
+	for range 2 {
+		w.observe()
+		w.pass(apart)
+	}
+	if len(w.a.late) != 1 {
+		t.Errorf("late once one has ended: %v", w.a.late)
+	}
 }
 
 // A look at Codex that takes too long, or can't be made, is a failure, and

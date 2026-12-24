@@ -210,7 +210,7 @@ func printFacts(w io.Writer, f model.Facts, t *model.AgentTranscript, now time.T
 		fact  *model.Fact
 	}{{"tool calls", &f.ToolCalls}, {"files edited", &f.Files}, {"commits", &f.Commits}, {"PRs linked", f.PRs}} {
 		if c.fact == nil {
-			continue // a fact its harness doesn't record: OpenCode's pull requests
+			continue // a fact its harness doesn't record, as OpenCode and Codex their pull requests
 		}
 		words := strconv.Itoa(c.fact.Count)
 		if len(c.fact.Items) > 0 {

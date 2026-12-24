@@ -3,6 +3,7 @@ package codex
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -35,8 +36,9 @@ const (
 )
 
 const (
-	archiveDir = "archived_sessions"
-	packedExt  = ".zst"
+	sessionsDir = "sessions"
+	archiveDir  = "archived_sessions"
+	packedExt   = ".zst"
 )
 
 var rolloutName = regexp.MustCompile(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(` + uuidPattern + `)(?:_(` + uuidPattern + `))?\.jsonl(?:\.zst)?$`)
@@ -83,7 +85,10 @@ type rollouts struct {
 // rollouts lists the home's rollouts from their names alone, opening none.
 func (r *Reader) rollouts() (rollouts, error) {
 	all := rollouts{byID: map[string]rolloutFile{}, byThread: map[string]rolloutFile{}}
-	for _, dir := range []string{"sessions", archiveDir} {
+	// Codex moves a thread's from one folder to the other. The archived are
+	// looked through on both sides of the rest, so one that moves meanwhile is
+	// found all the same, and where it was found last counts.
+	for _, dir := range []string{archiveDir, sessionsDir, archiveDir} {
 		// Resolved first, as WalkDir doesn't enter a root that is a symlink.
 		root, err := filepath.EvalSymlinks(filepath.Join(r.home, dir))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -118,7 +123,7 @@ func (r *Reader) rollouts() (rollouts, error) {
 
 func (all rollouts) add(f rolloutFile) {
 	all.byID[f.id] = f
-	if known, ok := all.byThread[f.thread]; !ok || f.newer(known) {
+	if known, ok := all.byThread[f.thread]; !ok || !known.newer(f) {
 		all.byThread[f.thread] = f
 	}
 }
@@ -140,10 +145,10 @@ type source struct {
 // openRollout opens the rollout at path, given as it is uncompressed: that
 // file if there is one, else the compressed one. Codex replaces each by the
 // other, so where neither is there both are looked for once more.
-func openRollout(path string) (*source, error) {
+func openRollout(ctx context.Context, path string) (*source, error) {
 	for range 2 {
-		for _, open := range []func(string) (*source, error){openPlain, openPacked} {
-			if s, err := open(path); !errors.Is(err, fs.ErrNotExist) {
+		for _, open := range []func(context.Context, string) (*source, error){openPlain, openPacked} {
+			if s, err := open(ctx, path); !errors.Is(err, fs.ErrNotExist) {
 				return s, err
 			}
 		}
@@ -180,7 +185,7 @@ func (f rolloutFile) stat() (fs.FileInfo, error) {
 	return nil, fs.ErrNotExist
 }
 
-func openPlain(path string) (*source, error) {
+func openPlain(_ context.Context, path string) (*source, error) {
 	f, info, err := openRegular(path)
 	if err != nil {
 		return nil, err
@@ -192,7 +197,7 @@ func openPlain(path string) (*source, error) {
 	return &source{ReaderAt: f, size: info.Size(), modified: info.ModTime(), first: first, close: f.Close}, nil
 }
 
-func openPacked(path string) (_ *source, err error) {
+func openPacked(ctx context.Context, path string) (_ *source, err error) {
 	f, info, err := openRegular(path + packedExt)
 	if err != nil {
 		return nil, err
@@ -208,7 +213,7 @@ func openPacked(path string) (_ *source, err error) {
 	if err != nil {
 		return nil, err
 	}
-	tail, size, err := lastBytes(in, first, unpackedBytes)
+	tail, size, err := lastBytes(ctx, in, first, unpackedBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +222,41 @@ func openPacked(path string) (_ *source, err error) {
 		ReaderAt: shifted{bytes.NewReader(tail), base}, base: base, size: size, modified: info.ModTime(),
 		first: first, close: func() error { return nil },
 	}, nil
+}
+
+// stream is a rollout read from its beginning on, uncompressed as it comes.
+// file is the one it is in, as info has it, and packed says that it is a
+// compressed one.
+type stream struct {
+	io.Reader
+	file   *os.File
+	info   fs.FileInfo
+	packed bool
+	close  func() error
+}
+
+// openStream opens the rollout at path as openRollout does.
+func openStream(path string) (*stream, error) {
+	for range 2 {
+		for _, ext := range []string{"", packedExt} {
+			f, info, err := openRegular(path + ext)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if ext == "" {
+				return &stream{Reader: f, file: f, info: info, close: f.Close}, nil
+			}
+			z, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+			if err != nil {
+				return nil, errors.Join(err, f.Close())
+			}
+			return &stream{Reader: z, file: f, info: info, packed: true, close: func() error { z.Close(); return f.Close() }}, nil
+		}
+	}
+	return nil, fs.ErrNotExist
 }
 
 // firstLine reads in's first line, its newline included, or as much of it
@@ -238,10 +278,13 @@ func firstLine(in *bufio.Reader) ([]byte, error) {
 
 // lastBytes reads in to its end, returning the last keep bytes or so of
 // begun and what followed it, and how many there were in all.
-func lastBytes(in io.Reader, begun []byte, keep int) ([]byte, int64, error) {
+func lastBytes(ctx context.Context, in io.Reader, begun []byte, keep int) ([]byte, int64, error) {
 	tail, size := bytes.Clone(begun), int64(len(begun))
 	block := make([]byte, blockBytes)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		n, err := in.Read(block)
 		tail, size = append(tail, block[:n]...), size+int64(n)
 		if len(tail) > 2*keep {

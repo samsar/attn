@@ -33,9 +33,10 @@ const (
 	// process's key, so that one stuck takes one place.
 	lookLimit = 500 * time.Millisecond
 	maxStuck  = 4
-	// askLateAgain is how long a process that answered too late which file it
-	// runs, or in which folder, is left alone: every look waits for the answer,
-	// and every other harness for the look.
+	// askLateAgain is how long a process that answered too late what it runs, or
+	// in which folder, isn't asked that again: every look waits for the answer,
+	// and every other harness for the look. After that it is asked once the others
+	// have been, or one that is always late would leave no look any time for them.
 	askLateAgain = 15 * time.Second
 	// walkEvery is how often the home is looked through for new rollouts when
 	// nothing says that there is one.
@@ -61,15 +62,17 @@ type process struct {
 	program Program
 	// version is that of the file it runs, once found or given up on (filed),
 	// else of the path it was started by. fileGone is when that file was first
-	// found gone, and fileLate when it last answered too late, each zero for
-	// never.
-	version            string
-	filed              bool
-	fileGone, fileLate time.Time
+	// found gone, zero for never.
+	version  string
+	filed    bool
+	fileGone time.Time
 	// threads are those it runs. A TUI that ran any runs its own (own), and
 	// any other shows the daemon's.
 	threads []heldThread
 	own     bool
+	// children are the processes it has begun, that still run and may be
+	// commands, the first begun first.
+	children []child
 	// met: what it holds was seen, once or more.
 	met bool
 	// unseen is since when what it holds couldn't be looked at, zero when it
@@ -95,8 +98,10 @@ type sighting struct {
 // card is what a thread's rollout says of it, as last read from file.
 type card struct {
 	file fs.FileInfo
-	// kind is who it is for; silent when it has no rollout to say so.
+	// kind is who it is for, and root the conversation's thread; silent when it
+	// has no rollout to say so.
 	kind   kind
+	root   string
 	silent bool
 	// followed: status is as file has it.
 	followed bool
@@ -104,6 +109,9 @@ type card struct {
 	// Codex that began it.
 	cwd, prompt, version string
 	status               Status
+	// commands are those one of yours, or a subagent's, began since it was
+	// opened.
+	commands commands
 	// unread is since when its rollout couldn't be read, zero when it was.
 	unread time.Time
 }
@@ -126,6 +134,10 @@ type view struct {
 	cards         map[string]card // by thread
 	names         names
 	folders       *folders
+	// families are the rollouts of the threads that work for each of yours, and
+	// used what the responses in each, and in yours, used, by its id.
+	families map[string][]kin
+	used     map[string]usedIn
 	// all are the home's rollouts, as of walked.
 	all    rollouts
 	walked time.Time
@@ -144,6 +156,13 @@ type view struct {
 	skipped int
 	// unseen: what a process runs couldn't be told, and never was.
 	unseen bool
+	// late: a process answered too late what it runs, or in which folder. No
+	// other is asked such a thing in the same look, as many that do would leave
+	// it no time.
+	late bool
+	// again is the one question the look asks still, one answered too late a while
+	// ago; "" while it asks the others.
+	again string
 }
 
 // holds reports whether a process ran thread at the look.
@@ -156,6 +175,21 @@ func (v view) holds(thread string) bool {
 	for _, r := range v.runs {
 		if r.thread.id == thread {
 			return true
+		}
+	}
+	return false
+}
+
+// leaves reports whether the look saw thread in a turn that would leave a
+// question open if it ended now. Of one it couldn't see it says nothing, as the
+// next look may not either.
+func (v view) leaves(thread string) bool {
+	if c := v.cards[thread]; !c.status.Leaves || !c.unread.IsZero() {
+		return false
+	}
+	for _, r := range v.runs {
+		if r.thread.id == thread {
+			return r.by.unseen.IsZero()
 		}
 	}
 	return false
@@ -174,6 +208,7 @@ func (a *Adapter) look(ctx context.Context, was view, heard told) (view, error) 
 	if err := a.readCards(ctx, &now, was, heard); err != nil {
 		return view{}, err
 	}
+	a.readSpent(ctx, &now, was)
 	if err := ctx.Err(); err != nil {
 		return view{}, err
 	}
@@ -197,7 +232,10 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 	if err != nil {
 		return fmt.Errorf("list the processes: %w", err)
 	}
-	argvs, ending := map[int][]string{}, map[int]bool{}
+	argvs, ending, children := map[int][]string{}, map[int]bool{}, map[int][]platform.Proc{}
+	for _, p := range all {
+		children[p.PPID] = append(children[p.PPID], p)
+	}
 	all = slices.DeleteFunc(all, func(found platform.Proc) bool {
 		if found.UID != a.cfg.User || !strings.HasPrefix(found.Comm, "codex") {
 			return true
@@ -216,6 +254,7 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 		return err != nil
 	})
 	now.procs = map[string]process{}
+	answers := map[string]bool{} // by process key
 	for _, found := range all {
 		argv := argvs[found.PID]
 		if slices.Equal(argv, argvs[found.PPID]) {
@@ -251,14 +290,38 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 		// What else there is to ask of it waits until it answers, so that one
 		// that hangs costs a look no more than this.
 		if !looks.Unanswered(err) {
-			a.identify(ctx, &p, now.at)
-			if p.program == ProgramTUI {
-				a.settle(ctx, &p, now.at)
-			}
+			answers[p.key()] = true
+			a.askAbout(ctx, now, &p, children[p.pid])
 		}
 		now.procs[p.key()] = p
 	}
-	return nil
+	for _, what := range a.askAgain(now.at) {
+		key := a.late[what].by
+		p, lives := now.procs[key]
+		if lives && !answers[key] {
+			continue
+		}
+		if lives {
+			now.again = what
+			a.askAbout(ctx, now, &p, children[p.pid])
+			now.procs[key] = p
+		}
+		if ctx.Err() != nil || now.late {
+			break
+		}
+		delete(a.late, what)
+	}
+	return ctx.Err()
+}
+
+// askAbout asks what else there is to know of p, a process that has begun
+// children, as far as the look may ask it.
+func (a *Adapter) askAbout(ctx context.Context, now *view, p *process, children []platform.Proc) {
+	a.identify(ctx, now, p)
+	if p.program == ProgramTUI {
+		a.settle(ctx, now, p)
+	}
+	a.readChildren(ctx, now, p, children)
 }
 
 // process is found as the last look had it. Two readings of one process's
@@ -288,11 +351,42 @@ func (a *Adapter) meet(now *view, found platform.Proc, argv []string) process {
 	return p
 }
 
+// lateAnswer is a question answered too late at at: by which Codex process, or
+// one it has begun.
+type lateAnswer struct {
+	by string
+	at time.Time
+}
+
+// askAgain are the questions answered too late that can be asked again at at,
+// the one asked longest ago first, so that each has its turn.
+func (a *Adapter) askAgain(at time.Time) []string {
+	again := slices.DeleteFunc(slices.Collect(maps.Keys(a.late)), func(what string) bool { return at.Sub(a.late[what].at) < askLateAgain })
+	slices.SortFunc(again, func(x, y string) int { return a.late[x].at.Compare(a.late[y].at) })
+	return again
+}
+
+// mayAsk reports whether the look may ask what, something about one process: not
+// once a process answered such a question too late in it, and one that was itself
+// answered too late when last asked only in its turn (view.again).
+func (a *Adapter) mayAsk(now *view, what string) bool {
+	_, late := a.late[what]
+	return !now.late && (what == now.again || now.again == "" && !late)
+}
+
+// answered notes whether what, asked of by in the look, was answered too late.
+func (a *Adapter) answered(now *view, what, by string, err error) {
+	if errors.Is(err, looks.ErrSlow) {
+		a.late[what], now.late = lateAnswer{by, now.at}, true
+	}
+}
+
 // identify finds the version of the file p runs, which its arguments name only
 // where it was started by its path. Until it is read, or can't be, each look
 // asks: a live process can read as gone, or its file as replaced, for a moment.
-func (a *Adapter) identify(ctx context.Context, p *process, at time.Time) {
-	if p.filed || at.Sub(p.fileLate) < askLateAgain {
+func (a *Adapter) identify(ctx context.Context, now *view, p *process) {
+	what := "file of " + p.key()
+	if p.filed || !a.mayAsk(now, what) {
 		return
 	}
 	exe, err := looks.Do(ctx, a.about, p.key(), func() (string, error) { return a.cfg.ProcExe(p.pid) })
@@ -301,13 +395,11 @@ func (a *Adapter) identify(ctx context.Context, p *process, at time.Time) {
 	case !gone:
 		p.filed, p.fileGone = err == nil || errors.Is(err, platform.ErrNotPermitted), time.Time{}
 	case p.fileGone.IsZero():
-		p.fileGone = at
+		p.fileGone = now.at
 	default:
-		p.filed = at.Sub(p.fileGone) >= agreeAfter
+		p.filed = now.at.Sub(p.fileGone) >= agreeAfter
 	}
-	if errors.Is(err, looks.ErrSlow) {
-		p.fileLate = at
-	}
+	a.answered(now, what, p.key(), err)
 	if err != nil {
 		a.cfg.Log.Debug("can't tell which file a Codex process runs", "pid", p.pid, "err", pathless(err))
 	}
@@ -318,18 +410,18 @@ func (a *Adapter) identify(ctx context.Context, p *process, at time.Time) {
 // that a subagent asked you for something in, as far as it changed.
 func (a *Adapter) readCards(ctx context.Context, now *view, was view, heard told) error {
 	now.all, now.walked, now.cards = was.all, was.walked, map[string]card{}
-	need, fresh := map[string]bool{}, false
+	need, fresh := map[string]time.Time{}, false // when each was opened
+	for thread := range heard.asked {
+		need[thread] = time.Time{}
+	}
+	for _, r := range was.runs {
+		need[r.thread.id] = r.thread.since
+	}
 	for _, p := range now.procs {
 		for _, t := range p.threads {
 			_, met := was.cards[t.id]
-			need[t.id], fresh = true, fresh || !met
+			need[t.id], fresh = t.since, fresh || !met
 		}
-	}
-	for _, r := range was.runs {
-		need[r.thread.id] = true
-	}
-	for thread := range heard.asked {
-		need[thread] = true
 	}
 	walk := func() (err error) {
 		now.all, err = a.read.rollouts()
@@ -341,15 +433,15 @@ func (a *Adapter) readCards(ctx context.Context, now *view, was view, heard told
 			return err
 		}
 	}
-	for thread := range need {
+	for thread, opened := range need {
 		_, asked := heard.asked[thread]
-		c, err := now.all.card(ctx, thread, was.cards[thread], asked)
+		c, err := now.all.card(ctx, thread, opened, was.cards[thread], asked)
 		if errors.Is(err, fs.ErrNotExist) && was.cards[thread].file != nil && now.walked != now.at {
 			// Archived or reverted since.
 			if err := walk(); err != nil {
 				return err
 			}
-			c, err = now.all.card(ctx, thread, was.cards[thread], asked)
+			c, err = now.all.card(ctx, thread, opened, was.cards[thread], asked)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -380,11 +472,12 @@ func (a *Adapter) readCards(ctx context.Context, now *view, was view, heard told
 	return nil
 }
 
-// card is what thread's rollout says of it, last while its file is as it was
-// then; fs.ErrNotExist when it has none where it was found. What a thread is
-// doing is read for one of yours, and for another only to follow it.
-func (all rollouts) card(ctx context.Context, thread string, last card, follow bool) (card, error) {
-	if last.file != nil && !last.kind.root && !follow {
+// card is what the rollout of thread, opened at opened, says of it, last while
+// its file is as it was then; fs.ErrNotExist when it has none where it was
+// found. What a thread is doing is read for one of yours, for a subagent's, and
+// for another only to follow it.
+func (all rollouts) card(ctx context.Context, thread string, opened time.Time, last card, follow bool) (card, error) {
+	if last.file != nil && !last.kind.root && !last.kind.subagent && !follow {
 		return last, nil
 	}
 	f, ok := all.byThread[thread]
@@ -398,16 +491,19 @@ func (all rollouts) card(ctx context.Context, thread string, last card, follow b
 	if last.followed && last.unread.IsZero() && sameFile(last.file, info) {
 		return last, nil
 	}
-	c := card{file: info, kind: last.kind, cwd: last.cwd, prompt: last.prompt, version: last.version}
-	if last.file == nil || last.prompt == "" {
+	c := card{file: info, kind: last.kind, root: last.root, cwd: last.cwd, prompt: last.prompt, version: last.version}
+	if last.file == nil || last.kind.root && last.prompt == "" {
 		if err := all.introduce(thread, &c); err != nil {
 			return card{}, err
 		}
 	}
-	if c.kind.root || follow {
+	if c.kind.root || c.kind.subagent || follow {
 		c.status, err = all.status(ctx, thread)
-		c.followed = err == nil
 	}
+	if (c.kind.root || c.kind.subagent) && err == nil {
+		c.commands, err = all.commands(ctx, thread, opened, last.commands)
+	}
+	c.followed = err == nil
 	return c, err
 }
 
@@ -422,8 +518,8 @@ func (all rollouts) introduce(thread string, c *card) (err error) {
 	}
 	defer func() { err = errors.Join(err, h.close()) }()
 	m := h.own().meta
-	c.kind, c.cwd, c.version = kindOf(m.Thread, m.Source), m.Cwd, versionOf(m.Version)
-	if c.kind.root {
+	c.kind, c.root, c.cwd, c.version = kindOf(m.Thread, m.Source), m.Session, m.Cwd, versionOf(m.Version)
+	if c.kind.root || c.kind.subagent {
 		c.prompt, err = h.firstPrompt()
 	}
 	return pathless(err)
@@ -580,6 +676,17 @@ func (v view) runOf(key string) node.Run {
 		Conversation: node.Conversation{SessionID: of.thread.id, Title: titleFrom(v.names.byID[of.thread.id], c.prompt), Model: c.status.Model},
 		Activity:     doing.Activity, Because: doing.Because, Detail: doing.Detail, Pending: doing.Pending, ChangedAt: since, By: node.ByPoll,
 	}
+	if used := c.status.Context; used != nil {
+		r.Conversation.Context = node.Context{Tokens: used.UsedTokens, Window: used.WindowTokens}
+	}
+	if !c.silent {
+		spent := v.spent(of.thread.id)
+		r.Conversation.Spent = &spent
+	}
+	if r.Activity != model.ActivityUnknown {
+		r.Work = v.work(of)
+		r.ShellLeft = r.Because == model.BecauseTurnDone && r.Work.Any()
+	}
 	in, ok := v.shown[of.thread.id]
 	if of.by.program == ProgramTUI {
 		in, ok = of.by, true
@@ -617,7 +724,7 @@ func (v view) doing(r sighting) (harness.Signal, time.Time) {
 		return unknown, c.unread
 	case c.silent:
 		return turnDone, r.thread.since
-	case s.Turn.Ended.IsZero() && s.Signal.Because != model.BecauseTurnDone && s.Turn.unfinished(c.file, r.thread.since):
+	case s.open() && !c.midTurn(r.thread.since):
 		return interrupted, c.file.ModTime()
 	default:
 		return s.Signal, s.Since

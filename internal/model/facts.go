@@ -29,7 +29,7 @@ type Fact struct {
 // conversation says since you last looked (Since; zero for its start),
 // read without a model. Prompt, Words and Recap are the latest whenever
 // written; the counts cover only Since onward. PRs is absent where the
-// harness records none (OpenCode). Partial means the read stopped before
+// harness records none (OpenCode, Codex). Partial means the read stopped before
 // Since, so the counts are short; Missing means no transcript was found.
 type Facts struct {
 	Agent     string    `json:"agent"`

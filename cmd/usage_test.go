@@ -196,6 +196,26 @@ func TestClaudesAccount(t *testing.T) {
 	}
 }
 
+// Codex's is keyed by its home, as its hooks and sessions are found by.
+func TestCodexsAccount(t *testing.T) {
+	cfg := config.Harnesses{Set: map[string]config.HarnessSetting{model.HarnessCodex: {Enabled: true}}}
+	for dir, want := range map[string]string{"": "/Users/test/.codex", "/Users/test/elsewhere": "/Users/test/elsewhere"} {
+		getenv := func(name string) string {
+			if name == config.CodexHomeEnv {
+				return dir
+			}
+			return ""
+		}
+		h, ok := daemonHarnesses(cfg, getenv, home.Home{Path: t.TempDir()}, "/Users/test", slog.New(slog.DiscardHandler)).Get(model.HarnessCodex)
+		if !ok {
+			t.Fatal("the daemon runs no Codex")
+		}
+		if got := h.(harness.Homed).ConfigDir(); got != want {
+			t.Errorf("CODEX_HOME=%q: %q, want %q", dir, got, want)
+		}
+	}
+}
+
 func TestUsageJSON(t *testing.T) {
 	s := startAPI(t, nil, healthy)
 	s.Node.Set(node.Snapshot{Health: healthy, Usage: []model.AccountUsage{claudeUsage(new(61.4), nil)}})

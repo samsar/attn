@@ -150,6 +150,9 @@ func TestTranscriptMissing(t *testing.T) {
 	}
 }
 
+// replied is the message that passes on answers of yours, as Codex writes it.
+func replied(answers string) string { return "<" + answerTag + "\n" + answers + "\n</" + answerTag }
+
 // Every kind of item attn shows, in the shapes Codex's source gives those no
 // recorded thread has.
 func TestRecordsOfItems(t *testing.T) {
@@ -160,7 +163,21 @@ func TestRecordsOfItems(t *testing.T) {
 		want []string
 	}{
 		{name: "a prompt an editor added to", line: func(s *script) { s.prompt("# Context\nopen.go\n## My request for Codex:\nfix it") }, want: []string{"prompt: fix it"}},
-		{name: "your answer to a question that didn't wait", line: func(s *script) { s.prompt("<" + answerTag + "\nTea\n</" + answerTag) }, want: []string{"request_user_input_async() = Tea"}},
+		{name: "a question that doesn't wait, in the message's text", line: func(s *script) {
+			s.item(itemWords, `,"content":[{"type":"Text","text":"Tea or coffee?\n- tea\n- coffee"}],"questions":[{"title":"Tea or coffee?","options":["tea","coffee"]}]`)
+		}, want: []string{"text: Tea or coffee?\n- tea\n- coffee"}},
+		{name: "a question that doesn't wait, apart from it", line: func(s *script) {
+			s.item(itemWords, `,"content":[],"questions":[{"title":"Tea or coffee?","options":["tea","coffee"]},{"title":"Why?"}]`)
+		}, want: []string{"text: Tea or coffee?\n- tea\n- coffee\n\nWhy?"}},
+		{name: "your answer to one", line: func(s *script) { s.prompt(replied(`{"questionItemId":"q","question":"Tea?","answer":"yes"}`)) }, want: []string{"request_user_input_async(Tea?) = yes"}},
+		{name: "your answers to two", line: func(s *script) {
+			s.prompt(replied(`[{"question":"Tea?","answer":"yes"},{"question":"Milk?","answer":"no"}]`))
+		}, want: []string{"request_user_input_async(Tea?) = yes", "request_user_input_async(Milk?) = no"}},
+		{name: "your answer, which an editor added to", line: func(s *script) {
+			s.prompt("# Context from my IDE setup:\nopen.go\n## My request for Codex:\n" + replied(`{"question":"Tea?","answer":"yes"}`))
+		}, want: []string{"request_user_input_async(Tea?) = yes"}},
+		{name: "an answer in another form", line: func(s *script) { s.prompt(replied("Tea")) }, want: []string{"request_user_input_async() = Tea"}},
+		{name: "an answer in another form of JSON", line: func(s *script) { s.prompt(replied(`{"said":"Tea"}`)) }, want: []string{`request_user_input_async() = {"said":"Tea"}`}},
 		{name: "a prompt with an image", line: func(s *script) {
 			s.item(itemPrompt, `,"content":[{"type":"text","text":"look"},{"type":"local_image","path":"/x.png"}]`)
 		}, want: []string{"prompt: look\n[image]"}},
@@ -195,6 +212,13 @@ func TestRecordsOfItems(t *testing.T) {
 		{name: "a web search", line: func(s *script) { s.item(itemSearch, `,"query":"fake"`) }, want: []string{"WebSearch(fake)"}},
 		{name: "a web search by the extension", line: func(s *script) { s.item(itemExtension, `,"kind":"web.search","query":"fake"`) }, want: []string{"WebSearch(fake)"}},
 		{name: "an image looked at", line: func(s *script) { s.item(itemImage, `,"path":"file:///Users/test/projects/proj-1/a%20b.png"`) }, want: []string{"view_image(a b.png)"}},
+		{name: "an image made", line: func(s *script) { s.item(itemMade, `,"status":"completed","revised_prompt":"a fake cat"`) }, want: []string{"image_generation(a fake cat)"}},
+		{name: "an image not made", line: func(s *script) { s.item(itemMade, `,"status":"failed","revised_prompt":"a fake cat"`) }, want: []string{"image_generation(a fake cat) failed"}},
+		{name: "an image made by the extension", line: func(s *script) {
+			s.item(itemExtension, `,"kind":"image_gen.generation","status":"completed","revisedPrompt":"a fake cat"`)
+		}, want: []string{"image_generation(a fake cat)"}},
+		{name: "a review", line: func(s *script) { s.item(itemReview, `,"user_facing_hint":"current changes"`) }, want: []string{"info: code review started: current changes"}},
+		{name: "a review of nothing named", line: func(s *script) { s.item(itemReview, "") }, want: []string{"info: code review started"}},
 		{name: "a turn a new one replaced", line: func(s *script) { s.event(typeTurnAborted, `,"reason":"replaced"`) }, want: []string{"interrupted: interrupted: replaced"}},
 		{name: "an error without words", line: func(s *script) {
 			s.event(typeTurnComplete, `,"error":{"message":"","codex_error_info":"server_overloaded"}`)
