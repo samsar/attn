@@ -36,6 +36,7 @@ type procs struct {
 	mu    sync.Mutex
 	start map[int]time.Time
 	argv  map[int][]string
+	dead  map[int]bool // ended, their parents yet to collect them
 }
 
 func (p *procs) info(pid int) (platform.Proc, error) {
@@ -45,7 +46,7 @@ func (p *procs) info(pid int) (platform.Proc, error) {
 	if !ok {
 		return platform.Proc{}, platform.ErrNoProcess
 	}
-	return platform.Proc{PID: pid, Start: start}, nil
+	return platform.Proc{PID: pid, Start: start, Dead: p.dead[pid]}, nil
 }
 
 func (p *procs) args(pid int) ([]string, error) {
@@ -70,6 +71,13 @@ func (p *procs) end(pid int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.start, pid)
+}
+
+// die has pid's process exit without its parent collecting it.
+func (p *procs) die(pid int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dead = map[int]bool{pid: true}
 }
 
 // testAdapter returns an adapter over the database at path, with attn's
@@ -290,6 +298,21 @@ func TestTabPlaces(t *testing.T) {
 	p.end(902)
 	if bg := byKey(observe(t, a).Runs)[RunKey("ses_fakeroot0001")]; bg.Kind != model.KindBackground || bg.Tab != nil {
 		t.Errorf("in the background: kind %s, tab %+v; want no tab", bg.Kind, bg.Tab)
+	}
+}
+
+// A TUI whose process has ended is gone, though its parent never collects it.
+func TestADeadTUIIsGone(t *testing.T) {
+	path, _ := openCodeDB(t)
+	a, p := testAdapter(t, path, nil)
+	tuiShows(a, tuiKey, "ses_fakedone0002")
+	if obs := observe(t, a); len(obs.Runs) != 1 {
+		t.Fatalf("runs %v, want its session's", runStrings(obs.Runs))
+	}
+	tuiCloses(a, tuiKey)
+	p.die(901)
+	if obs := observe(t, a); len(obs.Runs) != 0 || obs.Exits["opencode:ses_fakedone0002"] != model.ExitOnPurpose {
+		t.Errorf("runs %v, exits %v; want its run ended on purpose", runStrings(obs.Runs), obs.Exits)
 	}
 }
 

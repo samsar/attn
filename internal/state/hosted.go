@@ -209,6 +209,7 @@ func (s *State) StartedOn(run, server string, now time.Time) {
 func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server string) (bool, error), now time.Time) Judged {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	looked := now // with its monotonic reading, which stands still while this Mac sleeps
 	now = stamp(now)
 	starting := map[string]store.Operation{}
 	for _, op := range s.resuming {
@@ -252,7 +253,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r) && !s.serverGone(host, r.Server, gone):
 			// Its server runs but didn't answer, so its TUI may never have been
 			// stopped: judged, and stopped if it runs, once it answers.
-		case r.Ending && s.stillExits(r, now):
+		case r.Ending && s.stillExits(r, looked):
 			// Stopped, or its server gone, with its Claude still exiting or its
 			// turn going on: judged again at each poll until that ends. Until
 			// then its run brings its agent back by no rule (stops).

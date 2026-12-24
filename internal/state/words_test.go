@@ -547,7 +547,7 @@ func TestEndedInItsOwnWords(t *testing.T) {
 	} else {
 		modeltest.NoClaude(t, err.Error())
 	}
-	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(3*time.Second+exitWait))
+	f.judgeThrough("local", node.Hosting{Server: server1}, t0.Add(3*time.Second), t0.Add(3*time.Second+exitWait))
 	if err := resume(t0.Add(3*time.Second + exitWait)); err == nil || !strings.Contains(err.Error(), "Meridian") {
 		t.Errorf("resumed once it should have exited: %v", err)
 	}

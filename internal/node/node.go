@@ -292,6 +292,7 @@ type Node interface {
 	// Hosting named it) no longer runs. Hosting alone can't say so: a server
 	// too busy to answer in time is listed as none while its runs go on. It
 	// checks the server's process directly; an error means it couldn't tell.
+	// It tells the same of any other process, by its ServerName.
 	ServerGone(server string) (bool, error)
 	// EndIdle ends the runtime's server if it hosts nothing, and reports
 	// whether it did. The server outlives its last run so that a missing
@@ -860,6 +861,13 @@ func ParseProcessKey(key string) (pid int, start time.Time, ok bool) {
 		return 0, time.Time{}, false
 	}
 	return pid, time.UnixMicro(micro), true
+}
+
+// ServerName is the name of process pid, begun at start, for ServerGone: its
+// pid and the second after that start, by which it had begun however the
+// node's clock rounds it (Linux counts starts from a boot time it measures).
+func ServerName(pid int, start time.Time) string {
+	return strconv.Itoa(pid) + "@" + strconv.FormatInt(start.Unix()+1, 10)
 }
 
 // OnHost is a host node's run key or run id as a node holding that host

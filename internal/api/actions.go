@@ -59,6 +59,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	// conversation in attn's runtime.
 	if state.NeedsProcess(r.PathValue("action")) {
 		s.refresh(r)
+		s.lookAtUnexited(r.Context())
 		if r.PathValue("action") == model.ActionResume && req == (model.ActionRequest{}) && s.resumeHosted(w, r, key) {
 			return
 		}

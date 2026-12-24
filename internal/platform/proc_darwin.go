@@ -59,12 +59,17 @@ func procOf(kp *unix.KinfoProc) Proc {
 		PGID:  int(kp.Eproc.Pgid),
 		Comm:  unix.ByteSliceToString(kp.Proc.P_comm[:]),
 		Start: time.Unix(st.Sec, int64(st.Usec)*1000),
+		Dead:  kp.Proc.P_stat == zombie,
 	}
 	if kp.Eproc.Tdev != noDevice {
 		p.TPGID = int(kp.Eproc.Tpgid)
 	}
 	return p
 }
+
+// zombie is the kernel's SZOMB, the state of a process that has ended and waits
+// to be collected.
+const zombie = 5
 
 // noDevice is the kernel's NODEV, the terminal of a process without one.
 const noDevice = -1

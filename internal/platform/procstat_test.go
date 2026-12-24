@@ -32,7 +32,7 @@ func TestParseProcStat(t *testing.T) {
 	}{
 		{"1/stat", procStat{PID: 1, PPID: 0, PGID: 1, TPGID: -1, Comm: "bash", CPU: 40 + 19, Start: 41762206}},
 		{"8/stat", procStat{PID: 8, PPID: 1, PGID: 1, TPGID: -1, Comm: "a b) (c", Start: 41760735}},
-		{"11/stat", procStat{PID: 11, PPID: 9, PGID: 1, TPGID: -1, Comm: "sleep", Start: 41760735}},
+		{"11/stat", procStat{PID: 11, PPID: 9, PGID: 1, TPGID: -1, Comm: "sleep", Start: 41760735, Dead: true}},
 		{"37/stat", procStat{PID: 37, PPID: 36, PGID: 36, TPGID: 36, TTY: 136 << 8, Comm: "cat", Start: 41760767}},
 		{"2/stat", procStat{PID: 2, PPID: 0, PGID: 0, TPGID: -1, Comm: "kthreadd", CPU: 3, Start: 1}},
 		{"47/stat", procStat{PID: 47, PPID: 2, PGID: 0, TPGID: -1, Comm: "kworker/3:1-events", CPU: 52, Start: 150}},
@@ -41,6 +41,20 @@ func TestParseProcStat(t *testing.T) {
 		got, err := parseProcStat(procFixture(t, tt.file))
 		if err != nil || got != tt.want {
 			t.Errorf("%s: %+v, %v; want %+v", tt.file, got, err, tt.want)
+		}
+	}
+}
+
+// Only a process none of whose threads runs is dead: one whose first thread
+// has ended reads as a zombie too.
+func TestParseProcStatDead(t *testing.T) {
+	for _, tt := range []struct {
+		state, threads string
+		want           bool
+	}{{"Z", "1", true}, {"Z", "4", false}, {"S", "1", false}, {"R", "4", false}, {"T", "1", false}} {
+		stat := "8 (node) " + tt.state + " 1 1 1 0 -1 4227084 123 0 0 0 7 3 0 0 20 0 " + tt.threads + " 0 41760735 0 0"
+		if s, err := parseProcStat([]byte(stat)); err != nil || s.Dead != tt.want {
+			t.Errorf("state %s with %s threads: dead %v, %v; want %v", tt.state, tt.threads, s.Dead, err, tt.want)
 		}
 	}
 }

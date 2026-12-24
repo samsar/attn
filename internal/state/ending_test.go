@@ -355,18 +355,19 @@ func TestEndedClaudeSlowToExit(t *testing.T) {
 	}
 	const late = "the Claude attn ended as you archived its agent hasn't exited"
 	for _, at := range []time.Time{stopped, stopped.Add(exitWait - time.Second)} {
-		f.JudgeHosting(node.Hosting{Server: server1}, at)
+		f.judgeThrough("local", node.Hosting{Server: server1}, stopped, at)
 		if err := resume(at); err == nil || err.Error() != fmt.Sprintf(whyEnding, "Claude") || strings.Contains(f.logs.String(), late) {
 			t.Errorf("%s after the stop: resume %v; want %q, nothing logged", at.Sub(stopped), err, fmt.Sprintf(whyEnding, "Claude"))
 		}
 	}
 	for _, at := range []time.Time{stopped.Add(exitWait), stopped.Add(2 * exitWait)} {
-		f.JudgeHosting(node.Hosting{Server: server1}, at)
-		if err := resume(at); err == nil || err.Error() != fmt.Sprintf(whyNotExited, "Claude", 100) {
+		f.judgeThrough("local", node.Hosting{Server: server1}, at.Add(-time.Second), at)
+		f.lookAtUnexited(false, nil)
+		if err := resume(at); err == nil || err.Error() != "attn ended its Claude as you archived it, but it hasn't exited; to end it, run this in a terminal: kill -9 42" {
 			t.Errorf("%s after the stop: resume %v; want it saying how to end it", at.Sub(stopped), err)
 		}
 	}
-	if logs := f.logs.String(); strings.Count(logs, late) != 1 || !strings.Contains(logs, `"run":"r-000000000001","pid":100`) {
+	if logs := f.logs.String(); strings.Count(logs, late) != 1 || !strings.Contains(logs, `"run":"r-000000000001","pid":42`) {
 		t.Errorf("the log, want it saying once that its Claude hasn't exited, with its pid:\n%s", logs)
 	}
 
@@ -389,7 +390,7 @@ func TestEndedClaudeSlowToExitUnseen(t *testing.T) {
 	for i := range 5 {
 		at := t0.Add(2*time.Second + time.Duration(i)*exitWait)
 		f.Apply(snapshot(r), at)
-		f.JudgeHosting(node.Hosting{Server: server1}, at)
+		f.judgeThrough("local", node.Hosting{Server: server1}, at, at.Add(exitWait))
 		if len(f.liveHosted()) != 1 || !f.Stopping("r-000000000001") {
 			t.Fatalf("%s on: live %+v, want its run as it was", time.Duration(i)*exitWait, f.liveHosted())
 		}

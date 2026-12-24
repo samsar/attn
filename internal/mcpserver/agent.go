@@ -82,7 +82,7 @@ func (t tools) agent(ctx context.Context, in idIn) (string, agentOut, error) {
 		Card:   cardOf(a, card),
 		Status: string(a.State), Because: string(a.Because), Detail: clean(a.Detail),
 		Since: a.Since, For: t.since(a.Since), Unread: a.Unread,
-		Left: clean(a.LeftWords()), Folder: clean(a.Cwd), Host: clean(d.HostName), Harness: clean(a.Harness),
+		Left: leftWords(a), Folder: clean(a.Cwd), Host: clean(d.HostName), Harness: clean(a.Harness),
 		Session: a.SessionID, Parent: a.Parent, Under: underWay(a), Convs: []convOut{},
 	}
 	if p := a.Pending; p != nil {
@@ -102,7 +102,21 @@ func (t tools) agent(ctx context.Context, in idIn) (string, agentOut, error) {
 // TUI of yours.
 const runtimeObserved = "observed"
 
-// runOf is a's live run.
+// leftWords is how a left the board. A process attn ended that hasn't exited
+// is said to be there, but neither named nor given the command that ends it:
+// whether to end it is the user's to decide, not a model's.
+func leftWords(a model.Agent) string {
+	if a.Left != nil && a.Left.NotExited != nil {
+		left := *a.Left
+		left.NotExited = &model.NotExited{Unsure: a.Left.NotExited.Unsure}
+		a.Left = &left
+	}
+	return clean(a.LeftWords())
+}
+
+// runOf is a's live run, without its pid once a is off the board: attn may be
+// ending that process, whether or not it can tell that it hasn't exited
+// (leftWords).
 func runOf(a model.Agent) *runOut {
 	r := &runOut{
 		PID: a.PID, Runtime: string(model.RuntimeAdopted), Where: where(a),
@@ -113,6 +127,9 @@ func runOf(a model.Agent) *runOut {
 		r.Runtime, r.RunID = string(a.Runtime), a.RunID
 	case a.PID == 0:
 		r.Runtime = runtimeObserved
+	}
+	if a.Left != nil {
+		r.PID = 0
 	}
 	return r
 }

@@ -143,7 +143,7 @@ func wrapped(style lipgloss.Style, s string, w int) []string {
 }
 
 // toastBox is one toast, glyph and edge in its kind's color, its text wrapped
-// to at most room lines, fading in its last second unless held.
+// to at most room lines (lines), fading in its last second unless held.
 func (m Model) toastBox(t toast, room int) string {
 	glyph, col := "ℹ", m.pal.waiting
 	switch t.kind {
@@ -160,11 +160,7 @@ func (m Model) toastBox(t toast, room int) string {
 		text = lipgloss.NewStyle().Foreground(m.pal.subtle)
 	}
 	w := min(maxToastWidth, max(m.w/2, minToastWidth))
-	wrapped := strings.Split(ansi.Wrap(t.text, w-6, ""), "\n")
-	if limit := min(maxToastLines, room); len(wrapped) > limit {
-		wrapped = wrapped[:limit]
-		wrapped[limit-1] = ansi.Truncate(wrapped[limit-1]+" …", w-6, "…")
-	}
+	wrapped := t.lines(w-6, min(maxToastLines, room))
 	lines := make([]string, len(wrapped))
 	for i, l := range wrapped {
 		lead := "  "

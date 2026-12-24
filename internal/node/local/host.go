@@ -257,23 +257,24 @@ func serverName(server tmux.Host) string {
 }
 
 // ServerGone reports whether the server serverName named no longer runs:
-// no process has its pid, or that process began after the server's noted
-// start, so the pid was reused. tmux notes its start after its process
-// begins, so its own process never looks later; a pid reused within the
-// same second counts as the server, which only delays judging its runs.
+// no process has its pid, that process is dead, though its parent hasn't
+// collected it, or it began after the server's noted start, so the pid was
+// reused. tmux notes its start after its process begins, so its own process
+// never looks later; a pid reused within the same second counts as the server,
+// which only delays judging its runs.
 func (n *Node) ServerGone(server string) (bool, error) {
 	pid, started, ok := parseServerName(server)
 	if !ok {
 		return true, nil
 	}
-	began, err := n.procs.Start(pid)
+	p, err := n.procs.Info(pid)
 	switch {
 	case errors.Is(err, platform.ErrNoProcess):
 		return true, nil
 	case err != nil:
 		return false, fmt.Errorf("look for attn's tmux server %s: %w", server, err)
 	}
-	return began.Unix() > started, nil
+	return p.Dead || p.Start.Unix() > started, nil
 }
 
 // parseServerName parses a name serverName made.

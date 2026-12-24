@@ -212,6 +212,15 @@ func (f *fixture) JudgeOn(host string, h node.Hosting, now time.Time) Judged {
 	return f.State.JudgeHosting(host, h, func(server string) (bool, error) { return !f.running[server], nil }, now)
 }
 
+// judgeThrough judges host's runs against h at each poll from from until to, as
+// the daemon does with no board open.
+func (f *fixture) judgeThrough(host string, h node.Hosting, from, to time.Time) {
+	for at := from; at.Before(to); at = at.Add(15 * time.Second) {
+		f.JudgeOn(host, h, at)
+	}
+	f.JudgeOn(host, h, to)
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}}

@@ -52,6 +52,9 @@ type Proc struct {
 	// on Linux), empty if none or if read by Processes.
 	TTY   string
 	Start time.Time
+	// Dead is one that has ended and that its parent hasn't collected yet (a
+	// zombie). It keeps its pid and its start, and no signal ends it.
+	Dead bool
 }
 
 // Usage is what a process has used since it started.

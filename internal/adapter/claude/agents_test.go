@@ -11,13 +11,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/terminal/locate"
@@ -54,10 +57,12 @@ type rig struct {
 	cmds      []procutil.Cmd
 	lookups   int
 	now       time.Time
+	kernel    sync.Mutex        // guards what ProcInfo reads, against a node's loop (says)
 	starts    map[int]time.Time // overrides fakeStart
 	procErrs  map[int]error     // what the kernel fails to say of each pid
 	parents   map[int]int       // each pid's parent; none by default
 	groups    map[int]int       // each pid's process group; its own by default
+	dead      map[int]bool      // the pids that ended, their parents yet to collect them
 	located   []int             // the pids Locate was asked about
 	locateErr error
 	adapter   *Adapter
@@ -88,6 +93,8 @@ func newHarness(t *testing.T, cfg func(*Config)) *rig {
 		},
 		Self: fakeDaemon,
 		ProcInfo: func(pid int) (platform.Proc, error) {
+			h.kernel.Lock()
+			defer h.kernel.Unlock()
 			if err := h.procErrs[pid]; err != nil {
 				return platform.Proc{}, err
 			}
@@ -98,7 +105,7 @@ func newHarness(t *testing.T, cfg func(*Config)) *rig {
 					return platform.Proc{}, err
 				}
 			}
-			return platform.Proc{PID: pid, PPID: h.parents[pid], PGID: cmp.Or(h.groups[pid], pid), Start: start}, nil
+			return platform.Proc{PID: pid, PPID: h.parents[pid], PGID: cmp.Or(h.groups[pid], pid), Start: start, Dead: h.dead[pid]}, nil
 		},
 		Locate: func(pid int) (locate.Place, error) {
 			h.located = append(h.located, pid)
@@ -115,6 +122,14 @@ func newHarness(t *testing.T, cfg func(*Config)) *rig {
 	}
 	h.adapter = New(c)
 	return h
+}
+
+// says has change alter what the kernel says of the pids while a node's loop
+// runs, which may be asking.
+func (h *rig) says(change func()) {
+	h.kernel.Lock()
+	defer h.kernel.Unlock()
+	change()
 }
 
 func (h *rig) fixture(name string) {
@@ -279,6 +294,65 @@ func TestObservePlacesRuns(t *testing.T) {
 	if runs := h.observe().Runs; runs[0].TTY != "/dev/ttys300" || !slices.Equal(h.located, []int{4300, 4300}) {
 		t.Errorf("placed again: %q, located %v", runs[0].TTY, h.located)
 	}
+}
+
+// A session whose process has ended has no run, though its parent hasn't
+// collected it and Claude lists it still.
+func TestObserveADeadSession(t *testing.T) {
+	h := newHarness(t, nil)
+	h.output = []byte(`[
+		{"pid": 4276, "cwd": "/Users/test/a", "kind": "interactive", "sessionId": "s-a", "status": "idle"},
+		{"pid": 4277, "cwd": "/Users/test/b", "kind": "interactive", "sessionId": "s-b", "status": "idle"}
+	]`)
+	if obs := h.observe(); len(obs.Runs) != 2 {
+		t.Fatalf("%d runs, want both", len(obs.Runs))
+	}
+	h.dead = map[int]bool{4276: true}
+	if obs := h.observe(); len(obs.Runs) != 1 || obs.Runs[0].PID != 4277 || obs.Skipped != 1 {
+		t.Errorf("runs %+v, %d skipped; want the live one alone", obs.Runs, obs.Skipped)
+	}
+}
+
+// Only a process seen dead takes its session off the board: while its process
+// can't be read, however long, the node keeps its run.
+func TestAnUnreadableSessionStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.output = []byte(`[{"pid": 4276, "cwd": "/Users/test/a", "kind": "interactive", "sessionId": "s-a", "status": "idle"}]`)
+		n := local.New(harness.NewRegistry(h.adapter), local.Options{Host: "test-mac", Log: slog.New(slog.DiscardHandler)})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = n.Run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		// look is the runs the node has an hour on.
+		look := func() []node.Run {
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			return n.Snapshot().Runs
+		}
+		was := look()
+		if len(was) != 1 || was[0].Activity != model.ActivityNeedsYou {
+			t.Fatalf("runs %+v, want its session's", was)
+		}
+		h.says(func() { h.procErrs[4276] = syscall.EAGAIN })
+		if runs := look(); len(runs) != 1 || runs[0].Key != was[0].Key || runs[0].Activity != model.ActivityUnknown {
+			t.Errorf("unreadable: runs %+v; want it still, unknown", runs)
+		}
+		h.says(func() { delete(h.procErrs, 4276) })
+		if runs := look(); len(runs) != 1 || runs[0].Key != was[0].Key || runs[0].Activity != was[0].Activity {
+			t.Errorf("read again: runs %+v; want it as it was", runs)
+		}
+		h.says(func() { h.dead = map[int]bool{4276: true} })
+		if runs := look(); len(runs) != 0 {
+			t.Errorf("dead: runs %+v, want none", runs)
+		}
+	})
 }
 
 func TestObserveBadOutput(t *testing.T) {

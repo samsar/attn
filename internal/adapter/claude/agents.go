@@ -97,13 +97,14 @@ var errNoKey = errors.New("entry has no usable key")
 // runKey returns a stable key for e's run, and the kernel's info on its
 // process. A background job is keyed by its id, which survives respawns;
 // anything else by pid plus kernel start time, since pids get reused and
-// Claude's startedAt lags the process start by a second or two.
+// Claude's startedAt lags the process start by a second or two. A dead process
+// that its parent hasn't collected is gone, though Claude may list it still.
 func runKey(e Entry, procInfo func(int) (platform.Proc, error)) (string, platform.Proc, error) {
 	if e.Kind == model.KindBackground && jobID.MatchString(e.ID) {
 		if e.PID <= 0 {
 			return "bg:" + e.ID, platform.Proc{}, nil
 		}
-		p, err := procInfo(e.PID)
+		p, err := living(e.PID, procInfo)
 		if errors.Is(err, platform.ErrNoProcess) {
 			return "bg:" + e.ID, platform.Proc{}, nil
 		}
@@ -112,7 +113,7 @@ func runKey(e Entry, procInfo func(int) (platform.Proc, error)) (string, platfor
 	if e.PID <= 0 {
 		return "", platform.Proc{}, errNoKey
 	}
-	p, err := procInfo(e.PID)
+	p, err := living(e.PID, procInfo)
 	switch {
 	case errors.Is(err, platform.ErrNoProcess):
 		return "", platform.Proc{}, fmt.Errorf("%w: %w", errNoKey, err)
@@ -120,4 +121,13 @@ func runKey(e Entry, procInfo func(int) (platform.Proc, error)) (string, platfor
 		return "", platform.Proc{}, err
 	}
 	return node.ProcessKey(e.PID, p.Start), p, nil
+}
+
+// living is procInfo of pid, ErrNoProcess for a dead process too.
+func living(pid int, procInfo func(int) (platform.Proc, error)) (platform.Proc, error) {
+	p, err := procInfo(pid)
+	if err == nil && p.Dead {
+		return platform.Proc{}, fmt.Errorf("pid %d has ended: %w", pid, platform.ErrNoProcess)
+	}
+	return p, err
 }

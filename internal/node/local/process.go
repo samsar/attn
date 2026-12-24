@@ -32,11 +32,12 @@ const (
 )
 
 // Processes reads and signals the machine's processes; tests use a fake.
-// Start returns platform.ErrNoProcess for an unused pid. Args and Env work
+// Info and Start return platform.ErrNoProcess for an unused pid. Args and Env work
 // only for this user's processes. ClockMoved is platform.ClockMoved.
 type Processes interface {
 	List() ([]platform.Proc, error)
 	Usage(pid int) (platform.Usage, error)
+	Info(pid int) (platform.Proc, error)
 	Start(pid int) (time.Time, error)
 	Args(pid int) ([]string, error)
 	Env(pid int) ([]string, error)
@@ -48,6 +49,7 @@ type machine struct{}
 
 func (machine) List() ([]platform.Proc, error)           { return platform.Processes() }
 func (machine) Usage(pid int) (platform.Usage, error)    { return platform.ProcUsage(pid) }
+func (machine) Info(pid int) (platform.Proc, error)      { return platform.ProcInfo(pid) }
 func (machine) Start(pid int) (time.Time, error)         { return platform.ProcStart(pid) }
 func (machine) Args(pid int) ([]string, error)           { return platform.ProcArgs(pid) }
 func (machine) Env(pid int) ([]string, error)            { return platform.ProcEnv(pid) }

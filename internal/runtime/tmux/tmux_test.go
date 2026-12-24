@@ -1097,6 +1097,80 @@ func TestKillHangsUp(t *testing.T) {
 	}
 }
 
+// An agent whose shutdown hangs outlives the hangup, and a plain kill, which
+// asks for that same shutdown. The command attn gives for one (model.EndIt)
+// ends it, and where a script started it, as npm's do, leaves neither, though
+// the script waits for it or went with the hangup.
+func TestEndItLeavesNothing(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tt := range []struct{ name, script string }{
+		{"the pane's own process", ""},
+		{"started by a script", `"$ATTN_TMUX_TEST_AGENT"
+exit $?
+`},
+		{"started by a script that passes signals on and waits for it", `"$ATTN_TMUX_TEST_AGENT" <&0 &
+agent=$!
+trap 'kill -HUP $agent' HUP
+trap 'kill -TERM $agent' TERM
+while kill -0 $agent 2>/dev/null; do wait $agent; done
+`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := server(t)
+			id, dir := fmt.Sprintf("r-0000000000c%d", i), t.TempDir()
+			argv := []string{self}
+			if tt.script != "" {
+				argv = []string{filepath.Join(dir, "agent")}
+				if err := os.WriteFile(argv[0], []byte("#!/bin/sh\n"+tt.script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Create(t.Context(), Spec{ID: id, Dir: dir, Argv: argv, Env: append(envOf("stuck"), "ATTN_TMUX_TEST_AGENT="+self)}); err != nil {
+				t.Fatal(err)
+			}
+			agent := readReport(t, dir)
+			gone := false
+			t.Cleanup(func() {
+				if !gone { // else its pid may be another's
+					_ = syscall.Kill(agent.PID, syscall.SIGKILL)
+				}
+			})
+			l, err := s.List(t.Context())
+			if err != nil || len(l.Sessions) != 1 {
+				t.Fatalf("listed %+v, %v; want its run", l, err)
+			}
+			pane := l.Sessions[0].PID
+			if (pane == agent.PID) != (tt.script == "") {
+				t.Fatalf("the pane's process is %d, the agent's %d", pane, agent.PID)
+			}
+
+			if err := s.Kill(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the hangup to reach it", func() bool {
+				got, err := os.ReadFile(filepath.Join(dir, signalsName))
+				return err == nil && string(got) == "hangup\n"
+			})
+			if err := syscall.Kill(agent.PID, syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if !alive(agent.PID) {
+				t.Fatal("a plain kill ended it")
+			}
+			if out, err := exec.Command("/bin/sh", "-c", model.EndIt(agent.PID)).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", model.EndIt(agent.PID), err, out)
+			}
+			waitFor(t, "the agent to go", func() bool { return !alive(agent.PID) })
+			gone = true
+			waitFor(t, "what started it to go", func() bool { return !alive(pane) })
+		})
+	}
+}
+
 // mustAttach returns the command that attaches a tab to run id.
 func mustAttach(t *testing.T, s *Server, id string) Command {
 	t.Helper()

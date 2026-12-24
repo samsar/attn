@@ -33,7 +33,7 @@ func (s *State) Archived(search string) (model.Archived, error) {
 	}
 	archived := make([]model.Agent, 0, len(stored))
 	for id, a := range s.agents {
-		if v := s.view(a); !v.State.OnBoard() && !s.isChief(id) {
+		if v := s.leftView(a); !v.State.OnBoard() && !s.isChief(id) {
 			archived = append(archived, v)
 		}
 	}

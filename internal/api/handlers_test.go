@@ -100,6 +100,7 @@ type fakeNode struct {
 	// aren't gone (every other is); stops is what Stop was asked, each run
 	// leaving hosting unless stopErr fails it.
 	running map[string]bool
+	gone    func(process string) (bool, error) // ServerGone, unless nil
 	stops   []string
 	stopErr error
 	// hinted is what Hint was told, call by call, unless hintErr fails it; lines
@@ -343,6 +344,9 @@ func (n *fakeNode) Stop(_ context.Context, run string) error {
 func (n *fakeNode) ServerGone(server string) (bool, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.gone != nil {
+		return n.gone(server)
+	}
 	return !n.running[server], nil
 }
 

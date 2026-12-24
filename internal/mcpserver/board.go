@@ -220,7 +220,7 @@ func (t tools) archived(ctx context.Context, in searchIn) (string, archivedOut, 
 	for _, a := range v.Agents[:min(len(v.Agents), archivedShown)] {
 		row := archivedRow{
 			ID: a.ID, Title: clean(a.Title), Goal: clean(a.Goal), DoneWhen: clean(a.DoneWhen),
-			Status: string(a.State), Left: clean(a.LeftWords()), Folder: clean(a.Cwd),
+			Status: string(a.State), Left: leftWords(a), Folder: clean(a.Cwd),
 		}
 		if a.Left != nil {
 			row.LeftAt, row.Ago = a.Left.At, t.since(a.Left.At)

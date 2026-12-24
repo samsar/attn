@@ -46,6 +46,7 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, r, b)
 	case "archived":
 		s.refresh(r)
+		s.lookAtUnexited(r.Context())
 		v, err := s.opts.State.Archived(r.URL.Query().Get("search"))
 		if err != nil {
 			s.serverError(w, r, err)
@@ -73,6 +74,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 // board is.
 func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 	s.refresh(r)
+	s.lookAtUnexited(r.Context())
 	d, err := s.opts.State.Agent(r.PathValue("id"))
 	switch {
 	case errors.Is(err, state.ErrNotFound):

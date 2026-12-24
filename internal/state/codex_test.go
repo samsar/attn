@@ -82,8 +82,7 @@ func TestAHostedCodexStillExiting(t *testing.T) {
 	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd}, nextKey(), t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second))
-	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second+exitWait))
+	f.judgeThrough("local", node.Hosting{Server: server1}, t0.Add(2*time.Second), t0.Add(2*time.Second+exitWait))
 	if logs := f.logs.String(); !strings.Contains(logs, "hasn't exited") || strings.Contains(logs, "goes on in its harness's server") {
 		t.Errorf("logs:\n%s", logs)
 	}

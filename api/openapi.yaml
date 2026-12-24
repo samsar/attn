@@ -5961,6 +5961,30 @@ components:
         at:
           type: string
           format: date-time
+        not_exited:
+          $ref: "#/components/schemas/NotExited"
+    NotExited:
+      type: object
+      description: |
+        attn ended the agent's process as you archived it, and it hasn't exited
+        in the 70 seconds it had, or attn can't tell whether it has. Only the
+        archived view and an agent's own view have it: attn looks at the
+        process right before it answers those, since a pid is given to another
+        process once its own has gone.
+      properties:
+        pid:
+          type: integer
+          description: |
+            The harness's own process, on the agent's host. attn never ends it
+            by this; kill -9 does. Absent where attn can't be sure which
+            process that is, or whether it still runs.
+        unsure:
+          type: string
+          enum: [host_not_answering, harness_not_seen, process_not_seen]
+          description: |
+            Why attn can't tell whether it has exited: the agent's host isn't
+            answering, attn can't see its harness's sessions there now, or its
+            look at the process itself failed. Absent where it hasn't.
     AgentList:
       type: object
       description: |

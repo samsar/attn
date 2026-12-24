@@ -189,7 +189,13 @@ func asleep(a agent, h node.Host, answered time.Time) agent {
 // drops. Callers hold mu.
 func (s *State) noteAnswers(snap node.Snapshot, now time.Time) {
 	for _, h := range snap.Hosts {
-		if !h.Answering || h.Stale {
+		switch {
+		case !h.Answering:
+			s.loseExits(h.Name)
+			continue
+		case h.Stale:
+			// Its view doesn't stand, but its machine is awake: the time its
+			// processes take to exit goes on.
 			continue
 		}
 		at := now

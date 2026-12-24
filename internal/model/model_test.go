@@ -248,6 +248,57 @@ func TestLeftHowWords(t *testing.T) {
 	}
 }
 
+// A process attn ended that hasn't exited has one set of words for every
+// harness, on this Mac and on a host: each with the command that ends it, at
+// its end, only where attn knows the process, or with what attn waits for.
+func TestNotExitedWords(t *testing.T) {
+	const which = "; attn can't tell which process is its own, so resume it once it has"
+	for _, tt := range []struct {
+		name                 string
+		harness, host        string
+		n                    NotExited
+		left, refusal, toast string
+	}{
+		{
+			"Claude", HarnessClaude, HostLocal, NotExited{PID: 4242}, "its Claude hasn't exited: kill -9 4242",
+			"attn ended its Claude as you archived it, but it hasn't exited; to end it, run this in a terminal: kill -9 4242",
+			"its Claude hasn't exited; to end it, run this in a terminal: kill -9 4242",
+		},
+		{
+			"OpenCode, on a host", HarnessOpenCode, "box", NotExited{PID: 4242}, "its OpenCode hasn't exited: kill -9 4242 on box",
+			"attn ended its OpenCode as you archived it, but it hasn't exited; to end it, run this in a terminal on box: kill -9 4242",
+			"its OpenCode hasn't exited; to end it, run this in a terminal on box: kill -9 4242",
+		},
+		{
+			"Codex, its process unknown", HarnessCodex, HostLocal, NotExited{}, "its Codex hasn't exited",
+			"attn ended its Codex as you archived it, but it hasn't exited" + which, "its Codex hasn't exited" + which,
+		},
+		{
+			"its host silent", HarnessCodex, "box", NotExited{Unsure: UnsureHost}, "its Codex may still run: box isn't answering",
+			"attn ended its Codex as you archived it, and can't tell whether it has exited: box isn't answering; resume it once it does", "",
+		},
+		{
+			"its process not seen", HarnessClaude, HostLocal, NotExited{Unsure: UnsureProcess}, "its Claude may still run: attn can't look at its process now",
+			"attn ended its Claude as you archived it, and can't tell whether it has exited: attn can't look at its process now; resume it once it can", "",
+		},
+		{
+			"its harness not seen on a host", HarnessClaude, "box", NotExited{Unsure: UnsureHarness}, "its Claude may still run: attn can't see Claude on box now",
+			"attn ended its Claude as you archived it, and can't tell whether it has exited: attn can't see Claude on box now; resume it once it can", "",
+		},
+	} {
+		a := Agent{Harness: tt.harness, Host: tt.host, Activity: ActivityNeedsYou, Left: &Left{How: LeftDropped, NotExited: &tt.n}}
+		if got := a.LeftWords(); got != "you dropped it · "+tt.left {
+			t.Errorf("%s: left %q, want %q", tt.name, got, tt.left)
+		}
+		if got := a.NotExitedRefusal(tt.n); got != tt.refusal {
+			t.Errorf("%s: refused %q, want %q", tt.name, got, tt.refusal)
+		}
+		if got := a.NotExitedNews(tt.n); tt.toast != "" && got != tt.toast {
+			t.Errorf("%s: told %q, want %q", tt.name, got, tt.toast)
+		}
+	}
+}
+
 // PickUp is cd then resume, shell-quoted; without a session, cd alone.
 func TestPickUp(t *testing.T) {
 	tests := []struct {

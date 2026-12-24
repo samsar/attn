@@ -37,20 +37,23 @@ type procStat struct {
 	CPU uint64
 	// Start is in ticks after boot.
 	Start uint64
+	// Dead is Proc's.
+	Dead bool
 }
 
 // Fields of /proc/<pid>/stat as proc(5) numbers them: pid is 1, the name 2.
 const (
-	fieldState  = 3
-	fieldPPID   = 4
-	fieldPGID   = 5
-	fieldTTY    = 7
-	fieldTPGID  = 8
-	fieldUTime  = 14
-	fieldSTime  = 15
-	fieldCUTime = 16
-	fieldCSTime = 17
-	fieldStart  = 22
+	fieldState   = 3
+	fieldPPID    = 4
+	fieldPGID    = 5
+	fieldTTY     = 7
+	fieldTPGID   = 8
+	fieldUTime   = 14
+	fieldSTime   = 15
+	fieldCUTime  = 16
+	fieldCSTime  = 17
+	fieldThreads = 20
+	fieldStart   = 22
 )
 
 // parseProcStat parses /proc/<pid>/stat: the pid, the name in
@@ -81,6 +84,10 @@ func parseProcStat(b []byte) (procStat, error) {
 		s.CPU += ticks
 	}
 	s.Start, errs = atou(field(fieldStart), errs)
+	// A live process reads as a zombie too once its first thread has ended, but
+	// with its other threads counted.
+	threads, errs := atoi(field(fieldThreads), errs)
+	s.Dead = field(fieldState) == "Z" && threads <= 1
 	if err := errors.Join(errs...); err != nil {
 		return procStat{}, fmt.Errorf("a process's stat: %w: %w", errNotProcFile, err)
 	}
@@ -115,6 +122,7 @@ func (s procStat) proc(uid int, boot time.Time) Proc {
 		PGID:  s.PGID,
 		Comm:  s.Comm,
 		Start: boot.Add(ticksToDuration(s.Start, userHZ)),
+		Dead:  s.Dead,
 	}
 	if s.TTY != 0 && s.TPGID > 0 {
 		p.TPGID = s.TPGID

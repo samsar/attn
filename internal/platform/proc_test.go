@@ -73,6 +73,37 @@ func TestProcStartGone(t *testing.T) {
 	}
 }
 
+// A child that has ended and isn't waited for keeps its pid and its start, and
+// reads as dead; one that is stopped, or runs, doesn't.
+func TestProcInfoDead(t *testing.T) {
+	child := exec.Command("/bin/sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := child.Process.Pid
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	})
+	was, err := ProcInfo(pid)
+	if err != nil || was.Dead {
+		t.Fatalf("running: %+v, %v", was, err)
+	}
+	if err := child.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ProcInfo(pid); err != nil || p.Dead {
+		t.Errorf("stopped: %+v, %v; want it alive", p, err)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntilEnded(t, pid)
+	if p, err := ProcInfo(pid); err != nil || !p.Dead || p.Start.Sub(was.Start).Abs() > StartSlack {
+		t.Errorf("ended, not waited for: %+v, %v; want it dead, begun at %s", p, err, was.Start)
+	}
+}
+
 // ProcInfo reads parent, process group, executable name and controlling
 // terminal of a child started as its group's leader on its own
 // pseudo-terminal, as a terminal app starts a shell.

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/samsar/attn/internal/store"
 )
 
 // The copy the sql tool reads: $ATTN_HOME/stats/stats.db, holding only
@@ -55,7 +57,9 @@ const projectOf = `CASE WHEN instr(a.cwd, '/.claude/worktrees/') > 0
 // action_requests (idempotency answers), transcript_reads (transcript
 // paths), kept_transcripts (folder names), rolled_days and goose's table.
 // Omitted from the rest: run and hosted-run arguments, which can contain a
-// prompt or settings string, and a hosted run's server and turn.
+// prompt or settings string, a hosted run's server and turn, and, from the
+// event of your archiving an agent, the process attn ended (intentPayload in
+// internal/state): which to end by hand is yours to decide, not a model's.
 var copyTables = []copyTable{
 	{
 		name: "agents",
@@ -95,7 +99,9 @@ var copyTables = []copyTable{
 			{"seq", "INTEGER"}, {"at", "INTEGER"}, {"source", "TEXT"}, {"type", "TEXT"}, {"agent_id", "TEXT"},
 			{"session_id", "TEXT"}, {"payload", "TEXT"},
 		},
-		fill: `SELECT seq, at, source, type, agent_id, session_id, payload FROM src.events WHERE at >= :since`,
+		fill: `SELECT seq, at, source, type, agent_id, session_id,
+			CASE WHEN type = '` + store.EventIntent + `' AND json_valid(payload) THEN json_remove(payload, '$.process') ELSE payload END
+			FROM src.events WHERE at >= :since`,
 	},
 	{
 		name: "cards",

@@ -32,8 +32,9 @@ import (
 const (
 	// modeEnv is "agent", "still" (never redraws on resize), "plain"
 	// (never enables bracketed paste), "lingering" (takes a moment to exit
-	// after a hangup, like Claude's shutdown), "busy" (redraws constantly),
-	// "creator" or "board".
+	// after a hangup, like Claude's shutdown), "stuck" (never exits after
+	// one, its shutdown hung), "busy" (redraws constantly), "creator" or
+	// "board".
 	modeEnv = "ATTN_TMUX_TEST_MODE"
 	execRun = "exec-run"
 	// idEnv is the run id: a creator creates it in the server at ./tmux,
@@ -75,6 +76,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAgent(true, false, 0))
 	case "lingering":
 		os.Exit(fakeAgent(true, true, lingerFor))
+	case "stuck":
+		os.Exit(fakeAgent(true, true, time.Hour))
 	case "busy":
 		os.Exit(busyAgent())
 	case "creator":

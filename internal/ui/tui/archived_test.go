@@ -972,10 +972,46 @@ func TestScrollsClampOnResize(t *testing.T) {
 	}
 }
 
+// unexited are the archived agents, the first four each with a process attn
+// ended and that hasn't exited: named, on this Mac and on a host; unknown; and
+// one attn can't tell of.
+func unexited() []model.Agent {
+	agents := archivedAgents()
+	for i, n := range []model.NotExited{{PID: 4242}, {PID: 91342}, {}, {Unsure: model.UnsureHost}} {
+		a := &agents[i]
+		a.Activity, a.Left = model.ActivityNeedsYou, &model.Left{How: a.Left.How, At: a.Left.At, NotExited: &n}
+		if i%2 == 1 {
+			a.Host = "box"
+		}
+	}
+	return agents
+}
+
+// However narrow the screen, a row never cuts the command that ends a process:
+// it has all of it, or none.
+func TestArchivedNeverCutsACommand(t *testing.T) {
+	whole := map[string]bool{}
+	for w := minWidth; w <= 200; w++ {
+		m, _ := archivedModelOf(t, unexited(), w, 24)
+		for _, command := range []string{"kill -9 4242", "kill -9 91342 on box"} {
+			lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+			i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "kill") && strings.Contains(l, command[:9]) })
+			switch {
+			case i >= 0 && !strings.Contains(lines[i], command+" "):
+				t.Errorf("at %d columns %q is cut:\n%s", w, command, lines[i])
+			case i >= 0:
+				whole[command] = true
+			case whole[command] || w >= 80:
+				t.Errorf("at %d columns %q isn't shown", w, command)
+			}
+		}
+	}
+}
+
 // The Archived view's frames: the list wide and narrow; short titles on a
 // wide screen; goals and done-whens at 200 columns, the goal alone at 120,
-// neither at 80, and beside long titles; a search being typed; pick-up; an
-// agent opened from it.
+// neither at 80, and beside long titles; processes attn ended that haven't
+// exited; a search being typed; pick-up; an agent opened from it.
 func TestArchivedGolden(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -993,6 +1029,8 @@ func TestArchivedGolden(t *testing.T) {
 		{"archived_card_120x32", carded(), 120, 32, nil},
 		{"archived_card_80x24", carded(), 80, 24, nil},
 		{"archived_card_long_titles_200x50", withCards(archivedAgents()), 200, 50, []string{"j", "j"}},
+		{"archived_not_exited_200x50", unexited(), 200, 50, nil},
+		{"archived_not_exited_80x24", unexited(), 80, 24, nil},
 		{"archived_search_100x24", archivedAgents(), 100, 24, []string{"/", "t", "o", "k"}},
 		{"pick_up_120x32", archivedAgents(), 120, 32, []string{"G", "u"}},
 	}

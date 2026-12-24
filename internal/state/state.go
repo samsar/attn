@@ -236,6 +236,9 @@ type agent struct {
 	// background work begun before then went with an earlier process.
 	started time.Time
 	pid     int
+	// process is the key of the harness's own process: its live run's, or, for
+	// a run with none, that of the client showing it on its screen (processOf).
+	process string
 	// tty, terminal and terminalID say where its live run is; runID is its id
 	// in attn's runtime when hosted; attached and attachedIn say whether and
 	// where a terminal shows it.

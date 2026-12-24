@@ -1005,14 +1005,14 @@ func TestHosting(t *testing.T) {
 	}
 }
 
-// A server is gone when no process has its pid or the pid's process began
-// later than the server's noted start. tmux notes its start after its
+// A server is gone when no process has its pid, or the pid's process is dead
+// or began later than the server's noted start. tmux notes its start after its
 // process begins, sometimes well after on a busy Mac. A foreign name is
 // gone; an unreadable process is not.
 func TestServerGone(t *testing.T) {
 	began := time.Unix(1791858682, 731000000)
 	procs := &fakeProcesses{
-		procs: []platform.Proc{{PID: 7, Start: began}, {PID: 8, Start: began.Add(-time.Second)}, {PID: 9, Start: began.Add(time.Hour)}},
+		procs: []platform.Proc{{PID: 7, Start: began}, {PID: 8, Start: began.Add(-time.Second)}, {PID: 9, Start: began.Add(time.Hour)}, {PID: 12, Start: began, Dead: true}},
 		errs:  map[int]error{10: errors.New("sysctl: operation not permitted")},
 	}
 	n := newNode(&fakeObserver{}, Options{Runtime: &fakeRuntime{}, Processes: procs, Log: slog.New(slog.DiscardHandler)})
@@ -1027,6 +1027,7 @@ func TestServerGone(t *testing.T) {
 		{"7@1791858681", true},
 		{"9@1791858682", true},
 		{"11@1791858682", true},
+		{"12@1791858682", true},
 		{"", true},
 		{"7", true},
 		{"x@1791858682", true},
@@ -1035,6 +1036,16 @@ func TestServerGone(t *testing.T) {
 	} {
 		if gone, err := n.ServerGone(tt.server); err != nil || gone != tt.gone {
 			t.Errorf("ServerGone(%q) = %v, %v; want %v", tt.server, gone, err, tt.gone)
+		}
+	}
+	// Any process is asked after by its pid and start alike (node.ServerName).
+	for _, tt := range []struct {
+		pid   int
+		start time.Time
+		gone  bool
+	}{{7, began, false}, {7, began.Add(200 * time.Millisecond), false}, {9, began, true}, {11, began, true}, {12, began, true}} {
+		if gone, err := n.ServerGone(node.ServerName(tt.pid, tt.start)); err != nil || gone != tt.gone {
+			t.Errorf("ServerGone of process %d begun at %s: %v, %v; want %v", tt.pid, tt.start, gone, err, tt.gone)
 		}
 	}
 	if gone, err := n.ServerGone("10@1791858682"); err == nil || gone {

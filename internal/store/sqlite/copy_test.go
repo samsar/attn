@@ -93,8 +93,15 @@ func statsDB(t *testing.T, fsys fs.FS) *DB {
 				return err
 			}
 		}
-		_, err := tx.Append(store.Event{At: t0, Source: store.SourcePoll, Type: store.EventAdopted, AgentID: a.ID, Payload: []byte(`{"run":"pid:1:1"}`)})
-		return err
+		for _, e := range []store.Event{
+			{At: t0, Source: store.SourcePoll, Type: store.EventAdopted, AgentID: a.ID, Payload: []byte(`{"run":"pid:1:1"}`)},
+			{At: t0, Source: store.SourceYou, Type: store.EventIntent, AgentID: a.ID, Payload: []byte(`{"from":{"intent":"active"},"to":{"intent":"done"},"claude":"ended","process":"pid:9:SECRET-PROCESS"}`)},
+		} {
+			if _, err := tx.Append(e); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +265,10 @@ func TestCopyViews(t *testing.T) {
 	if fmt.Sprint(res.Rows) != fmt.Sprint([][]any{{"a-000000000001", "a-000000000001", int64(30), 0.5}}) {
 		t.Errorf("tokens and totals %v", res.Rows)
 	}
+	res = query(t, s, `SELECT payload FROM events ORDER BY seq`)
+	if want := [][]any{{`{"run":"pid:1:1"}`}, {`{"from":{"intent":"active"},"to":{"intent":"done"},"claude":"ended"}`}}; fmt.Sprint(res.Rows) != fmt.Sprint(want) {
+		t.Errorf("events %v, want %v", res.Rows, want)
+	}
 	res = query(t, s, `SELECT field, author, json_extract(value, '$.verdict') FROM cards WHERE field = 'health'`)
 	if fmt.Sprint(res.Rows) != fmt.Sprint([][]any{{"health", "chief", "watch"}}) {
 		t.Errorf("the health line %v", res.Rows)
@@ -298,7 +309,7 @@ func TestCopyHoldsOnlyTheViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"SECRET-RUN-ARGS", "SECRET-HOSTED-ARGS", "SECRET-RESPONSE", "SECRET-OP-HASH", "SECRET-PROMPT-HASH", "SECRET-PATH"} {
+	for _, secret := range []string{"SECRET-RUN-ARGS", "SECRET-HOSTED-ARGS", "SECRET-RESPONSE", "SECRET-OP-HASH", "SECRET-PROMPT-HASH", "SECRET-PATH", "SECRET-PROCESS"} {
 		if bytes.Contains(b, []byte(secret)) || bytes.Contains(raw, []byte(secret)) {
 			t.Errorf("the copy holds %s", secret)
 		}

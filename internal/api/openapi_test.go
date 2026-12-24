@@ -715,6 +715,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)
 	exchanges = append(exchanges, keptExchanges(t)...)
+	// An agent whose process attn ended, which hasn't exited.
+	exchanges = append(exchanges, unexitedExchanges(t)...)
 	// The chief's memory, and a shift change.
 	exchanges = append(exchanges, memoryExchanges(t)...)
 	// The chief's proposals.

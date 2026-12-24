@@ -335,13 +335,15 @@ type (
 		To   store.Intent `json:"to"`
 		// Why says what changed it when you didn't; Claude says what became of
 		// a hosted agent's process when you archived it, Harness names that
-		// process's harness where it isn't Claude, and Turn why its turn goes
-		// on; Proposal names the proposal of the chief's you accepted to set
-		// it.
+		// process's harness where it isn't Claude, Turn why its turn goes on,
+		// and Process that process, by its key, for a later daemon to know the
+		// one attn ended again by (endedProcess); Proposal names the proposal
+		// of the chief's you accepted to set it.
 		Why      string `json:"why,omitempty"`
 		Claude   string `json:"claude,omitempty"`
 		Harness  string `json:"harness,omitempty"`
 		Turn     string `json:"turn,omitempty"`
+		Process  string `json:"process,omitempty"`
 		Proposal string `json:"proposal,omitempty"`
 	}
 	seenPayload struct {

@@ -36,18 +36,24 @@ func (h LeftHow) Words() string {
 	return "its process ended"
 }
 
-// Left is how and when an agent left the board.
+// Left is how and when an agent left the board. NotExited, which the Archived
+// view and an agent's own view alone carry, says that attn ended its process
+// and it hasn't exited.
 type Left struct {
-	How LeftHow   `json:"how"`
-	At  time.Time `json:"at"`
+	How       LeftHow    `json:"how"`
+	At        time.Time  `json:"at"`
+	NotExited *NotExited `json:"not_exited,omitempty"`
 }
 
 // LeftWords is how every client says a left the board, noting when its
-// session is still open (no resume needed); "" while it is on the board.
+// session is still open, as you left it (no resume needed) or as attn ended it
+// and it hasn't exited; "" while it is on the board.
 func (a Agent) LeftWords() string {
 	switch {
 	case a.Left == nil:
 		return ""
+	case a.Left.NotExited != nil:
+		return a.Left.How.Words() + " · " + a.NotExitedLeft(*a.Left.NotExited)
 	case a.Activity != ActivityEnded:
 		return a.Left.How.Words() + " · session still open"
 	}

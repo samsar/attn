@@ -129,7 +129,8 @@ const newDeskWaits = "The chief's desk ends once its turn does; a new one begins
 func (m Model) onChiefStarted(msg chiefStartedMsg) (tea.Model, tea.Cmd) {
 	m.endOpening()
 	if msg.err != nil {
-		m.addToast(toastErr, chiefRefused(msg.err))
+		why := chiefRefused(msg.err)
+		m.push(toast{text: why, kind: toastErr, at: m.now, elsewhere: elsewhere("Couldn't open the chief: its process", why, "attn chief, in a terminal,")})
 		return m, nil
 	}
 	m.chief = cleanChief(msg.chief)

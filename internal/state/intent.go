@@ -87,6 +87,14 @@ func (s *State) act(source store.Source, id, action string, req model.ActionRequ
 			said.Harness = a.rec.Harness
 		}
 	}
+	switch {
+	case fate.ends:
+		said.Process = s.ownProcess(a, fate.ending)
+	case fate.claude != "":
+		// Left running. Ending it later by the same action changes no intent, and
+		// so writes no event to name it.
+		said.Process = s.ownProcess(a, a.runID)
+	}
 	rec, err := s.apply(b, a.rec, action, in.req, said, source, now)
 	if err != nil {
 		return model.ActionResult{}, err

@@ -721,7 +721,7 @@ func TestATurnGoesOnAfterDone(t *testing.T) {
 			if d, err := f.Agent(id); err != nil || d.Agent.Intent != model.IntentDone {
 				t.Errorf("after resume: %+v, %v; want it done", d.Agent.Intent, err)
 			}
-			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(4*time.Second+exitWait))
+			f.judgeThrough("local", node.Hosting{Server: server1}, t0.Add(4*time.Second), t0.Add(4*time.Second+exitWait))
 			logs := f.logs.String()
 			if !strings.Contains(logs, "ending the OpenCode of an agent you archived") ||
 				!strings.Contains(logs, "the turn of an agent you archived goes on in its harness's server") || strings.Contains(logs, "hasn't exited") {
@@ -891,6 +891,7 @@ func TestAnArchivedTurnGoesOnInYourTUI(t *testing.T) {
 			start := t0.Add(2 * time.Second)
 			for _, after := range []time.Duration{0, exitWait, 2 * exitWait} {
 				look(tt.activity, tt.because, t0, start.Add(after))
+				f.judgeThrough("local", node.Hosting{Server: server1}, start.Add(after), start.Add(after+exitWait))
 				_, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), start.Add(after))
 				if !errors.Is(err, ErrCantResume) || err.Error() != fmt.Sprintf(whyTurnGoesOn, "OpenCode") {
 					t.Errorf("%s on, resume: %v", after, err)
@@ -1110,11 +1111,10 @@ func TestAnOpenCodeTUISlowToExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := t0.Add(2 * time.Second)
-	f.JudgeHosting(node.Hosting{Server: server1}, stopped)
-	f.JudgeHosting(node.Hosting{Server: server1}, stopped.Add(exitWait))
+	f.judgeThrough("local", node.Hosting{Server: server1}, stopped, stopped.Add(exitWait))
 	const late = "the OpenCode attn ended as you archived its agent hasn't exited"
-	if logs := f.logs.String(); strings.Count(logs, late) != 1 || strings.Contains(logs, `"pid":0`) {
-		t.Errorf("the log, want it saying once that its TUI hasn't exited, with no pid:\n%s", logs)
+	if logs := f.logs.String(); strings.Count(logs, late) != 1 || !strings.Contains(logs, `"pid":900`) {
+		t.Errorf("the log, want it saying once that its TUI hasn't exited, with the TUI's pid:\n%s", logs)
 	}
 	f.Apply(node.Snapshot{Exits: map[string]model.Exit{r.Key: model.ExitOnPurpose}, Health: openCodeObserved}, stopped.Add(2*exitWait))
 	f.JudgeHosting(node.Hosting{Server: server1}, stopped.Add(2*exitWait))

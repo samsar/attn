@@ -211,6 +211,9 @@ type Model struct {
 	// opened transcripts, so a read for one since closed is dropped.
 	timestamps    bool
 	transcriptGen int
+	// exits is the run of each agent, by its id, whose process attn ends and
+	// the board watches exit, or has said hasn't (exit.go).
+	exits map[string]string
 	// pickUp is the agent whose pick-up panel is shown.
 	pickUp *model.Agent
 	// search is the board's search, typed or kept: every column shows only its

@@ -647,10 +647,10 @@ func (a *Adapter) prune() {
 }
 
 // alive reports whether pid is still the process that began at start, not
-// a later one reusing the pid.
+// a later one reusing the pid, nor dead, though its parent hasn't collected it.
 func (a *Adapter) alive(pid int, start time.Time) bool {
 	p, err := a.cfg.ProcInfo(pid)
-	return err == nil && p.Start.Sub(start).Abs() <= platform.StartSlack
+	return err == nil && !p.Dead && p.Start.Sub(start).Abs() <= platform.StartSlack
 }
 
 // wanted is the sessions to read: those the TUIs show and the last

@@ -8,7 +8,7 @@ attn spends your attention only where it's needed.
 
 - **One screen at a time.** The board, Agents, Hosts, the chief's view and its memory are the top level, each a key: `1` to `5`. An agent and Archived each open full screen, one level in, and so do a host's agents and its details. Esc always goes back exactly one step, and from a top-level view to the board.
 - **The board on top.** It is broad and quiet: one card per agent, in a column per state, what needs you first. Detail is a key away.
-- **Nothing interrupts.** Nothing pops up on its own. Toasts only confirm what you just did, or say why it didn't happen. No bell.
+- **Nothing interrupts.** Nothing pops up on its own. Toasts only confirm what you just did, or say why it didn't happen (or hasn't yet: a process attn ended that doesn't exit). No bell.
 - **Your terminal stays yours.** Enter takes you into the agent, in Claude's own screen, and you answer it there. attn never types into Claude's dialogs.
 
 ### Zen and full
@@ -150,7 +150,7 @@ The status bar's keys act on this agent, as on the board: Enter goes into it, an
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-Each row says its title, how it left (its glyph in its state's color), its folder, its card's goal and done-when (each a column only while some row has one) and how long ago it left. On a narrow screen the done-when goes first, then the goal, how long ago and the folder; how it left stays whole, and the title is cut to fit.
+Each row says its title, how it left (its glyph in its state's color), its folder, its card's goal and done-when (each a column only while some row has one) and how long ago it left. `session still open` is one you left running. One that attn ended and that hasn't exited after 70 s says that instead, with the command that ends it: `its Claude hasn't exited: kill -9 4242`. A toast says so once as well. On a narrow screen the done-when goes first, then the goal, how long ago and the folder; how it left stays whole, and the title is cut to fit.
 
 `u` brings one back to the board. One whose process ended, attn resumes in its own tmux (`claude --resume`). Where it can't, a panel shows the two commands to run in a terminal. `d` opens an agent's view from here (`board › archived › agent`), and `/` searches the list.
 

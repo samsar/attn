@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samsar/attn/internal/awake"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
@@ -35,30 +36,35 @@ var (
 
 // Why attn refuses an agent whose harness (named by %s) it is still ending:
 // resume would put two processes on its conversation, and done or drop can
-// no longer leave it running.
+// no longer leave it running. Once a moment won't settle it, the words are
+// notExited's (model.Agent, NotExitedRefusal).
 const (
-	whyEnding    = "attn is ending its %s, as you archived it: try again in a moment"
-	whyNotExited = "attn ended its %s as you archived it, but it hasn't exited; to end it, run this in a terminal: kill %d"
-	whyCantKeep  = "attn is ending its %s already, as you archived it: it can't be left running"
+	whyEnding   = "attn is ending its %s, as you archived it: try again in a moment"
+	whyCantKeep = "attn is ending its %s already, as you archived it: it can't be left running"
 	// whyTurnGoesOn is why for a served harness (%s) whose TUI attn ended
 	// while its turn goes on in its server.
 	whyTurnGoesOn = "its turn goes on in %s's server: try again once it ends"
 )
 
-// exitWait is how long a Claude attn ended may take to exit before attn says it
-// hasn't: Claude force-exits 5 s after its SessionEnd hooks' time, which their
-// timeouts cap at 60 s.
+// exitWait is how long a Claude attn ended may take to exit, its machine awake
+// (awake.Span), before attn says it hasn't: Claude force-exits 5 s after its
+// SessionEnd hooks' time, which their timeouts cap at 60 s.
 const exitWait = 70 * time.Second
 
-// exitWatch is when judging first found a stopped run whose Claude attn ends
-// still exiting, or a served harness's turn going on without it; since when
-// attn can't tell whether that turn does (zero while it can); whether the log
-// has said it took longer than exitWait, which of the two it said (served),
-// and its harness.
+// exitWatch is how long, awake, a stopped run whose Claude attn ends has been
+// exiting since judging first found it so, or a served harness's turn going on
+// without it; since when attn can't tell whether that turn does (zero while it
+// can); whether the log has said it took longer than exitWait, which of the two
+// it said (served), and its harness. Once late, ended is the process attn ended
+// as the run's, by its key, from attn.db (endedProcess), and looked and found
+// are the process last looked at by itself and what that found (SawUnexited).
 type exitWatch struct {
-	since, unsure time.Time
+	exiting       awake.Span
+	unsure        time.Time
 	late, served  bool
 	harness       string
+	ended, looked string
+	found         processFound
 }
 
 // hostsLive reports whether attn hosts a's live run, so its Claude is one attn
@@ -129,13 +135,17 @@ func (s *State) stops(a agent) (string, bool) {
 // for a resumed session is long before r. It is r's even with no turn going
 // on, until judging ends r (stillExits): a turn that ends just before mustn't
 // bring back the agent you archived. Where what attn hosts ends with its
-// process (goesOn), it is never r's. Callers hold mu.
+// process (goesOn), it is never r's. One not seen since this daemon started, on
+// a host that doesn't answer, may be r's, so it is taken for it until the host
+// answers. Callers hold mu.
 func (s *State) endsAs(a agent, r store.Hosted) bool {
 	switch {
 	case a.run == "":
 		return false
 	case a.runID != "":
 		return a.runID == r.RunID
+	case a.started.IsZero() && !s.reachOf(a.rec.Host, a.rec.Harness).answers:
+		return r.AgentID == a.rec.ID
 	case s.servedOnly(a):
 		return s.goesOn(a.rec.Harness) && r.AgentID == a.rec.ID
 	}
@@ -240,18 +250,20 @@ func (s *State) ended(id, run string) {
 }
 
 // stopWords says why resume refuses an agent while attn stops its run: for
-// a Claude slow to exit, how to end it; for a served harness's session
-// whose turn goes on in its server, that it does. Callers hold mu.
+// a process slow to exit, how to end it; for one attn can't tell of, what it
+// waits for; for a served harness's session whose turn goes on in its server,
+// that it does. Callers hold mu.
 func (s *State) stopWords(run string) string {
 	a := s.agents[s.stopping[run]]
 	name := model.HarnessWord(a.rec.Harness)
 	switch {
 	case !s.hosted[run].Ending:
 		return whyStopping
-	case a.run != "" && s.servedOnly(a) && turnGoesOn(a):
+	case a.run != "" && s.servedOnly(a) && turnGoesOn(a) && s.reachOf(a.rec.Host, a.rec.Harness).answers:
 		return fmt.Sprintf(whyTurnGoesOn, name)
-	case s.exits[run].late && a.pid > 0:
-		return fmt.Sprintf(whyNotExited, name, a.pid)
+	}
+	if n := s.notExited(a); n != nil {
+		return s.view(a).NotExitedRefusal(*n)
 	}
 	return fmt.Sprintf(whyEnding, name)
 }
@@ -261,9 +273,11 @@ func (s *State) stopWords(run string) string {
 // its server. A session merely open in a TUI of yours is neither. Where attn
 // can't tell whether a turn goes on, it takes it that one does, for exitWait at
 // most, so resume isn't refused for good. Past exitWait it logs once what goes
-// on, with the pid where the agent's run has one, and resume says so. Callers
-// hold mu.
-func (s *State) stillExits(r store.Hosted, now time.Time) bool {
+// on, with the process's pid where attn is sure of it (ownProcess), and resume
+// says so. looked is when the look that found r so was taken, as time.Now
+// returned it: only time awake counts. Callers hold mu.
+func (s *State) stillExits(r store.Hosted, looked time.Time) bool {
+	now := stamp(looked)
 	a := s.agents[r.AgentID]
 	served := s.servedOnly(a)
 	unsure := served && a.activity == model.ActivityUnknown
@@ -272,8 +286,9 @@ func (s *State) stillExits(r store.Hosted, now time.Time) bool {
 	}
 	w, seen := s.exits[r.RunID]
 	if !seen {
-		w = exitWatch{since: now, harness: r.Harness}
+		w = exitWatch{harness: r.Harness}
 	}
+	waited := w.exiting.Since(looked)
 	switch {
 	case !unsure:
 		w.unsure = time.Time{}
@@ -286,19 +301,21 @@ func (s *State) stillExits(r store.Hosted, now time.Time) bool {
 		return false
 	}
 	switch {
-	case w.late || unsure || now.Sub(w.since) < exitWait:
+	case w.late || unsure || waited < exitWait:
 	case served:
 		w.late, w.served = true, true
 		s.log.Info("the turn of an agent you archived goes on in its harness's server; resume waits until it ends",
-			"agent", r.AgentID, "run", r.RunID, "harness", r.Harness, "waited", now.Sub(w.since).String())
+			"agent", r.AgentID, "run", r.RunID, "harness", r.Harness, "waited", waited.String())
 	default:
-		w.late = true
+		w.late, w.ended = true, s.endedProcess(r)
+		s.exits[r.RunID] = w // for ownProcess
 		about := []any{"agent", r.AgentID, "run", r.RunID}
-		if a.pid > 0 {
-			about = append(about, "pid", a.pid)
+		if pid, _, ok := s.processKey(a.rec.Host, s.ownProcess(a, r.RunID)); ok {
+			about = append(about, "pid", pid)
 		}
 		s.log.Warn("the "+model.HarnessWord(r.Harness)+" attn ended as you archived its agent hasn't exited; resume waits until it has",
-			append(about, "waited", now.Sub(w.since).String())...)
+			append(about, "waited", waited.String())...)
+		s.settle(true, now) // what Archived says of it
 	}
 	s.exits[r.RunID] = w
 	return true

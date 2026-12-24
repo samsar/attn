@@ -379,14 +379,19 @@ func (p *fakeProcesses) Usage(pid int) (platform.Usage, error) {
 	return platform.Usage{CPU: time.Second, Memory: 64 << 20}, nil
 }
 
-func (p *fakeProcesses) Start(pid int) (time.Time, error) {
+func (p *fakeProcesses) Info(pid int) (platform.Proc, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	proc, ok := p.procs[pid]
 	if !ok {
-		return time.Time{}, platform.ErrNoProcess
+		return platform.Proc{}, platform.ErrNoProcess
 	}
-	return proc.Start, nil
+	return proc, nil
+}
+
+func (p *fakeProcesses) Start(pid int) (time.Time, error) {
+	proc, err := p.Info(pid)
+	return proc.Start, err
 }
 
 func (*fakeProcesses) Args(int) ([]string, error) { return nil, platform.ErrNoProcess }

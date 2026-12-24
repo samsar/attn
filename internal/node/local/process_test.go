@@ -121,18 +121,23 @@ func (f *fakeProcesses) Usage(pid int) (platform.Usage, error) {
 	return f.usage[pid], nil
 }
 
-func (f *fakeProcesses) Start(pid int) (time.Time, error) {
+func (f *fakeProcesses) Info(pid int) (platform.Proc, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.errs[pid]; err != nil {
-		return time.Time{}, err
+		return platform.Proc{}, err
 	}
 	for _, p := range f.procs {
 		if p.PID == pid {
-			return p.Start, nil
+			return p, nil
 		}
 	}
-	return time.Time{}, platform.ErrNoProcess
+	return platform.Proc{}, platform.ErrNoProcess
+}
+
+func (f *fakeProcesses) Start(pid int) (time.Time, error) {
+	p, err := f.Info(pid)
+	return p.Start, err
 }
 
 func (f *fakeProcesses) ClockMoved() (time.Duration, error) {

@@ -512,7 +512,11 @@ func (m Model) onProposalAnswered(msg proposalAnsweredMsg) (tea.Model, tea.Cmd) 
 	default:
 		m.addToast(toastOK, "accepted: “"+msg.p.Title+"” → "+statusDone(msg))
 	}
-	return m, m.requestFetch()
+	cmds := []tea.Cmd{m.requestFetch()}
+	if res := msg.answer.Action; res != nil && res.Ending != "" {
+		cmds = append(cmds, m.watchExit(msg.p.Agent, res.Ending))
+	}
+	return m, tea.Batch(cmds...)
 }
 
 // statusDone is what an accepted status did, as a toast says it.

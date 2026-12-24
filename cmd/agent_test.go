@@ -368,6 +368,12 @@ func TestAgentShow(t *testing.T) {
 	if code := c.run("agent", "show", state.AgentID("local", "pid:2:2")); code != 0 || strings.Contains(c.stdout.String(), "process") {
 		t.Errorf("without a process: exit %d\n%s", code, c.stdout.String())
 	}
+	if code := c.run("agent", "drop", state.AgentID("local", "pid:2:2")); code != 0 {
+		t.Fatalf("drop: exit %d: %s", code, c.stderr.String())
+	}
+	if code := c.run("agent", "show", state.AgentID("local", "pid:2:2")); code != 0 || !strings.Contains(c.stdout.String(), "\nleft             you dropped it · session still open\n") {
+		t.Errorf("off the board: exit %d\n%s", code, c.stdout.String())
+	}
 	if code := c.run("agent", "show", "a-ffffffffffff"); code != exitFailure {
 		t.Errorf("an unknown agent: exit %d", code)
 	}

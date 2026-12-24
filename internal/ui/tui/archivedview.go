@@ -32,8 +32,10 @@ const (
 	// maxCardTextWidth caps the goal and done-when columns; the full text is in
 	// the agent view, and search reads it whole.
 	maxCardTextWidth = 40
-	// minArchivedTitle is the narrowest a title is cut to.
-	minArchivedTitle = 20
+	// minArchivedTitle is the narrowest a title is cut to, but for beside the
+	// command that ends a process, minTitleByCommand.
+	minArchivedTitle  = 20
+	minTitleByCommand = 8
 )
 
 // Labels of Archived's columns; no column is narrower than its label.
@@ -71,12 +73,19 @@ func (m Model) archivedTable() table[model.Agent] {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	held := slices.Concat(m.archived.all, v.Agents)
+	w, _ := m.bodySize()
+	w -= 5 // the box's edges, the selection's bar and a cell each side
+	// beside is the cells the title and how it left have where nothing else shows.
+	beside := w - tableGap
+	how := func(a model.Agent) string { return howLeftIn(a, beside-minArchivedTitle, beside-minTitleByCommand) }
+	unexited := slices.DeleteFunc(slices.Clone(held), func(a model.Agent) bool { return a.Left == nil || a.Left.NotExited == nil })
+	title := min(minArchivedTitle, max(minTitleByCommand, beside-widestHow(unexited, how)))
 	cols := []column[model.Agent]{
-		{header: titleLabel, width: flexFrom(minArchivedTitle), zen: true, name: true, cell: func(a model.Agent) string {
+		{header: titleLabel, width: flexFrom(title), zen: true, name: true, cell: func(a model.Agent) string {
 			return text.Render(ansi.Truncate(a.Title, maxTitleWidth, "…"))
 		}},
-		{header: howLabel, width: flexFrom(widestHow(held)), zen: true, cell: func(a model.Agent) string {
-			return m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " " + subtle.Render(howLeft(a))
+		{header: howLabel, width: flexFrom(widestHow(held, how)), zen: true, cell: func(a model.Agent) string {
+			return m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " " + subtle.Render(how(a))
 		}},
 		{header: folderLabel, width: fitUpTo(maxFolderWidth), zen: true, drop: 4, cell: func(a model.Agent) string { return subtle.Render(a.Folder) }},
 	}
@@ -102,8 +111,6 @@ func (m Model) archivedTable() table[model.Agent] {
 		t.counted = fmt.Sprintf("(%d of %d)", v.Matching, v.Total)
 		t.empty = "nothing archived matches “" + m.archived.search.words() + "”"
 	}
-	w, _ := m.bodySize()
-	w -= 5 // the box's edges, the selection's bar and a cell each side
 	if len(v.Agents) < v.Matching {
 		t.foot = append(t.foot, wrapped(lipgloss.NewStyle().Foreground(m.pal.faint), fmt.Sprintf("the %d most recent shown: / searches them all", len(v.Agents)), w)...)
 	}
@@ -113,12 +120,12 @@ func (m Model) archivedTable() table[model.Agent] {
 	return t
 }
 
-// widestHow is the widest how-it-left of agents, its glyph and space
-// included: a column at least so wide shows each whole.
-func widestHow(agents []model.Agent) int {
+// widestHow is the widest how-it-left of agents, as how words it, its glyph
+// and space included: a column at least so wide shows each whole.
+func widestHow(agents []model.Agent, how func(model.Agent) string) int {
 	w := len(howLabel)
 	for _, a := range agents {
-		w = max(w, lipgloss.Width(a.Display.Glyph)+1+lipgloss.Width(howLeft(a)))
+		w = max(w, lipgloss.Width(a.Display.Glyph)+1+lipgloss.Width(how(a)))
 	}
 	return w
 }
@@ -158,6 +165,23 @@ func howLeft(a model.Agent) string {
 		return words
 	}
 	return a.Display.Label
+}
+
+// howLeftIn is howLeft in w cells, its glyph's included. One whose process attn
+// ended and that hasn't exited says that alone where both don't fit, in most
+// cells, and leaves out the command that ends it where even that would be cut:
+// part of a pid is another process's.
+func howLeftIn(a model.Agent, w, most int) string {
+	words, glyph := howLeft(a), lipgloss.Width(a.Display.Glyph)+1
+	if a.Left == nil || a.Left.NotExited == nil || glyph+lipgloss.Width(words) <= w {
+		return words
+	}
+	n := *a.Left.NotExited
+	if alone := a.NotExitedLeft(n); glyph+lipgloss.Width(alone) <= most {
+		return alone
+	}
+	n.PID = 0
+	return a.NotExitedLeft(n)
 }
 
 // ── The Archived view's bands ───────────────────────────────────────────

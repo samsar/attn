@@ -401,7 +401,13 @@ func (s *Server) resumeEarlier(ctx context.Context, key, agent string, env []str
 		return err
 	case !ok:
 		// Its Claude runs on still: ending the desk running for it would leave
-		// none.
+		// none. The chief's view says this until you ask again, by when a pid may
+		// be another process's, so it says where to find how to end one that
+		// doesn't exit.
+		s.lookAtUnexited(ctx)
+		if s.opts.State.NotExited(agent) != "" {
+			return &chief.Refusal{Reason: "attn ended that desk's Claude, but it hasn't exited; attn agent show " + agent + " says how to end it"}
+		}
 		return &chief.Refusal{Reason: "that desk's Claude hasn't ended yet: ask again in a moment"}
 	case !res.New:
 		return nil

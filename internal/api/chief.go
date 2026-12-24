@@ -217,6 +217,13 @@ func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http
 		return
 	case !ok || !res.New:
 		// Its process lives, or a resume under key was already taken.
+		s.lookAtUnexited(ctx)
+		if why := s.opts.State.NotExited(id); !ok && why != "" {
+			s.chiefNotStarted(causeCantResume)
+			// The command that ends it goes last, to be copied by itself.
+			writeProblem(w, r, http.StatusConflict, problemCantResume, "attn chief --new begins another; this one can't be resumed: "+why)
+			return
+		}
 		s.answerChief(w, r, http.StatusOK)
 		return
 	}

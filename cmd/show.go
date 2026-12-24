@@ -97,6 +97,9 @@ func printShown(w io.Writer, s shown, now time.Time) error {
 	fmt.Fprintf(tw, "title\t%s%s\n", titleWords(a), writtenWords(s.Card.Title.Written, now))
 	fmt.Fprintf(tw, "detail\t%s\n", a.Detail)
 	fmt.Fprintf(tw, "in state\t%s · age %s\n", model.FormatSince(now.Sub(a.Since)), model.FormatSince(now.Sub(a.CreatedAt)))
+	if left := a.LeftWords(); left != "" {
+		fmt.Fprintf(tw, "left\t%s\n", left)
+	}
 	printCard(tw, s.Card, now)
 	if s.FactsError != "" {
 		fmt.Fprintf(tw, "since\tcan't read what its conversation says since you looked: %s\n", s.FactsError)

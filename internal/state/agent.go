@@ -24,7 +24,7 @@ func (s *State) Agent(id string) (model.AgentDetail, error) {
 	if err != nil {
 		return model.AgentDetail{}, fmt.Errorf("read the conversations of %s: %w", id, err)
 	}
-	d := model.AgentDetail{Agent: s.view(a), Conversations: len(sessions)}
+	d := model.AgentDetail{Agent: s.leftView(a), Conversations: len(sessions)}
 	if i := slices.IndexFunc(sessions, func(c store.Conversation) bool { return c.SessionID == a.rec.SessionID }); a.rec.SessionID != "" && i >= 0 {
 		d.Conversation = i + 1
 	}

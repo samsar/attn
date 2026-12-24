@@ -523,6 +523,50 @@ func TestRunOf(t *testing.T) {
 	}
 }
 
+// A process attn ended that hasn't exited is said to be there, by every tool
+// that says how its agent left, and never named: neither its pid nor the
+// command that ends it reaches a model, nor that of one attn may be ending
+// while nothing says yet whether it has exited.
+func TestAProcessThatHasntExitedIsntNamed(t *testing.T) {
+	const id, pid = "a-0000000000d4", 987654
+	for _, tt := range []struct {
+		name string
+		n    *model.NotExited
+		says string
+	}{
+		{"named to you", &model.NotExited{PID: pid}, "you marked it done · its OpenCode hasn't exited"},
+		{"its host silent", &model.NotExited{Unsure: model.UnsureHost}, "you marked it done · its OpenCode may still run: box isn't answering"},
+		{"nothing told yet", nil, "you marked it done · session still open"},
+	} {
+		r := fixture()
+		d := r.agents[id]
+		d.Agent.Activity, d.Agent.PID, d.Agent.Host = model.ActivityNeedsYou, pid, "box"
+		d.Agent.Left = &model.Left{How: d.Agent.Left.How, At: d.Agent.Left.At, NotExited: tt.n}
+		r.agents[id], r.archived.Agents = d, []model.Agent{d.Agent}
+		cs := connect(t, r, "")
+		for _, c := range []struct {
+			tool string
+			args map[string]any
+		}{{"agent", map[string]any{"id": id}}, {"archived", map[string]any{"search": "go"}}} {
+			res := call(t, cs, c.tool, c.args)
+			structured, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := textOfResult(t, res) + string(structured)
+			if res.IsError || strings.Count(said, tt.says) != 2 {
+				t.Errorf("%s, %s: want %q in its text and its content:\n%s", c.tool, tt.name, tt.says, said)
+			}
+			if strings.Contains(said, "987654") || strings.Contains(said, "kill") {
+				t.Errorf("%s, %s: it names the process:\n%s", c.tool, tt.name, said)
+			}
+		}
+		if tt.n != nil && tt.n.PID != 0 && d.Agent.Left.NotExited.PID != pid {
+			t.Error("the daemon's answer was changed")
+		}
+	}
+}
+
 // changes_since with after 0 reads from the log's start, as an answer's
 // through says to while the log is empty: after 0 differs from absent.
 func TestChangesSinceTheStart(t *testing.T) {

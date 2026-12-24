@@ -97,6 +97,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.followMove(msg.follow)
 	case reattachedMsg:
 		return m.onReattached(msg)
+	case exitLookMsg:
+		return m, m.lookAtExit(msg.watch)
+	case exitSeenMsg:
+		return m.onExitSeen(msg)
 	case proposalAnsweredMsg:
 		return m.onProposalAnswered(msg)
 	case actedMsg:
@@ -602,7 +606,6 @@ func takeAction(ctx context.Context, api API, action model.Action, a model.Agent
 // onActed toasts what an action did; the watch stream brings the board up to
 // date.
 func (m Model) onActed(msg actedMsg) (tea.Model, tea.Cmd) {
-	title := "“" + msg.agent.Title + "”"
 	if apiErr, ok := errors.AsType[*client.APIError](msg.err); ok {
 		switch apiErr.Problem.Type {
 		case model.ProblemProcessEnded:
@@ -612,7 +615,7 @@ func (m Model) onActed(msg actedMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if msg.err != nil {
-		m.addToast(toastErr, fmt.Sprintf("%s %s: %s", strings.ToLower(msg.action.Label), title, cleanErr(msg.err)))
+		m.addErrToast(strings.ToLower(msg.action.Label)+" ", msg.agent, cleanErr(msg.err))
 		return m, nil
 	}
 	cmd := m.sayActed(msg)
@@ -632,6 +635,7 @@ func (m *Model) sayActed(msg actedMsg) tea.Cmd {
 		m.addToast(toastOK, "saved the card of “"+a.Title+"”")
 	case msg.res.Ending != "":
 		m.addToast(toastOK, title+" → "+shown(a)+"; attn is ending its "+m.harnessWord(msg.agent))
+		return m.watchExit(msg.agent.ID, msg.res.Ending)
 	case msg.res.Change == 0:
 		m.addToast(toastInfo, title+" is "+shown(a)+" already")
 	case msg.req.Process == model.ProcessKeep:

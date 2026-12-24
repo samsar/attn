@@ -192,7 +192,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		if !ok || a.run == "" || n.run != a.run {
 			continue
 		}
-		a.pid, a.tty, a.terminal, a.terminalID, a.runID = n.pid, n.tty, n.terminal, n.terminalID, n.runID
+		a.pid, a.process, a.tty, a.terminal, a.terminalID, a.runID = n.pid, n.process, n.tty, n.terminal, n.terminalID, n.runID
 		a.attached, a.attachedIn, a.shownBy, a.tab = n.attached, n.attachedIn, n.shownBy, n.tab
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
@@ -465,7 +465,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	}
 	observed := s.observes(rec)
 	a := agent{
-		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
+		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, process: processOf(r), tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
 		shownBy: shownByOf(r.Pane), tab: tabOf(r),
 		context: r.Conversation.Context, model: r.Conversation.Model, spent: spentOf(r), spends: r.Conversation.Spent != nil, version: r.Version,
 		activity: r.Activity, because: r.Because, background: r.Background, work: r.Work, shellLeft: r.ShellLeft, detail: r.Detail,
@@ -715,7 +715,7 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	if !s.notePending(a.rec.ID, a.runID) {
 		delete(s.notes, a.rec.ID)
 	}
-	a.run, a.pane, a.startedBy, a.started, a.pid = "", "", "", time.Time{}, 0
+	a.run, a.pane, a.startedBy, a.started, a.pid, a.process = "", "", "", time.Time{}, 0, ""
 	a.tty, a.terminal, a.terminalID, a.runID, a.attached, a.attachedIn, a.shownBy, a.tab = "", "", "", "", false, "", model.ShownBy{}, model.Tab{}
 	a.pending, a.context, a.model, a.spent, a.spends, a.version = model.Pending{}, node.Context{}, "", model.Spent{}, false, ""
 	a.activity, a.because, a.background, a.work, a.shellLeft, a.detail, a.since = model.ActivityEnded, "", false, model.WorkCounts{}, false, detailEnded, now
