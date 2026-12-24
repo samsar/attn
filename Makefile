@@ -87,6 +87,10 @@ test:
 	$(GO) test -race -count=1 -timeout=$(TEST_TIMEOUT) -tags=attnfake -run='^TestProvidersBuiltIn$$' ./internal/api
 
 ## test-e2e: run the end-to-end test (builds attn, drives it against a fake claude)
+# HOME is a folder of the tests' own. An attn they start where a harness's
+# folder (~/.claude, ~/.codex, OpenCode's, or where your variables put them) is
+# yours ends at once and fails its test; build one with goBuild there, never
+# with go build.
 .PHONY: test-e2e
 test-e2e:
 	$(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e ./test/e2e/...

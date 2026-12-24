@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/adapter/realhome"
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
@@ -62,8 +64,10 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("ATTN_HOME", filepath.Join(dir, "h")); err != nil {
 		panic(err)
 	}
-	// Likewise OpenCode's config and database, and Codex's home, which install,
-	// uninstall and doctor touch.
+	// Likewise every harness's things, which install, uninstall and doctor touch.
+	if err := adaptertest.Elsewhere(filepath.Join(dir, "user")); err != nil {
+		panic(err)
+	}
 	for name, path := range map[string]string{
 		"OPENCODE_CONFIG_DIR": filepath.Join(dir, "opencode-config"),
 		"OPENCODE_DB":         filepath.Join(dir, "opencode-data", "opencode.db"),
@@ -259,6 +263,9 @@ func (f *fakeTmux) BoardCommand(_ context.Context, id string, setting model.Stat
 var tmux38 = tmux.Binary{Path: "/opt/homebrew/Cellar/tmux/3.8/bin/tmux", Version: tmux.Version{Major: 3, Minor: 8, Name: "3.8"}}
 
 func (c *testCLI) deps() deps {
+	if err := realhome.Check(os.Getenv); err != nil {
+		panic(fmt.Sprintf("a test would have attn read or write in a harness's folder: %v", err))
+	}
 	return deps{
 		ensureDaemon: func(_ context.Context, h home.Home) (daemon.Upgrade, error) {
 			c.ensured++

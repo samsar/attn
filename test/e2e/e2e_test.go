@@ -10,6 +10,7 @@ package e2e
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
@@ -105,6 +107,18 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	// Every harness's things are in a home of the tests' own, those that no
+	// variable moves too. An attn that finds one in yours refuses to run (goBuild).
+	homeDir, err := os.MkdirTemp("", "attn-e2e-home")
+	if err != nil {
+		panic(err)
+	}
+	if err := moveHome(homeDir); err != nil {
+		panic(err)
+	}
+	if refusals, err = os.MkdirTemp("", "attn-e2e-refused"); err != nil {
+		panic(err)
+	}
 	// Likewise OpenCode's config and database, and Codex's home, which install,
 	// uninstall, doctor and a daemon that runs them touch.
 	ocDir, err := os.MkdirTemp("", "attn-e2e-opencode")
@@ -130,10 +144,39 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	code := m.Run()
+	if left := refusedSince(); left != "" {
+		fmt.Fprintf(os.Stderr, "once the test that built it was over:\n%s", left)
+		code = 1
+	}
+	os.RemoveAll(refusals)
 	os.RemoveAll(filepath.Dir(shell))
 	os.RemoveAll(ocDir)
+	os.RemoveAll(homeDir)
 	removeLinuxClaudes()
 	os.Exit(code)
+}
+
+// moveHome makes dir the tests' HOME, with no variable left that names a folder
+// of a harness's. go and docker, which the tests run too, still find their own
+// things in yours.
+func moveHome(dir string) error {
+	names := []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOENV"}
+	out, err := exec.Command("go", append([]string{"env"}, names...)...).Output()
+	if err != nil {
+		return fmt.Errorf("find where go keeps its things: %w", err)
+	}
+	values := strings.Split(string(out), "\n")
+	for i, name := range names {
+		if err := os.Setenv(name, values[i]); err != nil {
+			return err
+		}
+	}
+	if yours, err := os.UserHomeDir(); err == nil && os.Getenv("DOCKER_CONFIG") == "" {
+		if err := os.Setenv("DOCKER_CONFIG", filepath.Join(yours, ".docker")); err != nil {
+			return err
+		}
+	}
+	return adaptertest.Elsewhere(dir)
 }
 
 // writeLoginShell writes a stand-in login shell: started as attn starts
@@ -569,10 +612,66 @@ func TestUpgrade(t *testing.T) {
 func buildVersion(t *testing.T, path, version, launchctl string) {
 	t.Helper()
 	ldflags := "-X github.com/samsar/attn/internal/version.Version=" + version + " -X github.com/samsar/attn/cmd.launchctl=" + launchctl
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", path, "-ldflags", ldflags, "github.com/samsar/attn")
+	goBuild(t, path, "", ldflags)
+}
+
+// goBuild builds the attn that a test runs on this machine, at path, with the
+// build tags tags, none where empty. It refuses to run where a harness's folder
+// is your own (main_e2e.go), and a test in which it did fails, however it was
+// started. An attn built for Linux, to run in a container, has a home of its own
+// there and doesn't refuse.
+func goBuild(t *testing.T, path, tags, ldflags string) {
+	t.Helper()
+	ldflags = fmt.Sprintf("%s -X 'main.refusedNote=%s'", ldflags, refusedNote(path))
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", strings.TrimSuffix("e2e,"+tags, ","), "-o", path, "-ldflags", ldflags, "github.com/samsar/attn")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build attn %s: %v\n%s", version, err, out)
+		t.Fatalf("build attn: %v\n%s", err, out)
 	}
+	t.Cleanup(func() {
+		if why := refusal(t, path); why != "" {
+			t.Error(why)
+		}
+	})
+}
+
+// refusals is the folder where each attn that goBuild built says why it refused
+// to run, in a file of its own (refusedNote).
+var refusals string
+
+func refusedNote(path string) string {
+	return filepath.Join(refusals, fmt.Sprintf("%x", sha256.Sum256([]byte(path))))
+}
+
+// refusal is why the attn that goBuild built at path last refused to run, "" where
+// it hasn't since this was asked.
+func refusal(t *testing.T, path string) string {
+	t.Helper()
+	why, err := os.ReadFile(refusedNote(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err := errors.Join(err, os.Remove(refusedNote(path))); err != nil {
+		t.Fatal(err)
+	}
+	return string(why)
+}
+
+// refusedSince is what no test has asked for: why an attn that outlived its test
+// refused to run.
+func refusedSince() string {
+	notes, err := os.ReadDir(refusals)
+	if err != nil {
+		return err.Error() + "\n"
+	}
+	var out strings.Builder
+	for _, n := range notes {
+		why, err := os.ReadFile(filepath.Join(refusals, n.Name()))
+		if err != nil {
+			why = []byte(err.Error() + "\n")
+		}
+		out.Write(why)
+	}
+	return out.String()
 }
 
 // fakeLaunchctl writes a launchctl that records each call and answers as
@@ -629,10 +728,7 @@ func buildAttn(t *testing.T) string {
 func buildAttnTagged(t *testing.T, tags string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "attn")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", tags, "-o", bin, "github.com/samsar/attn")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build attn: %v\n%s", err, out)
-	}
+	goBuild(t, bin, tags, "")
 	return bin
 }
 

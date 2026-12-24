@@ -696,10 +696,7 @@ func copyAs(t *testing.T, src, dir, name string) string {
 
 func build(t *testing.T, path, ldflags string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", path, "-ldflags", ldflags, "github.com/samsar/attn")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build attn: %v\n%s", err, out)
-	}
+	goBuild(t, path, "", ldflags)
 }
 
 // shortDir is a directory short enough to hold a socket's path, removed
@@ -723,18 +720,52 @@ func ttyOf(t *testing.T, pid int) string {
 	return p.TTY
 }
 
-func readCalls(t *testing.T, dir string) []osaCall {
+// recordedArgs is the arguments of each call of a fake in dir that recorded them
+// as fakeOsascript does, in the file name. Only a line that has its end counts:
+// sh writes a long one in pieces (macOS's, 1024 bytes at a time).
+func recordedArgs(t *testing.T, dir, name string) [][]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, callsName))
+	b, err := os.ReadFile(filepath.Join(dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls []osaCall
+	var calls [][]string
 	for line := range strings.Lines(string(b)) {
-		args := strings.Split(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\x1f"), "\x1f")
+		if whole, ok := strings.CutSuffix(line, "\n"); ok {
+			calls = append(calls, strings.Split(strings.TrimSuffix(whole, "\x1f"), "\x1f"))
+		}
+	}
+	return calls
+}
+
+// A fake's record is read as it is written: a call counts once all of it is there.
+func TestACallHalfWrittenDoesntCount(t *testing.T) {
+	dir := t.TempDir()
+	const whole = "-e\x1fon run argv\x1f-e\x1fend run\x1f/dev/ttys001\x1f"
+	for _, half := range []string{"", "-e\x1f", whole} {
+		for _, name := range []string{callsName, rexCallsName} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(whole+"\n"+half), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls := readCalls(t, dir); len(calls) != 1 || calls[0].Source != "on run argv\nend run" || !slices.Equal(calls[0].Args, []string{"/dev/ttys001"}) {
+			t.Errorf("osascript's calls, with %q of the next: %q", half, calls)
+		}
+		if calls := readRexCalls(t, dir); len(calls) != 1 || len(calls[0]) != 5 {
+			t.Errorf("rex's calls, with %q of the next: %q", half, calls)
+		}
+	}
+}
+
+// readCalls is every call of the fake osascript in dir so far.
+func readCalls(t *testing.T, dir string) []osaCall {
+	t.Helper()
+	recorded := recordedArgs(t, dir, callsName)
+	calls := make([]osaCall, 0, len(recorded))
+	for _, args := range recorded {
 		var source []string
 		for len(args) >= 2 && args[0] == "-e" {
 			source, args = append(source, args[1]), args[2:]

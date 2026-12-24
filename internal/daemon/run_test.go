@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/executable"
@@ -59,7 +60,19 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeNodeEnv) != "" {
 		os.Exit(runFakeNode())
 	}
-	os.Exit(m.Run())
+	// Every harness's things are in a home of the tests' own.
+	dir, err := os.MkdirTemp("", "attn-daemon")
+	if err != nil {
+		panic(err)
+	}
+	if err := adaptertest.Elsewhere(dir); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(code)
 }
 
 func runFakeDaemon(mode string) int {

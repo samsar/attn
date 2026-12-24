@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,18 +171,7 @@ func TestEnterInRex(t *testing.T) {
 // arguments.
 func readRexCalls(t *testing.T, dir string) [][]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, rexCallsName))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var calls [][]string
-	for line := range strings.Lines(string(b)) {
-		calls = append(calls, strings.Split(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\x1f"), "\x1f"))
-	}
-	return calls
+	return recordedArgs(t, dir, rexCallsName)
 }
 
 // showTab is the call that has Rex's app show window, a tab of the board's

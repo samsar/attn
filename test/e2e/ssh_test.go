@@ -554,15 +554,12 @@ func (s *sshBox) build(t *testing.T, version, date string) {
 	t.Helper()
 	x := "-X github.com/samsar/attn/internal/version."
 	ldflags := x + "Version=" + version + " " + x + "Commit=e2e1234 " + x + "Date=" + date
-	mac := exec.CommandContext(t.Context(), "go", "build", "-o", s.bin, "-tags", s.tags, "-ldflags", ldflags+" -X github.com/samsar/attn/cmd.launchctl="+s.launchctl,
-		"github.com/samsar/attn")
 	linux := exec.CommandContext(t.Context(), "go", "build", "-o", s.linux, "-tags", s.tags, "-ldflags", ldflags, "github.com/samsar/attn")
 	linux.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+s.arch, "CGO_ENABLED=0")
-	for _, cmd := range []*exec.Cmd{linux, mac} {
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", version, err, out)
-		}
+	if out, err := linux.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", version, err, out)
 	}
+	goBuild(t, s.bin, s.tags, ldflags+" -X github.com/samsar/attn/cmd.launchctl="+s.launchctl)
 }
 
 func (s *sshBox) attn(t *testing.T, args ...string) (string, int) {
