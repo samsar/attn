@@ -51,8 +51,9 @@ const (
 const exitWait = 70 * time.Second
 
 // exitWatch is when judging first found a stopped run whose Claude attn ends
-// still exiting, or a served harness's turn going on, which served says,
-// whether the log has said it took longer than exitWait, and its harness.
+// still exiting, or a served harness's session going on without it, whether
+// the log has said it took longer than exitWait, which of the two it said
+// (served), and its harness.
 type exitWatch struct {
 	since        time.Time
 	late, served bool
@@ -86,6 +87,13 @@ func busy(a agent) string {
 		return "has a dialog open"
 	}
 	return ""
+}
+
+// turnGoesOn reports whether a's turn hasn't ended: it runs, or waits for your
+// approval or answer. An unknown activity tells neither, so it is no reason to
+// say one goes on.
+func turnGoesOn(a agent) bool {
+	return a.activity != model.ActivityUnknown && busy(a) != ""
 }
 
 // busyOf returns what a's view says of it, as busy, only for a hosted agent
@@ -227,7 +235,7 @@ func (s *State) stopWords(run string) string {
 	switch {
 	case !s.hosted[run].Ending:
 		return whyStopping
-	case a.run != "" && s.servedOnly(a):
+	case a.run != "" && s.servedOnly(a) && turnGoesOn(a):
 		return fmt.Sprintf(whyTurnGoesOn, name)
 	case s.exits[run].late && a.pid > 0:
 		return fmt.Sprintf(whyNotExited, name, a.pid)
@@ -236,25 +244,30 @@ func (s *State) stopWords(run string) string {
 }
 
 // stillExits notes that r's Claude, which attn ends, is still exiting, or,
-// for a served harness, that its session's turn goes on in its server; past
-// exitWait it logs that once, with a Claude's pid, and resume says so.
-// Callers hold mu.
+// for a served harness whose TUI has gone, that its session's turn goes on in
+// its server; past exitWait it logs that once, with its pid where the agent's
+// run has one, and resume says so. Callers hold mu.
 func (s *State) stillExits(r store.Hosted, now time.Time) {
 	w, seen := s.exits[r.RunID]
+	a := s.agents[r.AgentID]
 	switch {
 	case !seen:
-		s.exits[r.RunID] = exitWatch{since: now, served: s.harnessCan(r.Harness, model.CapServed), harness: r.Harness}
+		s.exits[r.RunID] = exitWatch{since: now, harness: r.Harness}
 	case w.late || now.Sub(w.since) < exitWait:
-	case w.served:
-		w.late = true
+	case s.servedOnly(a):
+		w.late, w.served = true, true
 		s.exits[r.RunID] = w
 		s.log.Info("the turn of an agent you archived goes on in its harness's server; resume waits until it ends",
 			"agent", r.AgentID, "run", r.RunID, "harness", r.Harness, "waited", now.Sub(w.since).String())
 	default:
 		w.late = true
 		s.exits[r.RunID] = w
+		about := []any{"agent", r.AgentID, "run", r.RunID}
+		if a.pid > 0 {
+			about = append(about, "pid", a.pid)
+		}
 		s.log.Warn("the "+model.HarnessWord(r.Harness)+" attn ended as you archived its agent hasn't exited; resume waits until it has",
-			"agent", r.AgentID, "run", r.RunID, "pid", s.agents[r.AgentID].pid, "waited", now.Sub(w.since).String())
+			append(about, "waited", now.Sub(w.since).String())...)
 	}
 }
 

@@ -727,7 +727,78 @@ func TestATurnGoesOnAfterDone(t *testing.T) {
 				!strings.Contains(logs, "the turn of an agent you archived goes on in its harness's server") || strings.Contains(logs, "hasn't exited") {
 				t.Errorf("logs:\n%s", logs)
 			}
+			f.Apply(node.Snapshot{Exits: map[string]model.Exit{bg.Key: model.ExitOnPurpose}, Health: openCodeObserved}, t0.Add(2*exitWait))
+			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*exitWait))
+			if logs := f.logs.String(); !strings.Contains(logs, "that went on in its harness's server has ended") {
+				t.Errorf("the log once its turn ended:\n%s", logs)
+			}
 		})
+	}
+}
+
+// An OpenCode agent whose TUI attn ended, its session still shown, no longer
+// in attn's tmux: resume says its turn goes on only while that turn hasn't
+// ended, running or waiting on you, and otherwise that attn is ending it.
+func TestResumeOnceAttnEndedItsTUI(t *testing.T) {
+	const goesOn = "its turn goes on in OpenCode's server: try again once it ends"
+	ending := fmt.Sprintf(whyEnding, "OpenCode")
+	for _, tt := range []struct {
+		name     string
+		activity model.Activity
+		because  model.Because
+		want     string
+	}{
+		{"its turn done", model.ActivityNeedsYou, model.BecauseTurnDone, ending},
+		{"its turn failed", model.ActivityNeedsYou, model.BecauseError, ending},
+		{"working", model.ActivityRunning, "", goesOn},
+		{"waiting for your approval", model.ActivityNeedsYou, model.BecauseApproval, goesOn},
+		{"asking you a question", model.ActivityNeedsYou, model.BecauseQuestion, goesOn},
+		{"unknown", model.ActivityUnknown, "", ending},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := openCodeFixture(t)
+			r := hostedOpenCode(t, f, "r-000000000001", "ses_a", tt.activity)
+			r.Because = tt.because
+			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+			f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+			id := AgentID("local", r.Key)
+			if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd}, nextKey(), t0.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			r.Pane, r.TTY, r.Terminal, r.RunID = node.Pane{}, "", "", ""
+			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0.Add(2*time.Second))
+			f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Second))
+			if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(3*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != tt.want {
+				t.Errorf("resume: %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// A hosted OpenCode TUI attn ended at its prompt that hasn't exited after
+// exitWait: no turn goes on, so the log says it hasn't exited, then that it
+// has, never that its turn went on in OpenCode's server.
+func TestAnOpenCodeTUISlowToExit(t *testing.T) {
+	f := openCodeFixture(t)
+	r := hostedOpenCode(t, f, "r-000000000001", "ses_a", model.ActivityNeedsYou)
+	r.Because = model.BecauseTurnDone
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: openCodeObserved}, t0)
+	f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{"r-000000000001"}}, t0)
+	id := AgentID("local", r.Key)
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	stopped := t0.Add(2 * time.Second)
+	f.JudgeHosting(node.Hosting{Server: server1}, stopped)
+	f.JudgeHosting(node.Hosting{Server: server1}, stopped.Add(exitWait))
+	const late = "the OpenCode attn ended as you archived its agent hasn't exited"
+	if logs := f.logs.String(); strings.Count(logs, late) != 1 || strings.Contains(logs, `"pid":0`) {
+		t.Errorf("the log, want it saying once that its TUI hasn't exited, with no pid:\n%s", logs)
+	}
+	f.Apply(node.Snapshot{Exits: map[string]model.Exit{r.Key: model.ExitOnPurpose}, Health: openCodeObserved}, stopped.Add(2*exitWait))
+	f.JudgeHosting(node.Hosting{Server: server1}, stopped.Add(2*exitWait))
+	if logs := f.logs.String(); !strings.Contains(logs, "the OpenCode attn ended that hadn't exited has") || strings.Contains(logs, "in its harness's server") {
+		t.Errorf("the log once it exited:\n%s", logs)
 	}
 }
 

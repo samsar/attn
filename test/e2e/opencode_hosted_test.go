@@ -458,6 +458,15 @@ func TestOpenCodeHosted(t *testing.T) {
 		t.Helper()
 		write(t, db, fmt.Sprintf("UPDATE session_v2 SET time_suspended = NULL, time_idle = %d, idle_outcome = 'succeeded' WHERE id = '%s'", time.Now().UnixMilli(), session))
 		server.hand("event", ocEvent(fmt.Sprintf("evt_%d", time.Now().UnixNano()), "session.execution.succeeded", time.Now(), `{"sessionID":"`+session+`"}`))
+		// Read by its id, since a dropped agent is off the board. Until attn
+		// has seen the turn end, resume is refused as one that goes on.
+		waitUntil(t, "its turn to end", func() bool {
+			var d model.AgentDetail
+			if err := json.Unmarshal(get(t, h, "/v1/agents/"+id), &d); err != nil {
+				t.Fatal(err)
+			}
+			return d.Agent.Activity != model.ActivityRunning
+		})
 	}
 
 	// X with e while it works stops its turn in OpenCode's server, then ends
