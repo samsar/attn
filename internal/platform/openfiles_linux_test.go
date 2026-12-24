@@ -45,7 +45,10 @@ func TestOpenFilesOfAProcessTurnedPrivateMidway(t *testing.T) {
 // Beside the name of a file since deleted, Linux's " (deleted)" can make one
 // longer than any there can be.
 func TestOpenFilesOfADeletedLongName(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	kept := make([]*os.File, 0, 2)
 	for _, name := range []string{strings.Repeat("n", 255), "kept"} {
 		f, err := os.Create(filepath.Join(dir, name))

@@ -60,7 +60,7 @@ type vnodeFDInfoWithPath struct {
 // another has been made at its path or it has a second name elsewhere, and so
 // is one in a folder this user may not enter. macOS keeps one path a file:
 // of one with several names, it can be the one removed, and the file is left
-// out. So is one whose path is over 1024 bytes, which macOS doesn't give.
+// out. So is one whose path is over 1023 bytes, which macOS doesn't give.
 //
 // Whatever else keeps a file from being looked at is an error, never a shorter
 // list: one file on a volume that no longer answers, or that macOS's privacy

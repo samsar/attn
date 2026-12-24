@@ -7,9 +7,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 const helperReady = "ready"
@@ -32,6 +36,7 @@ func startHelper(t *testing.T, program, how string) helper {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd.Stderr = t.Output()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +89,40 @@ func TestHelperProcess(t *testing.T) {
 	if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// longestPath is how long a path this system gives at most.
+func longestPath() int {
+	if runtime.GOOS == "darwin" {
+		return 1023
+	}
+	return 4095
+}
+
+// deepFolder makes folders in dir until their path is longer than longest, and
+// returns a descriptor of the last.
+func deepFolder(t *testing.T, dir string, longest int) int {
+	t.Helper()
+	fd, err := unix.Open(dir, unix.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("d", 250)
+	for range longest/len(name) + 1 {
+		if err := unix.Mkdirat(fd, name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		next, err := unix.Openat(fd, name, unix.O_RDONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Close(fd); err != nil {
+			t.Fatal(err)
+		}
+		fd = next
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	return fd
 }
 
 // waitUntilEnded returns once the child pid has exited, leaving it to be

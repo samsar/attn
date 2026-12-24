@@ -10,9 +10,12 @@ import (
 var (
 	// ErrNoProcess means no process has the pid.
 	ErrNoProcess = errors.New("no such process")
-	// ErrNotPermitted means the process is another user's, whose arguments
-	// and environment attn never reads.
-	ErrNotPermitted = errors.New("another user's process")
+	// ErrNotPermitted means this user may not look into the process, or not
+	// signal it, as when it is another user's. It can be this user's own too:
+	// on Linux one under another primary group, with a capability of its own,
+	// or that keeps itself private, and on macOS one that holds a file open
+	// that the privacy settings keep from attn.
+	ErrNotPermitted = errors.New("a process this user has no permission for")
 	// ErrArgsOverwritten means the process wrote a title over its arguments
 	// in kernel memory, as node does when a script sets process.title, so
 	// they are lost.

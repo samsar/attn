@@ -27,7 +27,9 @@ func lookErr(pid int, err error) error {
 }
 
 // hasEnded reports whether pid is gone, or has begun to end. What was read of
-// a process before this says no was read of one still whole.
+// a process before this says no was read of one still whole, but for one that
+// was running a new program from another thread than its first: for a moment
+// that has no files open.
 //
 // The flag it goes by is that of the process's first thread alone. A live
 // process whose first thread has ended reads as ending for as long as its

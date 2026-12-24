@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // OpenFiles lists what a process holds open now, as it is open, by the path
@@ -171,6 +173,32 @@ func TestOpenFilesOfAProcessWithMany(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(files, func(f OpenFile) bool { return filepath.Base(f.Path) != "many" })); n != many {
 		t.Errorf("listed %d of %d", n, many)
+	}
+}
+
+// A file whose path is longer than the system gives is left out, and no other.
+func TestOpenFilesAtAPathTooLong(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Openat(deepFolder(t, dir, longestPath()), "deep", unix.O_RDWR|unix.O_CREAT, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	f, err := os.Create(filepath.Join(dir, "kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	files, err := OpenFiles(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = slices.DeleteFunc(files, func(f OpenFile) bool { return !strings.HasPrefix(f.Path, dir) })
+	if want := []OpenFile{{Path: f.Name(), Write: true}}; !slices.Equal(files, want) {
+		t.Errorf("listed %d files, want the one with a path", len(files))
 	}
 }
 

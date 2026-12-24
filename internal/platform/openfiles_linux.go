@@ -8,19 +8,25 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"syscall"
 )
 
 // OpenFiles lists the regular files pid holds open, in descriptor order, one
 // entry for each descriptor. A file is listed only while the path the system
 // gives for it leads to that very file: one deleted since is left out, though
 // another has been made at its path or it has a second name elsewhere, and so
-// is one in a folder this user may not enter.
+// is one in a folder this user may not enter, or one whose path is over 4095
+// bytes, which Linux doesn't give.
 //
 // Whatever else keeps a file from being looked at is an error, never a shorter
 // list: one file on a volume that no longer answers fails the whole call. A
 // process this user may not look into is ErrNotPermitted; one that is gone, or
-// ends meanwhile, ErrNoProcess. A live one can now and then read as gone
-// (hasEnded), so a caller shouldn't take one ErrNoProcess as final.
+// ends meanwhile, ErrNoProcess. A live one that runs a new program from
+// another thread than its first can for a moment read as gone, as one with
+// nothing open, or as one this user may not look into. So a caller shouldn't
+// take one ErrNoProcess, one ErrNotPermitted or one empty list as final. One
+// whose first thread has ended reads as gone at every look, for as long as its
+// others run (hasEnded).
 //
 // It asks each file's volume about it, so it can block for as long as one of
 // them is stalled, a network mount above all, and can't be cancelled. A caller
@@ -81,6 +87,9 @@ func openAmong(pid int, fds []int) ([]OpenFile, error) {
 // leads to a regular file that is where the link says.
 func openFile(link string) (OpenFile, bool, error) {
 	path, err := os.Readlink(link)
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return OpenFile{}, false, nil
+	}
 	if err != nil {
 		return OpenFile{}, false, err
 	}
