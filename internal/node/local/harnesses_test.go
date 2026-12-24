@@ -33,11 +33,14 @@ type plugin struct {
 	runs      []node.Run
 	queue     []error
 	exits     map[string]model.Exit
+	stopped   map[string]time.Time
 	parents   map[string]string
 	shown     map[string]bool
 	server    tree
 	installed bool
 	waiting   string
+	unsure    string
+	unseen    bool
 	reports   int
 	calls     int
 }
@@ -63,7 +66,7 @@ func (p *plugin) Observe(context.Context) (harness.Observation, error) {
 	}
 	exits := p.exits
 	p.exits = nil
-	return harness.Observation{Runs: runs, Path: "/opt/test/plugin", Exits: exits}, nil
+	return harness.Observation{Runs: runs, Path: "/opt/test/plugin", Exits: exits, Stopped: p.stopped, Unseen: p.unseen}, nil
 }
 
 func (*plugin) Launch(node.RunSpec) (harness.Command, error) {
@@ -101,6 +104,12 @@ func (p *plugin) HooksWaiting() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.waiting
+}
+
+func (p *plugin) HooksUnsure() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.unsure
 }
 
 func (*plugin) Recheck(string)       {}
@@ -424,10 +433,17 @@ func TestHooksWaitingForYou(t *testing.T) {
 			t.Errorf("waiting: %+v", h)
 		}
 		p.mu.Lock()
+		p.waiting, p.unsure = "", "plugin didn't say"
+		p.mu.Unlock()
+		poll(t, n)
+		if h := n.Snapshot().Health.Harness(pluginID).Hooks; h.Installed || h.Waiting != "" || h.Unsure != "plugin didn't say" {
+			t.Errorf("unsure: %+v", h)
+		}
+		p.mu.Lock()
 		p.installed = true
 		p.mu.Unlock()
 		poll(t, n)
-		if h := n.Snapshot().Health.Harness(pluginID).Hooks; !h.Installed || h.Waiting != "" {
+		if h := n.Snapshot().Health.Harness(pluginID).Hooks; !h.Installed || h.Waiting != "" || h.Unsure != "" {
 			t.Errorf("approved: %+v", h)
 		}
 	})
@@ -578,10 +594,20 @@ func TestTheHarnessSaysHowItsRunsEnded(t *testing.T) {
 		if got := s.Exits["plugin:s1"]; got != model.ExitOnPurpose {
 			t.Errorf("exit = %q, want on_purpose", got)
 		}
-		// An event after it ended is counted lost.
-		n.Ingest(pluginEvent("e2", "replied", "s1", time.Now()))
+		// An event of it that comes late is counted lost: at once from while it
+		// was still shown, and from since only once no run of its session came.
+		n.Ingest(pluginEvent("e2", "replied", "s1", t0))
 		if u := n.Snapshot().Health.Harness(pluginID).Hooks.Unmatched; u.AfterEnd != 1 {
 			t.Errorf("unmatched = %+v", u)
+		}
+		n.Ingest(pluginEvent("e3", "replied", "s1", time.Now()))
+		if u := n.Snapshot().Health.Harness(pluginID).Hooks.Unmatched; u.AfterEnd != 1 {
+			t.Errorf("unmatched, one waiting = %+v", u)
+		}
+		time.Sleep(claimWithin)
+		poll(t, n)
+		if u := n.Snapshot().Health.Harness(pluginID).Hooks.Unmatched; u != (model.UnmatchedHooks{AfterEnd: 2}) {
+			t.Errorf("unmatched in the end = %+v", u)
 		}
 	})
 }
@@ -717,8 +743,8 @@ func TestAFailingPollKeepsItsRunsSamples(t *testing.T) {
 // The debug line for a plugin event names the fields it carried, never
 // their values.
 func TestCarried(t *testing.T) {
-	e := model.HookEvent{Event: "tabs", Kind: "closing", Version: "2.1.0", PID: 901, Ancestry: []string{"pid:901:1"}}
-	if got := carried(e); !slices.Equal(got, []string{"kind", "version", "ancestry", "pid"}) {
+	e := model.HookEvent{Event: "tabs", Kind: "closing", Version: "2.1.0", PID: 901, Ancestry: []string{"pid:901:1"}, Agent: "a-1"}
+	if got := carried(e); !slices.Equal(got, []string{"kind", "version", "agent", "ancestry", "pid"}) {
 		t.Errorf("carried %v", got)
 	}
 }

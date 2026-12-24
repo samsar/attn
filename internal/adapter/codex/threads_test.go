@@ -173,6 +173,15 @@ func TestThreadsFromTheRollouts(t *testing.T) {
 	}
 }
 
+// The first thing said in a thread that isn't an answer names it.
+func TestThreadsNoneNamedForAnAnswer(t *testing.T) {
+	h := newHome(t)
+	h.rollout(threadN(1), begin(threadN(1), "").turn().prompt("<"+answerTag+"Tea</"+answerTag).prompt("now make it").done().String())
+	if l := h.threads(); len(l.Threads) != 1 || l.Threads[0].Title != "now make it" {
+		t.Errorf("threads = %+v", l.Threads)
+	}
+}
+
 func TestThreadsCountsWhatItCantRead(t *testing.T) {
 	h := newHome(t)
 	h.rollout(threadN(1), begin(threadN(1), "").String()) // not prompted yet

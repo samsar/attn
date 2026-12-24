@@ -29,7 +29,7 @@ type agentOut struct {
 	Left    string    `json:"left,omitempty" jsonschema:"how it left the board, while it is off it"`
 	Folder  string    `json:"folder" jsonschema:"its working directory"`
 	Host    string    `json:"host" jsonschema:"the machine it runs on"`
-	Harness string    `json:"harness" jsonschema:"the coding agent it is a session of, by its id: claude (Claude Code) or opencode (OpenCode)"`
+	Harness string    `json:"harness" jsonschema:"the coding agent it is a session of, by its id: claude (Claude Code), opencode (OpenCode) or codex (Codex)"`
 	Run     *runOut   `json:"run,omitempty" jsonschema:"its live run; absent once its process has ended"`
 	Session string    `json:"session_id,omitempty" jsonschema:"its current conversation's session id"`
 	Parent  string    `json:"parent,omitempty" jsonschema:"the agent whose conversation started it, a background job (claude --bg), and whose background work it is"`

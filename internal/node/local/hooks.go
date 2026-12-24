@@ -75,7 +75,12 @@ type heard struct {
 	// session is the conversation the newest SessionStart named.
 	session   string
 	sessionAt time.Time
-	exit      model.Exit
+	// exit is how its process is ending, as it said at exitAt.
+	exit   model.Exit
+	exitAt time.Time
+	// next is what may be another run's, for a harness whose events name none:
+	// its session's, resumed before a poll showed that this one had ended.
+	next []unclaimed
 	// expect is when a hook is due after the poll saw an unreported turn
 	// begin.
 	expect time.Time
@@ -86,6 +91,11 @@ type heard struct {
 	// from the newest hook that carried one.
 	terminalID   string
 	terminalIDAt time.Time
+	// held are the open requests that only an event of their own thread ends
+	// (harness.Signal, Held), oldest first, kept apart from what the run itself
+	// does; settled is up to when each thread's have ended.
+	held    []request
+	settled map[thread]time.Time
 }
 
 // take folds e, interpreted as s, into g.
@@ -94,7 +104,10 @@ func (g *heard) take(e model.HookEvent, s harness.Signal) {
 		g.last = e.At
 	}
 	g.expect = time.Time{}
+	g.settle(e, s)
 	switch {
+	case s.Held:
+		g.hold(e, s)
 	case g.movedBy(e, s):
 		g.at, g.lead, g.activity, g.because, g.detail, g.pending = e.At, leadOf(e), s.Activity, s.Because, s.Detail, s.Pending
 		g.followUp, g.compacting = s.FollowUp, s.Event == harness.EventCompact
@@ -111,6 +124,9 @@ func (g *heard) take(e model.HookEvent, s harness.Signal) {
 	}
 	if s.Exit != "" {
 		g.exit = s.Exit
+		if e.At.After(g.exitAt) {
+			g.exitAt = e.At
+		}
 	}
 	// Anyone can POST /v1/hooks, so an invalid terminal id is ignored.
 	if model.ValidTerminalID(e.TerminalID) && !e.At.Before(g.terminalIDAt) {
@@ -121,6 +137,29 @@ func (g *heard) take(e model.HookEvent, s harness.Signal) {
 		if len(g.prompts) > maxPrompts {
 			g.prompts = slices.Delete(g.prompts, 0, len(g.prompts)-maxPrompts)
 		}
+	}
+}
+
+// takeForNext keeps e, heard for g's run, where it may be of the run its
+// session goes on in: what comes from a beginning of the session on, or after
+// the run said it ended.
+func (g *heard) takeForNext(e model.HookEvent, s harness.Signal) {
+	switch {
+	case s.Exit != "":
+		g.next = nil
+	case s.Event == harness.EventBegin, len(g.next) > 0, !g.exitAt.IsZero() && e.At.After(g.exitAt):
+		if len(g.next) >= maxHeld {
+			g.next = slices.Delete(g.next, 0, 1)
+		}
+		g.next = append(g.next, unclaimed{event: e, signal: s})
+	}
+}
+
+// shownAt notes that a poll begun at polled shows g's run: a session that began
+// before then began in that run.
+func (g *heard) shownAt(polled time.Time) {
+	if len(g.next) > 0 && !g.next[0].event.At.After(polled) {
+		g.next = nil
 	}
 }
 
@@ -195,13 +234,17 @@ func (g *heard) heardSince(prev time.Time) bool {
 //
 // For a harness whose record never shows waits (recordsWaits false, e.g.
 // OpenCode), the hook stands until a newer record, since only a hook
-// reports a request's reply.
-func (g *heard) stands(r node.Run, polled time.Time, recordsWaits bool) bool {
+// reports a request's reply. A record that says when a turn ended (RecordsTurns)
+// also beats a hook heard just after, which can be one of that turn's told
+// late, with none to follow it, or say less of how it ended.
+func (g *heard) stands(r node.Run, polled time.Time, rules harness.Rules) bool {
 	dated := !r.ChangedAt.IsZero()
 	switch {
 	case dated && r.ChangedAt.After(g.at), g.followUp && showsWaiting(r):
 		return false
-	case polled.Before(g.at.Add(g.lead)), !recordsWaits:
+	case dated && rules.RecordsTurns && r.Activity == model.ActivityNeedsYou && g.at.Sub(r.ChangedAt) < askedLead:
+		return false
+	case polled.Before(g.at.Add(g.lead)), !rules.RecordsWaits:
 		return true
 	}
 	return dated && (!g.waitsOnYou() || showsWaiting(r))
@@ -228,6 +271,7 @@ func (n *Node) Ingest(e model.HookEvent) {
 // the node doesn't run are dropped (e.g. attn's plugin left installed in a
 // harness config.yaml no longer enables). A new session, a Stop leaving
 // background work, or a background agent's end triggers a poll soon; a
+// turn's end that doesn't say what it left, one once that is recorded; a
 // session's exit, one at once, so its agent leaves the board with it. A
 // harness's own reports (a TUI's tabs) are never news or counted: its
 // plugins report on every beat, which would poll constantly with no board
@@ -258,6 +302,8 @@ func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 		news && s.Event == harness.EventAgentEnd,
 		news && s.Event == harness.EventTurnEnd && e.Background != nil && *e.Background > 0:
 		n.kickSoon()
+	case news && !unknown && s.Event == harness.EventTurnEnd && !e.Subagent && s.Activity == "":
+		n.lookIn(recordLag)
 	case news && !unknown && !fromSpool && s.Exit != "":
 		// Only a poll ends a run, and the last one, however fresh, saw this
 		// one alive: so the poll comes at once, after any in flight. Drained
@@ -278,7 +324,7 @@ func carried(e model.HookEvent) []string {
 	}{
 		{"session", e.SessionID != ""}, {"parent", e.Parent != ""}, {"kind", e.Kind != ""}, {"tool", e.Tool != ""},
 		{"wants", e.Wants != ""}, {"tabs", len(e.Tabs) > 0}, {"screen", e.Screen != ""}, {"version", e.Version != ""},
-		{"terminal_id", e.TerminalID != ""}, {"ancestry", len(e.Ancestry) > 0}, {"pid", e.PID != 0},
+		{"agent", e.Agent != ""}, {"terminal_id", e.TerminalID != ""}, {"ancestry", len(e.Ancestry) > 0}, {"pid", e.PID != 0},
 	} {
 		if f.has {
 			names = append(names, f.name)
@@ -287,7 +333,7 @@ func carried(e model.HookEvent) []string {
 	return names
 }
 
-// takeIn passes e through the harness's Reported, if any, and reports
+// takeIn passes e through the harness's Listens, if any, and reports
 // whether it is a run's event. A harness's own report stays with the
 // harness and is never deduped by id, since replaying it changes nothing.
 func (w *watch) takeIn(e model.HookEvent) (model.HookEvent, bool) {
@@ -318,7 +364,7 @@ func (w *watch) ingestLocked(e model.HookEvent, s harness.Signal, fromSpool bool
 	if e.At.After(h.LastEventAt) {
 		h.LastEventAt = e.At
 	}
-	switch key, c := w.claimOf(e); c {
+	switch key, c := w.claimOf(e, s); c {
 	case claimRun:
 		w.hear(key, e, s)
 	case claimPane:
@@ -368,6 +414,14 @@ func (n *Node) kickSoon() {
 	}
 }
 
+// lookIn has an observation begin once d has passed, however fresh the last.
+func (n *Node) lookIn(d time.Duration) {
+	n.mu.Lock()
+	n.lookAt = time.Now().Add(d)
+	n.mu.Unlock()
+	signal(n.wake)
+}
+
 // drainSpool ingests events hooks spooled while the daemon was down or
 // slow. Unreadable lines are counted against the first harness, whose hooks
 // write lines that name no harness. Callers must not hold mu.
@@ -393,18 +447,18 @@ func (n *Node) drainSpool() {
 }
 
 // watchHooks records whether each harness has attn's hooks installed, or in it
-// and waiting for you. Callers must not hold mu.
+// and waiting for you, or nobody knows what for. Callers must not hold mu.
 func (n *Node) watchHooks() {
-	installed, waiting := make([]bool, len(n.watches)), make([]string, len(n.watches))
+	installed, waiting, unsure := make([]bool, len(n.watches)), make([]string, len(n.watches)), make([]string, len(n.watches))
 	for i, w := range n.watches {
 		installed[i] = w.hooked != nil && w.hooked.HooksInstalled()
 		if approved, ok := w.h.(harness.Approved); ok && !installed[i] {
-			waiting[i] = approved.HooksWaiting()
+			waiting[i], unsure[i] = approved.HooksWaiting(), approved.HooksUnsure()
 		}
 	}
 	n.mu.Lock()
 	for i, w := range n.watches {
-		w.installed, w.waiting = installed[i], waiting[i]
+		w.installed, w.waiting, w.unsure = installed[i], waiting[i], unsure[i]
 	}
 	n.mu.Unlock()
 }
@@ -465,7 +519,7 @@ func (w *watch) forgetHeard(now time.Time) {
 func (w *watch) supersede(runs []node.Run, polled time.Time) {
 	for _, r := range runs {
 		g := w.heard[processKey(r)]
-		if g != nil && g.activity != "" && (r.Activity != g.activity || r.Because != g.because) && !g.stands(r, polled, w.rules.RecordsWaits) {
+		if g != nil && g.activity != "" && (r.Activity != g.activity || r.Because != g.because) && !g.stands(r, polled, w.rules) {
 			g.activity, g.because, g.detail, g.pending, g.followUp, g.compacting = "", "", "", model.Pending{}, false, false
 		}
 	}
@@ -530,13 +584,16 @@ func (w *watch) mergeHooks(runs []node.Run, now time.Time) (quiet int) {
 		if g.session != "" && g.session != r.Conversation.SessionID && w.polledAt.Before(g.sessionAt.Add(hookLead)) {
 			r.Conversation = node.Conversation{SessionID: g.session}
 		}
-		if w.installed && !g.expect.IsZero() && now.After(g.expect) {
+		silent := w.installed && !g.expect.IsZero() && now.After(g.expect)
+		if silent {
+			quiet++
+		}
+		if silent && !w.rules.RecordsTurns {
 			r.Activity, r.Because, r.Pending, r.ChangedAt, r.Background = model.ActivityUnknown, "", model.Pending{}, g.expect, false
 			r.Detail = "unknown: no hook events"
 			if !g.last.IsZero() {
 				r.Detail += " since " + g.last.Local().Format(time.TimeOnly)
 			}
-			quiet++
 			continue
 		}
 		// The shell record is older than the hooks' activity (a new turn
@@ -560,7 +617,7 @@ func (w *watch) mergeHooks(runs []node.Run, now time.Time) (quiet int) {
 			if r.ChangedAt.IsZero() || g.at.Before(r.ChangedAt) {
 				r.ChangedAt = g.at
 			}
-		case g.stands(*r, w.polledAt, w.rules.RecordsWaits):
+		case g.stands(*r, w.polledAt, w.rules):
 			r.Activity, r.Because, r.Detail, r.Pending, r.ChangedAt, r.By = g.activity, g.because, g.detail, g.pending, g.at, node.ByHook
 		}
 		if shellPassed || r.Activity != model.ActivityRunning {
@@ -574,6 +631,10 @@ func (w *watch) mergeHooks(runs []node.Run, now time.Time) (quiet int) {
 			r.ShellLeft = true
 		}
 		labelBackground(r, g, recorded)
+		if q, ok := g.asking(*r, recorded); ok {
+			r.Activity, r.Because, r.Detail, r.Pending, r.ChangedAt, r.By = q.said.Activity, q.said.Because, q.said.Detail, q.said.Pending, q.at, node.ByHook
+			r.Background, r.ShellLeft = false, false
+		}
 	}
 	return quiet
 }

@@ -161,6 +161,8 @@ func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness 
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
 	case !s.runsOn(host, harness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
+	case model.HarnessFactsOf(harness).Watched:
+		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart, model.WatchedWords(harness))
 	case on.SignedOut(harness):
 		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on.Name, harness))
 	default:

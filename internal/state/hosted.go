@@ -540,7 +540,7 @@ const (
 // for its agent's run to end by (closedHow): a served harness's agent whose
 // session lives on without it. Callers hold mu.
 func (s *State) tuiWent(r store.Hosted, how tuiEnd) {
-	if a, ok := s.agents[r.AgentID]; ok && a.run != "" && s.harnessCan(a.rec.Harness, model.CapServed) {
+	if a, ok := s.agents[r.AgentID]; ok && a.run != "" && s.goesOn(a.rec.Harness) {
 		s.tuiEnds[r.AgentID] = how
 	}
 }
@@ -633,7 +633,7 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		return Resume{}, false
 	}
 	lost = s.carried(lost)
-	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, s.harnessCan(lost.Harness, model.CapServed), now)
+	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, s.goesOn(lost.Harness), now)
 	return Resume{Op: opView(op), New: true, Host: s.opts.NodeID, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
 }
 
@@ -672,9 +672,16 @@ func (s *State) sessionRuns(session string) bool {
 
 // servedOnly reports whether a's live run has no process of its own and no
 // pane of attn's tmux: an OpenCode session going on in its server, or open
-// in a TUI of yours. Callers hold mu.
+// in a TUI of yours, or a Codex one of its shared daemon's. Callers hold mu.
 func (s *State) servedOnly(a agent) bool {
 	return a.pid == 0 && a.runID == "" && s.harnessCan(a.rec.Harness, model.CapServed)
+}
+
+// goesOn reports whether a session of harness that attn hosts goes on in the
+// harness's server once its own process ends, as OpenCode's does. Callers hold
+// mu.
+func (s *State) goesOn(harness string) bool {
+	return s.harnessCan(harness, model.CapServed) && !s.harnessCan(harness, model.CapHostsAlone)
 }
 
 // takeResume writes to b a starting resume of agent id's conversation under
@@ -761,7 +768,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		return Resume{}, false, nil
 	case s.remote(a) && !s.runsHarness(a.rec.Host, a.rec.Harness):
 		return Resume{}, false, refuse(ErrEnded, "%s", remoteResume(a, s.view(a)))
-	case (!s.remote(a) && !s.opts.Hosts) || a.rec.SessionID == "":
+	case (!s.remote(a) && !s.opts.Hosts) || a.rec.SessionID == "", model.HarnessFactsOf(a.rec.Harness).Watched:
 		return Resume{}, false, refuse(ErrEnded, "%s", endedRefusal(s.view(a)))
 	case s.movingNow(id), s.resuming[id].Kind == model.OperationMove:
 		return Resume{}, false, refuse(ErrCantResume, "attn is moving it into its tmux: it's on the board as it starts")
@@ -791,7 +798,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		}
 	}
 	last.Harness = a.rec.Harness
-	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, s.harnessCan(last.Harness, model.CapServed), now)
+	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, s.goesOn(last.Harness), now)
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)
 		return Resume{}, false, fmt.Errorf("record the resume of %s: %w", id, err)

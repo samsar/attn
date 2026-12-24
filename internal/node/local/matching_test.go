@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
@@ -21,8 +22,8 @@ import (
 // Whose event it is, by each walk a hook can name (its parent, then its
 // grandparent) and each conversation it can carry, for the harnesses attn
 // runs. Claude's go by the process, then by the session where the walk stopped
-// short, as it does once the Claude that ran the hook has exited; OpenCode's go
-// by the session alone, whatever the walk.
+// short, as it does once the Claude that ran the hook has exited; OpenCode's and
+// Codex's go by the session alone, whatever the walk.
 func TestWhoseEventItIs(t *testing.T) {
 	const (
 		one, two, twin = "pid:101:1000000", "pid:102:1000000", "pid:103:1000000"
@@ -73,6 +74,7 @@ func TestWhoseEventItIs(t *testing.T) {
 	}{
 		{claude.New(claude.Config{}), func(i int) claimed { return tests[i].claude }},
 		{opencode.New(opencode.Config{}), func(i int) claimed { return tests[i].opencode }},
+		{codex.New(codex.Config{}), func(i int) claimed { return tests[i].opencode }},
 	}
 	for _, by := range harnesses {
 		w := newWatch(by.h, slog.New(slog.DiscardHandler))
@@ -80,7 +82,7 @@ func TestWhoseEventItIs(t *testing.T) {
 		w.follow(live, time.UnixMicro(3000000))
 		for i, tt := range tests {
 			t.Run(by.h.ID()+"/"+tt.name, func(t *testing.T) {
-				key, c := w.claimOf(model.HookEvent{SessionID: tt.session, Ancestry: tt.walk})
+				key, c := w.claimOf(model.HookEvent{SessionID: tt.session, Ancestry: tt.walk}, harness.Signal{})
 				if got := (claimed{key, c}); got != by.want(i) {
 					t.Errorf("claimed %+v, want %+v", got, by.want(i))
 				}

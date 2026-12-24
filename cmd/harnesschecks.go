@@ -11,6 +11,7 @@ import (
 
 	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
@@ -63,6 +64,7 @@ var harnessChecks = map[string]harnessCheck{
 		},
 		there: func(l hostLook) []finding { return []finding{l.openCodeFinding()} },
 	},
+	codex.ID: {here: checkCodex},
 }
 
 // macLook is what attn doctor read before it checks each harness: the
@@ -76,7 +78,7 @@ type macLook struct {
 
 // macTopics are the topics of the harnesses attn has checks for, with the list
 // of them, in the order attn doctor says them.
-var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin"}
+var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin", codex.ID, codexHooksTopic}
 
 // checkEach checks each harness config.yaml has attn run, list being what
 // attn doctor says of them together, and what becomes of their transcripts.
@@ -290,7 +292,9 @@ func (l hostLook) harnessFindings() []finding {
 }
 
 // askedOf are the harnesses config.yaml has attn run that a host's doctor
-// speaks of only when asked.
+// speaks of only when asked: none that attn watches on this Mac alone.
 func askedOf(cfg config.Harnesses) []string {
-	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool { return !cfg.Runs(id) || slices.Contains(hostinstall.Topics, id) })
+	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool {
+		return !cfg.Runs(id) || model.HarnessFactsOf(id).Watched || slices.Contains(hostinstall.Topics, id)
+	})
 }

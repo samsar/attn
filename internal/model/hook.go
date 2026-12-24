@@ -6,8 +6,8 @@ import "time"
 const HookEventVersion = 1
 
 // HookEvent is what `attn hook` hands the daemon about one harness hook
-// event (POST /v1/hooks and each line of the hook spool), from Claude Code
-// or attn's OpenCode plugin. The hook trims it to what attn reads: prompts
+// event (POST /v1/hooks and each line of the hook spool), from Claude Code,
+// Codex or attn's OpenCode plugin. The hook trims it to what attn reads: prompts
 // (except a hash), transcripts, tool output and answers never leave it.
 type HookEvent struct {
 	V int `json:"v"`
@@ -16,7 +16,7 @@ type HookEvent struct {
 	ID string `json:"id"`
 	// At is when the hook ran, by its own clock.
 	At time.Time `json:"at"`
-	// Event is the harness's name for it: a Claude hook event (Stop,
+	// Event is the harness's name for it: a Claude or Codex hook event (Stop,
 	// PermissionRequest…), an OpenCode event type (permission.asked…), or
 	// an OpenCode plugin report (tabs, server).
 	Event     string `json:"event"`
@@ -41,6 +41,9 @@ type HookEvent struct {
 	// Subagent: the event fired inside a subagent (its input names an
 	// agent_id), not the session's own thread.
 	Subagent bool `json:"subagent,omitempty"`
+	// Agent is that subagent's id, for a harness whose requests stay open until
+	// their own thread settles them (Codex).
+	Agent string `json:"agent,omitempty"`
 	// Background is how many background agents and workflows a Stop lists
 	// as still running; nil when the event doesn't say.
 	Background *int `json:"background,omitempty"`
@@ -141,7 +144,10 @@ type Hooks struct {
 	Installed bool `json:"installed"`
 	// Waiting is what you do before the harness runs attn's hooks, which are in
 	// it (Installed is false until then); "" for any other.
-	Waiting     string    `json:"waiting,omitempty"`
+	Waiting string `json:"waiting,omitempty"`
+	// Unsure is why attn can't tell that the harness runs its hooks, which are
+	// in it, and what to do (Installed is false meanwhile); "" for any other.
+	Unsure      string    `json:"unsure,omitempty"`
 	LastEventAt time.Time `json:"last_event_at,omitzero"`
 	// Events counts hook events since the daemon started; FromSpool, those
 	// read from the spool.

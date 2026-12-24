@@ -251,7 +251,7 @@ func (s *State) comingBack(a agent, st model.State) bool {
 
 // resumable reports whether resume brings a back by resuming its conversation
 // in its host's runtime: process ended, a conversation, and its host starts
-// runs (this Mac's node, or a host's that answers and runs its harness).
+// runs of its harness (this Mac's node, or a host's that answers and runs it).
 // While attn is already resuming it, resume says so (BeginResume), so you
 // don't start a second process on it.
 func (s *State) resumable(a agent) bool {
@@ -259,7 +259,7 @@ func (s *State) resumable(a agent) bool {
 	if s.remote(a) {
 		starts = s.runsHarness(a.rec.Host, a.rec.Harness)
 	}
-	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && starts
+	return a.activity == model.ActivityEnded && a.rec.SessionID != "" && starts && !model.HarnessFactsOf(a.rec.Harness).Watched
 }
 
 // harnessName returns the node's name for harness id ("OpenCode"), or id when

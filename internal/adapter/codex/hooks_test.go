@@ -24,38 +24,38 @@ func readHook(t *testing.T, payload, reviewer string) model.HookEvent {
 func TestRecordedHooks(t *testing.T) {
 	const command = "curl -sI https://fake.example"
 	want := map[string]string{
-		"Interrupt":                "turn_end needs_you turn_done turn done · interrupted",
-		"PermissionRequest-bash":   `needs_you approval approve Bash: ` + command + ` [approval Bash "` + command + `"]`,
-		"PostCompact-manual":       "turn_end needs_you turn_done turn done",
+		"Interrupt":                "turn_end needs_you turn_done turn done · interrupted settles-thread",
+		"PermissionRequest-bash":   `needs_you approval approve Bash: ` + command + ` [approval Bash "` + command + `"] held`,
+		"PostCompact-manual":       "turn_end needs_you turn_done turn done settles-thread",
 		"PreCompact-manual":        "compact running compacting",
 		"SessionEnd":               "",
 		"SessionStart-resume":      "begin conversation",
 		"SessionStart-startup":     "begin conversation",
-		"Stop":                     "turn_end needs_you turn_done turn done",
+		"Stop":                     "turn_end needs_you turn_done turn done settles-thread",
 		"SubagentStart":            "",
-		"SubagentStop":             "agent_end",
+		"SubagentStop":             "agent_end settles-thread",
 		"UserPromptSubmit":         "prompt running busy",
 		"UserPromptSubmit-child":   "",
 		"PreToolUse-bash":          "",
 		"PreToolUse-bash-child":    "",
 		"PreToolUse-mcp":           "",
 		"PreToolUse-spawn_agent":   "",
-		"PostToolUse-bash":         "running busy after-tool",
-		"PostToolUse-bash-child":   "",
-		"PostToolUse-mcp":          "running busy after-tool",
-		"PostToolUse-spawn_agent":  "running busy after-tool",
-		"PreModelRequest-sampling": "running busy after-tool",
+		"PostToolUse-bash":         "settles-call",
+		"PostToolUse-bash-child":   "settles-call",
+		"PostToolUse-mcp":          "settles-call",
+		"PostToolUse-spawn_agent":  "settles-call",
+		"PreModelRequest-sampling": "running busy settles-asked",
 
 		"SessionStart-startup-never":                       "begin conversation",
-		"PreToolUse-request_user_input":                    `needs_you question question: fake question 166 [question request_user_input "fake question 166"]`,
-		"PostToolUse-request_user_input":                   "running busy",
-		"PreModelRequest-foreground_compaction":            "running busy after-tool",
-		"PreModelRequest-sampling-child":                   "",
+		"PreToolUse-request_user_input":                    `needs_you question question: fake question 166 [question request_user_input "fake question 166"] held`,
+		"PostToolUse-request_user_input":                   "settles-call",
+		"PreModelRequest-foreground_compaction":            "running busy settles-asked",
+		"PreModelRequest-sampling-child":                   "settles-asked",
 		"PostModelRequest-foreground_compaction-completed": "",
 		"PostModelRequest-sampling-cancelled":              "",
 		"PostModelRequest-sampling-completed":              "",
 		"PostModelRequest-sampling-completed-child":        "",
-		"PostModelRequest-sampling-failed":                 "needs_you error error",
+		"PostModelRequest-sampling-failed":                 "",
 	}
 	files, err := filepath.Glob("testdata/hooks-0.180.0/*.json")
 	if err != nil || len(files) != len(want) {
@@ -75,8 +75,8 @@ func TestRecordedHooks(t *testing.T) {
 		}
 		// SubagentStop fires in the root, naming the subagent that stopped.
 		child := strings.HasSuffix(name, "-child") || strings.HasPrefix(name, "Subagent")
-		if e.Subagent != child {
-			t.Errorf("%s: subagent = %v", name, e.Subagent)
+		if e.Subagent != child || threadID.MatchString(e.Agent) != child {
+			t.Errorf("%s: subagent = %v, %q", name, e.Subagent, e.Agent)
 		}
 		if got := said(Interpret(e)); got != want[name] {
 			t.Errorf("%s: %q, want %q", name, got, want[name])
@@ -100,7 +100,7 @@ func TestReadHookKeepsLittle(t *testing.T) {
 		t.Errorf("a subagent's prompt: %+v", e)
 	}
 	e = readHook(t, `{"hook_event_name":"PermissionRequest",`+session+`,"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch PLANTED"}}`, ReviewerYou)
-	if e.Wants != "" || said(Interpret(e)) != `needs_you approval approve apply_patch [approval apply_patch ""]` {
+	if e.Wants != "" || said(Interpret(e)) != `needs_you approval approve apply_patch [approval apply_patch ""] held` {
 		t.Errorf("a patch: %+v, %q", e, said(Interpret(e)))
 	}
 	e = readHook(t, `{"hook_event_name":"PreToolUse",`+session+`,"tool_name":"mcp__x__y","tool_input":["an array"]}`, "")
@@ -158,22 +158,32 @@ func TestPermissionRequestByReviewer(t *testing.T) {
 	}
 }
 
-// Codex asks its model nothing more while a request of the same thread
-// waits, so a request to it ends one of the root's, but not one of a
-// subagent's: the event says it came as after a tool, which ends neither.
-func TestModelRequestLeavesAWait(t *testing.T) {
-	root := Interpret(readHook(t, fixture(t, "hooks-0.180.0/PreModelRequest-sampling.json"), ""))
-	if root.Activity != model.ActivityRunning || !root.AfterTool {
-		t.Errorf("the root's: %+v", root)
+// An approval is settled by its own thread's next event, by what hooks attn
+// installs say: the call's end, the model asked again, the subagent's end.
+func TestWhatSettlesARequest(t *testing.T) {
+	ask := readHook(t, fixture(t, "hooks-0.180.0/PermissionRequest-bash.json"), ReviewerYou)
+	ran := readHook(t, fixture(t, "hooks-0.180.0/PostToolUse-bash.json"), "")
+	if ran.Tool != ask.Tool || ran.Wants == "" || Interpret(ran).Settles != harness.SettlesCall {
+		t.Errorf("the call it asked for ends as another: %q %q, asked %q", ran.Tool, ran.Wants, ask.Tool)
 	}
-	child := Interpret(readHook(t, fixture(t, "hooks-0.180.0/PreModelRequest-sampling-child.json"), ""))
-	if child != (harness.Signal{}) {
-		t.Errorf("a subagent's: %+v", child)
+	stop := readHook(t, fixture(t, "hooks-0.180.0/SubagentStop.json"), "")
+	if stop.Agent == "" || stop.Agent == stop.SessionID || Interpret(stop).Settles != harness.SettlesThread {
+		t.Errorf("a subagent's end doesn't name it: %+v", stop)
+	}
+	installed := map[string]bool{}
+	for _, h := range Hooks("/opt/attn") {
+		installed[h.Event] = true
+	}
+	for _, event := range HookEvents {
+		e := model.HookEvent{Event: event, Agent: "a", Subagent: true}
+		if s := Interpret(e); s != (harness.Signal{}) && !installed[event] {
+			t.Errorf("%s says %+v, and attn has no hook for it", event, s)
+		}
 	}
 }
 
-// A subagent's request waits for you in the root's terminal, and is the
-// only one of its events that says anything of the root.
+// A subagent's request waits for you in the root's terminal, and none
+// of its other events says anything of the root's turn.
 func TestSubagentsRequestIsTheRoots(t *testing.T) {
 	payload := strings.Replace(fixture(t, "hooks-0.180.0/PermissionRequest-bash.json"), "{", `{"agent_id":"`+childThread+`",`, 1)
 	e := readHook(t, payload, ReviewerYou)

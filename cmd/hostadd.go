@@ -701,13 +701,13 @@ func hostDoctor(ctx context.Context, side hostSide, with []string) []finding {
 var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
 
 // putHooks has attn's hooks put in the harness attn always runs there
-// (Claude), and in each other that is there and config.yaml turns on here,
-// where you say so: a terminal asks once for all (--hooks answers yes;
-// without one the answer is no), unless Claude's are there already, attn's or
-// someone else's, which an add again puts right without asking. A yes to
-// Claude's alone, before another harness was there, is none to that one's: its
-// first start there asks. The answer is recorded there; a failure leaves the
-// add going on without them, saying so.
+// (Claude), and in each other that is there, that config.yaml turns on here
+// and attn starts, where you say so: a terminal asks once for all (--hooks
+// answers yes; without one the answer is no), unless Claude's are there
+// already, attn's or someone else's, which an add again puts right without
+// asking. A yes to Claude's alone, before another harness was there, is none to
+// that one's: its first start there asks. The answer is recorded there; a
+// failure leaves the add going on without them, saying so.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
 	var rec hostinstall.Record
 	if probe.Record != nil {
@@ -722,7 +722,7 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 		case known.Always:
 			always = append(always, k)
 			install = install || stand == hostinstall.HooksAttn || stand == hostinstall.HooksTheirs
-		case cfg.Runs(k.ID):
+		case cfg.Runs(k.ID) && !model.HarnessFactsOf(k.ID).Watched:
 			on = append(on, k)
 			if p.hooks || stand == hostinstall.HooksAttn {
 				others = append(others, k)

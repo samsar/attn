@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/client"
@@ -61,13 +62,14 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("ATTN_HOME", filepath.Join(dir, "h")); err != nil {
 		panic(err)
 	}
-	// Likewise OpenCode's config and database, which install, uninstall and
-	// doctor touch.
+	// Likewise OpenCode's config and database, and Codex's home, which install,
+	// uninstall and doctor touch.
 	for name, path := range map[string]string{
 		"OPENCODE_CONFIG_DIR": filepath.Join(dir, "opencode-config"),
 		"OPENCODE_DB":         filepath.Join(dir, "opencode-data", "opencode.db"),
 		"XDG_CONFIG_HOME":     filepath.Join(dir, "xdg-config"),
 		"XDG_DATA_HOME":       filepath.Join(dir, "xdg-data"),
+		"CODEX_HOME":          filepath.Join(dir, "codex-home"),
 	} {
 		if err := os.Setenv(name, path); err != nil {
 			panic(err)
@@ -86,11 +88,15 @@ func TestMain(m *testing.M) {
 type testCLI struct {
 	t            *testing.T
 	openCodeTUIs []opencode.TUI
-	stdout       bytes.Buffer
-	stderr       bytes.Buffer
-	ensured      int
-	upgrade      daemon.Upgrade
-	tuiRan       bool
+	// codexHooks is how Codex says attn's hooks stand in it, codexSays why it
+	// doesn't.
+	codexHooks codex.Standing
+	codexSays  error
+	stdout     bytes.Buffer
+	stderr     bytes.Buffer
+	ensured    int
+	upgrade    daemon.Upgrade
+	tuiRan     bool
 	// outdated is the check the board was handed, and here the terminal it
 	// opens hosted agents in.
 	outdated func(model.DaemonInfo) bool
@@ -343,6 +349,8 @@ func (c *testCLI) deps() deps {
 		},
 		// Only the OpenCode TUIs the test sets; never yours.
 		openCodeTUIs: func() ([]opencode.TUI, error) { return c.openCodeTUIs, nil },
+		// No test runs a Codex.
+		codexHooks: func(context.Context, string, string) (codex.Standing, error) { return c.codexHooks, c.codexSays },
 		ghosttyTab: func(ctx context.Context) (string, error) {
 			c.ghosttyAsked++
 			if c.ghostty == nil {

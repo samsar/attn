@@ -1,7 +1,13 @@
-// Package codex reads OpenAI's Codex CLI, as of Codex 0.180.0: its threads,
-// their transcripts, background work and state, its account's usage, and
-// its processes and command lines. It changes nothing in Codex's home, and
-// runs Codex only to ask what usage its account has left (AskUsage).
+// Package codex is attn's adapter of OpenAI's Codex CLI, as of Codex 0.180.0.
+// A session is a run of its TUI's process where that runs its own threads
+// (codex --no-daemon), and else a thread of the daemon every plain codex
+// shares (codex:<thread id>), whose TUI is told where it can be (placing.go).
+// The files and processes say which there are (observe.go); attn's hooks, and
+// the end of each thread's rollout, what they are doing (hooks.go, state.go).
+//
+// It changes nothing in Codex's home but attn's own hooks (install.go), and
+// runs Codex only to ask it whether you trust those (trust.go), and what
+// usage its account has left (AskUsage).
 //
 // Codex's files also hold what attn must never keep, show or log: its
 // system prompt and developer messages, encrypted reasoning, and the ids of
@@ -19,10 +25,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
 )
 
 // ID names Codex in the node contract.
-const ID = "codex"
+const ID = model.HarnessCodex
 
 // uuidPattern is the shape of Codex's ids: threads, rollouts and turns.
 const uuidPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
@@ -41,6 +50,8 @@ type Reader struct {
 	indexing sync.Mutex
 	// statement, for tests, sees each SQL statement run.
 	statement func(query string)
+	// openFiles lists what a process holds open (platform.OpenFiles).
+	openFiles func(pid int) ([]platform.OpenFile, error)
 }
 
 // NewReader returns a Reader of the Codex home at home, logging to log
@@ -49,7 +60,7 @@ func NewReader(home string, log *slog.Logger) *Reader {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Reader{home: home, log: log}
+	return &Reader{home: home, log: log, openFiles: platform.OpenFiles}
 }
 
 // pathless strips the path the os package puts in err: one under Codex's

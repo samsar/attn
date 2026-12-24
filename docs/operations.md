@@ -142,6 +142,9 @@ harnesses:
   opencode:
     enabled: true
     path: /opt/homebrew/bin/opencode
+  codex:
+    enabled: true
+    path: ~/.local/bin/codex
 chief:
   errands: on            # or cards, memory, [cards, memory]; off by default
   rotate: daily          # or context, never: when the desk changes shift
@@ -167,6 +170,8 @@ hosts:
 | `harnesses: claude: path:` | an absolute path (`~/` allowed) | `claude` on PATH | The `claude` attn polls and starts. `ATTN_CLAUDE_BIN` wins over it |
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board, and lets attn start them (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode attn reads the version of and starts. `ATTN_OPENCODE_BIN` wins |
+| `harnesses: codex: enabled:` | `true`, `false` | `false` | Shows the Codex sessions you start on the board (see Codex) |
+| `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, and asks whether it runs attn's hooks. `ATTN_CODEX_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -449,6 +454,24 @@ attn host signin vm --harness opencode        # connect an account there
 - **What attn asks of OpenCode there,** while it is enabled on this Mac: its version, `opencode auth list` and `opencode models`, each with `--standalone`, so asking starts no background server and makes no database.
 - **`attn doctor --host vm`** has an `opencode` line: its version, what is connected, and attn's plugin.
 
+## Codex
+
+attn shows the Codex sessions you start (0.180 or later) on the board: what each is doing and what it waits on you for. It doesn't start, resume, end or reply to them yet, or show their transcript or usage, and it shows none on a host.
+
+1. Add `harnesses: codex: enabled: true` to `config.yaml`.
+2. Run `attn daemon restart`.
+3. Run `attn install hooks`.
+4. Run `codex`, then `/hooks`, and trust attn's hooks. Codex runs none until you do.
+
+- **Without the hooks,** attn reads what each session does from its transcript, which says nothing of an approval: a Codex waiting for one shows as running. `attn doctor` says whether the hooks are missing, wait for you, or run, and `attn status` why attn can't tell.
+- **Which sessions are agents:** each `codex` in a terminal that runs its own session (`--no-daemon`, `-c`, `--profile`), and each session of Codex's shared daemon, from its first prompt until about a minute after you close it. `codex exec` sessions, an editor's and subagents never are; a subagent's request shows on its root's card.
+- **Which terminal shows it:** Codex doesn't say for a session of its daemon. attn names one where it can be no other: the only Codex terminal and the only session in that folder, or one started with `codex resume <id>`. Otherwise, or while a Codex that can show any folder's session is open (`codex resume` without an id), the card says `terminal unknown`, and Enter names the folder.
+- **Picking one up:** `u` on an ended Codex shows the command that resumes it, `codex resume <id>`; the same agent goes on.
+- **What attn writes:** its own entries in Codex's `hooks.json` (in `CODEX_HOME`, else `~/.codex`), after everyone else's, so the hooks you trust stay trusted. `attn uninstall hooks` takes out exactly those.
+- **What attn reads:** which lock files Codex's processes hold open, and those sessions' transcripts. Never your sign-in.
+- **When attn restarts,** an approval you haven't answered stays on its card, with the tool's name but not the command. After a crash it doesn't: answer it in Codex.
+- **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks.
+
 ## The chief of staff
 
 `~` (or `` ` ``) on the board, or `attn chief`, opens the chief of staff: a Claude session attn hosts in `$ATTN_HOME/chief`, which reads attn through `attn mcp`, writes its own lines on cards and proposes the rest. `ctrl+\` brings the board back. It is on no column of the board; the top right says when it waits on you.
@@ -580,6 +603,7 @@ It reads a process's environment only when you ask to move a session, compares i
 - Its own home, and the launchd plist `attn daemon install` writes.
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
 - A transcript Claude deleted, back into Claude's `projects/`, only as you resume its agent, and only where there is none (see Transcripts Claude deletes).
+- Codex's `hooks.json`, as you run `attn install hooks` with Codex enabled, or `attn uninstall hooks`, backed up first.
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
 - On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
 - Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`. A key that changed is replaced there only once you type the host's name, after attn shows both, and the file as it was is kept beside it.
@@ -597,6 +621,8 @@ It reads a process's environment only when you ask to move a session, compares i
 
 **It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
 
+**It runs `codex app-server`,** with Codex enabled, to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, and in `attn doctor`. That starts no session and no daemon.
+
 **Usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
 ## Environment variables
@@ -607,9 +633,11 @@ It reads a process's environment only when you ask to move a session, compares i
 | `ATTN_LOG_LEVEL` | `info` | The daemon's log level: `debug`, `info`, `warn`, `error` |
 | `ATTN_CLAUDE_BIN` | `harnesses: claude: path:`, else `claude` on PATH | The `claude` attn polls and starts. A wrapper must `exec` claude. Wins over `config.yaml` |
 | `ATTN_OPENCODE_BIN` | `harnesses: opencode: path:`, else `opencode` on PATH | The OpenCode attn reads the version of and starts |
+| `ATTN_CODEX_BIN` | `harnesses: codex: path:`, else `codex` on PATH | The Codex attn reads the version of, and asks about its hooks |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude's config directory: sessions, transcripts, `settings.json`, and `.claude.json` |
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
+| `CODEX_HOME` | `~/.codex` | Codex's own: where attn reads its sessions and puts its hooks |
 | `ATTN_INTERNAL` | unset | Set to `1` in sessions attn starts for its own work, whose hooks then send nothing |
 | `ATTN_SSH_CONFIG` | unset | A config file attn's ssh reads in place of `~/.ssh/config` |
 
@@ -714,6 +742,17 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `refused: box's node follows another attn` | On the host: `kill $(cat ~/.attn/node.pid)` and `rm -r ~/.attn/node/log` |
 | `an attn node serves this home` | A daemon and a node never share a home. Give the daemon its own `ATTN_HOME`, or stop the node |
 
+### Trouble with Codex
+
+| What you see | What to do |
+|---|---|
+| No Codex agents | Check `enabled: true` and an `attn daemon restart` since, then `attn doctor`'s `codex` line: it names the home attn reads. A session of Codex's daemon shows from its first prompt |
+| One that waits for your approval shows as running | Codex doesn't run attn's hooks: `attn doctor`'s `codex-hooks` line says what to do |
+| `hooks installed, but attn finds no codex …` in `attn status` | Set `harnesses: codex: path:` in `config.yaml`, then `attn daemon restart` |
+| `⚠ attn can't see 1 of its processes or sessions`, an agent that stays `unknown` | attn couldn't read a Codex process or its transcript: the daemon's log says why. The agent comes back once it can |
+| `terminal unknown` on its card | Its session runs in Codex's daemon, and more than one terminal could show it. Go to it yourself, or start it with `codex resume <id>` or `--no-daemon` |
+| `attn doesn't start Codex yet` | Run `codex` in a terminal: it is on the board |
+
 ### Trouble with OpenCode
 
 | What you see | What to do |
@@ -744,6 +783,8 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `claude` | `✗`: claude isn't on your PATH: set `harnesses: claude: path:` or `ATTN_CLAUDE_BIN`. `!`: the path set isn't there, isn't a file or isn't executable: fix it where the line says |
 | `signin` | `✗`: Claude isn't signed in: `claude auth login`. `!`: `claude auth status` failed, didn't answer within 5 s, or said nothing attn reads: run it in a terminal. attn reads only whether Claude is signed in and how |
 | `opencode` | Where OpenCode is on: it isn't on your PATH, isn't OpenCode 2, or has no database of OpenCode 2's yet: upgrade it, or run it once |
+| `codex` | Where Codex is on: it isn't on your PATH, has no home yet (run it once), or attn can't read its sessions, or some of them |
+| `codex-hooks` | attn's hooks aren't in Codex (`attn install hooks`), wait for you to trust them (`codex`, then `/hooks`), are turned off by Codex's config, run but the daemon can't tell (set `path:`), or run and yet none has reached attn (open the sessions again) |
 | `plugin` | attn's plugin isn't in OpenCode's config (`attn install hooks`), is another attn's, or a TUI started before it (restart the TUI). `✗`: files there attn didn't write |
 | `daemon` | Not running (any attn command starts it), or attn can't trust what it shows: `attn status` says why |
 | `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |

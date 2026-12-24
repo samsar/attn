@@ -22,12 +22,12 @@ import (
 func newInstallCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install attn into Claude Code, and OpenCode where config.yaml enables it",
+		Short: "Install attn into Claude Code, and OpenCode and Codex where config.yaml enables them",
 		Args:  cobra.NoArgs,
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "hooks",
-		Short: "Have Claude Code, and OpenCode, tell attn what each session does",
+		Short: "Have Claude Code, OpenCode and Codex tell attn what each session does",
 		Long: `Add attn's hooks to Claude Code's user settings (settings.json, in
 CLAUDE_CONFIG_DIR or ~/.claude): each runs this attn by the absolute path it
 has on your PATH, so no session's PATH can choose another attn. Every other
@@ -40,7 +40,12 @@ Where config.yaml enables OpenCode (harnesses: opencode: enabled: true),
 also write attn's plugin into OpenCode's config folder (plugins/attn, in
 OPENCODE_CONFIG_DIR or ~/.config/opencode): a folder of attn's alone,
 whose two files run attn hook opencode by this attn's path. OpenCode's
-server loads it at once; each TUI at its next start.`,
+server loads it at once; each TUI at its next start.
+
+Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
+attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
+other hook there. Codex runs none of them until you say it may: run codex,
+then /hooks, and trust attn's.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error { return installHooks(d) },
 	})
@@ -55,7 +60,7 @@ func newUninstallCmd(d deps) *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "hooks",
-		Short: "Remove attn's hooks from Claude Code's settings, and attn's plugin from OpenCode",
+		Short: "Remove attn's hooks from Claude Code and Codex, and attn's plugin from OpenCode",
 		Long: `Remove every attn hook from Claude Code's user settings, and nothing else:
 the file comes back byte for byte as it was before attn install hooks, with
 whatever changed in it since. attn's settings backups in the attn home are
@@ -63,7 +68,8 @@ removed when it finishes.
 
 Remove attn's plugin from OpenCode's config folder too, whether or not
 config.yaml enables OpenCode now: the files attn wrote, then the plugins
-folder its install made, once empty.`,
+folder its install made, once empty. attn's hooks come out of Codex's
+hooks.json likewise, and every other hook there stays where it was.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error { return uninstallHooks(d) },
 	})

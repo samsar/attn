@@ -27,7 +27,9 @@ import (
 //	PreModelRequest    (nothing more)
 //	PostModelRequest   status: completed, failed, cancelled (error never read)
 //
-// A turn that fails sends no Stop, and neither does a /compact.
+// A turn that fails sends no Stop, and neither does a /compact. A request to
+// the model that fails may be tried again, so it says nothing of the turn;
+// its rollout says when the turn has failed, and why.
 const (
 	HookSessionStart      = "SessionStart"
 	HookSessionEnd        = "SessionEnd"
@@ -52,8 +54,18 @@ var HookEvents = []string{
 	HookPreModelRequest, HookPostModelRequest,
 }
 
-// toolAsyncQuestion asks you something and goes on without the answer.
-const toolAsyncQuestion = "request_user_input_async"
+// toolAsyncQuestion asks you something and goes on without the answer. With
+// nothing else to do, Codex then waits for that in toolSleep, which your answer
+// ends early.
+const (
+	toolAsyncQuestion = "request_user_input_async"
+	toolSleep         = "sleep"
+)
+
+// kindAwake is the Kind of a PreModelRequest or a Stop from a thread last seen
+// sleeping on a question: the sleep may only have run out, or the turn have
+// ended with the question still open, and its rollout says which.
+const kindAwake = "awake"
 
 // Caps on what a hook event carries, in runes.
 const (
@@ -93,6 +105,9 @@ func ReadHook(input []byte, reviewer func(rollout string) string) (model.HookEve
 		return model.HookEvent{}, false
 	}
 	e := model.HookEvent{V: model.HookEventVersion, Harness: ID, Event: in.Event, SessionID: in.Session, Subagent: in.Agent != ""}
+	if threadID.MatchString(in.Agent) {
+		e.Agent = in.Agent
+	}
 	switch in.Event {
 	case HookUserPromptSubmit:
 		if !e.Subagent {
@@ -161,13 +176,13 @@ var sharedEvents = map[string]harness.Event{
 
 // Interpret is what e, a Codex hook event, says of its thread's run. It is a
 // pure function of e, so a table test pins every rule. A subagent's event
-// says nothing of the root's turn, except a request, which you answer in
-// the root's terminal, and that the subagent ended.
+// says nothing of the root's turn, but for a request, which you answer in the
+// root's terminal, which of its own requests are over, and that it ended.
 func Interpret(e model.HookEvent) harness.Signal {
-	if e.Subagent && e.Event != HookPermissionRequest && e.Event != HookSubagentStop {
-		return harness.Signal{}
-	}
 	s := signalOf(e)
+	if e.Subagent && e.Event != HookPermissionRequest && e.Event != HookSubagentStop {
+		return harness.Signal{Settles: s.Settles}
+	}
 	if s.Event == "" {
 		s.Event = sharedEvents[e.Event]
 	}
@@ -192,37 +207,41 @@ func signalOf(e model.HookEvent) harness.Signal {
 		}
 		return requested(e, approval(e.Tool, e.Wants), model.PendingApproval)
 	case HookPostToolUse:
-		s := busy
-		// Its own answer ends a question; another call's end doesn't.
-		s.AfterTool = e.Tool != toolQuestion
-		return s
+		return harness.Signal{Settles: harness.SettlesCall}
 	case HookPreModelRequest:
-		// The turn goes on, as after a request that failed and is tried again.
-		// Codex makes none while a request of the same thread waits for you,
-		// but a subagent's may still wait while the root goes on, and this
-		// event doesn't say whose the known one is.
-		s := busy
-		s.AfterTool = true
-		return s
-	case HookPostModelRequest:
-		if e.Kind == statusFailed {
-			return failedWith("")
+		// The turn goes on, as where another's Stop hook wouldn't let it end.
+		// Codex makes none while a request of the same thread waits for you.
+		s := harness.Signal{Settles: harness.SettlesAsked}
+		if e.Kind != kindAwake {
+			s.Activity, s.Detail = busy.Activity, busy.Detail
 		}
+		return s
 	case HookPreCompact:
 		return harness.Signal{Activity: model.ActivityRunning, Detail: detailCompacting}
 	case HookPostCompact:
 		if e.Kind != "manual" {
 			return busy
 		}
-		s := turnDone
+		s := over(turnDone)
 		s.Event = harness.EventTurnEnd
 		return s
+	case HookSubagentStop:
+		return harness.Signal{Settles: harness.SettlesThread}
 	case HookStop:
-		return turnDone
+		if e.Kind == kindAwake {
+			return over(harness.Signal{})
+		}
+		return over(turnDone)
 	case HookInterrupt:
-		return interrupted
+		return over(interrupted)
 	}
 	return harness.Signal{}
+}
+
+// over is s of a turn's end, which leaves none of its requests open.
+func over(s harness.Signal) harness.Signal {
+	s.Settles = harness.SettlesThread
+	return s
 }
 
 func approval(tool, wants string) harness.Signal {
@@ -233,9 +252,11 @@ func approval(tool, wants string) harness.Signal {
 	return harness.Signal{Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: textutil.Clean(detail, maxDetailRunes)}
 }
 
-// requested is s with the request e raised.
+// requested is s with the request e raised, which waits until its own thread
+// goes on, whatever the others do.
 func requested(e model.HookEvent, s harness.Signal, kind model.PendingKind) harness.Signal {
 	s.Pending = model.Pending{ID: pendingID(e.ID), Kind: kind, Tool: e.Tool, Wants: e.Wants, Since: e.At}
+	s.Held = true
 	return s
 }
 

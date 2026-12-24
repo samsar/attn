@@ -170,6 +170,16 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
+// stat is f's file as it is now, compressed or not.
+func (f rolloutFile) stat() (fs.FileInfo, error) {
+	for _, path := range []string{f.path, f.path + packedExt} {
+		if info, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			return info, pathless(err)
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
 func openPlain(path string) (*source, error) {
 	f, info, err := openRegular(path)
 	if err != nil {

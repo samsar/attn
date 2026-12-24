@@ -244,7 +244,7 @@ const signedInWait = 2 * time.Second
 
 func newNodeSignInCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "sign-in <" + strings.Join(adapter.Kinds.IDs(), "|") + ">",
+		Use:   "sign-in <" + strings.Join(adapter.Kinds.SignIns().IDs(), "|") + ">",
 		Short: "Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
 		Long: `Run a harness's own sign-in here, in this terminal: claude auth login, or
 opencode auth login, which connects an account in OpenCode. It is the one
@@ -255,9 +255,9 @@ sees it at once. attn host signin runs it over ssh -t. attn never reads
 or copies a credential.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			k, ok := adapter.Kinds.Get(args[0])
+			k, ok := adapter.Kinds.SignIns().Get(args[0])
 			if !ok {
-				return fmt.Errorf("attn node sign-in takes %s, not %q", anyOf(adapter.Kinds.IDs()), args[0])
+				return fmt.Errorf("attn node sign-in takes %s, not %q", anyOf(adapter.Kinds.SignIns().IDs()), args[0])
 			}
 			if runtime.GOOS == "darwin" {
 				return fmt.Errorf("on a Mac, %s signs %s in", model.HarnessFactsOf(k.ID).SignIn, model.HarnessWord(k.ID))

@@ -47,7 +47,8 @@ func (e Env) Complete(env []string, onHost bool) []string {
 // SignIn is a harness's own sign-in, or, for one that works through accounts,
 // its connecting one.
 type SignIn struct {
-	// Args are its arguments, as auth login.
+	// Args are its arguments, as auth login; none for a harness attn signs in on
+	// no host yet.
 	Args []string
 	// Env returns the environment it runs in, of q's, a host's login shell's,
 	// nothing being added after; it may ask the harness at q first. Nil for a
@@ -87,6 +88,11 @@ func (ks Kinds) Get(id string) (Kind, bool) {
 		return Kind{}, false
 	}
 	return ks[i], true
+}
+
+// SignIns are those attn can sign in on a host.
+func (ks Kinds) SignIns() Kinds {
+	return slices.DeleteFunc(slices.Clone(ks), func(k Kind) bool { return len(k.SignIn.Args) == 0 })
 }
 
 // IDs are the harnesses' ids, in order.

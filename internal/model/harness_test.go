@@ -127,6 +127,30 @@ func TestHarnessWords(t *testing.T) {
 	}
 }
 
+// Codex's words, and what attn doesn't claim of it: a way to open one that attn
+// hosts, which runs in its own process, or a sign-in on a host.
+func TestCodexsWords(t *testing.T) {
+	a := model.Agent{Harness: model.HarnessCodex, Cwd: "/p", SessionID: "s-1"}
+	w := model.HarnessWordsOf(model.HarnessCodex)
+	for _, tt := range []struct{ name, got, want string }{
+		{"its word", w.A(), "a Codex"},
+		{"picked up", strings.Join(a.PickUp(), " && "), "cd /p && codex resume s-1"},
+		{"why a fresh start exited", w.SeeWhy("/p", "s-1", true), "; to see why, run this in a terminal: cd /p && codex"},
+		{"where its hooks go", w.HooksIn, "Codex's hooks.json"},
+		{"one its server runs", w.OpensUnshown(a).Command, "codex resume s-1"},
+		{"how a sign-in goes on", w.Facts.SignInHow, ""},
+		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)
+		}
+	}
+	a.Runtime, a.RunID = model.RuntimeTmux, "r-000000000001"
+	if got := w.OpensUnshown(a); got != (model.Opening{}) {
+		t.Errorf("one attn hosts opens by %+v", got)
+	}
+}
+
 // Every harness in the table has what attn can't make up for it, its own id
 // and its own command.
 func TestTheTablesHarnesses(t *testing.T) {
@@ -143,8 +167,8 @@ func TestTheTablesHarnesses(t *testing.T) {
 			t.Errorf("%q looked up has the command %q, want %q", h.ID, got.Command, h.Command)
 		}
 	}
-	if !ids[model.HarnessClaude] || !ids[model.HarnessOpenCode] {
-		t.Errorf("the table lacks Claude or OpenCode: %v", ids)
+	if !ids[model.HarnessClaude] || !ids[model.HarnessOpenCode] || !ids[model.HarnessCodex] {
+		t.Errorf("the table lacks Claude, OpenCode or Codex: %v", ids)
 	}
 }
 
@@ -176,7 +200,7 @@ var claudesAlone = map[string]string{
 
 // harnessFact matches what is one harness's alone: its name, or a command of
 // its or a key in it, as you type them.
-var harnessFact = regexp.MustCompile(`Claude|OpenCode|\b(claude|opencode) (-|attach|agents|resume)|/clear`)
+var harnessFact = regexp.MustCompile(`Claude|OpenCode|Codex|\b(claude|opencode|codex) (-|attach|agents|resume)|/clear`)
 
 // saidOfClaude are the strings elsewhere that only a Claude agent reaches: no
 // other harness's begins a second conversation in one process, that attn sees.

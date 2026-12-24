@@ -231,12 +231,14 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 		name, name, strings.Join(goes, "; "), whoseFiles(), agents, name)
 }
 
-// whoseFiles names each harness attn runs, as whose files a removal leaves:
-// Claude's and OpenCode's.
+// whoseFiles names each harness attn runs on hosts, as whose files a removal
+// leaves: Claude's and OpenCode's.
 func whoseFiles() string {
 	whose := make([]string, 0, len(config.Known))
 	for _, k := range config.Known {
-		whose = append(whose, model.HarnessWord(k.ID)+"'s")
+		if !model.HarnessFactsOf(k.ID).Watched {
+			whose = append(whose, model.HarnessWord(k.ID)+"'s")
+		}
 	}
 	return inWords(whose)
 }

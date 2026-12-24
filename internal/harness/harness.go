@@ -59,6 +59,15 @@ type Observation struct {
 	Ignored int
 	Path    string
 	Exits   map[string]model.Exit
+	// Stopped is when a subagent's last turn ended, by its id, for a harness
+	// whose hooks don't say so of one cut short. It ends the requests the
+	// subagent Held until then.
+	Stopped map[string]time.Time
+	// Unseen says that what a process of the harness runs couldn't be told, and
+	// hasn't been since the harness was first observed. A run from before then
+	// that Runs doesn't have may be one of its, and so can't be said to have
+	// ended.
+	Unseen bool
 	// ServerVersion is the version of the harness's running server, for a
 	// harness whose sessions live in one (OpenCode's); "" while none reports.
 	ServerVersion string
@@ -90,6 +99,10 @@ type Approved interface {
 	// are in it; "" where it runs them or has none. HooksInstalled is false
 	// while they wait.
 	HooksWaiting() string
+	// HooksUnsure is why nothing tells that the harness runs attn's hooks, which
+	// are in it, and what to do; "" where it does, where they wait for you, and
+	// where it has none.
+	HooksUnsure() string
 }
 
 // Rules says how a node merges what a harness's hooks say with what its
@@ -121,11 +134,15 @@ type Rules struct {
 	// node holds the run for a few seconds to learn its exit. Otherwise the
 	// harness reports exits itself (Observation.Exits).
 	ExitsAfter bool
+	// RecordsTurns means the harness's record says when each turn begins and
+	// ends (Codex's rollouts), so a run whose hooks go quiet goes by it.
+	// Otherwise nothing is known of what such a run does.
+	RecordsTurns bool
 }
 
-// Reported is a harness whose hooks also report which of its processes
-// show and run which sessions (OpenCode's TUI and server plugins).
-type Reported interface {
+// Listens is a harness that hears each of its hook events before the node
+// links it to a run, and knows the sessions that are no run by design.
+type Listens interface {
 	// Take receives e before the node links it to a run. It keeps the
 	// harness's own reports and returns false for them; any other event it
 	// returns as the node should link it (a subagent's as its root's, with
@@ -135,16 +152,30 @@ type Reported interface {
 	// last observation. An event of a session none shows (opencode run) has no
 	// run by design.
 	Shows(session string) bool
+}
+
+// Reported is a harness whose hooks also report which of its processes
+// show and run which sessions (OpenCode's TUI and server plugins).
+type Reported interface {
+	Listens
 	// Reporting counts its reporting processes alive at the last look.
 	Reporting() model.Reporting
 }
 
-// Served is a harness whose sessions all run in one shared server process
-// (OpenCode) rather than in the process that shows each.
+// Served is a harness whose sessions run in one shared server process rather
+// than in the process that shows each: all of them (OpenCode), or those that
+// have no process of their own (Codex).
 type Served interface {
 	// Server returns the pid and start of the server that runs session, as
 	// last seen; ok is false when it knows of none.
 	Server(session string) (pid int, start time.Time, ok bool)
+}
+
+// HostsAlone is a Served harness that runs each session attn hosts in that
+// session's own process (Codex): its turn ends with it, and none goes on in a
+// server. One without it goes on there.
+type HostsAlone interface {
+	HostsAlone()
 }
 
 // Transcripts reads a harness's transcripts and the background work each
@@ -633,6 +664,7 @@ func Capabilities(h Harness) []string {
 		{"errands", is[Errands](h)},
 		{"tokens", is[Tokens](h)},
 		{"served", is[Served](h)},
+		{"hosts_alone", is[HostsAlone](h)},
 		{"begin", is[Begins](h)},
 		{"interrupt", is[Interrupts](h)},
 		{"restart", is[Restarts](h)},

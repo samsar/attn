@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,9 @@ type Status struct {
 	// always does: its rollout says nothing of either.
 	Signal harness.Signal
 	Since  time.Time
+	// Slept is when it began to sleep on the question in Signal; zero for any
+	// other.
+	Slept time.Time
 	// Turn is the thread's last turn; the zero Turn before the first.
 	Turn Turn
 	// Model is the last turn's, and Reviewer who answers its permission
@@ -101,6 +105,10 @@ type Status struct {
 	// Missing means the thread has no rollout, as before its first prompt.
 	Missing bool
 }
+
+// sleepsOn reports whether the thread does nothing but wait for your answer to
+// a question that its turn didn't stop for.
+func (s Status) sleepsOn() bool { return !s.Slept.IsZero() }
 
 // Turn is one turn of a thread: Ended is zero, and Outcome empty, while it
 // runs.
@@ -164,19 +172,40 @@ type tail struct {
 	// unprompted: the thread has had no turn of its own.
 	unprompted bool
 
-	// Within the last turn: the outputs seen, by call, whether a question
+	// Within the last turn: when each call seen returned, whether a question
 	// was answered or a prompt came, the plan it proposed, and the last
-	// question that no answer followed. blocks tells one the turn waits on.
-	returned map[string]bool
-	answered bool
-	prompted bool
-	plan     *line
-	question *line
-	asked    string
-	blocks   bool
+	// question still open. blocks tells one the turn waits on, by its own
+	// call, and closed one you typed something after. didntWait are those that
+	// didn't wait, and replies your answers to them, both the newest first.
+	// sleep is a call to toolSleep that is still open or the last thing done
+	// (called: a later call or message of yours was seen), and works tells
+	// that another tool's is open.
+	returned  map[string]time.Time
+	answered  bool
+	prompted  bool
+	typed     bool // one that is no reply
+	plan      *line
+	question  *line
+	asked     string
+	blocks    bool
+	closed    bool
+	didntWait []asyncQuestion
+	replies   []reply
+	sleep     *line
+	called    bool
+	works     bool
 
 	context *line // its last turn_context
 	tokens  *tokenInfo
+}
+
+// asyncQuestion is one that didn't wait for your answer: whether you typed
+// something after it, and how many replies came.
+type asyncQuestion struct {
+	line    line
+	title   string
+	typed   bool
+	replies int
 }
 
 // take takes in l, the line before the last taken, and reports whether
@@ -214,13 +243,21 @@ func (t *tail) turn(l line) {
 		t.answered = true
 	case typeCallOutput, typeScriptOutput:
 		if t.returned == nil {
-			t.returned = map[string]bool{}
+			t.returned = map[string]time.Time{}
 		}
-		t.returned[l.payload.CallID] = true
+		t.returned[l.payload.CallID] = l.at
 	case typeCall, typeScript:
-		if question, ok := blockingQuestion(l.payload); ok && !t.answered && !t.returned[l.payload.CallID] && t.question == nil {
+		_, returned := t.returned[l.payload.CallID]
+		if question, ok := blockingQuestion(l.payload); ok && !t.answered && !returned && t.question == nil {
 			t.question, t.asked, t.blocks = &l, question, true
 		}
+		switch {
+		case l.payload.Name != toolSleep:
+			t.works = t.works || !returned
+		case t.sleep == nil && (!returned || !t.called):
+			t.sleep = &l
+		}
+		t.called = true
 	case typeItem:
 		t.item(l)
 	}
@@ -229,11 +266,34 @@ func (t *tail) turn(l line) {
 func (t *tail) item(l line) {
 	switch it := l.payload.Item; {
 	case it.Type == itemPrompt:
-		t.prompted = true
+		t.prompted, t.called = true, true
+		if r, ok := replyOf(it); ok {
+			t.replies = append(t.replies, r)
+		} else {
+			t.typed = true
+		}
 	case it.Type == itemPlan && !t.prompted && t.plan == nil:
 		t.plan = &l
-	case it.Type == itemWords && len(it.Questions) > 0 && !t.prompted && t.question == nil:
-		t.question, t.asked = &l, it.Questions[0].Title
+	case it.Type == itemWords && len(it.Questions) > 0:
+		t.didntWait = append(t.didntWait, asyncQuestion{line: l, title: it.Questions[0].Title, typed: t.typed, replies: len(t.replies)})
+	}
+}
+
+// findOpen finds the last question that didn't wait and that no reply after it
+// answers. A reply answers those it names, and all before it when it names one
+// this turn didn't ask, since then it can't be told which it meant.
+func (t *tail) findOpen() {
+	for i := range t.replies {
+		r := &t.replies[i]
+		r.all = r.all || slices.ContainsFunc(r.to, func(id string) bool {
+			return !slices.ContainsFunc(t.didntWait, func(q asyncQuestion) bool { return q.replies > i && q.line.payload.Item.ID == id })
+		})
+	}
+	for _, q := range t.didntWait {
+		if !slices.ContainsFunc(t.replies[:q.replies], func(r reply) bool { return r.answers(q.line.payload.Item.ID) }) {
+			t.question, t.asked, t.closed = &q.line, q.title, q.typed
+			return
+		}
 	}
 }
 
@@ -247,6 +307,9 @@ func (t *tail) status() Status {
 		s.Context = model.ContextOf(t.tokens.Last.Total, t.tokens.Window)
 		s.Spent = t.tokens.Total.spent()
 	}
+	if !t.blocks {
+		t.findOpen()
+	}
 	if t.started != nil {
 		s.Turn.Began, s.Since = t.started.at, t.started.at
 	}
@@ -259,6 +322,12 @@ func (t *tail) status() Status {
 	case t.blocks:
 		s.Since = t.question.at
 		s.Signal = t.asking()
+	case t.question != nil && t.sleep != nil && !t.works:
+		// A sleep that ran out changes nothing: it is about to sleep again. Dated
+		// by the sleep, not the question: between the two its hooks said that the
+		// turn goes on, and the newer word counts.
+		s.Since = latest(t.sleep.at, t.returned[t.sleep.payload.CallID])
+		s.Signal, s.Slept = t.asking(), t.sleep.at
 	}
 	return s
 }
@@ -274,7 +343,9 @@ func (t *tail) end() (harness.Signal, Outcome) {
 		s := harness.Signal{Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: detailPlan}
 		s.Pending = model.Pending{ID: pendingID(t.plan.payload.Item.ID), Kind: model.PendingApproval, Tool: itemPlan, Since: t.plan.at}
 		return s, OutcomeDone
-	case t.question != nil && !t.blocks:
+	case t.question != nil && !t.blocks && !t.closed:
+		// Codex takes its form away once you type anything, an answer or not,
+		// and a turn that ended since took it for one.
 		return t.asking(), OutcomeDone
 	}
 	return turnDone, OutcomeDone

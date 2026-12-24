@@ -387,9 +387,11 @@ func (m Model) deletedWords(copied string) string {
 func (m Model) processLines(a model.Agent, w int) []string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	lines := []string{m.sectionTitle("PROCESS")}
-	p := m.open.process
-	switch {
-	case live(a) && m.harnessWords(a).Served && a.PID == 0 && m.open.gone:
+	p, h := m.open.process, m.harnessWords(a)
+	switch served := live(a) && h.Served && a.PID == 0; {
+	case served && h.Facts.Unplaced && m.open.gone:
+		return append(lines, faint.Render("none: "+m.harnessName(a.Harness)+"'s server, which runs it, isn't there now"))
+	case served && m.open.gone:
 		return append(lines, wrapped(faint, "none: neither a TUI that shows it nor "+m.harnessName(a.Harness)+"'s server runs", w)...)
 	case !live(a), m.open.gone:
 		return append(lines, faint.Render("none: its process has ended"))
@@ -400,10 +402,13 @@ func (m Model) processLines(a model.Agent, w int) []string {
 	case p.Shows == 0 && p.Server == nil:
 		return append(lines, m.treeLines("pid", strconv.Itoa(p.PID)+" · up "+model.FormatSince(m.now.Sub(p.StartedAt)), "the agent", *p, w)...)
 	}
-	if p.PID > 0 {
-		lines = append(lines, m.treeLines("its TUI", m.upText(*p)+fmt.Sprintf(" · shows %d %s", p.Shows, plural(p.Shows, "session", "sessions")), "its TUI", *p, w)...)
-	} else {
+	switch {
+	case p.PID == 0 && h.Facts.Unplaced:
+		lines = append(lines, m.row("its TUI", "– (attn can't tell which shows it)", w))
+	case p.PID == 0:
 		lines = append(lines, m.row("its TUI", "– (none shows it: its turn runs on in the server)", w))
+	default:
+		lines = append(lines, m.treeLines("its TUI", m.upText(*p)+fmt.Sprintf(" · shows %d %s", p.Shows, plural(p.Shows, "session", "sessions")), "its TUI", *p, w)...)
 	}
 	if s := p.Server; s != nil {
 		lines = append(lines, m.treeLines("server", m.upText(*s)+" · shared by every "+m.harnessName(a.Harness)+" session", "the server", *s, w)...)
@@ -439,7 +444,7 @@ func (m Model) session(w int) []string {
 		if d.Conversation == 0 {
 			conversation = fmt.Sprintf("– (%d seen)", d.Conversations)
 		}
-		if next := model.HarnessWordsOf(a.Harness).Next; next != "" {
+		if next := startsNext(a); next != "" {
 			conversation += " · " + next + " starts the next"
 		}
 	}
@@ -657,4 +662,15 @@ func (m Model) transcriptKeys(back []string) []string {
 		pairs = append(pairs, m.keys.pair(keys.Follow, "follow")...)
 	}
 	return append(pairs, m.keys.pair(keys.Timestamps, "timestamps")...)
+}
+
+// startsNext is what begins the next conversation of a in its session; "" for
+// one its harness's server runs, which is a single conversation, and where attn
+// doesn't know.
+func startsNext(a model.Agent) string {
+	h := model.HarnessWordsOf(a.Harness)
+	if h.Served && live(a) && a.PID == 0 {
+		return ""
+	}
+	return h.Next
 }

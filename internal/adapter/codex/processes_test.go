@@ -74,18 +74,11 @@ func TestHeldThreads(t *testing.T) {
 	pid := os.Getpid()
 	held := func(want ...string) {
 		t.Helper()
-		if got, err := h.read.HeldThreads(pid); err != nil || !slices.Equal(got, want) {
-			t.Errorf("held = %q, %v; want %q", got, err, want)
-		}
-	}
-	shows := func(want string) {
-		t.Helper()
-		if got, err := h.read.ThreadOf(t.Context(), pid); err != nil || got != want {
-			t.Errorf("thread = %q, %v; want %q", got, err, want)
+		if got, err := h.read.held(pid); err != nil || !slices.Equal(ids(got), want) {
+			t.Errorf("held = %q, %v; want %q", ids(got), err, want)
 		}
 	}
 	held()
-	shows("")
 	h.write(filepath.Join(h.dir, locksDir, killedThread+lockExt), "") // left by a process killed
 	h.lock(".coordination.lock", at(0))
 	h.lock("notes"+lockExt, at(0))
@@ -100,23 +93,18 @@ func TestHeldThreads(t *testing.T) {
 	root := h.lock(rootThread+lockExt, at(0))
 	h.lock(guardianThread+lockExt, at(1))
 	h.lock(childThread+lockExt, at(60))
-	held(guardianThread, rootThread, childThread)
-	shows(rootThread)
-
-	fresh := h.lock(threadN(1)+lockExt, at(120)) // after /new, not prompted yet
-	shows("")
+	held(rootThread, guardianThread, childThread)
+	if got, err := h.read.held(pid); err != nil || !got[2].since.Equal(at(60)) {
+		t.Errorf("held since %v, %v", got, err)
+	}
 	if err := root.Close(); err != nil {
 		t.Fatal(err)
 	}
-	shows(threadN(1))
-	if err := fresh.Close(); err != nil {
-		t.Fatal(err)
-	}
-	shows("")
+	held(guardianThread, childThread)
 
 	other := newHome(t)
-	if got, err := other.read.HeldThreads(pid); err != nil || len(got) != 0 {
-		t.Errorf("another home's: %q, %v", got, err)
+	if got, err := other.read.held(pid); err != nil || len(got) != 0 {
+		t.Errorf("another home's: %q, %v", ids(got), err)
 	}
 }
 
@@ -140,15 +128,24 @@ func TestHeldThreadsOfAHomeByAnotherName(t *testing.T) {
 		t.Log("the disk tells cases apart: only the link is checked")
 	}
 	for _, name := range names {
-		if got, err := NewReader(name, nil).HeldThreads(os.Getpid()); err != nil || !slices.Equal(got, []string{rootThread}) {
-			t.Errorf("held in %s = %q, %v; want %q", name, got, err, rootThread)
+		if got, err := NewReader(name, nil).held(os.Getpid()); err != nil || !slices.Equal(ids(got), []string{rootThread}) {
+			t.Errorf("held in %s = %q, %v; want %q", name, ids(got), err, rootThread)
 		}
 	}
 }
 
-// Which of the threads a TUI holds it shows, as its reviewer's come and go.
-func TestThreadShown(t *testing.T) {
-	yours, reviewer, subagent := kind{root: true}, kind{reviewer: true}, kind{subagent: true}
+func ids(threads []heldThread) []string {
+	out := make([]string, 0, len(threads))
+	for _, t := range threads {
+		out = append(out, t.id)
+	}
+	return out
+}
+
+// Which of the threads a process holds are yours, as their reviewers' come and
+// go.
+func TestYours(t *testing.T) {
+	mine, reviewer, subagent := kind{root: true}, kind{reviewer: true}, kind{subagent: true}
 	silent := func(id string, second int) heldThread { return heldThread{id: id, since: at(second), silent: true} }
 	said := func(id string, second int, k kind) heldThread { return heldThread{id: id, since: at(second), kind: k} }
 	for _, tt := range []struct {
@@ -158,34 +155,23 @@ func TestThreadShown(t *testing.T) {
 	}{
 		{"none", nil, ""},
 		{"just opened", []heldThread{silent("a", 0), silent("b", 1)}, "a"},
-		{"just opened, in one tick of the clock", []heldThread{silent("b", 0), silent("a", 0)}, "a"},
+		{"just opened, in one tick of the clock", []heldThread{silent("a", 0), silent("b", 0)}, "a"},
 		{"just opened, you its reviewer", []heldThread{silent("a", 0)}, "a"},
-		{"prompted, nothing reviewed yet", []heldThread{said("a", 0, yours), silent("b", 1)}, "a"},
-		{"reviewed", []heldThread{said("a", 0, yours), said("b", 1, reviewer)}, "a"},
-		{"a second reviewer's, later", []heldThread{said("a", 0, yours), said("b", 1, reviewer), said("c", 500, reviewer)}, "a"},
-		{"a subagent, its reviewer waiting", []heldThread{said("a", 0, yours), silent("b", 1), said("c", 60, subagent), silent("d", 61)}, "a"},
-		{"two subagents at once", []heldThread{said("a", 0, yours), silent("b", 1), said("c", 60, subagent), said("d", 60, subagent), silent("e", 61), silent("f", 61)}, "a"},
-		{"after /new", []heldThread{said("a", 0, yours), silent("b", 1), silent("c", 60), silent("d", 61)}, ""},
-		{"after /new, nothing prompted before it", []heldThread{silent("a", 0), silent("b", 1), silent("c", 60), silent("d", 61)}, ""},
-		{"after /new, you the reviewer", []heldThread{said("a", 0, yours), silent("b", 60)}, ""},
-		{"after /new at once", []heldThread{silent("a", 0), silent("b", 1), silent("c", 3), silent("d", 4)}, ""},
+		{"prompted, nothing reviewed yet", []heldThread{said("a", 0, mine), silent("b", 1)}, "a"},
+		{"reviewed", []heldThread{said("a", 0, mine), said("b", 1, reviewer)}, "a"},
+		{"a second reviewer's, later", []heldThread{said("a", 0, mine), said("b", 1, reviewer), said("c", 500, reviewer)}, "a"},
+		{"a subagent, its reviewer waiting", []heldThread{said("a", 0, mine), silent("b", 1), said("c", 60, subagent), silent("d", 61)}, "a"},
+		{"two subagents at once", []heldThread{said("a", 0, mine), silent("b", 1), said("c", 60, subagent), said("d", 60, subagent), silent("e", 61), silent("f", 61)}, "a"},
+		{"after /new", []heldThread{said("a", 0, mine), silent("b", 1), silent("c", 60), silent("d", 61)}, "a c"},
+		{"after /new, nothing prompted before it", []heldThread{silent("a", 0), silent("b", 1), silent("c", 60), silent("d", 61)}, "a c"},
+		{"after /new, you the reviewer", []heldThread{said("a", 0, mine), silent("b", 60)}, "a b"},
+		{"after /new at once", []heldThread{silent("a", 0), silent("b", 1), silent("c", 3), silent("d", 4)}, "a c"},
 		{"after /new, the first let go", []heldThread{silent("c", 60), silent("d", 61)}, "c"},
-		{"beside one of Codex's own", []heldThread{said("a", 0, yours), said("m", 1, kind{}), silent("b", 2)}, "a"},
+		{"beside one of Codex's own", []heldThread{said("a", 0, mine), said("m", 1, kind{}), silent("b", 2)}, "a"},
 	} {
-		if got := shown(tt.held); got != tt.want {
+		if got := strings.Join(ids(yours(tt.held)), " "); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
-	}
-}
-
-// A thread resumed long after it was made has a new lock file, and its
-// reviewer's comes just after that.
-func TestThreadOfAResumedThread(t *testing.T) {
-	h := recordedHome(t)
-	h.lock(turnsThread+lockExt, at(9000))
-	h.lock(threadN(1)+lockExt, at(9001))
-	if got, err := h.read.ThreadOf(t.Context(), os.Getpid()); err != nil || got != turnsThread {
-		t.Errorf("thread = %q, %v", got, err)
 	}
 }
 
@@ -194,7 +180,7 @@ func TestHeldThreadsOfAProcessThatIsGone(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newHome(t).read.HeldThreads(cmd.Process.Pid); !errors.Is(err, platform.ErrNoProcess) {
+	if _, err := newHome(t).read.held(cmd.Process.Pid); !errors.Is(err, platform.ErrNoProcess) {
 		t.Errorf("err = %v, want ErrNoProcess", err)
 	}
 }

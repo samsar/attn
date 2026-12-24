@@ -115,6 +115,7 @@ func TestChief(t *testing.T) {
 		}
 	}
 	s.Node.Set(working)
+	observed(t, s, "pid:9:9", model.ActivityRunning)
 	fresh := &testCLI{t: t, term: true, env: c.env, tmux: &fakeTmux{command: attachCommand}}
 	if code := fresh.run("chief", "--new"); code != 0 || fresh.stdout.String() != "attn: the chief's desk ends once its turn does; a new one begins then, which attn chief opens\n" ||
 		len(fresh.execs) != 0 || len(s.Node.Starts()) != 1 {
@@ -127,10 +128,24 @@ func TestChief(t *testing.T) {
 		}
 	}
 	s.Node.Set(working)
+	observed(t, s, "pid:9:9", model.ActivityNeedsYou)
 	begun := &testCLI{t: t, term: true, env: c.env, tmux: &fakeTmux{command: attachCommand}}
 	if code := begun.run("chief", "--new"); code != 0 || len(s.Node.Starts()) != 2 || len(begun.tmux.attached) != 1 || begun.tmux.attached[0][0] == run {
 		t.Errorf("attn chief --new at its prompt: exit %d, %d starts, attached %v\n%s", code, len(s.Node.Starts()), begun.tmux.attached, begun.stderr.String())
 	}
+}
+
+// observed waits until s has taken in that the agent of the run under key does
+// want: setting the node's snapshot only signals it.
+func observed(t *testing.T, s *apitest.Server, key string, want model.Activity) {
+	t.Helper()
+	var a model.Agent
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if a, _ = s.State.AgentOfRun(key); a.Activity == want {
+			return
+		}
+	}
+	t.Fatalf("the agent of %s stayed %q, want %q", key, a.Activity, want)
 }
 
 // The desk opens by its agent's id once Claude lists the run; else by the

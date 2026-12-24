@@ -46,6 +46,8 @@ const (
 	ClaudeBinEnv   = "ATTN_CLAUDE_BIN"
 	ClaudeHomeEnv  = "CLAUDE_CONFIG_DIR"
 	OpenCodeBinEnv = "ATTN_OPENCODE_BIN"
+	CodexBinEnv    = "ATTN_CODEX_BIN"
+	CodexHomeEnv   = "CODEX_HOME"
 )
 
 // Known are the harnesses attn runs, in the order it names them. Only a test
@@ -53,11 +55,8 @@ const (
 var Known = []Harness{
 	{ID: model.HarnessClaude, Command: "claude", BinEnv: ClaudeBinEnv, HomeEnv: ClaudeHomeEnv, Home: ".claude", Always: true, Example: "~/.local/bin/claude"},
 	{ID: model.HarnessOpenCode, Command: "opencode", BinEnv: OpenCodeBinEnv, Example: "/opt/homebrew/bin/opencode"},
+	{ID: model.HarnessCodex, Command: "codex", BinEnv: CodexBinEnv, HomeEnv: CodexHomeEnv, Home: ".codex", Example: "~/.local/bin/codex"},
 }
-
-// comingHarnesses are harnesses attn plans to run; config.yaml naming one
-// gets a "not yet" problem.
-var comingHarnesses = []string{"codex"}
 
 // KnownHarnesses returns the ids of the harnesses attn runs, in order.
 func KnownHarnesses() []string {
@@ -199,19 +198,16 @@ func (p *parser) harnesses(n *yaml.Node) {
 		p.problem(n, harnessesWords)
 		return
 	}
-	runs := KnownHarnesses()
 	var def *yaml.Node
 	for name, value := range p.entries(n, "harnesses: ", DefaultHarness) {
 		k, ok := HarnessOf(name.Value)
 		switch {
 		case name.Value == "default":
-			if p.harnessID(value, runs) {
+			if p.harnessID(value) {
 				def = value
 			}
 		case ok:
 			p.harness(k, value)
-		case slices.Contains(comingHarnesses, name.Value):
-			p.problem(name, fmt.Sprintf("harnesses: attn doesn't run %s yet; it runs %s", name.Value, strings.Join(runs, ", ")))
 		default:
 			p.problem(name, fmt.Sprintf("harnesses: there is no %q; %s", name.Value, harnessesWords))
 		}
@@ -225,16 +221,17 @@ func (p *parser) harnesses(n *yaml.Node) {
 	}
 }
 
-// harnessID reports whether n, harnesses: default:'s value, is one of
-// known, recording a problem otherwise.
-func (p *parser) harnessID(n *yaml.Node, known []string) bool {
-	runs := strings.Join(known, ", ")
+// harnessID reports whether n, harnesses: default:'s value, is a harness attn
+// starts, recording a problem otherwise.
+func (p *parser) harnessID(n *yaml.Node) bool {
+	starts := slices.DeleteFunc(KnownHarnesses(), func(id string) bool { return model.HarnessFactsOf(id).Watched })
+	runs := strings.Join(starts, ", ")
 	switch {
 	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n):
 		p.problem(n, "harnesses: default: give it a harness attn runs: "+runs)
-	case slices.Contains(comingHarnesses, n.Value):
-		p.problem(n, fmt.Sprintf("harnesses: default: attn doesn't run %s yet; it runs %s", n.Value, runs))
-	case !slices.Contains(known, n.Value):
+	case model.HarnessFactsOf(n.Value).Watched:
+		p.problem(n, fmt.Sprintf("harnesses: default: attn doesn't start %s yet; it starts %s", n.Value, runs))
+	case !slices.Contains(starts, n.Value):
 		p.problem(n, fmt.Sprintf("harnesses: default: there is no harness %q; attn runs %s", n.Value, runs))
 	default:
 		return true

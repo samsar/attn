@@ -1,6 +1,6 @@
 // Package modeltest adds a made-up harness to the table of what attn says and
 // types for each (model.Harnesses), in the tests that import it: one that is
-// neither Claude nor OpenCode, whose command isn't its id, to show that an
+// none of those attn runs, whose command isn't its id, to show that an
 // entry of its own is all a harness needs.
 package modeltest
 
@@ -43,11 +43,11 @@ func NoReplies(t testing.TB) {
 	t.Cleanup(func() { model.Harnesses[i].NoReply = "" })
 }
 
-// anothers matches what names Claude or OpenCode, with the words around it.
-var anothers = regexp.MustCompile(`(?i).{0,60}(claude|opencode).{0,60}`)
+// anothers matches what names Claude, OpenCode or Codex, with the words around it.
+var anothers = regexp.MustCompile(`(?i).{0,60}(claude|opencode|codex).{0,60}`)
 
 // NoClaude fails t for each of said, what attn says or logs of a harness that
-// is neither, that names Claude or OpenCode.
+// is none of them, that names Claude, OpenCode or Codex.
 func NoClaude(t testing.TB, said ...string) {
 	t.Helper()
 	for _, s := range said {

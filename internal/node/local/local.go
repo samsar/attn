@@ -28,6 +28,9 @@ import (
 const (
 	// watchedInterval paces observations while a client watches the board.
 	watchedInterval = 2 * time.Second
+	// recordLag is how long after the hooks of a turn's end its harness may
+	// take to record it.
+	recordLag = time.Second
 	// idleInterval paces them otherwise: about 0.6% of a core.
 	idleInterval = 15 * time.Second
 	// launchSweepEvery is how often the node sweeps run files a pane never
@@ -85,7 +88,10 @@ type Node struct {
 	watched  bool
 	inFlight bool
 	lastEnd  time.Time
-	done     chan struct{} // closed when the attempt in flight (or the next) completes
+	// lookAt is when an observation is due whatever the cadence, zero for none:
+	// one begun before then may miss what it is for.
+	lookAt time.Time
+	done   chan struct{} // closed when the attempt in flight (or the next) completes
 	// staleAfter is how long after a harness's last success its runs still
 	// count. It follows the slowest cadence since the last attempt ended,
 	// so a node that just sped up isn't judged by a pace it hasn't had a
@@ -139,7 +145,7 @@ type Node struct {
 type watch struct {
 	h           harness.Harness
 	hooked      harness.Hooked
-	reported    harness.Reported
+	reported    harness.Listens
 	served      harness.Served
 	versioned   harness.Versioned
 	authed      harness.Authed
@@ -189,8 +195,9 @@ type watch struct {
 	// installed says the harness runs attn's hooks, as last seen.
 	installed bool
 	// waiting is what you do before the harness runs those that are in it, as
-	// last seen; "" for one that waits for nothing.
-	waiting string
+	// last seen; "" for one that waits for nothing. unsure is why nothing tells
+	// that it runs them; "" where something does.
+	waiting, unsure string
 }
 
 // saidExit is how a run ended per its harness, and when the node heard it.
@@ -214,7 +221,7 @@ func newWatch(h harness.Harness, log *slog.Logger) *watch {
 		signIn:    make(chan struct{}, 1),
 	}
 	w.hooked, _ = h.(harness.Hooked)
-	w.reported, _ = h.(harness.Reported)
+	w.reported, _ = h.(harness.Listens)
 	w.served, _ = h.(harness.Served)
 	w.versioned, _ = h.(harness.Versioned)
 	w.authed, _ = h.(harness.Authed)
@@ -344,9 +351,10 @@ func (n *Node) Refresh(ctx context.Context) error {
 // Run observes until ctx ends: at once, then one interval after each
 // attempt ends. Attempts never overlap; a kick or a cadence change
 // reschedules the next one. It returns only after any usage refresh it
-// began has ended.
+// began has ended, and leaves the requests still open for the next node.
 func (n *Node) Run(ctx context.Context) error {
 	defer n.refreshes.Wait()
+	defer n.leaveRequests()
 	if n.served != nil {
 		var signIns sync.WaitGroup
 		defer signIns.Wait()
@@ -359,6 +367,9 @@ func (n *Node) Run(ctx context.Context) error {
 	for {
 		n.mu.Lock()
 		due := n.lastEnd.Add(n.interval())
+		if !n.lookAt.IsZero() && n.lookAt.Before(due) {
+			due = n.lookAt
+		}
 		n.mu.Unlock()
 		timer.Reset(max(time.Until(due), 0))
 		select {
@@ -403,6 +414,9 @@ func (n *Node) interval() time.Duration {
 func (n *Node) attempt(ctx context.Context) {
 	n.mu.Lock()
 	n.inFlight = true
+	if !time.Now().Before(n.lookAt) {
+		n.lookAt = time.Time{}
+	}
 	n.mu.Unlock()
 	// This attempt answers any pending kick; its sender waits on done.
 	select {
@@ -519,8 +533,10 @@ func (w *watch) take(l look) {
 		}
 		h.LastSuccess, h.ConsecutiveFailures, h.FailingSince, h.LastError = l.end, 0, time.Time{}, ""
 		h.Skipped, h.Ignored, h.Path, h.Version, h.ServerVersion = l.obs.Skipped, l.obs.Ignored, l.obs.Path, l.version, l.obs.ServerVersion
+		h.Unseen = l.obs.Unseen
 		w.follow(l.obs.Runs, l.start)
 		w.hearExits(l.obs.Exits, l.start)
+		w.hearStopped(l.obs.Stopped)
 		w.expectHooks(l.obs.Runs, l.start, l.end)
 		w.supersede(l.obs.Runs, l.start)
 		w.recheckCompactions(l.obs.Runs)
@@ -584,9 +600,9 @@ func (w *watch) snapshot(now time.Time, staleAfter time.Duration) ([]node.Run, n
 	runs := make([]node.Run, 0, len(w.runs)+len(w.ending))
 	runs = append(append(runs, w.runs...), w.held()...)
 	h.Hooks = w.hooks
-	h.Hooks.Installed, h.Hooks.Waiting = w.installed, w.waiting
-	if w.reported != nil {
-		reporting := w.reported.Reporting()
+	h.Hooks.Installed, h.Hooks.Waiting, h.Hooks.Unsure = w.installed, w.waiting, w.unsure
+	if r, ok := w.h.(harness.Reported); ok {
+		reporting := r.Reporting()
 		h.Hooks.Reporting = &reporting
 	}
 

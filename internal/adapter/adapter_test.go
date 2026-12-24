@@ -25,9 +25,16 @@ func TestKindsAreThoseConfigKnows(t *testing.T) {
 
 // What attn says signs a harness in is what it runs to, the command it finds
 // on PATH among them, and one whose Kind can ask whether it is signed in has
-// one sign-in.
+// one sign-in. One attn signs in on no host yet isn't among them, and says
+// nothing of how that goes.
 func TestKindsSignIn(t *testing.T) {
-	for _, k := range Kinds {
+	if got, want := Kinds.SignIns().IDs(), []string{model.HarnessClaude, model.HarnessOpenCode}; !slices.Equal(got, want) {
+		t.Errorf("attn signs in %q, want %q", got, want)
+	}
+	if facts := model.HarnessFactsOf(model.HarnessCodex); facts.SignIn != "codex login" || facts.SignInHow != "" || facts.Accounts {
+		t.Errorf("Codex: %+v", facts)
+	}
+	for _, k := range Kinds.SignIns() {
 		known, _ := config.HarnessOf(k.ID)
 		facts := model.HarnessFactsOf(k.ID)
 		if runs := strings.Join(append([]string{known.Command}, k.SignIn.Args...), " "); len(k.SignIn.Args) == 0 || facts.SignIn != runs {
@@ -51,15 +58,16 @@ func TestKindsSignInEnv(t *testing.T) {
 	}
 }
 
-// A host's node takes where Claude and OpenCode keep their things, and
-// nothing attn leaves running keeps a session's variables of either.
+// A host's node takes where each harness keeps its things, and nothing attn
+// leaves running keeps a session's variables of any.
 func TestKindsEnvironment(t *testing.T) {
-	want := []string{"CLAUDE_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}
+	want := []string{"CLAUDE_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME"}
 	if got := Kinds.Places(); !slices.Equal(got, want) {
 		t.Errorf("Places = %q, want %q", got, want)
 	}
-	env := []string{"PATH=/usr/bin", "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/c", "OPENCODE_SESSION_ID=ses_1", "OPENCODE_DB=/o.db"}
-	if got, want := Kinds.Scrub(env), []string{"PATH=/usr/bin", "CLAUDE_CONFIG_DIR=/c", "OPENCODE_DB=/o.db"}; !slices.Equal(got, want) {
+	env := []string{"PATH=/usr/bin", "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/c", "OPENCODE_SESSION_ID=ses_1", "OPENCODE_DB=/o.db",
+		"CODEX_THREAD_ID=t", "CODEX_SANDBOX=seatbelt", "CODEX_HOME=/x", "CODEX_API_KEY=k"}
+	if got, want := Kinds.Scrub(env), []string{"PATH=/usr/bin", "CLAUDE_CONFIG_DIR=/c", "OPENCODE_DB=/o.db", "CODEX_HOME=/x", "CODEX_API_KEY=k"}; !slices.Equal(got, want) {
 		t.Errorf("Scrub = %q, want %q", got, want)
 	}
 	for _, k := range Kinds {

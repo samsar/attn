@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/hook"
@@ -38,6 +39,9 @@ const (
 	// hookAncestors is how many ancestors the hook looks at: a harness runs a
 	// hook directly or through a shell.
 	hookAncestors = 2
+	// reviewerWithin bounds the look through a Codex session's record for who
+	// answers a request.
+	reviewerWithin = 250 * time.Millisecond
 )
 
 // hookShells are the names of a shell a harness runs hooks through: sh, and
@@ -46,8 +50,8 @@ var hookShells = []string{"sh", "bash", "dash", "zsh"}
 
 func newHookCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "hook <event> | hook opencode <server|tabs|event>",
-		Short: "Hand one hook event to the daemon; Claude's hooks and attn's plugin in OpenCode run it",
+		Use:   "hook <event> | hook opencode <server|tabs|event> | hook codex <event>",
+		Short: "Hand one hook event to the daemon; Claude's and Codex's hooks and attn's plugin in OpenCode run it",
 		Long: `Read a Claude Code hook event's input on stdin and hand what attn uses of it to
 the daemon, or to the spool when the daemon doesn't take it at once. attn
 install hooks has Claude run it. It always exits 0 and prints nothing, so
@@ -55,9 +59,9 @@ it never changes what Claude does.
 
 attn hook opencode does the same for attn's plugin in OpenCode: a server
 saying it runs, a TUI's report of its tabs, or one of the server's events,
-its JSON on stdin.`,
+its JSON on stdin. attn hook codex does it for a hook of Codex's.`,
 		Hidden: true,
-		// Claude decides what follows the event's name; nothing in it may make
+		// The harness decides what follows the event's name; nothing in it may make
 		// the hook print usage and fail.
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -108,6 +112,7 @@ type hookIntake struct {
 var hookIntakes = map[string]hookIntake{
 	claude.ID:   {read: readClaudeHook},
 	opencode.ID: {read: readOpenCodeHook, report: opencode.IsReport},
+	codex.ID:    {read: readCodexHook},
 }
 
 // intakeOf finds whose hook ran attn hook args, and what follows the
@@ -232,6 +237,27 @@ func readOpenCodeHook(ctx context.Context, d deps, args []string, at time.Time) 
 		return opencode.ReadEvent(readInput(ctx, d.stdin, maxHookInput), at)
 	}
 	return model.HookEvent{}, false
+}
+
+// readCodexHook reads the event Codex's hooks hand on as attn hook codex
+// <event>, its JSON on stdin. ok is false for an event attn doesn't know. It
+// carries no tab: a session of Codex's own server runs its hooks with that
+// server's environment, which is of whichever terminal started it.
+func readCodexHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
+	if len(args) != 1 {
+		return model.HookEvent{}, false
+	}
+	e, ok := codex.ReadHook(readInput(ctx, d.stdin, maxHookInput), func(rollout string) string {
+		ctx, cancel := context.WithTimeout(ctx, reviewerWithin)
+		defer cancel()
+		reviewer, err := codex.ReviewerOf(ctx, rollout)
+		if err != nil {
+			return "" // nobody known to answer it, so it counts as yours
+		}
+		return reviewer
+	})
+	e.At = at
+	return e, ok && e.Event == args[0]
 }
 
 // readInput reads up to limit bytes of a hook's JSON input and drains the

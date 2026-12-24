@@ -350,12 +350,20 @@ func placeFormAt(room int) placeForm {
 // host and its machine ("box asleep"), faint, but missing in the needs-you
 // color; for an attn-hosted agent, then where it shows, cyan while a
 // terminal shows it, faint when none does. "" for an adopted agent on this
-// Mac (its own tab is its place) and for noPlace.
+// Mac (its own tab is its place), but for one attn can't tell the terminal
+// of, and for noPlace.
 func (m Model) place(a model.Agent, form placeForm) string {
-	if form == noPlace || (!a.Hosted() && !a.Remote()) {
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	switch {
+	case form == noPlace:
+		return ""
+	case unplaced(a) && form == longPlace:
+		return faint.Render("terminal unknown")
+	case unplaced(a):
+		return faint.Render("terminal ?")
+	case !a.Hosted() && !a.Remote():
 		return ""
 	}
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	var words []string
 	if a.Remote() {
 		on := a.Host
@@ -375,6 +383,12 @@ func (m Model) place(a model.Agent, form placeForm) string {
 		words = append(words, lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form)))
 	}
 	return strings.Join(words, faint.Render(folderSep))
+}
+
+// unplaced reports whether a runs in a server whose terminals can't be told
+// apart, so that attn can't say which shows it.
+func unplaced(a model.Agent) bool {
+	return live(a) && model.HarnessFactsOf(a.Harness).Unplaced && a.PID == 0 && a.TTY == "" && a.Terminal == ""
 }
 
 // machineWord is how the board says a host's machine that isn't running

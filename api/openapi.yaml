@@ -5753,7 +5753,7 @@ components:
           description: When the hook ran, by its clock.
         event:
           type: string
-          description: The harness's name for the event (Claude Code's hook event, such as `Stop`; OpenCode's event type, such as `permission.asked`), or a report of attn's plugin in OpenCode (`tabs`, `server`).
+          description: The harness's name for the event (Claude Code's or Codex's hook event, such as `Stop`; OpenCode's event type, such as `permission.asked`), or a report of attn's plugin in OpenCode (`tabs`, `server`).
         session_id:
           type: string
         ancestry:
@@ -5771,6 +5771,9 @@ components:
         subagent:
           type: boolean
           description: The event fired inside a subagent, not in the session's own thread.
+        agent:
+          type: string
+          description: That subagent's id, from Codex, whose requests each stay open until an event of the thread that made it (`session_id`, and this) settles it. Absent for the others.
         background:
           type: integer
           minimum: 0
@@ -5783,7 +5786,7 @@ components:
           description: The tab the hook's Claude runs in, as its terminal app names it in the environment Claude inherited, which the hook sends with every event. Rex's pane (`session:<uuid>/block:<uuid>`, from `REX_SESSION` and `REX_BLOCK`), where those name one; else iTerm2's session id, the UUID of `ITERM_SESSION_ID` (`w0t1p0` and a colon before it). The daemon keeps the newest a run's hooks sent, and serves it as the agent's `terminal_id` for a run in the app whose shape it has (iTerm2's for a run in iTerm2, Rex's for a run in Rex); one of neither shape is passed over. Absent outside iTerm2 and Rex. An older attn's hook sent iTerm2's as `iterm_session`, which the daemon no longer reads.
         harness:
           type: string
-          description: The harness whose hooks sent the event (`opencode`); absent for Claude Code's, whose installed hooks name none.
+          description: The harness whose hooks sent the event (`opencode`, `codex`); absent for Claude Code's, whose installed hooks name none.
         parent:
           type: string
           description: The session that made the event's session, where the event says (OpenCode's `session.created` of a subagent's session).
@@ -6435,6 +6438,9 @@ components:
         waiting:
           type: string
           description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `installed` is false until then. Absent for any other.
+        unsure:
+          type: string
+          description: Why attn can't tell that the harness runs its hooks, which are in it, and what to do; `installed` is false meanwhile. Absent for any other.
         last_event_at:
           type: string
           format: date-time
@@ -6508,10 +6514,10 @@ components:
           description: The version of its running server, for a harness whose sessions live in one (OpenCode's); absent while none reports. A start whose `version` differs replaces that server.
         capabilities:
           type: array
-          description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them."
+          description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `hosts_alone` (beside `served`: those of a session attn hosts end with its process), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them."
           items:
             type: string
-            enum: [hooks, transcripts, end, arguments, usage, versions, desk, errands, tokens, served, begin, interrupt, restart, move, reply]
+            enum: [hooks, transcripts, end, arguments, usage, versions, desk, errands, tokens, served, hosts_alone, begin, interrupt, restart, move, reply]
         poll:
           $ref: "#/components/schemas/Poll"
         hooks:

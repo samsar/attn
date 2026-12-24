@@ -268,6 +268,28 @@ func TestPickUp(t *testing.T) {
 	}
 }
 
+// Each harness's agent is picked up by its own command.
+func TestPickUpInItsHarness(t *testing.T) {
+	for harness, want := range map[string]string{
+		"": "claude --resume s1", HarnessClaude: "claude --resume s1", HarnessOpenCode: "opencode --session s1", HarnessCodex: "codex resume s1",
+	} {
+		if got := (Agent{Harness: harness, Cwd: "/p", SessionID: "s1"}).PickUp(); !slices.Equal(got, []string{"cd /p", want}) {
+			t.Errorf("%q: %q, want %q", harness, got, want)
+		}
+	}
+}
+
+func TestWatchedWords(t *testing.T) {
+	if got := WatchedWords(HarnessCodex); got != "attn doesn't start Codex yet; run codex in a terminal, and it is on the board" {
+		t.Errorf("Codex: %q", got)
+	}
+	for _, id := range []string{HarnessClaude, HarnessOpenCode, "another"} {
+		if got := WatchedWords(id); got != "" {
+			t.Errorf("%s: %q", id, got)
+		}
+	}
+}
+
 // A host's words, as attn host list and the Hosts view say them.
 func TestHostWords(t *testing.T) {
 	at := time.Date(2026, 11, 18, 10, 42, 7, 0, time.Local)

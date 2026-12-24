@@ -447,6 +447,8 @@ func fallback(a model.Agent, err error) (toastKind, string) {
 		return toastInfo, title + " has ended: it has no tab to go to (it was in " + a.Folder + ")"
 	case errors.Is(err, terminal.ErrUnsupported) && a.Kind == model.KindBackground && app == "":
 		return toastInfo, backgroundNoTab(a)
+	case errors.Is(err, terminal.ErrUnsupported) && unplaced(a):
+		return toastInfo, "attn can't tell which terminal shows " + title + ", which " + model.HarnessWord(a.Harness) + "'s server runs: it's " + where
 	case errors.Is(err, terminal.ErrUnsupported) && app == "":
 		return toastInfo, "attn can't tell which terminal " + title + " runs in: it's " + where
 	case errors.Is(err, terminal.ErrUnsupported):

@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
@@ -20,8 +22,8 @@ func harnessesOf(h home.Home) config.Harnesses {
 	return cfg
 }
 
-// daemonHarnesses is the harnesses the daemon runs: Claude's, and
-// OpenCode's when config.yaml enables it.
+// daemonHarnesses is the harnesses the daemon runs: Claude's, and OpenCode's
+// and Codex's where config.yaml enables them.
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, false, log)}
 	if cfg.Runs(opencode.ID) {
@@ -34,6 +36,12 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 		}
 		cc.Attn = attn
 		hs = append(hs, opencode.New(cc))
+	}
+	if cfg.Runs(codex.ID) {
+		inst := cfg.Install(codex.ID, getenv, userHome)
+		hs = append(hs, codex.New(codex.Config{
+			Bin: inst.Path, Home: inst.Home, User: os.Getuid(), Env: completing(false)(codex.ID, adapter.Kinds.Scrub(os.Environ())), Log: log,
+		}))
 	}
 	return harness.NewRegistry(hs...)
 }

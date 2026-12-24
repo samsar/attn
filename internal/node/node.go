@@ -527,6 +527,9 @@ type HarnessHealth struct {
 	Skipped             int
 	Ignored             int
 	LastError           string
+	// Unseen says that the harness may have runs from before the node began that
+	// it hasn't been able to see since, so one missing hasn't ended by that.
+	Unseen bool `json:",omitempty"`
 	// WarmingUntil is when the harness, which can't be observed yet as it
 	// last said (LastError), expects to be; zero for one that has been, that
 	// failed, or that doesn't say. Warming says it still may: that time, and

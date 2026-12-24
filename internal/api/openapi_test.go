@@ -225,7 +225,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	withOpenCode := func(o *Options) {
 		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) {
 			so.Harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode", Capabilities: []string{"hooks", "versions"}},
-				node.HarnessInfo{ID: "metered", Name: "Metered", Capabilities: []string{"usage"}})
+				node.HarnessInfo{ID: "metered", Name: "Metered", Capabilities: []string{"usage"}},
+				node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"hooks", "versions", "served", "hosts_alone"}})
 		})
 	}
 	f := newFixture(t, withOpenCode, waiting, testRun("pid:2:2", model.ActivityRunning, ""), asking, testRun("pid:4:4", model.ActivityEnded, ""), job, handedOver, hosted, replied, refusing, dropped, openCode)
@@ -248,7 +249,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	})
 	f.node.snap.Health.Harnesses = append(f.node.snap.Health.Harnesses, node.HarnessHealth{
 		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0", ServerVersion: "2.0.32",
-		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
+		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", Unsure: "OpenCode didn't say", LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
 	})
 	f.node.snap.Usage = []model.AccountUsage{claudeUsage(61.4), model.AccountUsage{
 		Harness: "metered", ConfigDir: "/Users/test/.metered", Host: "box",

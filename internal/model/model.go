@@ -395,6 +395,10 @@ const HarnessClaude = "claude"
 // sessions but starts none of them yet.
 const HarnessOpenCode = "opencode"
 
+// HarnessCodex is OpenAI Codex's id (from 0.180). attn observes its sessions
+// on this Mac but starts none of them yet.
+const HarnessCodex = "codex"
+
 // The harness capabilities attn gates on, as a node's handshake and the
 // daemon's status name them (internal/harness, Capabilities).
 const (
@@ -406,6 +410,9 @@ const (
 	// CapServed is a harness whose turns outlive the client showing them:
 	// its sessions live in a server of its own (OpenCode's).
 	CapServed = "served"
+	// CapHostsAlone is a served harness that runs each session attn hosts in
+	// that session's own process, so its turn ends with it (Codex).
+	CapHostsAlone = "hosts_alone"
 	// CapInterrupt stops a turn apart from its client.
 	CapInterrupt = "interrupt"
 	// CapRestart, CapMove and CapReply: attn restarts the harness's runs
@@ -420,8 +427,8 @@ const (
 // it when none is asked for. Path and Version are absent until the node
 // resolves them. Capabilities are the harness interface parts its adapter
 // has ("hooks", "transcripts", "end", "arguments", "usage", "versions",
-// "desk", "errands", "tokens", "served", "begin", "interrupt", "restart",
-// "move", "reply").
+// "desk", "errands", "tokens", "served", "hosts_alone", "begin", "interrupt",
+// "restart", "move", "reply").
 type HarnessStatus struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`

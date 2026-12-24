@@ -160,6 +160,7 @@ func TestRecordsOfItems(t *testing.T) {
 		want []string
 	}{
 		{name: "a prompt an editor added to", line: func(s *script) { s.prompt("# Context\nopen.go\n## My request for Codex:\nfix it") }, want: []string{"prompt: fix it"}},
+		{name: "your answer to a question that didn't wait", line: func(s *script) { s.prompt("<" + answerTag + "\nTea\n</" + answerTag) }, want: []string{"request_user_input_async() = Tea"}},
 		{name: "a prompt with an image", line: func(s *script) {
 			s.item(itemPrompt, `,"content":[{"type":"text","text":"look"},{"type":"local_image","path":"/x.png"}]`)
 		}, want: []string{"prompt: look\n[image]"}},

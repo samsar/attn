@@ -1,0 +1,305 @@
+package codex
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/looks"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/terminal/locate"
+)
+
+// Name is Codex's display name.
+const Name = "Codex"
+
+// keyPrefix begins the key of a run that is a thread of Codex's daemon, not a
+// process.
+const keyPrefix = "codex:"
+
+// RunKey is the run key of a thread the daemon runs.
+func RunKey(thread string) string { return keyPrefix + thread }
+
+var (
+	_ harness.Harness    = (*Adapter)(nil)
+	_ harness.Hooked     = (*Adapter)(nil)
+	_ harness.Approved   = (*Adapter)(nil)
+	_ harness.Listens    = (*Adapter)(nil)
+	_ harness.Served     = (*Adapter)(nil)
+	_ harness.HostsAlone = (*Adapter)(nil)
+	_ harness.Versioned  = (*Adapter)(nil)
+)
+
+// Config configures an Adapter. The function fields are test seams; New fills
+// in the real ones when nil.
+type Config struct {
+	// Bin is Codex's executable (ATTN_CODEX_BIN, else config.yaml's path:);
+	// empty looks it up on PATH.
+	Bin string
+	// Home is Codex's, CODEX_HOME or ~/.codex.
+	Home string
+	// Env is the environment Codex is asked about attn's hooks in, cleaned.
+	Env []string
+	// User is whose processes are looked at.
+	User int
+	Log  *slog.Logger
+
+	LookPath  func(string) (string, error)
+	Processes func() ([]platform.Proc, error)
+	ProcArgs  func(int) ([]string, error)
+	ProcEnv   func(int) ([]string, error)
+	ProcExe   func(int) (string, error)
+	ProcDir   func(int) (string, error)
+	OpenFiles func(int) ([]platform.OpenFile, error)
+	// Stat says what is at a folder's path, following links.
+	Stat func(string) (fs.FileInfo, error)
+	// Locate finds a TUI's tty and terminal app.
+	Locate func(int) (locate.Place, error)
+	Now    func() time.Time
+}
+
+// Adapter is Codex behind the harness interface. Take is called as hook events
+// arrive, Observe at each poll, the rest from anywhere.
+type Adapter struct {
+	cfg   Config
+	read  *Reader
+	trust trust
+	// whole bounds a look at all of Codex, each one at the locks of a process,
+	// about one at the file it runs or its folder, and dirs one at the folder a
+	// session or a TUI works in.
+	whole, each, about, dirs *looks.Looks
+
+	// mu guards what the hooks said and the last look's view.
+	mu   sync.Mutex
+	told told
+	seen view
+}
+
+// told is what the hooks said that a look needs, by thread.
+type told struct {
+	// closed is when Codex said it let a thread go (SessionEnd), and asked
+	// when a subagent last asked you for something.
+	closed, asked map[string]time.Time
+	// prompted is when you last prompted a thread, or steered it.
+	prompted map[string]time.Time
+	// began: a thread was prompted, so one may have a rollout that had none.
+	began bool
+}
+
+func (t told) clone() told {
+	return told{closed: maps.Clone(t.closed), asked: maps.Clone(t.asked), prompted: maps.Clone(t.prompted), began: t.began}
+}
+
+// New returns an adapter for cfg.
+func New(cfg Config) *Adapter {
+	if cfg.LookPath == nil {
+		cfg.LookPath = exec.LookPath
+	}
+	if cfg.Processes == nil {
+		cfg.Processes = platform.Processes
+	}
+	if cfg.ProcArgs == nil {
+		cfg.ProcArgs = platform.ProcArgs
+	}
+	if cfg.ProcEnv == nil {
+		cfg.ProcEnv = platform.ProcEnv
+	}
+	if cfg.ProcExe == nil {
+		cfg.ProcExe = platform.ProcExe
+	}
+	if cfg.Stat == nil {
+		cfg.Stat = os.Stat
+	}
+	if cfg.ProcDir == nil {
+		cfg.ProcDir = platform.ProcDir
+	}
+	if cfg.OpenFiles == nil {
+		cfg.OpenFiles = platform.OpenFiles
+	}
+	if cfg.Locate == nil {
+		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if dir, err := filepath.Abs(cfg.Home); err == nil {
+		cfg.Home = dir // Codex is asked about it from inside it
+	}
+	read := NewReader(cfg.Home, cfg.Log)
+	read.openFiles = cfg.OpenFiles
+	return &Adapter{
+		cfg: cfg, read: read, whole: looks.New(cfg.Log, observeLimit, 1), each: looks.New(cfg.Log, lookLimit, maxStuck),
+		about: looks.New(cfg.Log, lookLimit, maxStuck), dirs: looks.New(cfg.Log, lookLimit, maxStuck),
+		told: told{closed: map[string]time.Time{}, asked: map[string]time.Time{}, prompted: map[string]time.Time{}},
+	}
+}
+
+func (*Adapter) ID() string { return ID }
+
+func (*Adapter) Name() string { return Name }
+
+// Matches reports whether argv is a Codex TUI.
+func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
+
+// Launch refuses: attn starts no Codex yet.
+func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
+	return harness.Command{}, fmt.Errorf("%w: %s", node.ErrCantStart, model.WatchedWords(ID))
+}
+
+func (*Adapter) Interpret(e model.HookEvent) harness.Signal { return Interpret(e) }
+
+// Rules are that events match by session, since the hooks of a thread on the
+// daemon run there, and that a thread's rollout says when its turns begin and
+// end, though nothing of a request that waits on you.
+func (*Adapter) Rules() harness.Rules { return harness.Rules{RecordsTurns: true} }
+
+// Recheck does nothing: every look reads what changed.
+func (*Adapter) Recheck(string) {}
+
+// HooksInstalled reports whether Codex runs attn's hooks: they are in its
+// hooks.json, and you trust them.
+func (a *Adapter) HooksInstalled() bool {
+	said, _ := a.standing()
+	return said == HooksTrusted
+}
+
+// HooksWaiting is what you do for Codex to run attn's hooks, "" unless they
+// wait for it.
+func (a *Adapter) HooksWaiting() string {
+	if said, _ := a.standing(); said == HooksUntrusted {
+		return Trust
+	}
+	return ""
+}
+
+// HooksUnsure is why nothing tells that Codex runs attn's hooks, which are in
+// its hooks.json; "" where something does, or they aren't.
+func (a *Adapter) HooksUnsure() string {
+	_, unsure := a.standing()
+	return unsure
+}
+
+// HostsAlone: Codex begun by attn would run its own thread (--no-daemon).
+func (*Adapter) HostsAlone() {}
+
+// InstalledVersion is the version of the Codex at path: of the one the last look
+// found, as it found it, since following a path's links can block.
+func (a *Adapter) InstalledVersion(path string) string {
+	a.mu.Lock()
+	seen := a.seen
+	a.mu.Unlock()
+	if path != "" && path == seen.path {
+		return seen.version
+	}
+	return InstalledVersion(path)
+}
+
+// Path is the configured Codex executable, else codex on PATH; "" if none.
+func (a *Adapter) Path() string {
+	if a.cfg.Bin != "" {
+		return a.cfg.Bin
+	}
+	path, err := a.cfg.LookPath("codex")
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// Take notes what e, as it arrives, says that the next look needs, and leaves
+// it for the node to link by its session, the root thread's.
+func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
+	a.trust.heard.Store(true)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case e.Event == HookSessionEnd:
+		a.told.closed[e.SessionID] = e.At
+	case e.Event == HookSessionStart, e.Event == HookUserPromptSubmit:
+		a.told.began = true
+		if e.Event == HookUserPromptSubmit && !e.Subagent {
+			a.told.prompted[e.SessionID] = latest(a.told.prompted[e.SessionID], e.At)
+		}
+	case e.Event == HookPermissionRequest && e.Agent != "" && e.Kind != ReviewerCodex:
+		a.told.asked[e.Agent] = e.At
+	case e.Event == HookSubagentStop:
+		delete(a.told.asked, e.Agent)
+	case (e.Event == HookPreModelRequest || e.Event == HookStop) && !e.Subagent && a.sleepsOn(e.SessionID):
+		e.Kind = kindAwake
+	}
+	return e, true
+}
+
+// sleepsOn reports whether thread was last seen sleeping on a question, and you
+// have typed nothing in it since it began to. Callers hold mu.
+func (a *Adapter) sleepsOn(thread string) bool {
+	s := a.seen.cards[thread].status
+	return s.sleepsOn() && !a.told.prompted[thread].After(s.Slept)
+}
+
+// Shows reports whether a TUI or the daemon ran session at the last look. One
+// of codex exec's, or of an editor's, has no run by design.
+func (a *Adapter) Shows(session string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.seen.holds(session)
+}
+
+// Server is the daemon that runs session, as last seen; false for a session of
+// a TUI's own.
+func (a *Adapter) Server(session string) (int, time.Time, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r, ok := a.seen.runs[RunKey(session)]
+	if !ok {
+		return 0, time.Time{}, false
+	}
+	return r.by.pid, r.by.start, true
+}
+
+// Observe reports Codex's sessions as runs, in one bounded look whose late
+// answer counts for nothing.
+func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
+	a.mu.Lock()
+	was, heard := a.seen, a.told.clone()
+	a.told.began = false
+	a.mu.Unlock()
+	now, err := looks.Do(ctx, a.whole, "codex", func() (view, error) {
+		ctx, cancel := context.WithTimeout(ctx, observeLimit)
+		defer cancel()
+		return a.look(ctx, was, heard)
+	})
+	if err != nil {
+		return harness.Observation{Path: was.path}, fmt.Errorf("look at Codex: %w", err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.seen = now
+	a.forget(now)
+	return now.observation(), nil
+}
+
+// forget drops what the hooks said that now has settled. Callers hold mu.
+func (a *Adapter) forget(now view) {
+	gone := func(thread string, at time.Time) bool {
+		return !now.holds(thread) && now.at.Sub(at) > forgetSaid
+	}
+	maps.DeleteFunc(a.told.closed, gone)
+	maps.DeleteFunc(a.told.prompted, gone)
+	maps.DeleteFunc(a.told.asked, func(thread string, at time.Time) bool {
+		return now.stopped[thread].After(at) || now.at.Sub(at) > forgetSaid && !now.holds(thread)
+	})
+}

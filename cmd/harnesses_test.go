@@ -195,7 +195,7 @@ func TestStatusHarnesses(t *testing.T) {
 				Hooks: model.Hooks{Installed: true, Reporting: reporting}, Poll: model.Poll{LastSuccessAt: now.Add(-2 * time.Second)}},
 			{ID: "opencode", Name: "OpenCode", Hooks: model.Hooks{Reporting: &model.Reporting{}},
 				Poll: model.Poll{ConsecutiveFailures: 3, LastError: "opencode.db isn't OpenCode 2's: it has no session_v2"}},
-			{ID: "codex", Name: "Codex"},
+			{ID: "another", Name: "Another"},
 			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageCached, FetchedAt: now.Add(-3 * time.Minute), RefreshedAt: now.Add(-time.Minute), RefreshError: "offline"}},
 			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Error: "permission denied"}},
 			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageNotCached, Error: "permission denied"}},
@@ -212,7 +212,7 @@ func TestStatusHarnesses(t *testing.T) {
 		"claude /opt/test/claude (2.1.304) · config /Users/test/.claude",
 		"opencode /opt/test/opencode (2.1.0) · plugin installed, 1 server and 2 TUIs reporting · read 2s ago",
 		"opencode (not found yet) · plugin not installed (attn install hooks) · ⚠ read failing 3 times: opencode.db isn't OpenCode 2's: it has no session_v2",
-		"codex (not found yet)",
+		"another (not found yet)",
 		"metered /opt/test/metered · usage from 3m ago · refresh failed 1m ago (offline)",
 		"metered /opt/test/metered · can't read its usage: permission denied",
 		"metered /opt/test/metered · no usage reported yet · last read failed (permission denied)",
@@ -312,8 +312,11 @@ func TestDaemonHarnesses(t *testing.T) {
 	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}); !slices.Equal(got, []string{"claude"}) {
 		t.Errorf("OpenCode off: the daemon runs %q", got)
 	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
-		t.Errorf("OpenCode on: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"codex": {Enabled: true}}}); !slices.Equal(got, []string{"claude", "codex"}) {
+		t.Errorf("Codex on: the daemon runs %q", got)
+	}
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}, "codex": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
+		t.Errorf("all on: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
 	}
 	reg := daemonHarnesses(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}, noEnv, home.Home{Path: t.TempDir()}, userHome, slog.New(slog.DiscardHandler))
 	a, ok := reg.Get(state.HarnessClaude)

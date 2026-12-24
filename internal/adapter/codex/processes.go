@@ -2,7 +2,6 @@ package codex
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -74,20 +73,26 @@ const (
 	lockExt  = ".lock"
 )
 
-// HeldThreads returns the ids of the threads that process pid runs, by the
-// lock files it holds open: a TUI's own and its subagents' and reviewers',
-// all of the daemon's, and none for a TUI whose threads run in the daemon.
-// It is platform.ErrNoProcess for a process that is gone, and
-// platform.ErrNotPermitted for another user's.
+// held returns the threads that process pid runs, by the lock files it holds
+// open, in the order it opened them: a TUI's own and its subagents' and
+// reviewers', all of the daemon's, and none for a TUI whose threads run in
+// the daemon. Who each is for is left out: its rollout says. It is
+// platform.ErrNoProcess for a process that is gone, and
+// platform.ErrNotPermitted for one this user has no permission for.
 //
 // As platform.OpenFiles, it can block on a stalled volume, so a caller needs a
-// time limit and one call at a time for pid; and a live process can now and
-// then read as gone or holding nothing, so one such answer ends nothing. Any
-// other error is that it couldn't look.
-func (r *Reader) HeldThreads(pid int) ([]string, error) {
-	files, err := platform.OpenFiles(pid)
+// time limit and one call at a time for pid; and a live process can read as
+// gone, or now and then as holding nothing, so neither ends anything by itself.
+// Any other error is that it couldn't look.
+func (r *Reader) held(pid int) ([]heldThread, error) {
+	files, err := r.openFiles(pid)
+	for _, known := range []error{platform.ErrNoProcess, platform.ErrNotPermitted} {
+		if errors.Is(err, known) {
+			return nil, known
+		}
+	}
 	if err != nil {
-		return nil, err
+		return nil, pathless(err)
 	}
 	// The system names a held file its own way, links followed and each folder
 	// as the disk spells it, so folders are compared by what they are.
@@ -98,72 +103,35 @@ func (r *Reader) HeldThreads(pid int) ([]string, error) {
 	if err != nil {
 		return nil, pathless(err)
 	}
-	var threads []string
+	var threads []heldThread
 	for _, f := range files {
 		id, isLock := strings.CutSuffix(filepath.Base(f.Path), lockExt)
-		if !isLock || !f.Write || !threadID.MatchString(id) || slices.Contains(threads, id) {
+		if !isLock || !f.Write || !threadID.MatchString(id) ||
+			slices.ContainsFunc(threads, func(t heldThread) bool { return t.id == id }) {
 			continue
 		}
 		dir, err := os.Stat(filepath.Dir(f.Path))
-		switch {
-		case errors.Is(err, fs.ErrNotExist): // gone since
-		case err != nil:
-			return nil, pathless(err)
-		case os.SameFile(dir, locks):
-			threads = append(threads, id)
-		}
-	}
-	slices.Sort(threads)
-	return threads, nil
-}
-
-// ThreadOf returns the thread that TUI pid shows, by those it holds: the one
-// that is neither a subagent's nor a reviewer's (shown); "" when it holds
-// none, or more than one such, as it does for a while after /new.
-func (r *Reader) ThreadOf(ctx context.Context, pid int) (string, error) {
-	held, err := r.HeldThreads(pid)
-	if err != nil || len(held) == 0 {
-		return "", err
-	}
-	all, err := r.rollouts()
-	if err != nil {
-		return "", err
-	}
-	threads := make([]heldThread, 0, len(held))
-	for _, id := range held {
-		if err := ctx.Err(); err != nil {
-			return "", err
+		if err == nil && !os.SameFile(dir, locks) {
+			continue
 		}
 		// Codex writes nothing in a lock file, and clears away those left
 		// behind before it makes its first, so its time is when it was made.
-		lock, err := os.Stat(filepath.Join(r.home, locksDir, id+lockExt))
+		var lock fs.FileInfo
+		if err == nil {
+			lock, err = os.Stat(f.Path)
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // let go since
 		}
 		if err != nil {
-			return "", pathless(err)
+			return nil, pathless(err)
 		}
-		t := heldThread{id: id, since: lock.ModTime()}
-		if t.kind, t.silent, err = all.kind(id); err != nil {
-			return "", pathless(err)
-		}
-		threads = append(threads, t)
+		threads = append(threads, heldThread{id: id, since: lock.ModTime()})
 	}
-	return shown(threads), nil
-}
-
-// kind is who thread id is for, as its rollout says; silent when it has
-// none yet.
-func (all rollouts) kind(id string) (_ kind, silent bool, _ error) {
-	h, err := all.open(id)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNoMeta) {
-		return kind{}, true, nil
-	}
-	if err != nil {
-		return kind{}, false, err
-	}
-	m := h.own().meta
-	return kindOf(m.Thread, m.Source), false, h.close()
+	slices.SortFunc(threads, func(a, b heldThread) int {
+		return cmp.Or(a.since.Compare(b.since), strings.Compare(a.id, b.id)) // ids are in the order made
+	})
+	return threads, nil
 }
 
 // heldThread is a thread a process runs, since when, and who it is for;
@@ -180,15 +148,13 @@ type heldThread struct {
 // makes one as soon as the thread is ready, unless you answer its requests.
 const reviewerWithin = 10 * time.Second
 
-// shown is the thread of yours among those a TUI holds; "" for none, or more
-// than one. A silent thread that began just after another is taken for that
-// one's reviewer, so a /new within reviewerWithin of a thread that has none
-// goes unseen until the first is let go; any other is yours.
-func shown(threads []heldThread) string {
-	slices.SortFunc(threads, func(a, b heldThread) int {
-		return cmp.Or(a.since.Compare(b.since), strings.Compare(a.id, b.id)) // ids are in the order made
-	})
-	yours := ""
+// yours are the threads you began among those a process holds, in the order
+// it opened them: none that is a subagent's, a reviewer's or Codex's own. A
+// silent thread that began just after another is taken for that one's
+// reviewer, so a /new within reviewerWithin of a thread that has none goes
+// unseen until its first prompt; any other is yours.
+func yours(threads []heldThread) []heldThread {
+	var out []heldThread
 	var unreviewed []time.Time // when each thread whose reviewer hasn't come began
 	for _, t := range threads {
 		if t.silent || t.kind.reviewer {
@@ -202,15 +168,11 @@ func shown(threads []heldThread) string {
 			continue // Codex's own
 		}
 		unreviewed = append(unreviewed, t.since)
-		if t.kind.subagent {
-			continue
+		if !t.kind.subagent {
+			out = append(out, t)
 		}
-		if yours != "" {
-			return ""
-		}
-		yours = t.id
 	}
-	return yours
+	return out
 }
 
 // release is the folder an install of Codex keeps a version in.

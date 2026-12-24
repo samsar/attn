@@ -415,7 +415,7 @@
           "type": "string"
         },
         "harness": {
-          "description": "the coding agent it is a session of, by its id: claude (Claude Code) or opencode (OpenCode)",
+          "description": "the coding agent it is a session of, by its id: claude (Claude Code), opencode (OpenCode) or codex (Codex)",
           "type": "string"
         },
         "host": {

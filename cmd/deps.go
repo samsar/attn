@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
@@ -92,6 +94,9 @@ type deps struct {
 	// openCodeTUIs lists the running OpenCode TUIs, which doctor checks for
 	// attn's plugin.
 	openCodeTUIs func() ([]opencode.TUI, error)
+	// codexHooks asks the Codex at path whether it runs attn's hooks, which are
+	// in its home.
+	codexHooks func(ctx context.Context, path, home string) (codex.Standing, error)
 	// host reaches ssh host name as to says, for attn host add, take and
 	// remove.
 	host func(h home.Home, name string, to target) (hostSide, error)
@@ -179,6 +184,9 @@ func defaultDeps() deps {
 		},
 		openCodeTUIs: func() ([]opencode.TUI, error) {
 			return opencode.FindTUIs(platform.Processes, platform.ProcArgs, platform.ProcInfo)
+		},
+		codexHooks: func(ctx context.Context, path, home string) (codex.Standing, error) {
+			return codex.NewReader(home, nil).AskHooks(ctx, path, completing(false)(codex.ID, adapter.Kinds.Scrub(os.Environ())))
 		},
 		auth: func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error) {
 			q.Run = procutil.Run

@@ -18,6 +18,12 @@ func said(s harness.Signal) string {
 	if s.Pending != (model.Pending{}) {
 		parts = append(parts, fmt.Sprintf("[%s %s %q]", s.Pending.Kind, s.Pending.Tool, s.Pending.Wants))
 	}
+	if s.Held {
+		parts = append(parts, "held")
+	}
+	if s.Settles != harness.SettlesNone {
+		parts = append(parts, map[harness.Settles]string{harness.SettlesCall: "settles-call", harness.SettlesAsked: "settles-asked", harness.SettlesThread: "settles-thread"}[s.Settles])
+	}
 	if s.AfterTool {
 		parts = append(parts, "after-tool")
 	}
@@ -123,7 +129,26 @@ func TestStatusOfQuestions(t *testing.T) {
 		{"interrupted instead", func(s *script) { call(s.turn(), blocking).event(typeTurnAborted, `,"reason":"interrupted"`) }, "needs_you turn_done turn done · interrupted"},
 		{"one that doesn't block, its turn running", func(s *script) { s.turn().item(itemWords, async) }, "running busy"},
 		{"its turn over", func(s *script) { s.turn().item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"that one answered", func(s *script) { s.turn().item(itemWords, async).prompt(replyTo("item-2")).done() }, "needs_you turn_done turn done"},
+		{"answered in a form attn doesn't know", func(s *script) { s.turn().item(itemWords, async).prompt("<" + answerTag + "a</" + answerTag).done() }, "needs_you turn_done turn done"},
+		{"answered with one it can't be told to be to", func(s *script) {
+			s.turn().item(itemWords, async).prompt("<" + answerTag + `[{"answer":"a","questionItemId":"item-2"}]</` + answerTag).done()
+		}, "needs_you turn_done turn done"},
+		{"answered with one that names no call", func(s *script) {
+			s.turn().item(itemWords, async).prompt("<" + answerTag + `[{"answer":"a","questionItemId":"[\"item-2\"]"}]</` + answerTag).done()
+		}, "needs_you turn_done turn done"},
+		{"answered with one to a question it never asked", func(s *script) { s.turn().item(itemWords, async).prompt(replyTo("item-9")).done() }, "needs_you turn_done turn done"},
+		{"answered with one to it and one it never asked", func(s *script) {
+			s.turn().item(itemWords, async).item(itemWords, async).prompt(replyTo("item-3", "item-9")).done()
+		}, "needs_you turn_done turn done"},
 		{"answered as you steered the turn", func(s *script) { s.turn().item(itemWords, async).prompt("a").done() }, "needs_you turn_done turn done"},
+		{"asked after you did", func(s *script) { s.turn().prompt("a").item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"another answered", func(s *script) {
+			s.turn().item(itemWords, async).item(itemWords, async).prompt(replyTo("item-3")).done()
+		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"another answered, after you typed something", func(s *script) {
+			s.turn().item(itemWords, async).prompt("a").item(itemWords, async).prompt(replyTo("item-4")).done()
+		}, "needs_you turn_done turn done"},
 		{"answered by the next turn", func(s *script) { s.turn().item(itemWords, async).done().turn().prompt("a").done() }, "needs_you turn_done turn done"},
 		{"a plan you steered past", func(s *script) { s.turn().item(itemPlan, `,"text":"x"`).prompt("no").done() }, "needs_you turn_done turn done"},
 	} {
@@ -137,6 +162,191 @@ func TestStatusOfQuestions(t *testing.T) {
 		}
 		if said(got.Signal) != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, said(got.Signal), tt.want)
+		}
+	}
+}
+
+// Codex asks without waiting, then sleeps until you answer or it wakes: it
+// waits for you while that is all it does.
+func TestStatusOfAQuestionSleptOn(t *testing.T) {
+	const asked, busy = `needs_you question question: Which one? [question request_user_input_async "Which one?"]`, "running busy"
+	h := newHome(t)
+	s := begin(threadN(1), "").turn().prompt("go")
+	call := func(id, name, args string) func() {
+		return func() {
+			s.line("response_item", fmt.Sprintf(`{"type":"function_call","call_id":%q,"name":%q,"arguments":%q}`, id, name, args))
+		}
+	}
+	returned := func(id, output string) func() {
+		return func() {
+			s.line("response_item", fmt.Sprintf(`{"type":"function_call_output","call_id":%q,"output":%q}`, id, output))
+		}
+	}
+	const sleep = `{"duration_ms":60000}`
+	question := 0 // its line
+	for _, tt := range []struct {
+		name string
+		do   func()
+		want string
+		// since is how many lines back the state began, for a question.
+		since int
+	}{
+		{"asleep before it asked anything", call("s0", toolSleep, sleep), busy, 0},
+		{"awake", returned("s0", "x"), busy, 0},
+		{"it asks", call("q", toolAsyncQuestion, `{"questions":[{"title":"Which one?","options":["a","b"]}]}`), busy, 0},
+		{"the question is shown", func() {
+			question = s.ordinal
+			s.item(itemWords, `,"phase":"final_answer","delivery":"async","content":[],"questions":[{"title":"Which one?","options":["a","b"]}]`)
+		}, busy, 0},
+		{"its call returned", returned("q", `{"accepted":true}`), busy, 0},
+		{"asleep", call("s1", toolSleep, sleep), asked, 1},
+		{"something else of the same request runs", call("c", toolCommand, `{"cmd":"make"}`), busy, 0},
+		{"and ended", returned("c", "x"), asked, 3},
+		{"the sleep is over", func() { s.item(itemExtension, `,"kind":"clock.sleep","durationMs":60000`) }, asked, 4},
+		{"and returned, the last call being another", returned("s1", "x"), busy, 0},
+		{"asleep again", call("s4", toolSleep, sleep), asked, 1},
+		{"awake with no answer", returned("s4", "x"), asked, 1},
+		{"and asleep once more", call("s6", toolSleep, sleep), asked, 1},
+		{"which ran out too", returned("s6", "x"), asked, 1},
+		{"a script runs", func() {
+			s.line("response_item", `{"type":"custom_tool_call","call_id":"x","name":"exec","input":"await tools.exec_command({cmd:\"make\"})"}`)
+		}, busy, 0},
+		{"asleep beside it", call("s2", toolSleep, sleep), busy, 0},
+		{"which returned", func() {
+			s.line("response_item", `{"type":"custom_tool_call_output","call_id":"x","output":"x"}`)
+		}, asked, 2},
+		{"awake, the script called since it last slept", returned("s2", "x"), asked, 1},
+		{"a call of something else", call("c2", toolCommand, `{"cmd":"make"}`), busy, 0},
+		{"which returned too", returned("c2", "x"), busy, 0},
+		{"asleep after it", call("s5", toolSleep, sleep), asked, 1},
+		{"woken by the answer", returned("s5", "Sleep interrupted by new input."), asked, 1},
+		{"which follows", func() { s.prompt("<" + answerTag + "a</" + answerTag) }, busy, 0},
+		{"asleep once answered", call("s3", toolSleep, sleep), busy, 0},
+		{"done", func() { s.done() }, "needs_you turn_done turn done", 1},
+	} {
+		tt.do()
+		h.rollout(threadN(1), s.String())
+		got, err := h.read.Status(t.Context(), threadN(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said(got.Signal) != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, said(got.Signal), tt.want)
+		}
+		if tt.since > 0 && !got.Since.Equal(at(s.ordinal-tt.since)) {
+			t.Errorf("%s: since %v, want %v", tt.name, got.Since, at(s.ordinal-tt.since))
+		}
+		if p := got.Signal.Pending; p.ID != "" && (!p.Since.Equal(at(question)) || p.ID != pendingID(fmt.Sprintf("item-%d", question))) {
+			t.Errorf("%s: pending %+v", tt.name, p)
+		}
+	}
+}
+
+// replyTo is the message in which Codex passes on your answer to the question
+// each of these asked, as recorded live.
+func replyTo(messages ...string) string {
+	given := make([]string, 0, len(messages))
+	for _, id := range messages {
+		given = append(given, fmt.Sprintf(`{"answer":"Tea","question":"Which one?","questionItemId":"[\"request_user_input_async\",\"%s\"]"}`, id))
+	}
+	return "<" + answerTag + "\n[" + strings.Join(given, ",") + "]\n</" + answerTag
+}
+
+// While the turn goes on, only a reply answers a question that didn't wait, and
+// only the one it names: Codex can sleep on it still, whatever else you type.
+func TestStatusOfQuestionsLeftOpen(t *testing.T) {
+	const busy = "running busy"
+	asks := func(title string) string {
+		return fmt.Sprintf(`needs_you question question: %s [question request_user_input_async "%s"]`, title, title)
+	}
+	h := newHome(t)
+	s := begin(threadN(1), "").turn().prompt("go")
+	ask := func(title string) (id string) {
+		id = fmt.Sprintf("item-%d", s.ordinal)
+		s.item(itemWords, fmt.Sprintf(`,"questions":[{"title":%q}]`, title))
+		return id
+	}
+	calls := 0
+	sleep := func() {
+		calls++
+		s.line("response_item", fmt.Sprintf(`{"type":"function_call","call_id":"s%d","name":"sleep","arguments":"{}"}`, calls))
+	}
+	wake := func() {
+		s.line("response_item", fmt.Sprintf(`{"type":"function_call_output","call_id":"s%d","output":"x"}`, calls))
+	}
+	var first, second, third string
+	for _, tt := range []struct {
+		name string
+		do   func()
+		want string
+	}{
+		{"asleep on one", func() { first = ask("Tea?"); sleep() }, asks("Tea?")},
+		{"you typed something else", func() { wake(); s.prompt("and hurry") }, busy},
+		{"asleep again", sleep, asks("Tea?")},
+		{"another beside it", func() { wake(); second = ask("Milk?"); sleep() }, asks("Milk?")},
+		{"the first answered", func() { wake(); s.prompt(replyTo(first)) }, busy},
+		{"asleep on the second", sleep, asks("Milk?")},
+		{"a third, answered", func() { wake(); third = ask("Sugar?"); sleep(); wake(); s.prompt(replyTo(third)) }, busy},
+		{"asleep on the second still", sleep, asks("Milk?")},
+		{"answered too", func() { wake(); s.prompt(replyTo(second)); sleep() }, busy},
+		{"two more, answered at once", func() { wake(); s.prompt(replyTo(ask("Cup?"), ask("Pot?"))); sleep() }, busy},
+		{"one more, its turn over", func() { wake(); ask("Cake?"); s.done() }, asks("Cake?")},
+		{"and your next prompt's over", func() { s.turn().prompt("go on").done() }, "needs_you turn_done turn done"},
+	} {
+		tt.do()
+		h.rollout(threadN(1), s.String())
+		got, err := h.read.Status(t.Context(), threadN(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said(got.Signal) != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, said(got.Signal), tt.want)
+		}
+	}
+}
+
+// Codex takes its question's form away once you type anything: your answer, as
+// recorded live, after which the turn ends; or an aside, after which it sleeps
+// on, still waiting for one.
+func TestStatusOfAQuestionYouTypedAfter(t *testing.T) {
+	const asked, busy, done = `needs_you question question: Which one? [question request_user_input_async "Which one?"]`, "running busy", "needs_you turn_done turn done"
+	sleep := func(s *script, id string) {
+		s.line("response_item", fmt.Sprintf(`{"type":"function_call","call_id":%q,"name":"sleep","arguments":"{}"}`, id))
+	}
+	wake := func(s *script, id string) {
+		s.line("response_item", fmt.Sprintf(`{"type":"function_call_output","call_id":%q,"output":"Sleep interrupted by new input."}`, id))
+	}
+	type step struct {
+		do   func(*script)
+		want string
+	}
+	typed := func(text string) []step {
+		return []step{
+			{func(s *script) { s.item(itemWords, `,"questions":[{"title":"Which one?"}]`); sleep(s, "s1") }, asked},
+			{func(s *script) { wake(s, "s1") }, asked},
+			{func(s *script) { s.prompt(text) }, busy},
+			{func(s *script) { s.words("noted") }, busy},
+		}
+	}
+	for _, tt := range []struct {
+		name  string
+		steps []step
+	}{
+		{"the answer", append(typed("blue please"), step{func(s *script) { s.done() }, done})},
+		{"an aside", append(typed("by the way, I like tabs"), step{func(s *script) { sleep(s, "s2") }, asked}, step{func(s *script) { wake(s, "s2"); s.done() }, done})},
+	} {
+		h := newHome(t)
+		s := begin(threadN(1), "").turn().prompt("go")
+		for i, step := range tt.steps {
+			step.do(s)
+			h.rollout(threadN(1), s.String())
+			got, err := h.read.Status(t.Context(), threadN(1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if said(got.Signal) != step.want {
+				t.Errorf("%s, step %d: %q, want %q", tt.name, i, said(got.Signal), step.want)
+			}
 		}
 	}
 }
@@ -223,6 +433,8 @@ func TestLiteral(t *testing.T) {
 func TestEverySourceOfAState(t *testing.T) {
 	asked := begin(threadN(1), "").turn().line("response_item",
 		`{"type":"custom_tool_call","call_id":"c","name":"exec","input":"await tools.message_user__request_user_input({questions:[{question:'Which one?'}]})"}`).String()
+	sleptOn := begin(threadN(1), "").turn().item(itemWords, `,"questions":[{"title":"Which one?"}]`).
+		line("response_item", `{"type":"function_call","call_id":"c","name":"sleep","arguments":"{}"}`).String()
 	for _, tt := range []struct {
 		state   string
 		hook    string // a recorded payload, "" where no hook says
@@ -234,9 +446,10 @@ func TestEverySourceOfAState(t *testing.T) {
 		{"a turn running", "UserPromptSubmit", "turns", 11, "state=working:app=codex", [3]string{"running", "running", "running"}},
 		{"your approval needed", "PermissionRequest-bash", "turns", 53, "state=blocked:app=codex:kind=permission", [3]string{"approval", "running", "approval"}},
 		{"a question that blocks", "PreToolUse-request_user_input", asked, 0, "state=blocked:app=codex:kind=question", [3]string{"question", "question", "question"}},
-		{"a question that doesn't", "Stop", "turns", 42, "state=done:app=codex", [3]string{"turn_done", "question", "turn_done"}},
+		{"one that doesn't, while Codex sleeps on it", "PreModelRequest-sampling", sleptOn, 0, "", [3]string{"running", "question", ""}},
+		{"a question that doesn't, its turn over", "Stop", "turns", 42, "state=done:app=codex", [3]string{"turn_done", "question", "turn_done"}},
 		{"done", "Stop", "root", 0, "state=done:app=codex", [3]string{"turn_done", "turn_done", "turn_done"}},
-		{"failed, with no Stop", "PostModelRequest-sampling-failed", "turns", 95, "state=error:app=codex", [3]string{"error", "error", "error"}},
+		{"failed, with no Stop", "PostModelRequest-sampling-failed", "turns", 95, "state=error:app=codex", [3]string{"", "error", "error"}},
 		{"interrupted", "Interrupt", "turns", 114, "state=idle:app=codex", [3]string{"turn_done", "turn_done", "turn_done"}},
 		{"a command left running", "Stop", "turns", 114, "state=done:app=codex", [3]string{"turn_done", "turn_done", "turn_done"}},
 		{"a subagent's own turn", "UserPromptSubmit-child", "", 0, "", [3]string{"", "", ""}},
@@ -254,7 +467,7 @@ func TestEverySourceOfAState(t *testing.T) {
 			switch {
 			case tt.lines > 0:
 				content = lines(t, tt.rollout, tt.lines)
-			case content != asked:
+			case content != asked && content != sleptOn:
 				content = fixture(t, "rollouts-0.180.0/"+tt.rollout+".jsonl")
 			}
 			h.rollout(threadN(1), content)

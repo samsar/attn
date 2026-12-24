@@ -27,8 +27,9 @@ const (
 // SessionEnd says how it ended.
 type ending struct {
 	run node.Run
-	// since is when the first poll that didn't show it began.
-	since time.Time
+	// alive is when the last poll that showed it began, and since when the
+	// first that didn't.
+	alive, since time.Time
 }
 
 // ended is a run that ended, by process key: an event for it now comes too
@@ -36,8 +37,10 @@ type ending struct {
 // never for the job it showed.
 type ended struct {
 	run, session string
-	at           time.Time
-	pane         bool
+	// at is when a poll noticed it had ended, and alive the last it is known
+	// to have run: by its own word, or by the last poll that showed it.
+	at, alive time.Time
+	pane      bool
 }
 
 // unclaimed is a hook event that no known run claimed when it arrived.
@@ -45,6 +48,14 @@ type unclaimed struct {
 	event  model.HookEvent
 	signal harness.Signal
 	at     time.Time
+	// heard: a run that has ended took it for its own (heard.next), so it is
+	// no loss if no other claims it.
+	heard bool
+}
+
+// settles reports whether u ends the request that v raised.
+func (u unclaimed) settles(v unclaimed) bool {
+	return v.signal.Held && settles(u.event, u.signal, requestOf(v.event, v.signal))
 }
 
 // claim is who a hook event is for.
@@ -67,9 +78,9 @@ const (
 // the job's. When hooks don't run in the runs' processes (OpenCode's run in
 // its server), events go by session alone; under Rules.NeverBySession, by the
 // walk alone. Callers hold mu.
-func (w *watch) claimOf(e model.HookEvent) (string, claim) {
+func (w *watch) claimOf(e model.HookEvent, s harness.Signal) (string, claim) {
 	if !w.rules.ByProcess {
-		return w.claimOfSession(e.SessionID)
+		return w.claimOfSession(e, s)
 	}
 	for _, key := range e.Ancestry[:min(len(e.Ancestry), maxAncestry)] {
 		key = w.knownAs(key)
@@ -86,12 +97,15 @@ func (w *watch) claimOf(e model.HookEvent) (string, claim) {
 	if len(e.Ancestry) >= maxAncestry || w.rules.NeverBySession {
 		return "", claimNone
 	}
-	return w.claimOfSession(e.SessionID)
+	return w.claimOfSession(e, s)
 }
 
-// claimOfSession is who an event of session is for, by session alone.
-// Callers hold mu.
-func (w *watch) claimOfSession(session string) (string, claim) {
+// claimOfSession is who e, saying s, is for, by its session alone. A session
+// that ended can have been resumed since, in a run no poll has shown yet, so
+// an event from after its run was last known alive waits. The end of a run is
+// always the ended one's own. Callers hold mu.
+func (w *watch) claimOfSession(e model.HookEvent, s harness.Signal) (string, claim) {
+	session := e.SessionID
 	if session == "" {
 		return "", claimNone
 	}
@@ -104,7 +118,7 @@ func (w *watch) claimOfSession(session string) (string, claim) {
 		}
 	}
 	for _, g := range w.ended {
-		if g.session == session {
+		if g.session == session && (g.pane || s.Exit != "" || !e.At.After(g.alive)) {
 			return "", endedClaim(g)
 		}
 	}
@@ -162,6 +176,9 @@ func (w *watch) hear(key string, e model.HookEvent, s harness.Signal) {
 		w.heard[key] = g
 	}
 	g.take(e, s)
+	if !w.rules.ByProcess {
+		g.takeForNext(e, s)
+	}
 	w.recheck(w.byProcess[key])
 }
 
@@ -179,45 +196,78 @@ func (w *watch) await(e model.HookEvent, s harness.Signal, now time.Time) {
 		w.lose(e, lostNoProcess, now)
 		return
 	}
+	w.queue(unclaimed{event: e, signal: s, at: now}, now)
+}
+
+// queue adds u to the waiting events, giving up on the oldest of a full
+// queue. A request that another of them settles waits no longer, whichever came
+// first: what settled it can be given up on before it. Callers hold mu.
+func (w *watch) queue(u unclaimed, now time.Time) {
+	if u.signal.Held && slices.ContainsFunc(w.unclaimed, func(v unclaimed) bool { return v.settles(u) }) {
+		return
+	}
+	w.unclaimed = slices.DeleteFunc(w.unclaimed, u.settles)
 	if len(w.unclaimed) >= maxUnclaimed {
-		w.expire(w.unclaimed[0].event, now)
+		w.expire(w.unclaimed[0], now)
 		w.unclaimed = w.unclaimed[1:]
 	}
-	w.unclaimed = append(w.unclaimed, unclaimed{event: e, signal: s, at: now})
+	w.unclaimed = append(w.unclaimed, u)
 }
 
 // settle hands waiting events to the runs now known, oldest first. Events
-// for a run that has since ended, or unclaimed for claimWithin, are lost.
-// Callers hold mu.
+// for a run that has since ended, or unclaimed for claimWithin, are lost, but
+// for a request that stays open until it is settled, which waits for as long as
+// the harness can't see all of its runs. Callers hold mu.
 func (w *watch) settle(now time.Time) {
 	kept := w.unclaimed[:0]
 	for _, u := range w.unclaimed {
-		switch key, c := w.claimOf(u.event); {
+		switch key, c := w.claimOf(u.event, u.signal); {
 		case c == claimRun:
 			w.hear(key, u.event, u.signal)
 		case c == claimPane:
 			w.dropPane(u.event)
 		case c == claimEnded:
-			w.lose(u.event, lostAfterEnd, now)
-		case now.Sub(u.at) < claimWithin:
+			if !u.heard {
+				w.lose(u.event, lostAfterEnd, now)
+			}
+		case now.Sub(u.at) < claimWithin, u.signal.Held && w.health.Unseen:
 			kept = append(kept, u)
 		default:
-			w.expire(u.event, now)
+			w.expire(u, now)
 		}
 	}
 	clear(w.unclaimed[len(kept):])
 	w.unclaimed = kept
 }
 
-// expire gives up on an unclaimed e. It counts as lost unless the harness
-// says no process shows its session, which is by design (OpenCode's
+// expire gives up on u. It counts as lost unless a run heard it, or the
+// harness says no process shows its session, which is by design (OpenCode's
 // `opencode run`). Callers hold mu.
-func (w *watch) expire(e model.HookEvent, now time.Time) {
-	if w.reported != nil && !w.reported.Shows(e.SessionID) {
+func (w *watch) expire(u unclaimed, now time.Time) {
+	e := u.event
+	switch {
+	case u.heard:
+	case w.hasEnded(e):
+		w.lose(e, lostAfterEnd, now)
+	case w.reported != nil && !w.reported.Shows(e.SessionID):
 		w.log.Debug("hook event of a session no process shows passed over", "harness", w.h.ID(), "event", e.Event)
-		return
+	default:
+		w.lose(e, lostUnknownSession, now)
 	}
-	w.lose(e, lostUnknownSession, now)
+}
+
+// hasEnded reports whether e, which only its session can link to a run, is of
+// one that ended, and that no run has shown again. Callers hold mu.
+func (w *watch) hasEnded(e model.HookEvent) bool {
+	if w.rules.ByProcess && len(e.Ancestry) >= maxAncestry {
+		return false
+	}
+	for _, g := range w.ended {
+		if g.session == e.SessionID && !g.pane {
+			return true
+		}
+	}
+	return false
 }
 
 // lostWhy is why a hook event was lost: the causes model.UnmatchedHooks
@@ -271,7 +321,7 @@ func (w *watch) follow(runs []node.Run, polled time.Time) {
 		case shown[key], parked[key]:
 			delete(w.ending, key)
 		case w.exited(e.run), carried[e.run.Conversation.SessionID], polled.Sub(e.since) >= exitGrace:
-			w.end(e.run, polled)
+			w.end(e.run, e.alive, polled)
 		}
 	}
 	for _, r := range w.runs {
@@ -279,9 +329,14 @@ func (w *watch) follow(runs []node.Run, polled time.Time) {
 		switch {
 		case shown[r.Key], held, parked[r.Key]:
 		case w.rules.ExitsAfter && w.installed && !w.exited(r) && !carried[r.Conversation.SessionID] && !w.quiet(r, polled):
-			w.ending[r.Key] = ending{run: r, since: polled}
+			w.ending[r.Key] = ending{run: r, alive: w.polledAt, since: polled}
 		default:
-			w.end(r, polled)
+			w.end(r, w.polledAt, polled)
+		}
+	}
+	for _, r := range runs {
+		if g := w.heard[processKey(r)]; g != nil {
+			g.shownAt(polled)
 		}
 	}
 	panes := w.panes
@@ -304,14 +359,25 @@ func (w *watch) closePanes(before map[string]node.Run, at time.Time) {
 	}
 }
 
-// end notes that r ended at at. A run keyed by session rather than process
-// (OpenCode's) can come back under the same key, so what its hooks said is
-// dropped. Callers hold mu.
-func (w *watch) end(r node.Run, at time.Time) {
+// end notes that r, last shown by the poll begun at alive, ended at at. A run
+// keyed by session rather than process (OpenCode's) can come back under the
+// same key, so what its hooks said is dropped, but for what may be its
+// session's next run's. Callers hold mu.
+func (w *watch) end(r node.Run, alive, at time.Time) {
 	delete(w.ending, r.Key)
-	w.ended[processKey(r)] = ended{run: r.Key, session: r.Conversation.SessionID, at: at}
-	if !w.rules.ByProcess {
-		delete(w.heard, processKey(r))
+	key := processKey(r)
+	g := w.heard[key]
+	if g != nil && g.exitAt.After(alive) {
+		alive = g.exitAt
+	}
+	w.ended[key] = ended{run: r.Key, session: r.Conversation.SessionID, at: at, alive: alive}
+	if w.rules.ByProcess || g == nil {
+		return
+	}
+	delete(w.heard, key)
+	for _, u := range g.next {
+		u.at, u.heard = at, true
+		w.queue(u, at)
 	}
 }
 

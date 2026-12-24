@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,6 +182,27 @@ func TestStartRunsHarness(t *testing.T) {
 				t.Errorf("%d, started %+v, recorded %+v; want %d, %s started and recorded", rec.Code, f.node.starts, live, tt.status, tt.started)
 			}
 		})
+	}
+}
+
+// A harness attn only watches starts nothing, and leaves no run or folder
+// behind.
+func TestStartRunOfAWatchedHarness(t *testing.T) {
+	db := sqlitetest.Open(t)
+	f := newFixture(t, func(o *Options) { o.State = newTestState(t, db) })
+	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"hooks"}})
+	dir := filepath.Join(t.TempDir(), "new")
+	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: "codex", Dir: dir, Create: true}))
+	p := decode[model.Problem](t, rec, "application/problem+json")
+	live, err := db.LiveHosted(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != model.WatchedWords("codex") || len(f.node.starts) != 0 || len(live) != 0 {
+		t.Errorf("%d %s %q, started %+v, recorded %+v", rec.Code, p.Type, p.Detail, f.node.starts, live)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder was made: %v", err)
 	}
 }
 

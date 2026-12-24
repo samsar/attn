@@ -36,7 +36,7 @@ type HarnessWords struct {
 	// such a session's job id to show it in a terminal, and Lists is the
 	// command that lists them.
 	Background, Unshown, Attach, Lists string
-	// Served says its sessions run in one server of its own, with no process
+	// Served says one server of its own can serve its sessions, with no process
 	// each: Resume shows one no terminal does, in its folder.
 	Served bool
 	// PrintsResume says it prints the command that resumes its conversation
@@ -102,6 +102,16 @@ var Harnesses = []HarnessWords{
 			Plugin: true, Accounts: true,
 			SignIn: "opencode auth login", SignInHow: "OpenCode asks which account to connect, then how.",
 			Install: "install it there",
+		},
+	},
+	{
+		ID: HarnessCodex, Word: "Codex", Command: "codex", Site: "https://github.com/openai/codex",
+		Resume: "resume", Next: "/new, a resume or a fork", Served: true,
+		HooksIn:  "Codex's hooks.json",
+		ExitWait: func([]string) time.Duration { return codexExitWait },
+		Facts: HarnessFacts{
+			Polled: true, Watched: true, Unplaced: true,
+			SignIn: "codex login", Install: "install Codex",
 		},
 	},
 }
@@ -200,9 +210,12 @@ type Opening struct {
 
 // OpensUnshown is what opens a, a session that runs in the background with no
 // terminal showing it: by its job id, or, without one, what lists it; zero
-// when attn knows no such command.
+// when attn knows no such command. An agent attn hosts runs in attn's tmux,
+// which attach opens, whatever serves others of its harness.
 func (w HarnessWords) OpensUnshown(a Agent) Opening {
 	switch {
+	case a.Hosted():
+		return Opening{}
 	case w.Attach != "" && jobShape.MatchString(a.Job):
 		return Opening{Command: w.Attach + " " + a.Job, Does: "opens"}
 	case w.Lists != "":

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -621,6 +622,93 @@ func TestHookSpoolsNoOpenCodeReport(t *testing.T) {
 	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
 	if err != nil || bad != 0 || len(events) != 1 || events[0].Event != "permission.asked" {
 		t.Errorf("spooled %+v, %d, %v; want the event alone", events, bad, err)
+	}
+}
+
+func codexFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "internal", "adapter", "codex", "testdata", "hooks-0.180.0", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// attn hook codex hands on what attn uses of Codex's event, with who answers a
+// request, from its session's record, and never a tab: Codex's shared server
+// runs hooks with the environment of whichever terminal started it.
+func TestHookCodex(t *testing.T) {
+	s := startAPI(t, nil, healthy)
+	markHome(t, s.Home)
+	t.Setenv("ITERM_SESSION_ID", "w0t1p0:0D5F2A6E-1111-4222-8333-944455556666")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli") // Claude's check stays Claude's
+	const thread = "01b00000-0000-7000-8000-000000000054"
+	record := filepath.Join(t.TempDir(), "rollout-2026-01-02T13-18-57-"+thread+".jsonl")
+	asks := strings.Replace(codexFixture(t, "PermissionRequest-bash"), "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-18-57-"+thread+".jsonl", record, 1)
+	run := func(event, input string) model.HookEvent {
+		t.Helper()
+		before := len(s.Node.Ingested())
+		c := &testCLI{t: t, stdin: input, ancestry: []string{"pid:950:950", "pid:1:1"}}
+		if code := c.run("hook", "codex", event); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", event, code, c.stdout.String(), c.stderr.String())
+		}
+		got := s.Node.Ingested()
+		if len(got) != before+1 {
+			t.Fatalf("%s: ingested %d events", event, len(got)-before)
+		}
+		return got[before]
+	}
+	for _, reviewer := range []string{"", "user", "auto_review"} {
+		if reviewer != "" {
+			lines := fmt.Sprintf(`{"timestamp":"2026-01-02T13:00:00Z","ordinal":0,"type":"session_meta","payload":{"id":%q}}`+"\n"+
+				`{"timestamp":"2026-01-02T13:00:01Z","ordinal":1,"type":"turn_context","payload":{"approvals_reviewer":%q}}`+"\n", thread, reviewer)
+			if err := os.WriteFile(record, []byte(lines), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e := run("PermissionRequest", asks)
+		if e.Harness != "codex" || e.ID == "" || e.Event != "PermissionRequest" || e.SessionID != thread || e.Kind != reviewer ||
+			e.Tool != "Bash" || e.Wants != "curl -sI https://fake.example" || e.TerminalID != "" || !e.At.Equal(cliNow) {
+			t.Errorf("answered by %q: %+v", reviewer, e)
+		}
+	}
+	if e := run("PreModelRequest", codexFixture(t, "PreModelRequest-sampling-child")); !e.Subagent || e.Agent == "" || e.Agent == e.SessionID {
+		t.Errorf("a subagent's: %+v", e)
+	}
+}
+
+// What Codex hands a hook that attn can't use goes nowhere, and never fails
+// the hook.
+func TestHookCodexFailsOpen(t *testing.T) {
+	marked := t.TempDir()
+	markHome(t, marked)
+	t.Setenv("ATTN_HOME", marked)
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		input string
+	}{
+		{"no event", []string{"codex"}, codexFixture(t, "Stop")},
+		{"another event than it says", []string{"codex", "Stop"}, codexFixture(t, "SessionEnd")},
+		{"one attn doesn't know", []string{"codex", "Later"}, `{"hook_event_name":"Later","session_id":"01b00000-0000-7000-8000-000000000054"}`},
+		{"no thread", []string{"codex", "Stop"}, `{"hook_event_name":"Stop","session_id":"x"}`},
+		{"garbled", []string{"codex", "Stop"}, "{not json"},
+	} {
+		c := &testCLI{t: t, stdin: tt.input}
+		if code := c.run(append([]string{"hook"}, tt.args...)...); code != 0 || c.stdout.Len()+c.stderr.Len() != 0 {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", tt.name, code, c.stdout.String(), c.stderr.String())
+		}
+		if err := handHook(t.Context(), c.deps(), tt.args); !errors.Is(err, errNotForAttn) {
+			t.Errorf("%s: handHook = %v", tt.name, err)
+		}
+	}
+	c := &testCLI{t: t, stdin: codexFixture(t, "PermissionRequest-bash")}
+	if code := c.run("hook", "codex", "PermissionRequest"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	events, bad, err := hook.Spool{Path: home.Home{Path: marked}.HookSpool()}.Drain()
+	if err != nil || bad != 0 || len(events) != 1 || events[0].Harness != "codex" || events[0].Tool != "Bash" || events[0].Wants != "" {
+		t.Errorf("spooled %+v, %d, %v", events, bad, err)
 	}
 }
 

@@ -33,6 +33,13 @@ type Signal struct {
 	// Pending is what the run asks the user for, if anything; its ID and Since
 	// are the event's.
 	Pending model.Pending
+	// Held: the request in Pending stays open until an event of its own thread
+	// Settles it, whatever else the run does meanwhile. Without it, what the run
+	// does next, or the harness's record, ends the wait.
+	Held bool
+	// Settles is which Held requests of its thread the event ends; none for a
+	// harness that says nothing of it.
+	Settles Settles
 	// AfterTool: the run is running because a tool call ended. That doesn't
 	// end a wait on approval or an answer, since the call may have run
 	// alongside the one the request is for.
@@ -47,3 +54,20 @@ type Signal struct {
 	// before the poll may show it.
 	Conversation bool
 }
+
+// Settles is which of a thread's Held requests an event ends: the root's own,
+// or those of the one subagent it names (model.HookEvent.Agent). A thread's
+// event ends none of another's, which can still wait for you.
+type Settles int
+
+const (
+	SettlesNone Settles = iota
+	// SettlesCall: the one for the same tool and command, which has run.
+	SettlesCall
+	// SettlesAsked: those it asked a moment before or longer, since it goes on.
+	// Hooks a harness runs in the background can report out of order, so a
+	// newer one may be what it did next.
+	SettlesAsked
+	// SettlesThread: all of them, since its turn is over.
+	SettlesThread
+)

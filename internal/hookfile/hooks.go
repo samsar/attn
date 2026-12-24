@@ -2,24 +2,29 @@ package hookfile
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// Hook is one command hook: the event it runs on, its command, whether the
-// harness runs it in the background, and how long it waits for it.
+// Hook is one command hook: the event it runs on, what of that event it
+// matches, its command, whether the harness runs it in the background, and
+// how long it waits for it.
 type Hook struct {
-	Event   string
+	Event string
+	// Matcher is the tool the event must be of; empty for any.
+	Matcher string
 	Command string
 	Async   bool
 	// Timeout is in seconds; zero leaves it to the harness.
 	Timeout int
 }
 
-// group is how a Hook is installed: in a matcher group of its own that
-// matches everything.
+// group is how a Hook is installed: in a matcher group of its own.
 type group struct {
-	Hooks []entry `json:"hooks"`
+	Matcher string  `json:"matcher,omitempty"`
+	Hooks   []entry `json:"hooks"`
 }
 
 type entry struct {
@@ -30,7 +35,7 @@ type entry struct {
 }
 
 func groupOf(h Hook) group {
-	return group{Hooks: []entry{{Type: "command", Command: h.Command, Async: h.Async, Timeout: h.Timeout}}}
+	return group{Matcher: h.Matcher, Hooks: []entry{{Type: "command", Command: h.Command, Async: h.Async, Timeout: h.Timeout}}}
 }
 
 // AddHooks adds each hook doc doesn't already run, as its own group at the
@@ -109,6 +114,35 @@ func addHooksObject(doc []byte, root *node, hooks []Hook, l layout) ([]byte, err
 // with any group, event list or hooks object left empty. Every other byte
 // stays in place, so removing what AddHooks added restores the original.
 func RemoveHooks(doc []byte, ours func(command string) bool) ([]byte, error) {
+	return removeHooks(doc, func(_ string, _ *node, command string) bool { return ours(command) }, false)
+}
+
+// SettleHooks leaves of the hooks in doc whose command attns matches only
+// those that are as in want, where they are, for a harness that knows each
+// hook by its place in its event's list. Where another's group comes after one
+// taken out, an empty group stays there, so none of those moves; only a hook
+// you put behind attn's in attn's own group does.
+func SettleHooks(doc []byte, want []Hook, attns func(command string) bool) ([]byte, error) {
+	stale := func(event string, g *node, command string) bool {
+		return attns(command) && !slices.ContainsFunc(want, func(h Hook) bool { return h.Event == event && isGroupOf(doc, g, h) })
+	}
+	return removeHooks(doc, stale, true)
+}
+
+// isGroupOf reports whether g is a group that runs h alone, as h says.
+func isGroupOf(doc []byte, g *node, h Hook) bool {
+	var have group
+	if json.Unmarshal(doc[g.start:g.end], &have) != nil || len(have.Hooks) != 1 {
+		return false
+	}
+	want := groupOf(h)
+	return have.Matcher == want.Matcher && have.Hooks[0] == want.Hooks[0]
+}
+
+// taken says whether to take out a command hook of event, in group g.
+type taken func(event string, g *node, command string) bool
+
+func removeHooks(doc []byte, take taken, holdPlaces bool) ([]byte, error) {
 	if len(bytes.TrimSpace(doc)) == 0 {
 		return doc, nil
 	}
@@ -119,7 +153,7 @@ func RemoveHooks(doc []byte, ours func(command string) bool) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		e, found := nextRemoval(doc, root, ours)
+		e, found := nextRemoval(doc, root, take, holdPlaces)
 		if !found {
 			return doc, nil
 		}
@@ -128,9 +162,10 @@ func RemoveHooks(doc []byte, ours func(command string) bool) ([]byte, error) {
 	return nil, fmt.Errorf("%w: too many attn hooks to remove", ErrNotEditable)
 }
 
-// nextRemoval returns the edit that removes the first of attn's hooks in
-// root, together with the outermost container left holding nothing else.
-func nextRemoval(doc []byte, root *node, ours func(string) bool) (edit, bool) {
+// nextRemoval returns the edit that removes the first hook in root to take,
+// together with the outermost container left holding nothing else. With
+// holdPlaces, a group that another's comes after is emptied instead.
+func nextRemoval(doc []byte, root *node, take taken, holdPlaces bool) (edit, bool) {
 	hi, obj := root.member("hooks")
 	if obj == nil || obj.kind != '{' {
 		return edit{}, false
@@ -141,6 +176,7 @@ func nextRemoval(doc []byte, root *node, ours func(string) bool) (edit, bool) {
 			continue
 		}
 		for gi, g := range list.items {
+			ours := func(command string) bool { return take(m.key, g.val, command) }
 			for ei, e := range hooksOf(g.val) {
 				if !isOurs(e.val, ours) {
 					continue
@@ -149,6 +185,8 @@ func nextRemoval(doc []byte, root *node, ours func(string) bool) (edit, bool) {
 				switch {
 				case len(entries.items) > 1:
 					return removeItem(doc, entries, ei), true
+				case holdPlaces && othersAfter(m.key, list.items[gi+1:], take):
+					return edit{at: g.start, end: g.end(), text: `{"hooks": []}`}, true
 				case len(list.items) > 1:
 					return removeItem(doc, list, gi), true
 				case len(obj.items) > 1:
@@ -159,6 +197,16 @@ func nextRemoval(doc []byte, root *node, ours func(string) bool) (edit, bool) {
 		}
 	}
 	return edit{}, false
+}
+
+// othersAfter reports whether groups, of event, hold a hook that isn't to
+// be taken out.
+func othersAfter(event string, groups []item, take taken) bool {
+	return slices.ContainsFunc(groups, func(g item) bool {
+		return slices.ContainsFunc(hooksOf(g.val), func(e item) bool {
+			return !isOurs(e.val, func(command string) bool { return take(event, g.val, command) })
+		})
+	})
 }
 
 // Events lists the events in doc that run a hook whose command ours

@@ -3,7 +3,6 @@ package claude
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -86,18 +85,14 @@ var Hooks = []Hook{
 // HookCommand is the command attn's hook for event runs through Claude's
 // shell, with attn found on PATH. attn install hooks writes HookCommandAt
 // instead, with the absolute path it found; this form stays for hooks older
-// attns wrote and for callers that run attn from PATH themselves. If attn
-// is missing the hook still succeeds: Claude would show a failure in every
-// session at every turn, while the board already reports quiet hooks and
-// attn doctor says why. attn hook always exits 0 and prints nothing.
-func HookCommand(event string) string { return "attn hook " + event + " 2>/dev/null || true" }
+// attns wrote and for callers that run attn from PATH themselves. attn hook
+// always exits 0 and prints nothing.
+func HookCommand(event string) string { return hookfile.Command("attn", event) }
 
 // HookCommandAt is HookCommand with attn at path, which must be absolute:
 // the hooks run that file directly, so no session's PATH can choose another
-// attn. A path a shell would read specially is single-quoted.
-func HookCommandAt(event, attn string) string {
-	return shellQuote(attn) + " hook " + event + " 2>/dev/null || true"
-}
+// attn.
+func HookCommandAt(event, attn string) string { return hookfile.Command(attn, event) }
 
 // SettingsHooks is attn's hooks with attn at path, as they go in Claude's
 // settings, each running that file directly (HookCommandAt).
@@ -111,36 +106,10 @@ func SettingsHooks(attn string) []hookfile.Hook {
 
 // IsHookCommand reports whether command is one of attn's hooks for any
 // event: current ones, those an older or newer attn installed, or ones the
-// user wrote, with or without the guard. The executable is attn on PATH, or
-// an absolute path whose file is named attn (or the same in shell quotes).
+// user wrote (hookfile.EventOf).
 func IsHookCommand(command string) bool {
-	s := strings.TrimSpace(command)
-	s = strings.TrimSuffix(s, " 2>/dev/null || true")
-	const at = " hook "
-	i := strings.LastIndex(s, at)
-	if i < 0 || !ValidHookEvent(s[i+len(at):]) {
-		return false
-	}
-	exe := strings.TrimSpace(s[:i])
-	switch {
-	case exe == "attn":
-		return true
-	case strings.HasPrefix(exe, "'") && strings.HasSuffix(exe, "'") && len(exe) >= 2:
-		exe = strings.ReplaceAll(exe[1:len(exe)-1], `'\''`, "'")
-	}
-	return filepath.IsAbs(exe) && filepath.Base(exe) == "attn"
-}
-
-// shellSafe is what the shell reads as one plain word, unchanged.
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._+@/:-]+$`)
-
-// shellQuote returns s as one word for /bin/sh: unchanged when it holds
-// only characters a shell reads as themselves, else single-quoted.
-func shellQuote(s string) string {
-	if shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	event, ok := hookfile.EventOf(command)
+	return ok && ValidHookEvent(event)
 }
 
 var hookEventName = regexp.MustCompile(`^[A-Za-z]{1,40}$`)

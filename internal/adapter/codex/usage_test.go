@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -51,14 +50,11 @@ func TestUsageFixtures(t *testing.T) {
 			t.Errorf("%s: read at %v", name, l.ReadAt)
 		}
 
-		var a answer
-		if !decode([]byte(`{"id":2,"result":`+fixture(t, "rate-limits-0.180.0/read-"+name+".json")+`}`), &a) {
+		var a limitsAnswer
+		if !decode([]byte(fixture(t, "rate-limits-0.180.0/read-"+name+".json")), &a) {
 			t.Fatalf("%s: not JSON", name)
 		}
-		asked, err := a.usage(at(0))
-		if err != nil {
-			t.Fatal(err)
-		}
+		asked := a.usage(at(0))
 		want = slices.Clone(want)
 		want[0] = strings.Replace(want[0], "104.6%", "105%", 1)
 		equalLines(t, showUsage(asked), want)
@@ -112,13 +108,13 @@ func TestUsagePassesOverALimitWithoutWindows(t *testing.T) {
 		`{"rateLimits":{"limitId":"codex","primary":null,"secondary":null}}`,
 		`{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":null,"secondary":null}}}`,
 	} {
-		var a answer
-		if !decode([]byte(`{"id":2,"result":`+result+`}`), &a) {
+		var a limitsAnswer
+		if !decode([]byte(result), &a) {
 			t.Fatal("not JSON")
 		}
-		asked, err := a.usage(at(1000))
-		if err != nil || len(asked.Limits) != 0 {
-			t.Errorf("asked = %+v, %v", asked, err)
+		asked := a.usage(at(1000))
+		if len(asked.Limits) != 0 {
+			t.Errorf("asked = %+v", asked)
 		}
 		equalLines(t, showUsage(u.Merge(asked)), want)
 	}
@@ -162,19 +158,6 @@ func TestEvenMinutes(t *testing.T) {
 	} {
 		if got := evenMinutes(n); got != want {
 			t.Errorf("evenMinutes(%d) = %d, want %d", n, got, want)
-		}
-	}
-}
-
-func TestAnswerRefused(t *testing.T) {
-	for code, want := range map[int]error{invalidRequest: ErrNoLimits, -32603: nil} {
-		var a answer
-		if !decode(fmt.Appendf(nil, `{"id":2,"error":{"code":%d,"message":"PLANTED"}}`, code), &a) {
-			t.Fatal("not JSON")
-		}
-		_, err := a.usage(at(0))
-		if err == nil || (want != nil) != errors.Is(err, ErrNoLimits) || strings.Contains(err.Error(), "PLANTED") {
-			t.Errorf("code %d: %v", code, err)
 		}
 	}
 }

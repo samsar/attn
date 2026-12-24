@@ -79,6 +79,12 @@ type HarnessFacts struct {
 	// Plugin: attn's hooks in it are a plugin, a folder of attn's alone, rather
 	// than lines in a file others write too.
 	Plugin bool
+	// Watched: attn shows those of its sessions that you start on this Mac, and
+	// starts none itself yet, here or on a host.
+	Watched bool
+	// Unplaced: nothing says which terminal shows a session its server runs, so
+	// attn names one only where it can be no other.
+	Unplaced bool
 	// Accounts: it works through whatever accounts you connect to it, and may
 	// have a model to run with none. Any other has one sign-in, and runs nothing
 	// signed out, which a doctor calls a failure.
@@ -105,6 +111,16 @@ func InstallWords(id string) string {
 		words += " (" + site + ")"
 	}
 	return words
+}
+
+// WatchedWords says why attn starts no agent of harness id, one it only
+// watches; "" for one it starts.
+func WatchedWords(id string) string {
+	w := HarnessWordsOf(id)
+	if !w.Facts.Watched {
+		return ""
+	}
+	return "attn doesn't start " + w.Word + " yet; run " + w.Command + " in a terminal, and it is on the board"
 }
 
 // HooksWord is what attn's hooks in the harness are called.

@@ -327,7 +327,8 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 	}
 }
 
-// startHarnesses are the ids of the harnesses the picker offers on host: this
+// startHarnesses are the ids of the harnesses the picker offers on host, those
+// attn only watches (model.HarnessFacts.Watched) not among them: this
 // Mac's from the daemon's status, a host's from its node's handshake, one it
 // lacks among them (harnessThere); Claude alone where neither says.
 func (m Model) startHarnesses(host string) []string {
@@ -341,6 +342,7 @@ func (m Model) startHarnesses(host string) []string {
 			ids = append(ids, h.ID)
 		}
 	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return model.HarnessFactsOf(id).Watched })
 	if len(ids) == 0 {
 		return []string{model.HarnessClaude}
 	}

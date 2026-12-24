@@ -146,6 +146,8 @@ func harnessLine(hs model.HarnessStatus, claude model.ClaudeInfo, now time.Time)
 		path += " · config " + claude.ConfigDir
 	case hs.Hooks.Reporting != nil:
 		path += " · " + pluginLine(hs, now)
+	case model.HarnessFactsOf(hs.ID).Watched:
+		path += " · " + watchedLine(hs, now)
 	}
 	if hs.Usage != nil {
 		path += " · " + sourceLine(usageWords(*hs.Usage, now), *hs.Usage, now)
@@ -172,6 +174,31 @@ func pluginLine(hs model.HarnessStatus, now time.Time) string {
 		parts = append(parts, "read "+model.FormatSince(now.Sub(p.LastSuccessAt))+" ago")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// watchedLine says how the hooks of a harness attn only watches (Codex) reach
+// it, and its looks' failure while they fail.
+func watchedLine(hs model.HarnessStatus, now time.Time) string {
+	line := "hooks " + hooksLine(hs.Hooks, now)
+	if w := hs.Hooks.Waiting; w != "" {
+		line = "hooks waiting for you: " + w
+	}
+	if w := hs.Hooks.Unsure; w != "" {
+		line = "hooks installed, but " + w
+	}
+	if n := hs.Poll.SkippedEntries; n > 0 {
+		line += " · ⚠ " + unseenWords(n)
+	}
+	if p := hs.Poll; p.ConsecutiveFailures > 0 {
+		line += fmt.Sprintf(" · ⚠ read failing %s: %s", count(p.ConsecutiveFailures, "time"), p.LastError)
+	}
+	return line
+}
+
+// unseenWords says that n of a harness's processes and sessions couldn't be
+// looked at.
+func unseenWords(n int) string {
+	return fmt.Sprintf("attn can't see %d of its processes or sessions", n)
 }
 
 // keysLine says where the keys come from, or the first problem that keeps

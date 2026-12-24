@@ -69,11 +69,14 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	// Copies of this binary named as a terminal app, a shell or opencode
-	// stand in for them (enter_test.go, rex_test.go, opencode_hosted_test.go).
+	// Copies of this binary named as a terminal app, a shell, opencode or codex
+	// stand in for them (enter_test.go, rex_test.go, opencode_hosted_test.go,
+	// codex_test.go).
 	switch base := filepath.Base(os.Args[0]); {
 	case base == "opencode":
 		os.Exit(fakeOpenCodeCLI(os.Args[1:]))
+	case base == "codex":
+		os.Exit(fakeCodex(os.Args[1:]))
 	case base == fakeTerminalName, base == fakeGhosttyName, base == fakeRexName:
 		os.Exit(fakeTerminal(os.Args[1:]))
 	case base == fakeShellName, base == "-"+fakeShellName:
@@ -102,8 +105,8 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	// Likewise OpenCode's config and database, which install, uninstall,
-	// doctor and an OpenCode-enabled daemon touch.
+	// Likewise OpenCode's config and database, and Codex's home, which install,
+	// uninstall, doctor and a daemon that runs them touch.
 	ocDir, err := os.MkdirTemp("", "attn-e2e-opencode")
 	if err != nil {
 		panic(err)
@@ -111,6 +114,7 @@ func TestMain(m *testing.M) {
 	for name, path := range map[string]string{
 		"OPENCODE_CONFIG_DIR": filepath.Join(ocDir, "config"),
 		"OPENCODE_DB":         filepath.Join(ocDir, "data", "opencode.db"),
+		"CODEX_HOME":          filepath.Join(ocDir, "codex-home"),
 	} {
 		if err := os.Setenv(name, path); err != nil {
 			panic(err)

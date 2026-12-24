@@ -361,7 +361,9 @@ your PATH is this one (Claude's hooks run it from there), that its hooks
 are installed in Claude's settings, the harnesses attn runs and which is
 the default, that claude is found and where from, and, where config.yaml
 enables OpenCode, its version, its database, and attn's plugin in it with
-the servers and TUIs it hears from; how the daemon and the hook events
+the servers and TUIs it hears from, and where it enables Codex, its
+version, whether attn can read its sessions, and whether Codex runs attn's
+hooks, which doctor asks it (codex app-server, which starts no session); how the daemon and the hook events
 reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
 in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
@@ -811,7 +813,7 @@ Flags:
 
 ## attn install
 
-Install attn into Claude Code, and OpenCode where config.yaml enables it
+Install attn into Claude Code, and OpenCode and Codex where config.yaml enables them
 
 ```text
 attn install
@@ -819,7 +821,7 @@ attn install
 
 ## attn install hooks
 
-Have Claude Code, and OpenCode, tell attn what each session does
+Have Claude Code, OpenCode and Codex tell attn what each session does
 
 ```text
 attn install hooks
@@ -839,6 +841,11 @@ also write attn's plugin into OpenCode's config folder (plugins/attn, in
 OPENCODE_CONFIG_DIR or ~/.config/opencode): a folder of attn's alone,
 whose two files run attn hook opencode by this attn's path. OpenCode's
 server loads it at once; each TUI at its next start.
+
+Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
+attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
+other hook there. Codex runs none of them until you say it may: run codex,
+then /hooks, and trust attn's.
 ```
 
 ## attn keys
@@ -1292,7 +1299,7 @@ attn uninstall
 
 ## attn uninstall hooks
 
-Remove attn's hooks from Claude Code's settings, and attn's plugin from OpenCode
+Remove attn's hooks from Claude Code and Codex, and attn's plugin from OpenCode
 
 ```text
 attn uninstall hooks
@@ -1306,7 +1313,8 @@ removed when it finishes.
 
 Remove attn's plugin from OpenCode's config folder too, whether or not
 config.yaml enables OpenCode now: the files attn wrote, then the plugins
-folder its install made, once empty.
+folder its install made, once empty. attn's hooks come out of Codex's
+hooks.json likewise, and every other hook there stays where it was.
 ```
 
 ## attn usage

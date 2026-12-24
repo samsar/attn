@@ -125,7 +125,8 @@ func (s *State) stops(a agent) (string, bool) {
 // a's that began after attn recorded r and before you archived a. For a served
 // harness, a's session going on in its server after attn ended r's TUI is r's
 // by agent alone: its run is the session's, begun when the session was, which
-// for a resumed session is long before r. Callers hold mu.
+// for a resumed session is long before r. Where what attn hosts ends with its
+// process (goesOn), it is never r's. Callers hold mu.
 func (s *State) endsAs(a agent, r store.Hosted) bool {
 	switch {
 	case a.run == "":
@@ -133,7 +134,7 @@ func (s *State) endsAs(a agent, r store.Hosted) bool {
 	case a.runID != "":
 		return a.runID == r.RunID
 	case s.servedOnly(a):
-		return r.AgentID == a.rec.ID
+		return s.goesOn(a.rec.Harness) && r.AgentID == a.rec.ID
 	}
 	return !a.started.Before(r.CreatedAt) && a.started.Before(a.rec.Intent.At)
 }

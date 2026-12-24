@@ -16,6 +16,10 @@ import (
 // detailEnded is the activity detail of an agent whose run is gone.
 const detailEnded = "ended"
 
+// detailNotSeen is that of one whose run, from before the daemon started, its
+// harness hasn't been able to look for since.
+const detailNotSeen = "unknown: attn hasn't been able to see it since it started"
+
 // Apply takes in a node snapshot observed at now and reports whether anything a
 // client shows changed, advancing the sequence only then. Events are recorded
 // and runs ended only for agents the snapshot observes (observes). If the store
@@ -150,11 +154,18 @@ func (s *State) seenAs(base, next map[string]agent) map[string]agent {
 		}
 	}
 	for id, a := range next {
-		if s.observes(a.rec) {
+		if s.observes(a.rec) && !s.neverSeen(a) {
 			out[id] = a
 		}
 	}
 	return out
+}
+
+// neverSeen reports whether a's run is one from before the daemon started that
+// hasn't been seen since, while its harness has some it can't see
+// (node.HarnessHealth's Unseen), so that it may be one of them. Callers hold mu.
+func (s *State) neverSeen(a agent) bool {
+	return a.run != "" && a.known == doing{} && a.rec.Host == s.opts.NodeID && s.healthOf(a.rec.Harness).Unseen
 }
 
 // forgetHeard drops the last hook report times of runs no longer live. Callers
@@ -236,6 +247,9 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 				// Its node answers but hasn't looked: it just started and shows
 				// none of the harness's runs yet.
 				next[id] = asUnknown(a, notLooked(on.host))
+				continue
+			case s.neverSeen(a) && snap.Exits[a.run] == "":
+				next[id] = asUnknown(a, detailNotSeen)
 				continue
 			case s.observes(a.rec):
 				ended, err := s.endRun(b, a, snap, now)
@@ -683,7 +697,7 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	closing := ""
 	how, judged := s.tuiEnds[a.rec.ID]
 	delete(s.tuiEnds, a.rec.ID)
-	if exit == model.ExitOnPurpose && s.harnessCan(a.rec.Harness, model.CapServed) {
+	if exit == model.ExitOnPurpose && s.goesOn(a.rec.Harness) {
 		// Its TUI says it closed whether you quit it, attn's tmux ended or
 		// attn ended it.
 		closing, exit = s.closedHow(a, how, judged)

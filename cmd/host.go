@@ -68,13 +68,13 @@ does this first for a harness there that isn't signed in, or an OpenCode
 with no model to run.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if ids := adapter.Kinds.IDs(); !slices.Contains(ids, harness) {
+			if ids := adapter.Kinds.SignIns().IDs(); !slices.Contains(ids, harness) {
 				return fmt.Errorf("--harness takes %s, not %q", anyOf(ids), harness)
 			}
 			return signIn(cmd.Context(), d, args[0], harness, board)
 		},
 	}
-	cmd.Flags().StringVar(&harness, "harness", model.SignInDefault, "the harness to sign in: "+anyOf(adapter.Kinds.IDs()))
+	cmd.Flags().StringVar(&harness, "harness", model.SignInDefault, "the harness to sign in: "+anyOf(adapter.Kinds.SignIns().IDs()))
 	cmd.Flags().BoolVar(&board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
 	return cmd
 }

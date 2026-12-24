@@ -109,6 +109,10 @@ func (o *recorder) item(it item, cwd string) {
 	failed := it.Status == statusFailed || it.Status == statusDeclined
 	switch it.Type {
 	case itemPrompt:
+		if answer, ok := answerOf(it); ok {
+			o.tool(toolAsyncQuestion, "", resultOf(answer, false))
+			return
+		}
 		o.text(model.RecordPrompt, "", promptOf(it))
 	case itemWords:
 		o.text(model.RecordText, "", wordsOf(it))
@@ -153,6 +157,51 @@ func promptOf(it item) string {
 		return typed
 	}
 	return text
+}
+
+// answerTag begins the message in which Codex passes on your answer to a
+// question that didn't wait for it.
+const answerTag = "send_user_message_question_reply>"
+
+// answerOf is what that message says; false for one you typed.
+func answerOf(it item) (string, bool) {
+	answer, ok := strings.CutPrefix(textOf(it.Content), "<"+answerTag)
+	return strings.TrimSuffix(strings.TrimSpace(answer), "</"+answerTag), ok
+}
+
+// reply is your answer to questions that didn't wait for it: which, by the id
+// of the message that asked each, or all, when it doesn't say.
+type reply struct {
+	to  []string
+	all bool
+}
+
+func (r reply) answers(message string) bool { return r.all || slices.Contains(r.to, message) }
+
+// replyOf is the reply it, a message of yours, passes on; false for one you
+// typed.
+func replyOf(it item) (reply, bool) {
+	answer, ok := answerOf(it)
+	if !ok {
+		return reply{}, false
+	}
+	var given []struct {
+		// Question is a list as JSON: the tool, then its call, whose id the
+		// message has too.
+		Question string `json:"questionItemId"`
+	}
+	if !decode([]byte(answer), &given) || len(given) == 0 {
+		return reply{all: true}, true
+	}
+	var r reply
+	for _, g := range given {
+		var call []string
+		if !decode([]byte(g.Question), &call) || len(call) != 2 {
+			return reply{all: true}, true
+		}
+		r.to = append(r.to, call[1])
+	}
+	return r, true
 }
 
 // wordsOf is a message of Codex's, with the questions it asks without

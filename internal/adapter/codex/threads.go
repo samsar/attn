@@ -124,12 +124,18 @@ func kindOf(threadSource string, source json.RawMessage) kind {
 // titleOf is a thread's title, from its name, its first prompt and its
 // folder.
 func titleOf(name, prompt, cwd string) string {
+	return cmp.Or(titleFrom(name, prompt), textutil.Clean(filepath.Base(cwd), maxTitleRunes))
+}
+
+// titleFrom is a thread's own title: its name, else its first prompt's first
+// line; "" for neither.
+func titleFrom(name, prompt string) string {
 	if _, typed, ok := strings.Cut(prompt, promptMark); ok {
 		prompt = typed
 	}
 	text, _ := textutil.Text(prompt, 0)
 	line, _, _ := strings.Cut(text, "\n")
-	return cmp.Or(textutil.Clean(name, maxTitleRunes), textutil.Clean(line, maxTitleRunes), textutil.Clean(filepath.Base(cwd), maxTitleRunes))
+	return cmp.Or(textutil.Clean(name, maxTitleRunes), textutil.Clean(line, maxTitleRunes))
 }
 
 // setRoots sets each thread's root: its topmost ancestor, or as far up as
@@ -225,7 +231,9 @@ func (h *history) firstPrompt() (string, error) {
 		err := p.forward(p.base, func(start, stop int64) (bool, error) {
 			l, ok, err := p.line(start, stop)
 			if ok && l.kind == typeItem && p.theirs(l) && l.payload.Item.Type == itemPrompt {
-				prompt = promptOf(l.payload.Item)
+				if _, answer := answerOf(l.payload.Item); !answer {
+					prompt = promptOf(l.payload.Item)
+				}
 			}
 			return prompt == "" && stop < min(p.end, headBytes), err
 		})
