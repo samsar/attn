@@ -545,10 +545,10 @@ func (hh HostHarness) MissingWords(host string) string {
 func (hh HostHarness) NoModel() bool { return hh.SignedIn != nil && !*hh.SignedIn }
 
 // SignInCommand is what signs harness in on host, in a terminal: attn host
-// signin box, which signs in Claude, or names another.
+// signin box, which signs in SignInDefault, or names another.
 func SignInCommand(host, harness string) string {
 	command := "attn host signin " + host
-	if harness != HarnessClaude {
+	if harness != SignInDefault {
 		command += " --harness " + harness
 	}
 	return command
@@ -612,10 +612,10 @@ func (h Host) HarnessFinding(hh HostHarness) Finding {
 	}
 	switch {
 	case !hh.NoModel():
-	case facts.NeedsSignIn:
-		verdict = VerdictFail
-	default:
+	case facts.Accounts:
 		verdict = VerdictWarn
+	default:
+		verdict = VerdictFail
 	}
 	return Finding{verdict, hh.ID, text}
 }

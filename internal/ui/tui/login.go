@@ -153,7 +153,7 @@ func (m Model) onSettled(msg settledMsg) (tea.Model, tea.Cmd) {
 	case r.NeedsLogin, r.KeyChanged, r.State == model.HostUpgrading:
 		m.addToast(toastInfo, did+": it isn't connected yet")
 	default:
-		m.addToast(toastErr, did+", but "+cantStartOn(r.Host))
+		m.addToast(toastErr, did+", but "+m.cantStartOn(r.Host))
 	}
 	return m, nil
 }
@@ -163,10 +163,10 @@ func (m Model) onSettled(msg settledMsg) (tea.Model, tea.Cmd) {
 func (m Model) connectedWords(h model.Host) string {
 	next := m.keys.says(keys.New, "starts an agent there")
 	switch {
-	case cantStartOn(h) != "", tmuxStartsNone(h):
+	case m.cantStartOn(h) != "", tmuxStartsNone(h):
 		next = ""
-	case toSignIn(h) != "":
-		next = m.keys.says(keys.New, signsInWords(toSignIn(h)))
+	case m.toSignIn(h) != "":
+		next = m.keys.says(keys.New, signsInWords(m.toSignIn(h)))
 	}
 	if next == "" {
 		return h.Name + " connected"

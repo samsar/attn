@@ -14,12 +14,17 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 )
 
 // signInEvery is how often a host's node asks each harness whether it is
 // signed in, or which accounts it has connected, besides at start, after a
 // sign-in there and once one is installed.
 const signInEvery = 10 * time.Minute
+
+// oldAnswerStands is how long a harness's last answer stands once a sign-in
+// there ended, while it is asked anew: after that attn can't tell.
+const oldAnswerStands = 5 * time.Second
 
 // missingEvery is how often it looks for one that isn't there, whose
 // installer may have added its folder to the login shell's PATH since.
@@ -79,7 +84,7 @@ func (n *Node) login(ctx context.Context) ([]string, error) {
 	}
 	for _, w := range n.watches {
 		if h, ok := w.h.(harness.InLogin); ok {
-			h.Login(n.complete(w.h.ID(), env))
+			h.Login(n.completed(w.h.ID(), env))
 		}
 	}
 	return env, nil
@@ -101,6 +106,16 @@ func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
 	return nil
 }
 
+// completed is env, the environment a command of harness id's would have, with
+// what it needs beside it: as the harness says where it has a say
+// (harness.Completes), else as Options.Complete does.
+func (n *Node) completed(id string, env []string) []string {
+	if h, ok := part[harness.Completes](n, id); ok {
+		return h.Complete(env)
+	}
+	return n.complete(id, env)
+}
+
 // SetTakes tells a served node which harnesses, by id, the Mac following it
 // takes. It asks no other for its sign-in, one switched off there among them,
 // and one taken anew at once; none until the first is told.
@@ -113,9 +128,15 @@ func (n *Node) SetTakes(ids []string) {
 }
 
 // LookAtSignIn has a served node ask each harness for its sign-in again, as
-// one there ends.
+// one there ends, however it ended: the check under way, which may have
+// looked before it did, is cut short, and what the harness worked out from the
+// last sign-in is forgotten first (harness.Remembers).
 func (n *Node) LookAtSignIn() {
 	for _, w := range n.watches {
+		w.signInEnded.Store(true)
+		if cut := w.cutCheck.Load(); cut != nil {
+			(*cut)()
+		}
 		signal(w.signIn)
 	}
 }
@@ -134,27 +155,47 @@ func (n *Node) watchSignIns(ctx context.Context) {
 
 // watchSignIn asks w's harness, while it is taken, for its sign-in at once,
 // every signInEvery (missingEvery while it isn't there, or the login shell
-// that says where can't be read), and whenever
-// w.signIn says to.
+// that says where can't be read), and whenever w.signIn says to.
 func (n *Node) watchSignIn(ctx context.Context, w *watch) {
+	why, ended := harness.AskedFor, false
 	for {
 		select {
 		case <-w.signIn: // answered by the read below
 		default:
 		}
+		asking, cut := context.WithCancel(ctx)
+		w.cutCheck.Store(&cut)
+		ended = w.signInEnded.Swap(false) || ended
+		if r, ok := w.h.(harness.Remembers); ok && ended {
+			r.Forget()
+		}
 		next := signInEvery
 		if w.taken.Load() {
 			// A login shell not read may be why it isn't found, as on a machine
 			// still booting.
-			if err := n.readSignIn(ctx, w); errors.Is(err, node.ErrNotInstalled) || errors.Is(err, errNoLoginShell) {
+			if err := n.readSignIn(asking, w, why, ended); errors.Is(err, node.ErrNotInstalled) || errors.Is(err, errNoLoginShell) {
 				next = missingEvery
 			}
 		}
+		cutShort := asking.Err() != nil
+		cut()
+		if cutShort && ctx.Err() == nil {
+			// It told nothing of the sign-in that ended: asked again at once,
+			// whether or not w.signIn still says to.
+			why = harness.AskedFor
+			continue
+		}
+		ended = false
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(next):
+			// One that wasn't there to answer is still to.
+			if next == signInEvery {
+				why = harness.Routine
+			}
 		case <-w.signIn:
+			why = harness.AskedFor
 		}
 	}
 }
@@ -162,23 +203,37 @@ func (n *Node) watchSignIn(ctx context.Context, w *watch) {
 // readSignIn asks w's harness whether it is signed in, or which accounts it
 // has connected, keeping its answer in its health; one it can't read is
 // unknown, logged as it changes, and returned. Only the answer is logged,
-// never what the harness printed.
-func (n *Node) readSignIn(ctx context.Context, w *watch) error {
-	said, err := n.askSignIn(ctx, w)
+// never what the harness printed. Where a sign-in there ended, what it said
+// before stands for oldAnswerStands at most.
+func (n *Node) readSignIn(ctx context.Context, w *watch, why harness.Reason, ended bool) error {
+	n.mu.Lock()
+	was, answered := w.signInSaid(), false
+	n.mu.Unlock()
+	if ended {
+		old := time.AfterFunc(oldAnswerStands, func() {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			if !answered {
+				w.say(signIn{})
+				signal(n.changed)
+			}
+		})
+		defer old.Stop()
+	}
+	said, err := n.askSignIn(ctx, w, why)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	n.mu.Lock()
-	h := &w.health
-	was := signIn{h.SignedIn, h.Method, h.Accounts}
-	h.SignedIn, h.Method, h.Accounts = said.signedIn, said.method, said.accounts
+	answered = true
+	w.say(said)
 	n.mu.Unlock()
 	switch {
 	case errors.Is(err, node.ErrNotInstalled):
 	case err != nil && was.signedIn != nil:
-		w.log.Warn("can't tell whether the harness is signed in", "harness", w.h.ID(), "err", err)
+		w.log.Warn("can't tell whether the harness is signed in", "harness", w.h.ID(), "err", harness.WhyUnknown(err))
 	case err != nil:
-		w.log.Debug("can't tell whether the harness is signed in", "harness", w.h.ID(), "err", err)
+		w.log.Debug("can't tell whether the harness is signed in", "harness", w.h.ID(), "err", harness.WhyUnknown(err))
 	case !reflect.DeepEqual(was, said):
 		args := []any{"harness", w.h.ID(), "signed_in", *said.signedIn, "method", said.method}
 		if said.accounts != nil {
@@ -197,23 +252,36 @@ type signIn struct {
 	accounts *model.HostAccounts
 }
 
+// signInSaid is what w's harness last said, as its health has it, and say
+// has its health say s. Callers hold mu.
+func (w *watch) signInSaid() signIn {
+	return signIn{w.health.SignedIn, w.health.Method, w.health.Accounts}
+}
+
+func (w *watch) say(s signIn) {
+	w.health.SignedIn, w.health.Method, w.health.Accounts = s.signedIn, s.method, s.accounts
+}
+
 // errNoLoginShell is a login shell whose environment couldn't be read.
 var errNoLoginShell = errors.New("read the login shell's environment")
 
-// askSignIn asks w's harness for its sign-in.
-func (n *Node) askSignIn(ctx context.Context, w *watch) (signIn, error) {
+// askSignIn asks w's harness for its sign-in, in the environment its agents
+// start in.
+func (n *Node) askSignIn(ctx context.Context, w *watch, why harness.Reason) (signIn, error) {
+	env, err := n.login(ctx)
+	if err != nil {
+		// The exit is told, not wrapped: it would read as the harness's own.
+		return signIn{}, &harness.NoAnswer{Err: fmt.Errorf("%w: %s", errNoLoginShell, procutil.ExitCause(err))}
+	}
+	env = n.completed(w.h.ID(), env)
 	if w.connected == nil {
-		auth, err := w.authed.Auth(ctx)
+		auth, err := w.authed.Auth(ctx, env, why)
 		if err != nil {
 			return signIn{}, err
 		}
-		return signIn{signedIn: &auth.SignedIn, method: auth.Method}, nil
+		return signIn{signedIn: &auth.SignedIn, method: auth.How()}, nil
 	}
-	env, err := n.login(ctx)
-	if err != nil {
-		return signIn{}, fmt.Errorf("%w: %w", errNoLoginShell, err)
-	}
-	accounts, err := w.connected.Accounts(ctx, n.complete(w.h.ID(), env))
+	accounts, err := w.connected.Accounts(ctx, env)
 	if err != nil {
 		return signIn{}, err
 	}

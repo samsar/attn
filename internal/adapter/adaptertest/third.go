@@ -16,6 +16,7 @@ import (
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/hookfile"
+	"github.com/samsar/attn/internal/model"
 )
 
 // The third harness: its id, its executable's name, and the variable naming
@@ -38,15 +39,17 @@ const (
 var ErrTooOld = errors.New("third 1.0 runs no hooks: update it to 1.1")
 
 // Add has attn know the third harness until t ends: config.yaml turns it on,
-// and its hooks are lines in hooks.json in its home, a file it shares with
-// anyone's, and wait for you to approve them.
+// its hooks are lines in hooks.json in its home, a file it shares with
+// anyone's, and wait for you to approve them, and it has one sign-in.
 func Add(t *testing.T) harness.Kind {
 	t.Helper()
-	known, kinds := config.Known, adapter.Kinds
-	t.Cleanup(func() { config.Known, adapter.Kinds = known, kinds })
-	k := harness.Kind{ID: ID, Hooks: hooksFile{}, Env: harness.Env{
+	known, kinds, words := config.Known, adapter.Kinds, model.Harnesses
+	t.Cleanup(func() { config.Known, adapter.Kinds, model.Harnesses = known, kinds, words })
+	model.Harnesses = append(slices.Clip(words), model.HarnessWords{ID: ID, Word: ID, Command: Command, Facts: Facts})
+	k := harness.Kind{ID: ID, Hooks: hooksFile{}, SignIn: signIn, Env: harness.Env{
 		Places:  []string{HomeEnv},
 		Session: func(name string) bool { return name == "THIRD_THREAD_ID" },
+		Adds:    addKeyring,
 	}}
 	config.Known = append(slices.Clip(known), config.Harness{ID: ID, Command: Command, BinEnv: "ATTN_THIRD_BIN", HomeEnv: HomeEnv, Home: ".third", Example: "~/bin/third-cli"})
 	adapter.Kinds = append(slices.Clip(kinds), k)

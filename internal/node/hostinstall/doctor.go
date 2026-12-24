@@ -12,8 +12,8 @@ import (
 	"github.com/samsar/attn/internal/textutil"
 )
 
-// doctorWait bounds a host's doctor: its login shell (5 s), claude auth
-// status (10 s) with OpenCode beside it (15 s), each tmux's version and git's.
+// doctorWait bounds a host's doctor: its login shell (5 s), each harness
+// beside the others (15 s), each tmux's version and git's.
 const doctorWait = 30 * time.Second
 
 // Bounds on what attn reads of a host's doctor: findings, and each one's
@@ -72,10 +72,16 @@ func (h *Host) Doctor(ctx context.Context, with []string) (Diagnosis, error) {
 	for _, id := range with {
 		if !slices.ContainsFunc(d.Findings, func(f Finding) bool { return f.Topic == id }) {
 			d.Findings = append(d.Findings, Finding{Verdict: VerdictWarn, Topic: id,
-				Text: "attn there is another build, which knows nothing of " + model.HarnessWord(id) + ": attn host add " + h.Name + " again puts this Mac's there"})
+				Text: KnowsNothingOf(h.Name, id)})
 		}
 	}
 	return d, nil
+}
+
+// KnowsNothingOf says that the attn on host is a build that doesn't know
+// harness, and what updates it.
+func KnowsNothingOf(host, harness string) string {
+	return "attn there is another build, which knows nothing of " + model.HarnessWord(harness) + ": attn host add " + host + " again puts this Mac's there"
 }
 
 // doctor asks attn node doctor there once.

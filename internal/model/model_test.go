@@ -320,6 +320,10 @@ func TestAHostsHarnessWords(t *testing.T) {
 			Finding{VerdictWarn, "opencode", "OpenCode · attn's plugin in it waits for you: turn it on"}},
 		{"Claude signed out", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(false), Hooks: true},
 			Finding{VerdictFail, "claude", "Claude Code 2.1.322 · not signed in: attn host signin box · attn's hooks there"}},
+		{"another signed out", HostHarness{ID: "third", Name: "Third", Version: "1.1", SignedIn: new(false), Hooks: true},
+			Finding{VerdictFail, "third", "Third 1.1 · not signed in: attn host signin box --harness third · attn's hooks in it"}},
+		{"another signed in", HostHarness{ID: "third", Name: "Third", Version: "1.1", SignedIn: new(true), Method: "device", Hooks: true},
+			Finding{VerdictPass, "third", "Third 1.1 · signed in (device) · attn's hooks in it"}},
 		{"Claude without hooks", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai"},
 			Finding{VerdictWarn, "claude", "Claude Code 2.1.322 · signed in (claude.ai) · attn's hooks not there: attn host add box --hooks puts them there"}},
 	} {
@@ -383,6 +387,20 @@ func TestWhatAHostsHarnessLacks(t *testing.T) {
 	} {
 		if got := (HostHarness{ID: c.id, Name: c.name}).MissingWords("box"); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
+		}
+	}
+}
+
+// What to install names where it says how, where attn knows.
+func TestInstallWords(t *testing.T) {
+	known := Harnesses
+	t.Cleanup(func() { Harnesses = known })
+	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: HarnessFacts{Install: "install third"}})
+	for id, want := range map[string]string{
+		HarnessClaude: "install Claude Code (" + HarnessSite(HarnessClaude) + ")", HarnessOpenCode: "install it there (" + HarnessSite(HarnessOpenCode) + ")", "third": "install third",
+	} {
+		if got := InstallWords(id); got != want {
+			t.Errorf("%s: %q, want %q", id, got, want)
 		}
 	}
 }

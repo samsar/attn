@@ -217,7 +217,7 @@ func (m *Model) closeStaleKeyForm() {
 	case keyAccepted(r.Host):
 		m.addToast(toastInfo, "ssh no longer refuses "+f.host+"'s key: nothing is replaced")
 	default:
-		m.addToast(toastErr, cantStartOn(r.Host)+": nothing is replaced")
+		m.addToast(toastErr, m.cantStartOn(r.Host)+": nothing is replaced")
 	}
 	m.keyForm = nil
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
@@ -98,8 +99,12 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 			l.tmux = []tmux.Candidate{{Version: tmux.Version{Name: "3.8a"}, Own: "the system has none", Why: "can't run: exec format error"}}
 		}, "✗ tmux      none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)\n✗ tmux      attn's own, 3.8a, can't run: exec format error\n"},
 		{"signed out", func(l *hostLook) { l.auth = harness.Auth{} }, "not signed in: attn host signin box signs it in\n"},
-		{"can't tell", func(l *hostLook) { l.authErr = errors.New("claude auth status exited with status 2") },
-			"! claude    claude 2.1.322 at /home/dev/.local/bin/claude (on the login PATH alone); attn can't tell whether it is signed in"},
+		{"can't tell", func(l *hostLook) {
+			l.authErr = &harness.NoAnswer{Err: errors.New("claude auth status exited with status 2")}
+		},
+			"! claude    claude 2.1.322 at /home/dev/.local/bin/claude (on the login PATH alone); attn can't tell whether it is signed in: claude auth status exited with status 2\n"},
+		{"an error that may quote the account", func(l *hostLook) { l.authErr = errors.New(adaptertest.Account) },
+			"attn can't tell whether it is signed in: it gave no answer attn can read\n"},
 		{"no claude", func(l *hostLook) { l.claude = "" }, "✗ claude    not on the login PATH"},
 		{"no login shell", func(l *hostLook) { l.envErr = errors.New("bash timed out") }, "✗ shell     can't read the login shell's environment"},
 		{"no git", func(l *hostLook) { l.git = "" }, "! git       not on the login PATH"},
@@ -121,7 +126,7 @@ func TestTheNodeDoctorsFindings(t *testing.T) {
 			"! opencode  opencode 2.6.7 at /home/dev/.opencode/bin/opencode; no account connected, and no model to run: attn host signin box --harness opencode connects one;"},
 		{"OpenCode that won't answer", func(l *hostLook) {
 			l.opencode = there
-			l.opencode.versionErr, l.opencode.accountsErr = errors.New("it timed out"), errors.New("opencode auth exited with status 1")
+			l.opencode.versionErr, l.opencode.accountsErr = errors.New("it timed out"), &harness.NoAnswer{Err: errors.New("opencode auth exited with status 1")}
 		}, "! opencode  /home/dev/.opencode/bin/opencode, which didn't say its version (it timed out); attn can't tell what it has connected: opencode auth exited with status 1;"},
 		{"another's plugin in OpenCode", func(l *hostLook) { l.opencode = there; l.opencode.plugin = opencode.PluginForeign },
 			"; /home/dev/.config/opencode/plugins/attn holds files attn didn't write, which attn leaves alone: no agent of it starts until they are moved away\n"},

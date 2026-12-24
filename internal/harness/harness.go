@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 )
 
 // Harness is the core every harness implements.
@@ -303,25 +305,104 @@ type Usage struct {
 
 // Authed is a harness that says whether it is signed in.
 type Authed interface {
-	// Auth asks the harness whether it is signed in, and how. An answer it
-	// can't read is an error, which stands for unknown.
-	Auth(ctx context.Context) (Auth, error)
+	// Auth asks the harness whether it is signed in, and how, in env, the
+	// environment its agents start in: why says what for. It bounds itself, and
+	// ends sooner where ctx does, whose deadline is the time it has. An answer
+	// it can't read is an error, which stands for unknown: a NoAnswer where its
+	// words are to be shown (WhyUnknown); node.ErrNotInstalled, for one that
+	// isn't there, has it looked for again sooner.
+	Auth(ctx context.Context, env []string, why Reason) (Auth, error)
 }
 
+// Reason is why a harness is asked whether it is signed in.
+type Reason int
+
+const (
+	// AskedFor is a question something waits on: a sign-in there just ended, or
+	// nothing has answered yet.
+	AskedFor Reason = iota
+	// Routine is the look every few minutes, for which a harness that is slow or
+	// costly to ask may ask less.
+	Routine
+)
+
 // Auth is a harness's sign-in: whether it is signed in, and how, in its
-// own word (Claude's claude.ai or console). Nothing naming the account.
+// own word (Claude's claude.ai or console). Nothing naming the account: what
+// is shown, logged or sent of Method is How.
 type Auth struct {
 	SignedIn bool
 	Method   string
+}
+
+// authMethod is the shape of the one word attn keeps of how a harness is
+// signed in, which no address and no name of two words has.
+var authMethod = regexp.MustCompile(`^[a-z0-9._-]{1,32}$`)
+
+// How is how the harness is signed in, "" for signed out and for a word
+// attn doesn't show.
+func (a Auth) How() string {
+	if !a.SignedIn || !authMethod.MatchString(a.Method) {
+		return ""
+	}
+	return a.Method
+}
+
+// NoAnswer is why a harness didn't say whether it is signed in, or what it has
+// connected, in words of attn's own: Err quotes nothing the harness printed,
+// which may name the account.
+type NoAnswer struct{ Err error }
+
+func (e *NoAnswer) Error() string { return e.Err.Error() }
+func (e *NoAnswer) Unwrap() error { return e.Err }
+
+// WhyUnknown is err, of a harness asked for its sign-in, as attn shows, logs
+// and sends it: a NoAnswer's words, how a command ended, and otherwise that
+// alone, as any other error may quote what the harness printed.
+func WhyUnknown(err error) string {
+	if _, ok := errors.AsType[*procutil.ExitError](err); ok {
+		return procutil.ExitCause(err)
+	}
+	if e, ok := errors.AsType[*NoAnswer](err); ok {
+		return e.Error()
+	}
+	for _, known := range []error{procutil.ErrOutputTooLarge, procutil.ErrOutputLeftOpen, node.ErrNotInstalled} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, procutil.ErrTimeout):
+		return "it didn't answer in time"
+	case errors.Is(err, context.Canceled):
+		return "it was interrupted"
+	}
+	return "it gave no answer attn can read"
+}
+
+// Remembers is a harness that works something out from a sign-in, such as
+// what its commands need set, and keeps it, in memory only, between checks.
+type Remembers interface {
+	// Forget drops it, as a sign-in there ends, however it ended. None of the
+	// harness's checks runs meanwhile, though a start may.
+	Forget()
+}
+
+// Completes is a harness with the last word on the environment of its
+// commands, as one whose check shows that a variable must not be set.
+type Completes interface {
+	// Complete returns env, the environment a command of the harness's (a run, a
+	// check, what gets one ready) would have, as it should be, in place of what
+	// its Kind adds. It answers at once, from what is at hand: a start waits on
+	// no check.
+	Complete(env []string) []string
 }
 
 // Connected is a harness that works through whatever accounts you connect to
 // it, several or none, rather than one sign-in (OpenCode).
 type Connected interface {
 	// Accounts asks the harness which accounts are connected, in env, the
-	// environment its agents start in. An answer it can't read is an error,
-	// which stands for unknown, and node.ErrNotInstalled a harness that isn't
-	// there.
+	// environment its agents start in. An answer it can't read is an error, as
+	// Auth's, and node.ErrNotInstalled a harness that isn't there.
 	Accounts(ctx context.Context, env []string) (Accounts, error)
 }
 

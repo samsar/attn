@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -106,8 +108,9 @@ func TestDoctorSignIn(t *testing.T) {
 	}{
 		{name: "signed in", want: "✓ signin       signed in (claude.ai)\n"},
 		{name: "signed out", signedOut: true, want: "✗ signin       not signed in: claude auth login signs it in\n", code: exitFailure},
-		{name: "an answer it can't read", authErr: errors.New("claude auth status says nothing attn reads of the sign-in"),
+		{name: "an answer it can't read", authErr: &harness.NoAnswer{Err: errors.New("claude auth status says nothing attn reads of the sign-in")},
 			want: "! signin       can't tell: claude auth status says nothing attn reads of the sign-in\n"},
+		{name: "an error that may quote it", authErr: errors.New(adaptertest.Account), want: "! signin       can't tell: it gave no answer attn can read\n"},
 		{name: "no claude", noClaude: true, code: exitFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

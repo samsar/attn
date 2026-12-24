@@ -2,16 +2,20 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -64,20 +68,22 @@ does this first for a harness there that isn't signed in, or an OpenCode
 with no model to run.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if _, ok := logins[harness]; !ok {
-				return fmt.Errorf("--harness takes claude or opencode, not %q", harness)
+			if ids := adapter.Kinds.IDs(); !slices.Contains(ids, harness) {
+				return fmt.Errorf("--harness takes %s, not %q", anyOf(ids), harness)
 			}
 			return signIn(cmd.Context(), d, args[0], harness, board)
 		},
 	}
-	cmd.Flags().StringVar(&harness, "harness", model.HarnessClaude, "the harness to sign in: claude or opencode")
+	cmd.Flags().StringVar(&harness, "harness", model.SignInDefault, "the harness to sign in: "+anyOf(adapter.Kinds.IDs()))
 	cmd.Flags().BoolVar(&board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
 	return cmd
 }
 
 // signIn replaces this process with ssh -t to host name, running attn node
 // sign-in harness there. The board (board) gives it the terminal as stdin
-// alone, showing what it prints there itself.
+// alone, showing what it prints there itself. An attn there that doesn't know
+// the harness is said to be another build first, as one from before the
+// harness refuses to sign it in.
 func signIn(ctx context.Context, d deps, name, harness string, board bool) error {
 	h, err := home.Resolve()
 	if err != nil {
@@ -92,11 +98,17 @@ func signIn(ctx context.Context, d deps, name, harness string, board bool) error
 		return err
 	}
 	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
-		return fmt.Errorf("%s signs %s in in this terminal, and this isn't one: run it in a terminal", model.SignInCommand(name, harness), logins[harness].name)
+		return fmt.Errorf("%s signs %s in in this terminal, and this isn't one: run it in a terminal", model.SignInCommand(name, harness), model.HarnessWord(harness))
 	}
 	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		return err
+	}
+	if knowsNothingOf(ctx, side, harness) {
+		return errors.New(hostinstall.KnowsNothingOf(name, harness))
+	}
+	if ctx.Err() != nil {
+		return exitCode(exitInterrupted) // left while the node was asked
 	}
 	argv, err := side.Terminal("node", "sign-in", harness)
 	if err != nil {
@@ -106,6 +118,17 @@ func signIn(ctx context.Context, d deps, name, harness string, board bool) error
 		return fmt.Errorf("run %s: %w", argv[0], err)
 	}
 	return nil
+}
+
+// knowsNothingOf reports whether the attn on side is a build from before
+// harness, as its node says; not where the node can't be asked, which ssh is
+// left to say why, nor of a harness every build knows.
+func knowsNothingOf(ctx context.Context, side hostSide, harness string) bool {
+	if slices.Contains(hostinstall.OwnFields, harness) {
+		return false
+	}
+	hello, err := side.Hello(ctx)
+	return err == nil && !slices.Contains(hello.Info.HarnessIDs(), harness)
 }
 
 func newHostListCmd(d deps) *cobra.Command {

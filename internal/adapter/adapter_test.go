@@ -2,9 +2,12 @@ package adapter
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
 )
 
 // The harnesses with an adapter are those config.yaml knows, in its order,
@@ -17,6 +20,34 @@ func TestKindsAreThoseConfigKnows(t *testing.T) {
 	}
 	if known := config.KnownHarnesses(); !slices.Equal(Kinds.IDs(), known) {
 		t.Errorf("adapters for %q, config.yaml knows %q", Kinds.IDs(), known)
+	}
+}
+
+// What attn says signs a harness in is what it runs to, the command it finds
+// on PATH among them, and one whose Kind can ask whether it is signed in has
+// one sign-in.
+func TestKindsSignIn(t *testing.T) {
+	for _, k := range Kinds {
+		known, _ := config.HarnessOf(k.ID)
+		facts := model.HarnessFactsOf(k.ID)
+		if runs := strings.Join(append([]string{known.Command}, k.SignIn.Args...), " "); len(k.SignIn.Args) == 0 || facts.SignIn != runs {
+			t.Errorf("%s signs in with %q, and attn says %q", k.ID, runs, facts.SignIn)
+		}
+		if facts.SignInHow == "" || facts.Install == "" || facts.Accounts == (k.SignIn.Check != nil) {
+			t.Errorf("%s: %+v, a check of it: %v", k.ID, facts, k.SignIn.Check != nil)
+		}
+	}
+}
+
+// A sign-in on a host gets the login shell's environment, OpenCode's nothing of
+// attn's, which the shared server it starts would pass on.
+func TestKindsSignInEnv(t *testing.T) {
+	env := []string{"PATH=/usr/bin", "ATTN_HOME=/a", "TMUX=/a/tmux,1,0", "OPENCODE_DB=/o.db"}
+	for id, want := range map[string][]string{model.HarnessClaude: env, model.HarnessOpenCode: {"PATH=/usr/bin", "OPENCODE_DB=/o.db"}} {
+		k, _ := Kinds.Get(id)
+		if got := k.SignInEnv(t.Context(), harness.Asking{Env: env}); !slices.Equal(got, want) {
+			t.Errorf("%s signs in in %q, want %q", id, got, want)
+		}
 	}
 }
 

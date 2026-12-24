@@ -152,7 +152,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 
 // startsOn reports whether host can start a run of harness now, answering
 // why not when it can't: a harness it doesn't run, a host that isn't
-// answering, or a Claude there that says it isn't signed in.
+// answering, or one there that says it is signed out.
 func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness string) bool {
 	switch on, found := s.hostStatus(host); {
 	case !found:
@@ -162,7 +162,7 @@ func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness 
 	case !s.runsOn(host, harness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
 	case on.SignedOut(harness):
-		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on, harness))
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on.Name, harness))
 	default:
 		return true
 	}
@@ -223,12 +223,12 @@ func offlineWords(h model.Host) string {
 
 // signedOutWords says that harness on host says it isn't signed in, or has no
 // model to run, and what signs it in.
-func (s *Server) signedOutWords(host model.Host, harness string) string {
-	command := model.SignInCommand(host.Name, harness)
-	if hh, ok := host.Harness(harness); ok && hh.Accounts != nil {
-		return fmt.Sprintf("%s on %s has no account connected, and no model to run: %s connects one", s.harnessName(harness), host.Name, command)
+func (s *Server) signedOutWords(host, harness string) string {
+	command := model.SignInCommand(host, harness)
+	if model.HarnessFactsOf(harness).Accounts {
+		return fmt.Sprintf("%s on %s has no account connected, and no model to run: %s connects one", s.harnessName(harness), host, command)
 	}
-	return fmt.Sprintf("%s on %s isn't signed in: %s signs it in", s.harnessName(harness), host.Name, command)
+	return fmt.Sprintf("%s on %s isn't signed in: %s signs it in", s.harnessName(harness), host, command)
 }
 
 // startExited says that req's run ended as it began, on host, and, where attn

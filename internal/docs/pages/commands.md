@@ -1068,9 +1068,10 @@ need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
 OpenCode, where it is there: its version, the accounts connected in it,
 and attn's plugin in its config. --with adds another harness, by its id:
-where it is, and how attn's hooks stand in it; one attn here doesn't know
-is passed over. attn doctor --host runs it over ssh; --host names the
-host as the Mac does, for the commands it says to run there. --json answers in JSON. It changes nothing outside attn's home,
+where it is, whether it is signed in, and how attn's hooks stand in it;
+one attn here doesn't know is passed over. attn doctor --host runs it over
+ssh; --host names the host as the Mac does, for the commands it says to
+run there. --json answers in JSON. It changes nothing outside attn's home,
 where it unpacks attn's own tmux if the host needs it, and refuses on a
 Mac and in a daemon's home.
 ```

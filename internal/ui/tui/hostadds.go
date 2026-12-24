@@ -410,25 +410,27 @@ func (m Model) onAddSaid(msg addSaidMsg) (tea.Model, tea.Cmd) {
 // onAddEnded reads the hosts once run's command ended, at once rather than
 // with the board's reconnect: whether the daemon holds the host says how
 // the add ended. After one that ended well it reads on until the host says
-// how Claude there stands, for hostSettles at most: its node asks Claude only
-// once the daemon follows it, and what is next turns on the answer.
+// how each harness there stands, for hostSettles at most: its node asks one
+// only once the daemon follows it, and what is next turns on the answer.
 func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
 	name, said := msg.run.host.name, msg.run.said.read()
 	m.changeAdd(name, func(a *hostAdd) { a.said = said })
 	return m, m.readUntil(func(read hostsRead) bool {
-		return msg.run.err != nil || said.signedOut() || read.err != nil || !claudeUnsaid(read.hosts.Hosts, name)
+		return msg.run.err != nil || len(said.signedOut()) > 0 || read.err != nil || !signInUnsaid(read.hosts.Hosts, name)
 	}, func(read hostsRead) tea.Msg { return addHeldMsg{msg.run, read} })
 }
 
-// claudeUnsaid reports whether host name, of hosts, is connected and has yet
-// to say whether Claude there is signed in, or that there is none.
-func claudeUnsaid(hosts []model.Host, name string) bool {
+// signInUnsaid reports whether host name, of hosts, is connected and has yet
+// to say whether a harness there with one sign-in is signed in, or that it
+// isn't there.
+func signInUnsaid(hosts []model.Host, name string) bool {
 	i := slices.IndexFunc(hosts, func(h model.Host) bool { return h.Name == name })
 	if i < 0 || hosts[i].State != model.HostConnected {
 		return false
 	}
-	claude, _ := hosts[i].Harness(model.HarnessClaude)
-	return claude.SignedIn == nil && !claude.Missing
+	return len(hosts[i].Harnesses) == 0 || slices.ContainsFunc(hosts[i].Harnesses, func(hh model.HostHarness) bool {
+		return hh.SignedIn == nil && !hh.Missing && !model.HarnessFactsOf(hh.ID).Accounts
+	})
 }
 
 // readHosts reads the hosts now and hands them on.
@@ -462,7 +464,7 @@ func (m *Model) takeRead(read hostsRead) {
 // onAddHeld ends run's add: the daemon's row takes its place where the
 // daemon holds the host, which the command added, connected or not yet, or
 // was refused, as another had; else it failed, and its row stays, saying
-// why. One that ended well goes on to sign Claude in where that is next and
+// why. One that ended well goes on to sign a harness in where that is next and
 // you are still there (signInAfter), else a toast says what is next.
 func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	run, name, said := msg.run, msg.run.host.name, msg.run.said.read()
@@ -501,14 +503,15 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 
 // addedWords is the toast that host name was added, its command having said
 // said, and what is next there: the tmux that starts no agents, else signing
-// Claude in; then what else its doctor found.
+// in the harness that needs it; then what else its doctor found.
 func (m Model) addedWords(name string, said heard) string {
 	r, _ := m.hostNamed(name)
+	needs := m.needsSignIn(r.Host, said)
 	switch {
 	case tmuxStartsNone(r.Host):
 		return name + " connected: " + r.Tmux.Words() + said.findings(name, isTmux)
-	case r.SignedOut(model.HarnessClaude) || said.signedOut():
-		return name + " connected: " + cmp.Or(m.keys.cap(keys.New), "attn host signin "+name) + " " + signsClaudeIn + said.findings(name, isSignedOut)
+	case needs != "":
+		return name + " connected: " + cmp.Or(m.keys.cap(keys.New), model.SignInCommand(name, needs)) + " " + signsInWords(needs) + said.findings(name, isSignedOut(needs))
 	}
 	return name + " added: connected" + said.findings(name, nil)
 }
@@ -567,16 +570,26 @@ func (s heard) findings(name string, said func(string) bool) string {
 	return "; attn doctor --host " + name + " has " + countOf(n, "thing") + " to look at"
 }
 
-// signedOut reports whether the host's doctor says Claude there isn't
-// signed in, which its node may not have said yet.
-func (s heard) signedOut() bool { return slices.ContainsFunc(s.toLook, isSignedOut) }
+// signedOut are the harnesses with one sign-in that the host's doctor says
+// aren't signed in, which its node may not have said yet.
+func (s heard) signedOut() []string {
+	var ids []string
+	for _, l := range s.toLook {
+		if words := strings.Fields(l); len(words) > 1 && !model.HarnessFactsOf(words[1]).Accounts && isSignedOut(words[1])(l) {
+			ids = append(ids, words[1])
+		}
+	}
+	return ids
+}
 
 // isTmux reports whether finding, a line of a host's doctor (✗ tmux …), is
-// about its tmux; isSignedOut, that Claude there isn't signed in.
+// about its tmux; isSignedOut, that harness there isn't signed in.
 func isTmux(finding string) bool { return isAbout(finding, "tmux") }
 
-func isSignedOut(finding string) bool {
-	return isAbout(finding, model.HarnessClaude) && strings.Contains(finding, "not signed in")
+func isSignedOut(harness string) func(finding string) bool {
+	return func(finding string) bool {
+		return isAbout(finding, harness) && strings.Contains(finding, "not signed in")
+	}
 }
 
 func isAbout(finding, topic string) bool {

@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/daemon"
@@ -101,9 +100,9 @@ type deps struct {
 	// resolve is where ssh takes dest, as ssh -G says, connecting nowhere:
 	// its user and the host's name.
 	resolve func(ctx context.Context, dest string) (user, hostname string, err error)
-	// auth asks the claude at path, in env and dir, whether it is signed
-	// in, which doctor checks.
-	auth func(ctx context.Context, path string, env []string, dir string) (harness.Auth, error)
+	// auth asks the harness at q whether it is signed in, by k's own check,
+	// which doctor does; q.Run is its own to set.
+	auth func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error)
 }
 
 func defaultDeps() deps {
@@ -181,8 +180,9 @@ func defaultDeps() deps {
 		openCodeTUIs: func() ([]opencode.TUI, error) {
 			return opencode.FindTUIs(platform.Processes, platform.ProcArgs, platform.ProcInfo)
 		},
-		auth: func(ctx context.Context, path string, env []string, dir string) (harness.Auth, error) {
-			return claude.AuthOf(ctx, procutil.Run, path, env, dir)
+		auth: func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error) {
+			q.Run = procutil.Run
+			return k.SignIn.Check(ctx, q)
 		},
 	}
 }

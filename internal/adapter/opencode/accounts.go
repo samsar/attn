@@ -89,7 +89,7 @@ func readAccounts(out []byte) (harness.Accounts, error) {
 		Connections []struct{} `json:"connections"`
 	}
 	if err := json.Unmarshal(out, &integrations); err != nil {
-		return harness.Accounts{}, errors.New("opencode auth list says nothing attn reads of its accounts")
+		return harness.Accounts{}, &harness.NoAnswer{Err: errors.New("opencode auth list says nothing attn reads of its accounts")}
 	}
 	var accounts harness.Accounts
 	for _, i := range integrations {
@@ -112,7 +112,7 @@ func ask(ctx context.Context, run runner, q Asking, maxStdout int64, args ...str
 		Timeout: accountsTimeout, MaxStdout: maxStdout, MaxStderr: maxCmdStderr,
 	})
 	if err != nil {
-		return nil, failed("opencode "+args[0], err)
+		return nil, &harness.NoAnswer{Err: failed("opencode "+args[0], err)}
 	}
 	return out, nil
 }

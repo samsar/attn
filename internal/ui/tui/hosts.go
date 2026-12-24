@@ -263,23 +263,25 @@ func (m *Model) showHostAgents() {
 // cantStartOn says why no agent can start on h now, whatever its harness
 // (cantStart): "" where one can, this Mac always, or could once the board
 // signed one in (toSignIn).
-func cantStartOn(h model.Host) string { return cantStart(h, toSignIn(h)) }
+func (m Model) cantStartOn(h model.Host) string { return cantStart(h, m.toSignIn(h)) }
 
-// toSignIn is the harness to sign in on h before any agent can start there:
-// Claude where it runs, else the first that says it needs it; "" where one
-// there needs no sign-in.
-func toSignIn(h model.Host) string {
-	var id string
+// toSignIn is the harness to sign in on h before any agent can start there: the
+// one a new agent there would use; "" where one there needs no sign-in.
+func (m Model) toSignIn(h model.Host) string {
+	var ids []string
 	for _, hh := range h.Harnesses {
 		switch {
 		case hh.Missing:
 		case !hh.NoModel():
 			return ""
-		case id == "" || hh.ID == model.HarnessClaude:
-			id = hh.ID
+		default:
+			ids = append(ids, hh.ID)
 		}
 	}
-	return id
+	if len(ids) == 0 {
+		return ""
+	}
+	return m.defaultHarness(h.Name, ids)
 }
 
 // cantStart says why no agent of harness can start on h now: its node isn't
@@ -303,7 +305,7 @@ func cantStart(h model.Host, harness string) string {
 		return h.Tmux.Words()
 	case !signsIn(h, harness):
 		hh, _ := h.Harness(harness)
-		return fmt.Sprintf("%s on %s isn't signed in: run %s auth login there, as attn reaches %s by its command alone", cmp.Or(hh.Name, model.HarnessWord(harness)), h.Name, harness, h.Name)
+		return fmt.Sprintf("%s on %s isn't signed in: run %s there, as attn reaches %s by its command alone", cmp.Or(hh.Name, model.HarnessWord(harness)), h.Name, model.HarnessFactsOf(harness).SignIn, h.Name)
 	}
 	return ""
 }
@@ -359,7 +361,7 @@ type problem struct {
 // hostProblems is what is wrong on h, the worst first: an upgrade that
 // failed, its provider failing, its machine missing or in error, or why it
 // doesn't answer, a login it needs or a key that changed in a few words; an upgrade under way, or
-// that it is still connecting; then Claude not signed in, no hooks, a tmux
+// that it is still connecting; then a harness not signed in, no hooks, a tmux
 // that can't start agents; then a gap in its log.
 func (m Model) hostProblems(h model.Host) []problem {
 	var out []problem
@@ -386,8 +388,10 @@ func (m Model) hostProblems(h model.Host) []problem {
 	case h.State == model.HostConnecting:
 		out = append(out, problem{"not reached yet", "not reached yet", merelySo})
 	}
-	if h.SignedOut(model.HarnessClaude) {
-		out = append(out, problem{"claude not signed in", "Claude isn't signed in there", toFix})
+	for _, hh := range h.Harnesses {
+		if signedOut(hh) {
+			out = append(out, problem{hh.ID + " not signed in", model.HarnessWord(hh.ID) + " isn't signed in there", toFix})
+		}
 	}
 	if c, known := m.claudeOn(h); known && !c.Missing && !c.Hooks {
 		out = append(out, problem{"no hooks", "no hooks: attn can't tell its agents' state from Claude's hooks", toFix})
@@ -750,10 +754,10 @@ func (m Model) hostAgents() table[model.Agent] {
 		none, starts = "no agents on "+r.Name+": it needs a login", logsIn
 	case r.KeyChanged:
 		none, starts = "no agents on "+r.Name+": its host key changed", showsKeys
-	case cantStartOn(r.Host) != "", tmuxStartsNone(r.Host):
+	case m.cantStartOn(r.Host) != "", tmuxStartsNone(r.Host):
 		starts = ""
-	case toSignIn(r.Host) != "":
-		starts = signsInWords(toSignIn(r.Host))
+	case m.toSignIn(r.Host) != "":
+		starts = signsInWords(m.toSignIn(r.Host))
 	}
 	t.empty = m.noAgents(m.hostView.agents.search, none, starts)
 	return t
@@ -1045,16 +1049,7 @@ func (m Model) claudeWords(h model.Host) string {
 	case c.Missing:
 		return notThere
 	}
-	words := nonEmpty(c.Version)
-	switch {
-	case c.SignedIn == nil:
-	case *c.SignedIn && c.Method != "":
-		words = append(words, "signed in ("+c.Method+")")
-	case *c.SignedIn:
-		words = append(words, "signed in")
-	default:
-		words = append(words, "not signed in")
-	}
+	words := nonEmpty(c.Version, signInState(c))
 	if c.Hooks {
 		words = append(words, "hooks in")
 	} else {
@@ -1063,22 +1058,40 @@ func (m Model) claudeWords(h model.Host) string {
 	return strings.Join(words, " · ")
 }
 
+// signInState says whether hh, a harness with one sign-in, is signed in, and
+// how; "" where nothing says.
+func signInState(hh model.HostHarness) string {
+	switch {
+	case hh.SignedIn == nil:
+		return ""
+	case !*hh.SignedIn:
+		return "not signed in"
+	case hh.Method != "":
+		return "signed in (" + hh.Method + ")"
+	}
+	return "signed in"
+}
+
 // notThere says a harness isn't on a host, in its details.
 const notThere = "not on its login PATH"
 
 // otherWords is hh, a harness other than Claude on h, for its details: its
-// version, the accounts connected in it, and how attn's hooks in it stand,
-// or that it isn't there. None of it is wrong: it blocks nothing until you
-// start one of its agents.
+// version, whether it is signed in, or the accounts connected in it, and how
+// attn's hooks in it stand, or that it isn't there.
 func otherWords(h model.Host, hh model.HostHarness) string {
 	if hh.Missing {
 		return notThere
 	}
 	words := nonEmpty(hh.Version)
-	if hh.Accounts != nil {
+	switch accounts := model.HarnessFactsOf(hh.ID).Accounts; {
+	case !accounts && hh.SignedIn == nil && h.Kind != model.HostKindLocal:
+		words = append(words, "attn can't tell whether it is signed in")
+	case !accounts:
+		words = append(words, nonEmpty(signInState(hh))...)
+	case hh.Accounts != nil:
 		words = append(words, hh.Accounts.Words())
 	}
-	if hh.NoModel() {
+	if hh.NoModel() && !signedOut(hh) {
 		words = append(words, "no model to run")
 	}
 	return strings.Join(append(words, h.HooksWords(hh)), " · ")
@@ -1087,7 +1100,7 @@ func otherWords(h model.Host, hh model.HostHarness) string {
 // hostFixes are the commands that fix what needs you on h: starting a
 // provider's machine asleep or stopped, forgetting one missing, logging ssh
 // in where it needs you to, or replacing its key, the doctor for a host otherwise offline or
-// refused, signing Claude in, putting attn's hooks there; on this Mac,
+// refused, signing in a harness that needs it, putting attn's hooks there; on this Mac,
 // installing its hooks.
 func (m Model) hostFixes(h model.Host) []string {
 	c, known := m.claudeOn(h)
@@ -1123,9 +1136,12 @@ func (m Model) hostFixes(h model.Host) []string {
 	case h.State == model.HostOffline || h.State == model.HostRefused:
 		fixes = append(fixes, "attn doctor --host "+h.Name)
 	}
-	if signsIn(h, model.HarnessClaude) {
-		fix := model.SignInCommand(h.Name, model.HarnessClaude)
-		if key := m.keys.cap(keys.New); key != "" && toSignIn(h) == model.HarnessClaude && cantStartOn(h) == "" {
+	for _, hh := range h.Harnesses {
+		if !signedOut(hh) || !signsIn(h, hh.ID) {
+			continue
+		}
+		fix := model.SignInCommand(h.Name, hh.ID)
+		if key := m.keys.cap(keys.New); key != "" && m.toSignIn(h) == hh.ID && m.cantStartOn(h) == "" {
 			fix = key + " signs it in, as " + fix + " does"
 		}
 		fixes = append(fixes, fix)

@@ -42,6 +42,7 @@ type fakeSide struct {
 	installed hostinstall.Installed
 	install   error
 	hello     wire.Hello
+	helloErr  error
 	removed   hostinstall.Removed
 	// took and lingered are what Install was asked, hooks each Hooks call as
 	// attn node hooks takes it, which answers hooked, else as asked, with
@@ -53,10 +54,10 @@ type fakeSide struct {
 	openCode       bool
 	hooksErr       error
 	diagnosis      hostinstall.Diagnosis
-	// onInstall and onRemove, where set, are what happens as Install and
-	// Remove are asked.
-	onInstall, onRemove func()
-	removeErr           error
+	// onInstall, onRemove and onHello, where set, are what happens as Install,
+	// Remove and Hello are asked.
+	onInstall, onRemove, onHello func()
+	removeErr                    error
 	// probeErr, where set, is the probe's failure. key is vm's host key,
 	// which ssh doesn't know while unknown is set, the probe failing so,
 	// until TrustKey is given its fingerprint; later, where set, is the key
@@ -250,7 +251,10 @@ func (f *fakeSide) Remove(context.Context) (hostinstall.Removed, error) {
 
 func (f *fakeSide) Hello(context.Context) (wire.Hello, error) {
 	f.steps = append(f.steps, "hello")
-	return f.hello, nil
+	if f.onHello != nil {
+		f.onHello()
+	}
+	return f.hello, f.helloErr
 }
 
 func (f *fakeSide) LogIn(_ context.Context, board, noKeys bool) error {
@@ -989,7 +993,8 @@ func TestDoctorOfAHost(t *testing.T) {
 // claude there, or opencode (--harness opencode), in a terminal alone, which
 // for the board (--board) is stdin: it shows what the sign-in prints itself.
 // An exec host, a host config.yaml doesn't name, or another harness is
-// refused.
+// refused; so is a harness that attn there is too old to know, saying what
+// updates it.
 func TestHostSignIn(t *testing.T) {
 	c, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n  box: {exec: [docker, exec, -i, box]}\n", newFakeSide())
 	if code := c.run("host", "signin", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "run it in a terminal") || len(c.execs) != 0 {
@@ -1017,6 +1022,32 @@ func TestHostSignIn(t *testing.T) {
 	if code := c.run("host", "signin", "vm", "--harness", "codex"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude or opencode, not "codex"`) {
 		t.Errorf("another's: exit %d, %s", code, c.stderr.String())
 	}
+
+	// One not every build of attn knows is asked of the node there first.
+	adaptertest.Add(t)
+	side := newFakeSide()
+	c, _ = hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+	c.term = true
+	const another = "attn: attn there is another build, which knows nothing of third: attn host add vm again puts this Mac's there\n"
+	if code := c.run("host", "signin", "vm", "--harness", "third"); code == 0 || c.stderr.String() != another || len(c.execs) != 0 {
+		t.Errorf("from before the harness: exit %d, %q, ran %+v", code, c.stderr.String(), c.execs)
+	}
+	knows, silent := func() { side.hello.Info.Harnesses = []node.HarnessInfo{{ID: adaptertest.ID}} }, func() { side.hello.Info.Harnesses, side.helloErr = nil, errors.New("ssh ended") }
+	for name, set := range map[string]func(){"one that knows it": knows, "a node that doesn't answer": silent} {
+		set()
+		c.execs = nil
+		if code := c.run("host", "signin", "vm", "--harness", "third"); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, append(ssh[:len(ssh)-1:len(ssh)-1], "third")) {
+			t.Errorf("%s: exit %d, ran %+v\n%s", name, code, c.execs, c.stderr.String())
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	side.onHello, c.execs = cancel, nil
+	if code := c.runIn(ctx, "host", "signin", "vm", "--harness", "third"); code != exitInterrupted || c.stderr.String() != "" || len(c.execs) != 0 {
+		t.Errorf("left as the node was asked: exit %d, %q, ran %+v", code, c.stderr.String(), c.execs)
+	}
+	c, _ = hostsCLI(t, "hosts:\n  box: {exec: [docker, exec, -i, box]}\n", newFakeSide())
+	c.term = true
 	for host, says := range map[string]string{"box": "box is an exec host", "nowhere": "config.yaml names no host nowhere"} {
 		if code := c.run("host", "signin", host); code == 0 || !strings.Contains(c.stderr.String(), says) {
 			t.Errorf("%s: exit %d, %s", host, code, c.stderr.String())

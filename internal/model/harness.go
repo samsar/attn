@@ -77,7 +77,11 @@ var Harnesses = []HarnessWords{
 		NoVersion: "Claude's session registry doesn't say",
 		HooksIn:   "Claude's settings", Commands: "takes as a shell command or a slash command",
 		ExitWait: claudeExitWait,
-		Facts:    HarnessFacts{Polled: true, NeedsSignIn: true},
+		Facts: HarnessFacts{
+			Polled: true,
+			SignIn: "claude auth login", SignInHow: "Open the link in your browser, then paste the code it gives you here.",
+			Install: "install Claude Code",
+		},
 	},
 	{
 		ID: HarnessOpenCode, Word: "OpenCode", Command: "opencode", Site: "https://opencode.ai",
@@ -87,7 +91,11 @@ var Harnesses = []HarnessWords{
 		Cuts:     "the transcript was cut short (a revert?), or more changed than attn reads at once",
 		NoReply:  "OpenCode takes a reply only on its command line, where other processes and its log would read it",
 		ExitWait: func([]string) time.Duration { return openCodeExitWait },
-		Facts:    HarnessFacts{Plugin: true},
+		Facts: HarnessFacts{
+			Plugin: true, Accounts: true,
+			SignIn: "opencode auth login", SignInHow: "OpenCode asks which account to connect, then how.",
+			Install: "install it there",
+		},
 	},
 }
 

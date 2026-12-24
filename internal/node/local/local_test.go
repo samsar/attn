@@ -46,6 +46,7 @@ type fakeObserver struct {
 	auths   []harness.Auth
 	authErr error
 	asked   int
+	authEnv []string // what it was last asked in
 
 	settings    string
 	usageFile   string
@@ -82,10 +83,11 @@ var idleRun = node.Run{
 
 func (f *fakeObserver) ID() string { return f.claudeAdapter().ID() }
 
-func (f *fakeObserver) Auth(context.Context) (harness.Auth, error) {
+func (f *fakeObserver) Auth(_ context.Context, env []string, _ harness.Reason) (harness.Auth, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked++
+	f.authEnv = env
 	if f.authErr != nil {
 		return harness.Auth{}, f.authErr
 	}

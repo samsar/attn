@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/claude"
@@ -22,8 +23,8 @@ import (
 )
 
 // harnessCheck is what the doctors check of one harness. A harness with none
-// is checked by its installer alone: where it is, and how attn's hooks stand
-// in it.
+// is checked by its harness.Kind alone: where it is, how attn's hooks stand in
+// it, and whether it is signed in.
 type harnessCheck struct {
 	// here is what attn doctor says of it on this Mac, where config.yaml has
 	// attn run it, and kept what becomes of its transcripts, which comes after
@@ -79,21 +80,28 @@ var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "
 
 // checkEach checks each harness config.yaml has attn run, list being what
 // attn doctor says of them together, and what becomes of their transcripts.
+// Each is checked on its own, so that a slow one holds up no other.
 func checkEach(ctx context.Context, d deps, m macLook, list finding) (found, kept []finding) {
+	runs := slices.DeleteFunc(slices.Clone(adapter.Kinds), func(k harness.Kind) bool { return !m.cfg.Runs(k.ID) })
+	each := make([]struct{ found, kept []finding }, len(runs))
+	var checking sync.WaitGroup
+	for i, k := range runs {
+		checking.Go(func() {
+			check := harnessChecks[k.ID]
+			if check.here == nil {
+				each[i].found = []finding{checkOther(ctx, d, m, k)}
+				return
+			}
+			each[i].found = check.here(ctx, d, m)
+			if check.kept != nil {
+				each[i].kept = check.kept(ctx, d, m)
+			}
+		})
+	}
+	checking.Wait()
 	found = []finding{list}
-	for _, k := range adapter.Kinds {
-		if !m.cfg.Runs(k.ID) {
-			continue
-		}
-		check := harnessChecks[k.ID]
-		if check.here == nil {
-			found = append(found, checkOther(d, m, k))
-			continue
-		}
-		found = append(found, check.here(ctx, d, m)...)
-		if check.kept != nil {
-			kept = append(kept, check.kept(ctx, d, m)...)
-		}
+	for _, of := range each {
+		found, kept = append(found, of.found...), append(kept, of.kept...)
 	}
 	return inOrder(found, macTopics), kept
 }
@@ -110,33 +118,58 @@ func inOrder(found []finding, topics []string) []finding {
 	return found
 }
 
-// checkOther says where harness k's executable is and where that was set, and
-// how attn's hooks stand in it.
-func checkOther(d deps, m macLook, k harness.Kind) finding {
+// checkOther says of k, a harness attn has no checks for, what hooksOfOther
+// does, and, where it runs, whether it is signed in.
+func checkOther(ctx context.Context, d deps, m macLook, k harness.Kind) finding {
+	f, bin := hooksOfOther(d, m, k)
+	if bin == "" || k.SignIn.Check == nil {
+		return f
+	}
+	v, words := pass, ""
+	switch auth, err := askSignIn(ctx, d, k, bin, m.userHome); {
+	case err != nil:
+		v, words = warn, cantTellSignIn(err)
+	case !auth.SignedIn:
+		v, words = fail, "not signed in: "+model.HarnessFactsOf(k.ID).SignIn+" signs it in"
+	default:
+		words = signedInWords(auth)
+	}
+	return finding{max(f.verdict, v), f.topic, f.text + "; " + words}
+}
+
+// cantTellSignIn says that a harness asked whether it is signed in, which
+// failed with err, didn't say; never what it printed.
+func cantTellSignIn(err error) string {
+	return "attn can't tell whether it is signed in: " + harness.WhyUnknown(err)
+}
+
+// hooksOfOther says where harness k's executable is and where that was set, and
+// how attn's hooks stand in it; bin is the executable, "" for none that runs.
+func hooksOfOther(d deps, m macLook, k harness.Kind) (f finding, bin string) {
 	known, _ := config.HarnessOf(k.ID)
 	inst := m.cfg.Install(k.ID, d.getenv, m.userHome)
 	site := siteHere(d, m.cfg, k, m.userHome)
 	if site.Bin == "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s isn't on your PATH; set %s to its path, or give it in config.yaml (harnesses: %s: path:)", inst.Command, known.BinEnv, k.ID)}
+		return finding{warn, k.ID, fmt.Sprintf("%s isn't on your PATH; set %s to its path, or give it in config.yaml (harnesses: %s: path:)", inst.Command, known.BinEnv, k.ID)}, ""
 	}
 	if why := cantRun(site.Bin); why != "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, k.ID))}
+		return finding{warn, k.ID, fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, k.ID))}, ""
 	}
 	text, hooks := fmt.Sprintf("%s (%s)", site.Bin, inst.PathFrom), model.HarnessFactsOf(k.ID).HooksWord()
 	onPath, _ := whichAttn(d)
 	attn, err := filepath.Abs(onPath.Path)
 	if err != nil || onPath.Path == "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s; attn isn't on your PATH, so doctor can't tell whether attn's %s in it runs this attn", text, hooks)}
+		return finding{warn, k.ID, fmt.Sprintf("%s; attn isn't on your PATH, so doctor can't tell whether attn's %s in it runs this attn", text, hooks)}, site.Bin
 	}
 	site.Attn = attn
 	where := k.Hooks.Path(site.In)
 	switch stand := k.Hooks.Stand(site); {
 	case !stand.In:
-		return finding{warn, k.ID, fmt.Sprintf("%s; attn's %s not installed in %s: attn install hooks does it", text, hooks, where)}
+		return finding{warn, k.ID, fmt.Sprintf("%s; attn's %s not installed in %s: attn install hooks does it", text, hooks, where)}, site.Bin
 	case stand.Waiting != "":
-		return finding{warn, k.ID, fmt.Sprintf("%s; %s (%s)", text, model.HooksWaitingWords(k.ID, stand.Waiting), where)}
+		return finding{warn, k.ID, fmt.Sprintf("%s; %s (%s)", text, model.HooksWaitingWords(k.ID, stand.Waiting), where)}, site.Bin
 	}
-	return finding{pass, k.ID, fmt.Sprintf("%s; attn's %s installed in %s", text, hooks, where)}
+	return finding{pass, k.ID, fmt.Sprintf("%s; attn's %s installed in %s", text, hooks, where)}, site.Bin
 }
 
 // loginShell is what a host's harnesses are asked in: the login shell's PATH
@@ -154,13 +187,19 @@ func (in loginShell) place() harness.Place {
 	return harness.Place{Getenv: func(name string) string { return lookupEnvIn(in.env, name) }, UserHome: in.userHome, OnHost: true}
 }
 
+// asking is how harness id, found at path, is asked there, in the environment
+// its agents start in and h.
+func (in loginShell) asking(h home.Home, id, path string) harness.Asking {
+	return harness.Asking{Run: procutil.Run, Path: path, Env: completing(true)(id, in.env), Dir: h.Path}
+}
+
 // lookAtClaude reads the Claude on the login PATH, its sign-in and its
 // settings.
 func lookAtClaude(ctx context.Context, h home.Home, in loginShell, l *hostLook) {
 	if found := tmux.OnPath(in.path, "claude"); len(found) > 0 {
 		l.claude = found[0]
 		l.version = claude.InstalledVersion(l.claude)
-		l.auth, l.authErr = claude.AuthOf(ctx, procutil.Run, l.claude, completing(true)(claude.ID, in.env), h.Path)
+		l.auth, l.authErr = claude.AuthOf(ctx, in.asking(h, claude.ID, l.claude))
 	}
 	l.settings = claude.Kind.Hooks.In(in.place())
 	l.doc, l.docErr = os.ReadFile(l.settings)
@@ -176,8 +215,6 @@ func lookAtOpenCode(ctx context.Context, h home.Home, in loginShell) openCodeLoo
 	if len(found) == 0 {
 		return openCodeLook{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, openCodeWait)
-	defer cancel()
 	place := in.place()
 	l := openCodeLook{installed: daemon.Installed(h), path: found[0]}
 	if l.version, l.versionErr = opencode.VersionOf(ctx, procutil.Run, l.path); l.versionErr != nil || opencode.V2(l.version) {
@@ -195,16 +232,35 @@ func lookAtOpenCode(ctx context.Context, h home.Home, in loginShell) openCodeLoo
 	return l
 }
 
-// lookAtOther is harness k on the login PATH, and how the hooks that run h's
-// attn stand in it, for a doctor to say as attn on the Mac does.
-func lookAtOther(h home.Home, in loginShell, k harness.Kind) model.HostHarness {
+// otherLook is a harness on a host that attn has no checks for, as its
+// harness.Kind finds it, and why it didn't say whether it is signed in.
+type otherLook struct {
+	model.HostHarness
+
+	signInErr error
+}
+
+// lookAtOther is harness k on the login PATH, how the hooks that run h's attn
+// stand in it, and whether it is signed in, for a doctor to say as attn on the
+// Mac does.
+func lookAtOther(ctx context.Context, h home.Home, in loginShell, k harness.Kind) otherLook {
 	known, _ := config.HarnessOf(k.ID)
 	found := tmux.OnPath(in.path, known.Command)
 	if len(found) == 0 {
-		return model.HostHarness{ID: k.ID, Name: model.HarnessWord(k.ID), Missing: true}
+		return otherLook{ID: k.ID, Name: model.HarnessWord(k.ID), Missing: true}
 	}
 	stand := k.Hooks.Stand(harness.Site{In: k.Hooks.In(in.place()), Attn: h.Bin(), OnHost: true, Bin: found[0]})
-	return model.HostHarness{ID: k.ID, Name: "at " + found[0], Hooks: stand.In && stand.Waiting == "", HooksWaiting: stand.Waiting}
+	l := otherLook{ID: k.ID, Name: "at " + found[0], Hooks: stand.In && stand.Waiting == "", HooksWaiting: stand.Waiting}
+	if k.SignIn.Check == nil {
+		return l
+	}
+	auth, err := k.SignIn.Check(ctx, in.asking(h, k.ID, found[0]))
+	if err != nil {
+		l.signInErr = err
+		return l
+	}
+	l.SignedIn, l.Method = &auth.SignedIn, auth.How()
+	return l
 }
 
 // asked reports whether the doctor, asked of the harnesses with names, says
@@ -223,9 +279,12 @@ func (l hostLook) harnessFindings() []finding {
 		}
 	}
 	on := model.Host{Name: cmp.Or(l.host, "<host>"), Kind: model.HostKindSSH}
-	for _, hh := range l.others {
-		f := on.HarnessFinding(hh)
-		out = append(out, finding{verdictOf[f.Verdict], f.Topic, f.Text})
+	for _, o := range l.others {
+		f := findingOf(on.HarnessFinding(o.HostHarness))
+		if o.signInErr != nil {
+			f.verdict, f.text = max(f.verdict, warn), f.text+" · "+cantTellSignIn(o.signInErr)
+		}
+		out = append(out, f)
 	}
 	return out
 }

@@ -61,7 +61,8 @@ type Options struct {
 	// (served.go); nil for this Mac's.
 	Served *Served
 	// Complete returns env, the environment a command of harness would have,
-	// with what it needs beside it; nil for harnesses that need nothing.
+	// with what it needs beside it, for one whose adapter has no say in it
+	// (harness.Completes); nil for harnesses that need nothing.
 	Complete func(harness string, env []string) []string
 }
 
@@ -161,8 +162,12 @@ type watch struct {
 	log         *slog.Logger
 	// signIn asks a served node to read the harness's sign-in again, and
 	// taken says the Mac following it takes the harness (SetTakes).
-	signIn chan struct{}
-	taken  atomic.Bool
+	// signInEnded says one there ended since it was last read, and cutCheck
+	// cuts the reading under way short (LookAtSignIn).
+	signIn      chan struct{}
+	taken       atomic.Bool
+	signInEnded atomic.Bool
+	cutCheck    atomic.Pointer[context.CancelFunc]
 
 	// health excludes staleness and hook health, which Snapshot judges.
 	health node.HarnessHealth

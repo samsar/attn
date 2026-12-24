@@ -562,7 +562,7 @@ func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host stri
 		on.Name = host
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
 	case on.SignedOut(d.Agent.Harness):
-		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on, d.Agent.Harness))
+		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on.Name, d.Agent.Harness))
 	default:
 		return true
 	}

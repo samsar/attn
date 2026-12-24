@@ -40,7 +40,7 @@ func (h *Here) SignIn(ctx context.Context, host, harness string) (*Handover, err
 		return nil, fmt.Errorf("%q isn't a host's name", host)
 	}
 	argv := []string{h.Attn, "host", "signin", boardFlag}
-	if harness != model.HarnessClaude {
+	if harness != model.SignInDefault {
 		argv = append(argv, "--harness", harness)
 	}
 	return NewSignIn(ctx, host, harness, append(argv, "--", host)), nil

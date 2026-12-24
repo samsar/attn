@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,24 +24,22 @@ import (
 // where the harness's own sign-in runs: Claude's prints a link and takes the
 // code you paste, OpenCode's asks which account to connect. N in Hosts does
 // it on a host where no harness can run without, then goes on to the folder
-// picker; so does an add that ended well, for Claude on the host it added,
-// where you still are on it, and stops there; so does Enter in the picker,
-// for the harness picked, then starting the agent; and a palette row does it
-// alone. Once it ends, the board reads the hosts until that one says how the
-// harness stands. Of what the sign-in prints, the board keeps at most the
-// line that says why it failed, for its toast.
+// picker; so does an add that ended well, for one that can't on the host it
+// added, where you still are on it, and stops there; so does Enter in the
+// picker, for the harness picked, then starting the agent; and a palette row
+// does it alone. Once it ends, the board reads the hosts until that one says
+// how the harness stands. Of what the sign-in prints, the board keeps at most
+// the line that says why it failed, for its toast. Whether a harness has one
+// sign-in, or accounts to connect, is model.HarnessFacts' to say.
 
-// The palette's rows that sign Claude in, and connect an account in OpenCode,
-// on the host selected.
-const (
-	signInRow  = "sign_in"
-	connectRow = "connect"
-)
+// signInRow begins the names of the palette's rows that sign a harness in, or
+// connect an account in it, on the host selected; the harness's id ends each.
+const signInRow = "sign_in:"
 
 const (
 	// hostSettles bounds the wait, once a sign-in or a login (login.go) ended
-	// well, for the host to say so: its node asks Claude again then, or the
-	// daemon dials it, either of which takes a moment.
+	// well, for the host to say so: its node asks the harness again then, or
+	// the daemon dials it, either of which takes a moment.
 	hostSettles = 10 * time.Second
 	// hostSettleEvery is how often the hosts are read meanwhile.
 	hostSettleEvery = 300 * time.Millisecond
@@ -70,7 +69,7 @@ type signIn struct {
 
 // connects reports whether it connects one of the harness's accounts, which
 // it may do without, rather than signing the harness itself in.
-func (s signIn) connects() bool { return s.harness == model.HarnessOpenCode }
+func (s signIn) connects() bool { return model.HarnessFactsOf(s.harness).Accounts }
 
 // name is its harness, as the board calls it.
 func (s signIn) name() string { return model.HarnessWord(s.harness) }
@@ -113,10 +112,11 @@ func lends(h model.Host) bool { return h.Kind != model.HostKindExec || h.Provide
 
 // signsInWords says what a sign-in of harness does on a host.
 func signsInWords(harness string) string {
-	if harness == model.HarnessOpenCode {
-		return connectsOne
+	name := model.HarnessWord(harness)
+	if model.HarnessFactsOf(harness).Accounts {
+		return "connects an account in " + name + " there"
 	}
-	return signsClaudeIn
+	return "signs " + name + " in there"
 }
 
 // signInFirst hands the board's terminal to s, one at a time with Enter,
@@ -141,11 +141,7 @@ func (m Model) lendToSignIn(s signIn) (next Model, cmd tea.Cmd, why string) {
 	case err != nil:
 		return m, nil, s.couldnt() + cleanErr(err)
 	}
-	how := "Open the link in your browser, then paste the code it gives you here."
-	if s.connects() {
-		how = "OpenCode asks which account to connect, then how."
-	}
-	next, cmd = m.lendScreen(h, s.doing(), how,
+	next, cmd = m.lendScreen(h, s.doing(), model.HarnessFactsOf(s.harness).SignInHow,
 		func(err error, held bool) tea.Msg { return signedInMsg{signIn: s, err: err, held: held} })
 	return next, cmd, ""
 }
@@ -186,25 +182,49 @@ func (m Model) signInAlone(host, harness string) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// signInAfter is the sign-in of Claude that run goes on to, its command
-// having ended well and the hosts read since: where that is what Claude there
-// needs, as its node or its doctor says, an agent could start there after,
-// and you are still on it among the hosts, where its add left you, with
-// nothing else begun. Elsewhere there is none (false): the terminal is never
-// taken from what you went on to.
+// signInAfter is the sign-in that run goes on to, its command having ended
+// well and the hosts read since: where a harness there needs one
+// (needsSignIn), an agent could start there after, and you are still on it
+// among the hosts, where its add left you, with nothing else begun. Elsewhere
+// there is none (false): the terminal is never taken from what you went on to.
 func (m Model) signInAfter(run *addRun) (signIn, bool) {
-	s := signIn{host: run.host.name, harness: model.HarnessClaude, then: signInAdded, level: hostsLevel}
-	if m.opening != nil || !m.stillOn(s) {
-		return signIn{}, false
-	}
 	h, said := m.hostSelected(), run.said.read()
-	if !signsIn(h, s.harness) && (h.SignedIn(model.HarnessClaude) || !said.signedOut()) || tmuxStartsNone(h) {
+	s := signIn{host: run.host.name, harness: m.needsSignIn(h, said), then: signInAdded, level: hostsLevel}
+	if m.opening != nil || !m.stillOn(s) || s.harness == "" || tmuxStartsNone(h) {
 		return signIn{}, false
 	}
-	if left := said.findings(s.host, isSignedOut); left != "" {
+	if left := said.findings(s.host, isSignedOut(s.harness)); left != "" {
 		s.added = s.host + " added: connected" + left
 	}
 	return s, true
+}
+
+// needsSignIn is the harness on h, just added, that has one sign-in and is
+// signed out, as h says, or, where h doesn't yet, its doctor (said): the one a
+// new agent there would use, else the first; "" for none.
+func (m Model) needsSignIn(h model.Host, said heard) string {
+	var ids []string
+	for _, hh := range h.Harnesses {
+		if signedOut(hh) {
+			ids = append(ids, hh.ID)
+		}
+	}
+	for _, id := range said.signedOut() {
+		if !slices.Contains(ids, id) && !h.SignedIn(id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return m.defaultHarness(h.Name, ids)
+}
+
+// signedOut reports whether hh has one sign-in and says it is signed out,
+// which is something to fix there; a harness that works through accounts
+// blocks nothing until you start one of its agents.
+func signedOut(hh model.HostHarness) bool {
+	return !hh.Missing && hh.NoModel() && !model.HarnessFactsOf(hh.ID).Accounts
 }
 
 // onSignedIn takes the terminal back, as onBack does, and sees how the
@@ -299,20 +319,30 @@ func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
 		return m.pickFolder(*picking)
 	case msg.then == signInToPick && m.stillOn(msg.signIn):
 		return m.newAgentOn(msg.host)
-	case msg.then == signInAdded:
-		m.addToast(toastOK, msg.host+" connected, "+msg.name()+" signed in: "+m.keys.says(keys.New, "starts an agent there"))
-		return m, nil
 	}
 	r, _ := m.hostNamed(msg.host)
+	sure, starts := r.SignedIn(msg.harness), m.keys.says(keys.New, "starts an agent there")
 	switch on, _ := r.Harness(msg.harness); {
-	case !msg.connects():
+	case msg.then == signInAdded && sure:
+		m.addToast(toastOK, msg.host+" connected, "+msg.name()+" signed in: "+starts)
+	case msg.then == signInAdded:
+		m.addToast(toastInfo, msg.host+" connected. "+msg.unsure()+": "+starts)
+	case !msg.connects() && sure:
 		m.addToast(toastOK, msg.name()+" is signed in on "+msg.host)
+	case !msg.connects():
+		m.addToast(toastInfo, msg.unsure())
 	case on.Accounts != nil:
 		m.addToast(toastOK, msg.name()+" on "+msg.host+": "+on.Accounts.Words())
 	default:
 		m.addToast(toastOK, msg.name()+"'s sign-in on "+msg.host+" ended well")
 	}
 	return m, nil
+}
+
+// unsure says that its sign-in ended well, and that its host can't tell what
+// came of it, which stops no agent from starting there.
+func (s signIn) unsure() string {
+	return s.name() + "'s sign-in on " + s.host + " ended well, but attn can't tell whether it is signed in"
 }
 
 // stillOn reports whether you are where you asked for s: its host selected,
@@ -322,7 +352,7 @@ func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
 func (m Model) stillOn(s signIn) bool {
 	_, _, _, typing := m.typing()
 	r := m.hostRowSelected()
-	return m.onHosts() && !m.overlaid() && !typing && m.hostView.level == s.level && r.Name == s.host && r.act == nil && cmp.Or(r.notHeld(), cantStartOn(r.Host)) == ""
+	return m.onHosts() && !m.overlaid() && !typing && m.hostView.level == s.level && r.Name == s.host && r.act == nil && cmp.Or(r.notHeld(), m.cantStartOn(r.Host)) == ""
 }
 
 // notSignedIn says why the harness isn't signed in on the host after msg's
@@ -351,7 +381,7 @@ func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
 	case !held:
 		return toastErr, "attn holds no " + msg.host + " any more"
 	case r.State != model.HostConnected:
-		return toastErr, cantTell + msg.host + ": " + cantStartOn(r.Host)
+		return toastErr, cantTell + msg.host + ": " + m.cantStartOn(r.Host)
 	case r.SignedOut(msg.harness):
 		lacks := "it isn't signed in"
 		if msg.connects() {
@@ -364,61 +394,65 @@ func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
 
 // ── The palette ─────────────────────────────────────────────────────────
 
-// hostToSignIn is the host the palette signs Claude in on: the one selected
-// in Hosts as it opens, where its Claude needs it, else "".
-func (m Model) hostToSignIn() string {
-	if r := m.hostRowSelected(); m.onHosts() && r.notHeld() == "" && signsIn(r.Host, model.HarnessClaude) {
-		return r.Name
-	}
-	return ""
-}
-
-// hostToConnect is the host the palette connects an account in OpenCode on:
-// the one selected in Hosts as it opens, where OpenCode is, else "".
-func (m Model) hostToConnect() string {
+// signInsHere is the host selected in Hosts, and the harnesses there that the
+// palette signs in, or connects an account in: each with one sign-in that says
+// it needs it, and each that works through accounts; none anywhere else.
+func (m Model) signInsHere() (host string, harnesses []string) {
 	r := m.hostRowSelected()
 	if !m.onHosts() || r.notHeld() != "" || r.State != model.HostConnected || !lends(r.Host) {
-		return ""
+		return "", nil
 	}
-	if hh, ok := r.Harness(model.HarnessOpenCode); !ok || hh.Missing {
-		return ""
+	for _, hh := range r.Harnesses {
+		if signedOut(hh) || model.HarnessFactsOf(hh.ID).Accounts && !hh.Missing {
+			harnesses = append(harnesses, hh.ID)
+		}
 	}
-	return r.Name
+	return r.Name, harnesses
 }
 
-// signInItems is the palette's row that signs Claude in on the host that
-// needed it as the palette opened, and the one that connects an account in
-// OpenCode on the host that had it; none where there is none. Once the
-// selection has moved off it, or it isn't so any more, the row says so.
+// signInItems is the palette's rows that sign a harness in on the host
+// selected as it opened, or connect an account in one, for each that it could
+// (signInsHere). Once the selection has moved off the host, or it isn't so any
+// more, the row says so.
 func (m Model) signInItems() []paletteItem {
 	synonyms := []string{"login", "log in", "auth", "signin", "account", "host"}
-	var items []paletteItem
-	if name := m.command.signIn; name != "" {
-		it := newItem(kindAction, signInRow, "Sign in Claude on "+name, "", synonyms)
-		it.detail = "here, as " + model.SignInCommand(name, model.HarnessClaude)
-		it.why = m.cantSignIn(name, m.hostToSignIn(), "Claude no longer says it needs it")
-		items = append(items, it)
-	}
-	if name := m.command.connect; name != "" {
-		it := newItem(kindAction, connectRow, "Connect an account in OpenCode on "+name, "", append(synonyms, "sign in", "provider"))
-		it.detail = "here, as " + model.SignInCommand(name, model.HarnessOpenCode)
-		it.why = m.cantSignIn(name, m.hostToConnect(), "it no longer has OpenCode")
+	items := make([]paletteItem, 0, len(m.command.signIns))
+	for _, id := range m.command.signIns {
+		s := signIn{host: m.command.signInOn, harness: id}
+		label, over, words := "Sign in "+s.name()+" on "+s.host, s.name()+" no longer says it needs it", synonyms
+		if s.connects() {
+			label, over, words = "Connect an account in "+s.name()+" on "+s.host, "it no longer has "+s.name(), append(slices.Clip(synonyms), "sign in", "provider")
+		}
+		it := newItem(kindAction, signInRow+id, label, "", words)
+		it.detail = "here, as " + model.SignInCommand(s.host, id)
+		it.why = m.cantSignIn(s, over)
 		items = append(items, it)
 	}
 	return items
 }
 
-// cantSignIn is why a palette row that signs in on host name does nothing now,
-// now being the host it would be for: the selection moved, the host went, or
-// it needs it no more (over); "" where it does.
-func (m Model) cantSignIn(name, now, over string) string {
+// cantSignIn is why the palette's row for s does nothing now: the selection
+// moved, the host went, or it needs it no more (over); "" where it does.
+func (m Model) cantSignIn(s signIn, over string) string {
 	switch r := m.hostRowSelected(); {
-	case !m.onHosts() || r.Name != name:
+	case !m.onHosts() || r.Name != s.host:
 		return "it is no longer selected"
 	case r.State != model.HostConnected:
 		return "it is " + r.StateWords()
-	case now != name:
+	}
+	if !m.offersSignIn(s.host, s.harness) {
 		return over
 	}
 	return ""
 }
+
+// offersSignIn reports whether the palette would offer harness's sign-in on
+// host now.
+func (m Model) offersSignIn(host, harness string) bool {
+	on, ids := m.signInsHere()
+	return on == host && slices.Contains(ids, harness)
+}
+
+// signInOf is the harness the palette's row name signs in, or connects an
+// account in; false for any other row.
+func signInOf(name string) (harness string, ok bool) { return strings.CutPrefix(name, signInRow) }

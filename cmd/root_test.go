@@ -150,7 +150,9 @@ type testCLI struct {
 	// with signedOut or authErr, as procutil.Run does once its time runs
 	// out with authTimesOut, signed in with claude.ai otherwise; authAsked
 	// records each claude asked, never run, and authLeft the time the last
-	// ask had left.
+	// ask had left. asked, where set, is told each harness asked first, and
+	// may fail it.
+	asked        func(ctx context.Context, harness string) error
 	signedOut    bool
 	authErr      error
 	authTimesOut bool
@@ -355,9 +357,19 @@ func (c *testCLI) deps() deps {
 			}
 			return c.rexWindow(ctx, pane)
 		},
-		// Never a claude: the sign-in the test sets.
-		auth: func(ctx context.Context, path string, _ []string, _ string) (harness.Auth, error) {
-			c.authAsked = append(c.authAsked, path)
+		// Never a claude: the sign-in the test sets. Any other harness's is one
+		// of the test's own.
+		auth: func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error) {
+			if c.asked != nil {
+				if err := c.asked(ctx, k.ID); err != nil {
+					return harness.Auth{}, err
+				}
+			}
+			if k.ID != model.HarnessClaude {
+				q.Run = procutil.Run
+				return k.SignIn.Check(ctx, q)
+			}
+			c.authAsked = append(c.authAsked, q.Path)
 			c.authLeft = timeLeft(ctx)
 			switch {
 			case c.authTimesOut:

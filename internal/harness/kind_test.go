@@ -1,9 +1,15 @@
 package harness
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 )
 
 // fakeKinds are two harnesses that share a variable; the second needs one of
@@ -62,5 +68,62 @@ func TestEnvComplete(t *testing.T) {
 	}
 	if spare := shared[:2][1]; spare != "" {
 		t.Errorf("the environment given was written past its end: %q", spare)
+	}
+}
+
+// A harness's sign-in gets what any command of its does, unless its own part
+// says the whole of it, with nothing added after.
+func TestSignInEnv(t *testing.T) {
+	plain, _ := fakeKinds.Get("two")
+	own := plain
+	own.SignIn.Env = func(_ context.Context, q Asking) []string { return append(slices.Clip(q.Env), "ASKED="+q.Path) }
+	q := Asking{Path: "/bin/two", Env: []string{"PATH=/bin"}}
+	if got, want := plain.SignInEnv(t.Context(), q), []string{"PATH=/bin", "TWO_KEYRING=file"}; !slices.Equal(got, want) {
+		t.Errorf("no part of its own: %q, want %q", got, want)
+	}
+	if got, want := own.SignInEnv(t.Context(), q), []string{"PATH=/bin", "ASKED=/bin/two"}; !slices.Equal(got, want) {
+		t.Errorf("a part of its own: %q, want %q", got, want)
+	}
+}
+
+// How a harness is signed in is one short word, or goes unsaid: never an
+// address, nor a name of two words.
+func TestAuthHow(t *testing.T) {
+	for said, want := range map[string]string{
+		"claude.ai": "claude.ai", "api-key": "api-key", "": "", "someone@example.com": "", "Some One": "", "one\ntwo": "", strings.Repeat("a", 33): "",
+	} {
+		if got := (Auth{SignedIn: true, Method: said}).How(); got != want {
+			t.Errorf("%q: %q, want %q", said, got, want)
+		}
+	}
+	if got := (Auth{Method: "device"}).How(); got != "" {
+		t.Errorf("signed out: %q", got)
+	}
+}
+
+// Why a harness didn't say whether it is signed in is told in attn's own words:
+// its adapter's where it vouches for them, else how the command ended, and
+// never those of an error that may quote what it printed.
+func TestWhyUnknown(t *testing.T) {
+	const account = "someone@example.com"
+	exit := &procutil.ExitError{Code: 3, Stderr: account}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"quotes its answer", fmt.Errorf("login status says %q", account), "it gave no answer attn can read"},
+		{"vouched for", fmt.Errorf("asked: %w", &NoAnswer{Err: errors.New("login status says nothing of it")}), "login status says nothing of it"},
+		{"an exit", fmt.Errorf("%s: %w", account, exit), "exit status 3"},
+		{"an exit vouched for", &NoAnswer{Err: fmt.Errorf("login status: %w", exit)}, "exit status 3"},
+		{"out of time", fmt.Errorf("%s: %w", account, procutil.ErrTimeout), "it didn't answer in time"},
+		{"out of the caller's time", fmt.Errorf("%s: %w", account, context.DeadlineExceeded), "it didn't answer in time"},
+		{"interrupted", fmt.Errorf("%s: %w", account, context.Canceled), "it was interrupted"},
+		{"too much", fmt.Errorf("%s: %w", account, procutil.ErrOutputTooLarge), "output too large"},
+		{"not there", fmt.Errorf("%s: %w", account, node.ErrNotInstalled), node.ErrNotInstalled.Error()},
+	} {
+		if got := WhyUnknown(tt.err); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

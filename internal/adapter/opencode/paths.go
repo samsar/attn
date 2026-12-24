@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,8 @@ var Kind = harness.Kind{
 	ID:    ID,
 	Env:   harness.Env{Places: placeEnv, Session: func(name string) bool { return name == sessionEnv }},
 	Hooks: pluginHooks{},
+	// It starts OpenCode's shared server, which must keep nothing of attn's.
+	SignIn: harness.SignIn{Args: []string{"auth", "login"}, Env: func(_ context.Context, q harness.Asking) []string { return ServerEnv(q.Env) }},
 }
 
 // DatabasePath is OpenCode's database: OPENCODE_DB (relative to the data

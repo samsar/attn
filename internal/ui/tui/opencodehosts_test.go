@@ -261,7 +261,7 @@ func TestNewAgentSignsInWhatItMust(t *testing.T) {
 func TestPaletteConnectsAnAccount(t *testing.T) {
 	const label = "Connect an account in OpenCode on fresh"
 	row := func(m Model) (paletteItem, bool) {
-		i := slices.IndexFunc(m.command.items, func(it paletteItem) bool { return it.name == connectRow })
+		i := slices.IndexFunc(m.command.items, func(it paletteItem) bool { return it.name == signInRow+model.HarnessOpenCode })
 		if i < 0 {
 			return paletteItem{}, false
 		}

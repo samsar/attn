@@ -76,16 +76,36 @@ type HarnessFacts struct {
 	// Polled: attn sees its agents without attn's hooks, which then only say
 	// sooner what they do. The agents of any other report by the hooks alone.
 	Polled bool
-	// NeedsSignIn: signed out, it runs nothing, which a doctor calls a failure.
-	NeedsSignIn bool
 	// Plugin: attn's hooks in it are a plugin, a folder of attn's alone, rather
 	// than lines in a file others write too.
 	Plugin bool
+	// Accounts: it works through whatever accounts you connect to it, and may
+	// have a model to run with none. Any other has one sign-in, and runs nothing
+	// signed out, which a doctor calls a failure.
+	Accounts bool
+	// SignIn is its own command that signs it in, or connects an account in it,
+	// and SignInHow how that goes on, which the board says over it.
+	SignIn, SignInHow string
+	// Install says to install it, where a sign-in finds it missing.
+	Install string
 }
 
+// SignInDefault is the harness attn host signin signs in where none is named.
+const SignInDefault = HarnessClaude
+
 // HarnessFactsOf is harness id's facts, from Harnesses; for one attn doesn't
-// know, that it reports by hooks in a file it shares.
+// know, that it reports by hooks in a file it shares, and has one sign-in.
 func HarnessFactsOf(id string) HarnessFacts { return HarnessWordsOf(id).Facts }
+
+// InstallWords says to install harness id on a host, and where it says how to:
+// install Claude Code (https://…).
+func InstallWords(id string) string {
+	words := HarnessFactsOf(id).Install
+	if site := HarnessSite(id); site != "" {
+		words += " (" + site + ")"
+	}
+	return words
+}
 
 // HooksWord is what attn's hooks in the harness are called.
 func (f HarnessFacts) HooksWord() string { return f.Agree("plugin", "hooks") }

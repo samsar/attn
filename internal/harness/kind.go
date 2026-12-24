@@ -1,8 +1,11 @@
 package harness
 
 import (
+	"context"
 	"slices"
 	"strings"
+
+	"github.com/samsar/attn/internal/procutil"
 )
 
 // Kind is what attn knows of a harness whether or not one runs: what the
@@ -13,7 +16,8 @@ type Kind struct {
 	ID  string
 	Env Env
 	// Hooks puts attn's hooks in the harness.
-	Hooks Installer
+	Hooks  Installer
+	SignIn SignIn
 }
 
 // Env is what environment variables mean to a harness.
@@ -28,7 +32,7 @@ type Env struct {
 	// Adds returns the variables, as name=value, that a command of the
 	// harness's (a run, a probe, a sign-in) needs beside env, the environment it
 	// would have, on a host (onHost) or on this Mac; nil for a harness that
-	// needs none.
+	// needs none. An adapter that runs may know better (Completes).
 	Adds func(env []string, onHost bool) []string
 }
 
@@ -38,6 +42,39 @@ func (e Env) Complete(env []string, onHost bool) []string {
 		return env
 	}
 	return append(slices.Clip(env), e.Adds(env, onHost)...)
+}
+
+// SignIn is a harness's own sign-in, or, for one that works through accounts,
+// its connecting one.
+type SignIn struct {
+	// Args are its arguments, as auth login.
+	Args []string
+	// Env returns the environment it runs in, of q's, a host's login shell's,
+	// nothing being added after; it may ask the harness at q first. Nil for a
+	// harness whose sign-in gets what any command of its does.
+	Env func(ctx context.Context, q Asking) []string
+	// Check asks the harness at q whether it is signed in, as Authed does, where
+	// no adapter of it runs, q's environment having what Kind.Env adds. Nil for
+	// one that works through accounts.
+	Check func(ctx context.Context, q Asking) (Auth, error)
+}
+
+// Asking is how a harness is asked something where no adapter of it runs: the
+// executable at Path, by Run, in Env and in Dir, a folder of attn's.
+type Asking struct {
+	Run  func(context.Context, procutil.Cmd) ([]byte, error)
+	Path string
+	Env  []string
+	Dir  string
+}
+
+// SignInEnv is the environment the harness's sign-in runs in on a host, of
+// q's, the login shell's.
+func (k Kind) SignInEnv(ctx context.Context, q Asking) []string {
+	if k.SignIn.Env == nil {
+		return k.Env.Complete(q.Env, true)
+	}
+	return k.SignIn.Env(ctx, q)
 }
 
 // Kinds are harnesses in the order attn names them.

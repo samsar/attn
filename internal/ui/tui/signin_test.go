@@ -416,7 +416,7 @@ func TestPaletteSignsClaudeIn(t *testing.T) {
 	signsInBy(t, typePalette(t, press(t, old, ":"), "sign in"), openerOf(old), "enter")
 
 	row := func(m Model) (paletteItem, bool) {
-		i := slices.IndexFunc(m.command.items, func(it paletteItem) bool { return it.name == signInRow })
+		i := slices.IndexFunc(m.command.items, func(it paletteItem) bool { return it.name == signInRow+model.HarnessClaude })
 		if i < 0 {
 			return paletteItem{}, false
 		}

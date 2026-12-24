@@ -11,19 +11,23 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -240,7 +244,7 @@ const signedInWait = 2 * time.Second
 
 func newNodeSignInCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "sign-in <claude|opencode>",
+		Use:   "sign-in <" + strings.Join(adapter.Kinds.IDs(), "|") + ">",
 		Short: "Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
 		Long: `Run a harness's own sign-in here, in this terminal: claude auth login, or
 opencode auth login, which connects an account in OpenCode. It is the one
@@ -251,43 +255,43 @@ sees it at once. attn host signin runs it over ssh -t. attn never reads
 or copies a credential.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			login, ok := logins[args[0]]
+			k, ok := adapter.Kinds.Get(args[0])
 			if !ok {
-				return fmt.Errorf("attn node sign-in takes claude or opencode, not %q", args[0])
+				return fmt.Errorf("attn node sign-in takes %s, not %q", anyOf(adapter.Kinds.IDs()), args[0])
 			}
 			if runtime.GOOS == "darwin" {
-				return fmt.Errorf("on a Mac, %s auth login signs %s in", args[0], login.name)
+				return fmt.Errorf("on a Mac, %s signs %s in", model.HarnessFactsOf(k.ID).SignIn, model.HarnessWord(k.ID))
 			}
 			h, err := home.Resolve()
 			if err != nil {
 				return err
 			}
-			code, err := login.run(cmd.Context(), d, args[0])
-			if err != nil {
-				return err
-			}
-			tellSignedIn(cmd.Context(), d, h, code)
-			if code != 0 {
-				return exitCode(code)
-			}
-			return nil
+			return signInHere(cmd.Context(), d, h, k)
 		},
 	}
 }
 
-// harnessLogin is a harness's own sign-in, <command> auth login, and where to
-// get the harness where it is missing. OpenCode's starts its shared server,
-// which must keep nothing of attn's.
-type harnessLogin struct {
-	command, name, install string
-	// env is what it runs in, of the login shell's environment; nil, all of it.
-	env func([]string) []string
+// anyOf lists ids as what one of may be given: claude or opencode.
+func anyOf(ids []string) string {
+	last := len(ids) - 1
+	if last < 1 {
+		return strings.Join(ids, "")
+	}
+	return strings.Join(ids[:last], ", ") + " or " + ids[last]
 }
 
-// logins are the sign-ins attn runs on a host, by harness id.
-var logins = map[string]harnessLogin{
-	claude.ID:   {"claude", "Claude", "install Claude Code (" + model.HarnessSite(claude.ID) + ")", nil},
-	opencode.ID: {"opencode", opencode.Name, "install it there (" + model.HarnessSite(opencode.ID) + ")", opencode.ServerEnv},
+// signInHere runs k's own sign-in in this terminal, then has h's node ask k
+// again, however it ended, and exits as it did.
+func signInHere(ctx context.Context, d deps, h home.Home, k harness.Kind) error {
+	code, err := runSignIn(ctx, d, h, k)
+	if err != nil {
+		return err
+	}
+	tellSignedIn(ctx, d, h, code)
+	if code != 0 {
+		return exitCode(code)
+	}
+	return nil
 }
 
 // tellSignedIn tells h's node that a sign-in ended with code, and you where
@@ -301,32 +305,35 @@ func tellSignedIn(ctx context.Context, d deps, h home.Home, code int) {
 	}
 }
 
-// run runs l, harness's, in this terminal, in the login shell's environment, and
-// returns its exit code. A ctrl+c reaches the harness, which ends its
-// sign-in; attn waits for it.
-func (l harnessLogin) run(ctx context.Context, d deps, harness string) (int, error) {
+// runSignIn runs the k on the login PATH to sign in, in this terminal and the
+// environment k's own part gives it of the login shell's, and returns its exit
+// code. A ctrl+c reaches the harness, which ends its sign-in; attn waits for
+// it.
+func runSignIn(ctx context.Context, d deps, h home.Home, k harness.Kind) (int, error) {
 	env, err := daemon.HostLoginEnv(ctx)
 	if err != nil {
 		return 0, err
 	}
-	found := tmux.OnPath(lookupEnvIn(env, "PATH"), l.command)
+	known, _ := config.HarnessOf(k.ID)
+	found := tmux.OnPath(lookupEnvIn(env, "PATH"), known.Command)
 	if len(found) == 0 {
-		return 0, fmt.Errorf("%s isn't on the login PATH here: %s", l.command, l.install)
+		return 0, fmt.Errorf("%s isn't on the login PATH here: %s", known.Command, model.InstallWords(k.ID))
 	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	login := exec.Command(found[0], "auth", "login") //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the harness on the login PATH
-	if l.env != nil {
-		env = l.env(env)
+	env = k.SignInEnv(ctx, harness.Asking{Run: procutil.Run, Path: found[0], Env: env, Dir: h.Path})
+	if ctx.Err() != nil {
+		return exitInterrupted, nil // left while k was asked what its sign-in needs
 	}
-	login.Env, login.Stdin, login.Stdout, login.Stderr = completing(true)(harness, env), d.stdin, d.stdout, d.stderr
+	login := exec.Command(found[0], k.SignIn.Args...) //nolint:noctx,gosec // it ends as you do, not with ctx; G204: the harness on the login PATH
+	login.Env, login.Stdin, login.Stdout, login.Stderr = env, d.stdin, d.stdout, d.stderr
 	err = login.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return max(exit.ExitCode(), 1), nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("run %s auth login: %w", found[0], err)
+		return 0, fmt.Errorf("run %s %s: %w", found[0], strings.Join(k.SignIn.Args, " "), err)
 	}
 	return 0, nil
 }

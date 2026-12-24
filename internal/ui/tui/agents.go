@@ -97,13 +97,12 @@ func (m Model) everyAgent() table[model.Agent] {
 	return t
 }
 
-// What N does, as a table of agents with none to show says it.
+// What N does, as a table of agents with none to show says it, but for a
+// sign-in (signsInWords).
 const (
-	startsOne     = "starts one"
-	signsClaudeIn = "signs Claude in there"
-	connectsOne   = "connects an account in OpenCode there"
-	logsIn        = "logs in there"
-	showsKeys     = "shows both, and asks"
+	startsOne = "starts one"
+	logsIn    = "logs in there"
+	showsKeys = "shows both, and asks"
 )
 
 // noAgents is what a table of agents says with none to show: that its

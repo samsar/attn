@@ -264,7 +264,7 @@ func TestTheKeyFormGoesStale(t *testing.T) {
 		"trusted by now": {func() { lab := labOf(api); lab.KeyChanged, lab.State = false, model.HostConnected }, "ssh no longer refuses lab's key: nothing is replaced"},
 		"a login next":   {func() { lab := labOf(api); lab.KeyChanged, lab.NeedsLogin = false, true }, "ssh no longer refuses lab's key: nothing is replaced"},
 		"out of reach": {func() { *labOf(api) = outOfReach },
-			cantStartOn(outOfReach) + ": nothing is replaced"},
+			Model{}.cantStartOn(outOfReach) + ": nothing is replaced"},
 	} {
 		if at := serve(t, asked, api, c.change); at.keyForm != nil || lastToast(at) != c.says {
 			t.Errorf("%s: asking %+v, toast %q", name, at.keyForm, lastToast(at))

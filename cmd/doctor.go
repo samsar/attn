@@ -126,8 +126,8 @@ const (
 	// its checks stop their own processes as it runs out, so none outlives
 	// the answer, and it answers with what it found.
 	jsonTimeout = 9 * time.Second
-	// signInTimeout bounds claude auth status, so a claude that hangs costs
-	// the signin line alone.
+	// signInTimeout bounds asking a harness for its sign-in, so one that hangs
+	// costs what is said of that alone.
 	signInTimeout = 5 * time.Second
 )
 
@@ -714,20 +714,32 @@ func checkSignIn(ctx context.Context, d deps, path, dir string) finding {
 	if path == "" {
 		return finding{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, signInTimeout)
-	defer cancel()
-	auth, err := d.auth(ctx, path, completing(false)(claude.ID, d.environ()), dir)
+	auth, err := askSignIn(ctx, d, claude.Kind, path, dir)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return finding{warn, "signin", "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
 	case err != nil:
-		return finding{warn, "signin", "can't tell: " + err.Error()}
+		return finding{warn, "signin", "can't tell: " + harness.WhyUnknown(err)}
 	case !auth.SignedIn:
-		return finding{fail, "signin", "not signed in: claude auth login signs it in"}
-	case auth.Method != "":
-		return finding{pass, "signin", "signed in (" + auth.Method + ")"}
+		return finding{fail, "signin", "not signed in: " + model.HarnessFactsOf(claude.ID).SignIn + " signs it in"}
 	}
-	return finding{pass, "signin", "signed in"}
+	return finding{pass, "signin", signedInWords(auth)}
+}
+
+// askSignIn asks the k at path whether it is signed in on this Mac, within
+// signInTimeout.
+func askSignIn(ctx context.Context, d deps, k harness.Kind, path, dir string) (harness.Auth, error) {
+	ctx, cancel := context.WithTimeout(ctx, signInTimeout)
+	defer cancel()
+	return d.auth(ctx, k, harness.Asking{Path: path, Env: completing(false)(k.ID, d.environ()), Dir: dir})
+}
+
+// signedInWords says a harness is signed in, and how where it says.
+func signedInWords(auth harness.Auth) string {
+	if how := auth.How(); how != "" {
+		return "signed in (" + how + ")"
+	}
+	return "signed in"
 }
 
 // checkChief says, where the daemon runs, how the chief of staff's desk is

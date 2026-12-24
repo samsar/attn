@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +11,6 @@ import (
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
-	"github.com/samsar/attn/internal/model"
 )
 
 // thirdHooks puts attn's hooks in a new third harness's home, returning their
@@ -29,28 +29,42 @@ func thirdHooks(t *testing.T, k harness.Kind, attn string, onHost bool) (path st
 	}
 }
 
-// executableAt writes an executable file named name in a folder of its own.
-func executableAt(t *testing.T, name string) string {
+// put writes an empty file named name in dir, for the third harness's
+// executable to go by.
+func put(t *testing.T, dir, name string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, nil, 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
 }
 
-// attn doctor checks a harness attn has no checks for by where it is and how
+// garble has the third harness whose home is dir, broken until now, answer in a
+// way its check can't read, and quotes, the account in it.
+func garble(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, adaptertest.Broken)); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, adaptertest.Garbled)
+}
+
+// attn doctor checks a harness attn has no checks for by where it is, how
 // attn's hooks stand in it, after those it has checks for: not in, in and
-// waiting for you, which says what to do, or run by it; nothing where
-// config.yaml doesn't turn it on.
+// waiting for you, which says what to do, or run by it; and whether it is
+// signed in, which it asks where the harness's own things are, saying nothing
+// of what it answers with; nothing where config.yaml doesn't turn it on.
 func TestDoctorOnAThirdHarness(t *testing.T) {
 	k := adaptertest.Add(t)
 	const on = "harnesses:\n  third:\n    enabled: true\n"
 	line := func(t *testing.T, config string, set func(c *testCLI)) string {
 		t.Helper()
 		c, _ := harnessCLI(t, config)
+		c.env = []string{adaptertest.HomeEnv + "=" + os.Getenv(adaptertest.HomeEnv)}
 		set(c)
 		c.run("doctor")
+		if out := c.stdout.String() + c.stderr.String(); strings.Contains(out, adaptertest.Account) {
+			t.Errorf("the doctor names the account:\n%s", out)
+		}
 		var topics []string
 		var said string
 		for l := range strings.SplitSeq(c.stdout.String(), "\n") {
@@ -66,7 +80,7 @@ func TestDoctorOnAThirdHarness(t *testing.T) {
 		}
 		return said
 	}
-	bin := executableAt(t, adaptertest.Command)
+	bin := adaptertest.CLI(t, t.TempDir())
 	here := func(c *testCLI) { c.onPath[adaptertest.Command] = bin }
 	if got := line(t, "", here); got != "" {
 		t.Errorf("off: %q", got)
@@ -77,7 +91,7 @@ func TestDoctorOnAThirdHarness(t *testing.T) {
 	}
 	empty := t.TempDir()
 	t.Setenv(adaptertest.HomeEnv, empty)
-	want = "! third        " + bin + " (PATH); attn's hooks not installed in " + filepath.Join(empty, "hooks.json") + ": attn install hooks does it"
+	want = "✗ third        " + bin + " (PATH); attn's hooks not installed in " + filepath.Join(empty, "hooks.json") + ": attn install hooks does it; not signed in: third-cli login --device signs it in"
 	if got := line(t, on, here); got != want {
 		t.Errorf("no hooks: %q\nwant %q", got, want)
 	}
@@ -86,14 +100,25 @@ func TestDoctorOnAThirdHarness(t *testing.T) {
 	t.Setenv(adaptertest.HomeEnv, filepath.Dir(path))
 	attn := c.onPath["attn"]
 	same := func(c *testCLI) { here(c); c.onPath["attn"] = attn }
-	want = "! third        " + bin + " (PATH); attn's hooks in it wait for you: " + adaptertest.Approve + " (" + path + ")"
+	put(t, filepath.Dir(path), adaptertest.SignedIn)
+	want = "! third        " + bin + " (PATH); attn's hooks in it wait for you: " + adaptertest.Approve + " (" + path + "); signed in"
 	if got := line(t, on, same); got != want {
 		t.Errorf("waiting: %q\nwant %q", got, want)
 	}
 	approve()
 	want = "✓ third        " + bin + " (PATH); attn's hooks installed in " + path
-	if got := line(t, on, same); got != want {
+	if got := line(t, on, same); got != want+"; signed in" {
 		t.Errorf("approved: %q\nwant %q", got, want)
+	}
+	put(t, filepath.Dir(path), adaptertest.Broken)
+	want = "! third        " + bin + " (PATH); attn's hooks installed in " + path + "; attn can't tell whether it is signed in: exit status 3"
+	if got := line(t, on, same); got != want {
+		t.Errorf("no answer: %q\nwant %q", got, want)
+	}
+	garble(t, filepath.Dir(path))
+	want = "! third        " + bin + " (PATH); attn's hooks installed in " + path + "; attn can't tell whether it is signed in: it gave no answer attn can read"
+	if got := line(t, on, same); got != want {
+		t.Errorf("an answer its adapter quotes: %q\nwant %q", got, want)
 	}
 }
 
@@ -106,14 +131,15 @@ func TestLookAtHost(t *testing.T) {
 	bin, userHome := t.TempDir(), t.TempDir()
 	shell := filepath.Join(bin, "fakesh")
 	for file, script := range map[string]string{
-		shell:                                   "exec /bin/sh -c \"$4\"", // after -l -i -c
-		filepath.Join(bin, "claude"):            `echo '{"loggedIn": true, "authMethod": "claude.ai"}'`,
-		filepath.Join(bin, adaptertest.Command): "exit 1",
+		shell:                        "exec /bin/sh -c \"$4\"", // after -l -i -c
+		filepath.Join(bin, "claude"): `echo '{"loggedIn": true, "authMethod": "claude.ai"}'`,
 	} {
 		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	third := adaptertest.CLI(t, bin)
+	put(t, filepath.Dir(path), adaptertest.SignedIn)
 	for name, value := range map[string]string{"HOME": userHome, "SHELL": shell, "PATH": bin, "CLAUDE_CONFIG_DIR": "", adaptertest.HomeEnv: filepath.Dir(path)} {
 		t.Setenv(name, value)
 	}
@@ -121,44 +147,56 @@ func TestLookAtHost(t *testing.T) {
 	if l.envErr != nil || l.claude != filepath.Join(bin, "claude") || !l.auth.SignedIn || l.settings != filepath.Join(userHome, ".claude", "settings.json") || l.opencode.path != "" {
 		t.Errorf("claude at %q (%+v, %v), its settings %q, opencode at %q; the environment: %v", l.claude, l.auth, l.authErr, l.settings, l.opencode.path, l.envErr)
 	}
-	if want := (model.HostHarness{ID: adaptertest.ID, Name: "at " + filepath.Join(bin, adaptertest.Command), HooksWaiting: adaptertest.Approve}); !slices.Equal(l.others, []model.HostHarness{want}) {
+	want := []otherLook{{ID: adaptertest.ID, Name: "at " + third, HooksWaiting: adaptertest.Approve, SignedIn: new(true)}}
+	if !reflect.DeepEqual(l.others, want) {
 		t.Errorf("others %+v, want %+v", l.others, want)
 	}
 }
 
 // A host's doctor, asked of a harness attn has no checks for, says where it is
-// there and how attn's hooks stand in it, after all else.
+// there, how attn's hooks stand in it, and whether it is signed in, after all
+// else.
 func TestTheNodeDoctorOnAThirdHarness(t *testing.T) {
 	k := adaptertest.Add(t)
 	h := home.Home{Path: t.TempDir()}
 	path, approve := thirdHooks(t, k, h.Bin(), true)
-	bin := executableAt(t, adaptertest.Command)
+	bin := adaptertest.CLI(t, t.TempDir())
 	said := func(dir, hooksHome string) finding {
 		l := theVM()
-		l.others = append(l.others, lookAtOther(h, loginShell{path: dir, env: []string{adaptertest.HomeEnv + "=" + hooksHome}, userHome: t.TempDir()}, k))
+		l.others = append(l.others, lookAtOther(t.Context(), h, loginShell{path: dir, env: []string{adaptertest.HomeEnv + "=" + hooksHome}, userHome: t.TempDir()}, k))
 		all := l.findings()
 		if len(all) != len(theVM().findings())+1 {
 			t.Errorf("findings %+v", all)
 		}
 		return all[len(all)-1]
 	}
+	put(t, filepath.Dir(path), adaptertest.SignedIn)
 	at := "at " + bin + " · "
+	const out = "not signed in: attn host signin box --harness third · "
 	for _, c := range []struct {
 		name string
 		got  finding
 		want finding
 	}{
 		{"not there", said(t.TempDir(), ""), finding{pass, "third", "third · not installed"}},
-		{"no hooks yet", said(filepath.Dir(bin), t.TempDir()), finding{pass, "third", at + "attn's hooks go in as an agent starts"}},
-		{"waiting", said(filepath.Dir(bin), filepath.Dir(path)), finding{warn, "third", at + "attn's hooks in it wait for you: " + adaptertest.Approve}},
+		{"no hooks yet", said(filepath.Dir(bin), t.TempDir()), finding{fail, "third", at + out + "attn's hooks go in as an agent starts"}},
+		{"waiting", said(filepath.Dir(bin), filepath.Dir(path)), finding{warn, "third", at + "signed in · attn's hooks in it wait for you: " + adaptertest.Approve}},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, c.got, c.want)
 		}
 	}
 	approve()
-	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{pass, "third", at + "attn's hooks in it"}) {
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{pass, "third", at + "signed in · attn's hooks in it"}) {
 		t.Errorf("approved: %+v", got)
+	}
+	put(t, filepath.Dir(path), adaptertest.Broken)
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{warn, "third", at + "attn's hooks in it · attn can't tell whether it is signed in: exit status 3"}) {
+		t.Errorf("no answer: %+v", got)
+	}
+	garble(t, filepath.Dir(path))
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{warn, "third", at + "attn's hooks in it · attn can't tell whether it is signed in: it gave no answer attn can read"}) {
+		t.Errorf("an answer its adapter quotes: %+v", got)
 	}
 
 	// One attn has checks for is said only when asked for as well: an older Mac

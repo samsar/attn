@@ -1,9 +1,11 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +19,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
@@ -34,7 +37,12 @@ func TestAHostRunsLoginEnvironment(t *testing.T) {
 			reads++
 			return []string{"HOME=/home/dev", "PATH=/home/dev/.local/bin:/usr/bin", "CLAUDECODE=1"}, loginErr
 		}}
-		n := startWith(t, &fakeObserver{auths: []harness.Auth{{}}}, Options{Runtime: rt, Served: served})
+		obs := &fakeObserver{auths: []harness.Auth{{}}}
+		n := startWith(t, obs, Options{Runtime: rt, Served: served})
+		if want := []string{"HOME=/home/dev", "PATH=/home/dev/.local/bin:/usr/bin", "CLAUDECODE=1"}; !slices.Equal(obs.authEnv, want) {
+			t.Errorf("asked about its sign-in in %q, want the login shell's %q", obs.authEnv, want)
+		}
+		reads = 0
 		dir := t.TempDir()
 		spec := node.RunSpec{ID: "r-1", Harness: "claude", Dir: dir, Env: []string{"MAC_ONLY=1", "PATH=/opt/homebrew/bin"}}
 		start := func(spec node.RunSpec) error {
@@ -354,18 +362,28 @@ func TestAHarnessInstalledSince(t *testing.T) {
 }
 
 // A login shell that couldn't be read once, as while a machine boots, is read
-// again in a minute.
+// again in a minute, the log saying it was the shell that failed, and how, not
+// what it printed.
 func TestALoginShellReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		oc := &connecting{installed: true, accounts: harness.Accounts{Models: true}}
-		srv, reads := served(nil), 0
+		srv, booted := served(nil), time.Now().Add(time.Second)
 		srv.LoginEnv = func(context.Context) ([]string, error) {
-			if reads++; reads == 1 {
-				return nil, errors.New("your shell took over 5s")
+			if time.Now().Before(booted) {
+				return nil, fmt.Errorf("start your login shell, /bin/sh: %w", &procutil.ExitError{Code: 1, Stderr: "PLANTED"})
 			}
 			return loginEnv, nil
 		}
-		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}, oc, Options{Runtime: &fakeRuntime{}, Served: srv})
+		var mu sync.Mutex
+		var log bytes.Buffer
+		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}, oc, Options{
+			Runtime: &fakeRuntime{}, Served: srv, Log: slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		})
+		mu.Lock()
+		if said := log.String(); !strings.Contains(said, `err="read the login shell's environment: exit status 1"`) || strings.Contains(said, "PLANTED") {
+			t.Errorf("the log:\n%s", said)
+		}
+		mu.Unlock()
 		if h := n.Snapshot().Health.Harness(model.HarnessOpenCode); h.SignedIn != nil {
 			t.Errorf("no login shell yet: %+v", h)
 		}

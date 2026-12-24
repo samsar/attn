@@ -40,9 +40,9 @@ const (
 	enoughDisk   = 1 << 30
 	// toolWait bounds asking git its version.
 	toolWait = 5 * time.Second
-	// openCodeWait bounds all that is asked of OpenCode, so that a slow one
-	// never costs the Mac the rest of what the doctor says.
-	openCodeWait = 15 * time.Second
+	// harnessWait bounds all that is asked of a harness, each beside the others,
+	// so that a slow one never costs the Mac the rest of what the doctor says.
+	harnessWait = 15 * time.Second
 )
 
 func newNodeDoctorCmd(d deps) *cobra.Command {
@@ -62,9 +62,10 @@ need 3.7), Claude and whether it is signed in, attn's hooks in its
 settings, git, free space in your home, how systemd keeps the node, and
 OpenCode, where it is there: its version, the accounts connected in it,
 and attn's plugin in its config. --with adds another harness, by its id:
-where it is, and how attn's hooks stand in it; one attn here doesn't know
-is passed over. attn doctor --host runs it over ssh; --host names the
-host as the Mac does, for the commands it says to run there. --json answers in JSON. It changes nothing outside attn's home,
+where it is, whether it is signed in, and how attn's hooks stand in it;
+one attn here doesn't know is passed over. attn doctor --host runs it over
+ssh; --host names the host as the Mac does, for the commands it says to
+run there. --json answers in JSON. It changes nothing outside attn's home,
 where it unpacks attn's own tmux if the host needs it, and refuses on a
 Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
@@ -141,7 +142,7 @@ type hostLook struct {
 	// with are the harnesses it was asked of beside those a doctor always says
 	// (hostinstall.OwnFields), and others those of them attn has no checks for.
 	with   []string
-	others []model.HostHarness
+	others []otherLook
 }
 
 // openCodeLook is OpenCode on the host: whether attn runs its agents here,
@@ -182,16 +183,29 @@ func lookAtHost(ctx context.Context, h home.Home, host string, with []string) ho
 	if in.env == nil {
 		in.env = os.Environ()
 	}
+	var others []harness.Kind
 	var looking sync.WaitGroup
 	for _, k := range adapter.Kinds {
 		look := harnessChecks[k.ID].look
 		switch {
 		case !asked(with, k.ID):
 		case look != nil:
-			looking.Go(func() { look(ctx, h, in, &l) })
+			looking.Go(func() {
+				ctx, cancel := context.WithTimeout(ctx, harnessWait)
+				defer cancel()
+				look(ctx, h, in, &l)
+			})
 		default:
-			l.others = append(l.others, lookAtOther(h, in, k))
+			others = append(others, k)
 		}
+	}
+	l.others = make([]otherLook, len(others))
+	for i, k := range others {
+		looking.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, harnessWait)
+			defer cancel()
+			l.others[i] = lookAtOther(ctx, h, in, k)
+		})
 	}
 	l.tmux = tmux.New(h.Tmux(), tmux.Options{Env: l.env, Homebrew: []string{},
 		LookPaths: func(file string) []string { return tmux.OnPath(l.path, file) }}).Candidates(ctx)
@@ -235,7 +249,7 @@ func (l hostLook) openCodeFinding() finding {
 	v, accounts := pass, model.HostAccounts{Count: o.accounts.Count, To: o.accounts.To}.Words()
 	switch {
 	case o.accountsErr != nil:
-		v, accounts = warn, fmt.Sprintf("attn can't tell what it has connected: %v", o.accountsErr)
+		v, accounts = warn, "attn can't tell what it has connected: "+harness.WhyUnknown(o.accountsErr)
 	case !o.accounts.Models:
 		v, accounts = warn, fmt.Sprintf("%s, and no model to run: %s connects one", accounts, l.fix("attn host signin", "--harness opencode"))
 	}
@@ -322,13 +336,11 @@ func (l hostLook) claudeFinding() finding {
 	}
 	switch {
 	case l.authErr != nil:
-		return finding{warn, "claude", fmt.Sprintf("%s; attn can't tell whether it is signed in: %v", where, l.authErr)}
+		return finding{warn, "claude", where + "; " + cantTellSignIn(l.authErr)}
 	case !l.auth.SignedIn:
 		return finding{fail, "claude", fmt.Sprintf("%s, not signed in: %s signs it in", where, l.fix("attn host signin", ""))}
-	case l.auth.Method != "":
-		return finding{pass, "claude", fmt.Sprintf("%s, signed in (%s)", where, l.auth.Method)}
 	}
-	return finding{pass, "claude", where + ", signed in"}
+	return finding{pass, "claude", where + ", " + signedInWords(l.auth)}
 }
 
 func (l hostLook) gitFinding() finding {

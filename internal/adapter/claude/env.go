@@ -17,9 +17,10 @@ const (
 
 // Kind is Claude Code as attn knows it whether or not one runs.
 var Kind = harness.Kind{
-	ID:    ID,
-	Env:   harness.Env{Places: []string{homeEnv}, Session: SessionVar},
-	Hooks: settingsHooks{},
+	ID:     ID,
+	Env:    harness.Env{Places: []string{homeEnv}, Session: SessionVar},
+	Hooks:  settingsHooks{},
+	SignIn: harness.SignIn{Args: []string{"auth", "login"}, Check: AuthOf},
 }
 
 // homeEnv names Claude's config directory, ~/.claude where it is unset.

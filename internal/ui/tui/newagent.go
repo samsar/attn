@@ -295,11 +295,11 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	if host := m.keyChanged(); host != "" {
 		return m.checkKey(host)
 	}
-	if why := cmp.Or(r.notHeld(), cantStartOn(r.Host)); why != "" {
+	if why := cmp.Or(r.notHeld(), m.cantStartOn(r.Host)); why != "" {
 		m.addToast(toastErr, "No agent can start on "+r.Name+": "+why)
 		return m, nil
 	}
-	harness := toSignIn(r.Host)
+	harness := m.toSignIn(r.Host)
 	if harness == "" {
 		return m.newAgentOn(r.Name)
 	}
