@@ -1,15 +1,19 @@
 package stats
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/model/modeltest"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
@@ -522,11 +526,11 @@ func TestUsage(t *testing.T) {
 	reset := at(1, 15, 0)
 	err := f.db.Write(ctx, func(tx store.Tx) error {
 		for _, s := range []store.UsageSample{
-			{Harness: "claude", Window: store.WindowFiveHour, ReportedAt: at(1, 11, 0), UsedPercent: 30, ResetsAt: reset.Add(-950 * time.Millisecond)},
-			{Harness: "claude", Window: store.WindowFiveHour, ReportedAt: at(1, 14, 0), UsedPercent: 80, ResetsAt: reset.Add(-940 * time.Millisecond)},
-			{Harness: "claude", Window: store.WindowFiveHour, ReportedAt: at(1, 16, 0), UsedPercent: 5, ResetsAt: at(1, 20, 0)},
-			{Harness: "claude", Window: store.WindowSevenDay, ReportedAt: at(1, 16, 0), UsedPercent: 41, ResetsAt: at(5, 0, 0)},
-			{Harness: "claude", Window: store.WindowFiveHour, ReportedAt: at(3, 9, 0), UsedPercent: 12, ResetsAt: at(3, 13, 0)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: at(1, 11, 0), UsedPercent: 30, ResetsAt: reset.Add(-950 * time.Millisecond)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: at(1, 14, 0), UsedPercent: 80, ResetsAt: reset.Add(-940 * time.Millisecond)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: at(1, 16, 0), UsedPercent: 5, ResetsAt: at(1, 20, 0)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "seven_day", Minutes: 10080, ReportedAt: at(1, 16, 0), UsedPercent: 41, ResetsAt: at(5, 0, 0)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: at(3, 9, 0), UsedPercent: 12, ResetsAt: at(3, 13, 0)},
 		} {
 			if err := tx.PutUsageSample(s); err != nil {
 				return err
@@ -541,8 +545,16 @@ func TestUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "[{2026-10-06 five_hour 80 5 3} {2026-10-06 seven_day 41 41 1} {2026-10-08 five_hour 12 12 1}]"; fmt.Sprint(got.Rows) != want {
-		t.Errorf("rows %v\nwant %s", got.Rows, want)
+	claude := func(window string, minutes int) model.UsageKeys {
+		return model.UsageKeys{Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: window, Minutes: minutes}
+	}
+	want := []model.UsageDay{
+		{Day: "2026-10-06", UsageKeys: claude("five_hour", 300), Peak: 80, Last: 5, Samples: 3},
+		{Day: "2026-10-06", UsageKeys: claude("seven_day", 10080), Peak: 41, Last: 41, Samples: 1},
+		{Day: "2026-10-08", UsageKeys: claude("five_hour", 300), Peak: 12, Last: 12, Samples: 1},
+	}
+	if !slices.Equal(got.Rows, want) {
+		t.Errorf("rows %+v\nwant %+v", got.Rows, want)
 	}
 	if len(got.Resets) != 2 || !got.Resets[0].ResetsAt.Equal(reset) || got.Resets[0].Peak != 80 || got.Resets[0].Samples != 2 || !got.Resets[1].ResetsAt.Equal(at(1, 20, 0)) {
 		t.Errorf("resets %+v", got.Resets)
@@ -550,9 +562,206 @@ func TestUsage(t *testing.T) {
 	if len(got.Samples) != 0 || !slices.Equal(got.MissingDays, []string{"2026-10-05", "2026-10-07"}) || got.By == nil {
 		t.Errorf("samples %+v, missing %v", got.Samples, got.MissingDays)
 	}
+	if len(got.Notes) != 2 || !strings.Contains(got.Notes[1], "the Claude config directory") {
+		t.Errorf("notes %q, want Claude's own", got.Notes)
+	}
 	two, err := f.s.Usage(ctx, q("2026-10-06", "2026-10-07"))
 	if err != nil || len(two.Samples) != 4 {
 		t.Errorf("2 days: %d samples, %v; want each of the 4", len(two.Samples), err)
+	}
+}
+
+// Every window of every account is its own series: of two harnesses naming
+// theirs alike, of two homes of one harness, on a host, in another limit and
+// of one length in one limit. One whose length changes begins another, within
+// a day and back again too; a sample that doesn't say how long it is carries
+// on. A window that says no reset has none.
+func TestUsageSeries(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	put := func(s store.UsageSample) {
+		t.Helper()
+		s.Host, s.Limit = cmp.Or(s.Host, model.HostLocal), cmp.Or(s.Limit, "main")
+		if err := f.db.Write(ctx, func(tx store.Tx) error { return tx.PutUsageSample(s) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, minutes := range []int{0, 300, 0, 10080, 0, 300} {
+		put(store.UsageSample{Harness: "a", ConfigDir: "/a", Window: "primary", Minutes: minutes, ReportedAt: at(1, 9+i, 0), UsedPercent: float64(10 * (i + 1))})
+	}
+	reset := at(1, 12, 0)
+	put(store.UsageSample{Harness: "a", ConfigDir: "/a", Window: "secondary", Minutes: 10080, ReportedAt: at(1, 9, 0), UsedPercent: 1, ResetsAt: reset})
+	put(store.UsageSample{Harness: "a", ConfigDir: "/a", Window: "tertiary", Minutes: 10080, ReportedAt: at(1, 9, 0), UsedPercent: 2, ResetsAt: reset})
+	put(store.UsageSample{Harness: "a", ConfigDir: "/a", Limit: "other", Window: "primary", ReportedAt: at(1, 9, 0), UsedPercent: 3})
+	put(store.UsageSample{Harness: "a", ConfigDir: "/a2", Window: "primary", Minutes: 300, ReportedAt: at(1, 9, 0), UsedPercent: 4})
+	put(store.UsageSample{Harness: "b", ConfigDir: "/a", Window: "primary", Minutes: 300, ReportedAt: at(1, 9, 0), UsedPercent: 5})
+	put(store.UsageSample{Host: "box", Harness: "a", ConfigDir: "/a", Window: "primary", Minutes: 300, ReportedAt: at(1, 9, 0), UsedPercent: 104.5})
+
+	got, err := f.s.Usage(ctx, q("2026-10-06", "2026-10-06"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := func(k model.UsageKeys) string {
+		return fmt.Sprintf("%s|%s|%s|%s|%s|%d", k.Host, k.Harness, k.ConfigDir, k.Limit, k.Window, k.Minutes)
+	}
+	rows := make([]string, 0, len(got.Rows))
+	for _, r := range got.Rows {
+		rows = append(rows, fmt.Sprintf("%s: %v %v %d", words(r.UsageKeys), r.Peak, r.Last, r.Samples))
+	}
+	want := []string{
+		"|a|/a|main|primary|300: 30 30 3",
+		"|a|/a|main|primary|10080: 50 50 2",
+		"|a|/a|main|primary|300: 60 60 1",
+		"|a|/a|main|secondary|10080: 1 1 1",
+		"|a|/a|main|tertiary|10080: 2 2 1",
+		"|a|/a|other|primary|0: 3 3 1",
+		"|a|/a2|main|primary|300: 4 4 1",
+		"|b|/a|main|primary|300: 5 5 1",
+		"box|a|/a|main|primary|300: 104.5 104.5 1",
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+	}
+	resets := make([]string, 0, len(got.Resets))
+	for _, r := range got.Resets {
+		resets = append(resets, fmt.Sprintf("%s: %v %d %v", words(r.UsageKeys), r.Peak, r.Samples, r.ResetsAt.Equal(reset)))
+	}
+	if want := []string{"|a|/a|main|secondary|10080: 1 1 true", "|a|/a|main|tertiary|10080: 2 1 true"}; !slices.Equal(resets, want) {
+		t.Errorf("resets %q, want %q", resets, want)
+	}
+	if len(got.Samples) != 12 {
+		t.Fatalf("%d samples, want 12", len(got.Samples))
+	}
+	i := slices.IndexFunc(got.Samples, func(s model.UsageSample) bool {
+		return s.Host == "" && s.Harness == "a" && s.ConfigDir == "/a" && s.Limit == "main" && s.Window == "primary"
+	})
+	b, err := json.Marshal(got.Samples[i])
+	if want := `,"harness":"a","config_dir":"/a","limit":"main","window":"primary","minutes":300,"used_percent":10}`; err != nil || !strings.HasSuffix(string(b), want) {
+		t.Errorf("a sample that says no reset: %s, %v\nwant …%s", b, err, want)
+	}
+	if strings.Contains(strings.Join(got.Notes, " "), "Claude") {
+		t.Errorf("notes of other harnesses' accounts name Claude: %q", got.Notes)
+	}
+}
+
+// An answer lists maxListed samples and resets at most, and a note says how
+// many older ones it doesn't; the rows count every sample. A harness sampled
+// often takes none of another's place.
+func TestUsageCapped(t *testing.T) {
+	f := newFixture(t)
+	const quiet = 5
+	err := f.db.Write(t.Context(), func(tx store.Tx) error {
+		put := func(harness string, i int) error {
+			return tx.PutUsageSample(store.UsageSample{
+				Host: "local", Harness: harness, ConfigDir: "/c", Limit: "main", Window: "five_hour", Minutes: 300,
+				ReportedAt: at(1, 9, 0).Add(time.Duration(i) * time.Second), UsedPercent: float64(i), ResetsAt: at(0, 0, 0).Add(time.Duration(i) * time.Minute),
+			})
+		}
+		for i := range maxListed {
+			if err := put("busy", i); err != nil {
+				return err
+			}
+			if i < quiet {
+				if err := put("claude", i); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.Usage(t.Context(), q("2026-10-05", "2026-10-06"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples, resets := map[string][]float64{}, map[string][]float64{}
+	for _, sm := range got.Samples {
+		samples[sm.Harness] = append(samples[sm.Harness], sm.UsedPercent)
+	}
+	for _, r := range got.Resets {
+		resets[r.Harness] = append(resets[r.Harness], r.Peak)
+	}
+	for what, by := range map[string]map[string][]float64{"samples": samples, "resets": resets} {
+		if c, b := by["claude"], by["busy"]; len(c) != quiet || len(b) != maxListed-quiet || b[0] != quiet || b[len(b)-1] != maxListed-1 {
+			t.Errorf("%s: %d of Claude's and %d of the busy harness's, from %g on", what, len(c), len(b), b[0])
+		}
+	}
+	if got.Rows[0].Samples != maxListed || got.Rows[1].Samples != quiet {
+		t.Errorf("rows %+v", got.Rows)
+	}
+	want := append(slices.Clone(anyUsageNotes), "resets holds each window's newest 1995: the 5 before them are left out.",
+		"samples holds each window's newest 1995: the 5 before them are in the rows' numbers alone.")
+	if !slices.Equal(got.Notes, want) {
+		t.Errorf("notes %q\nwant %q", got.Notes, want)
+	}
+	if again, err := f.s.Usage(t.Context(), q("2026-10-07", "2026-10-07")); err != nil || !slices.Equal(again.Notes, anyUsageNotes) {
+		t.Errorf("the next answer's notes %q, %v", again.Notes, err)
+	}
+}
+
+// Windows with few leave their share to those with many, which share it
+// evenly; one whose length changed is one window.
+func TestNewest(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		have, keeps []int // by window
+		each        int
+	}{
+		{"all there is room for", []int{maxListed - 1, 1}, []int{maxListed - 1, 1}, maxListed},
+		{"one too many", []int{maxListed + 1}, []int{maxListed}, maxListed},
+		{"two with many and two with few", []int{5000, 3, 4000, 0, 17}, []int{990, 3, 990, 0, 17}, 990},
+		{"all with many", []int{3000, 3000, 3000}, []int{666, 666, 666}, 666},
+	} {
+		var list []model.UsageKeys
+		left := slices.Clone(tt.have)
+		for more := true; more; {
+			more = false
+			for w := range left {
+				if left[w] > 0 {
+					left[w]--
+					more = true
+					list = append(list, model.UsageKeys{Window: strconv.Itoa(w), Minutes: 1 + left[w]%2})
+				}
+			}
+		}
+		kept, each, older := newest(list, func(k model.UsageKeys) model.UsageKeys { return k })
+		got := make([]int, len(tt.have))
+		for _, k := range kept {
+			w, err := strconv.Atoi(k.Window)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[w]++
+		}
+		if !slices.Equal(got, tt.keeps) || each != tt.each || older != len(list)-len(kept) {
+			t.Errorf("%s: kept %v, %d each, %d left out; want %v, %d each", tt.name, got, each, older, tt.keeps, tt.each)
+		}
+	}
+}
+
+// The notes are a harness's own where one account of its is the only one, and
+// any harness's where it has none, for several accounts, and for no sample.
+func TestUsageNotes(t *testing.T) {
+	sample := func(harness, dir string) store.UsageSample {
+		return store.UsageSample{Harness: harness, ConfigDir: dir}
+	}
+	for _, tt := range []struct {
+		name    string
+		samples []store.UsageSample
+		says    string // in the second note
+	}{
+		{"none", nil, anyUsageNotes[1]},
+		{"Claude's", []store.UsageSample{sample("claude", "/c"), sample("claude", "/c")}, "One account: the Claude config directory attn follows."},
+		{"a third harness's", []store.UsageSample{sample(modeltest.Meridian, "/m"), sample(modeltest.Meridian, "/m")}, "One account: Meridian's own."},
+		{"one with no notes of its own", []store.UsageSample{sample("other", "/o")}, anyUsageNotes[1]},
+		{"Claude's and a third's", []store.UsageSample{sample("claude", "/c"), sample(modeltest.Meridian, "/m")}, anyUsageNotes[1]},
+		{"two of Claude's", []store.UsageSample{sample("claude", "/c"), sample("claude", "/c2")}, anyUsageNotes[1]},
+	} {
+		if got := notesFor(usageSeriesOf(tt.samples)); len(got) != 2 || got[1] != tt.says {
+			t.Errorf("%s: notes %q, want the second %q", tt.name, got, tt.says)
+		}
 	}
 }
 

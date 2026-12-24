@@ -1,9 +1,13 @@
 package local
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
@@ -11,148 +15,275 @@ import (
 	"github.com/samsar/attn/internal/textutil"
 )
 
-// The account's usage comes from the harness's own record (Claude's global
-// config file), reread whenever it changes; the node keeps the last good
-// read. Claude rewrites the file often, so a failed read (caught mid-write)
-// is retried at the next observation.
+// A harness account's usage comes from what the harness itself holds
+// (Claude's global config file), read whenever it changes; the node keeps
+// the last good read. Claude rewrites its file often, so a failed read
+// (caught mid-write) is retried at the next observation.
 //
-// Claude fetches usage only when asked (/usage), so while a board is open
-// the node has the harness refresh a record older than refreshEvery, and
-// at once one whose window has reset since the last refresh.
+// A harness fetches its usage only when asked (Claude's /usage), so while a
+// board is open the node has each one that can refresh usage older than
+// refreshEvery, and at once one whose window has reset since its last
+// refresh.
 
-// refreshEvery is how old the usage record may grow while a board is
-// open, and the least time between refreshes started for age.
-const refreshEvery = model.UsageRefreshEvery
+const (
+	// refreshEvery is how old a harness's usage may grow while a board is
+	// open, and the least time between its refreshes started for age.
+	refreshEvery = model.UsageRefreshEvery
+	// refreshTimeout ends a refresh its adapter's own bound didn't, and
+	// refreshGrace is how long one may then take to end before the node
+	// leaves it behind.
+	refreshTimeout = time.Minute
+	refreshGrace   = 5 * time.Second
+	// resetEvery is the least time between a refresh and one begun for a
+	// reset, whatever the harness says of its usage.
+	resetEvery = time.Minute
+)
 
-// watchUsage rereads the usage record if it changed since the last good
-// read. A deleted record clears the numbers; any other failed read keeps
-// them. Callers don't hold mu.
-func (n *Node) watchUsage() {
-	if n.metered == nil {
-		return
+// Bounds on what a harness calls its limits, and how many it has.
+const (
+	maxLimits         = 8
+	maxWindows        = 4
+	maxLimitNameRunes = 40
+	maxLimitIDRunes   = 64
+)
+
+// meter is the node's view of the usage of one harness's account. The
+// node's mu guards usage, source and the refresh's state; the adapter's
+// methods are safe to call from any goroutine.
+type meter struct {
+	harness   string
+	configDir string
+	metered   harness.Metered
+	refreshes harness.Refreshes // nil for a harness that only reads
+	// reads serializes the loop's reads with a refresh's.
+	reads sync.Mutex
+
+	usage  harness.Usage
+	source model.UsageSource
+	// refreshing says a refresh runs, begun at refreshStarted;
+	// refreshFailing that the last one didn't renew the usage.
+	refreshing     bool
+	refreshStarted time.Time
+	refreshFailing bool
+}
+
+// newMeter returns h's meter, or nil for a harness that meters nothing.
+func newMeter(h harness.Harness) *meter {
+	metered, ok := h.(harness.Metered)
+	if !ok {
+		return nil
 	}
-	n.usageReads.Lock()
-	defer n.usageReads.Unlock()
-	u, fresh, err := n.metered.ReadUsage()
+	m := &meter{harness: h.ID(), metered: metered, source: model.UsageSource{File: metered.UsageFile()}}
+	m.refreshes, _ = h.(harness.Refreshes)
+	if homed, ok := h.(harness.Homed); ok {
+		m.configDir = homed.ConfigDir()
+	}
+	return m
+}
+
+// meters returns the meter of each harness that has one, in registry order.
+func (n *Node) meters() []*meter {
+	var out []*meter
+	for _, w := range n.watches {
+		if w.meter != nil {
+			out = append(out, w.meter)
+		}
+	}
+	return out
+}
+
+// watchUsage reads each harness's usage. Callers don't hold mu.
+func (n *Node) watchUsage() {
+	for _, m := range n.meters() {
+		n.readUsage(m)
+	}
+}
+
+// readUsage rereads what m's harness holds of its usage if that changed
+// since the last good read. A record that is gone clears the numbers; any
+// other failed read keeps them. Callers don't hold mu.
+func (n *Node) readUsage(m *meter) {
+	m.reads.Lock()
+	defer m.reads.Unlock()
+	u, fresh, err := m.metered.ReadUsage()
 	if err == nil && !fresh {
 		return
 	}
+	u.Limits = tidyLimits(u.Limits)
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	src := &n.usageSource
 	if err != nil {
-		src.Error = textutil.Clean(err.Error(), maxErrorRunes)
-		if errors.Is(err, fs.ErrNotExist) {
-			n.usage, src.Cache, src.FetchedAt = harness.Usage{}, "", time.Time{}
+		m.source.Error = textutil.Clean(err.Error(), maxErrorRunes)
+		if errors.Is(err, fs.ErrNotExist) || m.usage.State == "" {
+			m.usage = harness.Usage{Limits: u.Limits}
+			m.source.Cache, m.source.FetchedAt = "", time.Time{}
 		}
 		return
 	}
-	n.usage = u
-	src.Cache, src.FetchedAt, src.Error = u.State, u.FetchedAt, ""
+	m.usage = u
+	m.source.Cache, m.source.FetchedAt, m.source.Error = u.State, u.FetchedAt, ""
 }
 
-// refreshUsageIfDue starts a refresh of the usage record when one is due,
-// without waiting for it. Callers don't hold mu.
+// tidyLimits returns limits as attn serves them, whatever the harness wrote:
+// a bounded number of them, their names safe to draw, each window's number
+// and times ones JSON can carry, windows in order of length with those of
+// unknown length last.
+func tidyLimits(limits []model.UsageLimit) []model.UsageLimit {
+	out := slices.Clone(limits[:min(len(limits), maxLimits)])
+	for i, l := range out {
+		windows := slices.Clone(l.Windows[:min(len(l.Windows), maxWindows)])
+		for j, w := range windows {
+			if _, ok := w.Used(); !ok {
+				w.UsedPercent = nil
+			}
+			windows[j] = model.LimitWindow{
+				Slot: textutil.Clean(w.Slot, maxLimitIDRunes), Minutes: max(w.Minutes, 0), UsedPercent: w.UsedPercent, ResetsAt: tidyTime(w.ResetsAt),
+			}
+		}
+		slices.SortStableFunc(windows, func(a, b model.LimitWindow) int {
+			if (a.Minutes == 0) != (b.Minutes == 0) {
+				return cmp.Compare(b.Minutes, a.Minutes)
+			}
+			return cmp.Compare(a.Minutes, b.Minutes)
+		})
+		out[i] = model.UsageLimit{
+			ID: textutil.Clean(l.ID, maxLimitIDRunes), Name: textutil.Clean(l.Name, maxLimitNameRunes), ReportedAt: tidyTime(l.ReportedAt), Windows: windows,
+		}
+	}
+	return out
+}
+
+// tidyTime is t, or no time for one too far off to write as JSON: seconds
+// read as milliseconds, say.
+func tidyTime(t time.Time) time.Time {
+	if y := t.UTC().Year(); y < 1 || y > 9999 {
+		return time.Time{}
+	}
+	return t
+}
+
+// refreshUsageIfDue starts a refresh of each harness's usage that is due
+// one, without waiting for any. Callers don't hold mu.
 func (n *Node) refreshUsageIfDue(ctx context.Context) {
 	now := time.Now()
 	n.mu.Lock()
-	due := n.refreshDue(now)
-	if due {
-		n.refreshing, n.refreshStarted = true, now
+	defer n.mu.Unlock()
+	if !n.watched || n.served != nil {
+		return
 	}
-	n.mu.Unlock()
-	if due {
-		n.refreshes.Go(func() { n.refreshUsage(ctx, now) })
+	for _, m := range n.meters() {
+		if m.refreshDue(now) {
+			m.refreshing, m.refreshStarted = true, now
+			n.refreshes.Go(func() { n.refreshUsage(ctx, m, now) })
+		}
 	}
 }
 
-// refreshDue reports whether to have the harness fetch usage at now: a
-// board is open, no refresh runs, and either a window reset since the last
-// refresh began, or no refresh began within refreshEvery and the record is
-// stale or not the signed-in account's. With no account signed in, or no
-// record read yet, a fetch can't help. Callers hold mu.
-func (n *Node) refreshDue(now time.Time) bool {
-	if n.metered == nil || !n.watched || n.refreshing || n.served != nil {
+// refreshDue reports whether, with a board open, to have the harness fetch
+// its usage at now: no refresh runs, and either a window reset since the
+// last refresh began, or no refresh began within refreshEvery and the usage
+// is stale or not the signed-in account's. With nothing read yet, or no
+// account signed in, a fetch can't help a harness whose file will show when
+// that changes; one with no such file learns it only by fetching. Callers
+// hold the node's mu.
+func (m *meter) refreshDue(now time.Time) bool {
+	if m.refreshes == nil || m.refreshing {
 		return false
 	}
-	recent := !n.refreshStarted.IsZero() && now.Sub(n.refreshStarted) < refreshEvery
-	switch n.usage.State {
+	recent := !m.refreshStarted.IsZero() && now.Sub(m.refreshStarted) < refreshEvery
+	switch m.usage.State {
 	case model.UsageCached:
-		return n.resetSinceRefresh(now) || (!recent && now.Sub(n.usage.FetchedAt) >= refreshEvery)
+		return m.resetSinceRefresh(now) || (!recent && now.Sub(m.usage.FetchedAt) >= refreshEvery)
 	case model.UsageNotCached, model.UsageOtherAccount:
 		return !recent
 	case model.UsageNoAccount:
-		return false
 	}
-	return false // the file not read yet
+	return m.source.File == "" && !recent
 }
 
 // resetSinceRefresh reports whether a usage window reset after the last
 // refresh began, so only a fetch can bring the new window's number. Within
 // RefetchesAfter of its last fetch the harness answers from its record, so
-// a refresh then brings nothing new. Callers hold mu.
-func (n *Node) resetSinceRefresh(now time.Time) bool {
-	if now.Sub(n.usage.FetchedAt) < n.metered.RefetchesAfter() {
+// a refresh then brings nothing new. Nor is one worth starting within
+// resetEvery of the last: a harness could say that an idle window resets
+// now, every time. A window that doesn't say when it resets never counts: no
+// fetch would settle it. Callers hold the node's mu.
+func (m *meter) resetSinceRefresh(now time.Time) bool {
+	if now.Sub(m.usage.FetchedAt) < m.refreshes.RefetchesAfter() || now.Sub(m.refreshStarted) < resetEvery {
 		return false
 	}
-	for _, w := range []*model.UsageWindow{n.usage.FiveHour, n.usage.SevenDay} {
-		if w != nil && !now.Before(w.ResetsAt) && w.ResetsAt.After(n.refreshStarted) {
-			return true
+	for _, l := range m.usage.Limits {
+		for _, w := range l.Windows {
+			if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) && w.ResetsAt.After(m.refreshStarted) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// refreshUsage has the harness fetch usage, rereads the record, and notes
+// refreshUsage has m's harness fetch its usage, rereads it, and notes
 // whether the refresh begun at started renewed it: fetched since, or just
-// before, within RefetchesAfter. A refresh cut short by shutdown records
-// nothing.
-func (n *Node) refreshUsage(ctx context.Context, started time.Time) {
-	err := n.metered.RefreshUsage(ctx)
+// before, within RefetchesAfter, or found no account signed in. A refresh cut
+// short by shutdown records nothing.
+func (n *Node) refreshUsage(ctx context.Context, m *meter, started time.Time) {
+	err := fetchUsage(ctx, m.refreshes)
 	if ctx.Err() != nil {
 		return
 	}
-	if err == nil {
-		n.watchUsage()
-	}
+	n.readUsage(m)
 	n.mu.Lock()
-	if err == nil && (n.usage.State != model.UsageCached || n.usage.FetchedAt.Before(started.Add(-n.metered.RefetchesAfter()))) {
+	renewed := m.usage.State == model.UsageCached && !m.usage.FetchedAt.Before(started.Add(-m.refreshes.RefetchesAfter()))
+	if err == nil && !renewed && m.usage.State != model.UsageNoAccount {
 		err = errNotRenewed
 	}
-	src := &n.usageSource
-	src.RefreshedAt, src.RefreshError = time.Now(), ""
+	m.source.RefreshedAt, m.source.RefreshError = time.Now(), ""
 	if err != nil {
-		src.RefreshError = firstLine(err.Error())
+		m.source.RefreshError = firstLine(err.Error())
 	}
-	failing := n.refreshFailing
-	n.refreshing, n.refreshFailing = false, err != nil
+	failing := m.refreshFailing
+	m.refreshing, m.refreshFailing = false, err != nil
 	n.mu.Unlock()
 	switch {
 	case err != nil && !failing:
-		n.log.Warn("refreshing Claude's usage cache failed", "err", err)
+		n.log.Warn("refreshing a harness's usage failed", "harness", m.harness, "err", err)
 	case err == nil && failing:
-		n.log.Info("refreshing Claude's usage cache works again")
+		n.log.Info("refreshing a harness's usage works again", "harness", m.harness)
 	}
 	signal(n.changed)
 }
 
-// errNotRenewed means Claude ran /usage but left its usage cache as it was.
-var errNotRenewed = errors.New("claude -p /usage left the usage cache as it was")
+// errNotRenewed means a harness fetched its usage and holds none newer.
+var errNotRenewed = errors.New("the fetch brought no newer usage")
 
-// usageAt is the metered account's usage windows at now, leaving out those
-// already reset, whose number is over. Callers hold mu.
+// fetchUsage has r fetch, within refreshTimeout. A fetch that goes on even
+// once canceled is left behind, so it holds up neither the harness's next
+// refresh nor the daemon's shutdown.
+func fetchUsage(ctx context.Context, r harness.Refreshes) error {
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.RefreshUsage(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(refreshGrace):
+		return fmt.Errorf("the fetch is still running after %s", refreshTimeout)
+	}
+}
+
+// usageAt is each metered account's usage at now, in registry order.
+// Callers hold mu.
 func (n *Node) usageAt(now time.Time) []model.AccountUsage {
-	if n.metered == nil {
-		return nil
+	meters := n.meters()
+	out := make([]model.AccountUsage, 0, len(meters))
+	for _, m := range meters {
+		out = append(out, model.AccountUsage{Harness: m.harness, ConfigDir: m.configDir, Limits: m.usage.Limits}.At(now))
 	}
-	u := model.AccountUsage{Harness: n.meteredID}
-	if w := n.usage.FiveHour; w != nil && now.Before(w.ResetsAt) {
-		c := *w
-		u.FiveHour = &c
-	}
-	if w := n.usage.SevenDay; w != nil && now.Before(w.ResetsAt) {
-		c := *w
-		u.SevenDay = &c
-	}
-	return []model.AccountUsage{u}
+	return out
 }

@@ -1,9 +1,13 @@
 package sqlite
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -77,7 +81,10 @@ func TestUsageSamples(t *testing.T) {
 	db := openTest(t, upTo(t, latest(t))).DB
 	ctx := t.Context()
 	sample := func(window string, at time.Time, used float64) store.UsageSample {
-		return store.UsageSample{Harness: "claude", ConfigDir: "/Users/test/.claude", Window: window, ReportedAt: at, UsedPercent: used, ResetsAt: at.Add(time.Hour)}
+		return store.UsageSample{
+			Host: "local", Harness: "claude", ConfigDir: "/Users/test/.claude", Limit: "claude", Window: window, Minutes: 300,
+			ReportedAt: at, UsedPercent: used, ResetsAt: at.Add(time.Hour),
+		}
 	}
 	write := func(samples ...store.UsageSample) {
 		t.Helper()
@@ -93,8 +100,9 @@ func TestUsageSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(sample(store.WindowFiveHour, t0, 10), sample(store.WindowSevenDay, t0, 40))
-	write(sample(store.WindowFiveHour, t0, 99), sample(store.WindowFiveHour, t0.Add(10*time.Minute), 12))
+	first := sample("five_hour", t0, 10)
+	write(first, sample("seven_day", t0, 40))
+	write(sample("five_hour", t0, 99), sample("five_hour", t0.Add(10*time.Minute), 12))
 	got, err := db.UsageSamples(ctx, t0, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -106,12 +114,156 @@ func TestUsageSamples(t *testing.T) {
 	if want := []float64{10, 40, 12}; !slices.Equal(used, want) {
 		t.Errorf("samples %v, want %v", used, want)
 	}
-	if !got[0].ResetsAt.Equal(t0.Add(time.Hour)) || got[0].ConfigDir != "/Users/test/.claude" {
-		t.Errorf("a sample read back: %+v", got[0])
+	if got[0] != first {
+		t.Errorf("a sample read back: %+v, want %+v", got[0], first)
 	}
 	if early, err := db.UsageSamples(ctx, t0.Add(time.Minute), t0.Add(time.Hour)); err != nil || len(early) != 1 {
 		t.Errorf("samples from a minute on: %+v, %v; want the one after", early, err)
 	}
+}
+
+// Samples are kept apart by host, harness, account, limit and window, and
+// one whose harness gave no length or reset time reads back without it,
+// failing nothing written with it.
+func TestUsageSamplesOfAnyHarness(t *testing.T) {
+	db := openTest(t, upTo(t, latest(t))).DB
+	ctx := t.Context()
+	claude := store.UsageSample{
+		Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: t0, UsedPercent: 1, ResetsAt: t0.Add(time.Hour),
+	}
+	want := []store.UsageSample{claude}
+	for i, change := range []func(*store.UsageSample){
+		func(s *store.UsageSample) { s.Host = "box" },
+		func(s *store.UsageSample) { s.Harness = "other" },
+		func(s *store.UsageSample) { s.ConfigDir = "/d" },
+		func(s *store.UsageSample) { s.Limit = "extra" },
+		func(s *store.UsageSample) { s.Window = "primary" },
+		func(s *store.UsageSample) { s.Window, s.Minutes = "of no length", 0 },
+		func(s *store.UsageSample) { s.Window, s.ResetsAt = "of no reset", time.Time{} },
+	} {
+		s := claude
+		s.UsedPercent = float64(i + 2)
+		change(&s)
+		want = append(want, s)
+	}
+	negative := claude
+	negative.Window, negative.Minutes, negative.UsedPercent = "of a negative length", -5, 104.5
+	err := db.Write(ctx, func(tx store.Tx) error {
+		for _, s := range append(slices.Clone(want), negative) {
+			if err := tx.PutUsageSample(s); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	negative.Minutes = 0
+	want = append(want, negative)
+	got, err := db.UsageSamples(ctx, t0, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(got, func(a, b store.UsageSample) int { return cmp.Compare(a.UsedPercent, b.UsedPercent) })
+	if !slices.Equal(got, want) {
+		t.Errorf("samples read back:\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// Migration 024 keeps every sample of Claude's windows with its values, now
+// with its limit and length; migrating down puts back those the old table
+// can hold, and no other harness's.
+func TestMigrateToUsageLimits(t *testing.T) {
+	d := openTest(t, upTo(t, 23))
+	ctx := t.Context()
+	if _, err := d.db.ExecContext(ctx, `INSERT INTO usage_samples VALUES
+		('claude', '/c', 'five_hour', 1000, 12.5, 9000), ('claude', '/c', 'seven_day', 1000, 81, 90000),
+		('claude', '/c', 'five_hour', 2000, 13, 9000), ('claude', '/d', 'five_hour', 1000, 0, 9000)`); err != nil {
+		t.Fatal(err)
+	}
+	const old = `SELECT harness || ' ' || config_dir || ' ' || window || ' ' || reported_at || ' ' || used_percent || ' ' || resets_at
+		FROM usage_samples ORDER BY config_dir, window, reported_at`
+	before := column(t, d.DB, old)
+	db, err := d.reopen(t, upTo(t, 24), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := column(t, db, old); version(t, db) != 24 || len(after) != 4 || !slices.Equal(after, before) {
+		t.Errorf("version %d, samples %q; want 24 and %q", version(t, db), after, before)
+	}
+	added := column(t, db, `SELECT DISTINCT host || ' ' || limit_id || ' ' || window || ' ' || minutes FROM usage_samples ORDER BY window`)
+	if want := []string{"local claude five_hour 300", "local claude seven_day 10080"}; !slices.Equal(added, want) {
+		t.Errorf("what the samples gained: %q, want %q", added, want)
+	}
+
+	if _, err := db.db.ExecContext(ctx, `INSERT INTO usage_samples VALUES
+		('local', 'other', '/c', 'other', 'five_hour', 300, 3000, 50, 9000), ('local', 'claude', '/c', 'extra', 'five_hour', 300, 3000, 50, 9000),
+		('box', 'claude', '/c', 'claude', 'five_hour', 300, 3000, 50, 9000), ('local', 'claude', '/c', 'claude', 'monthly', NULL, 3000, 50, 9000),
+		('local', 'claude', '/c', 'claude', 'seven_day', 10080, 3000, 50, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectSQLite3, db.db, upTo(t, 24))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 23); err != nil {
+		t.Fatal(err)
+	}
+	if back := column(t, db, old); !slices.Equal(back, before) {
+		t.Errorf("migrated down: %q, want %q", back, before)
+	}
+}
+
+// A migration 024 that fails once it has dropped the old table leaves that
+// table, and the version, as they were.
+func TestMigrateToUsageLimitsFailing(t *testing.T) {
+	d := openTest(t, upTo(t, 23))
+	if _, err := d.db.ExecContext(t.Context(), `INSERT INTO usage_samples VALUES ('claude', '/c', 'five_hour', 1000, 12.5, 9000)`); err != nil {
+		t.Fatal(err)
+	}
+	const name, dropped = "024_usage_limits.sql", "DROP TABLE usage_samples;\n"
+	broken := upTo(t, 24)
+	up := string(broken[name].Data)
+	if !strings.Contains(up, dropped) {
+		t.Fatalf("%s doesn't drop the old table where this test breaks it", name)
+	}
+	broken[name] = &fstest.MapFile{Data: []byte(strings.Replace(up, dropped, dropped+"INSERT INTO no_such_table VALUES (1);\n", 1))}
+	if _, err := d.reopen(t, broken, t0); err == nil || !strings.Contains(err.Error(), "no_such_table") {
+		t.Fatalf("the broken migration: %v", err)
+	}
+	db, err := d.reopen(t, upTo(t, 23), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, db, `SELECT window || ' ' || used_percent FROM usage_samples`); version(t, db) != 23 || !slices.Equal(got, []string{"five_hour 12.5"}) {
+		t.Errorf("version %d, samples %q; want 23 and the one there was", version(t, db), got)
+	}
+	if slices.Contains(tableNames(t, db), "usage_samples_new") {
+		t.Error("the failed migration left its new table")
+	}
+}
+
+// column returns the text of a query's one column, row by row.
+func column(t *testing.T, db *DB, query string) []string {
+	t.Helper()
+	rows, err := db.db.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // A file's tokens and the reader's position in it are stored in one write,
@@ -150,7 +302,7 @@ func TestTokens(t *testing.T) {
 		if err := tx.PutTranscriptRead(broken); err != nil {
 			return err
 		}
-		return tx.PutUsageSample(store.UsageSample{Window: "a window there isn't"})
+		return tx.PutUsageSample(store.UsageSample{UsedPercent: math.NaN()})
 	}); err == nil {
 		t.Fatal("a write with a bad sample worked")
 	}
@@ -271,7 +423,7 @@ func TestPruneKeepsStats400Days(t *testing.T) {
 			if err := tx.PutClaudeTotal(store.ClaudeTotal{SessionID: "s-" + day, Process: 1, ReadAt: at}); err != nil {
 				return err
 			}
-			if err := tx.PutUsageSample(store.UsageSample{Window: store.WindowFiveHour, ReportedAt: at, ResetsAt: at}); err != nil {
+			if err := tx.PutUsageSample(store.UsageSample{Window: "five_hour", ReportedAt: at, ResetsAt: at}); err != nil {
 				return err
 			}
 		}

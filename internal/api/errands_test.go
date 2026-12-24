@@ -101,7 +101,7 @@ func TestErrandOnOpening(t *testing.T) {
 func TestErrandsPausedAndOff(t *testing.T) {
 	c := newChiefFixture(t)
 	c.node.mu.Lock()
-	c.node.snap.Usage = []model.AccountUsage{{Harness: "claude", FiveHour: &model.UsageWindow{UsedPercent: 83, ResetsAt: testNow.Add(time.Hour)}}}
+	c.node.snap.Usage = []model.AccountUsage{claudeUsage(83)}
 	c.node.mu.Unlock()
 	c.srv.Sync()
 	c.runErrands(t)

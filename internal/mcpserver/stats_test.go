@@ -13,6 +13,10 @@ import (
 	"github.com/samsar/attn/internal/model"
 )
 
+func claudeWindow(window string, minutes int) model.UsageKeys {
+	return model.UsageKeys{Harness: "claude", ConfigDir: "/Users/test/.claude", Limit: "claude", Window: window, Minutes: minutes}
+}
+
 // statsFixture is the fake daemon's stats answers, every number made up.
 func statsFixture() map[string]any {
 	head := func(by ...string) model.StatsHead {
@@ -57,10 +61,10 @@ func statsFixture() map[string]any {
 		model.StatsUsage: model.UsageStats{
 			StatsHead: head(),
 			Rows: []model.UsageDay{
-				{Day: "2026-10-15", Window: "five_hour", Peak: 83, Last: 12, Samples: 30},
-				{Day: "2026-10-15", Window: "seven_day", Peak: 41, Last: 41, Samples: 30},
+				{Day: "2026-10-15", UsageKeys: claudeWindow("five_hour", 300), Peak: 83, Last: 12, Samples: 30},
+				{Day: "2026-10-15", UsageKeys: claudeWindow("seven_day", 10080), Peak: 41, Last: 41, Samples: 30},
 			},
-			Resets:  []model.UsageReset{{Window: "five_hour", ResetsAt: now.Add(-20 * time.Hour), Peak: 83, Samples: 18}},
+			Resets:  []model.UsageReset{{UsageKeys: claudeWindow("five_hour", 300), ResetsAt: now.Add(-20 * time.Hour), Peak: 83, Samples: 18}},
 			Samples: []model.UsageSample{},
 		},
 		model.StatsChief: model.ChiefStats{

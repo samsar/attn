@@ -72,10 +72,6 @@ type Node struct {
 	// watches holds the node's view of each harness, in registry order.
 	harnesses *harness.Registry
 	watches   []*watch
-	// metered is the first harness with a usage file, whose account's
-	// usage the node follows; nil for none.
-	metered   harness.Metered
-	meteredID string
 
 	info  node.Info
 	log   *slog.Logger
@@ -105,18 +101,9 @@ type Node struct {
 	// last logged (watchClock). Only the observation loop touches it.
 	clockMoved time.Duration
 
-	// usage is the account's usage as last read. usageReads serializes
-	// the loop's reads with a refresh's.
-	usage       harness.Usage
-	usageSource model.UsageSource
-	usageReads  sync.Mutex
-	// refreshing says a usage cache refresh runs, begun at refreshStarted;
-	// Run waits on refreshes before returning. refreshFailing says the
-	// last one didn't renew the cache.
-	refreshing     bool
-	refreshStarted time.Time
-	refreshFailing bool
-	refreshes      sync.WaitGroup
+	// refreshes are the usage refreshes running (usage.go), which Run waits
+	// for before returning.
+	refreshes sync.WaitGroup
 
 	// samples holds, by process key, the last read of each process tree,
 	// which the next read measures CPU against. reads dedupes concurrent
@@ -158,6 +145,7 @@ type watch struct {
 	authed      harness.Authed
 	connected   harness.Connected
 	transcripts harness.Transcripts
+	meter       *meter // nil for a harness that meters nothing
 	rules       harness.Rules
 	log         *slog.Logger
 	// signIn asks a served node to read the harness's sign-in again, and
@@ -231,6 +219,7 @@ func newWatch(h harness.Harness, log *slog.Logger) *watch {
 	w.versioned, _ = h.(harness.Versioned)
 	w.authed, _ = h.(harness.Authed)
 	w.connected, _ = h.(harness.Connected)
+	w.meter = newMeter(h)
 	if w.hooked != nil {
 		w.rules = w.hooked.Rules()
 	}
@@ -287,10 +276,6 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 	}
 	for _, h := range harnesses.All() {
 		n.watches = append(n.watches, newWatch(h, opts.Log))
-		if m, ok := h.(harness.Metered); ok && m.UsageFile() != "" && n.metered == nil {
-			n.metered, n.meteredID = m, h.ID()
-			n.usageSource.File = m.UsageFile()
-		}
 	}
 	return n
 }
@@ -566,7 +551,7 @@ func (w *watch) hearExits(exits map[string]model.Exit, polled time.Time) {
 }
 
 // Snapshot returns each harness's runs, merged with hook reports, its
-// health, and the account's usage. When a harness's last success is older
+// health, and its account's usage. When a harness's last success is older
 // than staleAfter, or every attempt has failed, its runs are unknown
 // whatever hooks say: a quiet harness must never pass for a calm one, and
 // only the poll says which runs are alive. Ended runs stay ended. Each
@@ -578,8 +563,8 @@ func (n *Node) Snapshot() node.Snapshot {
 	snap := node.Snapshot{Exits: map[string]model.Exit{}, Usage: n.usageAt(now), Prompts: map[string][]node.Prompt{}}
 	for _, w := range n.watches {
 		runs, h := w.snapshot(now, n.staleAfter)
-		if w.h.ID() == n.meteredID {
-			h.Usage = n.usageSource
+		if w.meter != nil {
+			h.Usage = w.meter.source
 		}
 		snap.Runs = append(snap.Runs, runs...)
 		snap.Health.Harnesses = append(snap.Health.Harnesses, h)

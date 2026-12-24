@@ -30,6 +30,8 @@ var (
 	_ harness.Ending      = (*Adapter)(nil)
 	_ harness.Arguments   = (*Adapter)(nil)
 	_ harness.Metered     = (*Adapter)(nil)
+	_ harness.Refreshes   = (*Adapter)(nil)
+	_ harness.Homed       = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Restarts    = (*Adapter)(nil)
 	_ harness.Moves       = (*Adapter)(nil)
@@ -202,15 +204,15 @@ func (a *Adapter) ReadUsage() (harness.Usage, bool, error) {
 	if err != nil {
 		a.usageSeen = nil
 		a.cfg.Log.Debug("can't read Claude's usage cache", ErrAttr(err))
-		return harness.Usage{}, false, err
+		return u, false, err
 	}
 	a.usageSeen = info
 	return u, true, nil
 }
 
-// RefetchesAfter is how old Claude lets its cache grow before /usage
-// fetches anew.
-func (*Adapter) RefetchesAfter() time.Duration { return time.Minute }
+func (*Adapter) RefetchesAfter() time.Duration { return refetchesAfter }
+
+func (a *Adapter) ConfigDir() string { return a.cfg.ConfigDir }
 
 func (*Adapter) InstalledVersion(path string) string { return InstalledVersion(path) }
 

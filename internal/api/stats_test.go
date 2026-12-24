@@ -77,8 +77,10 @@ func statsDB(t *testing.T) *sqlite.DB {
 			return err
 		}
 		for _, s := range []store.UsageSample{
-			{Harness: "claude", Window: store.WindowFiveHour, ReportedAt: day, UsedPercent: 70, ResetsAt: day.Add(time.Hour)},
-			{Harness: "claude", Window: store.WindowSevenDay, ReportedAt: day, UsedPercent: 30, ResetsAt: testNow.Add(72 * time.Hour)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: day, UsedPercent: 70, ResetsAt: day.Add(time.Hour)},
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "seven_day", Minutes: 10080, ReportedAt: day, UsedPercent: 30, ResetsAt: testNow.Add(72 * time.Hour)},
+			{Host: "box", Harness: "metered", ConfigDir: "/m", Limit: "main", Window: "primary", ReportedAt: day, UsedPercent: 104.5},
+			{Host: "box", Harness: "metered", ConfigDir: "/m", Limit: "main", Window: "secondary", Minutes: 10080, ReportedAt: day, UsedPercent: 12, ResetsAt: day.Add(time.Hour)},
 		} {
 			if err := tx.PutUsageSample(s); err != nil {
 				return err

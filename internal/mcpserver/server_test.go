@@ -285,11 +285,13 @@ func fixture() *fakeReader {
 				Latest: []model.EventWords{{Seq: 910, At: now.Add(-45 * time.Second), Source: "poll", Type: "activity", Summary: "running"}},
 			},
 		}},
-		usage: model.Usage{Accounts: []model.AccountUsage{{
+		usage: model.Usage{Accounts: []model.AccountUsage{model.AccountUsage{
 			Harness: "claude", ConfigDir: "/Users/test/.claude",
-			FiveHour: &model.UsageWindow{UsedPercent: 42.4, ResetsAt: now.Add(3 * time.Hour), ReportedAt: now.Add(-5 * time.Minute)},
-			SevenDay: &model.UsageWindow{UsedPercent: 81, ResetsAt: now.Add(50 * time.Hour), ReportedAt: now.Add(-5 * time.Minute)},
-		}}},
+			Limits: []model.UsageLimit{{ID: "claude", ReportedAt: now.Add(-5 * time.Minute), Windows: []model.LimitWindow{
+				{Slot: "five_hour", Minutes: 300, UsedPercent: new(42.4), ResetsAt: now.Add(3 * time.Hour)},
+				{Slot: "seven_day", Minutes: 10080, UsedPercent: new(81.0), ResetsAt: now.Add(50 * time.Hour)},
+			}}},
+		}.At(now)}},
 		stats: statsFixture(),
 		sql:   sqlFixture(),
 		keys:  keysFixture(),

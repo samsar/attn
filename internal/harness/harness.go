@@ -277,30 +277,46 @@ type Arguments interface {
 	Refuses(argv []string) string
 }
 
-// Metered is a harness that records its account's usage in a file, which
-// the node follows and can ask the harness to refresh.
+// Metered is a harness that meters its account's use against limits. What it
+// reads here it already has, in a record of its own or since its last fetch:
+// reading is cheap and never uses the network.
 type Metered interface {
-	// UsageFile is that file, or "" when there is none.
+	// UsageFile is the file that holds its usage, "" when no one file does:
+	// a harness that Refreshes is then fetched to learn of a new sign-in.
 	UsageFile() string
-	// ReadUsage reads the file when it changed since the last good read; fresh
-	// says it did, otherwise u is zero. An error wraps fs.ErrNotExist when the
-	// file is gone. Errors name no path.
+	// ReadUsage reads its usage when that changed since the last good read;
+	// fresh says it did, otherwise u is zero. The first good read after a
+	// failed one is fresh whether or not it changed, since that is what clears
+	// the error. An error wraps fs.ErrNotExist when the record is gone, and
+	// names no path. With one, u may still name the limits, without numbers.
 	ReadUsage() (u Usage, fresh bool, err error)
-	// RefreshUsage makes the harness fetch its usage anew and waits for it.
+}
+
+// Refreshes is a Metered harness that can fetch its usage anew.
+type Refreshes interface {
+	// RefreshUsage makes the harness fetch its usage and waits for it, within
+	// a time bound of its own. The next ReadUsage returns what it brought.
 	RefreshUsage(ctx context.Context) error
 	// RefetchesAfter is the age past which a refresh fetches anew; before it,
 	// the harness answers from its record.
 	RefetchesAfter() time.Duration
 }
 
-// Usage is a harness's record of the signed-in account's usage: whether it
-// holds that account's numbers (State), when it fetched them, and its
-// windows, nil when absent.
+// Homed is a harness with a config directory, which names the account it is
+// signed in to. A Metered harness without one shows its usage, but attn
+// keeps no samples of it: it couldn't tell whose they are.
+type Homed interface {
+	// ConfigDir is the folder the adapter was built with.
+	ConfigDir() string
+}
+
+// Usage is what a harness holds of the signed-in account's usage: whether it
+// has that account's numbers (State), when it fetched them, and the account's
+// limits, its main one first.
 type Usage struct {
 	State     model.UsageCacheState
 	FetchedAt time.Time
-	FiveHour  *model.UsageWindow
-	SevenDay  *model.UsageWindow
+	Limits    []model.UsageLimit
 }
 
 // Authed is a harness that says whether it is signed in.

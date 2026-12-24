@@ -415,8 +415,8 @@ type Store interface {
 	// conversations in sessions, every process of each.
 	Tokens(ctx context.Context, from, to string) ([]Tokens, error)
 	ClaudeTotals(ctx context.Context, sessions []string) ([]ClaudeTotal, error)
-	// UsageSamples returns the usage window samples Claude fetched in
-	// [from, to), oldest first.
+	// UsageSamples returns the usage window samples read in [from, to),
+	// oldest first.
 	UsageSamples(ctx context.Context, from, to time.Time) ([]UsageSample, error)
 	// ConversationAgents maps every conversation's session id to its agent.
 	ConversationAgents(ctx context.Context) (map[string]string, error)
@@ -503,7 +503,7 @@ type Tx interface {
 	// read and its start come from its first write.
 	PutErrand(e model.Errand) error
 	// PutUsageSample stores a usage window sample; an existing one (same
-	// window, fetched at the same time) is left as it was.
+	// window, read at the same time) is left as it was.
 	PutUsageSample(s UsageSample) error
 	// AddTokens adds t to its conversation's totals for its day, model and
 	// file kind.
@@ -534,19 +534,18 @@ type Tx interface {
 	PutProposal(p Proposal) error
 }
 
-// Usage window names, as usage_samples stores them.
-const (
-	WindowFiveHour = "five_hour"
-	WindowSevenDay = "seven_day"
-)
-
-// UsageSample is a usage window as Claude fetched it: its harness and
-// account (the config directory), the window, when fetched, the percent
-// used, and when it resets.
+// UsageSample is a window of a usage limit as read once: its account (the
+// host it is on, its harness and config directory), the limit, the window's
+// own name within it (its slot) and length in minutes, when it was read, the
+// percent used, and when it resets. Minutes is 0 and ResetsAt zero where the
+// harness didn't say.
 type UsageSample struct {
+	Host        string
 	Harness     string
 	ConfigDir   string
+	Limit       string
 	Window      string
+	Minutes     int
 	ReportedAt  time.Time
 	UsedPercent float64
 	ResetsAt    time.Time

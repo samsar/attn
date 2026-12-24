@@ -319,7 +319,7 @@ func TestNoSpecOrQueryNamesClaude(t *testing.T) {
 		}
 		for _, path := range paths {
 			name := filepath.Base(path)
-			if strings.HasSuffix(name, "_test.go") || dir == "." && (name == "status.go" || name == "usage.go") {
+			if strings.HasSuffix(name, "_test.go") || dir == "." && name == "status.go" {
 				continue
 			}
 			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)

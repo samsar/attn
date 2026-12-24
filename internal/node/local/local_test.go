@@ -164,6 +164,8 @@ func (f *fakeObserver) Inherited(env []string) []string { return f.claudeAdapter
 
 func (f *fakeObserver) Refuses(argv []string) string { return f.claudeAdapter().Refuses(argv) }
 
+func (*fakeObserver) ConfigDir() string { return "/Users/test/.claude" }
+
 func (f *fakeObserver) UsageFile() string { return f.claudeAdapter().UsageFile() }
 
 func (f *fakeObserver) ReadUsage() (harness.Usage, bool, error) { return f.claudeAdapter().ReadUsage() }
@@ -630,6 +632,7 @@ func TestHealth(t *testing.T) {
 		want := node.Health{Interval: 15 * time.Second, Harnesses: []node.HarnessHealth{{
 			Harness: "claude", LastAttempt: t0, LastSuccess: t0,
 			Skipped: 2, Ignored: 1, Path: "/opt/test/claude", Version: "2.1.301",
+			Usage: model.UsageSource{Error: "no such file or directory"}, // the fake has no global config
 		}}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("after a success:\n got %+v\nwant %+v", got, want)

@@ -74,7 +74,7 @@ func TestAHarnessWithTheCoreAlone(t *testing.T) {
 		if r := s.Runs[0]; r.Activity != model.ActivityNeedsYou || r.By == node.ByHook || r.ArgsRead {
 			t.Errorf("its run: %+v", r)
 		}
-		if h := s.Health.Harness("bare"); s.Usage != nil || h.Usage != (model.UsageSource{}) || h.Version != "" || h.Hooks.Installed {
+		if h := s.Health.Harness("bare"); len(s.Usage) != 0 || h.Usage != (model.UsageSource{}) || h.Version != "" || h.Hooks.Installed {
 			t.Errorf("usage %+v, health %+v", s.Usage, h)
 		}
 		if err := n.End(t.Context(), yourRun.Key); !errors.Is(err, errors.ErrUnsupported) || len(procs.signals()) != 0 {

@@ -742,7 +742,7 @@ func pausedChief(c model.Chief) model.Chief {
 func pausedModel(t *testing.T, c model.Chief, w, h int) (Model, *fakeAPI) {
 	t.Helper()
 	m, api, _ := chiefModel(t, pausedChief(c), w, h)
-	api.f.Usage.Accounts[0].FiveHour.UsedPercent = 83
+	api.f.Usage.Accounts[0].Limits[0].Windows[0].UsedPercent = new(83.0)
 	return send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, at: testNow}), api
 }
 

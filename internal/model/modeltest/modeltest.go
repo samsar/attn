@@ -29,7 +29,8 @@ func init() {
 		Cuts:         "the transcript was replaced or cut short (a /rewind?)",
 		NoVersion:    "Meridian's session file doesn't say",
 		HooksIn:      "Meridian's hooks.json", Commands: "runs as one of its own",
-		ExitWait: func([]string) time.Duration { return 20 * time.Second },
+		UsageNotes: []string{"Meridian writes its usage down as each turn ends.", "One account: Meridian's own."},
+		ExitWait:   func([]string) time.Duration { return 20 * time.Second },
 	})
 }
 

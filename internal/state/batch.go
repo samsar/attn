@@ -34,7 +34,7 @@ type batch struct {
 	args []runArgs
 	// errands are the chief's errands to store as they are now.
 	errands []model.Errand
-	// samples are the usage windows Claude fetched anew.
+	// samples are the usage windows read anew.
 	samples []store.UsageSample
 	// hostLogs are the state's positions in hosts' logs, stored with the events
 	// of the records they cover; hosts no longer held have their positions

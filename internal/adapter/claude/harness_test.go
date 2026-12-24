@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"syscall"
 	"testing"
@@ -183,15 +184,20 @@ func TestInherited(t *testing.T) {
 // file says so.
 func TestReadUsage(t *testing.T) {
 	path := globalConfigWith(t, func(map[string]any) {})
-	a := adapterWith(t, func(c *Config) { c.UsageFile = path })
+	a := adapterWith(t, func(c *Config) { c.UsageFile, c.ConfigDir = path, "/Users/test/link/../.claude/" })
+	// The account's key is the folder as given: worked out anew, it would
+	// part the samples kept so far from those to come.
+	if a.ConfigDir() != "/Users/test/link/../.claude/" {
+		t.Errorf("ConfigDir %q", a.ConfigDir())
+	}
 	if a.UsageFile() != path || a.RefetchesAfter() != time.Minute {
 		t.Errorf("UsageFile %q, RefetchesAfter %v", a.UsageFile(), a.RefetchesAfter())
 	}
 	u, fresh, err := a.ReadUsage()
-	if err != nil || !fresh || u.State != model.UsageCached || u.FiveHour == nil {
+	if err != nil || !fresh || u.State != model.UsageCached || len(u.Limits) != 1 {
 		t.Fatalf("first read: %+v, %v, %v", u, fresh, err)
 	}
-	if u, fresh, err := a.ReadUsage(); err != nil || fresh || u != (harness.Usage{}) {
+	if u, fresh, err := a.ReadUsage(); err != nil || fresh || !reflect.DeepEqual(u, harness.Usage{}) {
 		t.Errorf("unchanged: %+v, %v, %v; want nothing read", u, fresh, err)
 	}
 	b, err := os.ReadFile(path)
@@ -207,8 +213,8 @@ func TestReadUsage(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, fresh, err := a.ReadUsage(); !errors.Is(err, fs.ErrNotExist) || fresh {
-		t.Errorf("gone: %v, %v; want ErrNotExist", fresh, err)
+	if u, fresh, err := a.ReadUsage(); !errors.Is(err, fs.ErrNotExist) || fresh || len(u.Limits) != 1 {
+		t.Errorf("gone: %+v, %v, %v; want ErrNotExist beside the limit", u, fresh, err)
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)

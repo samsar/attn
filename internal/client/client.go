@@ -448,11 +448,34 @@ func (c *Client) post(ctx context.Context, path string, v any) error {
 	return nil
 }
 
-// Usage is the usage limits of the accounts the daemon follows.
+// Usage is the usage limits of the accounts the daemon follows. An older
+// daemon sends no limits, only an account's two windows: they are the
+// account's one limit here, so whatever shows usage knows one shape.
 func (c *Client) Usage(ctx context.Context) (model.Usage, error) {
 	var u model.Usage
-	err := c.get(ctx, requestTimeout, "/v1/usage", &u)
-	return u, err
+	if err := c.get(ctx, requestTimeout, "/v1/usage", &u); err != nil {
+		return model.Usage{}, err
+	}
+	for i := range u.Accounts {
+		if a := &u.Accounts[i]; a.Limits == nil {
+			a.Limits = []model.UsageLimit{limitOfWindows(*a)}
+		}
+	}
+	return u, nil
+}
+
+// limitOfWindows is the limit a's FiveHour and SevenDay are windows of, one
+// that is absent being a window without a number.
+func limitOfWindows(a model.AccountUsage) model.UsageLimit {
+	l := model.UsageLimit{ID: a.Harness, Windows: []model.LimitWindow{
+		{Slot: "five_hour", Minutes: model.FiveHourMinutes}, {Slot: "seven_day", Minutes: model.SevenDayMinutes},
+	}}
+	for i, w := range []*model.UsageWindow{a.FiveHour, a.SevenDay} {
+		if w != nil {
+			l.Windows[i].UsedPercent, l.Windows[i].ResetsAt, l.ReportedAt = &w.UsedPercent, w.ResetsAt, w.ReportedAt
+		}
+	}
+	return l
 }
 
 // Stats reads the stats answer name (model.StatsTime, …) for q into v, that

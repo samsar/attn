@@ -401,6 +401,8 @@ const (
 	// CapTranscripts reads a harness's sessions: transcripts, background
 	// work, facts, and the chief's errands.
 	CapTranscripts = "transcripts"
+	// CapUsage meters its account's use against limits.
+	CapUsage = "usage"
 	// CapServed is a harness whose turns outlive the client showing them:
 	// its sessions live in a server of its own (OpenCode's).
 	CapServed = "served"
@@ -435,6 +437,9 @@ type HarnessStatus struct {
 	// are Claude's.
 	Poll  Poll  `json:"poll"`
 	Hooks Hooks `json:"hooks"`
+	// Usage is where this harness's usage numbers come from, for one that
+	// meters its use; absent for Claude, whose status.usage is.
+	Usage *UsageSource `json:"usage,omitempty"`
 }
 
 // StoreInfo is how attn.db is doing.

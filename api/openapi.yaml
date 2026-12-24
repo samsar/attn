@@ -2271,14 +2271,16 @@ paths:
       operationId: usage
       summary: Your usage limits, per account
       description: |
-        Each account's usage windows (Claude's 5-hour and 7-day), as Claude
-        Code last fetched them from its API and cached them in its global
-        config, dated by that fetch. One account so far: the one signed in
-        to the Claude config directory the daemon follows. A window is
-        absent while attn has no number for it: nothing cached for that
-        account (Claude fetches usage only on Pro and Max plans, as for
-        /usage), or the window's reset has passed since. `usage` in
-        `/v1/status` says which. Answered without a poll.
+        Each account's usage limits, an account being a harness and its
+        config directory: one for each harness that meters its use, in the
+        order the daemon runs them. A limit has windows of any length, the
+        shortest first (Claude's one limit has a 5-hour and a 7-day), each
+        dated by when the harness fetched it. A window has no
+        `used_percent` while attn has no number for it: the harness holds
+        none for that account (Claude fetches usage only on Pro and Max
+        plans, as for /usage), or the window has reset since. `/v1/status`
+        says which: in `usage` for Claude, in its own `harnesses` entry for
+        any other. Answered without a poll.
       responses:
         "200":
           description: The usage.
@@ -2756,8 +2758,12 @@ paths:
       description: |
         Each usage window's peak and last used percent each day, each
         window that reset in the range with its peak, and, for 2 days or
-        less, every sample: from the samples the daemon keeps each time
-        Claude fetches the numbers. It takes `from` and `to` alone.
+        less, the samples themselves (2000 of each at most, each
+        window's newest): from those the daemon keeps each time it reads
+        new numbers from a harness, one a minute at most while they
+        barely move. Every account's (a harness and its config
+        directory), a window its own row whatever others are called or
+        however long they are. It takes `from` and `to` alone.
 
         One of `GET /v1/stats/{name}`, which attn mcp's
         `stats_usage` reads: numbers the daemon computes, a closed day
@@ -5238,32 +5244,87 @@ components:
         cost_usd:
           type: number
           description: The harness's estimate of their cost, in US dollars; 0 where it prices none (a free model).
+    LimitWindow:
+      type: object
+      description: One window of a usage limit.
+      required: [slot]
+      properties:
+        slot:
+          type: string
+          description: The harness's own name for the window within its limit (`five_hour`, `primary`), the same from one answer to the next. An id, not a label; two windows of one limit may be of one length.
+        minutes:
+          type: integer
+          minimum: 1
+          description: How long the window is, in minutes (300 for 5 hours), which is what to call it by; absent where the harness doesn't say.
+        used_percent:
+          type: number
+          minimum: 0
+          description: How much of the window is used, in percent, as the harness reports it, which can pass 100; absent while attn has no number for it, which isn't 0.
+        resets_at:
+          type: string
+          format: date-time
+          description: When the window resets; absent where the harness doesn't say, or once it has.
+    UsageLimit:
+      type: object
+      description: One of an account's usage limits.
+      required: [id, windows]
+      properties:
+        id:
+          type: string
+          description: The harness's id for the limit (`claude` for Claude's one).
+        name:
+          type: string
+          description: The harness's name for the limit; absent where it gives none.
+        reported_at:
+          type: string
+          format: date-time
+          description: When the harness fetched the numbers, which is how old they are; absent before it has.
+        windows:
+          type: array
+          description: Its windows, the shortest first, one of unknown length last.
+          items:
+            $ref: "#/components/schemas/LimitWindow"
     UsageWindow:
       type: object
+      description: A window of an account's first limit, repeated where older clients read it.
       required: [used_percent, resets_at]
       properties:
         used_percent:
           type: number
-          description: How much of the window is used, in percent, as Claude's API reports it.
+          description: How much of the window is used, in percent, as the harness reports it.
         resets_at:
           type: string
           format: date-time
         reported_at:
           type: string
           format: date-time
-          description: When Claude fetched this number from its API, which is how old it is.
+          description: When the harness fetched this number, which is how old it is.
     AccountUsage:
       type: object
-      required: [harness, config_dir]
+      required: [harness, config_dir, limits]
       properties:
         harness:
           type: string
+          description: The harness's id (`claude`).
         config_dir:
           type: string
+          description: Its config directory, which is the account.
+        host:
+          type: string
+          description: The host the account is on; absent for this Mac.
+        limits:
+          type: array
+          description: Its limits, the main one first.
+          items:
+            $ref: "#/components/schemas/UsageLimit"
         five_hour:
-          $ref: "#/components/schemas/UsageWindow"
+          description: The first limit's 5-hour window; absent while it has no number or no reset time, or the limit has no such window.
+          allOf:
+            - $ref: "#/components/schemas/UsageWindow"
         seven_day:
-          $ref: "#/components/schemas/UsageWindow"
+          description: The first limit's 7-day window; absent as five_hour is.
+          allOf:
+            - $ref: "#/components/schemas/UsageWindow"
     Usage:
       type: object
       required: [accounts]
@@ -6261,38 +6322,12 @@ components:
           allOf:
             - $ref: "#/components/schemas/Hooks"
         usage:
-          type: object
           description: >-
-            Where the usage numbers come from: Claude Code's own cache of its account's usage, in
-            its global config, which attn has Claude refresh (claude -p /usage) every 10 minutes
-            while a board is open. Claude's until usage is said per harness (GET /v1/usage's
-            accounts name theirs already).
-          required: [file]
-          properties:
-            file:
-              type: string
-              description: Claude's global config, which holds the cache.
-            cache:
-              type: string
-              enum: [cached, none, other_account, no_account]
-              description: >-
-                What the file held at the last read of it that worked: the signed-in account's
-                usage, none, another account's (which Claude ignores), or no account signed in.
-                Absent before a read worked.
-            fetched_at:
-              type: string
-              format: date-time
-              description: When Claude fetched the usage cached, whether or not its windows have reset since; absent unless cached.
-            error:
-              type: string
-              description: Why the last read of the file failed; absent once one works. cache and fetched_at are the read's before.
-            refreshed_at:
-              type: string
-              format: date-time
-              description: When attn last had Claude fetch the usage anew; absent before it has.
-            refresh_error:
-              type: string
-              description: Why that refresh didn't renew the cache; absent when it did.
+            Where Claude's usage numbers come from: Claude Code's own cache of its account's usage,
+            in its global config, which attn has Claude refresh (claude -p /usage). Any other
+            harness's are in its own entry (`harnesses`' `usage`).
+          allOf:
+            - $ref: "#/components/schemas/UsageSource"
         watchers:
           type: integer
         daemon:
@@ -6450,7 +6485,7 @@ components:
               description: Its TUIs whose plugin reports their tabs.
     HarnessStatus:
       type: object
-      description: A harness the daemon runs, who it is, its install, and how its observations and its hooks go.
+      description: A harness the daemon runs, who it is, its install, and how its observations, its hooks and its usage numbers go.
       required: [id, name, default, capabilities, poll, hooks]
       properties:
         id:
@@ -6481,6 +6516,42 @@ components:
           $ref: "#/components/schemas/Poll"
         hooks:
           $ref: "#/components/schemas/Hooks"
+        usage:
+          description: Where its usage numbers come from, for a harness with `usage` among its capabilities; absent for Claude, whose are in the status's own `usage`.
+          allOf:
+            - $ref: "#/components/schemas/UsageSource"
+    UsageSource:
+      type: object
+      description: >-
+        Where a harness's usage numbers come from: a record of its own, a fetch, or both. Where it
+        can fetch them, attn has it do so every 10 minutes while a board is open, and once a window
+        has reset.
+      required: [file]
+      properties:
+        file:
+          type: string
+          description: The file that holds them (Claude's global config, which holds its cache); empty where no one file does.
+        cache:
+          type: string
+          enum: [cached, none, other_account, no_account]
+          description: >-
+            What the harness held at the last read that worked: the signed-in account's usage,
+            none, another account's (which Claude ignores), or no account signed in. Absent before
+            a read worked.
+        fetched_at:
+          type: string
+          format: date-time
+          description: When the harness fetched the usage it holds, whether or not its windows have reset since; absent unless cached.
+        error:
+          type: string
+          description: Why the last read failed; absent once one works. cache and fetched_at are the read's before.
+        refreshed_at:
+          type: string
+          format: date-time
+          description: When attn last had the harness fetch its usage anew; absent before it has.
+        refresh_error:
+          type: string
+          description: Why that refresh didn't renew it; absent when it did.
     TimeStats:
       type: object
       description: "How long agents spent in each status the board shows (`model.StateOf`), in seconds, split at local midnight."
@@ -6938,7 +7009,7 @@ components:
           description: "Conversations on another host, whose transcripts attn doesn't read."
     UsageStats:
       type: object
-      description: "The account's usage windows over time, from the samples attn keeps each time Claude fetches them (from the first sample on)."
+      description: "The accounts' usage windows over time, from the samples attn keeps each time it reads new numbers from a harness (from the first sample on). A window whose length changes begins anew: it has a row for each length in turn."
       required: [from, to, zone, by, more, missing_days, notes, rows, resets, samples]
       properties:
         from:
@@ -6989,14 +7060,30 @@ components:
           description: "Every sample, for a range of 2 days or less; none for a longer one."
     UsageDay:
       type: object
-      required: [day, window, peak, last, samples]
+      required: [day, harness, config_dir, limit, window, peak, last, samples]
       properties:
         day:
           type: string
           format: date
+        harness:
+          type: string
+          description: The account's harness.
+        config_dir:
+          type: string
+          description: Its config directory, which with the harness is the account.
+        host:
+          type: string
+          description: The host the account is on; absent for this Mac.
+        limit:
+          type: string
+          description: The harness's id for the limit (`claude` for Claude's one).
         window:
           type: string
-          enum: [five_hour, seven_day]
+          description: The harness's own name for the window within its limit (Claude's are `five_hour` and `seven_day`). An id, not its length.
+        minutes:
+          type: integer
+          minimum: 1
+          description: How long the window is, in minutes; absent where the harness doesn't say.
         peak:
           type: number
           description: The highest used percent sampled.
@@ -7007,11 +7094,27 @@ components:
           type: integer
     UsageReset:
       type: object
-      required: [window, resets_at, peak, samples]
+      required: [harness, config_dir, limit, window, resets_at, peak, samples]
       properties:
+        harness:
+          type: string
+          description: The account's harness.
+        config_dir:
+          type: string
+          description: Its config directory, which with the harness is the account.
+        host:
+          type: string
+          description: The host the account is on; absent for this Mac.
+        limit:
+          type: string
+          description: The harness's id for the limit (`claude` for Claude's one).
         window:
           type: string
-          enum: [five_hour, seven_day]
+          description: The harness's own name for the window within its limit (Claude's are `five_hour` and `seven_day`). An id, not its length.
+        minutes:
+          type: integer
+          minimum: 1
+          description: How long the window is, in minutes; absent where the harness doesn't say.
         resets_at:
           type: string
           format: date-time
@@ -7022,20 +7125,37 @@ components:
           type: integer
     UsageSample:
       type: object
-      required: [at, window, used_percent, resets_at]
+      required: [at, harness, config_dir, limit, window, used_percent]
       properties:
         at:
           type: string
           format: date-time
-          description: When Claude fetched it.
+          description: When the harness fetched it.
+        harness:
+          type: string
+          description: The account's harness.
+        config_dir:
+          type: string
+          description: Its config directory, which with the harness is the account.
+        host:
+          type: string
+          description: The host the account is on; absent for this Mac.
+        limit:
+          type: string
+          description: The harness's id for the limit (`claude` for Claude's one).
         window:
           type: string
-          enum: [five_hour, seven_day]
+          description: The harness's own name for the window within its limit (Claude's are `five_hour` and `seven_day`). An id, not its length.
+        minutes:
+          type: integer
+          minimum: 1
+          description: How long the window is, in minutes; absent where the harness doesn't say.
         used_percent:
           type: number
         resets_at:
           type: string
           format: date-time
+          description: Absent where the harness doesn't say.
     ChiefStats:
       type: object
       description: What the chief of staff did and cost.

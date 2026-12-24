@@ -76,11 +76,19 @@ var refreshArgs = []string{
 	"--no-session-persistence",
 }
 
+// refetchesAfter is how old Claude lets its cache grow before /usage
+// fetches anew.
+const refetchesAfter = time.Minute
+
+var errNotRenewed = errors.New("claude -p /usage left the usage cache as it was")
+
 // RefreshUsage makes Claude refetch its account's usage into its global
 // config cache, and waits: claude -p /usage in the attn home, marked as
 // attn's own work (ATTN_INTERNAL=1), which the poll hides as a print
-// session. Its output is dropped; only the cache counts.
+// session. Its output is dropped; only the cache counts, so a run that left
+// it as it was failed.
 func (a *Adapter) RefreshUsage(ctx context.Context) error {
+	started := a.cfg.Now()
 	path, err := a.ClaudePath()
 	if err != nil {
 		return err
@@ -98,6 +106,10 @@ func (a *Adapter) RefreshUsage(ctx context.Context) error {
 	// its work; Run killed the helper.
 	if err != nil && !errors.Is(err, procutil.ErrOutputLeftOpen) {
 		return refreshFailed(err)
+	}
+	u, err := ReadUsageCache(a.cfg.UsageFile)
+	if err != nil || u.State != model.UsageCached || u.FetchedAt.Before(started.Add(-refetchesAfter)) {
+		return errNotRenewed
 	}
 	return nil
 }
@@ -139,31 +151,39 @@ type cachedWindow struct {
 // say) or exceeds maxGlobalConfigBytes is an error. Errors don't name the
 // path.
 func ReadUsageCache(path string) (harness.Usage, error) {
+	c, err := readGlobalConfig(path)
+	if err != nil {
+		return harness.Usage{Limits: limits(time.Time{}, nil, nil)}, err
+	}
+	return c.usage(), nil
+}
+
+func readGlobalConfig(path string) (globalConfig, error) {
 	f, err := openRegular(path)
 	if err != nil {
-		return harness.Usage{}, withoutPath(err)
+		return globalConfig{}, withoutPath(err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return harness.Usage{}, withoutPath(err)
+		return globalConfig{}, withoutPath(err)
 	}
 	if info.Size() > maxGlobalConfigBytes {
-		return harness.Usage{}, errGlobalConfigTooLarge
+		return globalConfig{}, errGlobalConfigTooLarge
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxGlobalConfigBytes+1))
 	switch {
 	case err != nil:
-		return harness.Usage{}, withoutPath(err)
+		return globalConfig{}, withoutPath(err)
 	case len(b) > maxGlobalConfigBytes:
-		return harness.Usage{}, errGlobalConfigTooLarge
+		return globalConfig{}, errGlobalConfigTooLarge
 	}
 	var c globalConfig
 	err = json.Unmarshal(b, &c)
 	if _, mistyped := errors.AsType[*json.UnmarshalTypeError](err); err != nil && !mistyped {
-		return harness.Usage{}, fmt.Errorf("not JSON: %w", err)
+		return globalConfig{}, fmt.Errorf("not JSON: %w", err)
 	}
-	return c.usage(), nil
+	return c, nil
 }
 
 // withoutPath strips the path a *fs.PathError names from err.
@@ -174,10 +194,22 @@ func withoutPath(err error) error {
 	return err
 }
 
+// limits is Claude's one limit, read at reportedAt, with both its windows
+// whether or not Claude caches a number for them.
+func limits(reportedAt time.Time, five, seven *cachedWindow) []model.UsageLimit {
+	return []model.UsageLimit{{ID: ID, ReportedAt: reportedAt, Windows: []model.LimitWindow{
+		five.window("five_hour", model.FiveHourMinutes),
+		seven.window("seven_day", model.SevenDayMinutes),
+	}}}
+}
+
 // usage returns what c caches of the signed-in account's usage. A cache
 // written for another account, or for an unnamed one, or undated, isn't
 // that account's.
 func (c globalConfig) usage() harness.Usage {
+	none := func(state model.UsageCacheState) harness.Usage {
+		return harness.Usage{State: state, Limits: limits(time.Time{}, nil, nil)}
+	}
 	var account string
 	if c.OAuthAccount != nil {
 		account = c.OAuthAccount.AccountUUID
@@ -185,22 +217,21 @@ func (c globalConfig) usage() harness.Usage {
 	cached := c.CachedUsage
 	switch {
 	case account == "":
-		return harness.Usage{State: model.UsageNoAccount}
+		return none(model.UsageNoAccount)
 	case cached == nil:
-		return harness.Usage{State: model.UsageNotCached}
+		return none(model.UsageNotCached)
 	case cached.AccountUUID != account:
-		return harness.Usage{State: model.UsageOtherAccount}
+		return none(model.UsageOtherAccount)
 	}
 	ms := cached.FetchedAtMs
 	if ms < 1 || ms > maxResetsAt*1000 {
-		return harness.Usage{State: model.UsageNotCached}
+		return none(model.UsageNotCached)
 	}
 	fetched := time.UnixMilli(int64(ms)).UTC()
 	return harness.Usage{
 		State:     model.UsageCached,
 		FetchedAt: fetched,
-		FiveHour:  cached.Utilization.FiveHour.window(fetched),
-		SevenDay:  cached.Utilization.SevenDay.window(fetched),
+		Limits:    limits(fetched, cached.Utilization.FiveHour, cached.Utilization.SevenDay),
 	}
 }
 
@@ -211,20 +242,22 @@ const (
 	maxResetsAt = 4102444800
 )
 
-// window converts w, fetched at fetched, or returns nil when w isn't a
-// whole window: a percentage of at least 0, and a reset time.
-func (w *cachedWindow) window(fetched time.Time) *model.UsageWindow {
+// window is w as the limit's window slot, minutes long: without a number
+// unless w is whole, a percentage of at least 0 and a reset time.
+func (w *cachedWindow) window(slot string, minutes int) model.LimitWindow {
+	out := model.LimitWindow{Slot: slot, Minutes: minutes}
 	if w == nil {
-		return nil
+		return out
 	}
 	used, isNumber := w.Utilization.(float64)
 	text, isText := w.ResetsAt.(string)
 	if !isNumber || !isText {
-		return nil
+		return out
 	}
 	resets, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil || used < 0 || used > maxUsedPercent || resets.Unix() < 1 || resets.Unix() > maxResetsAt {
-		return nil
+		return out
 	}
-	return &model.UsageWindow{UsedPercent: used, ResetsAt: resets.UTC(), ReportedAt: fetched}
+	out.UsedPercent, out.ResetsAt = &used, resets.UTC()
+	return out
 }

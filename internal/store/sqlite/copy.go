@@ -139,9 +139,9 @@ var copyTables = []copyTable{
 		name: "usage_samples",
 		columns: []copyColumn{
 			{"harness", "TEXT"}, {"config_dir", "TEXT"}, {"window", "TEXT"}, {"reported_at", "INTEGER"},
-			{"used_percent", "REAL"}, {"resets_at", "INTEGER"},
+			{"used_percent", "REAL"}, {"resets_at", "INTEGER"}, {"host", "TEXT"}, {"limit_id", "TEXT"}, {"minutes", "INTEGER"},
 		},
-		fill: `SELECT harness, config_dir, window, reported_at, used_percent, resets_at FROM src.usage_samples`,
+		fill: `SELECT harness, config_dir, window, reported_at, used_percent, resets_at, host, limit_id, minutes FROM src.usage_samples`,
 	},
 	{
 		name:    "errands",

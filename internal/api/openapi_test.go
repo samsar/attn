@@ -224,7 +224,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	openCode.Conversation.Spent = &model.Spent{Input: 1200, Output: 340, Reasoning: 50, CacheRead: 300, CacheWrite: 10, CostUSD: 0.42}
 	withOpenCode := func(o *Options) {
 		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) {
-			so.Harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode", Capabilities: []string{"hooks", "versions"}})
+			so.Harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "opencode", Name: "OpenCode", Capabilities: []string{"hooks", "versions"}},
+				node.HarnessInfo{ID: "metered", Name: "Metered", Capabilities: []string{"usage"}})
 		})
 	}
 	f := newFixture(t, withOpenCode, waiting, testRun("pid:2:2", model.ActivityRunning, ""), asking, testRun("pid:4:4", model.ActivityEnded, ""), job, handedOver, hosted, replied, refusing, dropped, openCode)
@@ -249,11 +250,13 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		Harness: "opencode", LastAttempt: testNow, LastSuccess: testNow, Path: "/opt/homebrew/bin/opencode", Version: "2.1.0", ServerVersion: "2.0.32",
 		Hooks: model.Hooks{Waiting: "turn attn's plugin on in OpenCode", LastEventAt: testNow, Events: 4, Reporting: &model.Reporting{Servers: 1, TUIs: 2}},
 	})
-	f.node.snap.Usage = []model.AccountUsage{{
-		Harness:  "claude",
-		FiveHour: &model.UsageWindow{UsedPercent: 61.4, ResetsAt: testNow.Add(2 * time.Hour), ReportedAt: testNow},
-		SevenDay: &model.UsageWindow{UsedPercent: 34, ResetsAt: testNow.Add(100 * time.Hour), ReportedAt: testNow},
-	}}
+	f.node.snap.Usage = []model.AccountUsage{claudeUsage(61.4), model.AccountUsage{
+		Harness: "metered", ConfigDir: "/Users/test/.metered", Host: "box",
+		Limits: []model.UsageLimit{
+			{ID: "main", Name: "Main models", ReportedAt: testNow, Windows: []model.LimitWindow{{Slot: "primary", UsedPercent: new(104.5)}, {Slot: "secondary", Minutes: 43200}}},
+			{ID: "extra"},
+		},
+	}.At(testNow)}
 	f.node.mu.Unlock()
 	f.srv.Sync()
 
@@ -656,7 +659,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	}
 	recordRec(http.MethodGet, errands, f.do(t, http.MethodGet, errands, nil)) // 404
 	ef.node.mu.Lock()
-	ef.node.snap.Usage = []model.AccountUsage{{Harness: "claude", FiveHour: &model.UsageWindow{UsedPercent: 83, ResetsAt: testNow.Add(time.Hour)}}}
+	ef.node.snap.Usage = []model.AccountUsage{claudeUsage(83)}
 	ef.node.mu.Unlock()
 	ef.srv.Sync()
 	waitFor(t, func() bool { return ef.chiefNowOf(t).Paused != "" })

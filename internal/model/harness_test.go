@@ -112,6 +112,10 @@ func TestHarnessWords(t *testing.T) {
 		{"its transcript cut short", of(func(w model.HarnessWords, _ string) string { return w.Cuts + ": its end" }),
 			"the transcript was replaced or cut short (a /clear?): its end", "the transcript was cut short (a revert?), or more changed than attn reads at once: its end",
 			"the transcript was replaced or cut short (a /rewind?): its end", "the transcript was replaced or cut short: its end"},
+		{"of its usage samples", of(func(w model.HarnessWords, _ string) string { return strings.Join(w.UsageNotes, " ") }),
+			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open or errands are due, and when the user runs /usage): " +
+				"none from before attn kept them, and none while nothing fetched them. One account: the Claude config directory attn follows.", "",
+			"Meridian writes its usage down as each turn ends. One account: Meridian's own.", ""},
 		{"how long it may take to exit", of(func(w model.HarnessWords, _ string) string { return w.ExitWait(nil).String() }),
 			(75 * time.Second).String(), (12 * time.Second).String(), (20 * time.Second).String(), (75 * time.Second).String()},
 	} {
@@ -183,7 +187,7 @@ var saidOfClaude = []string{"/clear or /resume began the next", "a new conversat
 // Claude's. A string about the chief's desk may, wherever it is, as the desk
 // runs Claude.
 func TestOnlyTheTableNamesClaude(t *testing.T) {
-	files := []string{"../runtime/tmux/launch.go", "../node/local/move.go", "../mcpserver/agent.go", "../terminal/ghostty/ghostty.go"}
+	files := []string{"../runtime/tmux/launch.go", "../node/local/move.go", "../mcpserver/agent.go", "../stats/usage.go", "../terminal/ghostty/ghostty.go"}
 	for _, dir := range []string{"../model", "../state", "../api", "../ui/tui", "../harness", "../hookfile", "../daemon"} {
 		found, err := filepath.Glob(dir + "/*.go")
 		if err != nil || len(found) == 0 {

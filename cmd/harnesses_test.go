@@ -182,7 +182,8 @@ func TestDaemonDiffers(t *testing.T) {
 
 // attn status prints a line per harness: Claude's with its config
 // directory; OpenCode's with the plugin's state, which processes report
-// and how reads go. The JSON has them all.
+// and how reads go; one that meters its own use with where the numbers are
+// from. The JSON has them all.
 func TestStatusHarnesses(t *testing.T) {
 	now := cliNow
 	reporting := &model.Reporting{Servers: 1, TUIs: 2}
@@ -195,6 +196,12 @@ func TestStatusHarnesses(t *testing.T) {
 			{ID: "opencode", Name: "OpenCode", Hooks: model.Hooks{Reporting: &model.Reporting{}},
 				Poll: model.Poll{ConsecutiveFailures: 3, LastError: "opencode.db isn't OpenCode 2's: it has no session_v2"}},
 			{ID: "codex", Name: "Codex"},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageCached, FetchedAt: now.Add(-3 * time.Minute), RefreshedAt: now.Add(-time.Minute), RefreshError: "offline"}},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Error: "permission denied"}},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageNotCached, Error: "permission denied"}},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageOtherAccount}},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{Cache: model.UsageNoAccount}},
+			{ID: "metered", Path: "/opt/test/metered", Usage: &model.UsageSource{}},
 		},
 	}
 	lines := make([]string, 0, len(st.Harnesses))
@@ -206,6 +213,12 @@ func TestStatusHarnesses(t *testing.T) {
 		"opencode /opt/test/opencode (2.1.0) · plugin installed, 1 server and 2 TUIs reporting · read 2s ago",
 		"opencode (not found yet) · plugin not installed (attn install hooks) · ⚠ read failing 3 times: opencode.db isn't OpenCode 2's: it has no session_v2",
 		"codex (not found yet)",
+		"metered /opt/test/metered · usage from 3m ago · refresh failed 1m ago (offline)",
+		"metered /opt/test/metered · can't read its usage: permission denied",
+		"metered /opt/test/metered · no usage reported yet · last read failed (permission denied)",
+		"metered /opt/test/metered · usage held is another account's",
+		"metered /opt/test/metered · no account with usage limits signed in",
+		"metered /opt/test/metered · usage not read yet",
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("lines\n %q\nwant\n %q", lines, want)

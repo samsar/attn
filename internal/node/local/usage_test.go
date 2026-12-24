@@ -66,6 +66,10 @@ func TestUsageFromClaudesCache(t *testing.T) {
 		if !sameUsage(u, want) {
 			t.Fatalf("usage %+v, want %+v", u, want)
 		}
+		if l := u.Limits; len(l) != 1 || l[0].ID != "claude" || !l[0].ReportedAt.Equal(want.FiveHour.ReportedAt) || len(l[0].Windows) != 2 ||
+			*l[0].Windows[0].UsedPercent != 12 || *l[0].Windows[1].UsedPercent != 81 {
+			t.Errorf("limits %+v", l)
+		}
 		if src.File != path || src.Cache != model.UsageCached || !src.FetchedAt.Equal(fetched.Truncate(time.Millisecond)) || src.Error != "" {
 			t.Errorf("source %+v", src)
 		}
@@ -162,6 +166,20 @@ func TestUsageReadFailing(t *testing.T) {
 		u, src = usageOf(t, n)
 		if src.Error != "" || u.FiveHour == nil || u.FiveHour.UsedPercent != 30 {
 			t.Errorf("once it reads again: %+v, %+v", u.FiveHour, src)
+		}
+	})
+}
+
+// A first read caught mid-write still says which windows Claude has.
+func TestUsageFirstReadFailing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _ := startOnUsage(t, `{"oauthAccount": {`)
+		u, src := usageOf(t, n)
+		if len(u.Limits) != 1 || len(u.Limits[0].Windows) != 2 || u.Limits[0].Windows[0].Minutes != 300 || u.Limits[0].Windows[1].Minutes != 10080 {
+			t.Errorf("limits %+v, want Claude's two windows without a number", u.Limits)
+		}
+		if u.FiveHour != nil || u.SevenDay != nil || src.Cache != "" || src.Error == "" {
+			t.Errorf("usage %+v, source %+v", u, src)
 		}
 	})
 }
@@ -414,11 +432,13 @@ func TestUsageRefreshAfterAResetWaitsForClaude(t *testing.T) {
 }
 
 // A deleted global config clears the numbers and reports why, where any
-// other failed read keeps them.
+// other failed read keeps them. They are back once the file is, though it
+// says what it did.
 func TestUsageFileGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
-		n, path := startOnUsage(t, cachedUsage(now, now.Add(time.Hour), now.Add(time.Hour), 10, 20))
+		text := cachedUsage(now, now.Add(time.Hour), now.Add(time.Hour), 10, 20)
+		n, path := startOnUsage(t, text)
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
@@ -429,6 +449,11 @@ func TestUsageFileGone(t *testing.T) {
 		}
 		if src.Cache != "" || !src.FetchedAt.IsZero() || src.Error != "no such file or directory" {
 			t.Errorf("source %+v", src)
+		}
+		writeConfig(t, path, text)
+		poll(t, n)
+		if u, src := usageOf(t, n); u.FiveHour == nil || u.FiveHour.UsedPercent != 10 || src.Cache != model.UsageCached || src.Error != "" {
+			t.Errorf("once it is back: %+v, %+v", u.FiveHour, src)
 		}
 	})
 }

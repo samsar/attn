@@ -20,7 +20,26 @@ func usageLine(m Model) string {
 
 func withUsage(t *testing.T, five, seven *model.UsageWindow) fixture {
 	t.Helper()
-	return withAccounts(t, model.AccountUsage{Harness: "claude", ConfigDir: "/Users/test/.claude", FiveHour: five, SevenDay: seven})
+	a := account("claude", five, seven)
+	a.ConfigDir = "/Users/test/.claude"
+	return withAccounts(t, a)
+}
+
+// account is a harness's with one limit of a 5-hour and a 7-day window, nil
+// for one without a number, dated by the older of the two. FiveHour and
+// SevenDay are left out, which the board doesn't read.
+func account(harness string, five, seven *model.UsageWindow) model.AccountUsage {
+	l := model.UsageLimit{ID: harness, Windows: []model.LimitWindow{{Slot: "five_hour", Minutes: 300}, {Slot: "seven_day", Minutes: 10080}}}
+	for i, w := range []*model.UsageWindow{five, seven} {
+		if w == nil {
+			continue
+		}
+		l.Windows[i].UsedPercent, l.Windows[i].ResetsAt = &w.UsedPercent, w.ResetsAt
+		if l.ReportedAt.IsZero() || w.ReportedAt.Before(l.ReportedAt) {
+			l.ReportedAt = w.ReportedAt
+		}
+	}
+	return model.AccountUsage{Harness: harness, Limits: []model.UsageLimit{l}}
 }
 
 func withAccounts(t *testing.T, accounts ...model.AccountUsage) fixture {
@@ -147,9 +166,9 @@ func TestUsageFitsTheLine(t *testing.T) {
 // count.
 func TestUsageForSeveralAccounts(t *testing.T) {
 	f := withAccounts(t,
-		model.AccountUsage{Harness: "claude", FiveHour: window(12, testNow.Add(2*time.Hour)), SevenDay: window(9, testNow.Add(5*24*time.Hour))},
-		model.AccountUsage{Harness: "claude·work", FiveHour: window(72, testNow.Add(3*time.Hour)), SevenDay: window(41, testNow.Add(5*24*time.Hour))},
-		model.AccountUsage{Harness: "codex", FiveHour: window(33, testNow.Add(2*time.Hour)), SevenDay: window(88, testNow.Add(4*24*time.Hour))},
+		account("claude", window(12, testNow.Add(2*time.Hour)), window(9, testNow.Add(5*24*time.Hour))),
+		account("claude·work", window(72, testNow.Add(3*time.Hour)), window(41, testNow.Add(5*24*time.Hour))),
+		account("codex", window(33, testNow.Add(2*time.Hour)), window(88, testNow.Add(4*24*time.Hour))),
 	)
 	m := boardModel(t, f, 120, 32)
 	tests := []struct {
@@ -169,7 +188,7 @@ func TestUsageForSeveralAccounts(t *testing.T) {
 			t.Errorf("in %d cells: %q, want %q", tt.room, got, tt.want)
 		}
 	}
-	f.Usage.Accounts[2].SevenDay = reported(window(88, testNow.Add(4*24*time.Hour)), time.Hour)
+	f.Usage.Accounts[2].Limits[0].ReportedAt = testNow.Add(-time.Hour)
 	stale := boardModel(t, f, 120, 32)
 	for room, want := range map[int]string{
 		48: "codex 5h 33%  7d 88%  as of 1h ago   +2 accounts",
@@ -184,6 +203,47 @@ func TestUsageForSeveralAccounts(t *testing.T) {
 	two := boardModel(t, withAccounts(t, f.Usage.Accounts[0], model.AccountUsage{Harness: "codex"}), 120, 32)
 	if got := ansi.Strip(two.usageLine(36)); got != "claude 5h 12%  7d 9%   +1 account" {
 		t.Errorf("an account without numbers and one with: %q", got)
+	}
+}
+
+// An account shows its first limit alone, a window called by its length and
+// never by its harness's word for it: two of one length apart, one past 100%
+// with a full bar, one that says no reset without one, a dash for no number,
+// and one dash for no windows.
+func TestUsageOfAnyHarness(t *testing.T) {
+	limit := func(windows ...model.LimitWindow) model.UsageLimit {
+		return model.UsageLimit{ID: "main", Name: "Main models", ReportedAt: testNow.Add(-2 * time.Minute), Windows: windows}
+	}
+	soon := testNow.Add(2 * time.Hour)
+	tests := []struct {
+		name   string
+		limits []model.UsageLimit
+		room   int
+		want   string
+	}{
+		{"two of one length", []model.UsageLimit{limit(
+			model.LimitWindow{Slot: "primary", Minutes: 10080, UsedPercent: new(12.0), ResetsAt: soon},
+			model.LimitWindow{Slot: "secondary", Minutes: 10080, UsedPercent: new(80.0), ResetsAt: soon})}, 90,
+			"other 7d ▰▱▱▱▱ 12%  7d ▰▰▰▰▱ 80% resets in 2 hrs"},
+		{"two of one length, narrow", []model.UsageLimit{limit(
+			model.LimitWindow{Slot: "primary", Minutes: 10080, UsedPercent: new(12.0), ResetsAt: soon},
+			model.LimitWindow{Slot: "secondary", Minutes: 10080, UsedPercent: new(80.0), ResetsAt: soon})}, 12,
+			"other 7d 80%"},
+		{"past 100%, no length, no reset", []model.UsageLimit{limit(model.LimitWindow{Slot: "primary", UsedPercent: new(104.5)})}, 90, "other limit ▰▰▰▰▰ 105%"},
+		{"other lengths", []model.UsageLimit{limit(model.LimitWindow{Slot: "a", Minutes: 90, UsedPercent: new(20.0)}, model.LimitWindow{Slot: "b", Minutes: 43200})}, 90, "other 90m ▰▱▱▱▱ 20%  30d –"},
+		{"over since, with no reset", []model.UsageLimit{limit(model.LimitWindow{Slot: "a", Minutes: 1, UsedPercent: new(20.0)})}, 90, "other 1m –"},
+		{"the first limit alone", []model.UsageLimit{
+			limit(model.LimitWindow{Slot: "primary", Minutes: 300, UsedPercent: new(12.0)}),
+			limit(model.LimitWindow{Slot: "primary", Minutes: 60, UsedPercent: new(99.0)}),
+		}, 90, "other 5h ▰▱▱▱▱ 12%"},
+		{"no windows", []model.UsageLimit{limit()}, 90, "other –"},
+		{"no limits", nil, 90, "other –"},
+	}
+	for _, tt := range tests {
+		f := withAccounts(t, model.AccountUsage{Harness: "other", ConfigDir: "/o", Limits: tt.limits})
+		if got := ansi.Strip(boardModel(t, f, 120, 32).usageLine(tt.room)); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 

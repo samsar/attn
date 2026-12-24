@@ -584,24 +584,37 @@ func since(records []model.Record, at time.Time) []model.Record {
 	return records[i:]
 }
 
-// pauseOf returns why errands wait now, or "": the chief's account windows
-// past their marks, else the daily budget spent. Callers hold mu.
+// pauseOf returns why errands wait now, or "": a window of the chief's
+// account's main limit past its mark, else the daily budget spent. Callers
+// hold mu.
 func (e *Errands) pauseOf() string {
 	for _, a := range e.opts.Agents.Usage().Accounts {
-		if a.Harness != e.opts.Desk.Harness() {
+		if a.Harness != e.opts.Desk.Harness() || len(a.Limits) == 0 {
 			continue
 		}
-		switch {
-		case a.FiveHour != nil && a.FiveHour.UsedPercent > pauseFiveHour:
-			return fmt.Sprintf("5h at %d%%", a.FiveHour.Percent())
-		case a.SevenDay != nil && a.SevenDay.UsedPercent > pauseSevenDay:
-			return fmt.Sprintf("7d at %d%%", a.SevenDay.Percent())
+		for _, w := range a.Limits[0].Windows {
+			if pct, ok := w.Percent(); ok && pastMark(w) {
+				return fmt.Sprintf("%s at %d%%", w.Label(), pct)
+			}
 		}
 	}
 	if e.count >= errandsADay {
 		return fmt.Sprintf("%d errands today", errandsADay)
 	}
 	return ""
+}
+
+// pastMark reports whether w is past the mark errands pause at: windows of
+// other lengths than a 5h and a 7d one have none.
+func pastMark(w model.LimitWindow) bool {
+	used, ok := w.Used()
+	switch w.Minutes {
+	case model.FiveHourMinutes:
+		return ok && used > pauseFiveHour
+	case model.SevenDayMinutes:
+		return ok && used > pauseSevenDay
+	}
+	return false
 }
 
 // dueAt returns the errands due now, in start order (tripwires, then

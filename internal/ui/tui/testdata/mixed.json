@@ -538,6 +538,26 @@
       {
         "harness": "claude",
         "config_dir": "/Users/test/.claude",
+        "limits": [
+          {
+            "id": "claude",
+            "reported_at": "2026-10-02T11:58:00Z",
+            "windows": [
+              {
+                "slot": "five_hour",
+                "minutes": 300,
+                "used_percent": 61.4,
+                "resets_at": "2026-10-02T14:00:00Z"
+              },
+              {
+                "slot": "seven_day",
+                "minutes": 10080,
+                "used_percent": 34.0,
+                "resets_at": "2026-10-08T09:00:00Z"
+              }
+            ]
+          }
+        ],
         "five_hour": {
           "used_percent": 61.4,
           "resets_at": "2026-10-02T14:00:00Z",

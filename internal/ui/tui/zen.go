@@ -90,14 +90,14 @@ func (m Model) zenHint() string {
 }
 
 // showsUsage reports whether the app bar shows the usage line: always in full,
-// and in zen only while some account's window is at nearLimit or more.
+// and in zen only while some window it would show is at nearLimit or more.
 func (m Model) showsUsage() bool {
 	if !m.zen() {
 		return true
 	}
 	for _, a := range m.usage.Accounts {
-		for _, uw := range windows(m.live(a)) {
-			if uw.w != nil && uw.w.Percent() >= nearLimit {
+		for _, w := range m.shownLimit(a).Windows {
+			if pct, ok := w.Percent(); ok && pct >= nearLimit {
 				return true
 			}
 		}

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -186,29 +187,124 @@ func (t tools) statsUsage(ctx context.Context, in usageIn) (string, model.UsageS
 		return "", model.UsageStats{}, err
 	}
 	cleanHead(&out.StatsHead)
-	lines := make([]string, 0, len(out.Rows)+len(out.Resets)+len(out.Samples)+2)
 	for i := range out.Rows {
-		r := &out.Rows[i]
-		r.Day, r.Window = clean(r.Day), clean(r.Window)
-		lines = append(lines, fmt.Sprintf("%s · %s: peak %.0f%%, last %.0f%%, %d samples", r.Day, r.Window, r.Peak, r.Last, r.Samples))
+		out.Rows[i].Day = clean(out.Rows[i].Day)
+	}
+	for _, k := range usageKeysOf(&out) {
+		k.Host, k.Harness, k.ConfigDir, k.Limit, k.Window = clean(k.Host), clean(k.Harness), clean(k.ConfigDir), clean(k.Limit), clean(k.Window)
+	}
+	name := windowNamer(&out)
+	lines := make([]string, 0, len(out.Rows)+len(out.Resets)+len(out.Samples)+2)
+	for _, r := range out.Rows {
+		lines = append(lines, fmt.Sprintf("%s · %s: peak %.0f%%, last %.0f%%, %d samples", r.Day, name(r.UsageKeys), r.Peak, r.Last, r.Samples))
 	}
 	if len(out.Resets) > 0 {
 		lines = append(lines, "resets:")
 	}
-	for i := range out.Resets {
-		r := &out.Resets[i]
-		r.Window = clean(r.Window)
-		lines = append(lines, fmt.Sprintf("- %s reset %s at peak %.0f%%", r.Window, r.ResetsAt.Format("2006-01-02 15:04"), r.Peak))
+	for _, r := range out.Resets {
+		lines = append(lines, fmt.Sprintf("- %s reset %s at peak %.0f%%", name(r.UsageKeys), r.ResetsAt.Format("2006-01-02 15:04"), r.Peak))
 	}
 	if len(out.Samples) > 0 {
 		lines = append(lines, "samples:")
 	}
-	for i := range out.Samples {
-		sm := &out.Samples[i]
-		sm.Window = clean(sm.Window)
-		lines = append(lines, fmt.Sprintf("- %s %s %.0f%%", sm.At.Format("2006-01-02 15:04"), sm.Window, sm.UsedPercent))
+	for _, sm := range out.Samples {
+		lines = append(lines, fmt.Sprintf("- %s %s %.0f%%", sm.At.Format("2006-01-02 15:04"), name(sm.UsageKeys), sm.UsedPercent))
 	}
 	return statsText(out.StatsHead, lines), out, nil
+}
+
+// usageKeysOf are the keys of every row, reset and sample of out, in place.
+func usageKeysOf(out *model.UsageStats) []*model.UsageKeys {
+	keys := make([]*model.UsageKeys, 0, len(out.Rows)+len(out.Resets)+len(out.Samples))
+	for i := range out.Rows {
+		keys = append(keys, &out.Rows[i].UsageKeys)
+	}
+	for i := range out.Resets {
+		keys = append(keys, &out.Resets[i].UsageKeys)
+	}
+	for i := range out.Samples {
+		keys = append(keys, &out.Samples[i].UsageKeys)
+	}
+	return keys
+}
+
+// windowNamer returns what a line of out's text calls a window: its length,
+// since the harness's own name for it says nothing to a reader. Where a limit
+// has several of one length on one day, those after the first are numbered,
+// in the order of their names, so the range asked for doesn't change which is
+// which. Where the lines are of more than one limit it says whose first, with
+// the config directory where a harness has several. An older daemon says
+// neither whose a window is nor how long: its name says that.
+func windowNamer(out *model.UsageStats) func(model.UsageKeys) string {
+	type limit struct{ host, harness, dir, id string }
+	type length struct {
+		limit
+		label string
+	}
+	type day struct {
+		length
+		date string
+	}
+	limitOf := func(k model.UsageKeys) limit { return limit{k.Host, k.Harness, k.ConfigDir, k.Limit} }
+	lengthOf := func(k model.UsageKeys) length { return length{limitOf(k), model.WindowLabel(k.Minutes)} }
+	add := func(to []string, s string) []string {
+		if slices.Contains(to, s) {
+			return to
+		}
+		return append(to, s)
+	}
+	limits := map[limit]bool{}
+	dirs := map[limit][]string{}     // by host and harness alone
+	windows := map[length][]string{} // in the harness's names
+	for _, k := range usageKeysOf(out) {
+		limits[limitOf(*k)] = true
+		who := limit{host: k.Host, harness: k.Harness}
+		dirs[who] = add(dirs[who], k.ConfigDir)
+		windows[lengthOf(*k)] = add(windows[lengthOf(*k)], k.Window)
+	}
+	for _, names := range windows {
+		slices.Sort(names)
+	}
+	// A window whose length moved to another name on another day has no twin.
+	first := map[day]string{}
+	twins := map[length]bool{}
+	for _, r := range out.Rows {
+		of := day{lengthOf(r.UsageKeys), r.Day}
+		if w, ok := first[of]; ok && w != r.Window {
+			twins[of.length] = true
+		}
+		first[of] = r.Window
+	}
+	return func(k model.UsageKeys) string {
+		if k.Harness == "" {
+			return k.Window
+		}
+		label := model.WindowLabel(k.Minutes)
+		if len(limits) == 1 {
+			switch k.Minutes {
+			case model.FiveHourMinutes:
+				label = "five_hour"
+			case model.SevenDayMinutes:
+				label = "seven_day"
+			}
+		}
+		if of := lengthOf(k); twins[of] {
+			if i := slices.Index(windows[of], k.Window); i > 0 {
+				label += fmt.Sprintf(" #%d", i+1)
+			}
+		}
+		if len(limits) == 1 {
+			return label
+		}
+		who := k.Harness
+		if k.Host != "" {
+			who += " on " + k.Host
+		}
+		if len(dirs[limit{host: k.Host, harness: k.Harness}]) > 1 {
+			who += " (" + k.ConfigDir + ")"
+		}
+		return who + ", limit " + k.Limit + ", " + label
+	}
 }
 
 func (t tools) statsChief(ctx context.Context, in statsIn) (string, model.ChiefStats, error) {

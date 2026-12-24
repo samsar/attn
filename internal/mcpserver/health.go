@@ -1,8 +1,10 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -19,9 +21,26 @@ type usageOut struct {
 type accountOut struct {
 	Harness   string     `json:"harness"`
 	ConfigDir string     `json:"config_dir" jsonschema:"the harness's config directory, which is the account"`
-	FiveHour  *windowOut `json:"five_hour,omitempty" jsonschema:"the 5-hour window; absent while attn has no number for it"`
-	SevenDay  *windowOut `json:"seven_day,omitempty" jsonschema:"the 7-day window; absent while attn has no number for it"`
-	AsOf      time.Time  `json:"as_of,omitzero" jsonschema:"when the harness fetched the older of the numbers"`
+	Host      string     `json:"host,omitempty" jsonschema:"the host the account is on; absent for this machine"`
+	Limits    []limitOut `json:"limits" jsonschema:"the account's limits, the main one first"`
+	FiveHour  *windowOut `json:"five_hour,omitempty" jsonschema:"the first limit's 5-hour window; absent while attn has no number for it"`
+	SevenDay  *windowOut `json:"seven_day,omitempty" jsonschema:"the first limit's 7-day window; absent while attn has no number for it"`
+	AsOf      time.Time  `json:"as_of,omitzero" jsonschema:"when the harness fetched the first limit's numbers"`
+}
+
+type limitOut struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name,omitempty" jsonschema:"the harness's name for the limit; absent where it gives none"`
+	ReportedAt time.Time        `json:"reported_at,omitzero" jsonschema:"when the harness fetched the numbers"`
+	Windows    []limitWindowOut `json:"windows" jsonschema:"the shortest first, one of unknown length last"`
+}
+
+type limitWindowOut struct {
+	Slot        string    `json:"slot" jsonschema:"the harness's own name for the window within its limit: an id, not its length"`
+	Minutes     int       `json:"minutes,omitempty" jsonschema:"how long the window is, in minutes; absent where the harness doesn't say"`
+	UsedPercent *int      `json:"used_percent,omitempty" jsonschema:"can pass 100; absent while attn has no number for it"`
+	ResetsAt    time.Time `json:"resets_at,omitzero" jsonschema:"absent where the harness doesn't say, or once it has"`
+	ResetsIn    string    `json:"resets_in,omitempty" jsonschema:"how long until it resets: 45s, 12m, 3h, 2d"`
 }
 
 type windowOut struct {
@@ -37,19 +56,41 @@ func (t tools) usage(ctx context.Context, _ noIn) (string, usageOut, error) {
 	}
 	out := usageOut{Accounts: []accountOut{}}
 	for _, a := range u.Accounts {
-		out.Accounts = append(out.Accounts, accountOut{
-			Harness: clean(a.Harness), ConfigDir: clean(a.ConfigDir),
-			FiveHour: t.window(a.FiveHour), SevenDay: t.window(a.SevenDay), AsOf: a.ReportedAt(),
-		})
+		acc := accountOut{
+			Harness: clean(a.Harness), ConfigDir: clean(a.ConfigDir), Host: clean(a.Host), Limits: t.limits(a.Limits),
+			FiveHour: t.window(a.FiveHour), SevenDay: t.window(a.SevenDay),
+		}
+		if len(a.Limits) > 0 {
+			acc.AsOf = a.Limits[0].AsOf()
+		}
+		out.Accounts = append(out.Accounts, acc)
 	}
 	return t.usageText(out), out, nil
+}
+
+func (t tools) limits(limits []model.UsageLimit) []limitOut {
+	out := make([]limitOut, len(limits))
+	for i, l := range limits {
+		out[i] = limitOut{ID: clean(l.ID), Name: clean(l.Name), ReportedAt: l.AsOf(), Windows: make([]limitWindowOut, len(l.Windows))}
+		for j, w := range l.Windows {
+			win := limitWindowOut{Slot: clean(w.Slot), Minutes: w.Minutes}
+			if pct, ok := w.Percent(); ok {
+				win.UsedPercent = &pct
+				if !w.ResetsAt.IsZero() {
+					win.ResetsAt, win.ResetsIn = w.ResetsAt, model.FormatSince(w.ResetsAt.Sub(t.now()))
+				}
+			}
+			out[i].Windows[j] = win
+		}
+	}
+	return out
 }
 
 func (t tools) window(w *model.UsageWindow) *windowOut {
 	if w == nil {
 		return nil
 	}
-	return &windowOut{UsedPercent: w.Percent(), ResetsAt: w.ResetsAt, ResetsIn: model.FormatSince(w.ResetsAt.Sub(t.now()))}
+	return &windowOut{UsedPercent: int(math.Round(w.UsedPercent)), ResetsAt: w.ResetsAt, ResetsIn: model.FormatSince(w.ResetsAt.Sub(t.now()))}
 }
 
 func (t tools) usageText(u usageOut) string {
@@ -58,20 +99,45 @@ func (t tools) usageText(u usageOut) string {
 	}
 	var s strings.Builder
 	for _, a := range u.Accounts {
-		fmt.Fprintf(&s, "%s, %s:\n", a.Harness, a.ConfigDir)
-		for _, w := range []struct {
-			name string
-			w    *windowOut
-		}{{"5h", a.FiveHour}, {"7d", a.SevenDay}} {
-			if w.w == nil {
-				fmt.Fprintf(&s, "- %s: no number yet\n", w.name)
-				continue
+		who := a.Harness
+		if a.Host != "" {
+			who += " on " + a.Host
+		}
+		fmt.Fprintf(&s, "%s, %s:\n", who, a.ConfigDir)
+		if len(a.Limits) == 0 {
+			s.WriteString(t.limitText(limitOut{}))
+		}
+		for _, l := range a.Limits {
+			if len(a.Limits) > 1 {
+				fmt.Fprintf(&s, "%s:\n", cmp.Or(l.Name, l.ID))
 			}
-			fmt.Fprintf(&s, "- %s: %d%% used, resets in %s\n", w.name, w.w.UsedPercent, w.w.ResetsIn)
+			s.WriteString(t.limitText(l))
 		}
-		if !a.AsOf.IsZero() {
-			fmt.Fprintf(&s, "as of %s ago\n", t.since(a.AsOf))
+	}
+	return s.String()
+}
+
+// limitText is a line for each of l's windows, called by its length, or one
+// for a limit of none, then how old the numbers are.
+func (t tools) limitText(l limitOut) string {
+	windows := l.Windows
+	if len(windows) == 0 {
+		windows = []limitWindowOut{{}}
+	}
+	var s strings.Builder
+	for _, w := range windows {
+		fmt.Fprintf(&s, "- %s: ", model.WindowLabel(w.Minutes))
+		switch {
+		case w.UsedPercent == nil:
+			s.WriteString("no number yet\n")
+		case w.ResetsIn == "":
+			fmt.Fprintf(&s, "%d%% used\n", *w.UsedPercent)
+		default:
+			fmt.Fprintf(&s, "%d%% used, resets in %s\n", *w.UsedPercent, w.ResetsIn)
 		}
+	}
+	if !l.ReportedAt.IsZero() {
+		fmt.Fprintf(&s, "as of %s ago\n", t.since(l.ReportedAt))
 	}
 	return s.String()
 }

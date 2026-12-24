@@ -573,8 +573,9 @@ type Snapshot struct {
 	// Exits is how the processes the hooks reported ending ended, by run
 	// key, live or gone.
 	Exits map[string]model.Exit
-	// Usage is the usage windows of each account the node's sessions draw
-	// on, per harness, as last fetched, minus any whose reset has passed.
+	// Usage is the usage limits of each account the node's sessions draw on,
+	// one per harness that meters its use, as last read: a window whose
+	// number is over has none.
 	Usage []model.AccountUsage
 	// Prompts are each run's recently submitted prompts, by run key, oldest
 	// first; they confirm a reply typed into it.

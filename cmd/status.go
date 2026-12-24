@@ -130,8 +130,9 @@ func runningHarnesses(st model.Status) []model.HarnessStatus {
 }
 
 // harnessLine describes a running harness: its executable and version,
-// Claude's config directory, and, for a harness hooked through a plugin
-// (OpenCode), the plugin's state.
+// Claude's config directory, for a harness hooked through a plugin
+// (OpenCode) the plugin's state, and where the usage numbers of one that
+// meters its own come from.
 func harnessLine(hs model.HarnessStatus, claude model.ClaudeInfo, now time.Time) string {
 	path := hs.Path
 	switch {
@@ -145,6 +146,9 @@ func harnessLine(hs model.HarnessStatus, claude model.ClaudeInfo, now time.Time)
 		path += " · config " + claude.ConfigDir
 	case hs.Hooks.Reporting != nil:
 		path += " · " + pluginLine(hs, now)
+	}
+	if hs.Usage != nil {
+		path += " · " + sourceLine(usageWords(*hs.Usage, now), *hs.Usage, now)
 	}
 	return path
 }
@@ -239,10 +243,35 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// usageLine says where the usage numbers come from and how reading and
+// usageLine says where Claude's usage numbers come from and how reading and
 // refreshing them is going.
 func usageLine(src model.UsageSource, now time.Time) string {
-	parts := []string{cacheWords(src, now)}
+	return sourceLine(cacheWords(src, now), src, now)
+}
+
+// usageWords describes what a harness held of its usage at the daemon's last
+// read, for its own line.
+func usageWords(src model.UsageSource, now time.Time) string {
+	switch src.Cache {
+	case model.UsageCached:
+		return "usage from " + model.FormatSince(now.Sub(src.FetchedAt)) + " ago"
+	case model.UsageNotCached:
+		return "no usage reported yet"
+	case model.UsageOtherAccount:
+		return "usage held is another account's"
+	case model.UsageNoAccount:
+		return "no account with usage limits signed in"
+	}
+	if src.Error != "" {
+		return "can't read its usage: " + src.Error
+	}
+	return "usage not read yet"
+}
+
+// sourceLine is what src held, in words, and how reading and refreshing it is
+// going.
+func sourceLine(held string, src model.UsageSource, now time.Time) string {
+	parts := []string{held}
 	if src.Error != "" && src.Cache != "" {
 		parts = append(parts, "last read failed ("+src.Error+")")
 	}

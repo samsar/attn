@@ -568,6 +568,20 @@ func TestErrandsADay(t *testing.T) {
 	})
 }
 
+// limits are an account's, its first limit's 5h and 7d windows used so much
+// beside windows of other lengths and another limit, all of them full.
+func limits(five, seven float64) []model.UsageLimit {
+	full := func(minutes int) model.LimitWindow {
+		return model.LimitWindow{Slot: "other", Minutes: minutes, UsedPercent: new(100.0)}
+	}
+	return []model.UsageLimit{
+		{ID: "main", Windows: []model.LimitWindow{
+			full(60), {Slot: "a", Minutes: 300}, {Slot: "b", Minutes: 300, UsedPercent: &five}, {Slot: "c", Minutes: 10080, UsedPercent: &seven}, full(43200), full(0),
+		}},
+		{ID: "extra", Windows: []model.LimitWindow{full(300), full(10080)}},
+	}
+}
+
 // The pause: none while the chief's account is past 80% of its 5h window
 // or 90% of its 7d, saying which; they run once it isn't, whatever another
 // harness's account is at.
@@ -575,8 +589,8 @@ func TestErrandsPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agents, h := newFakeAgents(), newErrandHarness()
 		agents.usage = model.Usage{Accounts: []model.AccountUsage{
-			{Harness: "claude", FiveHour: &model.UsageWindow{UsedPercent: 83}},
-			{Harness: "opencode", FiveHour: &model.UsageWindow{UsedPercent: 99}},
+			{Harness: "claude", Limits: limits(83, 0)},
+			{Harness: "opencode", Limits: limits(99, 0)},
 		}}
 		agents.set(agent("a-1", model.ActivityNeedsYou, 1))
 		r := startRunner(t, agents, h)
@@ -585,15 +599,14 @@ func TestErrandsPause(t *testing.T) {
 			t.Fatalf("past 80%% of 5h: %d run, paused %q, watched %v", h.ran(), r.Paused(), r.watched.Load())
 		}
 		agents.mu.Lock()
-		agents.usage.Accounts[0].FiveHour.UsedPercent = 40
-		agents.usage.Accounts[0].SevenDay = &model.UsageWindow{UsedPercent: 91}
+		agents.usage.Accounts[0].Limits = limits(40, 91)
 		agents.mu.Unlock()
 		after(r, time.Second)
 		if h.ran() != 0 || r.Paused() != "7d at 91%" {
 			t.Fatalf("past 90%% of 7d: %d run, paused %q", h.ran(), r.Paused())
 		}
 		agents.mu.Lock()
-		agents.usage.Accounts[0].SevenDay.UsedPercent = 89
+		agents.usage.Accounts[0].Limits = limits(80, 90)
 		agents.mu.Unlock()
 		after(r, time.Second)
 		if h.ran() != 1 || r.Paused() != "" {
@@ -819,11 +832,11 @@ func TestErrandTripwireWithinTheCaps(t *testing.T) {
 		{
 			name: "the pause",
 			set: func(agents *fakeAgents, _ *errandHarness) {
-				agents.usage = model.Usage{Accounts: []model.AccountUsage{{Harness: "claude", FiveHour: &model.UsageWindow{UsedPercent: 83}}}}
+				agents.usage = model.Usage{Accounts: []model.AccountUsage{{Harness: "claude", Limits: limits(83, 0)}}}
 			},
 			lift: func(r runner) {
 				r.agents.mu.Lock()
-				r.agents.usage.Accounts[0].FiveHour.UsedPercent = 40
+				r.agents.usage.Accounts[0].Limits = limits(40, 0)
 				r.agents.mu.Unlock()
 				after(r, time.Second)
 			},

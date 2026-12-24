@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -125,8 +126,8 @@ func (d *DB) ClaudeTotals(ctx context.Context, sessions []string) ([]store.Claud
 
 func (d *DB) UsageSamples(ctx context.Context, from, to time.Time) ([]store.UsageSample, error) {
 	const what = "load the usage samples"
-	rows, err := d.db.QueryContext(ctx, `SELECT harness, config_dir, window, reported_at, used_percent, resets_at FROM usage_samples
-		WHERE reported_at >= ? AND reported_at < ? ORDER BY reported_at, window`, ms(from), ms(to))
+	rows, err := d.db.QueryContext(ctx, `SELECT host, harness, config_dir, limit_id, window, minutes, reported_at, used_percent, resets_at
+		FROM usage_samples WHERE reported_at >= ? AND reported_at < ? ORDER BY reported_at, window, host, harness, config_dir, limit_id`, ms(from), ms(to))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -134,13 +135,17 @@ func (d *DB) UsageSamples(ctx context.Context, from, to time.Time) ([]store.Usag
 	var out []store.UsageSample
 	for rows.Next() {
 		var (
-			s                  store.UsageSample
-			reported, resetsAt int64
+			s                 store.UsageSample
+			reported          int64
+			minutes, resetsAt sql.NullInt64
 		)
-		if err := rows.Scan(&s.Harness, &s.ConfigDir, &s.Window, &reported, &s.UsedPercent, &resetsAt); err != nil {
+		if err := rows.Scan(&s.Host, &s.Harness, &s.ConfigDir, &s.Limit, &s.Window, &minutes, &reported, &s.UsedPercent, &resetsAt); err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
-		s.ReportedAt, s.ResetsAt = fromMS(reported), fromMS(resetsAt)
+		s.Minutes, s.ReportedAt = int(minutes.Int64), fromMS(reported)
+		if resetsAt.Valid {
+			s.ResetsAt = fromMS(resetsAt.Int64)
+		}
 		out = append(out, s)
 	}
 	if err := rows.Err(); err != nil {
@@ -235,12 +240,14 @@ func (d *DB) TranscriptReads(ctx context.Context) ([]store.TranscriptRead, error
 	return out, nil
 }
 
-// PutUsageSample stores s unless a sample of its window fetched at the
-// same time is already stored.
+// PutUsageSample stores s unless a sample of its window read at the same
+// time is already stored.
 func (t txn) PutUsageSample(s store.UsageSample) error {
-	_, err := t.exec("save a usage sample", `INSERT INTO usage_samples (harness, config_dir, window, reported_at, used_percent, resets_at)
-		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		s.Harness, s.ConfigDir, s.Window, ms(s.ReportedAt), s.UsedPercent, ms(s.ResetsAt))
+	minutes := sql.NullInt64{Int64: int64(s.Minutes), Valid: s.Minutes > 0}
+	_, err := t.exec("save a usage sample", `INSERT INTO usage_samples
+		(host, harness, config_dir, limit_id, window, minutes, reported_at, used_percent, resets_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		s.Host, s.Harness, s.ConfigDir, s.Limit, s.Window, minutes, ms(s.ReportedAt), s.UsedPercent, nullMS(s.ResetsAt))
 	return err
 }
 

@@ -57,12 +57,19 @@ func in(cfg map[string]any, keys ...string) map[string]any {
 	return cfg
 }
 
+// The usage is Claude's one limit, always with both its windows, a window
+// without a number where Claude caches no whole one.
 func TestReadUsageCache(t *testing.T) {
 	fetched := time.Date(2026, 9, 21, 14, 13, 20, 0, time.UTC)
-	five := &model.UsageWindow{UsedPercent: 8, ResetsAt: time.Date(2026, 9, 21, 16, 39, 59, 540220000, time.UTC), ReportedAt: fetched}
-	seven := &model.UsageWindow{UsedPercent: 80.5, ResetsAt: time.Date(2026, 9, 24, 10, 59, 59, 540245000, time.UTC), ReportedAt: fetched}
-	cached := func(five, seven *model.UsageWindow) harness.Usage {
-		return harness.Usage{State: model.UsageCached, FetchedAt: fetched, FiveHour: five, SevenDay: seven}
+	five := model.LimitWindow{Slot: "five_hour", Minutes: 300, UsedPercent: new(8.0), ResetsAt: time.Date(2026, 9, 21, 16, 39, 59, 540220000, time.UTC)}
+	seven := model.LimitWindow{Slot: "seven_day", Minutes: 10080, UsedPercent: new(80.5), ResetsAt: time.Date(2026, 9, 24, 10, 59, 59, 540245000, time.UTC)}
+	noFive, noSeven := model.LimitWindow{Slot: "five_hour", Minutes: 300}, model.LimitWindow{Slot: "seven_day", Minutes: 10080}
+	cached := func(five, seven model.LimitWindow) harness.Usage {
+		return harness.Usage{State: model.UsageCached, FetchedAt: fetched, Limits: []model.UsageLimit{{ID: "claude", ReportedAt: fetched, Windows: []model.LimitWindow{five, seven}}}}
+	}
+	// without is Claude's limit with both its windows and no number.
+	without := func(state model.UsageCacheState) harness.Usage {
+		return harness.Usage{State: state, Limits: []model.UsageLimit{{ID: "claude", Windows: []model.LimitWindow{noFive, noSeven}}}}
 	}
 	window := func(cfg map[string]any, name string) map[string]any {
 		return in(cfg, "cachedUsageUtilization", "utilization", name)
@@ -75,31 +82,31 @@ func TestReadUsageCache(t *testing.T) {
 		{"as Claude writes it", func(map[string]any) {}, cached(five, seven)},
 		{"another account's", func(cfg map[string]any) {
 			in(cfg, "cachedUsageUtilization")["accountUuid"] = "00000000-0000-4000-8000-000000000002"
-		}, harness.Usage{State: model.UsageOtherAccount}},
+		}, without(model.UsageOtherAccount)},
 		{"for no account it names", func(cfg map[string]any) {
 			delete(in(cfg, "cachedUsageUtilization"), "accountUuid")
-		}, harness.Usage{State: model.UsageOtherAccount}},
-		{"none cached", func(cfg map[string]any) { delete(cfg, "cachedUsageUtilization") }, harness.Usage{State: model.UsageNotCached}},
-		{"a null cache", func(cfg map[string]any) { cfg["cachedUsageUtilization"] = nil }, harness.Usage{State: model.UsageNotCached}},
-		{"no account signed in", func(cfg map[string]any) { delete(cfg, "oauthAccount") }, harness.Usage{State: model.UsageNoAccount}},
+		}, without(model.UsageOtherAccount)},
+		{"none cached", func(cfg map[string]any) { delete(cfg, "cachedUsageUtilization") }, without(model.UsageNotCached)},
+		{"a null cache", func(cfg map[string]any) { cfg["cachedUsageUtilization"] = nil }, without(model.UsageNotCached)},
+		{"no account signed in", func(cfg map[string]any) { delete(cfg, "oauthAccount") }, without(model.UsageNoAccount)},
 		{"an account without an id", func(cfg map[string]any) {
 			delete(in(cfg, "oauthAccount"), "accountUuid")
-		}, harness.Usage{State: model.UsageNoAccount}},
+		}, without(model.UsageNoAccount)},
 		{"no fetch time", func(cfg map[string]any) {
 			delete(in(cfg, "cachedUsageUtilization"), "fetchedAtMs")
-		}, harness.Usage{State: model.UsageNotCached}},
+		}, without(model.UsageNotCached)},
 		{"a fetch time of another type", func(cfg map[string]any) {
 			in(cfg, "cachedUsageUtilization")["fetchedAtMs"] = "yesterday"
-		}, harness.Usage{State: model.UsageNotCached}},
+		}, without(model.UsageNotCached)},
 		{"no 5-hour window", func(cfg map[string]any) {
 			in(cfg, "cachedUsageUtilization", "utilization")["five_hour"] = nil
-		}, cached(nil, seven)},
-		{"a window without a number", func(cfg map[string]any) { window(cfg, "seven_day")["utilization"] = nil }, cached(five, nil)},
-		{"a window without a reset", func(cfg map[string]any) { window(cfg, "seven_day")["resets_at"] = nil }, cached(five, nil)},
-		{"a reset that isn't a time", func(cfg map[string]any) { window(cfg, "five_hour")["resets_at"] = "soon" }, cached(nil, seven)},
-		{"a negative number", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = -1 }, cached(nil, seven)},
-		{"a number past any window's", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = 1001 }, cached(nil, seven)},
-		{"a number of another type", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = "8%" }, cached(nil, seven)},
+		}, cached(noFive, seven)},
+		{"a window without a number", func(cfg map[string]any) { window(cfg, "seven_day")["utilization"] = nil }, cached(five, noSeven)},
+		{"a window without a reset", func(cfg map[string]any) { window(cfg, "seven_day")["resets_at"] = nil }, cached(five, noSeven)},
+		{"a reset that isn't a time", func(cfg map[string]any) { window(cfg, "five_hour")["resets_at"] = "soon" }, cached(noFive, seven)},
+		{"a negative number", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = -1 }, cached(noFive, seven)},
+		{"a number past any window's", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = 1001 }, cached(noFive, seven)},
+		{"a number of another type", func(cfg map[string]any) { window(cfg, "five_hour")["utilization"] = "8%" }, cached(noFive, seven)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -120,7 +127,7 @@ func TestReadUsageCache(t *testing.T) {
 }
 
 // A file attn can't read for usage is an error that names no path and
-// nothing the file holds.
+// nothing the file holds, beside Claude's limit without numbers.
 func TestReadUsageCacheFails(t *testing.T) {
 	dir := t.TempDir()
 	b, err := os.ReadFile(cachedFixture)
@@ -149,10 +156,13 @@ func TestReadUsageCacheFails(t *testing.T) {
 		{"not a regular file", fifo, errNotRegular},
 	}
 	for _, tt := range tests {
-		_, err := ReadUsageCache(tt.path)
+		u, err := ReadUsageCache(tt.path)
 		if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
 			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
 			continue
+		}
+		if len(u.Limits) != 1 || len(u.Limits[0].Windows) != 2 || u.Limits[0].Windows[0].UsedPercent != nil || u.State != "" {
+			t.Errorf("%s: %+v, want Claude's two windows without numbers", tt.name, u)
 		}
 		for _, leak := range append([]string{dir}, fakeIDs...) {
 			if strings.Contains(err.Error(), leak) {
@@ -211,7 +221,7 @@ func TestGlobalConfig(t *testing.T) {
 // home, with nothing of the user's alongside, marked as attn's own work,
 // and bounded like every subprocess.
 func TestRefreshUsage(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, fetchedAgo(t, 0))
 	if err := h.adapter.RefreshUsage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +241,38 @@ func TestRefreshUsage(t *testing.T) {
 	}
 }
 
+// fetchedAgo configures a global config whose usage Claude fetched d before
+// testNow, the adapter's clock.
+func fetchedAgo(t *testing.T, d time.Duration) func(*Config) {
+	t.Helper()
+	path := globalConfigWith(t, func(cfg map[string]any) {
+		in(cfg, "cachedUsageUtilization")["fetchedAtMs"] = testNow.Add(-d).UnixMilli()
+	})
+	return func(c *Config) { c.UsageFile = path }
+}
+
+// A refresh worked only if Claude's cache is of a fetch since it began, or
+// of the minute before, within which Claude answers from its cache.
+func TestRefreshUsageLeavingTheCache(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	signedOut := globalConfigWith(t, func(cfg map[string]any) { delete(cfg, "oauthAccount") })
+	for _, tt := range []struct {
+		name    string
+		cfg     func(*Config)
+		renewed bool
+	}{
+		{"fetched within the minute", fetchedAgo(t, time.Minute), true},
+		{"fetched before it", fetchedAgo(t, time.Minute+time.Millisecond), false},
+		{"signed out", func(c *Config) { c.UsageFile = signedOut }, false},
+		{"no global config", func(c *Config) { c.UsageFile = missing }, false},
+	} {
+		err := newHarness(t, tt.cfg).adapter.RefreshUsage(t.Context())
+		if tt.renewed && err != nil || !tt.renewed && (err == nil || err.Error() != "claude -p /usage left the usage cache as it was") {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+}
+
 func TestRefreshUsageFails(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -240,7 +282,7 @@ func TestRefreshUsageFails(t *testing.T) {
 	}{
 		{"claude runs too long", nil, procutil.ErrTimeout, procutil.ErrTimeout},
 		{"no claude", func(c *Config) { c.LookPath = func(string) (string, error) { return "", os.ErrNotExist } }, nil, ErrClaudeNotFound},
-		{"a helper left behind", nil, fmt.Errorf("%w for 1s", procutil.ErrOutputLeftOpen), nil},
+		{"a helper left behind", fetchedAgo(t, 0), fmt.Errorf("%w for 1s", procutil.ErrOutputLeftOpen), nil},
 	}
 	for _, tt := range tests {
 		h := newHarness(t, tt.cfg)

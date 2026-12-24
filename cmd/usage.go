@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"text/tabwriter"
@@ -15,14 +16,15 @@ func newUsageCmd(d deps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "usage",
-		Short: "Show your Claude usage limits: the 5-hour and 7-day windows",
-		Long: `Show how much of your 5-hour and 7-day Claude usage windows is used, when
-each resets, and how old the numbers are: what the board's header shows.
-They come from Claude Code's own cache of them, in its global config
-(~/.claude.json), which Claude writes each time it fetches them, as for
-/usage, on Pro and Max plans. While a board is open, attn has Claude
-fetch them every 10 minutes (claude -p /usage). A window attn has no
-number for shows as –.
+		Short: "Show your usage limits, such as Claude's 5-hour and 7-day windows",
+		Long: `Show how much of your usage limits is used, window by window, when each
+window resets, and how old the numbers are: what the board's header shows,
+and every limit of a harness that has several. A window attn has no number
+for shows as –.
+Claude's 5-hour and 7-day windows come from Claude Code's own cache of
+them, in its global config (~/.claude.json), which Claude writes each time
+it fetches them, as for /usage, on Pro and Max plans. While a board is
+open, attn has Claude fetch them every 10 minutes (claude -p /usage).
 --json prints them as the API serves them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -42,27 +44,36 @@ number for shows as –.
 			if err != nil {
 				return err
 			}
-			return printUsage(d.stdout, u, st.Usage, d.now())
+			return printUsage(d.stdout, u, st, d.now())
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the usage as JSON")
 	return cmd
 }
 
-// printUsage prints each account's windows, their age, and why one has
-// no number.
-func printUsage(w io.Writer, u model.Usage, src model.UsageSource, now time.Time) error {
+// printUsage prints each account's limits: their windows, their age, and why
+// a window has no number.
+func printUsage(w io.Writer, u model.Usage, st model.Status, now time.Time) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	for _, a := range u.Accounts {
-		fmt.Fprintf(tw, "%s\t%s\n", a.Harness, a.ConfigDir)
-		fmt.Fprintf(tw, "5h\t%s\n", windowLine(a.FiveHour, now))
-		fmt.Fprintf(tw, "7d\t%s\n", windowLine(a.SevenDay, now))
-		if at := a.ReportedAt(); !at.IsZero() {
-			fmt.Fprintf(tw, "as of\t%s ago\n", model.FormatSince(now.Sub(at)))
+	for i, a := range u.Accounts {
+		if i > 0 {
+			fmt.Fprintln(tw)
 		}
+		fmt.Fprintf(tw, "%s\t%s\n", a.Harness, a.ConfigDir)
+		whole := len(a.Limits) > 0
+		for _, l := range a.Limits {
+			if len(a.Limits) > 1 {
+				fmt.Fprintln(tw, cmp.Or(l.Name, l.ID))
+			}
+			whole = printLimit(tw, l, now) && whole
+		}
+		if len(a.Limits) == 0 {
+			printLimit(tw, model.UsageLimit{}, now)
+		}
+		src, why := usageSource(a.Harness, st, now)
 		switch {
-		case a.FiveHour == nil || a.SevenDay == nil:
-			fmt.Fprintln(tw, whyNoUsage(src, now))
+		case !whole:
+			fmt.Fprintln(tw, why)
 		case src.RefreshError != "":
 			fmt.Fprintf(tw, "refresh\tfailed %s ago: %s\n", model.FormatSince(now.Sub(src.RefreshedAt)), src.RefreshError)
 		}
@@ -70,15 +81,86 @@ func printUsage(w io.Writer, u model.Usage, src model.UsageSource, now time.Time
 	return tw.Flush()
 }
 
-func windowLine(win *model.UsageWindow, now time.Time) string {
-	if win == nil {
-		return "–"
+// printLimit prints a line for each of l's windows, a dash alone for a limit
+// of none, and how old the numbers are. It reports whether every window has
+// a number.
+func printLimit(w io.Writer, l model.UsageLimit, now time.Time) (whole bool) {
+	windows := l.Windows
+	if len(windows) == 0 {
+		windows = []model.LimitWindow{{}}
 	}
-	return fmt.Sprintf("%d%% used · resets %s", win.Percent(), model.FormatUntil(win.ResetsAt, now))
+	whole = true
+	for _, win := range windows {
+		_, ok := win.Used()
+		whole = whole && ok
+		fmt.Fprintf(w, "%s\t%s\n", win.Label(), windowLine(win, now))
+	}
+	if at := l.AsOf(); !at.IsZero() {
+		fmt.Fprintf(w, "as of\t%s ago\n", model.FormatSince(now.Sub(at)))
+	}
+	return whole
 }
 
-// whyNoUsage says why a window has no number, from Claude's cache at the
-// daemon's last read and attn's last refresh.
+func windowLine(win model.LimitWindow, now time.Time) string {
+	pct, ok := win.Percent()
+	if !ok {
+		return "–"
+	}
+	line := fmt.Sprintf("%d%% used", pct)
+	if !win.ResetsAt.IsZero() {
+		line += " · resets " + model.FormatUntil(win.ResetsAt, now)
+	}
+	return line
+}
+
+// usageSource is where id's usage numbers come from, and why a window of its
+// has none: as the status's own usage says for Claude, or as the harness's
+// entry there does.
+func usageSource(id string, st model.Status, now time.Time) (src model.UsageSource, why string) {
+	if id == model.HarnessClaude {
+		return st.Usage, whyNoUsage(st.Usage, now)
+	}
+	for _, hs := range st.Harnesses {
+		if hs.ID == id && hs.Usage != nil {
+			src = *hs.Usage
+		}
+	}
+	return src, whyNone(model.HarnessWord(id), src, now)
+}
+
+// whyNone says why a window of the harness called name has no number, from
+// what it held at the daemon's last read and attn's last refresh.
+func whyNone(name string, src model.UsageSource, now time.Time) string {
+	var why string
+	switch src.Cache {
+	case model.UsageCached:
+		why = fmt.Sprintf("%s's numbers are from %s ago: a window without one has reset since, or wasn't among them", name, model.FormatSince(now.Sub(src.FetchedAt)))
+	case model.UsageNotCached:
+		why = name + " has reported no usage yet"
+	case model.UsageOtherAccount:
+		why = "the usage " + name + " holds is another account's"
+	case model.UsageNoAccount:
+		return name + " has no account with usage limits signed in"
+	default:
+		why = "the daemon hasn't read " + name + "'s usage yet"
+		if src.Error != "" {
+			why = "can't read " + name + "'s usage: " + src.Error
+		}
+	}
+	return why + refreshFailure(src, now)
+}
+
+// refreshFailure is why attn's last refresh failed, to end a sentence with;
+// "" when it didn't.
+func refreshFailure(src model.UsageSource, now time.Time) string {
+	if src.RefreshError == "" {
+		return ""
+	}
+	return fmt.Sprintf("; attn's last refresh, %s ago, failed: %s", model.FormatSince(now.Sub(src.RefreshedAt)), src.RefreshError)
+}
+
+// whyNoUsage says why a window of Claude's has no number, from its cache at
+// the daemon's last read and attn's last refresh.
 func whyNoUsage(src model.UsageSource, now time.Time) string {
 	const fetches = "as /usage in a session does, and as attn has it do every 10 minutes while a board is open"
 	var why string
@@ -98,8 +180,5 @@ func whyNoUsage(src model.UsageSource, now time.Time) string {
 		}
 		return "the daemon hasn't read Claude's usage cache yet"
 	}
-	if src.RefreshError != "" {
-		why += fmt.Sprintf("; attn's last refresh, %s ago, failed: %s", model.FormatSince(now.Sub(src.RefreshedAt)), src.RefreshError)
-	}
-	return why
+	return why + refreshFailure(src, now)
 }

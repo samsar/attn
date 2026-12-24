@@ -18,6 +18,10 @@ note: attn counts only while its daemon runs.
   ],
   "resets": [
     {
+      "config_dir": "/Users/test/.claude",
+      "harness": "claude",
+      "limit": "claude",
+      "minutes": 300,
       "peak": 83,
       "resets_at": "2026-10-15T16:00:00Z",
       "samples": 18,
@@ -26,15 +30,23 @@ note: attn counts only while its daemon runs.
   ],
   "rows": [
     {
+      "config_dir": "/Users/test/.claude",
       "day": "2026-10-15",
+      "harness": "claude",
       "last": 12,
+      "limit": "claude",
+      "minutes": 300,
       "peak": 83,
       "samples": 30,
       "window": "five_hour"
     },
     {
+      "config_dir": "/Users/test/.claude",
       "day": "2026-10-15",
+      "harness": "claude",
       "last": 41,
+      "limit": "claude",
+      "minutes": 10080,
       "peak": 41,
       "samples": 30,
       "window": "seven_day"

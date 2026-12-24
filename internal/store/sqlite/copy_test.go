@@ -85,8 +85,13 @@ func statsDB(t *testing.T, fsys fs.FS) *DB {
 		if err := tx.PutClaudeTotal(store.ClaudeTotal{SessionID: "s-1", Process: 9, CostUSD: 0.5, ReadAt: t0}); err != nil {
 			return err
 		}
-		if err := tx.PutUsageSample(store.UsageSample{Harness: "claude", ConfigDir: "/c", Window: store.WindowFiveHour, ReportedAt: t0, UsedPercent: 12.5, ResetsAt: t0}); err != nil {
-			return err
+		for _, s := range []store.UsageSample{
+			{Host: "local", Harness: "claude", ConfigDir: "/c", Limit: "claude", Window: "five_hour", Minutes: 300, ReportedAt: t0, UsedPercent: 12.5, ResetsAt: t0},
+			{Host: "box", Harness: "other", ConfigDir: "/o", Limit: "extra", Window: "primary", ReportedAt: t0, UsedPercent: 104.5},
+		} {
+			if err := tx.PutUsageSample(s); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Append(store.Event{At: t0, Source: store.SourcePoll, Type: store.EventAdopted, AgentID: a.ID, Payload: []byte(`{"run":"pid:1:1"}`)})
 		return err
@@ -236,8 +241,8 @@ func TestCopySchema(t *testing.T) {
 
 // The copy's views hold what they claim: an agent's project, a worktree
 // counted as its repository's, the user's title where written, the desk's
-// agent marked, and each conversation's agent beside its tokens and
-// totals.
+// agent marked, each conversation's agent beside its tokens and totals, and
+// the usage samples of every harness.
 func TestCopyViews(t *testing.T) {
 	db := statsDB(t, upTo(t, latest(t)))
 	s := newSQL(t, db, (&clock{t0}).now)
@@ -260,6 +265,11 @@ func TestCopyViews(t *testing.T) {
 	res = query(t, s, `SELECT agent_id, why, tripwire, state, verdict, wrote, started_at, ended_at - started_at FROM errands`)
 	if want := [][]any{{"a-000000000001", "tripwire", "repeated_failure", "done", "watch", `["health"]`, t0.UnixMilli(), int64(30000)}}; fmt.Sprint(res.Rows) != fmt.Sprint(want) {
 		t.Errorf("errands %v, want %v", res.Rows, want)
+	}
+	// Another harness's sample, without a length or a reset time, reads null.
+	res = query(t, s, `SELECT host, harness, limit_id, window, minutes, used_percent, resets_at FROM usage_samples ORDER BY harness`)
+	if want := [][]any{{"local", "claude", "claude", "five_hour", int64(300), 12.5, t0.UnixMilli()}, {"box", "other", "extra", "primary", nil, 104.5, nil}}; fmt.Sprint(res.Rows) != fmt.Sprint(want) {
+		t.Errorf("usage samples %v, want %v", res.Rows, want)
 	}
 }
 

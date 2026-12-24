@@ -216,18 +216,29 @@ type TokenCovers struct {
 }
 
 // UsageStats is GET /v1/stats/usage: usage windows over time, from the
-// samples attn kept each time Claude fetched them.
+// samples attn kept each time it read new numbers.
 type UsageStats struct {
 	StatsHead
-	Rows    []UsageDay    `json:"rows" jsonschema:"each window on each day, the oldest first"`
-	Resets  []UsageReset  `json:"resets" jsonschema:"each 5-hour window that reset in the range, and the 7-day window at each of its resets, with its peak"`
-	Samples []UsageSample `json:"samples" jsonschema:"every sample, for a range of 2 days or less; none for a longer one"`
+	Rows    []UsageDay    `json:"rows" jsonschema:"each window on each day, the oldest first; one whose length changed has a row for each length in turn"`
+	Resets  []UsageReset  `json:"resets" jsonschema:"each window that reset in the range, at each of its resets, with its peak (2000 at most, each window's newest)"`
+	Samples []UsageSample `json:"samples" jsonschema:"the samples, for a range of 2 days or less (2000 at most, each window's newest); none for a longer one"`
+}
+
+// UsageKeys say which window a number is: whose account, which of its limits,
+// and which window of that.
+type UsageKeys struct {
+	Host      string `json:"host,omitempty" jsonschema:"the host the account is on; absent for this machine"`
+	Harness   string `json:"harness"`
+	ConfigDir string `json:"config_dir" jsonschema:"the harness's config directory, which is the account"`
+	Limit     string `json:"limit" jsonschema:"the harness's id for the limit"`
+	Window    string `json:"window" jsonschema:"the harness's own name for the window within its limit (Claude's are five_hour and seven_day): an id, not its length"`
+	Minutes   int    `json:"minutes,omitempty" jsonschema:"how long the window is, in minutes; absent where the harness doesn't say"`
 }
 
 // UsageDay is one window on one day.
 type UsageDay struct {
-	Day     string  `json:"day"`
-	Window  string  `json:"window" jsonschema:"five_hour or seven_day"`
+	Day string `json:"day"`
+	UsageKeys
 	Peak    float64 `json:"peak" jsonschema:"the highest used percent sampled"`
 	Last    float64 `json:"last" jsonschema:"the last used percent sampled"`
 	Samples int     `json:"samples"`
@@ -235,18 +246,18 @@ type UsageDay struct {
 
 // UsageReset is one window's reset and its peak before it.
 type UsageReset struct {
-	Window   string    `json:"window"`
+	UsageKeys
 	ResetsAt time.Time `json:"resets_at"`
 	Peak     float64   `json:"peak"`
 	Samples  int       `json:"samples"`
 }
 
-// UsageSample is one window as Claude fetched it.
+// UsageSample is one window as its harness reported it.
 type UsageSample struct {
-	At          time.Time `json:"at" jsonschema:"when Claude fetched it"`
-	Window      string    `json:"window"`
+	At time.Time `json:"at" jsonschema:"when the harness fetched it"`
+	UsageKeys
 	UsedPercent float64   `json:"used_percent"`
-	ResetsAt    time.Time `json:"resets_at"`
+	ResetsAt    time.Time `json:"resets_at,omitzero" jsonschema:"absent where the harness doesn't say"`
 }
 
 // ChiefStats is GET /v1/stats/chief: the chief of staff's card errands and

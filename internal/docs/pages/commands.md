@@ -1311,20 +1311,21 @@ folder its install made, once empty.
 
 ## attn usage
 
-Show your Claude usage limits: the 5-hour and 7-day windows
+Show your usage limits, such as Claude's 5-hour and 7-day windows
 
 ```text
 attn usage [flags]
 ```
 
 ```text
-Show how much of your 5-hour and 7-day Claude usage windows is used, when
-each resets, and how old the numbers are: what the board's header shows.
-They come from Claude Code's own cache of them, in its global config
-(~/.claude.json), which Claude writes each time it fetches them, as for
-/usage, on Pro and Max plans. While a board is open, attn has Claude
-fetch them every 10 minutes (claude -p /usage). A window attn has no
-number for shows as –.
+Show how much of your usage limits is used, window by window, when each
+window resets, and how old the numbers are: what the board's header shows,
+and every limit of a harness that has several. A window attn has no number
+for shows as –.
+Claude's 5-hour and 7-day windows come from Claude Code's own cache of
+them, in its global config (~/.claude.json), which Claude writes each time
+it fetches them, as for /usage, on Pro and Max plans. While a board is
+open, attn has Claude fetch them every 10 minutes (claude -p /usage).
 --json prints them as the API serves them.
 ```
 

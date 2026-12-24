@@ -107,11 +107,15 @@ type State struct {
 	// strays holds the last snapshot's runs naming no harness the node runs, by
 	// run key: skipped and each logged once (placed).
 	strays map[string]bool
-	// usage is the usage windows of the account the agents draw on; samples are
-	// the windows Claude fetched anew, held until a write keeps them
-	// (usage.go).
-	usage   model.AccountUsage
+	// usage is the usage limits of each account the agents draw on; samples are
+	// the windows read anew, held until a write keeps them, and sampled the
+	// last one of each window (usage.go).
+	usage   []model.AccountUsage
 	samples []store.UsageSample
+	sampled map[usageWindow]store.UsageSample
+	// homeless holds the harnesses logged as metering an account of no config
+	// directory.
+	homeless map[string]bool
 	// storeErr is why the last write failed and storeFailingSince when writes
 	// began failing; empty and zero while they work.
 	storeErr          string

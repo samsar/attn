@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,8 @@ func idleRun() node.Run {
 }
 
 func TestReads(t *testing.T) {
-	n := apitest.NewNode(node.Snapshot{Runs: []node.Run{idleRun()}, Health: nodeHealth(15*time.Second, node.HarnessHealth{LastSuccess: time.Now()})})
+	n := apitest.NewNode(node.Snapshot{Runs: []node.Run{idleRun()}, Health: nodeHealth(15*time.Second, node.HarnessHealth{LastSuccess: time.Now()}),
+		Usage: []model.AccountUsage{{Harness: "claude"}}})
 	s := apitest.Start(t, n, apitest.Options{})
 	ctx := t.Context()
 
@@ -851,5 +853,35 @@ func TestStatsReads(t *testing.T) {
 	}
 	if !slices.Equal(asked, want) {
 		t.Errorf("asked %q\nwant %q", asked, want)
+	}
+}
+
+// An older daemon's two windows are its account's one limit, both there and
+// one without a number a dash; a daemon that sends limits is taken at its
+// word, though they be none.
+func TestUsageOfAnOlderDaemon(t *testing.T) {
+	body := ""
+	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+	five := model.LimitWindow{Slot: "five_hour", Minutes: 300}
+	seven := model.LimitWindow{Slot: "seven_day", Minutes: 10080}
+	reset, read := time.Date(2026, 10, 18, 14, 0, 0, 0, time.UTC), time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
+	full := five
+	full.UsedPercent, full.ResetsAt = new(61.4), reset
+	for _, tt := range []struct {
+		name, account string
+		want          []model.UsageLimit
+	}{
+		{"one window", `"five_hour":{"used_percent":61.4,"resets_at":"2026-10-18T14:00:00Z","reported_at":"2026-10-18T09:00:00Z"}`,
+			[]model.UsageLimit{{ID: "claude", ReportedAt: read, Windows: []model.LimitWindow{full, seven}}}},
+		{"no window", `"x":0`, []model.UsageLimit{{ID: "claude", Windows: []model.LimitWindow{five, seven}}}},
+		{"this daemon's, of none", `"limits":[]`, []model.UsageLimit{}},
+		{"this daemon's", `"limits":[{"id":"claude","windows":[{"slot":"seven_day","minutes":10080}]}],"five_hour":{"used_percent":1,"resets_at":"2026-10-18T14:00:00Z"}`,
+			[]model.UsageLimit{{ID: "claude", Windows: []model.LimitWindow{seven}}}},
+	} {
+		body = `{"accounts":[{"harness":"claude","config_dir":"/c",` + tt.account + `}]}`
+		u, err := c.Usage(t.Context())
+		if err != nil || len(u.Accounts) != 1 || !reflect.DeepEqual(u.Accounts[0].Limits, tt.want) {
+			t.Errorf("%s: %+v, %v; want %+v", tt.name, u, err, tt.want)
+		}
 	}
 }

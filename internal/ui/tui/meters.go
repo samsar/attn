@@ -66,37 +66,25 @@ func (m Model) gauge(pct, cells int) string {
 
 // ── The app bar's usage ─────────────────────────────────────────────────────
 
-// usageWindow is one of an account's windows, labeled.
-type usageWindow struct {
-	label string
-	w     *model.UsageWindow // nil when attn has no number for it
+// shownLimit is the limit of a's the app bar shows, its first, as of now (a
+// window has no number from its reset on, as the daemon also drops it at its
+// next poll). It has no windows for an account of no limits.
+func (m Model) shownLimit(a model.AccountUsage) model.UsageLimit {
+	if len(a.Limits) == 0 {
+		return model.UsageLimit{}
+	}
+	return a.At(m.now).Limits[0]
 }
 
-// live is a as of now: a window whose reset has passed has no number, as
-// the daemon also drops it at its next poll.
-func (m Model) live(a model.AccountUsage) model.AccountUsage {
-	for _, w := range []**model.UsageWindow{&a.FiveHour, &a.SevenDay} {
-		if *w != nil && !m.now.Before((*w).ResetsAt) {
-			*w = nil
+// fullest is l's fullest window and how full it is; ok is false when none
+// has a number.
+func fullest(l model.UsageLimit) (top model.LimitWindow, used float64, ok bool) {
+	for _, w := range l.Windows {
+		if u, has := w.Used(); has && (!ok || u > used) {
+			top, used, ok = w, u, true
 		}
 	}
-	return a
-}
-
-// windows are a's windows, labeled, in display order.
-func windows(a model.AccountUsage) []usageWindow {
-	return []usageWindow{{"5h", a.FiveHour}, {"7d", a.SevenDay}}
-}
-
-// fullest is a's fullest window, if any has a number.
-func fullest(a model.AccountUsage) (usageWindow, bool) {
-	var top usageWindow
-	for _, uw := range windows(a) {
-		if uw.w != nil && (top.w == nil || uw.w.UsedPercent > top.w.UsedPercent) {
-			top = uw
-		}
-	}
-	return top, top.w != nil
+	return top, used, ok
 }
 
 // usageForm is how much of an account's usage the app bar shows.
@@ -134,14 +122,12 @@ func (m Model) usageLine(room int) string {
 	if len(m.usage.Accounts) == 0 {
 		return ""
 	}
-	accounts := make([]model.AccountUsage, len(m.usage.Accounts))
-	full := make([]string, len(accounts))
+	full := make([]string, len(m.usage.Accounts))
 	for i, a := range m.usage.Accounts {
-		accounts[i] = m.live(a)
-		full[i] = m.accountUsage(accounts[i], usageForms[0])
+		full[i] = m.accountUsage(a, usageForms[0])
 	}
-	top, more := tightest(accounts), ""
-	if n := len(accounts) - 1; n > 0 {
+	top, more := m.tightest(m.usage.Accounts), ""
+	if n := len(m.usage.Accounts) - 1; n > 0 {
 		more = moreGap + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(fmt.Sprintf("+%d %s", n, plural(n, "account", "accounts")))
 	}
 	// The count is dropped before the age.
@@ -162,56 +148,61 @@ func (m Model) usageLine(room int) string {
 
 // tightest is the account nearest a limit: the one whose fullest window is
 // fullest, the first on a tie, or the first overall if none has a number.
-func tightest(accounts []model.AccountUsage) model.AccountUsage {
+func (m Model) tightest(accounts []model.AccountUsage) model.AccountUsage {
 	top, most := accounts[0], -1.0
 	for _, a := range accounts {
-		if w, ok := fullest(a); ok && w.w.UsedPercent > most {
-			top, most = a, w.w.UsedPercent
+		if _, used, ok := fullest(m.shownLimit(a)); ok && used > most {
+			top, most = a, used
 		}
 	}
 	return top
 }
 
-// accountUsage is a's usage in form: its name, then its windows labeled
-// (or just the fullest), then the age of its numbers once stale.
+// accountUsage is a's usage in form: its name, then its first limit's
+// windows labeled (or just the fullest), then the age of its numbers once
+// stale. A dash alone stands for a limit of no windows.
 func (m Model) accountUsage(a model.AccountUsage, form usageForm) string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	out := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(a.Harness) + " "
-	ws := windows(a)
+	limit := m.shownLimit(a)
+	ws := limit.Windows
+	if len(ws) == 0 {
+		return out + faint.Render("–")
+	}
 	if form.fullest {
-		w, ok := fullest(a)
+		w, _, ok := fullest(limit)
 		if !ok {
 			return out + faint.Render("–")
 		}
-		ws = []usageWindow{w}
+		ws = []model.LimitWindow{w}
 	}
 	parts := make([]string, len(ws))
 	for i, w := range ws {
 		parts[i] = m.windowText(w, form)
 	}
 	out += strings.Join(parts, windowGap)
-	if at := a.ReportedAt(); form.age && !at.IsZero() && m.now.Sub(at) > staleUsage {
+	if at := limit.AsOf(); form.age && !at.IsZero() && m.now.Sub(at) > staleUsage {
 		out += windowGap + faint.Render("as of "+model.FormatSince(m.now.Sub(at))+" ago")
 	}
 	return out
 }
 
 // windowText is one window in form: its label in bright text, meter,
-// number, and past warnPercent the time to reset; a dash when attn has no
-// number.
-func (m Model) windowText(uw usageWindow, form usageForm) string {
+// number, and past warnPercent the time to reset, when it says; a dash when
+// attn has no number.
+func (m Model) windowText(w model.LimitWindow, form usageForm) string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	out := lipgloss.NewStyle().Foreground(m.pal.strong).Render(uw.label) + " "
-	if uw.w == nil {
+	out := lipgloss.NewStyle().Foreground(m.pal.strong).Render(w.Label()) + " "
+	pct, ok := w.Percent()
+	if !ok {
 		return out + faint.Render("–")
 	}
-	pct := uw.w.Percent()
 	if form.meters {
 		out += m.segments(pct) + " "
 	}
 	out += m.level(pct).Render(fmt.Sprintf("%d%%", pct))
-	if form.resets && pct >= warnPercent {
-		out += faint.Render(" resets in " + timeLeft(uw.w.ResetsAt.Sub(m.now)))
+	if form.resets && pct >= warnPercent && !w.ResetsAt.IsZero() {
+		out += faint.Render(" resets in " + timeLeft(w.ResetsAt.Sub(m.now)))
 	}
 	return out
 }

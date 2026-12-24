@@ -905,18 +905,35 @@ func TestHookRefusals(t *testing.T) {
 	}
 }
 
-// The usage is the node's latest, applied as the request comes in, for the
-// account of the daemon's config directory.
+// claudeUsage is Claude's account at testNow, its 5-hour window used so much.
+func claudeUsage(five float64) model.AccountUsage {
+	return model.AccountUsage{Harness: "claude", ConfigDir: "/Users/test/.claude", Limits: []model.UsageLimit{{
+		ID: "claude", ReportedAt: testNow, Windows: []model.LimitWindow{
+			{Slot: "five_hour", Minutes: 300, UsedPercent: &five, ResetsAt: testNow.Add(2 * time.Hour)},
+			{Slot: "seven_day", Minutes: 10080, UsedPercent: new(34.0), ResetsAt: testNow.Add(100 * time.Hour)},
+		},
+	}}}.At(testNow)
+}
+
+// The usage is the node's latest, applied as the request comes in: every
+// account as the node has it, none before it has any.
 func TestUsageServesTheLatest(t *testing.T) {
 	f := newFixture(t, nil)
-	five := &model.UsageWindow{UsedPercent: 61.4, ResetsAt: testNow.Add(2 * time.Hour), ReportedAt: testNow}
+	usage := func() string { return f.do(t, http.MethodGet, "/v1/usage", nil).Body.String() }
+	if got := strings.TrimSpace(usage()); got != `{"accounts":[]}` {
+		t.Errorf("before the node has any usage: %s", got)
+	}
 	f.node.mu.Lock()
-	f.node.snap.Usage = []model.AccountUsage{{Harness: "claude", FiveHour: five}}
+	f.node.snap.Usage = []model.AccountUsage{claudeUsage(61.4), {Harness: "other", ConfigDir: "/o", Limits: []model.UsageLimit{{ID: "main", Windows: []model.LimitWindow{{Slot: "primary"}}}}}}
 	f.node.mu.Unlock()
-	got := decode[model.Usage](t, f.do(t, http.MethodGet, "/v1/usage", nil), "application/json")
-	want := model.Usage{Accounts: []model.AccountUsage{{Harness: "claude", ConfigDir: "/Users/test/.claude", FiveHour: five}}}
-	if len(got.Accounts) != 1 || got.Accounts[0].FiveHour == nil || *got.Accounts[0].FiveHour != *want.Accounts[0].FiveHour ||
-		got.Accounts[0].ConfigDir != want.Accounts[0].ConfigDir || got.Accounts[0].SevenDay != nil {
-		t.Errorf("usage %+v", got)
+	const want = `{"accounts":[{"harness":"claude","config_dir":"/Users/test/.claude",` +
+		`"limits":[{"id":"claude","reported_at":"2026-10-02T12:00:00Z","windows":[` +
+		`{"slot":"five_hour","minutes":300,"used_percent":61.4,"resets_at":"2026-10-02T14:00:00Z"},` +
+		`{"slot":"seven_day","minutes":10080,"used_percent":34,"resets_at":"2026-10-06T16:00:00Z"}]}],` +
+		`"five_hour":{"used_percent":61.4,"resets_at":"2026-10-02T14:00:00Z","reported_at":"2026-10-02T12:00:00Z"},` +
+		`"seven_day":{"used_percent":34,"resets_at":"2026-10-06T16:00:00Z","reported_at":"2026-10-02T12:00:00Z"}},` +
+		`{"harness":"other","config_dir":"/o","limits":[{"id":"main","windows":[{"slot":"primary"}]}]}]}`
+	if got := strings.TrimSpace(usage()); got != want {
+		t.Errorf("usage\n%s\nwant\n%s", got, want)
 	}
 }

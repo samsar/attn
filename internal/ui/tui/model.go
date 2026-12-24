@@ -572,6 +572,7 @@ func cleanStatus(s model.Status) model.Status {
 func cleanUsage(u model.Usage) model.Usage {
 	accounts := make([]model.AccountUsage, len(u.Accounts))
 	for i, a := range u.Accounts {
+		// The only words of it the board shows: windows go by their length.
 		a.Harness, a.ConfigDir = clean(a.Harness), clean(a.ConfigDir)
 		accounts[i] = a
 	}

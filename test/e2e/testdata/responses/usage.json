@@ -3,6 +3,26 @@
     {
       "harness": "claude",
       "config_dir": "<claude config>",
+      "limits": [
+        {
+          "id": "claude",
+          "reported_at": "<time>",
+          "windows": [
+            {
+              "slot": "five_hour",
+              "minutes": 300,
+              "used_percent": 12,
+              "resets_at": "<time>"
+            },
+            {
+              "slot": "seven_day",
+              "minutes": 10080,
+              "used_percent": 81,
+              "resets_at": "<time>"
+            }
+          ]
+        }
+      ],
       "five_hour": {
         "used_percent": 12,
         "resets_at": "<time>",

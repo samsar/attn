@@ -56,6 +56,9 @@ type HarnessWords struct {
 	// NoReply is why attn doesn't reply to its agents; empty for one attn
 	// replies to, and for one it gives no reason for.
 	NoReply string
+	// UsageNotes are what stats_usage says of its account's samples: what
+	// fits any harness's unless given.
+	UsageNotes []string
 	// ExitWait is how long it may take to exit once attn ends it, given the
 	// environment it began in as far as attn knows.
 	ExitWait func(env []string) time.Duration
@@ -76,6 +79,10 @@ var Harnesses = []HarnessWords{
 		Cuts:      "the transcript was replaced or cut short (a /clear?)",
 		NoVersion: "Claude's session registry doesn't say",
 		HooksIn:   "Claude's settings", Commands: "takes as a shell command or a slash command",
+		UsageNotes: []string{
+			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open or errands are due, and when the user runs /usage): none from before attn kept them, and none while nothing fetched them.",
+			"One account: the Claude config directory attn follows.",
+		},
 		ExitWait: claudeExitWait,
 		Facts: HarnessFacts{
 			Polled: true,

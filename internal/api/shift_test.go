@@ -14,7 +14,7 @@ import (
 func (c *chiefFixture) pausedAt(t *testing.T, pct float64) {
 	t.Helper()
 	c.node.mu.Lock()
-	c.node.snap.Usage = []model.AccountUsage{{Harness: "claude", FiveHour: &model.UsageWindow{UsedPercent: pct, ResetsAt: testNow.Add(time.Hour)}}}
+	c.node.snap.Usage = []model.AccountUsage{claudeUsage(pct)}
 	c.node.mu.Unlock()
 	c.srv.Sync()
 	c.srv.errands.Kick()

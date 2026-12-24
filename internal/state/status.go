@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,18 +63,23 @@ func (s *State) pollOf(h node.HarnessHealth, now time.Time) model.Poll {
 }
 
 // harnesses describes each harness the node runs, in order: identity,
-// capabilities, default, executable, version, and how its observations and
-// hooks are going. Callers hold mu.
+// capabilities, default, executable, version, and how its observations, its
+// hooks and its usage numbers are going. Callers hold mu.
 func (s *State) harnesses(now time.Time) []model.HarnessStatus {
 	out := make([]model.HarnessStatus, 0, len(s.opts.Harnesses))
 	for _, info := range s.opts.Harnesses {
 		h := s.healthOf(info.ID)
-		out = append(out, model.HarnessStatus{
+		hs := model.HarnessStatus{
 			ID: info.ID, Name: info.Name, Default: info.ID == s.opts.DefaultHarness, Path: h.Path, Version: h.Version, ServerVersion: h.ServerVersion,
 			Capabilities: append([]string{}, info.Capabilities...),
 			Poll:         s.pollOf(h, now),
 			Hooks:        h.Hooks,
-		})
+		}
+		// Claude's is the status's own.
+		if info.ID != HarnessClaude && slices.Contains(info.Capabilities, model.CapUsage) {
+			hs.Usage = &h.Usage
+		}
+		out = append(out, hs)
 	}
 	return out
 }
