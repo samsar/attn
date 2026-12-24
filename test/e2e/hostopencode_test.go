@@ -181,23 +181,16 @@ func hostOpenCodeServer(dir, database string) int {
 			_ = hostHook("server", "") // the next beat, where attn is away
 		}
 	}()
-	ctl := filepath.Join(dir, ocServerCtl)
-	if err := syscall.Mkfifo(ctl, 0o600); err != nil {
+	commands, err := commandsAt(filepath.Join(dir, ocServerCtl))
+	if err != nil {
 		return fakeFailed(err)
 	}
-	for {
-		f, err := os.Open(ctl)
-		if err != nil {
+	for commands.Scan() {
+		if err := serveHostSession(db, commands.Text()); err != nil {
 			return fakeFailed(err)
 		}
-		lines := bufio.NewScanner(f)
-		for lines.Scan() {
-			if err := serveHostSession(db, lines.Text()); err != nil {
-				return fakeFailed(err)
-			}
-		}
-		f.Close()
 	}
+	return fakeFailed(commands.Err())
 }
 
 // serveHostSession has a session begin a turn, made in the database as its

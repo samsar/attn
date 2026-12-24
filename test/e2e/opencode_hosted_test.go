@@ -88,6 +88,21 @@ func recordService(dir, name string) error {
 	return appendLine(filepath.Join(dir, name), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar})
 }
 
+// commandsAt makes a FIFO at path and reads the lines written to it, whoever
+// comes and goes at its other end. It opens it to write too, so that the open
+// doesn't wait for a writer: under Rosetta, a signal to a thread waiting in
+// one is held until the open returns, and a hangup would never arrive.
+func commandsAt(path string) (*bufio.Scanner, error) {
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	return bufio.NewScanner(f), nil
+}
+
 // fakeOpenCodeTUI plays an OpenCode TUI with tabs off on the session its
 // --session names, reporting as attn's plugin does: waiting on its home
 // screen for a session the database doesn't hold yet, else on that
@@ -153,23 +168,16 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	fmt.Printf("fake OpenCode on %s\r\n", session)
 	ctl := filepath.Join(dir, session+".ctl")
 	os.Remove(ctl)
-	if err := syscall.Mkfifo(ctl, 0o600); err != nil {
+	commands, err := commandsAt(ctl)
+	if err != nil {
 		return 1
 	}
 	prompts := make(chan struct{})
 	go func() {
-		for {
-			f, err := os.Open(ctl)
-			if err != nil {
-				return
+		for commands.Scan() {
+			if commands.Text() == "prompt" {
+				prompts <- struct{}{}
 			}
-			lines := bufio.NewScanner(f)
-			for lines.Scan() {
-				if lines.Text() == "prompt" {
-					prompts <- struct{}{}
-				}
-			}
-			f.Close()
 		}
 	}()
 	if onHost {
