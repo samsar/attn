@@ -1,0 +1,16 @@
+{
+  "kind": "sampling",
+  "request_id": "01b00000-0000-7000-8000-000000000057",
+  "attempt_number": 1,
+  "session_id": "01b00000-0000-7000-8000-000000000054",
+  "thread_id": "01b00000-0000-7000-8000-000000000054",
+  "turn_id": "01b00000-0000-7000-8000-000000000055",
+  "cwd": "/Users/test/projects/proj-1",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-18-57-01b00000-0000-7000-8000-000000000054.jsonl",
+  "model": "gpt-6.3-astra",
+  "hook_event_name": "PostModelRequest",
+  "status": "cancelled",
+  "error": null,
+  "token_usage": null,
+  "response_id": null
+}

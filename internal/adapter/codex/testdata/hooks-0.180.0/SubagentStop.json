@@ -1,0 +1,14 @@
+{
+  "session_id": "01b00000-0000-7000-8000-000000000003",
+  "turn_id": "01b00000-0000-7000-8000-000000000044",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-11-12-01b00000-0000-7000-8000-000000000003.jsonl",
+  "agent_transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-12-02-01b00000-0000-7000-8000-000000000004.jsonl",
+  "cwd": "/Users/test/projects/proj-1",
+  "hook_event_name": "SubagentStop",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "agent_id": "01b00000-0000-7000-8000-000000000004",
+  "agent_type": "default",
+  "last_assistant_message": "fake last assistant message 174"
+}

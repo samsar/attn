@@ -1,0 +1,73 @@
+{
+  "data": [
+    {
+      "cwd": "/Users/test/projects/proj-1",
+      "hooks": [
+        {
+          "key": "/Users/test/.codex/hooks.json:session_start:0:0",
+          "eventName": "sessionStart",
+          "handlerType": "command",
+          "command": "/Users/test/bin/fake-hook",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 5,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "/Users/test/.codex/hooks.json",
+          "source": "user",
+          "pluginId": null,
+          "environmentId": null,
+          "displayOrder": 0,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "trustStatus": "trusted"
+        },
+        {
+          "key": "/Users/test/.codex/hooks.json:session_start:1:0",
+          "eventName": "sessionStart",
+          "handlerType": "command",
+          "command": "/Users/test/bin/fake-hook",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 5,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "/Users/test/.codex/hooks.json",
+          "source": "user",
+          "pluginId": null,
+          "environmentId": null,
+          "displayOrder": 1,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "trustStatus": "untrusted"
+        },
+        {
+          "key": "/Users/test/.codex/hooks.json:stop:0:0",
+          "eventName": "stop",
+          "handlerType": "command",
+          "command": "/Users/test/bin/fake-hook",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 5,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "/Users/test/.codex/hooks.json",
+          "source": "user",
+          "pluginId": null,
+          "environmentId": null,
+          "displayOrder": 2,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "trustStatus": "modified"
+        }
+      ],
+      "warnings": [
+        "clamping SessionEnd hook timeout to 3s in /Users/test/.codex/hooks.json"
+      ],
+      "errors": []
+    }
+  ]
+}

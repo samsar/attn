@@ -1,0 +1,14 @@
+{
+  "session_id": "01b00000-0000-7000-8000-000000000054",
+  "turn_id": "01b00000-0000-7000-8000-000000000055",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-18-57-01b00000-0000-7000-8000-000000000054.jsonl",
+  "cwd": "/Users/test/projects/proj-1",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo fake; sleep 45"
+  },
+  "tool_use_id": "exec-fake00203"
+}

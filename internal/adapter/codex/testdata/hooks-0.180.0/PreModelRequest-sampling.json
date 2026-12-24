@@ -1,0 +1,12 @@
+{
+  "kind": "sampling",
+  "request_id": "01b00000-0000-7000-8000-000000000058",
+  "attempt_number": 1,
+  "session_id": "01b00000-0000-7000-8000-000000000003",
+  "thread_id": "01b00000-0000-7000-8000-000000000003",
+  "turn_id": "01b00000-0000-7000-8000-000000000029",
+  "cwd": "/Users/test/projects/proj-1",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-11-12-01b00000-0000-7000-8000-000000000003.jsonl",
+  "model": "gpt-6.3-astra",
+  "hook_event_name": "PreModelRequest"
+}

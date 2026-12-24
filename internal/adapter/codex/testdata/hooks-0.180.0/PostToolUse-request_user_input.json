@@ -1,0 +1,31 @@
+{
+  "session_id": "01b00000-0000-7000-8000-000000000003",
+  "turn_id": "01b00000-0000-7000-8000-000000000032",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-11-12-01b00000-0000-7000-8000-000000000003.jsonl",
+  "cwd": "/Users/test/projects/proj-1",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "tool_name": "request_user_input",
+  "tool_input": {
+    "questions": [
+      {
+        "header": "fake header 158",
+        "id": "fake",
+        "question": "fake question 159",
+        "options": [
+          {
+            "label": "fake label 160",
+            "description": "fake description 161"
+          },
+          {
+            "label": "fake label 162",
+            "description": "fake description 163"
+          }
+        ]
+      }
+    ]
+  },
+  "tool_response": "{\"answers\":{\"fake\":{\"answers\":[\"fake answer\"]}}}",
+  "tool_use_id": "exec-fake00126"
+}

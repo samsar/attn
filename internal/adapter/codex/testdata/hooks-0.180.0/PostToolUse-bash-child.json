@@ -1,0 +1,17 @@
+{
+  "session_id": "01b00000-0000-7000-8000-000000000003",
+  "turn_id": "01b00000-0000-7000-8000-000000000044",
+  "agent_id": "01b00000-0000-7000-8000-000000000004",
+  "agent_type": "default",
+  "transcript_path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-12-02-01b00000-0000-7000-8000-000000000004.jsonl",
+  "cwd": "/Users/test/projects/proj-1",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "sleep 5"
+  },
+  "tool_response": "",
+  "tool_use_id": "exec-fake00168"
+}

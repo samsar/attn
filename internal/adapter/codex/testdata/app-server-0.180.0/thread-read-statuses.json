@@ -1,0 +1,207 @@
+{
+  "notLoaded": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "notLoaded"
+      },
+      "turns": []
+    }
+  },
+  "idle": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "idle"
+      },
+      "turns": []
+    }
+  },
+  "working": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "active",
+        "activeFlags": []
+      },
+      "turns": []
+    }
+  },
+  "approval": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "active",
+        "activeFlags": [
+          "waitingOnApproval"
+        ]
+      },
+      "turns": []
+    }
+  },
+  "question": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "active",
+        "activeFlags": [
+          "waitingOnUserInput"
+        ]
+      },
+      "turns": []
+    }
+  },
+  "error": {
+    "thread": {
+      "id": "01b00000-0000-7000-8000-000000000001",
+      "sessionId": "01b00000-0000-7000-8000-000000000001",
+      "parentThreadId": null,
+      "forkedFromId": null,
+      "historyMode": "paginated",
+      "source": "vscode",
+      "threadSource": "user",
+      "originator": "codex-tui",
+      "cliVersion": "0.180.0",
+      "cwd": "/Users/test/projects/proj-1",
+      "name": "fake name",
+      "preview": "fake prompt",
+      "path": "/Users/test/.codex/sessions/2026/01/02/rollout-2026-01-02T13-00-00-01b00000-0000-7000-8000-000000000001.jsonl",
+      "model": "gpt-6.3-astra",
+      "modelProvider": "openai",
+      "reasoningEffort": "low",
+      "ephemeral": false,
+      "createdAt": 1767358800,
+      "updatedAt": 1767359000,
+      "recencyAt": 1767359000,
+      "gitInfo": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "originUrl": null
+      },
+      "status": {
+        "type": "systemError"
+      },
+      "turns": []
+    }
+  }
+}
