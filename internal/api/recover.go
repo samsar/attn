@@ -61,6 +61,8 @@ const (
 	causeNoTranscript     = "no_transcript"
 	causeCantPutBack      = "cant_put_back"
 	causeCantStart        = "cant_start"
+	causeInUse            = "in_use"
+	causeMayBeInUse       = "maybe_in_use"
 	causeHostOffline      = "host_offline"
 	causeTmux             = "tmux_error"
 	causeChiefRefused     = "chief_refused"
@@ -311,14 +313,26 @@ func (s *Server) loginEnv(ctx context.Context) ([]string, error) {
 // resume, Claude exiting as it starts, tmux missing, its host offline);
 // skipped, starting nothing, because you archived its agent meanwhile; or,
 // cut short by the daemon stopping, still starting for the next daemon. err
-// is the node's error, which the caller may answer with.
+// is the node's error, which the caller may answer with. The conversation its lost run
+// had is looked for even where nothing can start for want of an environment: no later
+// try looks for it, and with none on record you couldn't resume the agent.
 func (s *Server) startResume(ctx context.Context, res state.Resume, env []string, envErr error) (model.Operation, error) {
 	switch {
 	case cutShort(ctx):
 		return res.Op, ctx.Err()
 	case res.Host != model.HostLocal:
 		env, envErr = nil, nil
-	case envErr != nil:
+	}
+	if res.Session == "" {
+		var why state.Reason
+		switch res.Session, why = s.recall(ctx, res); {
+		case cutShort(ctx):
+			return res.Op, ctx.Err()
+		case why.Text != "":
+			return s.resumeFailed(res, why), nil
+		}
+	}
+	if envErr != nil {
 		why := "attn couldn't read your login shell's environment to start it in: " + firstLine(envErr.Error())
 		return s.resumeFailed(res, state.Reason{Cause: causeLoginShell, Text: why}), envErr
 	}
@@ -351,6 +365,27 @@ func (s *Server) startResume(ctx context.Context, res state.Resume, env []string
 	return s.resumeEnded(s.opts.State.ResumeStarted(res.Op.ID, s.opts.Now())), nil
 }
 
+// recall is the conversation that res, whose agent has none on record, goes on with:
+// the one its lost run had after all, as the node finds by what that left; "" for
+// none, or where the node can't tell. The agent's card says how it starts. The reason
+// is why it can't start on the one found.
+func (s *Server) recall(ctx context.Context, res state.Resume) (string, state.Reason) {
+	var got node.Recalled
+	err := errors.ErrUnsupported
+	if n, ok := s.opts.Node.(node.Recaller); ok {
+		got, err = n.Recall(ctx, node.LostRun{Harness: res.Harness, Key: res.Lost, Args: res.Args})
+	}
+	if cutShort(ctx) {
+		return "", state.Reason{}
+	}
+	why := s.opts.State.ResumeRecalled(res.Op.ID, got, err, s.opts.Now())
+	s.hub.publish(s.opts.State.Seq())
+	if err != nil || why.Text != "" {
+		return "", why
+	}
+	return got.Session, state.Reason{}
+}
+
 // startResumeRun starts res's run, resuming its conversation or beginning it
 // afresh, unless the resume was skipped meanwhile because you archived its
 // agent. It reports whether it started; it returns the resume as is when it
@@ -361,7 +396,8 @@ func (s *Server) startResume(ctx context.Context, res state.Resume, env []string
 // It checks under the lock every start holds shared and judging holds
 // exclusively, so a resume skipped before then starts nothing and the run of
 // one skipped after is in the listing the next judging stops it by. It notes
-// the run's server before any judging, which judges the run by it.
+// the run's server before any judging, which judges the run by it, and what the
+// start says for the agent's card.
 func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []string, afresh bool) (model.Operation, node.RunSpec, bool, error) {
 	starts := s.startLock(res.Host)
 	starts.RLock()
@@ -381,6 +417,9 @@ func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []str
 	}
 	started, err := s.opts.Node.Start(ctx, spec)
 	s.opts.State.StartedOn(res.Op.Run, started.Server, s.opts.Now())
+	if started.Says != "" {
+		s.opts.State.ResumeSays(res.Op.ID, started.Says, s.opts.Now())
+	}
 	return res.Op, spec, true, s.wordStart(err, res.Harness, res.Host, "")
 }
 
@@ -406,10 +445,13 @@ func (s *Server) resumeEnded(op model.Operation) model.Operation {
 // of its conversation and would refuse to resume it. A transcript Claude
 // deleted that attn has a copy of is put back first. Without a transcript, a
 // conversation that never began (no message sent, so Claude wrote none) is
-// begun afresh (afresh is true); one that had begun can't be. A move runs
-// this check before it ends its Claude. On a host, the folder is its node's
-// to check, as it starts the run, and the transcript is read there. Cut
-// short, it says nothing, and callers go no further.
+// begun afresh (afresh is true); one that had begun can't be. An agent with no
+// conversation at all starts afresh, and one whose harness names a conversation itself
+// (model.HarnessFacts.IDAtPrompt) is resumed whatever its transcript says, also with no
+// prompt yet: there is nothing to begin under that id. A move runs this check
+// before it ends its Claude. On a host, the folder is its node's to check, as it
+// starts the run, and the transcript is read there. Cut short, it says nothing, and
+// callers go no further.
 func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool, why state.Reason) {
 	n, ok := s.hostNode(res.Host)
 	if !ok {
@@ -419,9 +461,17 @@ func (s *Server) resumeCheck(ctx context.Context, res state.Resume) (afresh bool
 		if why := s.folderCheck(res); why.Text != "" {
 			return false, why
 		}
+	}
+	if res.Session == "" {
+		return true, state.Reason{}
+	}
+	if res.Host == model.HostLocal {
 		if why := s.putBack(ctx, res); why.Text != "" || cutShort(ctx) {
 			return false, why
 		}
+	}
+	if model.HarnessFactsOf(res.Harness).IDAtPrompt {
+		return false, state.Reason{}
 	}
 	t, err := n.Transcript(ctx, node.TranscriptQuery{Harness: res.Harness, SessionID: res.Session, Cwd: res.Dir, Limit: 1})
 	switch {
@@ -477,6 +527,12 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 		return state.Reason{Cause: state.CauseExited, Text: why}
 	case errors.Is(err, node.ErrExited):
 		return state.Reason{Cause: state.CauseExited, Text: s.opts.State.WhyExited(res.Harness, res.Dir, res.Session, afresh)}
+	case errors.Is(err, node.ErrInUse):
+		return inUse(err, "resume")
+	case errors.Is(err, node.ErrMayBeInUse):
+		return state.Reason{Cause: causeMayBeInUse, Text: firstLine(err.Error()) + "; try again in a moment"}
+	case errors.Is(err, node.ErrNoConversation):
+		return state.Reason{Cause: state.CauseNoConversation, Text: firstLine(err.Error())}
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
 	case errors.Is(err, node.ErrNoFolder):
@@ -485,6 +541,14 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 		return state.Reason{Cause: causeHostOffline, Text: firstLine(err.Error())}
 	}
 	return state.Reason{Cause: causeTmux, Text: "attn's tmux failed: " + firstLine(err.Error())}
+}
+
+// inUse is why attn doesn't resume a conversation that is open in another process:
+// err (node.ErrInUse), which says where, and what to do, then being what you asked of
+// attn ("resume"). It never gives a command: one that resumes the conversation by hand
+// would open it a second time.
+func inUse(err error, then string) state.Reason {
+	return state.Reason{Cause: causeInUse, Text: firstLine(err.Error()) + "; end it there, then " + then + " it here"}
 }
 
 // resumeHosted resumes an agent whose process has ended in the node's runtime
@@ -588,8 +652,12 @@ func (s *Server) cantHostRefusal(id, host string, err error) string {
 	if host != model.HostLocal {
 		where = "on " + host
 	}
-	return fmt.Sprintf("its process has ended, and attn can't start %s %s (%s)%s",
-		model.HarnessWord(d.Agent.Harness), where, why, d.Agent.PickUpWords(onHostWords(host)))
+	back := ""
+	if model.HarnessFactsOf(d.Agent.Harness).OneProcess && d.Agent.SessionID != "" {
+		back = ", and u brings it back once that is put right"
+	}
+	return fmt.Sprintf("its process has ended, and attn can't start %s %s (%s)%s%s",
+		model.HarnessWord(d.Agent.Harness), where, why, d.Agent.PickUpWords(onHostWords(host)), back)
 }
 
 // firstLine is the first line of s, as a problem or a card quotes an error.

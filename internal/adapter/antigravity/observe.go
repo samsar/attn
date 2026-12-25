@@ -54,6 +54,9 @@ const (
 )
 
 const (
+	// goneAgain is how soon after a look that no longer found an agy that attn may host
+	// the next is wanted, which can say that it has ended.
+	goneAgain = time.Second
 	// opensWithin is how long after it starts an agy told to go on with a
 	// conversation may not have opened it: it took 0.1 s.
 	opensWithin = 5 * time.Second
@@ -179,7 +182,7 @@ func (p *agy) serves() bool {
 	case useServer:
 		return p.place.TTY == "" || len(p.held.locks) > 0
 	case useSession:
-		return p.place.TTY == ""
+		return p.place.TTY == "" && !p.args.noServer
 	case usePrint, useOther:
 	}
 	return false
@@ -247,6 +250,9 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 		case !p.gone || p.run == nil:
 			run := a.runOf(p, told)
 			p.run = &run
+		}
+		if p.gone && p.args.noServer {
+			obs.Due = a.cfg.Now().Add(goneAgain)
 		}
 		obs.Runs = append(obs.Runs, *p.run)
 	}
@@ -748,7 +754,7 @@ func (a *Adapter) blind(p *agy) string {
 		return unknownMany
 	case p.foreign && id == "":
 		return unknownLog
-	case len(p.held.locks) == 0 && (p.args.onServer || a.serving()):
+	case len(p.held.locks) == 0 && (p.args.onServer || !p.args.noServer && a.serving()):
 		return unknownServer
 	case p.other != "":
 		return p.other

@@ -81,6 +81,9 @@ type Observation struct {
 type Command struct {
 	Argv []string
 	Env  []string
+	// Says is what the agent's card says beside that it is back, a clause, where the
+	// command can't give a resume all that its session had; "" for nothing.
+	Says string
 }
 
 // Hooked is a harness whose hooks report events to the node.
@@ -285,6 +288,22 @@ type Interrupts interface {
 type Readies interface {
 	// Ready readies the harness for spec. An error means the run can't start.
 	Ready(ctx context.Context, spec node.RunSpec) error
+}
+
+// HearsEnds is a harness told of each process that attn ends in the node's runtime, a
+// run's own or one that a run it ends began, whichever harness's the run is, so that it
+// can tell one on its way out from any other.
+type HearsEnds interface {
+	// Ends says that attn ends pids, just before it does. They end all the same where
+	// this hangs or panics.
+	Ends(pids ...int)
+}
+
+// Recalls is a harness that names a conversation itself, at your first prompt there if
+// it hasn't before (model.HarnessFacts.IDAtPrompt), and says of a run that is gone what
+// node.Recaller does.
+type Recalls interface {
+	Recall(ctx context.Context, run node.LostRun) (node.Recalled, error)
 }
 
 // Restarts is a harness whose hosted runs the node restarts in their own

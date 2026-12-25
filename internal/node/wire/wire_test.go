@@ -293,7 +293,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
 			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrNotBegun, node.ErrHeld, node.ErrMaybeTyped, node.ErrNoEnv,
 			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
-			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp,
+			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation,
 		} {
 			answer = fmt.Errorf("the node's words: %w", want)
 			err := l.remote.End(t.Context(), "pid:1:1")

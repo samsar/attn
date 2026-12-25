@@ -83,6 +83,8 @@ func (n *Node) hangUp(r quitting, closing func() error) error {
 	}
 	if known {
 		l.id = n.hangups.note(l)
+		// The hangup can reach them too.
+		n.tellEnds(context.Background(), l.run, append(pidsOf(l.begun), l.program.pid)...)
 	}
 	if err := closing(); err != nil && !n.hasQuit(err, r.host) && (!known || !errors.Is(n.same(r.program.pid, r.program.start), node.ErrNoProcess)) {
 		if known {
@@ -191,6 +193,9 @@ func (n *Node) endLeft(l leftover) {
 			n.log.Warn(cantEndAll, "run", l.run, "pids", pidsOf(left), "err", errors.Join(err, last))
 			n.hangups.forget(l.id)
 			return
+		}
+		if since := slices.DeleteFunc(slices.Clone(left), func(t tree) bool { return asked[t.key()] }); len(since) > 0 {
+			n.tellEnds(context.Background(), l.run, pidsOf(since)...)
 		}
 		for _, t := range left {
 			sig := syscall.SIGTERM

@@ -50,6 +50,10 @@ type fakeNode struct {
 	refuses    func(harness string, argv []string) string
 	interrupt  func(node.InterruptSpec) (bool, error)
 	interrupts []node.InterruptSpec
+	// recall answers Recall, when set (it can't say otherwise), and recalls is
+	// what Recall was asked.
+	recall  func(node.LostRun) (node.Recalled, error)
+	recalls []node.LostRun
 	// harnesses is the harnesses the node's handshake lists; testHarnesses when
 	// unset.
 	harnesses []node.HarnessInfo
@@ -201,8 +205,8 @@ func (n *fakeNode) Process(_ context.Context, run string) (model.Process, error)
 }
 
 // runs refuses a query of a harness the node doesn't run, as a node does.
-func (*fakeNode) runs(harness string) error {
-	if !slices.ContainsFunc(testHarnesses, func(h node.HarnessInfo) bool { return h.ID == harness }) {
+func (n *fakeNode) runs(harness string) error {
+	if !slices.ContainsFunc(n.Info().Harnesses, func(h node.HarnessInfo) bool { return h.ID == harness }) {
 		return fmt.Errorf("%w: %q", node.ErrNoHarness, harness)
 	}
 	return nil
@@ -348,6 +352,17 @@ func (n *fakeNode) Refuses(harness string, argv []string) (string, bool) {
 }
 
 func (*fakeNode) Carried(string, []string) ([]string, bool) { return nil, false }
+
+func (n *fakeNode) Recall(_ context.Context, run node.LostRun) (node.Recalled, error) {
+	n.mu.Lock()
+	n.recalls = append(n.recalls, run)
+	recall := n.recall
+	n.mu.Unlock()
+	if recall == nil {
+		return node.Recalled{}, errors.ErrUnsupported
+	}
+	return recall(run)
+}
 
 func (n *fakeNode) Stop(_ context.Context, run string) error {
 	n.mu.Lock()

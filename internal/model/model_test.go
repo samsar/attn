@@ -319,11 +319,11 @@ func TestPickUp(t *testing.T) {
 	}
 }
 
-// Each harness's agent is picked up by its own command.
+// Each harness's agent is picked up by its own command, but for one that has a
+// conversation in one process at a time (TestAntigravitysWords).
 func TestPickUpInItsHarness(t *testing.T) {
 	for harness, want := range map[string]string{
 		"": "claude --resume s1", HarnessClaude: "claude --resume s1", HarnessOpenCode: "opencode --session s1", HarnessCodex: "codex resume s1",
-		HarnessAntigravity: "agy --conversation s1",
 	} {
 		if got := (Agent{Harness: harness, Cwd: "/p", SessionID: "s1"}).PickUp(); !slices.Equal(got, []string{"cd /p", want}) {
 			t.Errorf("%q: %q, want %q", harness, got, want)
@@ -331,18 +331,19 @@ func TestPickUpInItsHarness(t *testing.T) {
 	}
 }
 
-// Each harness says where attn starts none of its agents: Antigravity's nowhere,
-// and on no host those of one that attn has on this Mac alone.
+// Each harness says where attn starts none of its agents: nowhere those of one it
+// only watches, and on no host those of one that attn has on this Mac alone, as
+// Antigravity's.
 func TestWhereAttnStartsNone(t *testing.T) {
 	known := Harnesses
 	t.Cleanup(func() { Harnesses = known })
-	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: HarnessFacts{LocalOnly: true}})
+	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Command: "third", Facts: HarnessFacts{Watched: true}})
 	for id, want := range map[string]struct {
 		watched, localOnly string
 		onHosts            bool
 	}{
-		HarnessAntigravity: {watched: "attn doesn't start Antigravity yet; run agy in a terminal, and it is on the board"},
-		"third":            {localOnly: "attn doesn't start Third on a host yet"},
+		HarnessAntigravity: {localOnly: "attn doesn't start Antigravity on a host yet"},
+		"third":            {watched: "attn doesn't start Third yet; run third in a terminal, and it is on the board"},
 		HarnessCodex:       {onHosts: true},
 		HarnessClaude:      {onHosts: true},
 		HarnessOpenCode:    {onHosts: true},
@@ -352,6 +353,34 @@ func TestWhereAttnStartsNone(t *testing.T) {
 			t.Errorf("%s: %q, %q, on hosts %v; want %+v", id, watched, localOnly, onHosts, want)
 		}
 	}
+}
+
+// A harness whose conversations have no id before your first prompt is an exception,
+// and goes by rules of its own: attn starts one with none afresh.
+func TestWhichNameAConversationAtItsFirstPrompt(t *testing.T) {
+	want := []string{HarnessAntigravity}
+	if ids := harnessesThat(func(f HarnessFacts) bool { return f.IDAtPrompt }); !slices.Equal(ids, want) {
+		t.Errorf("%q, want %q", ids, want)
+	}
+}
+
+// Which have a conversation in one process at a time: attn's words on an ended one
+// differ for them.
+func TestWhichHaveOneProcess(t *testing.T) {
+	want := []string{HarnessAntigravity}
+	if ids := harnessesThat(func(f HarnessFacts) bool { return f.OneProcess }); !slices.Equal(ids, want) {
+		t.Errorf("%q, want %q", ids, want)
+	}
+}
+
+func harnessesThat(is func(HarnessFacts) bool) []string {
+	var ids []string
+	for _, h := range Harnesses {
+		if is(h.Facts) {
+			ids = append(ids, h.ID)
+		}
+	}
+	return ids
 }
 
 // A host's words, as attn host list and the Hosts view say them.

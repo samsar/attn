@@ -40,6 +40,7 @@ type fakeObserver struct {
 	gate      chan struct{}
 	sawCancel bool
 	rechecks  []string
+	says      string // what Launch says for a card
 	refresh   func(ctx context.Context) error
 	refreshes int
 	// auths are Auth's answers, one each, the last kept; authErr fails it.
@@ -140,7 +141,9 @@ func (f *fakeObserver) Observe(ctx context.Context) (harness.Observation, error)
 }
 
 func (f *fakeObserver) Launch(spec node.RunSpec) (harness.Command, error) {
-	return f.claudeAdapter().Launch(spec)
+	cmd, err := f.claudeAdapter().Launch(spec)
+	cmd.Says = f.says
+	return cmd, err
 }
 
 func (f *fakeObserver) Matches(argv []string) bool { return f.claudeAdapter().Matches(argv) }
@@ -268,6 +271,34 @@ func TestNodeCarried(t *testing.T) {
 	}
 	if _, ok := n.Carried("other", argv); ok {
 		t.Error("a harness the node doesn't run said it carries arguments")
+	}
+}
+
+// recalling is a harness that says what a run that is gone was on.
+type recalling struct {
+	*fakeObserver
+	asked []node.LostRun
+}
+
+func (r *recalling) Recall(_ context.Context, run node.LostRun) (node.Recalled, error) {
+	r.asked = append(r.asked, run)
+	return node.Recalled{Session: "s", Prompted: true}, nil
+}
+
+// What a run that is gone was on is its harness's to say; a harness that has nothing
+// to say of it, or that the node doesn't run, is an error, not a run that had none.
+func TestNodeRecall(t *testing.T) {
+	r := &recalling{fakeObserver: &fakeObserver{}}
+	n := New(harness.NewRegistry(r), Options{Log: slog.New(slog.DiscardHandler)})
+	run := node.LostRun{Harness: claude.ID, Key: "pid:1:1", Args: []string{"-i"}}
+	if got, err := n.Recall(t.Context(), run); err != nil || got != (node.Recalled{Session: "s", Prompted: true}) || !reflect.DeepEqual(r.asked, []node.LostRun{run}) {
+		t.Errorf("%+v, %v, asked %+v", got, err, r.asked)
+	}
+	other := newNode(&fakeObserver{}, Options{Log: slog.New(slog.DiscardHandler)})
+	for _, id := range []string{claude.ID, "other"} {
+		if got, err := other.Recall(t.Context(), node.LostRun{Harness: id}); !errors.Is(err, node.ErrNoHarness) {
+			t.Errorf("%s: %+v, %v", id, got, err)
+		}
 	}
 }
 

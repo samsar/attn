@@ -59,6 +59,27 @@ func TestKindsSignInEnv(t *testing.T) {
 	}
 }
 
+// A harness that has a conversation in one process at a time is neither moved nor
+// restarted: taking either doesn't ask yet whether another agent is on the conversation
+// (the state's taken), as a resume does. Have it ask there before an adapter offers one.
+func TestOneProcessIsNeitherMovedNorRestarted(t *testing.T) {
+	asked := false
+	for _, a := range []harness.Harness{(*claude.Adapter)(nil), (*opencode.Adapter)(nil), (*codex.Adapter)(nil), (*antigravity.Adapter)(nil)} {
+		if !model.HarnessFactsOf(a.ID()).OneProcess {
+			continue
+		}
+		asked = true
+		for _, c := range []string{model.CapMove, model.CapRestart} {
+			if slices.Contains(harness.Capabilities(a), c) {
+				t.Errorf("%s has a conversation in one process at a time, and its adapter offers %q", a.ID(), c)
+			}
+		}
+	}
+	if !asked {
+		t.Error("no harness has a conversation in one process at a time: this tests nothing")
+	}
+}
+
 // The facts attn words a reply and the chief's errands by, with no node to ask,
 // are what each adapter does. attn gives no reason for a harness it only
 // watches, and starts none to reply to.
@@ -92,7 +113,7 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 			t.Errorf("%s quits %t, moves %t; want %t, %t", tt.harness.ID(), quit, moved, tt.quit, tt.moved)
 		}
 	}
-	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "transcripts", "usage", "versions", "tokens"}; !slices.Equal(caps, want) {
+	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "transcripts", "arguments", "usage", "versions", "tokens"}; !slices.Equal(caps, want) {
 		t.Errorf("Antigravity's capabilities are %q, want %q", caps, want)
 	}
 }

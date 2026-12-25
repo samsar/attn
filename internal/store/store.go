@@ -296,7 +296,8 @@ type Operation struct {
 	Version string
 	// FromHost and FromRuntime are where a move's agent runs, RunKey its
 	// run there; ToHost and ToRuntime where it goes, RunID the run it
-	// starts there.
+	// starts there. RunKey of a resume is the process of the lost run it goes
+	// on from, where what that was on was still to be asked.
 	FromHost    string
 	FromRuntime model.Runtime
 	ToHost      string
@@ -341,6 +342,8 @@ type Store interface {
 	// arguments; ErrNotFound for none.
 	RunArgs(ctx context.Context, key string) (RunArgs, error)
 	LastRunArgs(ctx context.Context, agentID string) (RunArgs, error)
+	// LastRun returns agent id's latest run, live or ended; ErrNotFound for none.
+	LastRun(ctx context.Context, agentID string) (Run, error)
 	// Conversations returns an agent's conversations, in the order attn
 	// first saw them.
 	Conversations(ctx context.Context, agentID string) ([]Conversation, error)

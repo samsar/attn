@@ -25,6 +25,7 @@ import (
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 // agyTest is an attn that runs a fake Claude, with no session, and fake agys.
@@ -52,6 +53,10 @@ func agySetup(t *testing.T) agyTest {
 	}
 	a := agyTest{bin: buildAttn(t), home: userHome, attnHome: shortHome(t)}
 	a.agy = copyAs(t, self, t.TempDir(), "agy")
+	srv := tmux.New(a.attnHome.Tmux(), tmux.Options{Env: os.Environ()})
+	if installed, err := srv.Find(t.Context()); err == nil {
+		t.Cleanup(func() { killTmux(t, a.attnHome, srv, installed) })
+	}
 	stopDaemonAtEnd(t, a.attnHome)
 	a.env = append(os.Environ(),
 		"HOME="+a.home,
@@ -246,7 +251,7 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 	}
 
 	second := a.agents(t)[two.Process.Pid].ID
-	a.refusals(t, two.Dir, second)
+	a.refusals(t, second)
 	if r := a.agents(t)[two.Process.Pid]; r.ID != second || !asksFor("ask_question")(r) {
 		t.Errorf("the second, after what attn refused: %+v", r)
 	}
@@ -265,7 +270,7 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 		t.Errorf("attn doctor:\n%s", out)
 	}
 
-	// One ends in order, the other is killed. Neither is resumed: attn says how you do.
+	// One ends in order, the other is killed.
 	if err := one.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -281,9 +286,6 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 	for _, r := range board {
 		if want, ok := ended[r.ID]; !ok || r.Because != model.BecauseExited || r.Detail != want {
 			t.Errorf("ended: %+v, want it %q", r, want)
-		}
-		if out, code := attn(t, a.bin, a.env, "agent", "resume", r.ID); code == 0 || !strings.Contains(out, "agy --conversation "+r.SessionID) {
-			t.Errorf("attn agent resume: exit %d, want the command that resumes it\n%s", code, out)
 		}
 	}
 	// One that quits before it has a conversation is gone.
@@ -365,15 +367,14 @@ func TestAntigravityTwoOnOneConversation(t *testing.T) {
 	checkLog(t, a.attnHome, []string{"planted", "e2e elsewhere", first.SessionID})
 }
 
-// refusals checks what attn says to starting an Antigravity agent, and to doing
-// with id, a live one, what it can't yet.
-func (a agyTest) refusals(t *testing.T, folder, id string) {
+// refusals checks what attn says to doing with id, a live Antigravity agent you
+// started, what it can't yet.
+func (a agyTest) refusals(t *testing.T, id string) {
 	t.Helper()
 	for _, tt := range []struct {
 		args []string
 		says string
 	}{
-		{[]string{"new", "--harness", "antigravity", folder}, model.WatchedWords(model.HarnessAntigravity)},
 		{[]string{"reply", id, "yes"}, "attn doesn't reply to Antigravity agents yet"},
 		{[]string{"agent", "restart", id}, "attn doesn't restart Antigravity agents onto a new version yet"},
 		{[]string{"agent", "move", id}, "attn doesn't move Antigravity agents into its tmux yet"},
@@ -949,7 +950,8 @@ func TestAntigravityHooks(t *testing.T) {
 
 	// Turned off in agy, the plugin waits for you, and runs nothing.
 	config := filepath.Join(a.gemini(), "config", "config.json")
-	if err := os.WriteFile(config, []byte(`{"plugins":{"attn":{"enabled":false}}}`), 0o600); err != nil {
+	beside := config + ".new" // attn runs, and mustn't find half of it
+	if err := errors.Join(os.WriteFile(beside, []byte(`{"plugins":{"attn":{"enabled":false}}}`), 0o600), os.Rename(beside, config)); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "attn to see its plugin turned off", func() bool { h := events(); return !h.Installed && h.Waiting == "run agy plugin enable attn" })

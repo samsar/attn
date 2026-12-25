@@ -114,7 +114,7 @@ func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
 	if h, ok := part[harness.Hooked](n, spec.Harness); !ok || h.HooksInstalled() {
 		return nil
 	}
-	if _, err := n.runSpec(spec); err != nil && !errors.Is(err, node.ErrNoHooks) {
+	if _, _, err := n.runSpec(spec); err != nil && !errors.Is(err, node.ErrNoHooks) {
 		return err
 	}
 	if err := n.served.PutHooks(ctx, spec.Harness, spec.Env); err != nil {

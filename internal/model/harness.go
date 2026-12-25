@@ -132,15 +132,16 @@ var Harnesses = []HarnessWords{
 	},
 	{
 		ID: HarnessAntigravity, Word: "Antigravity", Command: "agy", Site: "https://antigravity.google/cli",
-		Resume: "--conversation", Next: "/clear, a resume or a fork",
-		Cuts: "the transcript was cut short (a /rewind?)",
+		Resume: "--conversation", Alone: "--no-server", Next: "/clear, a resume or a fork",
+		Cuts:    "the transcript was cut short (a /rewind?)",
+		NoReply: "a reply typed as it asks for your approval would give it",
 		UsageNotes: []string{
 			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked.",
 			"One account: the Antigravity home attn follows, whoever is signed in there.",
 		},
 		ExitWait: func([]string) time.Duration { return antigravityExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Plugin: true, Watched: true,
+			Polled: true, Plugin: true, LocalOnly: true, IDAtPrompt: true, OneProcess: true,
 			SignIn: "agy login", Install: "install Antigravity's CLI",
 			// Until a waiting step in agy's records stands over a hook's word:
 			// a turn's end could hide an approval that still waits. Without this
@@ -211,13 +212,24 @@ func (w HarnessWords) ResumeCommand() string {
 	return w.Command + " " + w.Resume
 }
 
+// ByHand is the ResumeCommand that attn tells you to run yourself, or "" where it tells
+// you none: where it doesn't know it, and for a harness that has a conversation in one
+// process at a time (HarnessFacts.OneProcess), whose command would open it without a
+// look at whether it is open already.
+func (w HarnessWords) ByHand() string {
+	if w.Facts.OneProcess {
+		return ""
+	}
+	return w.ResumeCommand()
+}
+
 // SeeWhy ends a sentence on a run of w in dir that exited at once with the
 // command that shows why: the one that resumed session, or began it afresh.
-// It is "" when attn doesn't know the command.
+// It is "" when attn doesn't know the command, or doesn't say it (ByHand).
 func (w HarnessWords) SeeWhy(dir, session string, fresh bool) string {
 	r := RunRequest{Harness: w.ID, Dir: dir}
 	switch {
-	case w.Command == "", !fresh && w.Resume == "":
+	case w.Command == "", !fresh && w.ByHand() == "":
 		return ""
 	case !fresh && w.Alone != "":
 		r.Args = []string{w.Resume, session, w.Alone}

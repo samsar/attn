@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -25,11 +27,19 @@ import (
 type quitter struct {
 	*fakeObserver
 	server tree
+	// hears is told what attn ends, where set.
+	hears func(pids ...int)
 }
 
 const servedBy = "s-served"
 
 func (quitter) Quits() {}
+
+func (q quitter) Ends(pids ...int) {
+	if q.hears != nil {
+		q.hears(pids...)
+	}
+}
 
 func (q quitter) Server(session string) (int, time.Time, bool) {
 	return q.server.pid, q.server.start, session == servedBy && q.server.pid != 0
@@ -42,6 +52,7 @@ type hungRun struct {
 	rt    *fakeRuntime
 	procs *fakeProcesses
 	logs  *syncBuffer
+	hears *atomic.Pointer[func(pids ...int)] // as tells set it
 }
 
 // hungProgram is the pid of its program, and hungBegan when that and most of the
@@ -52,7 +63,7 @@ var hungBegan = time.UnixMicro(1_700_000_000_000_000)
 
 func startHungRun(t *testing.T, file string, procs *fakeProcesses, runs ...node.Run) hungRun {
 	t.Helper()
-	f := hungRun{rt: &fakeRuntime{quits: map[string]int{"r-1": 0}}, procs: procs, logs: &syncBuffer{}}
+	f := hungRun{rt: &fakeRuntime{quits: map[string]int{"r-1": 0}}, procs: procs, logs: &syncBuffer{}, hears: &atomic.Pointer[func(pids ...int)]{}}
 	procs.procs = append(procs.procs,
 		platform.Proc{PID: fakeServer.PID, PPID: 1, Start: fakeServer.Started},
 		platform.Proc{PID: hungProgram, PPID: fakeServer.PID, Start: hungBegan})
@@ -65,7 +76,7 @@ func startHungRun(t *testing.T, file string, procs *fakeProcesses, runs ...node.
 	}
 	obs := &fakeObserver{runs: append(runs, inTmux(node.ProcessKey(hungProgram, hungBegan), hungProgram))}
 	// Codex's own reading of its server's start is a little off the node's.
-	f.n = New(harness.NewRegistry(quitter{obs, tree{pid: 64, start: hungBegan.Add(10 * time.Millisecond)}}),
+	f.n = New(harness.NewRegistry(quitter{obs, tree{pid: 64, start: hungBegan.Add(10 * time.Millisecond)}, f.told}),
 		Options{Runtime: f.rt, Processes: procs, Hangups: file, Shares: func(argv []string) bool { return slices.Contains(argv, "--shared") },
 			Log: slog.New(slog.NewJSONHandler(f.logs, nil))})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -77,6 +88,15 @@ func startHungRun(t *testing.T, file string, procs *fakeProcesses, runs ...node.
 	t.Cleanup(func() { cancel(); <-done })
 	synctest.Wait()
 	return f
+}
+
+// tells has hears told of what attn ends, as the run's harness.
+func (f hungRun) tells(hears func(pids ...int)) { f.hears.Store(&hears) }
+
+func (f hungRun) told(pids ...int) {
+	if hears := f.hears.Load(); hears != nil {
+		(*hears)(pids...)
+	}
 }
 
 // leave ends pid, whose children process 1 then has.
@@ -171,6 +191,50 @@ func TestAHangupLeavesNothingRunning(t *testing.T) {
 			if out := f.logs.String(); !strings.Contains(out, `"msg":"ended what a run attn hung up left running","run":"r-1","processes":5}`) ||
 				!strings.Contains(out, `which may go on","run":"r-1","pids":[63]}`) {
 				t.Errorf("restart %v: the log:\n%s", restart, out)
+			}
+		})
+	}
+}
+
+// A harness that wants to know of what attn ends is told of all that before it is, though
+// the run is another's: of the program and what that began before the hangup, and of what
+// it has begun since before that gets a signal. One that hangs as it is told keeps none
+// of it from ending in time.
+func TestAHangupTellsTheHarness(t *testing.T) {
+	for _, hangs := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			f := startHungRun(t, "", &fakeProcesses{procs: []platform.Proc{{PID: 50, PPID: hungProgram, Start: hungBegan}}, lingers: map[int]bool{50: true}})
+			hang := make(chan struct{})
+			defer close(hang)
+			var mu sync.Mutex
+			told := map[int]bool{}
+			tell := func(pids ...int) {
+				mu.Lock()
+				for _, pid := range pids {
+					told[pid] = true
+				}
+				mu.Unlock()
+				if hangs {
+					<-hang
+				}
+			}
+			f.tells(tell)
+			hungUp := f.rt.hungUp
+			f.rt.hungUp = func() {
+				mu.Lock()
+				if !told[hungProgram] || !told[50] || len(told) != 2 {
+					t.Errorf("told of %v before the hangup", told)
+				}
+				mu.Unlock()
+				f.procs.begin(platform.Proc{PID: 54, PPID: 50, Start: hungBegan.Add(time.Hour)})
+				hungUp()
+			}
+			f.stop(t)
+			f.signalled(t, map[int][]syscall.Signal{50: {syscall.SIGTERM, syscall.SIGKILL}, 54: {syscall.SIGTERM}})
+			mu.Lock()
+			defer mu.Unlock()
+			if !hangs && !told[54] {
+				t.Errorf("told of %v, want what was begun since too", told)
 			}
 		})
 	}

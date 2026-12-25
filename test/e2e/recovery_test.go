@@ -557,3 +557,97 @@ func TestResumeAfreshBesideTheBoard(t *testing.T) {
 	stopDaemon(t, e.bin, env, e.home, daemonPID(t, e.home))
 	checkLog(t, e.home, []string{"e2e hosted session", e.work, conversation})
 }
+
+// TestLostAsAnotherDaemonStarts has attn's tmux go while the Claude it ran takes a while
+// to exit, and another daemon start in that while. That daemon sees the Claude in no
+// pane of attn's, so it takes the agent to run on and brings nothing back by itself.
+// Once a Claude has gone whose hook says how, its card says that it ended; one that says
+// nothing leaves the board, and is in Archived. Either way u brings it back on its
+// conversation, once.
+func TestLostAsAnotherDaemonStarts(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		says bool
+	}{{"its hook says how it ended", true}, {"nothing says how it ended", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := shortHome(t)
+			srv := tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
+			installed, err := srv.Find(t.Context())
+			if err != nil {
+				t.Skipf("no tmux to test with: %v", err)
+			}
+			bin := buildAttn(t)
+			t.Cleanup(func() { killTmux(t, h, srv, installed) })
+			stopDaemonAtEnd(t, h)
+			configDir, work := t.TempDir(), t.TempDir()
+			env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TMUX=") }),
+				"ATTN_HOME="+h.Path,
+				"CLAUDE_CONFIG_DIR="+configDir,
+				"ATTN_CLAUDE_BIN="+self,
+				"PATH="+filepath.Dir(bin)+":/usr/bin:/bin", // its hook runs the attn it finds there
+				modeEnv+"=claude",
+				agentsEnv+"="+writeAgents(t, nil),
+				hostedEnv+"="+t.TempDir(),
+				"TERM=xterm-256color",
+				"GORACE=atexit_sleep_ms=0",
+			)
+			if tt.says {
+				env = append(env, sessionEndEnv+"=1")
+			}
+			// now is agent id as the board has it, if it does.
+			var id string
+			now := func() model.Agent {
+				agents := agentsOf(t, bin, env)
+				if i := slices.IndexFunc(agents, func(a model.Agent) bool { return a.ID == id }); i >= 0 {
+					return agents[i]
+				}
+				return model.Agent{}
+			}
+			out, code := attn(t, bin, env, "new", work)
+			started, run := startedAgent(t, out, code)
+			id = started
+			was := hostedAgent(t, bin, env, id)
+			writeTranscript(t, configDir, session{cwd: work, sessionID: was.SessionID}, "e2e late")
+			if err := os.WriteFile(filepath.Join(work, lingerName), []byte("8s"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command(installed.Path, "-S", srv.Socket(), "kill-server").CombinedOutput(); err != nil {
+				t.Fatalf("kill attn's tmux server: %v: %s", err, out)
+			}
+			restart(t, bin, env)
+			waitUntil(t, "it on the board again", func() bool { return now().PID == was.PID })
+			if !alive(was.PID) {
+				t.Fatal("its Claude has gone already: nothing to test")
+			}
+			if err := os.Remove(filepath.Join(work, lingerName)); err != nil {
+				t.Fatal(err)
+			}
+
+			waitUntil(t, "its Claude to go", func() bool { return !alive(was.PID) })
+			var archived []string
+			if tt.says {
+				waitUntil(t, "its card to say so", func() bool { return now().Detail == "ended · its terminal closed, or it was stopped" })
+			} else {
+				waitUntil(t, "it off the board", func() bool { return now().ID == "" })
+				archived = []string{id}
+			}
+			time.Sleep(3 * time.Second) // for one to come by itself
+			if starts, ids := startsOf(t, work), archivedOf(t, bin, env); len(starts) != 1 || !slices.Equal(ids, archived) || now().PID != 0 {
+				t.Errorf("Claude started with %q, want none by itself; archived %q, want %q", starts, ids, archived)
+			}
+			if out, code := attn(t, bin, env, "agent", "resume", id); code != 0 {
+				t.Errorf("attn agent resume: exit %d\n%s", code, out)
+			}
+			waitUntil(t, "it back", func() bool { a := now(); return a.PID != 0 && a.RunID != run && a.SessionID == was.SessionID })
+			time.Sleep(3 * time.Second) // for a second one to come
+			if starts := startsOf(t, work); len(starts) != 2 || !slices.Equal(starts[1], []string{"--resume", was.SessionID}) {
+				t.Errorf("Claude started with %q, want its conversation resumed, once", starts)
+			}
+			stopDaemon(t, bin, env, h, daemonPID(t, h))
+		})
+	}
+}

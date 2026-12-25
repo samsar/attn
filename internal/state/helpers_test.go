@@ -64,6 +64,13 @@ func (r *recorder) lose(id string) {
 	r.lost[id] = true
 }
 
+// find undoes lose.
+func (r *recorder) find(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.lost, id)
+}
+
 func (r *recorder) CardVersions(ctx context.Context, agentID string, limit int) ([]store.CardVersion, error) {
 	r.mu.Lock()
 	hook := r.versionsRead

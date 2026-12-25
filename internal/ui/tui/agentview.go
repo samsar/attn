@@ -245,8 +245,12 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 		where = strings.TrimSuffix("answer it in its session: "+where, ": ")
 	case model.BecauseExited:
 		where = "resume it in its folder"
-		if command := model.HarnessWordsOf(a.Harness).ResumeCommand(); command != "" {
+		h := model.HarnessWordsOf(a.Harness)
+		switch command := h.ByHand(); {
+		case command != "":
 			where += " (" + command + ")"
+		case h.Facts.OneProcess && slices.Contains(a.Actions, model.ActionResume):
+			where = cmp.Or(m.keys.says(model.ActionResume, "resumes it, unless it's open elsewhere"), "resume it here")
 		}
 		if done := m.keys.cap(model.ActionDone); done != "" {
 			where += ", or mark it done (" + done + ")"

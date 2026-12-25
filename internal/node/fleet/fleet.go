@@ -521,6 +521,16 @@ func (f *Fleet) Refuses(id string, argv []string) (string, bool) {
 	return c.Refuses(id, argv)
 }
 
+// Recall asks the local node: attn has the agents of such a harness on this Mac
+// alone.
+func (f *Fleet) Recall(ctx context.Context, run node.LostRun) (node.Recalled, error) {
+	r, ok := f.local.(node.Recaller)
+	if !ok {
+		return node.Recalled{}, fmt.Errorf("say what a %s that is gone was on: %w", run.Harness, errors.ErrUnsupported)
+	}
+	return r.Recall(ctx, run)
+}
+
 // Look has the local node look: only this Mac's runs are moved or restarted.
 func (f *Fleet) Look(ctx context.Context, harness string) error {
 	l, ok := f.local.(node.Looker)

@@ -157,18 +157,20 @@ func TestCodexsWords(t *testing.T) {
 }
 
 // Antigravity's words, whose command isn't its id. attn doesn't claim that a
-// server of its serves a session with no window, nor a reason for not replying.
+// server of its serves a session with no window.
 func TestAntigravitysWords(t *testing.T) {
 	a := model.Agent{Harness: model.HarnessAntigravity, Cwd: "/p", SessionID: "s-1"}
 	w := model.HarnessWordsOf(model.HarnessAntigravity)
 	for _, tt := range []struct{ name, got, want string }{
 		{"its word", w.A(), "an Antigravity"},
-		{"picked up", strings.Join(a.PickUp(), " && "), "cd /p && agy --conversation s-1"},
-		{"why a fresh start exited", w.SeeWhy("/p", "s-1", true), "; to see why, run this in a terminal: cd /p && agy"},
+		{"picked up", strings.Join(a.PickUp(), " && "), "cd /p"},
+		{"picked up, in a sentence", a.PickUpWords(""), "; its folder is /p"},
+		{"why a resume exited", w.SeeWhy("/p", "s-1", false), ""},
+		{"why a fresh start exited", w.SeeWhy("/p", "s-1", true), "; to see why, run this in a terminal: cd /p && agy --no-server"},
 		{"where its hooks go", w.HooksIn, "Antigravity"},
 		{"what attn's hooks in it are called", w.Facts.HooksWord(), "plugin"},
 		{"what opens one no terminal shows", w.OpensUnshown(a).Command, ""},
-		{"why it can't be replied to", w.WhyNoReply("Antigravity"), "attn doesn't reply to Antigravity agents yet: reply in its own window"},
+		{"why it can't be replied to", w.WhyNoReply("Antigravity"), "attn doesn't reply to Antigravity agents yet: a reply typed as it asks for your approval would give it; reply in its own window"},
 		{"its transcript cut short", w.Cuts, "the transcript was cut short (a /rewind?)"},
 		{"what to install", model.InstallWords(model.HarnessAntigravity), "install Antigravity's CLI (https://antigravity.google/cli)"},
 		{"of its usage samples", strings.Join(w.UsageNotes, " "),

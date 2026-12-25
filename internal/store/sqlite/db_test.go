@@ -1946,6 +1946,34 @@ func TestRunArgs(t *testing.T) {
 	}
 }
 
+// LastRun is an agent's latest run, live or ended.
+func TestLastRun(t *testing.T) {
+	db := openTest(t, migrations.FS).DB
+	ctx := t.Context()
+	rec, other := agent("a-000000000001"), agent("a-000000000002")
+	if err := db.Write(ctx, func(tx store.Tx) error {
+		return errors.Join(tx.PutAgent(rec), tx.PutAgent(other),
+			tx.PutRun(store.Run{Key: "pid:2:2", AgentID: rec.ID, PID: 2, StartedAt: t0.Add(time.Hour)}),
+			tx.PutRun(store.Run{Key: "pid:1:1", AgentID: rec.ID, PID: 1, StartedAt: t0}),
+			tx.PutRun(store.Run{Key: "pid:3:3", AgentID: other.ID, PID: 3, StartedAt: t0.Add(2 * time.Hour)}))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := store.Run{Key: "pid:2:2", AgentID: rec.ID, PID: 2, StartedAt: t0.Add(time.Hour)}
+	if got, err := db.LastRun(ctx, rec.ID); err != nil || got.Key != want.Key || got.AgentID != rec.ID || got.PID != 2 || !got.StartedAt.Equal(want.StartedAt) || !got.EndedAt.IsZero() {
+		t.Errorf("LastRun = %+v, %v; want %+v", got, err, want)
+	}
+	if err := db.Write(ctx, func(tx store.Tx) error { return tx.EndRun("pid:2:2", t0.Add(3*time.Hour)) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.LastRun(ctx, rec.ID); err != nil || got.Key != want.Key || !got.EndedAt.Equal(t0.Add(3*time.Hour)) {
+		t.Errorf("LastRun, ended = %+v, %v", got, err)
+	}
+	if _, err := db.LastRun(ctx, "a-000000000009"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("LastRun of an agent without = %v, want ErrNotFound", err)
+	}
+}
+
 // Migration 18 stores the control plane's position in each host's log,
 // one row per host, never this Mac's, refusing rows without node or epoch,
 // coming up from 17 with 016's errands and 017's stats kept; down to 17

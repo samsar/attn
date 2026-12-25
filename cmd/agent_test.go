@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +165,48 @@ func TestAgentResumeHosted(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// attn agent resume says where a conversation is open that it doesn't resume for that,
+// and attn agent show does after it, with no command: one that resumes it by hand would
+// open it a second time.
+func TestAgentResumeOpenElsewhere(t *testing.T) {
+	runs := boardRuns()
+	runs[1].Harness, runs[1].Cwd, runs[1].Conversation.SessionID = model.HarnessAntigravity, t.TempDir(), "00000000-0000-4000-8000-000000000002"
+	health := healthy
+	health.Harnesses = append(slices.Clone(healthy.Harnesses), node.HarnessHealth{Harness: model.HarnessAntigravity, LastAttempt: cliNow, LastSuccess: cliNow})
+	n := apitest.NewNode(node.Snapshot{Runs: runs, Health: health})
+	n.WithHarness(node.HarnessInfo{ID: model.HarnessAntigravity, Name: "Antigravity"})
+	s := apitest.Start(t, n, apitest.Options{
+		Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, Hosts: true,
+		API: func(o *api.Options) {
+			o.LoginEnv = func(context.Context) ([]string, error) { return []string{"HOME=/Users/test"}, nil }
+		},
+	})
+	t.Setenv("ATTN_HOME", s.Home)
+	n.SetStart(func(context.Context, node.RunSpec) (node.Started, error) {
+		return node.Started{}, fmt.Errorf("%w: in Ghostty", node.ErrInUse)
+	})
+	id := state.AgentID("local", "pid:2:2")
+	c := &testCLI{t: t}
+	if code := c.run("agent", "wait", id, "--on", "ci"); code != 0 { // so that it stays on the board
+		t.Fatalf("wait: exit %d: %s", code, c.stderr.String())
+	}
+	n.Set(node.Snapshot{Runs: []node.Run{runs[0], runs[2], runs[3]}, Health: health}) // pid:2:2 ends
+
+	code := c.run("agent", "resume", id)
+	const why = "its conversation is open in another process: in Ghostty; end it there, then resume it here"
+	if code != exitFailure || c.stderr.String() != "attn: "+why+"\n" || c.stdout.Len() != 0 {
+		t.Errorf("resume: exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
+	}
+	if starts := n.Starts(); len(starts) != 1 || starts[0].Resume == "" {
+		t.Errorf("asked the node for %+v, want one resume", starts)
+	}
+	for _, args := range [][]string{{"agent", "show", id}, {"agents", "--plain"}, {"agent", "events", id}} {
+		if code := c.run(args...); code != 0 || strings.Contains(c.stdout.String(), "--conversation") || strings.Contains(c.stdout.String(), "agy ") {
+			t.Errorf("%q: exit %d, stderr %q, stdout %s", args, code, c.stderr.String(), c.stdout.String())
+		}
 	}
 }
 

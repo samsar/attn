@@ -65,9 +65,9 @@ func (a Agent) LeftWords() string {
 // once its process has ended: cd into its folder, then resume its session,
 // which brings the same agent back. It is the cd alone without a known
 // session, since a fresh start there would be another agent, or for a
-// harness whose command attn doesn't know.
+// harness whose command attn doesn't say (HarnessWords.ByHand).
 func (a Agent) PickUp() []string {
-	cd, resume := "cd "+shellQuote(a.Cwd), HarnessWordsOf(a.Harness).ResumeCommand()
+	cd, resume := "cd "+shellQuote(a.Cwd), HarnessWordsOf(a.Harness).ByHand()
 	if a.SessionID == "" || resume == "" {
 		return []string{cd}
 	}
@@ -77,10 +77,15 @@ func (a Agent) PickUp() []string {
 // PickUpWords ends a sentence on a, whose process has ended, with how to pick
 // it up yourself in a terminal, on where (" on box", "" for here): PickUp's
 // commands, which for a harness whose command attn doesn't know go only to its
-// folder.
+// folder. For one that has a conversation in one process at a time it names the folder,
+// and no command.
 func (a Agent) PickUpWords(where string) string {
+	h := HarnessWordsOf(a.Harness)
+	if h.Facts.OneProcess {
+		return "; its folder" + where + " is " + a.Cwd
+	}
 	to := "to pick it up"
-	if a.SessionID != "" && HarnessWordsOf(a.Harness).ResumeCommand() == "" {
+	if a.SessionID != "" && h.ByHand() == "" {
 		to = "to go to its folder"
 	}
 	return "; " + to + ", run this in a terminal" + where + ": " + strings.Join(a.PickUp(), " && ")

@@ -231,20 +231,22 @@ func TestAnotherBeginsElsewhere(t *testing.T) {
 			p.logComes()
 		}},
 	} {
-		inWorld(t, func(t *testing.T, w *world) {
-			onTurn(w, approval(w.now, false)).opens(convC)
-			w.steps(convC, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
-			w.summary(convC, row{parent: convA})
-			w.look()
-			w.pass(time.Second)
-			p := w.agy(200, "--conversation", convB)
-			p.logsLate()
-			tt.does(p, func() { w.look() })
-			w.pass(time.Second)
-			if got := w.saying()[100]; got != tt.want {
-				t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
-			}
-		})
+		for _, args := range [][]string{{"--conversation", convB}, {"--conversation", convB, "--no-server"}} { // as you start one, and as attn does
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w, approval(w.now, false)).opens(convC)
+				w.steps(convC, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+				w.summary(convC, row{parent: convA})
+				w.look()
+				w.pass(time.Second)
+				p := w.agy(200, args...)
+				p.logsLate()
+				tt.does(p, func() { w.look() })
+				w.pass(time.Second)
+				if got := w.saying()[100]; got != tt.want {
+					t.Errorf("%s, %q: %q, want %q", tt.name, args, got, tt.want)
+				}
+			})
+		}
 	}
 }
 
@@ -462,6 +464,26 @@ func TestASharedServer(t *testing.T) {
 	})
 }
 
+// One told not to use the shared server, as each that attn starts, is never in doubt for
+// one that runs. Nor is it taken for that server as its terminal goes before it does.
+func TestAnAgyToldNotToUseTheServer(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100, "--no-server")
+		w.agy(101)
+		w.agy(200, "server", "run").TTY = ""
+		if got := w.saying(); got[100] != saysDone || got[101] != "unknown | "+unknownServer {
+			t.Errorf("beside a server: %v", got)
+		}
+	})
+	inWorld(t, func(t *testing.T, w *world) {
+		w.agy(100, "--no-server").TTY = ""
+		w.agy(101)
+		if got := w.saying(); len(got) != 1 || got[101] != saysDone {
+			t.Errorf("beside one whose terminal has gone: %v", got)
+		}
+	})
+}
+
 // What a look says is gone counts at the second look in a row that says so. One
 // that failed says neither.
 func TestTwoLooksInARow(t *testing.T) {
@@ -521,6 +543,80 @@ func TestTwoLooksInARow(t *testing.T) {
 					}
 				}
 			})
+		})
+	}
+}
+
+// Where a look no longer finds an agy that attn may have started, it asks for another soon,
+// which says that it has ended. Of one you started yourself it waits for the next.
+func TestAnEndIsLookedForSoon(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+		soon bool
+	}{
+		{"as attn starts one", []string{"--no-server"}, true},
+		{"as attn resumes one", []string{"--conversation", convA, "--no-server"}, true},
+		{"as you start one", nil, false},
+	} {
+		inWorld(t, func(t *testing.T, w *world) {
+			p := w.agy(100, tt.args...)
+			due := func(when string, runs int, soon bool) {
+				t.Helper()
+				obs := w.look()
+				want := time.Time{}
+				if soon {
+					want = w.now.Add(goneAgain)
+				}
+				if len(obs.Runs) != runs || !obs.Due.Equal(want) {
+					t.Errorf("%s, %s: %d runs, the next look due at %s, want %d and %s", tt.name, when, len(obs.Runs), obs.Due, runs, want)
+				}
+			}
+			due("there", 1, false)
+			w.end(100)
+			due("missed", 1, tt.soon)
+			w.procs[100] = p
+			due("there again", 1, false)
+			w.end(100)
+			due("gone", 1, tt.soon)
+			w.pass(goneAgain)
+			due("gone still", 0, false)
+			due("after that", 0, false)
+		})
+	}
+}
+
+// It asks for one look soon, not for one after another while none can tell: neither
+// where the processes can't be listed, nor where the one missing can't be asked about.
+func TestAnEndThatCantBeTold(t *testing.T) {
+	no := errors.New("no such luck")
+	for _, tt := range []struct {
+		name  string
+		fails func(w *world, err error)
+	}{
+		{"no list of processes", func(w *world, err error) { w.listErr = err }},
+		{"no word of that one", func(w *world, err error) { w.infoErr = err }},
+	} {
+		inWorld(t, func(t *testing.T, w *world) {
+			w.agy(100, "--no-server")
+			soon := func(when string, want bool) {
+				t.Helper()
+				w.pass(goneAgain)
+				if obs, _ := w.a.Observe(t.Context()); obs.Due.IsZero() == want {
+					t.Errorf("%s, %s: the next look is due at %s, soon %t", tt.name, when, obs.Due, want)
+				}
+			}
+			soon("there", false)
+			w.end(100)
+			soon("missed", true)
+			tt.fails(w, no)
+			for range 3 {
+				soon("a look that can't tell", false)
+			}
+			tt.fails(w, nil)
+			soon("missed again", true)
+			soon("gone", false)
+			soon("after that", false)
 		})
 	}
 }

@@ -41,6 +41,17 @@ var (
 	// ErrCantBegin means the harness can't begin a conversation under an id
 	// the node chooses (RunSpec.Begin).
 	ErrCantBegin = errors.New("its harness can't begin a conversation under a chosen id")
+	// ErrInUse means the conversation a run would resume is open in another process,
+	// and its harness has it in one at a time. The error says where, if the node
+	// knows. It is no ErrCantStart: attn follows that one with how to resume by hand,
+	// which here would open the conversation a second time.
+	ErrInUse = errors.New("its conversation is open in another process")
+	// ErrMayBeInUse means that the node can't tell whether it is, or that it is for a
+	// moment more: a retry a little later may work. The error says which.
+	ErrMayBeInUse = errors.New("its conversation may be open in another process")
+	// ErrNoConversation means that the conversation a run would resume is gone, and
+	// that its harness, asked for it, would begin another.
+	ErrNoConversation = errors.New("its conversation is gone")
 	// ErrNoHarness means a spec or query names a harness the node doesn't
 	// run. The error names it.
 	ErrNoHarness = errors.New("the node doesn't run that harness")
@@ -158,14 +169,39 @@ type Looker interface {
 	Look(ctx context.Context, harness string) error
 }
 
+// Recaller is an extra interface of a node that can say, of a run whose runtime's
+// server went before attn knew of a conversation there, whether it had one
+// (model.HarnessFacts.IDAtPrompt).
+type Recaller interface {
+	Recall(ctx context.Context, run LostRun) (Recalled, error)
+}
+
+// LostRun is such a run of Harness: the key of its process (ProcessKey), "" where
+// attn saw none, and what was kept of its arguments.
+type LostRun struct {
+	Harness string
+	Key     string
+	Args    []string
+}
+
+// Recalled is what a run that is gone left: the conversation it was on, "" for none;
+// and whether it was started with a first prompt, which is known where the
+// conversation isn't too.
+type Recalled struct {
+	Session  string
+	Prompted bool
+}
+
 // Started is a run a node started: its run id, its key once the node has
 // seen its process (empty until then), and the runtime server it started
 // on, named as Hosting names it. With neither, the node's answer was lost,
-// which says nothing of whether the run started.
+// which says nothing of whether the run started. Says is a clause for the
+// agent's card, of what a resume couldn't give it (harness.Command), or empty.
 type Started struct {
 	ID     string
 	Key    string
 	Server string
+	Says   string `json:",omitempty"`
 }
 
 // Hosting is what a node's runtime hosts now: its server, by a name that

@@ -327,6 +327,8 @@ func restartFailure(err error, res state.Resume, desk bool, spec node.RunSpec) s
 		return state.Reason{Cause: causeRestartCut, Text: harness.Word + " exited as attn restarted it" + harness.SeeWhy(res.Dir, res.Session, false)}
 	case errors.Is(err, node.ErrNoRun):
 		return state.Reason{Cause: causeNoRun, Text: "attn's tmux no longer ran its " + harness.Word + " as attn went to restart it, so nothing was ended: " + firstLine(err.Error())}
+	case errors.Is(err, node.ErrInUse):
+		return inUse(err, "restart")
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
 	}

@@ -192,6 +192,23 @@ func (d *DB) LastRunArgs(ctx context.Context, agentID string) (store.RunArgs, er
 		"the arguments of the runs of "+agentID)
 }
 
+func (d *DB) LastRun(ctx context.Context, agentID string) (store.Run, error) {
+	var (
+		r       = store.Run{AgentID: agentID}
+		started int64
+		ended   sql.NullInt64
+	)
+	if err := d.db.QueryRowContext(ctx, `SELECT key, pid, started_at, ended_at FROM runs
+		WHERE agent_id = ? ORDER BY started_at DESC, key DESC LIMIT 1`, agentID).Scan(&r.Key, &r.PID, &started, &ended); err != nil {
+		return store.Run{}, notFound(err, "the runs of "+agentID)
+	}
+	r.StartedAt = fromMS(started)
+	if ended.Valid {
+		r.EndedAt = fromMS(ended.Int64)
+	}
+	return r, nil
+}
+
 // scanRunArgs scans a run's key, arguments and start; what names it.
 func scanRunArgs(s scanner, what string) (store.RunArgs, error) {
 	var (

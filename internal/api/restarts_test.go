@@ -221,6 +221,7 @@ func TestRestartFailure(t *testing.T) {
 		{fmt.Errorf("%w: run r-1 ended before Claude listed it", node.ErrExited), causeRestartCut, "Claude exited as attn restarted it; to see why, run this in a terminal: cd /Users/test/projects/attn && claude --resume 00000000-0000-4000-8000-000000000001"},
 		{fmt.Errorf("%w: its pane runs another process", node.ErrNoRun), causeNoRun, "attn's tmux no longer ran its Claude as attn went to restart it, so nothing was ended: no such run: its pane runs another process"},
 		{fmt.Errorf("%w: tmux isn't installed", node.ErrCantStart), causeCantStart, "can't start agents here: tmux isn't installed"},
+		{fmt.Errorf("%w: in Ghostty", node.ErrInUse), causeInUse, "its conversation is open in another process: in Ghostty; end it there, then restart it here"},
 		{errors.New("exit status 1"), causeTmux, "attn's tmux failed: exit status 1"},
 	} {
 		if got := restartFailure(tt.err, res, false, node.RunSpec{}); got.Cause != tt.cause || got.Text != tt.says {

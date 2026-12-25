@@ -91,6 +91,15 @@ type HarnessFacts struct {
 	// LocalOnly: attn starts and shows its agents on this Mac, and none on a host
 	// yet.
 	LocalOnly bool
+	// IDAtPrompt: it names a conversation itself, at your first prompt there if it
+	// hasn't before, so an agent of its can be at work a moment before attn knows of
+	// one, and one with an id is resumed by it, never begun, also where it has no
+	// prompt yet. Any other has an id as soon as attn shows it.
+	IDAtPrompt bool
+	// OneProcess: a conversation of its is safe in one process at a time. So attn
+	// looks before it resumes one, never brings two agents back on one, and tells you
+	// no command that would open one without that look.
+	OneProcess bool
 	// Unplaced: nothing says which terminal shows a session its server runs, so
 	// attn names one only where it can be no other.
 	Unplaced bool

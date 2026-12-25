@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/looks"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
@@ -64,7 +66,7 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	}
 	began := time.Now()
 	readying, done := readyIn(ctx)
-	spec, run, err := n.ready(readying, spec)
+	spec, run, says, err := n.ready(readying, spec)
 	late := err != nil && readying.Err() != nil && ctx.Err() == nil
 	done()
 	switch {
@@ -84,7 +86,11 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 		return node.Started{}, err
 	}
 	n.log.Info("started a run in attn's tmux", "run", spec.ID, "harness", spec.Harness, "resume", spec.Resume != "", "afresh", spec.Begin != "")
-	return n.awaitRun(ctx, spec.ID, host, "", n.nameOf(spec.Harness))
+	started, err := n.awaitRun(ctx, spec.ID, host, "", n.nameOf(spec.Harness))
+	if err == nil {
+		started.Says = says
+	}
+	return started, err
 }
 
 // readyIn is ctx with three quarters of the time it has left, for a run to be
@@ -99,46 +105,48 @@ func readyIn(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, time.Until(by)*3/4)
 }
 
-// ready gets spec's run ready to start in the runtime: what it starts as.
-func (n *Node) ready(ctx context.Context, spec node.RunSpec) (node.RunSpec, tmux.Spec, error) {
+// ready gets spec's run ready to start in the runtime: what it starts as, and what its
+// agent's card says of it (harness.Command.Says).
+func (n *Node) ready(ctx context.Context, spec node.RunSpec) (_ node.RunSpec, _ tmux.Spec, says string, _ error) {
 	placed, err := n.inPlace(ctx, spec)
 	if err != nil {
-		return spec, tmux.Spec{}, err
+		return spec, tmux.Spec{}, "", err
 	}
 	spec = placed
 	if b, ok := part[harness.Begins](n, spec.Harness); ok && spec.Resume == "" && spec.Begin == "" {
 		spec.Begin = b.NewSession()
 	}
 	if err := n.putHooks(ctx, spec); err != nil {
-		return spec, tmux.Spec{}, err
+		return spec, tmux.Spec{}, "", err
 	}
-	run, err := n.runSpec(spec)
+	run, says, err := n.runSpec(spec)
 	if err != nil {
-		return spec, tmux.Spec{}, err
+		return spec, tmux.Spec{}, "", err
 	}
 	if r, ok := part[harness.Readies](n, spec.Harness); ok {
 		readied := spec
 		readied.Env = n.completed(spec.Harness, spec.Env)
 		if err := r.Ready(ctx, readied); err != nil {
-			return spec, tmux.Spec{}, err
+			return spec, tmux.Spec{}, "", err
 		}
 		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
 	}
-	return spec, run, nil
+	return spec, run, says, nil
 }
 
-// runSpec builds the runtime spec from the command spec's harness launches.
-func (n *Node) runSpec(spec node.RunSpec) (tmux.Spec, error) {
+// runSpec builds the runtime spec from the command spec's harness launches, and
+// returns what that says for the agent's card.
+func (n *Node) runSpec(spec node.RunSpec) (_ tmux.Spec, says string, _ error) {
 	h, err := n.harnessOf(spec.Harness)
 	if err != nil {
-		return tmux.Spec{}, fmt.Errorf("%w: %w", node.ErrCantStart, err)
+		return tmux.Spec{}, "", fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	}
 	cmd, err := h.Launch(spec)
 	if err != nil {
-		return tmux.Spec{}, err
+		return tmux.Spec{}, "", err
 	}
 	_, quits := h.(harness.Quits)
-	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Quits: quits, Note: spec.Note}, nil
+	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Quits: quits, Note: spec.Note}, cmd.Says, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the
@@ -159,7 +167,7 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 	if spec.RunSpec, err = n.inPlace(ctx, spec.RunSpec); err != nil {
 		return node.Started{}, err
 	}
-	run, err := n.runSpec(spec.RunSpec)
+	run, _, err := n.runSpec(spec.RunSpec) // the card of one restarted says that
 	if err != nil {
 		return node.Started{}, err
 	}
@@ -256,11 +264,41 @@ func (n *Node) Stop(ctx context.Context, run string) error {
 	case err != nil:
 		return err
 	case !e.Quits:
+		n.tellEnds(ctx, run, e.PID)
 		return n.runtime.Kill(ctx, run)
 	}
 	program, err := n.programOf(e)
 	n.quits.begin(quitting{run: run, host: e.Host, program: program, unknown: err})
 	return nil
+}
+
+// tellWithin is how long the harnesses have to take in that a run ends, and maxTells how
+// many of those calls may be out at once.
+const (
+	tellWithin = 250 * time.Millisecond
+	maxTells   = 4
+)
+
+// tells are the harnesses being told that attn ends something (tellEnds).
+type tells struct{ *looks.Looks }
+
+func newTells(log *slog.Logger) *tells { return &tells{looks.New(log, tellWithin, maxTells)} }
+
+// tellEnds tells each harness that wants to know (harness.HearsEnds) that attn ends pids,
+// processes of run. They end whatever comes of it: a harness that hangs costs them
+// tellWithin, and one that panics nothing.
+func (n *Node) tellEnds(ctx context.Context, run string, pids ...int) {
+	ctx, cancel := context.WithTimeout(ctx, tellWithin)
+	defer cancel()
+	for _, w := range n.watches {
+		h, ok := w.h.(harness.HearsEnds)
+		if !ok {
+			continue
+		}
+		if _, err := looks.Do(ctx, n.tells.Looks, w.h.ID()+" "+run, func() (struct{}, error) { h.Ends(pids...); return struct{}{}, nil }); err != nil {
+			n.log.Warn("couldn't tell a harness that attn ends a run of its", "harness", w.h.ID(), "run", run, "err", err)
+		}
+	}
 }
 
 // Hint sets each run's hint, by run id (tmux.Server.SetHints). With no server there is no run to tell.

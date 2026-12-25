@@ -249,6 +249,15 @@ func (n *Node) Refuses(id string, argv []string) (string, bool) {
 	return a.Refuses(argv), true
 }
 
+// Recall says what conversation run, which is gone, was on (harness.Recalls).
+func (n *Node) Recall(ctx context.Context, run node.LostRun) (node.Recalled, error) {
+	r, ok := part[harness.Recalls](n, run.Harness)
+	if !ok {
+		return node.Recalled{}, fmt.Errorf("%w: %s can't say what a run that is gone was on", node.ErrNoHarness, n.nameOf(run.Harness))
+	}
+	return r.Recall(ctx, run)
+}
+
 // Interrupt asks spec's harness to stop the turn in spec's conversation
 // (harness.Interrupts).
 func (n *Node) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {

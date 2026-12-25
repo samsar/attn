@@ -37,7 +37,8 @@ import (
 // them.
 //
 // A test drives one by lines on hooksEnv's FIFO (startFIFOHelper), each a verb of
-// agyRun.do. Without that FIFO it waits until it is ended.
+// agyRun.do. One that attn runs in its tmux has none: it notes how it was started
+// (agyStart), and makes a FIFO of its own.
 //
 // To have it do more: what a line has it do is a case of do, a step written goes
 // through set and, once it ends, through writes, and what it answers without a
@@ -217,6 +218,32 @@ func (a agyArgs) one(names ...string) (string, bool) {
 	return "", false
 }
 
+// agyStart is what an agy that attn runs notes as it starts, a line each in agyStarts
+// in the user's home: its arguments, its folder, its process, and the names of its
+// variables that tie it to a session of agy's, of which attn gives it none.
+type agyStart struct {
+	Args    []string `json:"args"`
+	Dir     string   `json:"dir"`
+	PID     int      `json:"pid"`
+	Session []string `json:"session"`
+}
+
+const (
+	agyStarts = "agy-starts"
+	// agyDriven begins the name of the FIFO an agy that attn runs is driven by, in the
+	// user's home; its pid ends it, and .acks that of the file it says it did a line in.
+	agyDriven = "agy-driven-"
+	// agyTwice, in the user's home, has a line for each time an agy came to a
+	// conversation that another had.
+	agyTwice = "agy-twice"
+	// agyAsks is the file of a folder that agy asks you about before it opens anything
+	// there. "trust" is the answer, which it keeps: it asks no more there.
+	agyAsks = "asks"
+	// agyLingers, in the user's home, is how long the next agy to end takes to
+	// (time.Duration), its conversation still its own. It removes the file as it begins to.
+	agyLingers = "agy-lingers"
+)
+
 // agyRun is a fake agy that runs.
 type agyRun struct {
 	args agyArgs
@@ -260,29 +287,53 @@ func (a *agyRun) serve() error {
 			return err
 		}
 	}
+	lines, acks, err := a.driven()
+	if err != nil {
+		return err
+	}
+	_, err = os.Stat(agyAsks)
+	asks := a.args.command == "" && err == nil
 	ended := make(chan os.Signal, 1)
 	signal.Notify(ended, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		<-ended
 		a.mu.Lock() // for good: it does nothing more
+		path := filepath.Join(os.Getenv("HOME"), agyLingers)
+		if b, err := os.ReadFile(path); err == nil && os.Remove(path) == nil {
+			takes, _ := time.ParseDuration(string(b))
+			time.Sleep(takes)
+		}
 		a.says("server.go:6959", "Language server shutting down")
 		os.Exit(0) //nolint:revive // it is agy's own process, which ends on the signal
 	}()
-	if os.Getenv(hooksEnv) == "" {
+	if asks {
+		fmt.Print("Do you trust the contents of this folder?\r\n")
+	} else if a.args.command == "" {
+		a.mu.Lock()
+		err := a.opens()
+		a.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if lines == nil {
 		select {}
 	}
-	fifo, err := os.Open(os.Getenv(hooksEnv))
-	if err != nil {
-		return err
-	}
-	defer fifo.Close()
-	lines := bufio.NewScanner(fifo)
 	for lines.Scan() {
 		verb, rest, _ := strings.Cut(lines.Text(), " ")
 		a.mu.Lock()
-		out, err := a.do(verb, rest)
+		var out string
+		var err error
+		switch {
+		case verb == "trust" && asks:
+			asks, err = false, errors.Join(os.Remove(agyAsks), a.opens())
+		case asks:
+			err = errors.New("it asks whether you trust the folder")
+		default:
+			out, err = a.do(verb, rest)
+		}
 		a.mu.Unlock()
-		ack, openErr := os.OpenFile(os.Getenv(acksEnv), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		ack, openErr := os.OpenFile(acks, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 		if openErr != nil {
 			return openErr
 		}
@@ -290,6 +341,32 @@ func (a *agyRun) serve() error {
 		ack.Close()
 	}
 	select {} // until the test ends it
+}
+
+// driven is where the lines come from that drive it, and the file it says in that it
+// did one; no lines for one that nothing drives.
+func (a *agyRun) driven() (lines *bufio.Scanner, acks string, err error) {
+	if path := os.Getenv(hooksEnv); path != "" {
+		fifo, err := os.Open(path)
+		return bufio.NewScanner(fifo), os.Getenv(acksEnv), err
+	}
+	if os.Getenv("TMUX") == "" || a.args.command != "" {
+		return nil, "", nil
+	}
+	start := agyStart{Args: os.Args[1:], PID: os.Getpid()}
+	if start.Dir, err = os.Getwd(); err != nil {
+		return nil, "", err
+	}
+	for _, v := range os.Environ() {
+		if name, _, _ := strings.Cut(v, "="); strings.HasPrefix(name, "ANTIGRAVITY_") {
+			start.Session = append(start.Session, name)
+		}
+	}
+	path := filepath.Join(os.Getenv("HOME"), agyDriven+strconv.Itoa(start.PID))
+	if lines, err = commandsAt(path); err != nil {
+		return nil, "", err
+	}
+	return lines, path + ".acks", appendLine(filepath.Join(os.Getenv("HOME"), agyStarts), start)
 }
 
 // do does what a line says, and returns what a hook printed other than {}:
@@ -302,6 +379,8 @@ func (a *agyRun) serve() error {
 //	rewind           takes back your last prompt and what came of it, between turns
 //	agent <line>     does line in a subagent, begun by the first prompt
 //	clear            goes to a new conversation, which has no prompt yet
+//	open <conversation>  goes to that one
+//	quit             ends it in order
 //	hook <event> <conversation>  runs event's hooks for a conversation, and does nothing else
 //	run <args>       runs an agy below this one, and waits for it
 func (a *agyRun) do(verb, rest string) (string, error) {
@@ -323,6 +402,15 @@ func (a *agyRun) do(verb, rest string) (string, error) {
 			return "", err
 		}
 		return "", a.open(newAgyID(), true)
+	case "open":
+		if a.log == nil {
+			if err := a.begin(); err != nil {
+				return "", err
+			}
+		}
+		return "", errors.Join(a.leave(), a.open(rest, false))
+	case "quit":
+		return "", syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	case "hook":
 		event, id, _ := strings.Cut(rest, " ")
 		return a.hook(event, id, id, "", nil)
@@ -334,8 +422,7 @@ func (a *agyRun) do(verb, rest string) (string, error) {
 	return "", fmt.Errorf("no such verb: %q", verb)
 }
 
-// begin makes agy's folders and its log, and opens the conversation it was told
-// to.
+// begin makes agy's folders and its log.
 func (a *agyRun) begin() (err error) {
 	for _, dir := range []string{"presence", "conversations", "log"} {
 		if err := os.MkdirAll(a.path(dir), 0o700); err != nil {
@@ -348,9 +435,14 @@ func (a *agyRun) begin() (err error) {
 	}
 	a.says("main.go:10", fmt.Sprintf("Starting language server process with pid %d", os.Getpid()))
 	a.says("main.go:11", "Language server version: "+agyVersion)
-	if a.list, err = openAgyDB(a.path("conversation_summaries.db"), "summaries-1.6.4.sql"); err != nil {
-		return err
-	}
+	// Its start screen, drawn also before it opens one it was told to: with no conversation.
+	a.says("manager.go:1634", "Full redraw completed (RerenderAll) for conversation  (epoch 0, items 1) in 0s")
+	a.list, err = openAgyDB(a.path("conversation_summaries.db"), "summaries-1.6.4.sql")
+	return err
+}
+
+// opens opens the conversation it was told to, and gives it your first prompt.
+func (a *agyRun) opens() (err error) {
 	if id, ok := a.args.one("--conversation", "--resume", "-r"); ok {
 		// One it doesn't know is passed over, and the session begins with none.
 		if _, err := os.Stat(a.path("conversations", id+".db")); err == nil {
@@ -383,6 +475,9 @@ func (a *agyRun) open(id string, made bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		lock = nil
+		if err := appendLine(filepath.Join(os.Getenv("HOME"), agyTwice), id); err != nil {
+			return err
+		}
 	}
 	a.lock, a.shows, a.child = lock, id, ""
 	if err := a.openSteps(id); err != nil {
@@ -551,6 +646,9 @@ func (a *agyRun) leaves(id string, at int) error {
 	task := fmt.Sprintf("task-%d", at+1)
 	log := a.path("brain", id, ".system_generated", "tasks", task+".log")
 	return errors.Join(
+		// Its output first, whole: attn looks for it once the line below names it.
+		os.MkdirAll(filepath.Dir(log), 0o700),
+		os.WriteFile(log, []byte("planted output\n"), 0o600),
 		a.replies(id, at, "", agyCall{"run_command", map[string]any{"CommandLine": command, "WaitMsBeforeAsync": 500}}),
 		a.set(id, at+1, agyTool, agyRunning, "run_command"),
 		a.writes(id, agyLine{
@@ -558,8 +656,6 @@ func (a *agyRun) leaves(id string, at int) error {
 			Content: "Created At: " + time.Now().Format(time.RFC3339) + "\nTool is running as a background task with task id: " + id + "/" + task +
 				"\nTask Description: " + command + "\nTask logs are available at: file://" + log,
 		}),
-		os.MkdirAll(filepath.Dir(log), 0o700),
-		os.WriteFile(log, []byte("planted output\n"), 0o600),
 	)
 }
 
@@ -575,8 +671,19 @@ const (
 func (a *agyRun) replies(id string, at int, text string, calls ...agyCall) error {
 	return errors.Join(a.set(id, at, agyReply, agyDone, ""), a.writes(id, agyLine{
 		Source: "MODEL", Type: "PLANNER_RESPONSE", Status: "DONE", Content: text, Calls: calls,
-		Model: "gemini-4-hydrogen-low", Input: 10, CacheRead: 20, Output: 3, Response: newAgyID(),
+		Model: a.model(), Input: 10, CacheRead: 20, Output: 3, Response: newAgyID(),
 	}))
+}
+
+// model is what its replies come from, in the word a transcript has: what --model names,
+// by that word or by the label you see, or else agy's default, whatever the conversation
+// had before.
+func (a *agyRun) model() string {
+	name, ok := a.args.one("--model")
+	if !ok {
+		return "gemini-4-hydrogen-low"
+	}
+	return strings.ToLower(strings.NewReplacer(" ", "-", "(", "", ")", "").Replace(name))
 }
 
 // returns ends step at of conversation id, a call, with its result or, where word is
@@ -725,7 +832,7 @@ func (a *agyRun) hook(event, id, root, prompt string, more map[string]any) (stri
 	}
 	input := map[string]any{
 		"hookEventName": event, "conversationId": id, "rootConversationId": root, "cwd": cwd, "workspacePaths": []string{cwd},
-		"lastUserInput": prompt, "modelName": "gemini-4-hydrogen-low", "transcriptPath": a.path("brain", id, ".system_generated", "logs", "transcript_full.jsonl"),
+		"lastUserInput": prompt, "modelName": a.model(), "transcriptPath": a.path("brain", id, ".system_generated", "logs", "transcript_full.jsonl"),
 	}
 	maps.Copy(input, more)
 	b, err := json.Marshal(input)

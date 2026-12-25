@@ -31,6 +31,11 @@ const (
 	noteResuming     = "resuming it in attn's tmux"
 	noteStartedAgain = "started again after a restart"
 	noteStarting     = "starting it again in attn's tmux"
+	// Of one started afresh whose harness gives a conversation its id only with a
+	// first prompt: it was started with one, or attn couldn't look.
+	notePrompted = "its first prompt may have been sent: look before you send it again"
+	noteCantTell = "started again; attn couldn't tell whether it had a conversation"
+	noteNeither  = noteCantTell + ", and its first prompt may have been sent: look before you send it again"
 )
 
 // Why attn didn't resume an agent whose run the runtime lost, as its log
@@ -45,6 +50,16 @@ const (
 // whyNoConversation is why a run its harness, %s, never gave a conversation
 // can't be resumed.
 const whyNoConversation = "%s never gave it a conversation to resume"
+
+// whyNoRecord is why attn doesn't resume an agent on the conversation its lost run had,
+// where it can't make that the agent's.
+const whyNoRecord = "attn couldn't read what it keeps of it"
+
+// Why attn doesn't resume an agent on a conversation another agent runs on, or may.
+const (
+	whyTaken  = "its conversation runs already, as another agent"
+	whyMayRun = "its conversation may run already: attn couldn't read what it keeps of another agent it is bringing back; try again in a moment"
+)
 
 // Reason is why a resume ended as it did. Text is what its operation, card
 // and events say, which may name its folder; for a failure, Cause is a word
@@ -61,6 +76,7 @@ type Reason struct {
 // CauseNotBack, a desk reload's new Claude wasn't listed within DeskComesBack.
 const (
 	CauseNoConversation = "no_conversation"
+	CauseTaken          = "conversation_taken"
 	CauseExited         = "exited"
 	CauseLost           = "lost"
 	CauseNotExited      = "not_exited"
@@ -103,7 +119,8 @@ var ErrCantResume = errors.New("can't resume")
 // Resume is a resume for the caller to start: its operation and, when New,
 // Harness in Dir on Host resuming Session with Args. Begun says whether attn
 // saw the conversation begin; if not, and there's no transcript, it starts
-// afresh.
+// afresh. With no Session, Lost is the key of the lost run's process, "" where attn
+// saw none: whether it had one after all is for the node to say (ResumeRecalled).
 type Resume struct {
 	Op      model.Operation
 	New     bool
@@ -113,6 +130,7 @@ type Resume struct {
 	Session string
 	Args    []string
 	Begun   bool
+	Lost    string
 }
 
 // Judged is what JudgeHosting found: the resumes to start, oldest first; the
@@ -629,7 +647,8 @@ func (s *State) quitOnPurpose(b *batch, run string, now time.Time) {
 
 // decide settles lost, a run lost with its server: its agent's conversation is
 // resumed under an operation written to b, or not (logged), or, without a
-// conversation, it fails. Callers hold mu.
+// conversation, it fails, or for a harness that can have none until your first prompt
+// (model.HarnessFacts.IDAtPrompt) starts afresh. Callers hold mu.
 func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool) {
 	if lost.AgentID == "" {
 		s.log.Info("can't resume a run attn's tmux lost: "+model.HarnessWord(lost.Harness)+" never listed it", "run", lost.RunID)
@@ -650,23 +669,55 @@ func (s *State) decide(b *batch, lost store.Hosted, now time.Time) (Resume, bool
 		s.log.Info("not resuming an agent attn's tmux lost", "agent", a.rec.ID, "run", lost.RunID, "why", why)
 		return Resume{}, false
 	}
-	if a.rec.SessionID == "" {
+	if why := s.taken(b, a.rec, a.rec.SessionID); why != "" {
+		s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, Reason{Cause: CauseTaken, Text: why}, now)
+		return Resume{}, false
+	}
+	from := ""
+	switch {
+	case a.rec.SessionID != "":
+	case model.HarnessFactsOf(a.rec.Harness).IDAtPrompt:
+		from = s.lastProcess(a.rec.ID, lost.CreatedAt)
+	default:
 		s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, Reason{Cause: CauseNoConversation, Text: fmt.Sprintf(whyNoConversation, model.HarnessWordsOf(a.rec.Harness).Word)}, now)
 		return Resume{}, false
 	}
 	lost = s.carried(lost)
-	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, !a.rec.Begun, s.goesOn(lost.Harness), now)
-	return Resume{Op: opView(op), New: true, Host: s.opts.NodeID, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: a.rec.Begun}, true
+	op := takeResume(b, a.rec.ID, restartKey(lost.RunID), RunID(restartKey(lost.RunID)), lost, from, !hasBegun(a.rec), s.goesOn(lost.Harness), now)
+	return Resume{Op: opView(op), New: true, Host: s.opts.NodeID, Harness: lost.Harness, Dir: lost.Dir, Session: a.rec.SessionID, Args: lost.Args, Begun: hasBegun(a.rec), Lost: from}, true
+}
+
+// hasBegun reports whether rec's conversation has begun, for a resume of it. One that
+// its harness named itself (model.HarnessFacts.IDAtPrompt) counts as begun whatever attn
+// saw of it, also with no prompt yet: it is resumed by its id, never begun under it.
+func hasBegun(rec store.Agent) bool {
+	return rec.Begun || rec.SessionID != "" && model.HarnessFactsOf(rec.Harness).IDAtPrompt
+}
+
+// lastProcess is the key of the process of agent id's latest run, "" where attn has
+// seen none since since. Callers hold mu.
+func (s *State) lastProcess(id string, since time.Time) string {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	r, err := s.store.LastRun(ctx, id)
+	if err != nil && !isNotFound(err) {
+		s.log.Error("read an agent's latest run", "agent", id, "err", err)
+	}
+	if err != nil || r.StartedAt.Before(since) {
+		return ""
+	}
+	return r.Key
 }
 
 // notResumed says why attn doesn't resume a after its run was lost, or "": its
-// process lives, another process runs its conversation, attn is already
-// resuming it, or you archived it. Callers hold mu.
+// process lives, another process runs its conversation (which taken says of a
+// harness it is asked for, and by which agent), attn is already resuming it, or
+// you archived it. Callers hold mu.
 func (s *State) notResumed(a agent) string {
 	switch {
 	case a.run != "" && !s.servedOnly(a):
 		return skipRunning
-	case s.sessionRuns(a.rec.SessionID):
+	case !model.HarnessFactsOf(a.rec.Harness).OneProcess && s.sessionRuns(a.rec.SessionID):
 		return skipRunning
 	case s.resumingNow(a.rec.ID):
 		return skipResuming
@@ -692,6 +743,57 @@ func (s *State) sessionRuns(session string) bool {
 	return false
 }
 
+// taken is why rec's agent isn't brought back on conversation session, or "": another
+// agent runs on it, or is being brought back on it, by an operation under way or one b
+// takes. It is asked only where a harness has a conversation in one process at a time
+// (model.HarnessFacts.OneProcess): two started on one at once would each find it free.
+// Where attn can't read which conversation one of those is on, it may be this one.
+//
+// An operation under way is the claim, be it a resume, a restart or a move. Whoever
+// takes a resume, or gives an agent a conversation while it has one, asks first and
+// holds mu from then on, so that of two only one gets it; and it is let go as the
+// operation ends, however it does. Taking a restart or a move doesn't ask, as attn
+// does neither yet with a harness this is asked for. Callers hold mu.
+func (s *State) taken(b *batch, rec store.Agent, session string) string {
+	if session == "" || !model.HarnessFactsOf(rec.Harness).OneProcess {
+		return ""
+	}
+	for id, other := range s.agents {
+		if id != rec.ID && other.run != "" && other.rec.SessionID == session {
+			return takenBy(other.rec)
+		}
+	}
+	// One whose run has gone may be followed no longer, until what brings it back is
+	// written.
+	ids := slices.Concat(sortedKeys(s.resuming), sortedKeys(s.restarts), sortedKeys(s.moves))
+	for _, op := range b.ops {
+		if op.State == model.OperationStarting {
+			ids = append(ids, op.AgentID)
+		}
+	}
+	unread := ""
+	for _, id := range ids {
+		if id == rec.ID {
+			continue
+		}
+		other, err := s.agentRecord(id)
+		if err != nil {
+			s.log.Error("not bringing an agent back, as attn can't read which conversation another is brought back on", "agent", rec.ID, "other", id, "err", err)
+			unread = whyMayRun
+			continue
+		}
+		if other.SessionID == session {
+			return takenBy(other)
+		}
+	}
+	return unread
+}
+
+// takenBy is why no other agent is brought back on rec's conversation.
+func takenBy(rec store.Agent) string {
+	return fmt.Sprintf("%s: “%s”", whyTaken, cmp.Or(rec.Card.Title, rec.Title))
+}
+
 // servedOnly reports whether a's live run has no process of its own and no
 // pane of attn's tmux: an OpenCode session going on in its server, or open
 // in a TUI of yours, or a Codex one of its shared daemon's. Callers hold mu.
@@ -714,12 +816,14 @@ func (s *State) goesOn(harness string) bool {
 }
 
 // takeResume writes to b a starting resume of agent id's conversation under
-// key, in run, as last hosted in from. fresh means attn never saw the
-// conversation begin, so it expects to start afresh (ResumeAfresh); served
-// that its harness's server runs its turns on without it.
-func takeResume(b *batch, id, key, run string, from store.Hosted, fresh, served bool, now time.Time) store.Operation {
+// key, in run, as last hosted in from. lost is the key of the process that run
+// had, where what it was on is still to be asked (Resume.Lost), which the operation
+// keeps for a later daemon. fresh means attn never saw the conversation begin, so it
+// expects to start afresh (ResumeAfresh); served that its harness's server runs its
+// turns on without it.
+func takeResume(b *batch, id, key, run string, from store.Hosted, lost string, fresh, served bool, now time.Time) store.Operation {
 	op := store.Operation{
-		ID: operationID(key), Key: key, Kind: model.OperationResume, AgentID: id, RunID: run,
+		ID: operationID(key), Key: key, Kind: model.OperationResume, AgentID: id, RunKey: lost, RunID: run,
 		State: model.OperationStarting, Detail: resumeNote(key, from.Turn, fresh, served), Fresh: fresh, CreatedAt: now,
 	}
 	b.ops = append(b.ops, op)
@@ -786,6 +890,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 	}
 	a, err := s.followed(id)
 	stoppingRun, stopping := s.stoppingFor(id)
+	taken := s.taken(newBatch(), a.rec, a.rec.SessionID)
 	switch {
 	case err != nil:
 		return Resume{}, false, err
@@ -807,8 +912,10 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		return Resume{}, false, refuse(ErrCantResume, "attn is restarting it: it's on the board as it starts")
 	case stopping:
 		return Resume{}, false, refuse(ErrCantResume, "%s", s.stopWords(stoppingRun))
+	case taken != "":
+		return Resume{}, false, refuse(ErrCantResume, "%s", taken)
 	case s.sessionRuns(a.rec.SessionID):
-		return Resume{}, false, refuse(ErrCantResume, "its conversation runs already, as another agent")
+		return Resume{}, false, refuse(ErrCantResume, "%s", whyTaken)
 	}
 	last, err := s.resumeFrom(a)
 	if err != nil {
@@ -827,7 +934,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 		}
 	}
 	last.Harness = a.rec.Harness
-	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, !a.rec.Begun, s.goesOn(last.Harness), now)
+	op := takeResume(b, id, key, s.keyOn(a.rec.Host, RunID(key)), last, "", !hasBegun(a.rec), s.goesOn(last.Harness), now)
 	if err := s.commit(b, now); err != nil {
 		s.settle(false, now)
 		return Resume{}, false, fmt.Errorf("record the resume of %s: %w", id, err)
@@ -838,7 +945,7 @@ func (s *State) beginResume(id, key string, chief bool, now time.Time) (Resume, 
 	}
 	s.followResumed(id, now)
 	s.settle(true, now)
-	return Resume{Op: opView(op), New: true, Host: a.rec.Host, Harness: last.Harness, Dir: last.Dir, Session: a.rec.SessionID, Args: last.Args, Begun: a.rec.Begun}, true, nil
+	return Resume{Op: opView(op), New: true, Host: a.rec.Host, Harness: last.Harness, Dir: last.Dir, Session: a.rec.SessionID, Args: last.Args, Begun: hasBegun(a.rec)}, true, nil
 }
 
 // resumeFrom returns the folder and arguments of a's latest run, hosted or
@@ -935,9 +1042,12 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 		}
 		delete(s.left, op.ID)
 		a := s.agents[op.AgentID]
+		taken := s.taken(newBatch(), a.rec, a.rec.SessionID)
 		switch {
 		case s.runShows(op.RunID):
 			s.endResume(op, model.OperationStarted, Reason{Text: op.Detail}, now)
+		case a.run == "" && taken != "":
+			s.endResume(op, model.OperationFailed, Reason{Cause: CauseTaken, Text: taken}, now)
 		case a.run != "" || s.sessionRuns(a.rec.SessionID):
 			s.endResume(op, model.OperationSkipped, Reason{Text: skipRunning}, now)
 		case s.hosted[op.RunID].Server != "":
@@ -950,7 +1060,11 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 				s.log.Error("can't resume an agent a daemon was resuming", "agent", op.AgentID, "err", err)
 				continue
 			}
-			out = append(out, Resume{Op: opView(op), New: true, Host: s.hostOfRun(op.RunID), Harness: r.Harness, Dir: r.Dir, Session: rec.SessionID, Args: r.Args, Begun: rec.Begun})
+			lost := ""
+			if rec.SessionID == "" {
+				lost = op.RunKey
+			}
+			out = append(out, Resume{Op: opView(op), New: true, Host: s.hostOfRun(op.RunID), Harness: r.Harness, Dir: r.Dir, Session: rec.SessionID, Args: r.Args, Begun: hasBegun(rec), Lost: lost})
 		}
 	}
 	return out
@@ -1025,6 +1139,23 @@ func (s *State) ResumeStarted(opID string, now time.Time) model.Operation {
 	return opView(op)
 }
 
+// ResumeSays adds says, a clause, to what the card of resume opID's agent says at its
+// prompt: what the start couldn't give it. It comes before ResumeStarted, so its run may
+// show already.
+func (s *State) ResumeSays(opID, says string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op, ok := s.resumeOp(opID)
+	if !ok {
+		return
+	}
+	if op.Detail != "" {
+		says = op.Detail + "; " + says
+	}
+	op.Detail = says
+	s.startsAs(newBatch(), op, stamp(now))
+}
+
 // ResumeAfresh settles, once the caller has looked for a transcript, whether
 // resume opID starts afresh or resumes. The agent is the same either way.
 func (s *State) ResumeAfresh(opID string, afresh bool, now time.Time) {
@@ -1034,7 +1165,8 @@ func (s *State) ResumeAfresh(opID string, afresh bool, now time.Time) {
 	if !ok {
 		return
 	}
-	if afresh {
+	// Where attn couldn't tell of one, ResumeRecalled has said so.
+	if afresh && op.Detail != noteCantTell && op.Detail != noteNeither {
 		s.log.Info("starting an agent afresh: its conversation never began", "agent", op.AgentID, "run", op.RunID, "operation", op.ID)
 	}
 	if op.Fresh == afresh {
@@ -1043,15 +1175,72 @@ func (s *State) ResumeAfresh(opID string, afresh bool, now time.Time) {
 	if !afresh {
 		s.log.Info("resuming an agent attn never saw begin: its transcript is there", "agent", op.AgentID, "run", op.RunID, "operation", op.ID)
 	}
-	now = stamp(now)
 	// A conversation attn never saw begin had no turn to cut short.
 	op.Fresh, op.Detail = afresh, resumeNote(op.Key, false, afresh, false)
+	s.startsAs(newBatch(), op, stamp(now))
+}
+
+// ResumeRecalled settles how resume opID starts an agent of which attn knows no
+// conversation, by what its lost run left (node.Recaller): on the one it had, which
+// is the agent's from now; or afresh, with a card that says what attn can't know:
+// that its first prompt, which attn never gives a second time, may have been sent,
+// or, for err, whether it had one at all. It returns why the agent can't be resumed,
+// changing nothing, where the conversation is one that another agent runs on, or is
+// being brought back on (taken), or where the agent's own record can't be read.
+func (s *State) ResumeRecalled(opID string, got node.Recalled, err error, now time.Time) Reason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op, ok := s.resumeOp(opID)
+	if !ok {
+		return Reason{}
+	}
+	about := []any{"agent", op.AgentID, "run", op.RunID, "operation", op.ID}
+	var rec store.Agent
+	if err == nil && got.Session != "" {
+		var unread error
+		if rec, unread = s.agentRecord(op.AgentID); unread != nil {
+			s.log.Error("record the conversation an agent had", append(about, "err", unread)...)
+			return Reason{Cause: CauseNoConversation, Text: whyNoRecord}
+		}
+		if why := s.taken(newBatch(), rec, got.Session); why != "" {
+			return Reason{Cause: CauseTaken, Text: why}
+		}
+	}
+	now = stamp(now)
 	b := newBatch()
+	op.Fresh, op.Detail = true, resumeNote(op.Key, false, true, false)
+	switch {
+	case err != nil:
+		s.log.Warn("can't tell whether an agent attn's tmux lost had a conversation; starting it afresh", append(about, "prompted", got.Prompted, "err", err)...)
+		if op.Detail = noteCantTell; got.Prompted {
+			op.Detail = noteNeither
+		}
+	case got.Session != "":
+		s.log.Info("resuming an agent whose conversation attn never saw: its lost run had one", about...)
+		op.Fresh, op.Detail = false, resumeNote(op.Key, false, false, false)
+		rec.SessionID, rec.Begun = got.Session, true
+		b.save(rec)
+		b.convs = append(b.convs, conversation{sessionID: got.Session, agentID: rec.ID, at: now})
+	}
+	if err == nil && op.Fresh && got.Prompted {
+		op.Detail = notePrompted
+	}
+	s.startsAs(b, op, now)
+	return Reason{}
+}
+
+// startsAs keeps, with b, how op, a starting resume, is to start its agent. Callers
+// hold mu.
+func (s *State) startsAs(b *batch, op store.Operation, now time.Time) {
 	b.ops = append(b.ops, op)
 	if err := s.commit(b, now); err != nil {
 		// attn.db keeps how it was to start, which a later daemon judges anew;
 		// this one starts it as found regardless.
-		s.log.Error("record how a resume starts its agent", "operation", op.ID, "fresh", afresh, "err", err)
+		s.log.Error("record how a resume starts its agent", "operation", op.ID, "fresh", op.Fresh, "err", err)
+	}
+	// Written or not: a conversation it starts on is its agent's from now (taken).
+	for _, rec := range b.agents {
+		s.keepAgent(rec, now)
 	}
 	delete(s.notes, op.AgentID)
 	s.takeResumed(op)
@@ -1465,16 +1654,33 @@ func resumeWords(typ string, p resumePayload) string {
 	case typ == store.EventResumeFailed:
 		return "attn couldn't resume its conversation: " + p.Why
 	case p.Fresh && p.Restart:
-		return "attn's tmux had stopped: attn started it again there; it had no conversation yet"
+		return "attn's tmux had stopped: attn started it again there; " + freshWords(p.Note)
 	case p.Fresh:
-		return "you brought it back: attn started it again in attn's tmux; it had no conversation yet"
+		return "you brought it back: attn started it again in attn's tmux; " + freshWords(p.Note)
 	}
 	words := "you brought it back: attn resumed its conversation in attn's tmux"
 	if p.Restart {
 		words = "attn's tmux had stopped: attn resumed its conversation there"
 	}
-	if p.Note == noteCutShort {
-		words += "; its turn was cut short"
+	// What its card says beside that: its turn cut short, or what the start couldn't
+	// give it (ResumeSays).
+	said := []string{words}
+	for clause := range strings.SplitSeq(p.Note, "; ") {
+		if clause != "" && clause != noteRestarted {
+			said = append(said, clause)
+		}
 	}
-	return words
+	return strings.Join(said, "; ")
+}
+
+// freshWords is what the event of a start afresh says of the conversation there was,
+// as the agent's card does by note.
+func freshWords(note string) string {
+	switch note {
+	case noteCantTell, noteNeither:
+		return strings.TrimPrefix(note, "started again; ")
+	case notePrompted:
+		return "it had no conversation yet, and " + note
+	}
+	return "it had no conversation yet"
 }

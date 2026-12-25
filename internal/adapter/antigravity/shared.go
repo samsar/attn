@@ -386,7 +386,7 @@ func (a *Adapter) unplaced(q *agy, ids []string) bool {
 // is none of ids, and shows nothing yet of where it is: it is taken to be on its way there.
 func (a *Adapter) opening(q *agy, ids []string) bool {
 	to := q.args.conversation
-	return to != "" && q.args == start{conversation: to, names: 1, home: q.args.home} && !slices.Contains(ids, to) &&
+	return to != "" && q.args == start{conversation: to, names: 1, home: q.args.home, noServer: q.args.noServer} && !slices.Contains(ids, to) &&
 		q.failed == 0 && q.held.log.name == "" && len(q.on()) == 0 && a.cfg.Now().Sub(q.proc.Start).Abs() < opensWithin
 }
 

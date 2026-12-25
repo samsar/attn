@@ -5,16 +5,17 @@
 // agy's own databases, read-only (db.go, step.go, status.go), and its hooks
 // (hooks.go) say the start and the end of a turn at once. What was said, what runs
 // behind it and what it spent come from its transcripts (transcript.go, work.go,
-// tokens.go), which never say what it is doing. It starts no agy but to ask for its
-// version (version.go) and for the usage of your limits (usage.go), and never opens
-// a file that holds a sign-in or a token.
+// tokens.go), which never say what it is doing. It says how attn starts one
+// (launch.go, args.go), looks before it resumes a conversation whether another agy has
+// it (ready.go), and runs one itself only to ask for its version (version.go)
+// and for the usage of your limits (usage.go). It never opens a file that holds a
+// sign-in or a token.
 package antigravity
 
 import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -27,7 +28,6 @@ import (
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/looks"
-	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/terminal/locate"
@@ -106,6 +106,10 @@ type Adapter struct {
 	programs, files, searches, reads, homes *looks.Looks
 	path                                    kept[string]
 	hooks                                   kept[bool]
+	// starts bounds what a start looks at, apart from the looks, and recalls the
+	// reads of what a lost agy left.
+	starts, recalls *looks.Looks
+	readying        readying
 
 	// node is the context of the node that looks at agys through this adapter, whose
 	// news of every harness's agents waits for each look; nil in a command.
@@ -222,6 +226,9 @@ func New(cfg Config) *Adapter {
 		homes:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		path:     kept[string]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
 		hooks:    kept[bool]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
+		starts:   looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		recalls:  looks.New(cfg.Log, cfg.observeLimit, maxStuck),
+		readying: newReadying(cfg),
 		agys:     map[string]*agy{},
 		ran:      map[int]program{},
 		passing:  map[string]bool{},
@@ -238,11 +245,6 @@ func (*Adapter) Name() string { return Name }
 
 // Matches reports whether argv is an agy with a session in a terminal.
 func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
-
-// Launch refuses: attn only watches the agys you start.
-func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
-	return harness.Command{}, fmt.Errorf("%w: attn doesn't start Antigravity agents yet", node.ErrCantStart)
-}
 
 // Path is the configured agy, else the one on PATH; "" for none.
 func (a *Adapter) Path() string { return a.found(context.Background()) }

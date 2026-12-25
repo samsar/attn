@@ -120,6 +120,11 @@ func (f *fakeNode) End(_ context.Context, run string) error {
 	return nil
 }
 
+func (f *fakeNode) Recall(_ context.Context, run node.LostRun) (node.Recalled, error) {
+	f.called("recall " + run.Key)
+	return node.Recalled{Session: "s"}, nil
+}
+
 func (f *fakeNode) LeftBehind(_ context.Context, run string, _ []string) ([]string, error) {
 	f.called("left-behind " + run)
 	return nil, nil
@@ -400,6 +405,7 @@ func TestRouting(t *testing.T) {
 	_, _ = f.Transcript(ctx, node.TranscriptQuery{SessionID: "s"})
 	_, _ = f.Work(ctx, node.WorkQuery{SessionID: "s"})
 	_, _ = f.Facts(ctx, node.FactsQuery{SessionID: "s"})
+	_, _ = f.Recall(ctx, node.LostRun{Key: "pid:6:6"})
 	_, _ = f.Start(ctx, node.RunSpec{ID: "r-3"})
 	_, _ = f.Restart(ctx, node.RestartSpec{ID: "r-3", Replace: "pid:5:5"})
 	_ = f.Hint(ctx, nil)
@@ -411,7 +417,7 @@ func TestRouting(t *testing.T) {
 	if got, want := box.callsMade(), []string{"process pid:1:2", "end pid:1:2", "left-behind pid:1:2", "send r-1", "stop r-1"}; !slices.Equal(got, want) {
 		t.Errorf("the box was asked %q, want %q", got, want)
 	}
-	want := []string{"process pid:3:4", "send r-2", "transcript s", "work s", "facts s", "start r-3", "restart r-3 replacing pid:5:5", "hint",
+	want := []string{"process pid:3:4", "send r-2", "transcript s", "work s", "facts s", "recall pid:6:6", "start r-3", "restart r-3 replacing pid:5:5", "hint",
 		"status-lines", "hosting", "server-gone 7@1", "end-idle", "ingest Stop"}
 	if got := local.callsMade(); !slices.Equal(got, want) {
 		t.Errorf("the local node was asked %q, want %q", got, want)

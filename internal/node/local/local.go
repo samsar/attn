@@ -134,6 +134,7 @@ type Node struct {
 	replies *replyQueue // those on a harness's queue (queue.go)
 	quits   *quits      // the hosted runs quitting (quit.go)
 	hangups *hangups    // those being hung up (leftover.go)
+	tells   *tells      // what a harness is told of an end (tellEnds)
 	// emptied is the server that attn ended last, as it hosted nothing (EndIdle).
 	emptied atomic.Value
 
@@ -302,6 +303,7 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		replies:    newReplyQueue(opts.Replies, opts.Log),
 		quits:      newQuits(),
 		hangups:    newHangups(opts.Hangups, opts.Log),
+		tells:      newTells(opts.Log),
 		runtime:    opts.Runtime,
 		served:     opts.Served,
 		complete:   opts.Complete,

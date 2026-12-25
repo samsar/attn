@@ -39,8 +39,9 @@ const (
 
 // start is what an agy's command line says of how it began: what for, the
 // conversation it was told to open, how many times it was told one, whether to
-// go on with the last one (goesOn), and whether on the shared server. home is the
-// one it names, "" where it names none plainly.
+// go on with the last one (goesOn), and whether on the shared server or never there
+// (noServer), as each agy that attn starts. home is the one it names, "" where it names
+// none plainly.
 type start struct {
 	use          use
 	conversation string
@@ -48,6 +49,7 @@ type start struct {
 	home         string
 	goesOn       bool
 	onServer     bool
+	noServer     bool
 }
 
 // valued are agy's options that take a value, as its next argument or after
@@ -111,6 +113,8 @@ func readArgs(argv []string) start {
 			s.goesOn = true
 		case "--server":
 			s.onServer = true
+		case noServer:
+			s.noServer = !inline // with a value it may say the opposite
 		case "--gemini_dir":
 			homes++
 			if !lacked {

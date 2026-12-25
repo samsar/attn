@@ -78,6 +78,32 @@ func TestOpenedInItsOwnWords(t *testing.T) {
 	}
 }
 
+// An ended agent of a harness that has a conversation in one process at a time says
+// that u resumes it, which looks first, and names no command, which wouldn't: nor where
+// attn can't resume it, as one of no conversation.
+func TestNoCommandForAConversationInOneProcess(t *testing.T) {
+	m := boardModel(t, cardFixture(t), 120, 32)
+	a := m.board.Columns[0].Rows[0]
+	a.Harness, a.Activity, a.Because = model.HarnessAntigravity, model.ActivityEnded, model.BecauseExited
+	a.State, a.Actions = model.StateNeedsYou, []string{model.ActionResume}
+	a.Detail = "couldn't resume: its conversation is open in another process: in Ghostty; end it there, then resume it here"
+	said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n"))
+	if !strings.Contains(said, a.Detail) || !strings.Contains(said, "u resumes it, unless it's open elsewhere, or mark it done (D)") || strings.Contains(said, "agy") {
+		t.Errorf("says %q", said)
+	}
+	if canPickUp(a) {
+		t.Error("the board offers to pick it up by hand")
+	}
+	a.Actions = nil
+	if said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n")); !strings.Contains(said, "resume it in its folder, or mark it done (D)") {
+		t.Errorf("where attn can't resume it: %q", said)
+	}
+	a.Harness = model.HarnessClaude
+	if said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n")); !strings.Contains(said, "resume it in its folder (claude --resume), or mark it done (D)") {
+		t.Errorf("Claude's says %q", said)
+	}
+}
+
 // The panel that says how to pick an ended agent up promises no resume from a
 // harness attn doesn't know the command of.
 func TestPickUpTextOfAnUnknownHarness(t *testing.T) {

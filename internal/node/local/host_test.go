@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
@@ -956,12 +957,13 @@ func TestStart(t *testing.T) {
 			t.Errorf("a run that ended at once: %v, want ErrExited", err)
 		}
 
-		// A run still unseen when the wait ends.
+		// A run still unseen when the wait ends, whose harness has a word for its card.
+		obs.says = "check its model"
 		rt.host(tmux.Session{ID: "r-1", PID: 42}, tmux.Session{ID: "r-3", PID: 43})
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		if s, err := n.Start(ctx, node.RunSpec{ID: "r-3", Harness: "claude", Dir: spec.Dir}); err != nil || s != (node.Started{ID: "r-3", Server: "7@1791858682"}) {
-			t.Errorf("a run not seen within the wait: %+v, %v; want it without a key", s, err)
+		if s, err := n.Start(ctx, node.RunSpec{ID: "r-3", Harness: "claude", Dir: spec.Dir}); err != nil || s != (node.Started{ID: "r-3", Server: "7@1791858682", Says: "check its model"}) {
+			t.Errorf("a run not seen within the wait: %+v, %v; want it without a key, with its card's word", s, err)
 		}
 	})
 }
@@ -1235,6 +1237,81 @@ func TestStop(t *testing.T) {
 	}
 	if err := newNode(&fakeObserver{}, Options{}).Stop(t.Context(), "r-1"); err != nil {
 		t.Errorf("no runtime: Stop = %v", err)
+	}
+}
+
+// hearing is a harness told of the processes attn ends.
+type hearing struct {
+	*fakeObserver
+	hears func(pids ...int)
+}
+
+func (h hearing) Ends(pids ...int) { h.hears(pids...) }
+
+// A harness that wants to is told of a run that attn ends, by its pane's process, before
+// it is hung up.
+func TestStopTellsTheHarness(t *testing.T) {
+	rt := &fakeRuntime{}
+	rt.host(tmux.Session{ID: "r-1", PID: 42}, tmux.Session{ID: "r-2", PID: 43})
+	var ended []int
+	var before []string
+	h := hearing{&fakeObserver{}, func(pids ...int) {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		ended, before = append(ended, pids...), slices.Clone(rt.killed)
+	}}
+	n := New(harness.NewRegistry(h), Options{Runtime: rt, Log: slog.New(slog.DiscardHandler)})
+	for _, run := range []string{"r-2", "gone"} {
+		if err := n.Stop(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(ended, []int{43}) || len(before) != 0 || !slices.Equal(rt.killed, []string{"r-2"}) {
+		t.Errorf("told of %v once %v were hung up, of %v", ended, before, rt.killed)
+	}
+}
+
+// A harness that hangs or panics as it is told keeps no run from being ended, however
+// many there are: hanging costs it a moment, and nothing once too many calls hang.
+func TestStopWhereAHarnessCantBeTold(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		hears func(hang <-chan struct{})
+		most  time.Duration
+	}{
+		{"it hangs", func(hang <-chan struct{}) { <-hang }, tellWithin},
+		{"it panics", func(<-chan struct{}) { panic("no such luck") }, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			hang := make(chan struct{})
+			defer close(hang)
+			rt := &fakeRuntime{}
+			runs := make([]string, maxTells+2)
+			sessions := make([]tmux.Session, len(runs))
+			for i := range runs {
+				runs[i] = fmt.Sprintf("r-%d", i)
+				sessions[i] = tmux.Session{ID: runs[i], PID: 40 + i}
+			}
+			rt.host(sessions...)
+			var log bytes.Buffer
+			n := New(harness.NewRegistry(hearing{&fakeObserver{}, func(...int) { tt.hears(hang) }}),
+				Options{Runtime: rt, Log: slog.New(slog.NewTextHandler(&log, nil))})
+			for _, run := range runs {
+				began := time.Now()
+				if err := n.Stop(t.Context(), run); err != nil {
+					t.Fatalf("%s: %v", tt.name, err)
+				}
+				if took := time.Since(began); took > tt.most {
+					t.Errorf("%s: ending %s took %s, want %s at most", tt.name, run, took, tt.most)
+				}
+			}
+			if !slices.Equal(rt.killed, runs) {
+				t.Errorf("%s: hung up %q, want %q", tt.name, rt.killed, runs)
+			}
+			if !strings.Contains(log.String(), "couldn't tell a harness that attn ends a run of its") {
+				t.Errorf("%s: the log doesn't say so:\n%s", tt.name, log.String())
+			}
+		})
 	}
 }
 

@@ -188,17 +188,20 @@ func TestStartRunsHarness(t *testing.T) {
 // A harness attn only watches starts nothing, and leaves no run or folder
 // behind.
 func TestStartRunOfAWatchedHarness(t *testing.T) {
+	known := model.Harnesses
+	t.Cleanup(func() { model.Harnesses = known })
+	model.Harnesses = append(slices.Clip(known), model.HarnessWords{ID: "third", Word: "Third", Command: "third", Facts: model.HarnessFacts{Watched: true}})
 	db := sqlitetest.Open(t)
 	f := newFixture(t, func(o *Options) { o.State = newTestState(t, db) })
-	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: model.HarnessAntigravity, Name: "Antigravity", Capabilities: []string{"hooks", "versions"}})
+	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "third", Name: "Third", Capabilities: []string{"hooks", "versions"}})
 	dir := filepath.Join(t.TempDir(), "new")
-	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: model.HarnessAntigravity, Dir: dir, Create: true}))
+	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: "third", Dir: dir, Create: true}))
 	p := decode[model.Problem](t, rec, "application/problem+json")
 	live, err := db.LiveHosted(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != model.WatchedWords(model.HarnessAntigravity) || len(f.node.starts) != 0 || len(live) != 0 {
+	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != "attn doesn't start Third yet; run third in a terminal, and it is on the board" || len(f.node.starts) != 0 || len(live) != 0 {
 		t.Errorf("%d %s %q, started %+v, recorded %+v", rec.Code, p.Type, p.Detail, f.node.starts, live)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {

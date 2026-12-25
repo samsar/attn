@@ -390,7 +390,7 @@ func TestSessionVariables(t *testing.T) {
 // The id is the one the rest of attn knows, and attn's plugin is a folder of its
 // own there.
 func TestKind(t *testing.T) {
-	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.Watched || facts.HooksHeld == "" {
+	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.LocalOnly || facts.HooksHeld == "" {
 		t.Errorf("%q, %q: %+v", ID, Kind.ID, facts)
 	}
 	if got := model.HarnessWordsOf(ID); got.Command != command {

@@ -26,18 +26,20 @@ func newNewCmd(d deps) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "new [dir] [-- harness args]",
-		Short: "Start Claude, OpenCode or Codex in attn's own tmux, as an agent attn hosts",
-		Long: `Start Claude (or --harness opencode or codex, or config.yaml's harnesses:
-default:) in dir (this directory by default), with the arguments after --, in
-attn's own tmux, as an agent attn hosts: it shows on the board within a second
-or two, and runs on when you quit attn or restart the daemon; should attn's
-tmux stop (your Mac restarts), attn resumes its conversation there.
+		Short: "Start Claude, OpenCode, Codex or Antigravity in attn's own tmux, as an agent attn hosts",
+		Long: `Start Claude (or --harness opencode, codex or antigravity, or
+config.yaml's harnesses: default:) in dir (this directory by default),
+with the arguments after --, in attn's own tmux, as an agent attn hosts: it
+shows on the board within a second or two, and runs on when you quit attn or
+restart the daemon; should attn's tmux stop (your Mac restarts), attn resumes
+its conversation there.
 attn attach <id> opens it in a terminal, and ` + tmux.DetachKey + ` gives the terminal
 back. The harness gets this shell's environment, less what names this
 terminal, and is the one the daemon polls (ATTN_CLAUDE_BIN, config.yaml's
 harnesses: claude: path:, or claude on its PATH; for OpenCode,
 ATTN_OPENCODE_BIN, harnesses: opencode: path:, or opencode on its PATH; for
-Codex, ATTN_CODEX_BIN, harnesses: codex: path:, or codex on its PATH).
+Codex, ATTN_CODEX_BIN, harnesses: codex: path:, or codex on its PATH; for
+Antigravity, ATTN_AGY_BIN, harnesses: antigravity: path:, or agy on its PATH).
 It needs tmux 3.5 or later (brew install tmux).
 
 OpenCode starts on a session attn names, its tabs off, its shared server
@@ -51,6 +53,12 @@ and doesn't ask about an update first; it needs harnesses: codex: enabled:
 true. It takes a prompt and its own options but for those that choose the
 session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
+
+Antigravity starts with --no-server, so that its session runs in its own
+process, on this Mac alone; it needs harnesses: antigravity: enabled: true. It
+takes a prompt with -i and its own options but for those that choose the
+session, a server, its log or its home, and any attn doesn't know. Where it
+asks whether to trust the folder, its card says turn done: open it to answer.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
@@ -86,7 +94,7 @@ and Codex asks you to trust them as the agent opens.`,
 			return startAgent(cmd.Context(), d, model.RunRequest{Harness: harness, Dir: cmp.Or(dir, "."), Args: harnessArgs}, asJSON)
 		},
 	}
-	cmd.Flags().StringVar(&harness, "harness", "", "the harness to start, by its id (claude, opencode, codex); config.yaml's default when absent")
+	cmd.Flags().StringVar(&harness, "harness", "", "the harness to start, by its id (claude, opencode, codex, antigravity); config.yaml's default when absent")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the run, and its agent, as the API serves them")
 	cmd.Flags().StringVar(&host, "host", "", "start it on this host, by its name in config.yaml")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "on a host, first put attn's hooks in the harness there, where they aren't, without asking")

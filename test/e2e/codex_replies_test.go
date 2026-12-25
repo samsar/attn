@@ -276,7 +276,8 @@ func TestCodexReplies(t *testing.T) {
 	}
 	stopDaemon(t, c.bin, c.env, h, daemonPID(t, h))
 	checkLog(t, h, slices.Concat(added, []string{codexThread(1), title, work}))
-	if b, err := os.ReadFile(h.QueuedReplies()); err != nil || strings.Contains(string(b), "e2e") {
+	// With the space, as each text here has one after it: an id is hex, and can have e2e in it.
+	if b, err := os.ReadFile(h.QueuedReplies()); err != nil || strings.Contains(string(b), "e2e ") {
 		t.Errorf("%s: %v\n%s", h.QueuedReplies(), err, b)
 	}
 }

@@ -299,6 +299,9 @@ func TestRecoverFails(t *testing.T) {
 			if !strings.Contains(logs, `"cause":"`+tt.cause+`"`) || !strings.Contains(logs, `"msg":"how the resumes went","started":0,"starting":0,"failed":1`) {
 				t.Errorf("the log doesn't say how it went, or why (%s):\n%s", tt.cause, logs)
 			}
+			if op.Fresh || a.SessionID != r.Conversation.SessionID || len(f.node.recalls) != 0 {
+				t.Errorf("fresh %t, on %q, its lost run asked about %d times; want its conversation, not looked for", op.Fresh, a.SessionID, len(f.node.recalls))
+			}
 			if strings.Contains(logs, r.Cwd) {
 				t.Errorf("the log names its folder:\n%s", logs)
 			}

@@ -36,9 +36,6 @@ func TestTheHarness(t *testing.T) {
 	if got := New(Config{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}).Path(); got != "" {
 		t.Errorf("not installed, at %q", got)
 	}
-	if _, err := a.Launch(node.RunSpec{}); !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), "attn doesn't start Antigravity agents yet") {
-		t.Errorf("Launch: %v", err)
-	}
 	if got := a.Rules(); got != (harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsWork: true}) {
 		t.Errorf("rules %+v", got)
 	}

@@ -172,14 +172,14 @@ hosts:
 | `theme:` | `auto`, `dark`, `light` | `auto` | `auto` derives colors from the terminal's background and follows its light and dark switches. `dark` and `light` set the terminal's background while the board runs, and put it back on quit |
 | `status_line:` | `on`, `board`, `off` | `on` | Where tmux's status line shows for agents attn hosts: in every terminal, in the board's own terminal only, or nowhere |
 | `view:` | `zen`, `full` | `zen` | `zen`: two-line cards, one hint, the usage line only past 80%. `full`: every hint, three-line cards, the usage line always |
-| `harnesses: default:` | `claude`, `opencode`, `codex` | `claude` | The harness `attn new` and `N` start. `opencode` and `codex` need theirs enabled |
+| `harnesses: default:` | `claude`, `opencode`, `codex`, `antigravity` | `claude` | The harness `attn new` and `N` start. All but `claude` need theirs enabled |
 | `harnesses: claude: path:` | an absolute path (`~/` allowed) | `claude` on PATH | The `claude` attn polls and starts. `ATTN_CLAUDE_BIN` wins over it |
 | `harnesses: opencode: enabled:` | `true`, `false` | `false` | Shows OpenCode's sessions on the board, and lets attn start them (see OpenCode) |
 | `harnesses: opencode: path:` | an absolute path | `opencode` on PATH | The OpenCode attn reads the version of and starts. `ATTN_OPENCODE_BIN` wins |
 | `harnesses: codex: enabled:` | `true`, `false` | `false` | Shows Codex's sessions on the board, and lets attn start them (see Codex) |
 | `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, starts, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
-| `harnesses: antigravity: enabled:` | `true`, `false` | `false` | Shows the Antigravity sessions you start on the board (see Antigravity) |
-| `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn asks for its version and, on a Mac, for what is used of your limits. `ATTN_AGY_BIN` wins |
+| `harnesses: antigravity: enabled:` | `true`, `false` | `false` | Shows Antigravity's sessions on the board, and lets attn start them (see Antigravity) |
+| `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn starts, and asks for its version and, on a Mac, for what is used of your limits. `ATTN_AGY_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `harness:` is where both run, `harnesses: default:` without it: the desk on `claude` alone, the errands on `claude` or `codex` (see Errands on Codex). `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -208,7 +208,7 @@ hosts:
 
 ## Hosted agents
 
-`attn new` starts Claude (or, with `--harness opencode` or `codex`, OpenCode or Codex: see each) in attn's own tmux server, out of sight. The agent runs on when you quit the board, close the terminal you watched it in, or restart the daemon.
+`attn new` starts Claude (or, with `--harness opencode`, `codex` or `antigravity`, OpenCode, Codex or Antigravity: see each) in attn's own tmux server, out of sight. The agent runs on when you quit the board, close the terminal you watched it in, or restart the daemon.
 
 ```sh
 attn new                          # Claude in this folder
@@ -232,6 +232,7 @@ When attn's tmux server is gone (your Mac restarted, or the server was killed), 
 - **A conversation that never began** (no message sent) is started again afresh under the same id.
 - **The card** says `resuming it in attn's tmux`, then `resumed after a restart`, or `its turn was cut short` for one that was mid-turn (say `go on` to it).
 - **When it can't:** `couldn't resume: <why>`: its folder is gone, its transcript is gone (Claude deletes one after 30 days unused, and attn has no copy), attn couldn't put its copy back, Claude exited as it started, or your login shell gave no environment. Fix the cause and press `u`, or archive it.
+- **Not by itself in one case:** where attn's daemon also started again while a session that had just lost its tmux was still exiting. The agent's card then says that it ended, or it is in Archived (`a`): `u` brings it back from either. An `agy` with no conversation yet can't be brought back: start another.
 - **`u` on any ended agent** resumes it in attn's tmux the same way, and opens it beside the board.
 
 ### Transcripts Claude deletes
@@ -545,7 +546,7 @@ attn new --host vm --harness codex --dir ~/code/app
 
 ## Antigravity
 
-attn shows the sessions of Antigravity's CLI, `agy`, that you start on the board: what each is doing, when it needs you, its transcript, its background work and what it spent. It doesn't start, resume, end or reply to them yet, and it shows none on a host. On a Mac, your Antigravity limits are beside Claude's at the top of the board and in `attn usage`.
+attn shows the sessions of Antigravity's CLI, `agy`, on the board: what each is doing, when it needs you, its transcript, its background work and what it spent. It also starts `agy` in its own tmux, resumes it and ends it (below). It doesn't reply to one, move one of yours in or restart one onto a new version yet, and it has none on a host. On a Mac, your Antigravity limits are beside Claude's at the top of the board and in `attn usage`.
 
 1. Add `harnesses: antigravity: enabled: true` to `config.yaml`.
 2. Run `attn daemon restart`.
@@ -561,18 +562,41 @@ To turn it off, mark its agents done first, or they stay on the board as `unknow
 - **What attn can miss there:** a second agy whose log it can't read, if it comes and goes between two looks: one started with `--log-file`, or of a version whose log is worded differently. If you went back, in that one, to before what the first is asking you, the first shows `turn done` though it still waits, until its next reply. If its log is worded differently, the second one's own card can also say `turn done` while it asks you something, where attn starts only after you opened the conversation in it; the first then shows `unknown`. A few very rare things on top of a second agy do the same, for one look or until that reply: the computer's clock set back, the second killed within seconds of the first's start, a log folder that can't be read. So does a second agy that attn can't read anything of, its command line or its log, for as long as that is so; `attn doctor` counts those. With one agy window for each conversation, none of this happens.
 - **A new window can turn every other agy `unknown`.** One started with `agy -c` does for one look, if that falls into its first second; each agent then counts as unread again, though you had seen it. One whose log doesn't say that it has no conversation yet, as with `--log-file` or after some updates of agy, does until you give it its first prompt or close it. One started with a `--gemini_dir` that attn can't look at does until you close it. The cards say so.
 - **A subagent that agy never says is over** keeps its agent at work, so the board never says that the agent's turn is done; an approval or a question still shows. Ending or resuming that agy clears it.
-- **Picking one up:** `u` on an ended one shows the command that resumes it, `agy --conversation <id>`; the same agent goes on.
+- **Picking one up:** `u` on an ended one resumes it in attn's tmux; the same agent goes on. attn gives you no command for it, since `agy --conversation <id>` opens a conversation a second time without a word (see Starting Antigravity).
 - **Its transcript** shows a call as soon as agy writes it, before its result. After `/rewind` it still has what you took back until your next prompt, since agy writes nothing of a rewind before that. A fork's begins at the fork. A long one shows its model, tokens and running commands once attn has read it through.
 - **Its background work:** its subagents, each with its transcript, and the commands it left running, with their output. When agy opens a conversation again it stops what was left, which then reads as stopped.
 - **What it spent** is tokens alone, as agy records no cost: its own replies, those you rewound or canceled too, and its subagents'. With more than 64 subagents its card shows none; the stats still count them. While a transcript can't be read, the token stats of every Antigravity conversation wait, and `attn status` says so, naming the conversation whose file it is.
 - **Its context** shows as `–`: agy records how many tokens a conversation holds, not how many the model can.
 - **Your limits,** on a Mac: what `agy usage --json` says is used of them, asked every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts. agy asks Google, and no model. The top shows the Gemini models' limits; `attn usage` has the other models' too. They are those of the account agy is signed in to through the Keychain. attn doesn't ask on Linux yet, nor where agy keeps its sign-in in a file, nor an agy before 1.6.4, and `attn usage` says so.
 - **When attn stops asking for your limits:** macOS may ask you to let agy read the Keychain. attn can't see that: agy only fails, or takes long. So that it doesn't come back every 10 minutes, attn then asks nothing more by itself for 6 hours. The numbers it had stay, with their age, and `attn usage` says why. `attn usage --refresh` asks at once, and gives you 45 s to answer macOS, or less, but 15 s at the least, where agy was slow to say its version first. Half a minute after that, run it once more: only an answer in under 7 s ends the 6 hours early.
-- **What attn writes:** nothing of its own in `~/.gemini`. An agy that starts tidies the list of conversations in its home, so attn asks for your limits in one of its own, `~/.attn/agy`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
+- **What attn writes:** nothing of its own in `~/.gemini`; an `agy` it starts keeps its sessions there, as yours do. An agy that starts tidies the list of conversations in its home, so attn asks for your limits in one of its own, `~/.attn/agy`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
 - **What attn reads of `~/.gemini`:** the conversations' transcripts, leaving the model's thinking aside, and the output of the commands they left running; the conversations' databases, read-only, the names of the lock files, the version, and which conversations agy's logs name, with the times, those of agys that have ended too. Of a step in a database, which it reads whole, it keeps the kind, status, times and tool's name. Of your sign-in, only whether it is kept in a file, never what is in it.
 - **When agy updates itself** to a version that keeps its records another way, its agents show as `unknown`, and `attn doctor` says what differs. Where only its transcripts change, the board goes on. From five lines that attn can't read at a transcript's end on, or where there is nothing else, the transcript says so; its tokens count once you have an attn that can read it. A change of the replies or their token counts alone can go unnoticed, and the stats then miss those tokens.
-- **What attn runs:** `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, for 3 s at most, and by the daemon once for each `agy` file, for 20 s at most, or again while one doesn't say: every 10 minutes, and sooner at first where it only took too long. An agy that is asked as the daemon stops ends with it, but that home stays: a small folder `attn-agy-…` in your temp directory (`$TMPDIR`), with nothing of yours in it, which you can delete. On a Mac, `agy usage --json` too, for your limits, in `~/.attn/agy` and with updates off.
+- **What attn runs,** beside the agents you start with it: `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, for 3 s at most, and by the daemon once for each `agy` file, for 20 s at most, or again while one doesn't say: every 10 minutes, and sooner at first where it only took too long. An agy that is asked as the daemon stops ends with it, but that home stays: a small folder `attn-agy-…` in your temp directory (`$TMPDIR`), with nothing of yours in it, which you can delete. On a Mac, `agy usage --json` too, for your limits, in `~/.attn/agy` and with updates off.
 - **Under launchd,** the daemon may not find `agy` on its PATH: set `harnesses: antigravity: path:`, or attn can't tell which version is installed, nor ask for your limits.
+
+### Starting Antigravity
+
+```sh
+attn new --harness antigravity                    # Antigravity in this folder
+attn new --harness antigravity ~/code/app -- --sandbox -i "say what this does"
+```
+
+In `N`'s picker, `shift+tab` picks the harness while more than one can start; it opens on `harnesses: default:`. It needs Antigravity enabled, `agy` 1.6.3 or later, and tmux 3.5 or later.
+
+- **What attn runs** is `agy --no-server`, then your options, so the session runs in its pane's own process and ends with it, whatever your settings say of a shared server. At a start attn gives no model of its own, and it never gives a sandbox or permission setting that you didn't.
+- **Options:** `--model`, `--effort`, `--mode`, `--add-dir`, `--agent`, `--settings`, `--project`, `--sandbox`, `--dangerously-skip-permissions`, `--new-project`, and a first prompt with `-i` are taken. A prompt without `-i`, a subcommand, `-p`, an option that chooses the conversation, the server, the log or the home (`--conversation`, `--continue`, `--server`, `--log-file`, `--gemini_dir`, …) and any option attn doesn't know are refused, saying why, before anything runs.
+- **Its environment** is your shell's, without what ties a process to an `agy` session when you run `attn new` inside one. Its home has to be the one attn's daemon reads: another is refused, naming both.
+- **It starts with no conversation:** `agy` makes one at your first prompt, or before it as you leave its `/config` screen. The agent is on the board all the same, titled by its folder.
+- **It may ask whether you trust the folder.** attn can't see that question yet: the card says `turn done` meanwhile, also where you gave a first prompt, which waits behind it. Look in its window, and answer it there. attn never does.
+- **Recovery and `u`** run `agy --conversation <id> --no-server`, with the options you gave, but never the first prompt a second time.
+  - **The model:** `agy` doesn't keep which one a conversation had, so attn names the one that its last reply came from, by the transcript, whichever window that was in. Before any reply it is the one you started the agent with. **A model you chose after the last reply attn can't see,** nor whether `agy` still has the one it names: `agy` then goes on with its default model, and the card doesn't say so.
+  - **`check its model` on the card:** attn named none, as it couldn't read the transcript's file, found no reply in its last 8 MiB, or found a name that begins with a dash, which `agy` could take for an option. `agy` then goes by your settings. Or you gave an `--effort` that isn't the level in the model's name, and `agy` may go by that. Or you started it with an Orchestrator, and the last reply names another model: attn named yours again. The card doesn't say so where attn reads the transcript but can't make out its lines, as after an update of `agy`: that counts as no reply yet.
+  - **One lost before attn knew of a conversation** goes on with the one it had after all, by what `agy` left. If it had none, it starts afresh, without its first prompt; where it was given one, the card says `its first prompt may have been sent: look before you send it again`. Where attn can't tell, it starts afresh too, and the card says that. Where attn's daemon also started again while that `agy` was still exiting, it isn't brought back by itself (see Recovery after a restart).
+- **Never a conversation that is open already.** Two `agy`s on one conversation both go on, and neither sees what the other does. So attn looks at every `agy` of yours just before it resumes one. Where another has the conversation, it refuses, and names its terminal and folder: end it there, then press `u`. Where attn can't tell, it refuses too, names the `agy` it couldn't look at, and says to try again in a moment. An `agy` started with a subcommand (`agy acp`, `agy remote-control`) that attn can't look at is the exception: it refuses nothing, so a conversation that one has could be opened a second time. Between its look and the moment the new one has the conversation, an `agy` you start yourself can still get in.
+- **Done and drop** end it with a hangup. attn waits for it to exit before it resumes it again. One with no conversation yet can't be resumed: start another.
+- **Tried with `agy` 1.6.4 on a Mac.** Not tried: a `sharedServer` setting in your `agy` settings. attn always gives `--no-server`, which should keep a session in its pane all the same.
+- **Under launchd,** set `harnesses: antigravity: path:`, since launchd's PATH may not find it.
 
 ## The chief of staff
 
@@ -752,6 +776,8 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon. With the chief's errands on Codex, each is another, which has a small model answer once and saves no session (see Errands on Codex).
 
+**It runs `agy`,** with Antigravity enabled, for the agents you start with it, in attn's tmux (see Starting Antigravity).
+
 **It runs `agy --version`,** with Antigravity enabled, and, on a Mac, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
 
 **Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
@@ -769,7 +795,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
 | `CODEX_HOME` | `~/.codex` | Codex's own: where attn reads its sessions and puts its hooks |
-| `ATTN_AGY_BIN` | `harnesses: antigravity: path:`, else `agy` on PATH | The Antigravity CLI attn asks for its version and, on a Mac, for your limits |
+| `ATTN_AGY_BIN` | `harnesses: antigravity: path:`, else `agy` on PATH | The Antigravity CLI attn starts, and asks for its version and, on a Mac, for your limits |
 | `ATTN_INTERNAL` | unset | Set to `1` in sessions attn starts for its own work, whose hooks then send nothing |
 | `ATTN_SSH_CONFIG` | unset | A config file attn's ssh reads in place of `~/.ssh/config` |
 
@@ -912,7 +938,11 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `unknown: its steps are written in a way attn doesn't know`, or `unknown: agy keeps it in a way attn doesn't know: …` | A newer agy than this attn knows: `attn doctor` says what differs. Upgrade attn |
 | `agy writes its transcripts in a way this attn doesn't know, so what came last isn't shown` | A newer agy than this attn knows. The board still shows what the agent does. Upgrade attn |
 | `agy's files don't answer in time` | The disk `~/.gemini` is on is slow or stuck. attn tries again every 2 s |
-| `attn doesn't start Antigravity yet` | Run `agy` in a terminal: it is on the board |
+| `its conversation is open in another process: …` as you resume one | End the `agy` it names, then press `u`. attn gives no command, since one would open the conversation a second time |
+| `its conversation is gone: …` as you resume one | `agy` keeps no file of it any more, and would open with no conversation: start a new one |
+| `its conversation may be open in another process: …` as you resume one | An `agy` is starting or ending, or attn couldn't look at one: try again in a moment. If it goes on naming the same one, end that `agy` |
+| An agent says `turn done`, but its first prompt did nothing | `agy` may be asking whether you trust the folder: open the agent and answer it |
+| `attn starts agy 1.6.3 or later, …` | Run `agy update` |
 | No `antigravity` at the top, `Antigravity has no account with usage limits signed in` in `attn usage` | Sign in with `agy login`, then `attn usage --refresh` |
 | `… so attn stopped asking until …` in `attn usage` | macOS may be waiting for you to let agy read the Keychain: run `attn usage --refresh`, answer it, and run that once more half a minute later, since attn stays stopped after a slow answer. If it still fails, `agy usage` says why in its own words |
 | `attn asks agy 1.6.4 or later for it …` in `attn usage` | Run `agy update` |
