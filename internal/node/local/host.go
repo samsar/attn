@@ -597,6 +597,11 @@ func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 			n.hosted[p.key] = id
 			if id != "" {
 				n.log.Info("found a run attn hosts", "run", id, "pid", p.pid)
+				for _, in := range runs { // launched in it, and placed while the node didn't look at r's harness
+					if in.Harness != r.Harness && n.hosted[in.Key] == id {
+						n.hosted[in.Key] = ""
+					}
+				}
 			}
 		}
 	}

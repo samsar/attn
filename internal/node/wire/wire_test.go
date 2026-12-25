@@ -766,7 +766,8 @@ func TestWatchedRidesOnTheWatch(t *testing.T) {
 	})
 }
 
-// Each watch tells the node which harnesses the Mac takes from it.
+// Each watch tells the node which harnesses the Mac takes from it. One that ends tells it
+// nothing, so what it was told last holds while no Mac is there.
 func TestTheWatchSaysWhatTheMacTakes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newFakeNode()
@@ -777,7 +778,83 @@ func TestTheWatchSaysWhatTheMacTakes(t *testing.T) {
 		if len(told) == 0 || !slices.Equal(told[len(told)-1], []string{"claude", "opencode"}) {
 			t.Errorf("the node was told %q", told)
 		}
+		before := len(told)
+		l.failDials(errors.New("no route to box"))
+		l.drop()
+		awaitState(t, l.remote, model.HostOffline)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(told) != before {
+			t.Errorf("with the Mac gone, the node was told %q", told[before:])
+		}
+		l.failDials(nil)
+		awaitState(t, l.remote, model.HostConnected)
+		synctest.Wait()
+		if len(told) == before || !slices.Equal(told[len(told)-1], []string{"claude", "opencode"}) {
+			t.Errorf("with the Mac back, the node was told %q", told[before:])
+		}
 	})
+}
+
+// A host is shown as connected once its node has looked at each harness the Mac takes,
+// so its agents don't show as unknown for want of that look, and until then as it was,
+// its agents neither gone nor unseen. A look that failed counts, and shows as that at
+// once. One that doesn't end holds the watch back for 5 s and no longer.
+func TestAHostIsShownOnceItsNodeHasLooked(t *testing.T) {
+	at := time.Unix(1791858000, 0)
+	looked := func(id string) node.HarnessHealth {
+		return node.HarnessHealth{Harness: id, LastAttempt: at, LastSuccess: at}
+	}
+	failed := node.HarnessHealth{Harness: "codex", LastAttempt: at, ConsecutiveFailures: 1, LastError: "boom", Stale: true}
+	yet := func(id string) node.HarnessHealth { return node.HarnessHealth{Harness: id} }
+	for _, tt := range []struct {
+		name string
+		// looks is what the node says of its harnesses: as the Mac connects, then a
+		// second later each. The Mac takes Claude and Codex.
+		looks [][]node.HarnessHealth
+		after time.Duration // when the host is shown
+		stale []string      // the harnesses whose agents are unknown then
+	}{
+		{"at once, looked at", [][]node.HarnessHealth{{looked("claude"), looked("codex")}}, 0, nil},
+		{"one it doesn't take isn't waited for", [][]node.HarnessHealth{{looked("claude"), looked("codex"), yet("opencode")}}, 0, []string{"opencode"}},
+		{"just started", [][]node.HarnessHealth{{yet("claude"), yet("codex")}, {looked("claude"), yet("codex")}, {looked("claude"), looked("codex")}}, 2 * time.Second, nil},
+		{"one that can't be looked at", [][]node.HarnessHealth{{yet("claude"), yet("codex")}, {looked("claude"), failed}}, time.Second, []string{"codex"}},
+		{"a look that hangs", [][]node.HarnessHealth{{yet("claude"), yet("codex")}, {looked("claude"), yet("codex")}}, 5 * time.Second, []string{"codex"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, began := newFakeNode(), time.Now()
+				n.snapshot = func() node.Snapshot {
+					i := min(int(time.Since(began)/time.Second), len(tt.looks)-1)
+					return node.Snapshot{Health: node.Health{Harnesses: tt.looks[i]}}
+				}
+				l := serveWith(t, n, hello(n), linkOptions{takes: []string{"claude", "codex"}, told: func([]string) {}})
+				for i := range tt.looks[1:] {
+					time.AfterFunc(time.Duration(i+1)*time.Second, func() { n.changed <- struct{}{} })
+				}
+				for time.Since(began) < tt.after {
+					synctest.Wait()
+					if h, _ := l.remote.Shown(); h.Answering || l.remote.Status().State != model.HostConnecting {
+						t.Fatalf("after %s: %+v", time.Since(began), l.remote.Status())
+					}
+					time.Sleep(time.Second)
+				}
+				synctest.Wait()
+				if h, _ := l.remote.Shown(); !h.Answering || !slices.Equal(h.StaleIn, tt.stale) || l.remote.Status().State != model.HostConnected {
+					t.Errorf("after %s: %+v, unknown in %q; want it shown, with %q", time.Since(began), l.remote.Status(), h.StaleIn, tt.stale)
+				}
+				// From then on each change comes through as it is.
+				tt.looks = append(tt.looks[len(tt.looks)-1:], []node.HarnessHealth{looked("claude"), looked("codex")})
+				began = time.Now()
+				time.Sleep(time.Second)
+				n.changed <- struct{}{}
+				synctest.Wait()
+				if h, _ := l.remote.Shown(); len(h.StaleIn) != 0 {
+					t.Errorf("once it has looked at all: unknown in %q", h.StaleIn)
+				}
+			})
+		})
+	}
 }
 
 // A start is answered by the node a little before its caller stops waiting,

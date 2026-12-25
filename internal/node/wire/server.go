@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,10 @@ import (
 const (
 	readHeaderTimeout = 10 * time.Second
 	shutdownWait      = 5 * time.Second
+	// firstLookWait is how long a watch waits at most for the node's first look
+	// at what the Mac takes: well within callWait, which the Mac gives a watch to
+	// begin.
+	firstLookWait = callWait / 2
 )
 
 // Request and answer bodies for calls whose bodies aren't contract types.
@@ -261,7 +266,10 @@ func (s *Server) tellWatched() {
 }
 
 // watch streams server-sent "changed" events: one on open and one after
-// each node change, until the client or server leaves.
+// each node change, until the client or server leaves. The first waits, for
+// firstLookWait at most, until the node has looked once at each harness the Mac
+// takes, whatever came of it: the Mac shows the host as connected from then on,
+// and a node that just started would show none of its agents yet.
 func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	watched, err := strconv.ParseBool(r.URL.Query().Get("watched"))
 	if err != nil {
@@ -275,23 +283,31 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, leave := s.join(watched)
 	defer leave()
+	takes := r.URL.Query()["takes"]
 	if s.takes != nil {
-		s.takes(r.URL.Query()["takes"])
+		s.takes(takes)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	signal(ch)
+	unlooked := func(h node.HarnessHealth) bool { return h.LastAttempt.IsZero() && slices.Contains(takes, h.Harness) }
+	late := time.After(firstLookWait) // nil once the first event is out
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-late:
 		case <-ch:
-			if _, err := fmt.Fprint(w, "event: changed\ndata: {}\n\n"); err != nil {
-				return
+			if late != nil && slices.ContainsFunc(s.n.Snapshot().Health.Harnesses, unlooked) {
+				continue // the look still to come signals ch as it ends
 			}
-			flusher.Flush()
 		}
+		late = nil
+		if _, err := fmt.Fprint(w, "event: changed\ndata: {}\n\n"); err != nil {
+			return
+		}
+		flusher.Flush()
 	}
 }
 

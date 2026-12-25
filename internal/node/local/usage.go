@@ -93,11 +93,11 @@ func newMeter(h harness.Harness) *meter {
 	return m
 }
 
-// meters returns the meter of each harness that has one, in registry order.
+// meters returns the meter of each harness the node looks at, in registry order.
 func (n *Node) meters() []*meter {
 	var out []*meter
 	for _, w := range n.watches {
-		if w.meter != nil {
+		if w.meter != nil && n.looksAt(w) {
 			out = append(out, w.meter)
 		}
 	}

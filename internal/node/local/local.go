@@ -145,6 +145,7 @@ type Node struct {
 	// loginRead says a served node has read the login shell's environment, and
 	// told the harnesses.
 	loginRead atomic.Bool
+	told      atomic.Bool // SetTakes was called
 	// Only the observation loop touches the fields below (host.go).
 	// hosted maps run key to the runtime's run id, "" for runs it doesn't
 	// host; shown maps run id to where a terminal showed it at the last
@@ -184,6 +185,7 @@ type watch struct {
 	// node's mu, are closed as a reading begun after them ends (AskSignIn).
 	signIn      chan struct{}
 	taken       atomic.Bool
+	looked      bool // the look under way takes the harness in; the observation loop's alone
 	signInEnded atomic.Bool
 	cutCheck    atomic.Pointer[context.CancelFunc]
 	signInAsks  []chan struct{}
@@ -522,7 +524,11 @@ func (n *Node) attempt(ctx context.Context) {
 	n.refreshUsageIfDue(ctx)
 	looks := make([]look, len(n.watches))
 	for i, w := range n.watches {
-		looks[i] = w.observe(ctx)
+		if w.looked { // as this look began, whatever a Mac has told since
+			looks[i] = w.observe(ctx)
+		} else {
+			n.letGo(w)
+		}
 	}
 	if ctx.Err() != nil {
 		return
@@ -530,8 +536,11 @@ func (n *Node) attempt(ctx context.Context) {
 	n.placeRuns(ctx, looks)
 
 	n.mu.Lock()
-	var end time.Time
+	end := now
 	for i, w := range n.watches {
+		if looks[i].start.IsZero() { // not looked at
+			continue
+		}
 		w.take(looks[i])
 		if at := looks[i].obs.Due; !at.IsZero() && (n.dueAt.IsZero() || at.Before(n.dueAt)) {
 			n.dueAt = at
@@ -677,6 +686,10 @@ func (n *Node) Snapshot() node.Snapshot {
 	now := time.Now()
 	snap := node.Snapshot{Exits: map[string]model.Exit{}, Usage: n.usageAt(now), Prompts: map[string][]node.Prompt{}, Replies: replies}
 	for _, w := range n.watches {
+		if n.off(w) { // whether or not the loop has let go of it yet
+			snap.Health.Harnesses = append(snap.Health.Harnesses, node.HarnessHealth{Harness: w.h.ID()})
+			continue
+		}
 		runs, h := w.snapshot(now, n.staleAfter)
 		if w.meter != nil {
 			h.Usage = w.meter.source

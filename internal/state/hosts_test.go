@@ -13,6 +13,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // boxRun returns a run of the box as the fleet shows it, its key named for
@@ -163,6 +164,210 @@ func TestAHostsHarnessStale(t *testing.T) {
 	}
 	if got := len(f.rec.eventsOf(id)); got != events {
 		t.Errorf("%d events written in all", got-events)
+	}
+}
+
+// Turning a harness off on this Mac, and on again, each with a daemon's restart, holds
+// a host's agents of it, one that attn hosts too: unknown meanwhile, never ended, lost
+// or resumed, though that host's tmux lists it all along, and then what they were.
+func TestAHostsHarnessTurnedOffAndOnAgain(t *testing.T) {
+	claudeInfo := node.HarnessInfo{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}
+	with := []node.HarnessInfo{claudeInfo, {ID: model.HarnessAntigravity, Name: "Antigravity", Capabilities: []string{"hooks", "transcripts", "arguments", "versions"}}}
+	const conversation, runID = "00000000-0000-4000-8000-0000000000a8", "box/r-000000000007"
+	its := withHint(agyRun(runID, 7, conversation, model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(-time.Minute))
+	its.Key, its.Host = node.OnHost("box", its.Key), "box"
+
+	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: with}
+	f.restart()
+	on := node.Host{Answering: true, Harnesses: []string{"claude", model.HarnessAntigravity}}
+	id := AgentID("box", its.Key)
+	// polled takes in what the box shows, as the daemon's loop does, for ten minutes.
+	polled := func(from time.Time, box node.Host, runs ...node.Run) {
+		t.Helper()
+		for at := from; at.Before(from.Add(10 * time.Minute)); at = at.Add(15 * time.Second) {
+			f.Apply(onBox(box, runs...), at)
+			if j := f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{runID}}, at); len(j.Resumes) != 0 {
+				t.Fatalf("resumed: %+v", j.Resumes)
+			}
+		}
+	}
+	polled(t0, on, its)
+	before, ok := f.agentByID(id)
+	if !ok || before.State != model.StateNeedsYou {
+		t.Fatalf("on: %+v (found %v)", before, ok)
+	}
+	events := len(f.rec.eventsOf(id))
+
+	f.harnesses = with[:1]
+	f.restart()
+	polled(t0.Add(time.Hour), node.Host{Answering: true, Harnesses: []string{"claude"}})
+	if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown {
+		t.Errorf("off: %+v (found %v), want it unknown", a, ok)
+	}
+
+	f.harnesses = with
+	f.restart()
+	unread := on
+	unread.StaleIn = []string{model.HarnessAntigravity} // the node hasn't looked at it yet
+	polled(t0.Add(2*time.Hour), unread)
+	if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown {
+		t.Errorf("on again, before the box's node has looked: %+v (found %v)", a, ok)
+	}
+	if res, started, err := f.BeginResume(id, nextKey(), t0.Add(2*time.Hour+10*time.Minute)); started || err != nil {
+		t.Errorf("u meanwhile: %+v, %v, %v; want nothing started", res, started, err)
+	}
+	polled(t0.Add(3*time.Hour), on, its)
+	if a, _ := f.agentByID(id); a.State != before.State || !a.Since.Equal(before.Since) || a.RunID != before.RunID {
+		t.Errorf("on again: %+v\nwant it as it was: %+v", a, before)
+	}
+	if got := f.rec.eventsOf(id); len(got) != events {
+		t.Errorf("events written since: %+v", got[events:])
+	}
+}
+
+// A Claude you start in the terminal of an agy that attn hosts is no run of attn's, also
+// where its node says so, which can't tell while Antigravity is off: it is an agent of
+// its own, which done, Enter and u leave attn's tmux out of. The agy is unknown until its
+// harness is on again, and then what it was, whether or not that Claude still runs.
+func TestAClaudeInTheTerminalOfAHostedAgy(t *testing.T) {
+	const conversation, itsOwn = "00000000-0000-4000-8000-0000000000a8", "00000000-0000-4000-8000-0000000000a9"
+	claudeInfo := node.HarnessInfo{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}
+	with := []node.HarnessInfo{claudeInfo, {ID: model.HarnessAntigravity, Name: "Antigravity", Capabilities: []string{"hooks", "transcripts", "arguments", "versions"}}}
+	for _, tt := range []struct {
+		host, runID string
+		on          func(key string) string
+	}{
+		{"local", "r-000000000007", func(key string) string { return key }},
+		{"box", "box/r-000000000007", func(key string) string { return node.OnHost("box", key) }},
+	} {
+		t.Run(tt.host, func(t *testing.T) {
+			remote := tt.host != "local"
+			place := func(r node.Run) node.Run {
+				if r.Key = tt.on(r.Key); remote {
+					r.Host = tt.host
+				}
+				return r
+			}
+			agy := place(withHint(agyRun(tt.runID, 7, conversation, model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(-time.Minute)))
+			within := withSession(run("pid:52:1", model.ActivityNeedsYou, model.BecauseTurnDone), itsOwn)
+			within.PID, within.Terminal, within.RunID, within.Attached, within.AttachedIn = 52, model.TerminalTmux, tt.runID, true, model.PlaceTab
+			job := withSession(run("bg:0a1b2c3d", model.ActivityRunning, ""), "00000000-0000-4000-8000-0000000000aa")
+			job.PID, job.Kind = 7000, model.KindBackground
+			job.Pane = node.Pane{Key: tt.on("pid:53:1"), PID: 53, RunID: tt.runID, Attached: true, AttachedIn: model.PlaceTab}
+			within, job = place(within), place(job)
+			id, claudes, jobs := AgentID(tt.host, agy.Key), AgentID(tt.host, within.Key), AgentID(tt.host, job.Key)
+
+			f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: with}
+			f.restart()
+			at := t0
+			// polled takes in what the node shows, its Antigravity looked at, not looked at
+			// yet or off, for a minute, as the daemon does.
+			polled := func(antigravity string, runs ...node.Run) {
+				t.Helper()
+				for range 4 {
+					at = at.Add(15 * time.Second)
+					snap := snapshot(runs...)
+					if antigravity == "on" {
+						snap.Health = agyObserved
+					}
+					if remote {
+						box := node.Host{Name: tt.host, Answering: true, Harnesses: []string{"claude", model.HarnessAntigravity}}
+						switch antigravity {
+						case "off":
+							box.Harnesses = box.Harnesses[:1]
+						case "not looked at":
+							box.StaleIn = []string{model.HarnessAntigravity}
+						}
+						snap.Hosts = []node.Host{box}
+					}
+					f.Apply(snap, at)
+					if j := f.JudgeOn(tt.host, node.Hosting{Server: sleptServer, Runs: []string{tt.runID}}, at); len(j.Resumes)+len(j.Stop) != 0 {
+						t.Fatalf("Antigravity %s: judged %+v, want attn's tmux left alone", antigravity, j)
+					}
+				}
+			}
+			own := func(when string) {
+				t.Helper()
+				for _, its := range []string{claudes, jobs} {
+					a, ok := f.agentByID(its)
+					if !ok || a.Harness != "claude" || a.Hosted() || a.RunID != "" || a.Attached || a.AttachedIn != "" || a.ShownBy != nil || a.Busy != "" {
+						t.Errorf("%s: %+v (found %v); want a Claude attn doesn't host", when, a, ok)
+					}
+				}
+				if h := f.hosted[tt.runID]; h.AgentID != id || h.Harness != model.HarnessAntigravity {
+					t.Errorf("%s: run %s is recorded as %+v, want the agy's", when, tt.runID, h)
+				}
+			}
+			polled("on", agy)
+			before, ok := f.agentByID(id)
+			if !ok || before.RunID != tt.runID || before.State != model.StateNeedsYou {
+				t.Fatalf("on: %+v (found %v)", before, ok)
+			}
+			events := len(f.rec.eventsOf(id))
+
+			f.harnesses = with[:1]
+			f.restart()
+			polled("off", within, job)
+			own("off")
+			if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown {
+				t.Errorf("off: the agy is %+v (found %v), want it unknown", a, ok)
+			}
+
+			f.harnesses = with
+			f.restart()
+			if remote {
+				polled("not looked at", within, job)
+				own("not looked at")
+				if a, ok := f.agentByID(id); !ok || a.State != model.StateUnknown {
+					t.Errorf("not looked at: the agy is %+v (found %v), want it unknown", a, ok)
+				}
+			}
+			polled("on", agy, within, job)
+			own("on again")
+			if a, _ := f.agentByID(id); a.State != before.State || !a.Since.Equal(before.Since) || a.RunID != before.RunID {
+				t.Errorf("on again: the agy is %+v\nwant it as it was: %+v", a, before)
+			}
+
+			if _, started, err := f.BeginResume(claudes, nextKey(), at); started || err != nil {
+				t.Errorf("u as it runs: %v, %v; want nothing started", started, err)
+			}
+			if _, err := f.Act(claudes, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd}, nextKey(), at); !errors.Is(err, ErrCantEnd) {
+				t.Errorf("done with its process ended: %v, want it refused", err)
+			}
+			if _, err := f.Act(claudes, model.ActionDone, model.ActionRequest{}, nextKey(), at); err != nil {
+				t.Error(err)
+			}
+			polled("on", agy, within, job)
+			polled("on", agy, job)
+			res, started, err := f.BeginResume(claudes, nextKey(), at)
+			if err != nil || !started || res.Op.Run == tt.runID || res.Harness != "claude" {
+				t.Errorf("u once it ended: %+v, %v, %v; want a run of its own", res, started, err)
+			}
+			if a, _ := f.agentByID(id); a.State != before.State || a.RunID != before.RunID || f.Stopping(tt.runID) {
+				t.Errorf("the agy after: %+v, being stopped %v", a, f.Stopping(tt.runID))
+			}
+			if got := f.rec.eventsOf(id); len(got) != events {
+				t.Errorf("events written of the agy since: %+v", got[events:])
+			}
+		})
+	}
+}
+
+// A run in attn's tmux that attn has no record of is the agent's its node says, and is
+// recorded as that.
+func TestAHostedRunOfNoRecord(t *testing.T) {
+	const runID = "box/r-000000000007"
+	f := newFixture(t)
+	r := boxRun("pid:7:7", model.ActivityRunning, "")
+	r.RunID, r.Attached, r.AttachedIn = runID, true, model.PlaceTab
+	for i := range 2 {
+		f.Apply(onBox(answering, r), t0.Add(time.Duration(i)*time.Minute))
+		if a, ok := f.agentByID(boxed("pid:7:7")); !ok || a.RunID != runID || !a.Attached || a.AttachedIn != model.PlaceTab {
+			t.Errorf("%+v (found %v), want it hosted as %s", a, ok, runID)
+		}
+	}
+	if h := f.hosted[runID]; h.AgentID != boxed("pid:7:7") || h.Harness != "claude" {
+		t.Errorf("recorded as %+v", h)
 	}
 }
 

@@ -135,13 +135,41 @@ func (n *Node) completed(id string, env []string) []string {
 }
 
 // SetTakes tells a served node which harnesses, by id, the Mac following it
-// takes. It asks no other for its sign-in, one switched off there among them,
-// and one taken anew at once; none until the first is told.
+// takes: it looks at those and at Claude alone, and asks those alone for their
+// sign-in, one taken anew at once, and none until the first is told. What it was
+// told last stands while no Mac follows it.
 func (n *Node) SetTakes(ids []string) {
 	for _, w := range n.watches {
 		if takes := slices.Contains(ids, w.h.ID()); w.taken.Swap(takes) != takes && takes {
 			signal(w.signIn)
 		}
+	}
+	n.told.Store(true) // after the flags: off reads it before them
+	signal(n.kick)
+}
+
+// looksAt reports whether the node looks at w's harness: a served one at Claude
+// and at what the Mac takes.
+func (n *Node) looksAt(w *watch) bool {
+	return n.served == nil || w.taken.Load() || w.h.ID() == model.HarnessClaude
+}
+
+// off reports whether a Mac has said that it doesn't take w's harness.
+func (n *Node) off(w *watch) bool { return n.told.Load() && !n.looksAt(w) }
+
+// letGo forgets all that the node knew of w's harness, if it is off still. Those of its
+// runs that attn hosts haven't ended, so host isn't left to say that they have.
+func (n *Node) letGo(w *watch) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, r := range w.runs {
+		delete(n.hosted, r.Key)
+		delete(n.hosted, r.Pane.Key)
+	}
+	if n.off(w) {
+		w.health, w.hooks, w.runs, w.polled, w.unclaimed = node.HarnessHealth{Harness: w.h.ID()}, model.Hooks{}, nil, nil, nil
+		w.heard, w.ending, w.ended, w.said = map[string]*heard{}, map[string]ending{}, map[string]ended{}, map[string]saidExit{}
+		w.index()
 	}
 }
 

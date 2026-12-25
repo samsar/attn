@@ -97,6 +97,9 @@ func (s *State) placed(runs []node.Run, only string) []node.Run {
 	}
 	for _, r := range runs {
 		if s.runsHarness(s.hostOf(r), r.Harness) {
+			if of := s.hosted[cmp.Or(r.RunID, r.Pane.RunID)].Harness; of != "" && of != r.Harness { // launched in the pane of a run its node doesn't look at
+				r.RunID, r.Attached, r.AttachedIn, r.Pane.RunID = "", false, "", ""
+			}
 			kept = append(kept, r)
 			continue
 		}

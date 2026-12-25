@@ -458,7 +458,8 @@ func TestALogThatWentBack(t *testing.T) {
 		p.pos, p.known = node.Position{Node: servedID, Epoch: f.log.LogInfo().Epoch, Seq: 40, At: time.Unix(1791850000, 0)}, true
 		p.mu.Unlock()
 		f.l.failDials(nil)
-		p.until(t, f.l.remote, "shown at its present", shownAt(2))
+		// Its snapshot can show it there before the log's first page is read.
+		p.until(t, f.l.remote, "shown at its present, its view taken", func(h node.Host) bool { return shownAt(2)(h) && len(p.seqs()) > 0 })
 		if p.taken[0].Position.Seq != 2 || !p.taken[0].Rewound || len(p.taken[0].Runs) != 1 || p.taken[0].Runs[0].Activity != model.ActivityNeedsYou {
 			t.Errorf("took %+v, want its view at 2, replacing the place committed", p.taken)
 		}

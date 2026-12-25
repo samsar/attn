@@ -564,16 +564,19 @@ func isIn(context.Context) (harness.Auth, error) {
 func TestAHostsNextNodeTakesAReplyBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newQueueingOn(t, isIn)
+		q.n.SetTakes([]string{pluginID})
+		wait(time.Second)
 		if err := q.send("yes"); err != nil {
 			t.Fatal(err)
 		}
 		wait(time.Second)
 		q.stop()
+		asked := q.on.auths.Load()
 		wait(time.Minute)
 		q.start()
 		wait(raceIn)
 		q.is("with nobody there", "not_taken", 0)
-		if n := q.on.auths.Load(); n != 0 {
+		if n := q.on.auths.Load() - asked; n != 0 {
 			t.Errorf("asked for its sign-in %d times", n)
 		}
 	})

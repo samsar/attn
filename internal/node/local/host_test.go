@@ -492,6 +492,22 @@ func TestHostPlacesALaunchedRun(t *testing.T) {
 	})
 }
 
+// A process that attn replaced in its pane stays that run's until it has exited, beside
+// the new one.
+func TestHostKeepsAReplacedProcessInItsRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt, obs := &fakeRuntime{}, &fakeObserver{runs: []node.Run{inTmux("pid:42:1", 42)}}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
+		n := startWith(t, obs, Options{Runtime: rt})
+		rt.host(tmux.Session{ID: "r-1", PID: 43})
+		obs.setRuns(inTmux("pid:42:1", 42), inTmux("pid:43:1", 43))
+		poll(t, n)
+		if got, want := runIDs(n), map[string]string{"pid:42:1": "r-1", "pid:43:1": "r-1"}; !maps.Equal(got, want) {
+			t.Errorf("as it exits: %v, want %v", got, want)
+		}
+	})
+}
+
 // A run that has no conversation yet, as it asks you something first, is shown
 // where attn hosts it alone.
 func TestHostShowsTheOpeningItHosts(t *testing.T) {

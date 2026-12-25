@@ -435,7 +435,7 @@ attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: w
 
 - **The plugin** is `plugins/attn` in OpenCode's config folder (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holding files it didn't write. `attn uninstall hooks` removes it.
 - **Which sessions are agents:** each session a running TUI shows. `opencode run` sessions never are.
-- **What attn reads:** `opencode.db` (`OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`), the `session_v2` and `session_message` tables only, in one short read transaction per poll, and only the fields it shows.
+- **What attn reads:** `opencode.db` (`OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`), the `session_v2` and `session_message` tables only, and from OpenCode 2.4 `session_part`, for what a conversation says. Each poll, and each read of a conversation, is one short read transaction, and takes only the fields attn shows.
 - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
 - **Under launchd,** set `harnesses: opencode: path:`, since launchd's PATH won't find it.
 
@@ -459,7 +459,7 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 
 ### OpenCode on a host
 
-With OpenCode enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode: once you have, the node finds it in about a minute. An `exec:` host runs Claude alone.
+With OpenCode enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where OpenCode 2 is on its login PATH. There is nothing to configure there, and attn doesn't install OpenCode: once you have, the node finds it in about a minute. With OpenCode off here, the node doesn't look at it. attn's plugin then stays in OpenCode there until `attn host remove`, and the node drops what it reports. An `exec:` host runs Claude alone.
 
 ```sh
 attn new --host vm --harness opencode --dir ~/project
@@ -470,7 +470,7 @@ attn host signin vm --harness opencode        # connect an account there
 - **attn's plugin** goes in as you first start OpenCode there: the picker says so before Enter, and `attn new` asks, or takes `--hooks`. `attn host add` asks once for Claude's hooks and the plugin. `attn host remove` takes out exactly what attn wrote. attn leaves alone a `plugins/attn` holding files it didn't write, and starts no OpenCode there until you move them.
 - **Accounts:** OpenCode works with none connected, on its free models or a provider set up on the host. Hosts and `attn host list` say how many are connected and to what (`OpenCode 2.6.7 · 1 account connected (anthropic)`), never whose. `attn host signin`, or `Connect an account in OpenCode on vm` in the palette in Hosts, runs `opencode auth login` there in your terminal. A start asks for one first only where OpenCode there has no model to run. attn never reads or copies a credential.
 - **OpenCode's server there** is shared with your own sessions on that host, and attn never ends it: where systemd keeps the node, one attn starts runs in a scope of its own (`attn-opencode-*.scope`), so an upgrade, a restart or `attn host remove` leaves it running.
-- **What attn asks of OpenCode there,** while it is enabled on this Mac: its version, `opencode auth list` and `opencode models`, each with `--standalone`, so asking starts no background server and makes no database.
+- **What attn asks of OpenCode there,** while it is enabled on this Mac: its version, `opencode auth list` and, where no account is connected, `opencode models`. The last two get `--standalone`, so asking starts no background server and makes no database. `attn host add` and `attn doctor --host` ask the same of an OpenCode they find there, enabled on this Mac or not.
 - **`attn doctor --host vm`** has an `opencode` line: its version, what is connected, and attn's plugin.
 
 ## Codex
@@ -491,7 +491,7 @@ attn shows Codex sessions (0.180 or later) on the board: what each is doing, wha
 - **What it spent** is tokens alone, as Codex says no cost. It counts its subagents' and automatic reviewers' tokens too, and a fork's only from its fork, so it can differ from Codex's `/status`. When `attn status` says that Codex's transcripts can't be read, the token stats of older sessions wait until you can read those files again: most often they belong to root, from a `sudo codex`.
 - **What attn writes:** its own entries in Codex's `hooks.json` (in `CODEX_HOME`, else `~/.codex`), after everyone else's, so the hooks you trust stay trusted. `attn uninstall hooks` takes out exactly those.
 - **Your limits** come with a ChatGPT plan; with an API key there are none. attn takes the newer of what Codex writes in its transcripts as models answer and what OpenAI answers when attn has Codex ask, every 10 minutes at most while a board is open or the chief's errands are due. After you sign in again, or Codex renews its sign-in, the numbers are gone until one of the two brings new ones.
-- **What attn reads:** which lock files Codex's processes hold open, each one's home, folder and terminal, the command line and session of the commands they run, those sessions' transcripts, the first line of the others, which says whose subagent each is, and the end of the 20 transcripts last written to, for your limits. Of your sign-in, only when its file changed, never what is in it.
+- **What attn reads:** which lock files Codex's processes hold open, each one's home, folder and terminal, the command line and session of the commands they run, those sessions' transcripts, the first line of the others, which says whose subagent each is, and the end of the 20 transcripts last written to, for your limits; the names of its sessions (`session_index.jsonl`); its `hooks.json`; and when its `config.toml` changed. `attn doctor` also reads Codex's index of its sessions (`state_5.sqlite`), read-only. Of your sign-in, only when its file changed, never what is in it.
 
 ### Starting Codex
 
@@ -528,7 +528,7 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 
 ### Codex on a host
 
-With Codex enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where Codex 0.180 or later is on its login PATH. There is nothing to configure there, and attn doesn't install Codex: once you have, the node finds it in about a minute. An `exec:` host runs Claude alone.
+With Codex enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where Codex 0.180 or later is on its login PATH. There is nothing to configure there, and attn doesn't install Codex: once you have, the node finds it in about a minute. With Codex off here, the node doesn't look at it. attn's hooks then stay in Codex there until `attn host remove`, and the node drops what they report. An `exec:` host runs Claude alone.
 
 ```sh
 attn host signin vm --harness codex                     # sign it in there, with a code
@@ -747,7 +747,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 
 It reads a Claude session's environment only when you ask to move it, compares it with your login shell's, and keeps only the names that differ.
 
-**It reads, with OpenCode, Codex or Antigravity enabled,** what their own sections name (see OpenCode, Codex, Antigravity). Of a Codex process's environment it takes the home and the terminal's tab, and of the commands it runs, the session's id.
+**It reads, with OpenCode, Codex or Antigravity enabled,** what their own sections name (see OpenCode, Codex, Antigravity). On an ssh host too, that goes by what is enabled on this Mac: the node there looks at Claude and at those, and at nothing of the others, but for a reply of yours that is on Codex's queue already, which it still takes back where Codex doesn't take it. An upgrade of attn there, `attn host add` and `attn host remove` also look whether attn's own plugin or hooks are in OpenCode and Codex, enabled or not. Of a Codex process's environment it takes the home and the terminal's tab, and of the commands it runs, the session's id.
 
 **It writes:**
 
@@ -755,8 +755,8 @@ It reads a Claude session's environment only when you ask to move it, compares i
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's backups of it.
 - A transcript Claude deleted, back into Claude's `projects/`, only as you resume its agent, and only where there is none (see Transcripts Claude deletes).
 - Codex's `hooks.json`, as you run `attn install hooks` with Codex enabled, or `attn uninstall hooks`, backed up first; on an ssh host, once you say yes or start Codex there.
-- OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
-- On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
+- OpenCode's `plugins/attn` folder, as you run `attn install hooks` with OpenCode enabled, or `attn uninstall hooks`; on an ssh host, once you say yes or start OpenCode there. While attn's plugin is in there, each upgrade of attn on that host brings it up to date, with OpenCode enabled or not.
+- On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again. attn's log in there (`node/log`) keeps the last it saw of each session, its title too, and goes on keeping it after you turn that session's harness off. `attn host remove` deletes it with the rest; `attn host remove --forget` leaves everything there.
 - Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`. A key that changed is replaced there only once you type the host's name, after attn shows both, and the file as it was is kept beside it.
 - Nothing into any session, except a reply you send to an agent attn hosts, the save prompt of a restart you ask for, the SIGTERM of a move you ask for, and `attn attach` typed in your tab after a move.
 
@@ -770,7 +770,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 - `claude -p "/usage"` while a board is open, when the usage cache is over 10 minutes old, to refresh the meters. Claude answers it without a model call. It runs with `--safe-mode`, hooks off and no session saved, for 30 s at most, and writes Claude's global config as `/usage` always does.
 - For the chief of staff and its errands (above).
 
-**It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
+**It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there. `attn host add` and `attn doctor --host` ask those three with OpenCode enabled or not (see OpenCode on a host).
 
 **It runs `codex`,** with Codex enabled, for the agents you start with it, in attn's tmux (see Codex); `codex login status`, in `attn doctor` and on a host, to say whether it is signed in; and on a host `codex login --device-auth`, when you ask to sign it in.
 

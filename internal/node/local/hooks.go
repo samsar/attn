@@ -286,7 +286,7 @@ func (n *Node) Ingest(e model.HookEvent) {
 }
 
 // ingest applies e and reports whether it was news. Events of a harness
-// the node doesn't run are dropped (e.g. attn's plugin left installed in a
+// the node doesn't run, or that is off, are dropped (e.g. attn's plugin left in a
 // harness config.yaml no longer enables). A new session, a Stop leaving
 // background work, or a background agent's end triggers a poll soon; a
 // turn's end that doesn't say what it left, or whose record may say more
@@ -296,7 +296,7 @@ func (n *Node) Ingest(e model.HookEvent) {
 // would poll constantly with no board open and swamp the event count.
 func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 	w := n.watchOf(e.HarnessOf())
-	if w == nil {
+	if w == nil || n.off(w) {
 		n.log.Debug("hook event of a harness the node doesn't run passed over", "harness", e.HarnessOf(), "event", e.Event)
 		return false
 	}
@@ -472,8 +472,9 @@ func (n *Node) drainSpool() {
 func (n *Node) watchHooks() {
 	installed, waiting, unsure := make([]bool, len(n.watches)), make([]string, len(n.watches)), make([]string, len(n.watches))
 	for i, w := range n.watches {
-		installed[i] = w.hooked != nil && w.hooked.HooksInstalled()
-		if approved, ok := w.h.(harness.Approved); ok && !installed[i] {
+		w.looked = n.looksAt(w)
+		installed[i] = w.looked && w.hooked != nil && w.hooked.HooksInstalled()
+		if approved, ok := w.h.(harness.Approved); ok && !installed[i] && w.looked {
 			waiting[i], unsure[i] = approved.HooksWaiting(), approved.HooksUnsure()
 		}
 	}

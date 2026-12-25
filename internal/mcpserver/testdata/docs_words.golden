@@ -29,7 +29,7 @@ architecture#hosting-agents (Architecture › Hosting agents), without vulnerabi
 security#secrets-in-the-repository (Security › Secrets in the repository), without vulnerability
   If you find a credential in the repository or its history, report it privately as above rather than opening an issue.
 
-9 more sections hold a word.
+11 more sections hold a word.
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -37,7 +37,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
   "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
   "search": {
     "every": true,
-    "more": 9,
+    "more": 11,
     "sections": [
       {
         "id": "security#reporting-a-vulnerability",

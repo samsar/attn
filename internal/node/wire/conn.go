@@ -333,9 +333,9 @@ type Watch struct {
 
 // Watch opens a watch on the node, for a Mac that takes the harnesses takes
 // names, by id; the node counts as watched while an open watch says watched.
-// A healthy watch begins at once, so one that
-// hasn't within callWait means a frozen stream, which the pings would
-// take 30 s to detect.
+// A healthy watch begins within firstLookWait, so one that hasn't within
+// callWait means a frozen stream, which the pings would take 30 s to
+// detect.
 func (c *Conn) Watch(ctx context.Context, watched bool, takes []string) (*Watch, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	late := time.AfterFunc(callWait, func() { cancel(errLateWatch) })
