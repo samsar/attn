@@ -213,6 +213,7 @@ func TestCount(t *testing.T) {
 				{Agent: "a", Why: model.ErrandTripwire, State: model.ErrandFailed, StartedAt: at(0, 10, 0)},
 				{Agent: "a", Why: model.ErrandOpened, State: model.ErrandStale, StartedAt: at(0, 11, 0)},
 				{Agent: "a", Why: model.ErrandAfterTurn, State: model.ErrandRunning, StartedAt: at(0, 12, 0)},
+				{Agent: "a", Why: model.ErrandAfterTurn, State: model.ErrandSkipped, StartedAt: at(0, 13, 0)},
 				{Agent: "a", Why: model.ErrandAfterTurn, State: model.ErrandSkipped, StartedAt: at(1, 9, 0)},
 			},
 			span: Span{Until: at(1, 0, 0)},

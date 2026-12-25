@@ -42,7 +42,7 @@ func (m *Model) onErrands(msg errandsMsg) {
 
 // cleanErrands cleans every daemon-supplied string in e.
 func cleanErrands(e model.Errands) model.Errands {
-	e.Paused, e.Off, e.Before = clean(e.Paused), clean(e.Off), clean(e.Before)
+	e.Paused, e.Off, e.Refused, e.Before = clean(e.Paused), clean(e.Off), clean(e.Refused), clean(e.Before)
 	stuck := make([]model.Stuck, len(e.Stuck))
 	for i, s := range e.Stuck {
 		stuck[i] = model.Stuck{Agent: clean(s.Agent), Title: clean(s.Title), Why: clean(s.Why), At: s.At}
@@ -102,20 +102,30 @@ func (m Model) errandsLines(w, rows int) []string {
 }
 
 // errandsHead is the text above the errands, w cells wide, once read: the
-// day's count and spend, why they're paused or not running, and stuck
-// agents.
+// day's count and spend, where what they read goes unless they run on Claude,
+// why they're paused or not running, and stuck agents.
 func (m Model) errandsHead(w int) []string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	e := m.errands
 	d := e.Today
-	head := m.sectionTitle("ERRANDS") + faint.Render(fmt.Sprintf("  %d of %d today · %s in · %s out · %s cached · $%.2f",
-		d.Count, d.Cap, tokens(d.TokensIn), tokens(d.TokensOut), tokens(d.TokensCached), d.CostUSD))
-	lines := []string{ansi.Truncate(head, w, "…")}
+	today := fmt.Sprintf("  %d of %d today · %s in · %s out · %s cached", d.Count, d.Cap, tokens(d.TokensIn), tokens(d.TokensOut), tokens(d.TokensCached))
+	if d.CostUSD > 0 || d.TokensOut == 0 {
+		// A harness that names no cost has cost something all the same.
+		today += fmt.Sprintf(" · $%.2f", d.CostUSD)
+	}
+	lines := []string{ansi.Truncate(m.sectionTitle("ERRANDS")+faint.Render(today), w, "…")}
+	if e.Off == "" {
+		if to := model.ErrandsGoTo(m.chief.Harness); to != "" {
+			lines = append(lines, wrapped(faint, to, w)...)
+		}
+	}
 	switch {
 	case e.Off != "":
 		lines = append(lines, wrapped(faint, "none run: "+e.Off, w)...)
 	case e.Paused != "":
-		lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.stuck).Render(ansi.Truncate("paused: "+e.Paused+"; they run again once it lifts", w, "…")))
+		lines = append(lines, wrapped(lipgloss.NewStyle().Foreground(m.pal.stuck), "paused: "+e.Paused+"; they run again once it lifts", w)...)
+	case e.Refused != "":
+		lines = append(lines, wrapped(lipgloss.NewStyle().Foreground(m.pal.stuck), "the last one was refused: "+e.Refused+"; the next one due tries again", w)...)
 	}
 	for _, s := range e.Stuck {
 		row := lipgloss.NewStyle().Foreground(m.pal.stuck).Bold(true).Render("stuck ") + lipgloss.NewStyle().Foreground(m.pal.text).Render(s.Title) +

@@ -27,6 +27,8 @@ func (h *deskHarness) CanRunErrands() error {
 	return nil
 }
 
+func (*deskHarness) ErrandModel(harness.ErrandSize) string { return "sonnet" }
+
 // Errand answers every errand with errandAnswer, as a Claude would.
 func (*deskHarness) Errand(context.Context, harness.ErrandSpec) (harness.ErrandResult, error) {
 	return harness.ErrandResult{

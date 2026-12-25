@@ -398,10 +398,15 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 	switch {
 	case !ok && d.opts.Setting().Harness == "":
 		return nil, refuse("attn doesn't run %q here, the harness it starts agents on, so it starts no chief: it runs %s", id, cmp.Or(strings.Join(d.runs(), ", "), "none"))
+	case !ok && isKnown(id):
+		return nil, refuse("attn doesn't run %s (chief: harness: in config.yaml), so it starts no chief there: take chief: harness: out, or %s", model.HarnessWord(id), d.setTo())
 	case !ok:
 		return nil, refuse("attn has no harness %q (chief: harness: in config.yaml), so it starts no chief: take chief: harness: out, or %s", id, d.setTo())
 	}
 	desk, ok := h.(harness.Desk)
+	if _, errands := h.(harness.Errands); !ok && errands {
+		return nil, refuse("the chief's desk can't run on %s yet, only its errands: chief: harness: in config.yaml says where both run, so for the desk %s", h.Name(), d.setTo())
+	}
 	if !ok {
 		return nil, refuse("%s can't host the chief: attn can't keep its rules there (no commands, no network, nothing of yours)", h.Name())
 	}
@@ -418,13 +423,19 @@ func (d *Desk) errandsOf() (harness.Errands, error) {
 	case d.Errands() == model.ErrandKinds{}:
 		return nil, refuse(errErrandsOff)
 	}
-	h, ok := d.opts.Harness(d.Harness())
-	if !ok {
-		return nil, refuse("attn doesn't run %q here, the harness the chief runs on, so it runs no errands", d.Harness())
+	id := d.Harness()
+	h, ok := d.opts.Harness(id)
+	switch {
+	case !ok && model.HarnessFactsOf(id).Errands:
+		return nil, refuse("attn doesn't run %s, the harness the chief runs on, so it runs no errands: harnesses: %s: enabled: true in config.yaml turns it on, at the next attn daemon restart", model.HarnessWord(id), id)
+	case !ok && isKnown(id): // turned on, it would run none either
+		return nil, d.noErrandsOn(model.HarnessWord(id))
+	case !ok:
+		return nil, refuse("attn doesn't run %q here, the harness the chief runs on, so it runs no errands", id)
 	}
 	e, ok := h.(harness.Errands)
 	if !ok {
-		return nil, refuse("%s runs no errands for the chief", h.Name())
+		return nil, d.noErrandsOn(h.Name())
 	}
 	err := e.CanRunErrands()
 	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {
@@ -434,6 +445,24 @@ func (d *Desk) errandsOf() (harness.Errands, error) {
 		return nil, refuse("attn can't run %s for the chief's errands: %s", h.Name(), firstLine(err))
 	}
 	return e, nil
+}
+
+// noErrandsOn refuses the errands on harness name, which runs none, and says
+// which that attn runs do.
+func (d *Desk) noErrandsOn(name string) error {
+	var ids []string
+	for _, id := range d.runs() {
+		if h, _ := d.opts.Harness(id); h != nil {
+			if _, ok := h.(harness.Errands); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	to := "a harness that runs them, which none attn runs does"
+	if len(ids) > 0 {
+		to = strings.Join(ids, " or ")
+	}
+	return refuse("attn runs no errands of the chief's on %s: chief: harness: in config.yaml says where they run, so for errands set it to %s", name, to)
 }
 
 // prepareErrand writes an errand's prompt (name, text) and creates its
@@ -450,6 +479,13 @@ func (d *Desk) prepareErrand(name, text string) (dir, promptFile string, err err
 		return "", "", err
 	}
 	return dir, promptFile, nil
+}
+
+// isKnown reports whether attn knows harness id, so that where the node doesn't
+// run it, config.yaml left it off as the daemon started.
+func isKnown(id string) bool {
+	_, ok := config.HarnessOf(id)
+	return ok
 }
 
 // runs returns the harnesses attn runs (config.KnownHarnesses) that the

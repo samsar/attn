@@ -92,7 +92,7 @@ var Harnesses = []HarnessWords{
 		},
 		ExitWait: claudeExitWait,
 		Facts: HarnessFacts{
-			Polled: true,
+			Polled: true, Errands: true,
 			SignIn: "claude auth login", SignInHow: "Open the link in your browser, then paste the code it gives you here.",
 			Install: "install Claude Code",
 		},
@@ -124,7 +124,7 @@ var Harnesses = []HarnessWords{
 		},
 		ExitWait: func([]string) time.Duration { return codexExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Unplaced: true, HooksTrusted: true, SignInEnds: true, Queues: true,
+			Polled: true, Unplaced: true, HooksTrusted: true, SignInEnds: true, Queues: true, Errands: true, ErrandsTo: "OpenAI",
 			SignIn:    "codex login --device-auth",
 			SignInHow: "Open the link in a browser on any machine and type the code there: it is good for 15 minutes.",
 			Install:   "install Codex",

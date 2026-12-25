@@ -778,7 +778,7 @@ func checkChief(ctx context.Context, c *client.Client, running bool) (desk, erra
 	case err != nil:
 		errands = finding{warn, "errands", "the daemon didn't say: " + err.Error()}
 	default:
-		errands = errandsFinding(e, ch.Running)
+		errands = errandsFinding(ch, e)
 	}
 	return chiefFinding(ch), errands
 }
@@ -834,16 +834,23 @@ func shiftWords(s model.ChiefShift) string {
 }
 
 // errandsFinding says whether the chief's errands run, and today's count
-// against the cap; off is a warning only while the desk runs.
-func errandsFinding(e model.Errands, deskRuns bool) finding {
+// against the cap; off is a warning only while the desk runs. An errand refused
+// is one until another has run: the pause it began ends before that. It says
+// where what they read goes, unless they run on Claude.
+func errandsFinding(ch model.Chief, e model.Errands) finding {
 	today := fmt.Sprintf("%d of %d today", e.Today.Count, e.Today.Cap)
+	if to := model.ErrandsGoTo(ch.Harness); to != "" {
+		today += "; " + to
+	}
 	switch {
-	case e.Off != "" && deskRuns:
+	case e.Off != "" && ch.Running:
 		return finding{warn, "errands", "off: " + e.Off}
 	case e.Off != "":
 		return finding{pass, "errands", "off: " + e.Off}
 	case e.Paused != "":
 		return finding{warn, "errands", "paused: " + e.Paused + "; " + today}
+	case e.Refused != "":
+		return finding{warn, "errands", "the last one was refused: " + e.Refused + "; the next one due tries again; " + today}
 	}
 	return finding{pass, "errands", "on: " + today}
 }

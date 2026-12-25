@@ -26,6 +26,7 @@ import (
 type errandHarness struct {
 	fakeHarness
 	tooOld  string
+	unnamed bool // ErrandModel names none
 	mu      sync.Mutex
 	specs   []harness.ErrandSpec
 	answer  func(n int) (harness.ErrandResult, error)
@@ -52,6 +53,17 @@ func (h *errandHarness) becomeTooOld(why string) {
 	h.tooOld = why
 }
 
+// ErrandModel names models as Claude's adapter does.
+func (h *errandHarness) ErrandModel(size harness.ErrandSize) string {
+	switch {
+	case h.unnamed:
+		return ""
+	case size == harness.ErrandSmall:
+		return "haiku"
+	}
+	return "sonnet"
+}
+
 func (h *errandHarness) Errand(ctx context.Context, spec harness.ErrandSpec) (harness.ErrandResult, error) {
 	h.mu.Lock()
 	h.specs = append(h.specs, spec)
@@ -67,9 +79,12 @@ func (h *errandHarness) Errand(ctx context.Context, spec harness.ErrandSpec) (ha
 	if answer != nil {
 		return answer(n)
 	}
-	return answered(`{"stands":"tests pass","next_step":"merge","needs":"a review","decisions":[],"goal":"",` +
-		`"health":{"verdict":"fine","why":"steady"}}`), nil
+	return answered(errandAnswer), nil
 }
+
+// errandAnswer is a card errand's answer that keeps to the schema.
+const errandAnswer = `{"stands":"tests pass","next_step":"merge","needs":"a review","decisions":[],"goal":"",` +
+	`"health":{"verdict":"fine","why":"steady"}}`
 
 // answered is a successful result whose answer is out.
 func answered(out string) harness.ErrandResult {
@@ -220,7 +235,7 @@ func (f *fakeAgents) ErrandsSince(since time.Time) (model.ErrandsDay, error) {
 	defer f.mu.Unlock()
 	var day model.ErrandsDay
 	for _, e := range f.errands {
-		if !e.StartedAt.Before(since) {
+		if !e.StartedAt.Before(since) && !e.Unsent() {
 			day.Count++
 			day.TokensIn += e.TokensIn
 		}
@@ -368,7 +383,7 @@ func TestErrandAfterTheQuiet(t *testing.T) {
 			t.Errorf("writes %+v", agents.writes)
 		}
 		spec := h.specs[0]
-		if spec.Model != "sonnet" || spec.MaxTurns != 3 || spec.MaxBudgetUSD != 0.3 || spec.Timeout != 2*time.Minute ||
+		if spec.Size != harness.ErrandUsual || spec.MaxTurns != 3 || spec.MaxBudgetUSD != 0.3 || spec.Timeout != 2*time.Minute ||
 			string(spec.Schema) != cardSchema || !strings.HasSuffix(spec.Prompt, "card-errand.md") || !strings.HasSuffix(spec.Dir, "errand") {
 			t.Errorf("spec %+v", spec)
 		}
@@ -570,16 +585,19 @@ func TestErrandsADay(t *testing.T) {
 }
 
 // limits are an account's, its first limit's 5h and 7d windows used so much
-// beside windows of other lengths and another limit, all of them full.
-func limits(five, seven float64) []model.UsageLimit {
+// beside one that doesn't say and another limit, all of it full.
+func limits(five, seven float64) []model.UsageLimit { return limitsWith(300, five, 10080, seven) }
+
+// limitsWith is limits with windows of other lengths, in minutes.
+func limitsWith(a int, usedA float64, b int, usedB float64) []model.UsageLimit {
 	full := func(minutes int) model.LimitWindow {
 		return model.LimitWindow{Slot: "other", Minutes: minutes, UsedPercent: new(100.0)}
 	}
 	return []model.UsageLimit{
 		{ID: "main", Windows: []model.LimitWindow{
-			full(60), {Slot: "a", Minutes: 300}, {Slot: "b", Minutes: 300, UsedPercent: &five}, {Slot: "c", Minutes: 10080, UsedPercent: &seven}, full(43200), full(0),
+			{Slot: "a", Minutes: 300}, {Slot: "b", Minutes: a, UsedPercent: &usedA}, {Slot: "c", Minutes: b, UsedPercent: &usedB},
 		}},
-		{ID: "extra", Windows: []model.LimitWindow{full(300), full(10080)}},
+		{ID: "extra", Windows: []model.LimitWindow{full(300), full(10080), full(43200)}},
 	}
 }
 
@@ -614,6 +632,35 @@ func TestErrandsPause(t *testing.T) {
 			t.Errorf("under both: %d run, paused %q", h.ran(), r.Paused())
 		}
 	})
+}
+
+// A window of any other length than a 5h one pauses errands past 90%, a plan's
+// only one included.
+func TestErrandsPauseAtOtherWindows(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		with []model.UsageLimit
+		want string
+	}{
+		{"a month's", limitsWith(300, 10, 43200, 99), "30d at 99%"},
+		{"a month's, before its mark", limitsWith(300, 10, 43200, 90), ""},
+		{"an hour's", limitsWith(60, 91, 10080, 10), "1h at 91%"},
+		{"an hour's, before its mark", limitsWith(60, 85, 10080, 10), ""},
+		{"one whose length nothing says", limitsWith(0, 95, 10080, 10), "limit at 95%"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agents, h := newFakeAgents(), newErrandHarness()
+				agents.usage = model.Usage{Accounts: []model.AccountUsage{{Harness: "claude", Limits: tt.with}}}
+				agents.set(agent("a-1", model.ActivityNeedsYou, 1))
+				r := startRunner(t, agents, h)
+				after(r, 2*time.Minute)
+				if got := r.Paused(); got != tt.want || (h.ran() == 0) != (tt.want != "") {
+					t.Errorf("%d ran, paused %q; want paused %q", h.ran(), got, tt.want)
+				}
+			})
+		})
+	}
 }
 
 // chief: off, or a harness that stops supporting errands, stops errands at

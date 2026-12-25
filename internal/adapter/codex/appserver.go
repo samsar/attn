@@ -119,25 +119,13 @@ func askServer(ctx context.Context, q harness.Asking, asked request, v any) erro
 	defer cancel()
 	cmd := exec.CommandContext(ctx, q.Path, "app-server") //nolint:gosec // G204: the Codex attn found, run without a shell
 	cmd.Env, cmd.Dir = q.Env, q.Dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	in, err := cmd.StdinPipe()
+	s, err := serve(ctx, cmd)
 	if err != nil {
-		return fmt.Errorf("run codex app-server: %w", err)
+		return err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("run codex app-server: %w", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("run codex app-server: %w", pathless(err))
-	}
-	// Killing it doesn't end the read: a process it left behind may hold its
-	// output open.
-	stop := context.AfterFunc(ctx, func() { _ = out.Close() })
-	a, sent, askErr := exchange(in, out, fmt.Sprintf(hello, asked.hello), fmt.Sprintf(question, asked.method, asked.params))
-	stop()
-	exitErr := cmd.Wait()
+	a, sent, askErr := exchange(s.in, s.out, fmt.Sprintf(hello, asked.hello), fmt.Sprintf(question, asked.method, asked.params))
+	s.stop()
+	exitErr := s.cmd.Wait()
 	silent := &unanswered{what: errNoAnswer}
 	if !sent {
 		silent.what = errNoHello
@@ -156,14 +144,15 @@ func askServer(ctx context.Context, q harness.Asking, asked request, v any) erro
 	case askErr != nil && !errors.Is(askErr, syscall.EPIPE):
 		silent.why = askErr
 	default:
-		// It ended before it was asked, or answered, which how it did says more of.
-		silent.why = cmp.Or(exitErr, askErr)
+		// It ended before it was asked, or answered. How it did says why, and that
+		// attn could write to it no more says nothing.
+		silent.why = exitErr
 	}
 	return silent
 }
 
-// unanswered is a codex app-server that gave no answer: what of, errNoAnswer or
-// errNoHello, and why, nil for one that ended well. Its words are one line, to
+// unanswered is a codex app-server that gave no answer: what of, errNoAnswer,
+// errNoHello or errEnded, and why, nil for one that ended well. Its words are one line, to
 // show.
 type unanswered struct{ what, why error }
 
@@ -182,6 +171,37 @@ func (e *unanswered) Unwrap() []error {
 		return []error{e.what}
 	}
 	return []error{e.what, e.why}
+}
+
+// server is a `codex app-server` of attn's own, which ends as its input does.
+// stop has the end of its context leave in and out open.
+type server struct {
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	out  io.ReadCloser
+	stop func() bool
+}
+
+// serve starts cmd, a `codex app-server`, in a process group of its own, which is
+// killed as cmd's context ends. What is said to it and read of it ends as ctx does.
+func serve(ctx context.Context, cmd *exec.Cmd) (*server, error) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("run codex app-server: %w", err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("run codex app-server: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("run codex app-server: %w", pathless(err))
+	}
+	// Killing it ends neither a read nor a write: a process it left behind may
+	// hold its output, or its input, open.
+	stop := context.AfterFunc(ctx, func() { _, _ = out.Close(), in.Close() })
+	return &server{cmd: cmd, in: in, out: out, stop: stop}, nil
 }
 
 // exchange says greeting, then sends asked once that is answered, and returns

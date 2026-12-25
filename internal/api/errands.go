@@ -124,7 +124,7 @@ func (s *Server) chiefErrands(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	out := model.Errands{Seq: s.opts.State.Seq(), Paused: s.errands.Paused(), Off: s.errands.Off()}
+	out := model.Errands{Seq: s.opts.State.Seq(), Paused: s.errands.Paused(), Off: s.errands.Off(), Refused: s.errands.Refused()}
 	out.Errands, out.Before, err = s.opts.State.Errands(before, since, limit)
 	if errors.Is(err, state.ErrInvalid) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())

@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/samsar/attn/internal/adapter/codex"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 )
@@ -21,7 +23,8 @@ const codexHooksTopic = "codex-hooks"
 const withoutHooks = "until then attn goes by its transcripts, where one that waits for your approval reads as running"
 
 // checkCodex says what attn doctor finds of Codex on this Mac: which codex it
-// is, whether attn can read its sessions, and whether Codex runs attn's hooks.
+// is, whether it is signed in, whether attn can read its sessions, and whether
+// Codex runs attn's hooks.
 func checkCodex(ctx context.Context, d deps, m macLook) []finding {
 	inst := m.cfg.Install(codex.ID, d.getenv, m.userHome)
 	path, text, problem := inst.Path, "", ""
@@ -46,18 +49,34 @@ func checkCodex(ctx context.Context, d deps, m macLook) []finding {
 	if _, err := os.Stat(inst.Home); errors.Is(err, fs.ErrNotExist) {
 		return []finding{{warn, codex.ID, fmt.Sprintf("%s; there is no %s: Codex makes it as it first runs, and then attn install hooks adds attn's hooks", text, inst.Home)}}
 	}
+	// Asked beside the rest, which may ask Codex too: doctor's time is short.
+	var auth harness.Auth
+	var authErr error
+	var asking sync.WaitGroup
+	if path != "" {
+		asking.Go(func() { auth, authErr = askSignIn(ctx, d, codex.Kind, path, m.userHome) })
+	}
+	hooks := checkCodexHooks(ctx, d, m, path, inst.Home)
 	home, ok := codexHome(ctx, inst.Home)
+	asking.Wait()
 	v := pass
 	if problem != "" || !ok {
 		v = warn
 	}
-	if problem != "" {
+	switch {
+	case problem != "":
 		text += ", " + problem
+	case authErr != nil:
+		v, text = warn, text+"; "+cantTellSignIn(authErr)
+	case !auth.SignedIn:
+		v, text = warn, text+"; not signed in: codex login signs it in"
+	default:
+		text += "; " + signedInWords(auth)
 	}
 	if hs, ok := codexInDaemon(m); ok && hs.Poll.SkippedEntries > 0 {
 		v, home = warn, home+"; "+unseenWords(hs.Poll.SkippedEntries)+": the daemon's log says why"
 	}
-	return []finding{{v, codex.ID, text + "; " + home}, checkCodexHooks(ctx, d, m, path, inst.Home)}
+	return []finding{{v, codex.ID, text + "; " + home}, hooks}
 }
 
 // codexInDaemon is what the running daemon says of Codex; false where none

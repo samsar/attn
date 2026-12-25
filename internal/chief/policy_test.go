@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -158,5 +160,36 @@ func TestPolicyRefuses(t *testing.T) {
 				t.Errorf("the refusal quotes the answer: %v", err)
 			}
 		})
+	}
+}
+
+// An errand's schema is one every harness takes: OpenAI wants each object to
+// need all of its properties and to allow no other.
+func TestErrandSchemasAreStrict(t *testing.T) {
+	var strict func(at string, s *jsonschema.Schema)
+	strict = func(at string, s *jsonschema.Schema) {
+		if s == nil {
+			return
+		}
+		strict(at+"[]", s.Items)
+		if s.Type != "object" {
+			return
+		}
+		if s.AdditionalProperties == nil || s.AdditionalProperties.Not == nil {
+			t.Errorf("%s allows other properties", at)
+		}
+		for name, p := range s.Properties {
+			if !slices.Contains(s.Required, name) {
+				t.Errorf("%s doesn't need %s", at, name)
+			}
+			strict(at+"."+name, p)
+		}
+	}
+	for name, schema := range map[string]string{"card": cardSchema, "compact": compactSchema, "handoff": handoffSchema} {
+		var s jsonschema.Schema
+		if err := json.Unmarshal([]byte(schema), &s); err != nil {
+			t.Fatal(err)
+		}
+		strict(name, &s)
 	}
 }

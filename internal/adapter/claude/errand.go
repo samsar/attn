@@ -75,6 +75,17 @@ func (a *Adapter) errandClaude() (string, error) {
 	return path, deskVersionOK(InstalledVersion(path))
 }
 
+// ErrandModel is the alias of the model errands of size run on, which follows
+// Claude's newest of that kind.
+func (*Adapter) ErrandModel(size harness.ErrandSize) string { return errandModel(size) }
+
+func errandModel(size harness.ErrandSize) string {
+	if size == harness.ErrandSmall {
+		return "haiku"
+	}
+	return "sonnet"
+}
+
 // Errand runs one errand with attn's claude, in the environment ErrandEnv
 // makes, with spec's packet on stdin.
 func (a *Adapter) Errand(ctx context.Context, spec harness.ErrandSpec) (harness.ErrandResult, error) {
@@ -115,7 +126,7 @@ func ErrandArgs(spec harness.ErrandSpec) []string {
 		"-p",
 		"--output-format", "json",
 		"--json-schema", string(spec.Schema),
-		"--model", spec.Model,
+		"--model", errandModel(spec.Size),
 		"--tools", "",
 		"--safe-mode",
 		"--strict-mcp-config",

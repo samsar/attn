@@ -186,6 +186,9 @@ func TestUsageIsOfTheAccountSignedIn(t *testing.T) {
 	w.signIn()
 	w.pass(usageEvery)
 	w.used("signed in anew", "none")
+	if got := w.a.SignedInSince(); !got.Equal(w.now) {
+		t.Errorf("signed in since %v, want %v", got, w.now)
+	}
 	th.uses("codex", 2, time.Hour)
 	w.pass(usageEvery)
 	w.used("used since", "cached +1m10s; codex primary 300m 2% 01-02T14:17:50")

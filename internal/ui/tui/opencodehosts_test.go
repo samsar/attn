@@ -328,18 +328,26 @@ func TestHostsOpenCode(t *testing.T) {
 	}
 }
 
-// The add's hooks row names OpenCode's plugin where this Mac has OpenCode
-// on, as its yes puts that in too.
-func TestAddHostNamesThePlugin(t *testing.T) {
-	const plugin = "attn's hooks in Claude's settings there, and its plugin in OpenCode, so each turn reaches the board at once"
-	for _, on := range []bool{false, true} {
+// The add's hooks row names OpenCode's plugin and Codex's hooks where this Mac
+// has them on, as its yes puts those in too.
+func TestAddHostNamesEachHarnesssHooks(t *testing.T) {
+	for _, tt := range []struct {
+		on   []string
+		want string
+	}{
+		{nil, "attn's hooks in Claude's settings there, so each turn"},
+		{[]string{model.HarnessOpenCode}, "attn's hooks in Claude's settings there, and its plugin in OpenCode, so each turn"},
+		{[]string{model.HarnessCodex}, "attn's hooks in Claude's settings there, and its hooks in Codex, so each turn"},
+		{[]string{model.HarnessOpenCode, model.HarnessCodex}, "attn's hooks in Claude's settings there, and its plugin in OpenCode and its hooks in Codex, so each turn"},
+	} {
 		m, _, _ := addModel(t, 80, 24)
-		if on {
-			m.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessClaude}, {ID: model.HarnessOpenCode}}
+		m.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessClaude}}
+		for _, id := range tt.on {
+			m.status.Harnesses = append(m.status.Harnesses, model.HarnessStatus{ID: id})
 		}
 		m, _ = pressCmd(t, m, "A")
-		if got := strings.Contains(formWords(m), plugin); got != on {
-			t.Errorf("OpenCode on %t: the add names its plugin %t:\n%s", on, got, formWords(m))
+		if !strings.Contains(formWords(m), tt.want) {
+			t.Errorf("with %q on, no %q in:\n%s", tt.on, tt.want, formWords(m))
 		}
 	}
 }

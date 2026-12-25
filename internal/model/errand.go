@@ -45,7 +45,8 @@ const (
 	// ErrandStale: you wrote the card after its packet read it, so the
 	// answer was dropped.
 	ErrandStale ErrandState = "stale"
-	// ErrandSkipped: errands were turned off before it answered.
+	// ErrandSkipped: errands were turned off before it answered, or it was
+	// refused for how its harness is set up or signed in (Unsent).
 	ErrandSkipped ErrandState = "skipped"
 )
 
@@ -102,9 +103,14 @@ type Errand struct {
 	EndedAt      time.Time   `json:"ended_at,omitzero"`
 }
 
-// ErrandsDay totals the local day's errands against the daily Cap,
-// including running ones so far; Memory and Compactions are memory's
-// errands among them, and its compactions.
+// Unsent reports whether e was skipped before its packet was sent, refused for
+// how its harness is set up or signed in, or stopped by then: it ran on no
+// model, so its record names none. It isn't counted among the day's.
+func (e Errand) Unsent() bool { return e.State == ErrandSkipped && e.Model == "" }
+
+// ErrandsDay totals the local day's errands against the daily Cap, including
+// running ones so far and leaving out those never sent (Unsent); Memory and
+// Compactions are memory's errands among them, and its compactions.
 type ErrandsDay struct {
 	Count        int     `json:"count"`
 	Cap          int     `json:"cap"`
@@ -126,12 +132,14 @@ type Stuck struct {
 
 // Errands is GET /v1/chief/errands: a page of errands, newest first
 // (Before reads the next, older page), with the day's totals, why errands
-// are paused or off, and the agents judged stuck.
+// are paused or off, why the last was refused where nothing has changed since,
+// and the agents judged stuck.
 type Errands struct {
 	Seq     uint64     `json:"seq"`
 	Today   ErrandsDay `json:"today"`
 	Paused  string     `json:"paused,omitempty"`
 	Off     string     `json:"off,omitempty"`
+	Refused string     `json:"refused,omitempty"`
 	Stuck   []Stuck    `json:"stuck"`
 	Errands []Errand   `json:"errands"`
 	Before  string     `json:"before,omitempty"`

@@ -264,6 +264,12 @@ type memoryRunner struct {
 
 func startMemoryRunner(t *testing.T, agents *fakeAgents, h *errandHarness) memoryRunner {
 	t.Helper()
+	return startKinds(t, agents, h, model.ErrandKinds{Memory: true})
+}
+
+// startKinds is startMemoryRunner with the errands of kinds on.
+func startKinds(t *testing.T, agents *fakeAgents, h *errandHarness, kinds model.ErrandKinds) memoryRunner {
+	t.Helper()
 	db := sqlitetest.Open(t)
 	mem := NewMemory(MemoryOptions{Store: db, Log: slog.New(slog.DiscardHandler)})
 	var watched atomic.Bool
@@ -271,7 +277,7 @@ func startMemoryRunner(t *testing.T, agents *fakeAgents, h *errandHarness) memor
 	d := New(Options{
 		Home: homeIn(t), Attn: "/opt/attn/bin/attn",
 		Harness: func(id string) (harness.Harness, bool) { return h, id == "claude" },
-		Setting: func() model.ChiefSetting { return model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}} },
+		Setting: func() model.ChiefSetting { return model.ChiefSetting{Errands: kinds} },
 	})
 	e := NewErrands(ErrandsOptions{Desk: d, Agents: agents, Memory: mem, Watch: watched.Store, Log: slog.New(slog.NewTextHandler(logs, nil))})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -330,7 +336,7 @@ func TestCompactorAfterTenMinutes(t *testing.T) {
 			t.Fatalf("%d compactions after 10 minutes", h.ran())
 		}
 		spec := h.specs[0]
-		if spec.Model != compactModel || spec.MaxBudgetUSD != compactBudgetUSD || !strings.Contains(string(spec.Packet), "older: alpha") {
+		if spec.Size != harness.ErrandSmall || spec.MaxBudgetUSD != compactBudgetUSD || !strings.Contains(string(spec.Packet), "older: alpha") {
 			t.Errorf("the run: %+v\n%s", spec, spec.Packet)
 		}
 		e := r.agents.only(t)
@@ -386,7 +392,7 @@ func TestHandoffWhenQuiet(t *testing.T) {
 			t.Errorf("the packet holds a secret or a tool's output:\n%s", pkt)
 		}
 		e := r.agents.only(t)
-		if e.Kind != model.ErrandHandoff || e.Why != model.ErrandQuiet || e.Made != 2 || e.Through != start.UnixMilli() || e.Model != handoffModel {
+		if e.Kind != model.ErrandHandoff || e.Why != model.ErrandQuiet || e.Made != 2 || e.Through != start.UnixMilli() || e.Model != "sonnet" {
 			t.Errorf("the errand: %+v", e)
 		}
 		notes, err := r.db.Notes(t.Context(), "", 0, 10)

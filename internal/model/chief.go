@@ -72,8 +72,11 @@ type Chief struct {
 	// while a starting one isn't listed by its harness yet.
 	Desk *Agent `json:"desk,omitempty"`
 	// Paused says why the chief's errands are on hold: the account past
-	// 80% of its 5h window ("5h at 83%") or 90% of its 7d, or the day's
-	// errand budget spent ("150 errands today").
+	// 80% of its 5h window ("5h at 83%") or 90% of another, or at a limit an
+	// errand ran into ("Codex's usage limit is reached, until 15:04"), or
+	// refused for how its harness is set up or signed in ("codex is signed out:
+	// codex login signs in; attn tries again at 15:04"), or the day's errand
+	// budget spent ("150 errands today").
 	Paused string `json:"paused,omitempty"`
 	// Lifecycle is absent while no desk runs.
 	Lifecycle *ChiefLifecycle `json:"lifecycle,omitempty"`

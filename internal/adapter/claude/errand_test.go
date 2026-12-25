@@ -22,7 +22,7 @@ func errandSpec() harness.ErrandSpec {
 		Prompt: "/Users/test/.attn/chief-config/claude/card-errand.md",
 		Schema: []byte(`{"type":"object"}`),
 		Packet: []byte("the card, its events and its transcript\n"),
-		Model:  "sonnet", MaxTurns: 3, MaxBudgetUSD: 0.3, Timeout: 2 * time.Minute,
+		Size:   harness.ErrandUsual, MaxTurns: 3, MaxBudgetUSD: 0.3, Timeout: 2 * time.Minute,
 	}
 }
 
@@ -75,6 +75,18 @@ func TestErrandArgsAreClaude2_1_304s(t *testing.T) {
 	}
 	if slices.ContainsFunc(got, func(a string) bool { return strings.Contains(a, string(spec.Packet[:10])) }) {
 		t.Error("the packet is on the command line")
+	}
+}
+
+// Each size of errand keeps the model it has always run on.
+func TestErrandModels(t *testing.T) {
+	for size, want := range map[harness.ErrandSize]string{harness.ErrandUsual: "sonnet", harness.ErrandSmall: "haiku"} {
+		spec := errandSpec()
+		spec.Size = size
+		args := ErrandArgs(spec)
+		if i := slices.Index(args, "--model"); i < 0 || args[i+1] != want || (*Adapter)(nil).ErrandModel(size) != want {
+			t.Errorf("a %s errand runs with %q, on %q; want %s", size, args, (*Adapter)(nil).ErrandModel(size), want)
+		}
 	}
 }
 

@@ -36,12 +36,13 @@ func newNodeCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "node",
 		Short: "Serve this machine's agents to attn on a Mac, over a stream",
-		Long: `A node serves the agents on its machine (its Claude sessions and attn's
-tmux) to attn on a Mac, whose config.yaml names the machine as a host. The
-Mac reaches it over ssh, where attn host add put attn in ~/.attn, or
-through the host's exec: command, either running attn node dial-stdio
-here; that starts attn node serve where none runs. They act on this home:
-ATTN_HOME, else ~/.attn, never one a daemon serves.`,
+		Long: `A node serves the agents on its machine (the sessions of Claude, and of
+OpenCode and Codex where the Mac takes them, and attn's tmux) to attn on
+a Mac, whose config.yaml names the machine as a host. The Mac reaches it
+over ssh, where attn host add put attn in ~/.attn, or through the host's
+exec: command, either running attn node dial-stdio here; that starts
+attn node serve where none runs. They act on this home: ATTN_HOME, else
+~/.attn, never one a daemon serves.`,
 		Args: cobra.NoArgs,
 	}
 	cmd.AddCommand(newNodeServeCmd(d), newNodeDialStdioCmd(d), newNodeInstallCmd(d), newNodeHooksCmd(d), newNodeDoctorCmd(d), newNodeSignInCmd(d))
@@ -204,14 +205,14 @@ is under its id; uninstall passes over one attn here doesn't know. It
 answers in JSON, and refuses on a Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.PersistentFlags().BoolVar(&claudeAlone, "claude", false, "Claude's hooks alone, not OpenCode's plugin")
+	cmd.PersistentFlags().BoolVar(&claudeAlone, "claude", false, "Claude's hooks alone, and any that --with names, not OpenCode's plugin")
 	cmd.PersistentFlags().StringArrayVar(&with, "with", nil, "another harness's hooks too, by its `id`")
 	for _, c := range []struct {
 		use, short string
 		do         func(context.Context, daemon.HooksOptions) (hostinstall.HookedAll, error)
 	}{
-		{"install", "Put attn's hooks in Claude's settings here, and its plugin in OpenCode", daemon.InstallHooks},
-		{"uninstall", "Take what attn put in Claude's settings and OpenCode here out", daemon.UninstallHooks},
+		{"install", "Put attn's hooks in Claude's settings here, its plugin in OpenCode, and what --with names", daemon.InstallHooks},
+		{"uninstall", "Take what attn put in Claude's settings, OpenCode and what --with names here out", daemon.UninstallHooks},
 		{"status", "Say how attn's hooks stand here, changing nothing", daemon.LookAtHooks},
 	} {
 		cmd.AddCommand(&cobra.Command{

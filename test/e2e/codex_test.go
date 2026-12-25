@@ -49,9 +49,9 @@ func readCodexHooks(dir string) (hooks codexHooks, trusted bool, err error) {
 
 // fakeCodex is Codex: its app-server on stdin, which says how its hooks stand,
 // what is used of its account's limits (codexLimits), and keeps each thread's
-// queue (answerQueue); otherwise a TUI or its
-// shared server, which does what the lines on hooksEnv's FIFO say, or on its own
-// where attn runs it (openHosted): open <thread> and close <thread>, whose lock
+// queue (answerQueue), or answers an errand of the chief's (answerCodexErrand);
+// otherwise a TUI or its shared server, which does what the lines on hooksEnv's
+// FIFO say, or on its own where attn runs it (openHosted): open <thread> and close <thread>, whose lock
 // file it holds between, hook <event> <json>, which runs what hooks.json has for
 // the event, where you trust it, as Codex does, begin <thread> <command> and end
 // <thread> <command>, the process of a command it runs, take <thread>, the first
@@ -69,6 +69,12 @@ func fakeCodex(args []string) int {
 	}
 	if slices.Equal(args, []string{"app-server"}) {
 		if err := answerAppServer(dir); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if len(args) > 1 && args[0] == "app-server" && args[1] == "-c" {
+		if err := answerCodexErrand(dir, args); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -361,20 +367,29 @@ func (c codexTest) write(t *testing.T, n int, lines ...string) {
 	}
 }
 
-func writeRollout(path string, lines ...string) error {
+// writeRollout adds lines to the rollout at path as Codex does, never emptying it:
+// attn can look at any moment.
+func writeRollout(path string, lines ...string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
 		return err
 	}
-	ordinal := strings.Count(string(b), "\n")
+	defer func() { err = errors.Join(err, f.Close()) }()
+	had, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	ordinal := strings.Count(string(had), "\n")
+	var b []byte
 	for i, line := range lines {
 		kind, payload, _ := strings.Cut(line, " ")
 		b = fmt.Appendf(b, `{"timestamp":%q,"ordinal":%d,"type":%q,"payload":%s}`+"\n", time.Now().UTC().Format(time.RFC3339Nano), ordinal+i, kind, payload)
 	}
-	return os.WriteFile(path, b, 0o600)
+	_, err = f.Write(b)
+	return err
 }
 
 // codexBegin is the first line of thread n's rollout, in dir; parent is a

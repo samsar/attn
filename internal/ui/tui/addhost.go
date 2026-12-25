@@ -417,11 +417,18 @@ func (m Model) hostFormBox(f hostForm) string {
 }
 
 // hooksWords says what an add's yes to hooks puts in there: OpenCode's plugin
-// too where this Mac has OpenCode on.
+// and Codex's hooks too, where this Mac has them on.
 func (m Model) hooksWords() string {
+	on, too := m.startHarnesses(model.HostLocal), []string(nil)
+	if slices.Contains(on, model.HarnessOpenCode) {
+		too = append(too, "its plugin in OpenCode")
+	}
+	if slices.Contains(on, model.HarnessCodex) {
+		too = append(too, "its hooks in Codex")
+	}
 	what := "attn's hooks in Claude's settings there"
-	if slices.Contains(m.startHarnesses(model.HostLocal), model.HarnessOpenCode) {
-		what += ", and its plugin in OpenCode"
+	if len(too) > 0 {
+		what += ", and " + strings.Join(too, " and ")
 	}
 	return what + ", so each turn reaches the board at once"
 }

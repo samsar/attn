@@ -287,7 +287,7 @@ func TestLoginUser(t *testing.T) {
 // node doctor; for a kind it doesn't know, nothing it might not do.
 func TestHostNote(t *testing.T) {
 	for kind, want := range map[model.HostKind]string{
-		model.HostKindSSH:     "attn doctor --host h also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, git, disk), over ssh.",
+		model.HostKindSSH:     "attn doctor --host h also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, Codex, git, disk), over ssh.",
 		model.HostKindExec:    "are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host h runs none there.",
 		model.HostKind("new"): "attn doctor --host h says how this Mac reaches it.",
 	} {

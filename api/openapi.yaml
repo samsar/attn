@@ -2518,9 +2518,11 @@ paths:
         daemon uses (its claude, its Claude home, its PATH): attn on PATH,
         Claude's hooks, the harnesses, claude and its sign-in (`claude auth
         status`, of which only whether and how), OpenCode and attn's plugin
-        where enabled, the daemon and the hook events reaching it, clients of
-        another build, config.yaml, tmux and attn's tmux server, the chief
-        of staff and its errands, and each host. The child writes nothing
+        where enabled, Codex, its sign-in (`codex login status`, likewise)
+        and attn's hooks in it where enabled, the daemon and the hook
+        events reaching it, clients of another build, config.yaml, tmux and
+        attn's tmux server, the chief of staff and its errands, and each
+        host. The child writes nothing
         and starts nothing; its reads of the daemon come back through this
         socket. It runs 12 s at most, its process group killed past that,
         and one at a time: a request while one runs waits for it, and one
@@ -3777,7 +3779,7 @@ components:
           $ref: "#/components/schemas/Agent"
         paused:
           type: string
-          description: "Why the chief's errands wait, while they do: its account past 80% of its 5h window (`5h at 83%`) or 90% of its 7d, or the day's errands spent (`150 errands today`). The board's top line says it beside the brand."
+          description: "Why the chief's errands wait, while they do: its account past 80% of its 5h window (`5h at 83%`) or 90% of its 7d, or at a usage limit that one ran into (`Codex's usage limit is reached, until 15:04`), or the day's errands spent (`150 errands today`). The chief's view says it, under its errands, and attn doctor."
         lifecycle:
           $ref: "#/components/schemas/ChiefLifecycle"
         memory:
@@ -4397,7 +4399,7 @@ components:
           format: int64
         cost_usd:
           type: number
-          description: The harness's own estimate of what they cost.
+          description: The harness's own estimate of what they cost; 0 where it names none, as Codex.
     Stuck:
       type: object
       required: [agent, title, why, at]
@@ -4463,7 +4465,7 @@ components:
           description: The tokens it read from the cache.
         cost_usd:
           type: number
-          description: Its harness's own estimate of its cost.
+          description: Its harness's own estimate of its cost; 0 where it names none, as Codex.
         turns:
           type: integer
         wrote:
@@ -5066,7 +5068,7 @@ components:
           description: "The chief's alone: why it would change each field you wrote, which its write proposes instead. Refused from you, 400."
     Facts:
       type: object
-      description: What an agent's current conversation says since you last looked, read with no model. `prs` is the pull requests it linked first since, as Claude Code's own records say, absent for a harness that records none (OpenCode).
+      description: What an agent's current conversation says since you last looked, read with no model. `prs` is the pull requests it linked first since, as Claude Code's own records say, absent for a harness that records none (OpenCode, Codex).
       required: [agent, session_id, tool_calls, files, commits]
       properties:
         agent:
@@ -5275,7 +5277,7 @@ components:
       description: |
         What an agent's live conversation has spent, its subagents' with
         it, as its harness records it: OpenCode's, summed from its
-        sessions. Absent for a harness that records none (Claude Code's,
+        sessions, and Codex's, from its transcripts, with no cost. Absent for a harness that records none (Claude Code's,
         whose tokens the stats count), and once the run has ended.
       required: [input, output, reasoning, cache_read, cache_write, cost_usd]
       properties:
@@ -5291,7 +5293,7 @@ components:
           type: integer
         cost_usd:
           type: number
-          description: The harness's estimate of their cost, in US dollars; 0 where it prices none (a free model).
+          description: The harness's estimate of their cost, in US dollars; 0 where it prices none (a free model, or Codex, which gives no cost).
     LimitWindow:
       type: object
       description: One window of a usage limit.
@@ -6509,7 +6511,7 @@ components:
               type: string
         harnesses:
           type: array
-          description: The harnesses the daemon runs, in its node's order (`claude`, then `opencode` where config.yaml enables it).
+          description: The harnesses the daemon runs, in its node's order (`claude`, then `opencode` and `codex`, each where config.yaml enables it).
           items:
             $ref: "#/components/schemas/HarnessStatus"
         tokens:
@@ -6542,7 +6544,7 @@ components:
           description: The file now at its build's path is the daemon's, a build having replaced it; another build otherwise.
     Poll:
       type: object
-      description: How the node's observations of a harness go, at the node's pace (Claude's `claude agents --json`, OpenCode's read of its database).
+      description: How the node's observations of a harness go, at the node's pace (Claude's `claude agents --json`, OpenCode's read of its database, Codex's of its processes and transcripts).
       required: [interval_ms, duration_ms, consecutive_failures, skipped_entries, ignored_entries]
       properties:
         interval_ms:
@@ -6571,12 +6573,12 @@ components:
           description: Sessions in the last poll attn doesn't show (Claude's other kinds, print and SDK sessions; OpenCode's no TUI shows).
     Hooks:
       type: object
-      description: How a harness's hooks are reaching attn (Claude's command hooks; OpenCode's events, passed on by attn's plugin).
+      description: How a harness's hooks are reaching attn (Claude's and Codex's command hooks; OpenCode's events, passed on by attn's plugin).
       required: [installed, events, from_spool, unreadable, quiet, unmatched]
       properties:
         installed:
           type: boolean
-          description: The harness runs attn's hooks (Claude's user settings run them, and don't turn hooks off; OpenCode's config holds attn's plugin).
+          description: The harness runs attn's hooks (Claude's user settings run them, and don't turn hooks off; OpenCode's config holds attn's plugin; Codex says that you trust them).
         waiting:
           type: string
           description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `installed` is false until then. Absent for any other.
@@ -6645,10 +6647,10 @@ components:
       properties:
         id:
           type: string
-          description: Its id (`claude`, `opencode`), as attn.db, config.yaml and the agents name it.
+          description: Its id (`claude`, `opencode`, `codex`), as attn.db, config.yaml and the agents name it.
         name:
           type: string
-          description: The name attn gives it (`Claude Code`, `OpenCode`).
+          description: The name attn gives it (`Claude Code`, `OpenCode`, `Codex`).
         default:
           type: boolean
           description: "A run starts on it where none is asked for (`POST /v1/runs`), as config.yaml's `harnesses: default:` says, else attn's own (`claude`)."

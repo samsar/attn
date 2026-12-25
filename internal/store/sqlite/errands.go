@@ -117,7 +117,7 @@ func (d *DB) ErrandsSince(ctx context.Context, since time.Time) (model.ErrandsDa
 	var day model.ErrandsDay
 	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE kind <> 'card'), COUNT(*) FILTER (WHERE kind = 'compact'),
 		COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cached), 0), COALESCE(SUM(cost_usd), 0)
-		FROM errands WHERE started_at >= ?`, ms(since)).
+		FROM errands WHERE started_at >= ? AND NOT (state = 'skipped' AND model = '')`, ms(since)).
 		Scan(&day.Count, &day.Memory, &day.Compactions, &day.TokensIn, &day.TokensOut, &day.TokensCached, &day.CostUSD)
 	if err != nil {
 		return model.ErrandsDay{}, fmt.Errorf("count the chief's errands: %w", err)

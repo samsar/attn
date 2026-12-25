@@ -868,6 +868,55 @@ func TestChiefErrands(t *testing.T) {
 	}
 }
 
+// A refusal's reason can be read to its end, on as many lines as it takes, in the
+// pause it brings and after it.
+func TestChiefErrandsRefused(t *testing.T) {
+	const why = "codex is set to another provider than OpenAI (model_provider in its config.toml), and attn runs errands on a ChatGPT plan alone"
+	for _, tt := range []struct{ paused, want string }{
+		{why + "; attn tries again at 15:04", "paused: " + why + "; attn tries again at 15:04; they run again once it lifts"},
+		{"", "the last one was refused: " + why + "; the next one due tries again"},
+	} {
+		m, _ := errandsModel(t, model.Errands{Paused: tt.paused, Refused: why, Today: model.ErrandsDay{Cap: 150}}, 80, 24)
+		head := m.errandsHead(60)
+		if got := strings.Join(strings.Fields(ansi.Strip(strings.Join(head[1:], " "))), " "); got != tt.want {
+			t.Errorf("the head says %q, want %q", got, tt.want)
+		}
+		for _, line := range head {
+			if w := lipgloss.Width(line); w > 60 {
+				t.Errorf("a line of %d cells: %q", w, ansi.Strip(line))
+			}
+		}
+	}
+}
+
+// With the errands on Codex, and on at all, the view says who gets what they read.
+func TestChiefErrandsGoTo(t *testing.T) {
+	const words = "on Codex: what they read, Claude agents' text included, goes to OpenAI"
+	for _, tt := range []struct {
+		harness, off string
+		says         bool
+	}{{"codex", "", true}, {"codex", "chief: errands: turns them on", false}, {"claude", "", false}} {
+		c := chiefOf(nil, false)
+		c.Harness = tt.harness
+		m, api, _ := chiefModel(t, c, 80, 24)
+		e := model.Errands{Off: tt.off, Paused: "5h at 83%", Today: model.ErrandsDay{Cap: 150}}
+		api.errands = e
+		m, _ = m.openChief()
+		m = send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, errands: &errandsMsg{errands: e}, at: testNow})
+		if body := ansi.Strip(m.chiefBody(76, 20)); strings.Contains(body, words) != tt.says {
+			t.Errorf("on %s, off %q: says who gets it is not %v:\n%s", tt.harness, tt.off, tt.says, body)
+		}
+	}
+}
+
+// Errands of a harness that names no cost aren't shown as costing nothing.
+func TestErrandsWithNoCostNamed(t *testing.T) {
+	m, _ := errandsModel(t, model.Errands{Today: model.ErrandsDay{Count: 3, Cap: 150, TokensIn: 12_000, TokensOut: 900}}, 120, 32)
+	if head := ansi.Strip(m.errandsHead(116)[0]); !strings.HasSuffix(head, "3 of 150 today · 12.0k in · 900 out · 0 cached") {
+		t.Errorf("the head: %q", head)
+	}
+}
+
 // The chief view's golden frames with errands.
 func TestChiefErrandsGolden(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 32}} {

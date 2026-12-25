@@ -149,6 +149,33 @@ func TestErrandsRoundTrip(t *testing.T) {
 	}
 }
 
+// A refused errand is kept, and isn't among the day's.
+func TestErrandRefused(t *testing.T) {
+	db := openTest(t, migrations.FS).DB
+	ctx := t.Context()
+	putAgent(t, db, agent("a-000000000001"))
+	refused := errand("e-000000000001", "a-000000000001", t0)
+	refused.State, refused.Model, refused.Detail = model.ErrandSkipped, "", "codex is signed out: codex login signs in"
+	if err := db.Write(ctx, func(tx store.Tx) error { return tx.PutErrand(refused) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Errands(ctx, "", time.Time{}, 10); err != nil || len(got) != 1 || !got[0].Unsent() || got[0].Detail != refused.Detail {
+		t.Errorf("kept: %+v, %v; want %+v", got, err, refused)
+	}
+	if day, err := db.ErrandsSince(ctx, t0); err != nil || day != (model.ErrandsDay{}) {
+		t.Errorf("the day: %+v, %v; want none", day, err)
+	}
+	// One stopped as it ran on a model is counted.
+	stopped := errand("e-000000000002", "a-000000000001", t0)
+	stopped.State, stopped.Detail = model.ErrandSkipped, "chief: off stopped it"
+	if err := db.Write(ctx, func(tx store.Tx) error { return tx.PutErrand(stopped) }); err != nil {
+		t.Fatal(err)
+	}
+	if day, err := db.ErrandsSince(ctx, t0); err != nil || day.Count != 1 {
+		t.Errorf("the day with one stopped: %+v, %v; want it counted", day, err)
+	}
+}
+
 // equalErrand reports whether a and b match, comparing their times as
 // times.
 func equalErrand(a, b model.Errand) bool {

@@ -31,8 +31,8 @@ import (
 // per agent per errandEvery, errandsAtOnce in all, never for the chief,
 // an archived agent, or one with no conversation (state.ErrandAgents).
 // Budgets: errandsADay per local day, and a pause while the chief's
-// account is past pauseFiveHour of its 5h window or pauseSevenDay of its
-// 7d. chief: off or errands: off stops them at once, killing those running.
+// account is past pauseFiveHour of its 5h window or pauseLonger of its 7d,
+// or of one of another length. chief: off or errands: off stops them at once, killing those running.
 
 const (
 	errandQuiet   = 90 * time.Second
@@ -40,12 +40,12 @@ const (
 	errandsAtOnce = 2
 	errandsADay   = 150
 	pauseFiveHour = 80
-	pauseSevenDay = 90
-	// The run: Sonnet; one turn to answer plus two for the harness to retry
-	// an answer that broke the schema; a budget a few times an errand's
-	// estimate (under 10k tokens read, 1k written); its process group killed
-	// past errandTimeout.
-	errandModel     = "sonnet"
+	pauseLonger   = 90
+	// The run: a usual model (Sonnet on Claude); one turn to answer plus two
+	// for the harness to retry an answer that broke the schema; a budget a few
+	// times an errand's estimate (under 10k tokens read, 1k written); its
+	// process group killed past errandTimeout.
+	errandSize      = harness.ErrandUsual
 	errandMaxTurns  = 3
 	errandBudgetUSD = 0.30
 	errandTimeout   = 120 * time.Second
@@ -178,6 +178,10 @@ type Errands struct {
 	paused, off  string
 	watching     bool
 	cardsPending bool
+	// holds are what errands ran into that the others wait for, by harness, and
+	// setting config.yaml's for the chief at the last look.
+	holds   map[string]hold
+	setting model.ChiefSetting
 	// reading reports that the tripwires are reading the running turns.
 	reading bool
 
@@ -222,7 +226,7 @@ func NewErrands(opts ErrandsOptions) *Errands {
 	return &Errands{
 		opts: opts, kick: make(chan struct{}, 1),
 		last: map[string]lastErrand{}, news: map[string]seenNews{}, opened: map[string]bool{},
-		turns: map[string]*turnWatch{}, running: map[string]context.CancelFunc{},
+		turns: map[string]*turnWatch{}, running: map[string]context.CancelFunc{}, holds: map[string]hold{},
 	}
 }
 
@@ -246,8 +250,8 @@ func (e *Errands) Opened(id string) {
 }
 
 // Paused returns why errands wait, or "": the account past 80% of its 5h
-// window ("5h at 83%") or 90% of its 7d, or the day's budget spent ("150
-// errands today").
+// window ("5h at 83%") or 90% of its 7d or any other, or what an errand ran into
+// (hold), or the day's budget spent ("150 errands today").
 func (e *Errands) Paused() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -305,6 +309,7 @@ func (e *Errands) step(ctx context.Context) time.Duration {
 	if !e.load(now) {
 		return idleWait
 	}
+	e.reset()
 	run, refused := e.opts.Desk.errandsOf()
 	if refused != nil {
 		e.stopAll(firstLine(refused))
@@ -323,9 +328,10 @@ func (e *Errands) step(ctx context.Context) time.Duration {
 		wait = min(wait, e.startMemory(ctx, run, now))
 	}
 	e.mu.Lock()
-	// Fresh usage can lift the pause, but nothing lifts the daily cap before
-	// midnight: past it, only running errands keep the node watching.
-	e.watch(((e.cardsPending && e.cardRoom(kinds)) || (e.memPending && e.memRoom())) || e.atOnce() > 0)
+	// Fresh usage can lift the pause, but not the daily cap, before midnight, nor
+	// a refusal: then only running errands keep the node watching.
+	due := (e.cardsPending && e.cardRoom(kinds)) || (e.memPending && e.memRoom())
+	e.watch(due && !e.refusing() || e.atOnce() > 0)
 	e.mu.Unlock()
 	if kinds.Cards {
 		e.readTurns(ctx, agents, now)
@@ -359,7 +365,7 @@ func (e *Errands) startDue(ctx context.Context, run harness.Errands, agents []st
 	e.cardsPending = pending
 	var start []due
 	for _, d := range ready {
-		if paused != "" || e.atOnce() >= errandsAtOnce || !e.cardRoom(kinds) {
+		if paused != "" || e.atOnce() >= e.allowed() || !e.cardRoom(kinds) {
 			break
 		}
 		start = append(start, d)
@@ -585,8 +591,8 @@ func since(records []model.Record, at time.Time) []model.Record {
 }
 
 // pauseOf returns why errands wait now, or "": a window of the chief's
-// account's main limit past its mark, else the daily budget spent. Callers
-// hold mu.
+// account's main limit past its mark, else what an errand ran into, else the
+// daily budget spent. Callers hold mu.
 func (e *Errands) pauseOf() string {
 	for _, a := range e.opts.Agents.Usage().Accounts {
 		if a.Harness != e.opts.Desk.Harness() || len(a.Limits) == 0 {
@@ -598,23 +604,24 @@ func (e *Errands) pauseOf() string {
 			}
 		}
 	}
+	if id := e.opts.Desk.Harness(); e.held(id) {
+		return e.holds[id].words()
+	}
 	if e.count >= errandsADay {
 		return fmt.Sprintf("%d errands today", errandsADay)
 	}
 	return ""
 }
 
-// pastMark reports whether w is past the mark errands pause at: windows of
-// other lengths than a 5h and a 7d one have none.
+// pastMark reports whether w is past the mark errands pause at: a plan can have
+// a month's window alone, and an account can go on past any, on credits.
 func pastMark(w model.LimitWindow) bool {
-	used, ok := w.Used()
-	switch w.Minutes {
-	case model.FiveHourMinutes:
-		return ok && used > pauseFiveHour
-	case model.SevenDayMinutes:
-		return ok && used > pauseSevenDay
+	mark := pauseLonger
+	if w.Minutes == model.FiveHourMinutes {
+		mark = pauseFiveHour
 	}
-	return false
+	used, ok := w.Used()
+	return ok && used > float64(mark)
 }
 
 // dueAt returns the errands due now, in start order (tripwires, then
@@ -683,13 +690,24 @@ func (e *Errands) begin(d due, now time.Time) {
 	}
 }
 
-// unbegin restores d's agent's last errand to before d, which chief: off
-// stopped, so its trigger re-arms once the chief is back on, as for one a
-// daemon left running.
+// unbegin puts d's agent back to before d, which chief: off stopped or which
+// ran into what the others now wait for, so that what started it does so once
+// more when the chief is back on or they run again, as for one a daemon left
+// running: its news, your opening it, or the tripwire, if its turn hasn't ended.
+// d still counts as running, so none of the agent's began since; and a trip is
+// the first thing its next one is for, so none comes between.
 func (e *Errands) unbegin(d due) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.last[d.agent.Agent.ID] = d.prev
+	id := d.agent.Agent.ID
+	e.last[id] = d.prev
+	if d.why == model.ErrandOpened {
+		e.opened[id] = true
+	}
+	if t := e.turns[id]; d.trip != nil && t != nil && t.start.Equal(d.agent.Agent.Since) {
+		delete(t.tripped, d.trip.Rule)
+		t.trip = d.trip
+	}
 }
 
 // startErrand runs d's errand on run until it ends or is stopped.
@@ -755,7 +773,7 @@ func (e *Errands) notify() {
 func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 	a := d.agent.Agent
 	rec := model.Errand{
-		ID: newErrandID(), Agent: a.ID, Kind: model.ErrandCard, Why: d.why, Through: d.agent.News, Model: errandModel,
+		ID: newErrandID(), Agent: a.ID, Kind: model.ErrandCard, Why: d.why, Through: d.agent.News, Model: run.ErrandModel(errandSize),
 		State: model.ErrandRunning, StartedAt: e.opts.Now(),
 	}
 	if d.trip != nil {
@@ -773,6 +791,9 @@ func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 	e.notify()
 	e.answer(ctx, run, d, card, &rec)
 	switch off := e.Off(); {
+	case (rec.State == model.ErrandFailed || rec.Unsent()) && e.heldNow(run):
+		// Its agent's errand runs once the others do.
+		e.unbegin(d)
 	case rec.State != model.ErrandRunning:
 	case off != "" || !e.opts.Desk.Errands().Cards:
 		rec.State, rec.Detail = model.ErrandSkipped, e.stoppedBy(off)
@@ -784,7 +805,7 @@ func (e *Errands) runErrand(ctx context.Context, run harness.Errands, d due) {
 	if err := e.opts.Agents.RecordErrand(rec); err != nil {
 		e.opts.Log.Warn("attn couldn't record how an errand ended", "errand", rec.ID, "agent", a.ID, "err", err)
 	}
-	e.logEnd(rec)
+	e.logEnd(run, rec)
 	e.notify()
 }
 
@@ -824,9 +845,9 @@ func (e *Errands) answer(ctx context.Context, run harness.Errands, d due, card m
 	}
 	res, err := run.Errand(ctx, harness.ErrandSpec{
 		Dir: dir, Prompt: prompt, Schema: []byte(cardSchema), Packet: []byte(pkt),
-		Model: errandModel, MaxTurns: errandMaxTurns, MaxBudgetUSD: errandBudgetUSD, Timeout: runTimeout(),
+		Size: errandSize, MaxTurns: errandMaxTurns, MaxBudgetUSD: errandBudgetUSD, Timeout: runTimeout(),
 	})
-	if !took(ctx, rec, res, err) {
+	if !e.took(ctx, run, rec, res, err) {
 		return
 	}
 	t, err := policy(res.Output, card, does(d.agent.Agent))
@@ -895,21 +916,32 @@ func ended(subtype string) string {
 	return fmt.Sprintf("its run failed (%s)", cmp.Or(subtype, "no reason given"))
 }
 
-// logEnd logs how rec ended: its numbers and attn's words, never its
-// agent's title or words, nor what it wrote.
-func (e *Errands) logEnd(rec model.Errand) {
-	attrs := []any{"errand", rec.ID, "agent", rec.Agent, "why", rec.Why, "state", rec.State, "turns", rec.Turns,
+// logEnd logs how rec, run on run, ended: its numbers and attn's words, never
+// its agent's title or words, nor what it wrote.
+func (e *Errands) logEnd(run harness.Errands, rec model.Errand) {
+	attrs := []any{"errand", rec.ID, "agent", rec.Agent, "why", rec.Why, "state", rec.State, "harness", idOf(run), "model", rec.Model, "turns", rec.Turns,
 		"tokens_in", rec.TokensIn, "tokens_out", rec.TokensOut, "tokens_cached", rec.TokensCached, "cost_usd", rec.CostUSD,
 		"wrote", len(rec.Wrote), "yours", len(rec.Yours), "scrubbed", rec.Scrubbed, "verdict", rec.Verdict,
 		"took", rec.EndedAt.Sub(rec.StartedAt).Round(time.Millisecond)}
 	if rec.Tripwire != "" {
 		attrs = append(attrs, "tripwire", rec.Tripwire)
 	}
-	if rec.State == model.ErrandFailed {
+	switch {
+	case rec.State == model.ErrandFailed:
 		e.opts.Log.Warn("an errand failed", append(attrs, "detail", rec.Detail)...)
-		return
+	case rec.Unsent():
+		e.opts.Log.Warn("an errand wasn't sent", append(attrs, "detail", rec.Detail)...)
+	default:
+		e.opts.Log.Info("an errand ended", attrs...)
 	}
-	e.opts.Log.Info("an errand ended", attrs...)
+}
+
+// idOf is the id of run's harness, "" for one that has none.
+func idOf(run harness.Errands) string {
+	if h, ok := run.(harness.Harness); ok {
+		return h.ID()
+	}
+	return ""
 }
 
 // contextTokens returns how many tokens a's context holds, 0 if unknown.

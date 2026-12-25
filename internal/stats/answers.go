@@ -187,7 +187,7 @@ func (s *Service) Chief(ctx context.Context, sq model.StatsQuery) (model.ChiefSt
 	out := model.ChiefStats{
 		StatsHead: s.head(q, more, coveredBy(c), []string{
 			"There are no card errands from before the chief's first one; after 30 days, attn keeps only their daily roll-up.",
-			"cost_usd is Claude's own estimate at API prices, not what a plan charges.",
+			"cost_usd is Claude's own estimate at API prices, not what a plan charges; errands on Codex add nothing to it, since Codex names no cost.",
 			"proposals counts those made in the range by kind, from attn's records of the last 30 days; older ones aren't kept.",
 			"desk is the tokens of the desk's own conversations, as their responses' records give them.",
 		}),

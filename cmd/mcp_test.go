@@ -199,3 +199,16 @@ func TestMCPWithoutADaemon(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, c.stdout.String(), c.stderr.String())
 	}
 }
+
+// The help says how to give attn to each client it names.
+func TestMCPHelpNamesEachClient(t *testing.T) {
+	c := &testCLI{t: t}
+	if code := c.run("mcp", "--help"); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	for _, says := range []string{"claude mcp add attn -- /path/to/attn mcp\n", `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`, "codex mcp add attn -- /path/to/attn mcp\n"} {
+		if !strings.Contains(c.stdout.String(), says) {
+			t.Errorf("no %q in:\n%s", says, c.stdout.String())
+		}
+	}
+}

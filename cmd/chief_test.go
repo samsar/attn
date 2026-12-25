@@ -178,7 +178,7 @@ func TestChiefRefused(t *testing.T) {
 		why  string
 	}{
 		{"off", &deskHarness{}, model.ChiefSetting{Off: true}, "config.yaml says chief: off"},
-		{"another harness", &deskHarness{}, model.ChiefSetting{Harness: "opencode"}, `attn has no harness "opencode"`},
+		{"another harness", &deskHarness{}, model.ChiefSetting{Harness: "opencode"}, "attn doesn't run OpenCode"},
 		{"Claude too old", &deskHarness{tooOld: "the chief needs Claude Code 2.1.304 or later, and this is 2.1.300"}, model.ChiefSetting{}, "2.1.304 or later"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

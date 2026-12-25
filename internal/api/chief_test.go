@@ -361,7 +361,7 @@ func TestStartChiefRefused(t *testing.T) {
 		why    string
 	}{
 		{"chief: off", model.ChiefSetting{Off: true}, "", "config.yaml says chief: off"},
-		{"another harness", model.ChiefSetting{Harness: "opencode"}, "", `attn has no harness "opencode"`},
+		{"another harness", model.ChiefSetting{Harness: "opencode"}, "", "attn doesn't run OpenCode"},
 		{"Claude too old", model.ChiefSetting{}, "the chief needs Claude Code 2.1.304 or later", "2.1.304 or later"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

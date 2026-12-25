@@ -17,7 +17,24 @@ import (
 
 const codexOn = "harnesses:\n  codex:\n    enabled: true\n"
 
-// codexCLI is a CLI that runs Codex, with a codex on PATH and a home for it.
+// codexSaying writes at path a codex that says said of its sign-in, as codex
+// login status does, exiting with code; its provider needs an account.
+func codexSaying(t *testing.T, path, said string, code int) {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+"login status") echo '%s' >&2; exit %d ;;
+app-server) read -r l; echo '{"id":1,"result":{}}'; read -r l; read -r l; echo '{"id":2,"result":{"requiresOpenaiAuth":true}}'; read -r l ;;
+*) exit 9 ;;
+esac
+`, said, code)
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// codexCLI is a CLI that runs Codex, with a codex on PATH, signed in, and a
+// home for it.
 func codexCLI(t *testing.T) (c *testCLI, codexHome string) {
 	t.Helper()
 	c, _ = harnessCLI(t, codexOn)
@@ -28,9 +45,7 @@ func codexCLI(t *testing.T) (c *testCLI, codexHome string) {
 		t.Fatal(err)
 	}
 	c.onPath["codex"] = filepath.Join(dir, "codex")
-	if err := os.WriteFile(c.onPath["codex"], nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	codexSaying(t, c.onPath["codex"], "Logged in using ChatGPT", 0)
 	return c, codexHome
 }
 
@@ -60,8 +75,8 @@ func installCodexHooks(t *testing.T, codexHome string) {
 	}
 }
 
-// doctor says which codex attn finds, whether it can read its sessions, and
-// whether Codex runs attn's hooks, which Codex alone knows.
+// doctor says which codex attn finds, whether it is signed in, whether attn can
+// read its sessions, and whether Codex runs attn's hooks, which Codex alone knows.
 func TestDoctorOnCodex(t *testing.T) {
 	heard := func(events, quiet int) model.Status {
 		return model.Status{Harnesses: []model.HarnessStatus{{ID: "codex", Hooks: model.Hooks{Installed: true, Events: events, Quiet: quiet}}}}
@@ -79,13 +94,13 @@ func TestDoctorOnCodex(t *testing.T) {
 		hooks string // likewise; "" for none
 	}{
 		{"as you start with it", func(*testing.T, *testCLI, string) {}, model.Status{},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! not installed in HOME/hooks.json: attn install hooks adds them; " + noHooks},
 		{"all well", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
 			writeRollout(t, codexHome, 1, true)
 		}, heard(3, 1),
-			"! CODEX (PATH), Codex 0.180.0; no index of Codex's threads that attn can read: there is no state_5.sqlite in HOME, so attn reads each transcript instead: 1 session",
+			"! CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no index of Codex's threads that attn can read: there is no state_5.sqlite in HOME, so attn reads each transcript instead: 1 session",
 			"✓ installed in HOME/hooks.json, and Codex runs them"},
 		{"transcripts of another form", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
@@ -93,34 +108,34 @@ func TestDoctorOnCodex(t *testing.T) {
 				writeRollout(t, codexHome, n, n < 4)
 			}
 		}, heard(0, 0),
-			"! CODEX (PATH), Codex 0.180.0; 3 of the 5 newest transcripts in HOME can't be read, or aren't of a form this attn knows, so it can't tell what their sessions do",
+			"! CODEX (PATH), Codex 0.180.0; signed in (chatgpt); 3 of the 5 newest transcripts in HOME can't be read, or aren't of a form this attn knows, so it can't tell what their sessions do",
 			"✓ installed in HOME/hooks.json, and Codex runs them"},
 		{"never heard from", trusted, heard(0, 2),
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! installed in HOME/hooks.json, and Codex says it runs them, but none has reached attn, though 2 sessions began a turn: close each session and open it again"},
 		{"the daemon can't ask", trusted, model.Status{Harnesses: []model.HarnessStatus{{ID: "codex", Hooks: model.Hooks{Unsure: "attn finds no codex"}}}},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! installed in HOME/hooks.json, and Codex runs them, but the running daemon can't tell: attn finds no codex"},
 		{"some the daemon can't see", trusted, model.Status{Harnesses: []model.HarnessStatus{{ID: "codex", Hooks: model.Hooks{Installed: true}, Poll: model.Poll{SkippedEntries: 2}}}},
-			"! CODEX (PATH), Codex 0.180.0; no sessions in HOME yet; attn can't see 2 of its processes or sessions: the daemon's log says why",
+			"! CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet; attn can't see 2 of its processes or sessions: the daemon's log says why",
 			"✓ installed in HOME/hooks.json, and Codex runs them"},
 		{"waiting for you", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
 			c.codexHooks = codex.HooksUntrusted
 		}, model.Status{},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! attn's hooks in it wait for you: run codex, then /hooks, and trust attn's (HOME/hooks.json); " + noHooks},
 		{"turned off", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
 			c.codexHooks = codex.HooksOff
 		}, model.Status{},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! installed in HOME/hooks.json, and Codex lists none of them: its config, or your organization's, turns such hooks off; " + noHooks},
 		{"no answer", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
 			c.codexSays = errors.New("it didn't answer")
 		}, model.Status{},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! installed in HOME/hooks.json; doctor couldn't learn whether Codex runs them: it didn't answer"},
 		{"an event's hook gone", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
@@ -129,7 +144,7 @@ func TestDoctorOnCodex(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, model.Status{},
-			"✓ CODEX (PATH), Codex 0.180.0; no sessions in HOME yet",
+			"✓ CODEX (PATH), Codex 0.180.0; signed in (chatgpt); no sessions in HOME yet",
 			"! installed in HOME/hooks.json for 1 of 12 events: attn install hooks adds the others"},
 		{"no codex", func(t *testing.T, c *testCLI, codexHome string) {
 			trusted(t, c, codexHome)
@@ -138,6 +153,18 @@ func TestDoctorOnCodex(t *testing.T) {
 			"! codex isn't on your PATH, so attn can't tell which version is installed, or ask it whether it runs attn's hooks; " +
 				"set ATTN_CODEX_BIN to its path, or give it in config.yaml (harnesses: codex: path:); no sessions in HOME yet",
 			"! installed in HOME/hooks.json; doctor finds no codex to ask whether it runs them"},
+		{"signed out", func(t *testing.T, c *testCLI, codexHome string) {
+			trusted(t, c, codexHome)
+			codexSaying(t, c.onPath["codex"], "Not logged in", 1)
+		}, model.Status{},
+			"! CODEX (PATH), Codex 0.180.0; not signed in: codex login signs it in; no sessions in HOME yet",
+			"✓ installed in HOME/hooks.json, and Codex runs them"},
+		{"a sign-in attn can't read", func(t *testing.T, c *testCLI, codexHome string) {
+			trusted(t, c, codexHome)
+			codexSaying(t, c.onPath["codex"], "Error loading configuration: sk-planted", 1)
+		}, model.Status{},
+			"! CODEX (PATH), Codex 0.180.0; attn can't tell whether it is signed in: codex login status exited with status 1; no sessions in HOME yet",
+			"✓ installed in HOME/hooks.json, and Codex runs them"},
 		{"no home", func(t *testing.T, _ *testCLI, codexHome string) {
 			if err := os.Remove(codexHome); err != nil {
 				t.Fatal(err)

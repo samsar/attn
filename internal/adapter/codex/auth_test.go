@@ -111,6 +111,26 @@ func TestAuthWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// One that ends while attn still writes to it is told of by how it ended, not by
+// the pipe it left. What attn says first is more than a pipe holds here, so that
+// it can't all be written before.
+func TestAnAppServerThatDiesAsAttnWritesToIt(t *testing.T) {
+	for _, tt := range []struct{ does, want string }{
+		{"exit 0", "codex app-server didn't start"},
+		{"exit 3", "codex app-server didn't start: exit status 3"},
+	} {
+		path := filepath.Join(t.TempDir(), "codex")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+tt.does+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		asked := request{hello: strings.Repeat(" ", 1<<20), method: "account/read", params: "{}"}
+		err := askServer(t.Context(), harness.Asking{Path: path, Env: []string{"PATH=/usr/bin:/bin"}}, asked, nil)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("%s: %v, want %q", tt.does, err, tt.want)
+		}
+	}
+}
+
 // An app-server that ends, or is ended, with no answer is told of in one line,
 // for the doctor's and for the question before a sign-in.
 func TestAuthOfAnAppServerThatDies(t *testing.T) {

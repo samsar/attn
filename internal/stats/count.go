@@ -365,6 +365,9 @@ func (c *counter) numbers(id string, at time.Time) Numbers {
 }
 
 func (c *counter) errand(e model.Errand) {
+	if e.Unsent() {
+		return // it sent nothing, and the day doesn't count it either
+	}
 	n := c.numbers(e.Agent, e.StartedAt)
 	if n == nil {
 		return

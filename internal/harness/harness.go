@@ -598,30 +598,89 @@ type DeskFile struct {
 }
 
 // Errands is a harness that runs the chief of staff's errands: one headless
-// run that reads a packet on stdin and answers in JSON by a schema, with no
-// tools, MCP servers, hooks or user settings, saving no session, and
-// bounded in turns, spend and time.
+// run that reads a packet and answers in JSON by a schema. The packet is text
+// of your agents, which nobody has looked over and which may try to give the
+// model orders, so an adapter provides all of this or runs no errands:
+//   - No tools. The model is offered none, by an allowlist and not by a list of
+//     things turned off: no commands, files, network, MCP servers or subagents,
+//     and nothing of the user's (instructions, skills, plugins, hooks, settings).
+//     Where a harness might ignore being asked for that, it says so itself
+//     before it gets the packet. A run that asks to do something is ended.
+//   - Caps. MaxTurns requests to the model, MaxBudgetUSD where the harness can
+//     hold to a budget (elsewhere attn's count of errands a day is the only
+//     one), and Timeout for the whole run, whose process group is killed then,
+//     and as ctx ends, with nothing left behind. What it prints is read up to a
+//     bound.
+//   - Privacy. The packet reaches the provider the user's own sign-in is of, and
+//     nobody else: where the harness says that it is set to send what it asks to
+//     another, a gateway say, the adapter refuses. It goes on stdin, never on a
+//     command line, which ps shows to anyone on the machine, and never into a log,
+//     an error or a file. No session is saved. No API key or token of the
+//     environment is used, which would be billed instead of the user's plan, and
+//     no sign-in is begun. The run is marked as attn's own (ATTN_INTERNAL=1), and
+//     is on no board.
+//   - A failure that says why, in attn's words and none of the run's: see Errand.
 type Errands interface {
 	// CanRunErrands returns nil when the installed harness can run errands,
 	// otherwise a *NoDesk (version too old or unknown) or an error wrapping
-	// node.ErrCantStart when it isn't installed.
+	// node.ErrCantStart when it isn't installed. It is asked every few seconds,
+	// so it runs nothing.
 	CanRunErrands() error
+	// ErrandModel is the model an errand of size is asked to run on, as the
+	// harness names it; "" where that is chosen as it runs, from what the account
+	// has. The result names it then, beside an error too once it is chosen.
+	ErrandModel(size ErrandSize) string
 	// Errand runs spec. An error means no result came (failed to start, exited
-	// without a readable result, timed out or exceeded its output cap); errors
-	// name no path and nothing the run wrote. A result with Failed set is the
-	// harness's own failure, such as running out of turns or budget.
+	// without a readable result, timed out or exceeded its output cap). Its words
+	// are shown and logged as they are, so it names no path and nothing the run
+	// wrote, and says what to do where the user can do something. The result
+	// beside it still says what the run used, where that is known. A result with
+	// Failed set is the harness's own failure, such as running out of turns or
+	// budget. An answer that isn't JSON is a failure too, never an Output:
+	// whether one keeps to the schema, the chief checks. Where the harness says
+	// that the account's usage limit is reached, so does the result (Limited), and
+	// where the next errand would be refused too, that it is (Refused).
 	Errand(ctx context.Context, spec ErrandSpec) (ErrandResult, error)
 }
 
-// ErrandSpec is one errand, run in Dir with the system prompt file Prompt.
-// Packet goes on stdin, never the command line, which ps shows to anyone on
-// the machine.
+// SignIns is a harness whose account can change while attn runs, and that can
+// tell without running anything: a usage limit that errands ran into is the
+// account's.
+type SignIns interface {
+	// SignedInSince is when the account signed in may last have changed, zero
+	// where nothing says.
+	SignedInSince() time.Time
+}
+
+// Setups is a harness that can tell, without running anything, that it may be set
+// up otherwise than when an errand was refused for that (ErrandResult.Refused).
+type Setups interface {
+	// SetUp stands for the harness as it is set up now: its version, its settings
+	// and its sign-in. It is another once one of them changed, and says nothing of
+	// what is in the last two.
+	SetUp() string
+}
+
+// ErrandSize is how capable a model an errand needs. Each harness has names of
+// its own for those.
+type ErrandSize string
+
+const (
+	// ErrandSmall is for the smallest work, as merging a few lines.
+	ErrandSmall ErrandSize = "small"
+	// ErrandUsual is for reading an agent's work, or a conversation, and saying
+	// what matters in it.
+	ErrandUsual ErrandSize = "usual"
+)
+
+// ErrandSpec is one errand, run in Dir, an empty folder, with the system prompt
+// in the file Prompt.
 type ErrandSpec struct {
 	Dir          string
 	Prompt       string
 	Schema       []byte
 	Packet       []byte
-	Model        string
+	Size         ErrandSize
 	MaxTurns     int
 	MaxBudgetUSD float64
 	Timeout      time.Duration
@@ -633,9 +692,21 @@ type ErrandSpec struct {
 // doesn't say. Output is the JSON the schema asked for. The run's other
 // output is never kept.
 type ErrandResult struct {
-	Subtype      string
-	Model        string
-	Failed       bool
+	Subtype string
+	Model   string
+	Failed  bool
+	// Limited: it failed since the account's usage limit is reached, as another
+	// would. The harness's errands wait for Resets, which is zero where nothing
+	// says when that is, though not longer than a few hours (internal/chief).
+	Limited bool
+	Resets  time.Time
+	// Refused: it failed for how the harness is set up or signed in, signed out
+	// say, as another would. The harness's errands wait then as for a limit,
+	// until that may have changed (Setups, SignIns), or for an hour at most.
+	Refused bool
+	// Unsent, beside Refused: its packet was never sent, so it isn't counted
+	// among the errands of the day.
+	Unsent       bool
 	Turns        int
 	CostUSD      float64
 	TokensIn     int64

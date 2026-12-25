@@ -224,10 +224,22 @@ func TestErrandsFinding(t *testing.T) {
 		{"off, the desk running", model.Errands{Off: "chief: errands: turns them on", Today: today}, true, finding{warn, "errands", "off: chief: errands: turns them on"}},
 		{"off, no desk", model.Errands{Off: "chief: errands: turns them on", Today: today}, false, finding{pass, "errands", "off: chief: errands: turns them on"}},
 		{"paused", model.Errands{Paused: "5h at 83%", Today: today}, true, finding{warn, "errands", "paused: 5h at 83%; 12 of 150 today"}},
+		{"refused, and paused for it", model.Errands{Paused: "codex is signed out: codex login signs in; attn tries again at 15:04", Refused: "codex is signed out: codex login signs in", Today: today}, true,
+			finding{warn, "errands", "paused: codex is signed out: codex login signs in; attn tries again at 15:04; 12 of 150 today"}},
+		{"refused, its pause over", model.Errands{Refused: "codex is signed out: codex login signs in", Today: today}, true,
+			finding{warn, "errands", "the last one was refused: codex is signed out: codex login signs in; the next one due tries again; 12 of 150 today"}},
 		{"on", model.Errands{Today: today}, true, finding{pass, "errands", "on: 12 of 150 today"}},
 	} {
-		if got := errandsFinding(tt.e, tt.deskRuns); got != tt.want {
+		if got := errandsFinding(model.Chief{Harness: "claude", Running: tt.deskRuns}, tt.e); got != tt.want {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
+		}
+		// On Codex it says, unless they are off, who gets what they read.
+		want := tt.want
+		if tt.e.Off == "" {
+			want.text += "; on Codex: what they read, Claude agents' text included, goes to OpenAI"
+		}
+		if got := errandsFinding(model.Chief{Harness: "codex", Running: tt.deskRuns}, tt.e); got != want {
+			t.Errorf("on Codex, %s: %+v, want %+v", tt.name, got, want)
 		}
 	}
 }

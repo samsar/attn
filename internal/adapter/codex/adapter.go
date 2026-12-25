@@ -45,6 +45,7 @@ var (
 	_ harness.Transcripts = (*Adapter)(nil)
 	_ harness.Tokens      = (*Adapter)(nil)
 	_ harness.Metered     = (*Adapter)(nil)
+	_ harness.SignIns     = (*Adapter)(nil)
 	_ harness.Refreshes   = (*Adapter)(nil)
 	_ harness.Homed       = (*Adapter)(nil)
 	_ harness.Arguments   = (*Adapter)(nil)

@@ -52,7 +52,11 @@ beginning a new desk on it. The first time, Claude asks whether to trust the
 desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
 later, and config.yaml's chief: off stops it starting (one running runs
 on until you end it, /exit in the desk). attn attach chief opens the one
-running.`,
+running.
+
+The desk runs on Claude alone yet. With chief: {harness: codex} the
+chief's errands run on Codex, and the desk doesn't start until you take
+that out.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return openChief(cmd.Context(), d, fresh)

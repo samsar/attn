@@ -18,12 +18,13 @@ import (
 )
 
 // Memory's errands, one at a time, within the day's errands and the
-// pause: the compactor, which merges the summaries due on Haiku, and the
-// handoff, which reads the desk's conversation from where the last one
-// stopped, on Sonnet, and writes what should outlast it as notes. Both are
-// booked to the desk's agent. A handoff runs when the desk has been quiet
-// errandQuiet after a turn, at most one per handoffEvery, and before a new
-// desk begins (HandOff); so a shift change usually finds nothing left.
+// pause: the compactor, which merges the summaries due on a small model
+// (Haiku on Claude), and the handoff, which reads the desk's conversation from
+// where the last one stopped, on a usual one (Sonnet), and writes what should
+// outlast it as notes. Both are booked to the desk's agent. A handoff runs when
+// the desk has been quiet errandQuiet after a turn, at most one per
+// handoffEvery, and before a new desk begins (HandOff); so a shift change
+// usually finds nothing left.
 
 const (
 	// memoryShare is memory's errands a day: card errands stop at the rest
@@ -41,7 +42,7 @@ const (
 	compactRefused     = 3
 	compactBackoff     = 10 * time.Minute
 	compactBackoffMost = 2 * time.Hour
-	compactModel       = "haiku"
+	compactSize        = harness.ErrandSmall
 	compactMaxTurns    = 3
 	compactBudgetUSD   = 0.05
 	// handoffQuiet is how long the desk is at its prompt after a turn before
@@ -55,7 +56,7 @@ const (
 	handoffWakeLines = 32
 	// handoffPages bounds the transcript pages a handoff reads back.
 	handoffPages     = 40
-	handoffModel     = "sonnet"
+	handoffSize      = harness.ErrandUsual
 	handoffMaxTurns  = 3
 	handoffBudgetUSD = 0.30
 )
@@ -76,10 +77,12 @@ var (
 	ErrHandoffBusy = errors.New("another of memory's errands runs")
 )
 
-// memRun is memory's errand running: its kind and its cancel.
+// memRun is memory's errand running: its kind, its cancel, and when the last
+// handoff before it began.
 type memRun struct {
-	kind   model.ErrandKind
-	cancel context.CancelFunc
+	kind        model.ErrandKind
+	cancel      context.CancelFunc
+	lastHandoff time.Time
 }
 
 // memRoom reports whether memory's share of the day and the day's errands
@@ -112,7 +115,7 @@ func (e *Errands) startMemory(ctx context.Context, run harness.Errands, now time
 		waits = fmt.Sprintf("%d of memory's errands today, its share: it goes on tomorrow", memoryShare)
 	}
 	e.memWaits, e.memPending = waits, quiet || compact
-	ready := e.mem == nil && e.atOnce() < errandsAtOnce && e.paused == "" && e.memRoom()
+	ready := e.mem == nil && e.atOnce() < e.allowed() && e.paused == "" && e.memRoom()
 	var kind model.ErrandKind
 	switch {
 	case !ready || !hasDesk:
@@ -126,7 +129,7 @@ func (e *Errands) startMemory(ctx context.Context, run harness.Errands, now time
 		return wait
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	e.mem = &memRun{kind: kind, cancel: cancel}
+	e.mem = &memRun{kind: kind, cancel: cancel, lastHandoff: e.lastHandoff}
 	if kind == model.ErrandHandoff {
 		// One try per handoffEvery, however it goes, so a desk attn can't read
 		// is never tried at every step.
@@ -281,7 +284,7 @@ func (e *Errands) HandOff(ctx context.Context) (model.Handoff, string, error) {
 	}
 	e.mu.Lock()
 	switch waits := e.shiftWaits(); {
-	case e.mem != nil, e.atOnce() >= errandsAtOnce:
+	case e.mem != nil, e.atOnce() >= e.allowed():
 		e.mu.Unlock()
 		return "", "", ErrHandoffBusy
 	case waits != "":
@@ -289,7 +292,7 @@ func (e *Errands) HandOff(ctx context.Context) (model.Handoff, string, error) {
 		return "", waits, ErrHandoffWaits
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	e.mem = &memRun{kind: model.ErrandHandoff, cancel: cancel}
+	e.mem = &memRun{kind: model.ErrandHandoff, cancel: cancel, lastHandoff: e.lastHandoff}
 	e.mu.Unlock()
 	defer e.memEnded(cancel)
 	h, why := e.handOffAll(ctx, run, desk, model.ErrandShift)
@@ -326,7 +329,7 @@ func (e *Errands) handOffAll(ctx context.Context, run harness.Errands, d DeskNow
 		case ctx.Err() != nil && rec.State != model.ErrandDone:
 			_, words := e.cutShort()
 			return model.HandoffSkipped, words
-		case rec.State == model.ErrandFailed && why == model.ErrandShift && !retried:
+		case rec.State == model.ErrandFailed && why == model.ErrandShift && !retried && !e.heldNow(run):
 			retried = true
 			continue
 		case rec.State == model.ErrandFailed, rec.State == model.ErrandSkipped:
@@ -366,11 +369,11 @@ func (e *Errands) handoffOnce(ctx context.Context, run harness.Errands, d DeskNo
 	}
 	pkt, last, more := e.handoffPacket(ctx, unread)
 	handed := store.Handed{Run: d.Row.Run, At: last.at, ID: last.id}
-	rec := e.beginMemory(d.Agent.ID, model.ErrandHandoff, why, handoffModel, handed.At.UnixMilli())
+	rec := e.beginMemory(d.Agent.ID, model.ErrandHandoff, why, run.ErrandModel(handoffSize), handed.At.UnixMilli())
 	if rec.ID == "" {
 		return model.Errand{State: model.ErrandFailed, Detail: "attn couldn't record it"}, false, store.Handed{}
 	}
-	defer e.endMemory(&rec)
+	defer e.endMemory(run, &rec)
 	text, scrubbed := Scrub(pkt)
 	rec.Scrubbed = scrubbed
 	dir, prompt, err := e.opts.Desk.prepareErrand(handoffPromptFile, handoffPrompt)
@@ -380,9 +383,9 @@ func (e *Errands) handoffOnce(ctx context.Context, run harness.Errands, d DeskNo
 	}
 	res, err := run.Errand(ctx, harness.ErrandSpec{
 		Dir: dir, Prompt: prompt, Schema: []byte(handoffSchema), Packet: []byte(text),
-		Model: handoffModel, MaxTurns: handoffMaxTurns, MaxBudgetUSD: handoffBudgetUSD, Timeout: runTimeout(),
+		Size: handoffSize, MaxTurns: handoffMaxTurns, MaxBudgetUSD: handoffBudgetUSD, Timeout: runTimeout(),
 	})
-	if !took(ctx, &rec, res, err) {
+	if !e.took(ctx, run, &rec, res, err) {
 		return rec, false, store.Handed{}
 	}
 	notes, err := handoffPolicy(res.Output, unread.folders)
@@ -409,21 +412,31 @@ func (e *Errands) handoffOnce(ctx context.Context, run harness.Errands, d DeskNo
 
 // took fills rec in from an errand's run, and reports whether its answer
 // is there to take; otherwise rec says why not, or stays running where ctx
-// ended first.
-func took(ctx context.Context, rec *model.Errand, res harness.ErrandResult, err error) bool {
+// ended first. What it ran into that the others would too is noted, for them to
+// wait, and one whose packet was never sent isn't counted.
+func (e *Errands) took(ctx context.Context, run harness.Errands, rec *model.Errand, res harness.ErrandResult, err error) bool {
+	why := ""
+	switch {
+	case err != nil:
+		why = firstLine(err)
+	case res.Failed:
+		why = ended(res.Subtype)
+	case len(res.Output) == 0:
+		why = "it gave no answer"
+	}
+	e.note(run, res, rec.StartedAt, why)
 	rec.TokensIn, rec.TokensOut, rec.TokensCached, rec.CostUSD, rec.Turns = res.TokensIn, res.TokensOut, res.TokensCached, res.CostUSD, res.Turns
 	rec.Model = cmp.Or(res.Model, rec.Model)
 	switch {
 	case ctx.Err() != nil:
 		return false
-	case err != nil:
-		rec.State, rec.Detail = model.ErrandFailed, firstLine(err)
-	case res.Failed:
-		rec.State, rec.Detail = model.ErrandFailed, ended(res.Subtype)
-	case len(res.Output) == 0:
-		rec.State, rec.Detail = model.ErrandFailed, "it gave no answer"
-	default:
+	case why == "":
 		return true
+	case res.Refused && res.Unsent:
+		rec.State, rec.Model, rec.Detail = model.ErrandSkipped, "", why
+		e.uncount(*rec, e.heldNow(run))
+	default:
+		rec.State, rec.Detail = model.ErrandFailed, why
 	}
 	return false
 }
@@ -453,9 +466,9 @@ func (e *Errands) beginMemory(agent string, kind model.ErrandKind, why model.Err
 	return rec
 }
 
-// endMemory records how memory's errand ended: still running means it was
-// cut short (cutShort).
-func (e *Errands) endMemory(rec *model.Errand) {
+// endMemory records how memory's errand, run on run, ended: still running means
+// it was cut short (cutShort).
+func (e *Errands) endMemory(run harness.Errands, rec *model.Errand) {
 	if rec.State == model.ErrandRunning {
 		rec.State, rec.Detail = e.cutShort()
 	}
@@ -463,12 +476,15 @@ func (e *Errands) endMemory(rec *model.Errand) {
 	if err := e.opts.Agents.RecordErrand(*rec); err != nil {
 		e.opts.Log.Warn("attn couldn't record how one of memory's errands ended", "errand", rec.ID, "err", err)
 	}
-	attrs := []any{"errand", rec.ID, "kind", rec.Kind, "why", rec.Why, "state", rec.State, "model", rec.Model, "turns", rec.Turns,
+	attrs := []any{"errand", rec.ID, "kind", rec.Kind, "why", rec.Why, "state", rec.State, "harness", idOf(run), "model", rec.Model, "turns", rec.Turns,
 		"tokens_in", rec.TokensIn, "tokens_out", rec.TokensOut, "tokens_cached", rec.TokensCached, "cost_usd", rec.CostUSD,
 		"made", rec.Made, "scrubbed", rec.Scrubbed, "took", rec.EndedAt.Sub(rec.StartedAt).Round(time.Millisecond)}
-	if rec.State == model.ErrandFailed {
+	switch {
+	case rec.State == model.ErrandFailed:
 		e.opts.Log.Warn("one of memory's errands failed", append(attrs, "detail", rec.Detail)...)
-	} else {
+	case rec.Unsent():
+		e.opts.Log.Warn("one of memory's errands wasn't sent", append(attrs, "detail", rec.Detail)...)
+	default:
 		e.opts.Log.Info("one of memory's errands ended", attrs...)
 	}
 	e.notify()
@@ -608,12 +624,12 @@ func (e *Errands) compact(ctx context.Context, run harness.Errands, agent string
 		e.backOff(false)
 		return
 	}
-	rec := e.beginMemory(agent, model.ErrandCompact, model.ErrandDue, compactModel, int64(len(batch)+len(alone)))
+	rec := e.beginMemory(agent, model.ErrandCompact, model.ErrandDue, run.ErrandModel(compactSize), int64(len(batch)+len(alone)))
 	if rec.ID == "" {
 		e.backOff(false)
 		return
 	}
-	defer e.endMemory(&rec)
+	defer e.endMemory(run, &rec)
 	now := e.opts.Now()
 	var merges []store.Merge
 	for _, n := range alone {
@@ -624,7 +640,10 @@ func (e *Errands) compact(ctx context.Context, run harness.Errands, agent string
 		var ok bool
 		ok, merges, refused = e.compactRun(ctx, run, batch, merges, &rec)
 		if !ok {
-			e.backOff(false)
+			if !e.heldNow(run) {
+				// Else it waits as every errand does, and goes on as they do.
+				e.backOff(false)
+			}
 			if len(merges) == 0 {
 				return
 			}
@@ -660,9 +679,9 @@ func (e *Errands) compactRun(ctx context.Context, run harness.Errands, batch []s
 	}
 	res, err := run.Errand(ctx, harness.ErrandSpec{
 		Dir: dir, Prompt: prompt, Schema: []byte(compactSchema), Packet: []byte(pkt),
-		Model: compactModel, MaxTurns: compactMaxTurns, MaxBudgetUSD: compactBudgetUSD, Timeout: runTimeout(),
+		Size: compactSize, MaxTurns: compactMaxTurns, MaxBudgetUSD: compactBudgetUSD, Timeout: runTimeout(),
 	})
-	if !took(ctx, rec, res, err) {
+	if !e.took(ctx, run, rec, res, err) {
 		return false, merges, nil
 	}
 	lines, err := compactPolicy(res.Output, batch)
@@ -674,13 +693,15 @@ func (e *Errands) compactRun(ctx context.Context, run harness.Errands, batch []s
 	}
 	var refused []store.Merge
 	now := e.opts.Now()
+	// A summary with no model counts as merged by attn alone.
+	by := cmp.Or(rec.Model, e.opts.Desk.Harness())
 	for i, n := range batch {
 		text, ok := lines[i]
 		if !ok {
 			refused = append(refused, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen})
 			continue
 		}
-		merges = append(merges, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen, Text: text, Model: rec.Model, At: now})
+		merges = append(merges, store.Merge{Scope: n.Scope, Node: n.Node, Gen: n.Gen, Text: text, Model: by, At: now})
 	}
 	return true, merges, refused
 }

@@ -156,6 +156,14 @@ func signedInAt(auth fs.FileInfo, was, now time.Time) time.Time {
 	return now
 }
 
+// SignedInSince is when the account signed in here may last have changed, as of
+// the last look at its usage.
+func (a *Adapter) SignedInSince() time.Time {
+	a.meter.mu.Lock()
+	defer a.meter.mu.Unlock()
+	return a.meter.seen.since
+}
+
 // holds is the account's usage at now. An answer of OpenAI's names every limit
 // there is, so what was written before it counts for nothing. Callers hold mu.
 func (m *metering) holds(now time.Time) harness.Usage {

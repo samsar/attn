@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute) // the test ends it long before
 		os.Exit(0)
 	default:
+		if errand, ok := strings.CutPrefix(mode, errandMode); ok {
+			os.Exit(fakeErrand(errand))
+		}
 		os.Exit(fakeAppServer(mode))
 	}
 	os.Exit(m.Run())

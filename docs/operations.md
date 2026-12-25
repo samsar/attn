@@ -2,7 +2,7 @@
 
 How to install, run, configure and troubleshoot attn. For the screens and keys, see [ui.md](ui.md); for how the pieces fit together, [architecture.md](architecture.md).
 
-attn is a daemon and its clients: the board (`attn`), the CLI, and the hooks it installs in Claude Code. The daemon watches your Claude sessions, keeps what you set about them in `~/.attn/attn.db`, and serves the board over a unix socket.
+attn is a daemon and its clients: the board (`attn`), the CLI, and the hooks it installs in Claude Code, and in OpenCode and Codex where you turn them on. The daemon watches your agents' sessions, keeps what you set about them in `~/.attn/attn.db`, and serves the board over a unix socket.
 
 ## Install and first run
 
@@ -29,7 +29,7 @@ attn doctor
 - **Put attn on your PATH first.** `attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, so no session's PATH can choose another attn. A link in a directory already on your PATH (`~/.local/bin`, `~/bin`) is where to put it; if you move attn later, run `attn install hooks` again. Avoid directories another tool regenerates, such as asdf's shims.
 - **`attn install hooks`** refuses unless the `attn` on your PATH is the one you run it with.
 - **`attn doctor`** checks that attn on your PATH is this one, that every hook is installed and not turned off, that `claude` and tmux are found and Claude is signed in, whether the daemon runs, and how hook events reach it; with the daemon running, also the chief of staff, its errands and each host. It changes nothing (on Linux it may unpack attn's own tmux into attn's home), never starts the daemon, and exits 1 when something is broken. "What `attn doctor` says", under Troubleshooting, says what each line means. `attn doctor --json` answers the same in JSON, within 9 s (a check still waiting by then says so), and exits 0 once it has.
-- **Without hooks** attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
+- **Without hooks** attn still works: it looks at Claude every few seconds instead of hearing from it as things happen. OpenCode needs attn's plugin, and Codex its hooks to say when it waits for your approval.
 
 ## The daemon
 
@@ -41,7 +41,7 @@ attn doctor
 - **At login:** `attn daemon install` (below).
 - **Not from the board.** An open board that loses the daemon says so and keeps retrying, but never starts one. Reopen the board, or run any command, to start it.
 - **Database first.** The daemon opens `attn.db`, migrating it when this attn's schema is newer (after a backup), binds the socket, finishes its first poll (6 s at most) and serves. A database from a newer attn is refused untouched.
-- **A clean environment.** The daemon drops Claude's session variables (`CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `CLAUDE_CODE_*`) from its own environment and from every `claude` it runs, except `CLAUDE_CODE_CUSTOM_OAUTH_URL` and `CLAUDE_CODE_OAUTH_CLIENT_ID`.
+- **A clean environment.** The daemon drops Claude's session variables (`CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `CLAUDE_CODE_*`) from its own environment and from every `claude` it runs, except `CLAUDE_CODE_CUSTOM_OAUTH_URL` and `CLAUDE_CODE_OAUTH_CLIENT_ID`. It drops the variables that tie a process to a session of OpenCode or Codex too.
 
 ### Stop and restart
 
@@ -59,10 +59,10 @@ Agents attn hosts run on in attn's tmux through a stop or restart. The next daem
 
 `attn daemon install` hands the daemon to a per-user launchd agent, which starts it at every login and again if it crashes (at most every 10 s).
 
-- **What it writes:** `~/Library/LaunchAgents/com.github.samsar.attn.daemon.plist` (another home gets the label plus 8 hex digits of its path). The plist runs this `attn daemon` and sets `ATTN_HOME`, `CLAUDE_CONFIG_DIR` when you set it, OpenCode's own variables you set (`OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the XDG folders) where it is on, and `ATTN_CLAUDE_BIN` to the `claude` your shell finds, unless `config.yaml` names one. launchd's own PATH wouldn't find `claude` in `~/.local/bin`.
+- **What it writes:** `~/Library/LaunchAgents/com.github.samsar.attn.daemon.plist` (another home gets the label plus 8 hex digits of its path). The plist runs this `attn daemon` and sets `ATTN_HOME`, `CLAUDE_CONFIG_DIR` when you set it, OpenCode's own variables you set (`OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the XDG folders) and Codex's `CODEX_HOME` where each is on, and `ATTN_CLAUDE_BIN` to the `claude` your shell finds, unless `config.yaml` names one. launchd's own PATH wouldn't find `claude` in `~/.local/bin`.
 - **The handover.** A daemon already running is stopped first, so launchd's is the only one.
 - **What it refuses:** running as root, an `attn` in a temporary place (a `go run` build), Linux, and an ssh session with no desktop login.
-- **Run it again** after moving the `attn` binary or `claude`, or changing `CLAUDE_CONFIG_DIR` or OpenCode's variables.
+- **Run it again** after moving the `attn` binary or `claude`, or changing `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or OpenCode's variables.
 - **A daemon that exits 0** (stopped, or refusing to start for a cause only you can fix) stays down until the next login or the next attn command.
 - **Undo it:** `attn daemon uninstall` unloads the agent, which stops its daemon, and removes the plist.
 
@@ -105,7 +105,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, which transcripts attn keeps a copy of, and whether attn asked for a star |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
-| `backups/` | Copies of `attn.db`, and of Claude's `settings.json` before each hook install or uninstall |
+| `backups/` | Copies of `attn.db`, and of Claude's `settings.json` and Codex's `hooks.json` before each hook install or uninstall |
 | `spool/hooks.jsonl` | Hook events the daemon didn't take at once (it was down or busy), up to 4 MiB. Read and removed at every poll |
 | `replies.json` | The replies attn put on Codex's queue and waits on, never their text (see Replies) |
 | `hangups.json` | The Codexes attn is closing the terminal of, and the processes each had begun, for the next daemon to end should this one die in between, or for attn to end later where its tmux was slow to close it |
@@ -180,7 +180,7 @@ hosts:
 | `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, starts, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
 | `harnesses: antigravity: enabled:` | `true`, `false` | `false` | Shows the Antigravity sessions you start on the board (see Antigravity) |
 | `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn asks for its version and, on a Mac, for what is used of your limits. `ATTN_AGY_BIN` wins |
-| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
+| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `harness:` is where both run, `harnesses: default:` without it: the desk on `claude` alone, the errands on `claude` or `codex` (see Errands on Codex). `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
 | `transcripts: keep:` | `all`, `board`, `off` | `all` | Whose transcripts attn copies before Claude deletes them: every agent's, those of agents on the board, or nobody's, which deletes the copies there are within the hour (see Transcripts Claude deletes) |
@@ -190,7 +190,7 @@ hosts:
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
 - **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after changing them.
-- **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that name a Claude session. It can read any other secret there, so configure a command you trust.
+- **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that tie a process to one agent session. It can read any other secret there, so configure a command you trust.
 - **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first; only a `transcripts:` with no problem of its own still applies), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
 
 ## Hooks
@@ -203,7 +203,8 @@ hosts:
 - **Cost:** about 10–13 ms a hook. The first hook after a fresh build takes about half a second more while macOS checks the binary.
 - **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.
 - **Quiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
-- **Uninstall:** `attn uninstall hooks` removes every attn hook and nothing else: the file is back byte for byte as before, with whatever else changed since. On success it also removes the `backups/settings-*.json` copies attn kept, since they can hold secrets from the file's `env` block.
+- **In OpenCode and Codex,** where they are on, the same command puts attn's plugin in OpenCode, and twelve hooks in Codex's `hooks.json`, which Codex runs once you trust them (see each).
+- **Uninstall:** `attn uninstall hooks` removes every attn hook and nothing else: the file is back byte for byte as before, with whatever else changed since. On success it also removes the `backups/settings-*.json` and `backups/hooks-*.json` copies attn kept, since they can hold secrets from the file's `env` block.
 
 ## Hosted agents
 
@@ -224,9 +225,9 @@ attn attach a-1234567890ab        # open it here; ctrl+\ gives the terminal back
 
 ### Recovery after a restart
 
-When attn's tmux server is gone (your Mac restarted, or the server was killed), attn resumes every agent it hosted: `claude --resume <session>` in its folder, with the arguments it was started with, as the same agent, detached. It does this as the daemon starts, once its poll of Claude works, or within a poll when the server dies under a running daemon.
+When attn's tmux server is gone (your Mac restarted, or the server was killed), attn resumes every agent it hosted: `claude --resume <session>`, `opencode --session <id>` or `codex resume <id>` in its folder, with the arguments it was started with, as the same agent, detached. It does this as the daemon starts, once its poll of Claude works, or within a poll when the server dies under a running daemon.
 
-- **Arguments:** a resume carries the arguments `attn new` gave, but never a positional prompt or anything after `--`, nor `--continue`, `--resume`, `--session-id`, `--fork-session`, `--worktree`, `--prefill` or `--bg`. Options such as `--system-prompt`, `--settings` and `--mcp-config` are kept, since a resume needs them to reproduce the session.
+- **Arguments:** a Claude's resume (for the others, see each) carries the arguments `attn new` gave, but never a positional prompt or anything after `--`, nor `--continue`, `--resume`, `--session-id`, `--fork-session`, `--worktree`, `--prefill` or `--bg`. Options such as `--system-prompt`, `--settings` and `--mcp-config` are kept, since a resume needs them to reproduce the session.
 - **Environment:** your login shell's (`$SHELL -l -i -c`, 5 s at most), not the shell's you ran `attn new` from. Put what agents need in your profile.
 - **A conversation that never began** (no message sent) is started again afresh under the same id.
 - **The card** says `resuming it in attn's tmux`, then `resumed after a restart`, or `its turn was cut short` for one that was mid-turn (say `go on` to it).
@@ -338,7 +339,7 @@ On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the 
 - **A host that asks for a login** (a password, your key's passphrase, a one-time code) says `needs you: ssh can't log in to dev@vm.example by itself (…): attn host login vm asks you`. `attn host login vm` runs ssh there in your terminal, where ssh asks you itself; `attn host login vm --ssh <destination>` does it for a host you are about to add. attn never reads, keeps or logs what you type. Its later calls share that login for as long as the connection holds, the daemon's too, which connects at once. A key whose passphrase you type goes to that terminal's ssh agent, unless your ssh config says otherwise (`AddKeysToAgent`), and attn logs in by itself from then on where its daemon uses the same agent: the one `SSH_AUTH_SOCK` named as the daemon started. `IdentityAgent` in your ssh config, naming an agent's socket, has both use it. A host that takes a password or a code needs you again once the connection drops. On the board, `N` in Hosts does it. Not for an exec host, or an exe.dev VM that isn't running.
 - **A host ssh offers too many keys** (`Too many authentication failures`: your agent holds more than it allows) says so. Set `IdentitiesOnly yes`, and `IdentityFile` for the key it takes, for it in your ssh config; or, where it takes a password, `attn host login vm --no-keys` offers none, so it asks you. `N` in Hosts does the latter by itself.
 - **What it puts there:** `~/.attn` (0700): the build, pushed gzipped and checked by its SHA-256 there, in `builds/<16 hex>/`, `bin/attn` linking to it, the node's own state, and `node/install.json`. Nothing outside `~/.attn` but lingering, if you say yes. It refuses a `~/.attn` that isn't attn's, another OS or architecture, too little room, a node another host already reaches, and a node another attn put there (`attn host take` makes it this Mac's). Run again, it puts right what it finds wrong.
-- **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. Either way it starts in your login shell's PATH and `CLAUDE_CONFIG_DIR`, as a terminal there gets them, not the ssh session's, which misses what `~/.bashrc` sets after it returns early for a command ssh runs. It takes the first tmux 3.5 or later on that PATH, else attn's own (below). With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
+- **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. Either way it starts in your login shell's PATH, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and OpenCode's variables, as a terminal there gets them, not the ssh session's, which misses what `~/.bashrc` sets after it returns early for a command ssh runs. It takes the first tmux 3.5 or later on that PATH, else attn's own (below). With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
 - **Upgrades are automatic:** after a `brew upgrade attn` or a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
 - **A login it can't make** (a password, a passphrase or a code wanted, an unknown or changed host key) says `needs you` and is asked again every 15 minutes, or as soon as `attn host login` logs in. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks; for one that changed, `attn host key <name>`.
 - **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session, but waits, 15 s at most, for one of an agent that attn is just ending. `--forget` takes the host off this Mac alone.
@@ -354,7 +355,7 @@ On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the 
 - **Offline,** a host ends nothing: its agents show as unknown until it is back. The daemon redials after 1 s, backing off to a minute.
 - **Nothing is lost:** the node logs each change on its own disk (`node/log`, up to 16 MiB not yet read by the Mac) and the Mac replays it once the stream is back. What the Mac couldn't read shows as a gap.
 - **One attn per node:** a node follows the first attn that reads its log; until one does, it is the attn's that put it there. `attn host take` releases an ssh host's; on another, on the host: `kill $(cat ~/.attn/node.pid)`, then `rm -r ~/.attn/node/log`.
-- **On another host:** agents attn started there are entered, replied to and resumed as this Mac's (see Agents on a host). Moves into attn and restarts onto a new Claude work on this Mac's agents alone, and an exec host's agents can't be entered: run `attn attach <run id>` in its home.
+- **On another host:** agents attn started there are entered, replied to and resumed as this Mac's (see Agents on a host). Moves into attn and restarts onto a new version work on this Mac's agents alone, and an exec host's agents can't be entered: run `attn attach <run id>` in its home.
 - **Hooks on an exec host:** run `attn install hooks` there, with the node's home.
 
 On the host, `attn node dial-stdio` writes one line, `attn dial-stdio`, starts `attn node serve` when none runs, then carries the stream. `attn node serve` serves `node.sock` (no TCP port) until SIGTERM; its tmux and agents run on after it. A node and a daemon never share a home.
@@ -512,6 +513,18 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 - **When attn restarts,** an approval you haven't answered stays on its card, with the tool's name but not the command. After a crash it doesn't: answer it in Codex.
 - **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks, or have it ask for your limits.
 
+### What Codex can't do in attn
+
+- **Be the chief of staff's desk.** `~` and `attn chief` need Claude. With `chief: {harness: codex}` the chief's errands run on Codex, and the desk doesn't start.
+- **Take a reply, a restart or a move while Codex's shared daemon runs it,** as it does for most sessions of a plain `codex`. Quit it, and once it has ended on the board `u` resumes it in attn's tmux, where all three work.
+- **Say which terminal shows such a session.** Where more than one could, the card says `terminal unknown`, and Enter names the folder.
+- **Show that it waits for your approval,** until you trust attn's hooks in it. Until then it shows as running.
+- **Take a reply right after a turn you interrupted, before its first prompt, or one that starts with `!` or `/`.**
+- **Show a call, or a background command's output, before it has ended,** as Codex writes them then.
+- **Say what it cost, or which pull requests it opened.** Codex keeps neither, so attn shows its tokens alone.
+- **Restart onto a new version from an npm install,** whose path names no version.
+- **On a host:** restart onto a new version, or move a session of yours in, which attn does on this Mac alone, for Claude too. An `exec:` host runs no Codex, and the limits attn shows are this Mac's.
+
 ### Codex on a host
 
 With Codex enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where Codex 0.180 or later is on its login PATH. There is nothing to configure there, and attn doesn't install Codex: once you have, the node finds it in about a minute. An `exec:` host runs Claude alone.
@@ -582,12 +595,35 @@ When `chief: {errands: on}` turns them on, the chief keeps each agent's card cur
 | At once | 2 |
 | Per day | 150, by the local day |
 | Each | 3 turns, $0.30 of Claude's estimate, 120 s |
-| Paused | While your account is past 80% of its 5-hour window or 90% of its 7-day window |
+| Paused | While the account they run on is past 80% of its 5-hour window, or 90% of its 7-day window or any other |
 
 - **What an errand reads:** a packet on stdin of about 32,000 characters: the card, the agent's state and recent events, your last prompt, its last words, and its transcript since the last errand cut to prompts, replies and one line per tool call, never a tool's output. Private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets, lower-case names included, are removed first, best effort; a secret written another way can still pass.
 - **How it runs:** `--tools ""`, `--safe-mode`, hooks off, no session saved, `--max-turns 3`, `--max-budget-usd 0.3`, without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or your `apiKeyHelper`, so it counts against your Claude plan, never an API bill.
 - **Where they show:** the chief's view lists them with today's count, tokens and cost; `GET /v1/chief/errands` answers the same.
 - **Turning them on and off:** `chief: {errands: on}` turns every kind on; `cards` or `memory`, or a list of both (`[cards, memory]`), turns on one kind. `chief: {errands: off}` (the default) keeps the desk and runs none. `chief: off` stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
+
+### Errands on Codex
+
+```yaml
+harnesses:
+  codex:
+    enabled: true        # then attn daemon restart
+chief:
+  harness: codex         # read as you save the file
+  errands: cards         # or memory, on
+```
+
+The errands, memory's too, then run on your ChatGPT plan instead of your Claude plan. **Each errand's packet goes to OpenAI,** also where the agent it is about is Claude's, OpenCode's or Antigravity's. The same happens without `chief: harness:` where `harnesses: default:` is `codex`. The chief's view and `attn doctor` say so beside the errands.
+
+- **The desk doesn't run on Codex yet.** `~` and `attn chief` say so until `chief: harness:` is `claude` again; a desk already running goes on.
+- **How an errand runs:** a `codex app-server` of its own, in your Codex home, the packet on stdin, 120 s at most. Its thread is offered no tools and none of your instructions, skills, plugins, hooks or MCP servers, Codex saves no session of it, and an OpenTelemetry collector you set gets nothing of it, nor does a trace you have Codex write (`CODEX_ROLLOUT_TRACE_ROOT`). attn sends the packet only once Codex has said that the thread is such a one. It needs Codex 0.180.0 or later.
+- **On a ChatGPT plan with limits of its own alone:** signed in with an API key, or to a plan billed by use or one attn doesn't know, none runs, and `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are left out. Signed out, an errand is refused and says so: `codex login` signs in, attn never does.
+- **Credits:** once your plan's limit is reached, Codex may go on with credits you hold, and an errand would use them too. attn stops errands before that, at 80% of the 5-hour window or 90% of any other. An Enterprise or Edu plan with flexible pricing uses its workspace's credits from the start, and there only the 150 a day bound them.
+- **To ChatGPT alone:** with a gateway in Codex's `config.toml` (another `model_provider`, or an `openai_base_url` or `chatgpt_base_url` that isn't ChatGPT's), none runs, and no packet goes to it.
+- **Its model** is your account's newest small one (`gpt-…-luna`, else `gpt-…-mini`), at low effort, 3 requests to it at most. With neither, none runs: attn doesn't choose a larger one for you.
+- **Its cost** is tokens alone, as Codex names no dollars.
+- **Paused** near Codex's limits, whatever Claude's are at. An errand that finds a limit used up has the others wait until it resets, and the chief's view says until when. After 6 hours at most one tries again, in case you bought more, and at once when you sign in to Codex again.
+- **Refused,** for how Codex is set up or signed in: the others wait, and the chief's view and `attn doctor` say why. One tries again after 10 minutes, later each time, an hour at most, and at once when Codex's `config.toml` or sign-in file, or `chief:` in `config.yaml`, changes. An errand refused before its packet was sent isn't counted among the day's 150.
 
 ### Memory
 
@@ -598,7 +634,7 @@ The chief keeps a memory in `attn.db`: notes of one line each (280 bytes), yours
 - **Forgetting:** `x` on the Memory view forgets the note selected, after asking; the chief's `memory_forget` forgets one too, Claude asking you each time. `attn chief forget you`, `attn chief forget <folder>` or `attn chief forget --all` forgets a scope whole. A forgotten note's words leave its row, the index and every summary over it, and the write-ahead log is emptied; the desk's prompt file is written again without it, whether or not the desk runs and whichever harness wrote it (where that harness can't write it now, attn takes memory out of it, and the next start writes it whole), and a running desk reloads at its next safe point. A scope forgotten whole counts the notes it still held, not those forgotten before. A project forgotten whole leaves the prompt too. A forget doesn't reach `attn.db`'s backups until they roll off (7 daily copies, 3 before a change), nor Claude's own transcripts of the desk's conversations.
 - **Without memory's errands** memory works all the same, its older notes shown unsummarized; nothing about it leaves your machine but the desk's own prompt.
 
-With `chief: {errands: [memory]}` (or `on`), two errands keep memory, each a `claude -p` run like a card errand's, booked to the desk:
+With `chief: {errands: [memory]}` (or `on`), two errands keep memory, each a `claude -p` run like a card errand's (or a Codex one, see Errands on Codex), booked to the desk:
 
 | Errand | When | Each |
 |---|---|---|
@@ -627,7 +663,7 @@ It waits for the desk's safe point (its turn over, nothing asked of you) and, wh
 claude mcp add attn -- "$(command -v attn)" mcp            # --scope user for every project
 ```
 
-For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`. With `ATTN_HOME` set, pass it to the client too. attn writes no client's config.
+For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`. For Codex: `codex mcp add attn -- "$(command -v attn)" mcp`. With `ATTN_HOME` set, pass it to the client too. attn writes no client's config.
 
 - **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`; and `docs`, `keys`, `doctor` and `api`, which explain attn (below). The chief's own `attn mcp --as chief` adds its memory's five tools, which no other serves: `memory_wake`, `memory_recall`, `memory_zoom`, `memory_note` and `memory_forget`.
 - **`sql`:** one read-only `SELECT` or `WITH`, 16 KiB at most, over views of a copy of `attn.db` (`stats/stats.db`, at most a minute old). 5 s, 1,000 rows and 256 KB at most.
@@ -689,7 +725,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 **It writes:**
 
 - Its own home, and the launchd plist `attn daemon install` writes.
-- Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
+- Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's backups of it.
 - A transcript Claude deleted, back into Claude's `projects/`, only as you resume its agent, and only where there is none (see Transcripts Claude deletes).
 - Codex's `hooks.json`, as you run `attn install hooks` with Codex enabled, or `attn uninstall hooks`, backed up first; on an ssh host, once you say yes or start Codex there.
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
@@ -709,9 +745,9 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
 
-**It runs `codex`,** with Codex enabled, for the agents you start with it, in attn's tmux (see Codex); and on a host `codex login status`, to say whether it is signed in, and `codex login --device-auth` when you ask to sign it in.
+**It runs `codex`,** with Codex enabled, for the agents you start with it, in attn's tmux (see Codex); `codex login status`, in `attn doctor` and on a host, to say whether it is signed in; and on a host `codex login --device-auth`, when you ask to sign it in.
 
-**It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon.
+**It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon. With the chief's errands on Codex, each is another, which has a small model answer once and saves no session (see Errands on Codex).
 
 **It runs `agy --version`,** with Antigravity enabled, and, on a Mac, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
 
@@ -811,6 +847,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `Couldn't open the chief: config.yaml says chief: off` | Remove `chief: off`, or set `chief: on` |
 | `the chief needs Claude Code 2.1.304 or later` | `claude update`. A `claude` that names no version (a wrapper) can't host it |
 | No errand ran for an agent | Errands are off by default: set `chief: {errands: on}` (or `cards`). With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day (120 while memory's are on). The chief's view says which |
+| `the chief's desk can't run on Codex yet, only its errands` | `chief: harness:` is `codex`, or `harnesses: default:` is and `chief:` names none. For the desk, set `chief: harness: claude`: the errands then run on Claude too |
+| An errand on Codex was refused or failed | It says what to do: sign in (`codex login`), sign in with a ChatGPT plan rather than an API key, `codex update`, or wait for your limit. With a gateway in Codex's `config.toml`, errands don't run on Codex: `chief: harness: claude` runs them on Claude |
+| An errand on Codex says `ended before it answered`, `ran past its time` or `its run failed` | **Ended:** Codex itself stopped, with the exit status it names; `codex app-server </dev/null` in a terminal, or `codex doctor`, may say why. **Past its time:** no answer in 120 s. **Its run failed:** an error from OpenAI's side, its kind in the brackets. The agent's next errand tries again; `~/.attn/logs/daemon.log` has each with its harness and model |
 | The desk never changes shift | Memory's errands are off by default: set `chief: {errands: [memory]}` (or `on`). The chief's view's `shift change` row says what it waits for |
 | A note is refused: `you noted 3 lines this turn` | The chief's cap: 3 a desk turn, 30 a day. `memory holds 100,000 notes`: forget some first |
 | `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account. `attn usage --refresh` has the harnesses fetch them now |
@@ -908,7 +947,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `claude` | `✗`: claude isn't on your PATH: set `harnesses: claude: path:` or `ATTN_CLAUDE_BIN`. `!`: the path set isn't there, isn't a file or isn't executable: fix it where the line says |
 | `signin` | `✗`: Claude isn't signed in: `claude auth login`. `!`: `claude auth status` failed, didn't answer within 5 s, or said nothing attn reads: run it in a terminal. attn reads only whether Claude is signed in and how |
 | `opencode` | Where OpenCode is on: it isn't on your PATH, isn't OpenCode 2, or has no database of OpenCode 2's yet: upgrade it, or run it once |
-| `codex` | Where Codex is on: it isn't on your PATH, has no home yet (run it once), or attn can't read its sessions, or some of them |
+| `codex` | Where Codex is on: it isn't on your PATH, has no home yet (run it once), isn't signed in (`codex login`) or didn't say whether it is, or attn can't read its sessions, or some of them |
 | `codex-hooks` | attn's hooks aren't in Codex (`attn install hooks`), wait for you to trust them (`codex`, then `/hooks`), are turned off by Codex's config, run but the daemon can't tell (set `path:`), or run and yet none has reached attn (open the sessions again) |
 | `antigravity` | Where Antigravity is on: `agy` isn't on your PATH, or attn can't read its conversations, or some of its sessions; or the running daemon doesn't know Antigravity yet |
 | `antigravity-hooks` | attn puts no hooks in Antigravity yet, which is no warning; or a folder in its place holds something that isn't attn's |
@@ -921,6 +960,6 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `tmux` | tmux isn't installed, or is older than 3.5: `brew install tmux` or `brew upgrade tmux`. Agents you start yourself still show |
 | `hosted` | attn's tmux server can't be listed, or the tmux that started it is gone: once its agents have ended, the next `attn new` starts it with the tmux installed now |
 | `chief` | attn can't start the desk, the line saying why (a Claude too old, a harness that can't keep its rules). `off` is `chief: off` in `config.yaml`. It also says when the desk next changes shift, and why it won't by itself |
-| `errands` | Off while the desk runs (`chief: {errands: on}` turns them on), or paused near your usage limits or at the day's cap, the line saying which. With `chief: off`, off with it |
+| `errands` | Off while the desk runs (`chief: {errands: on}` turns them on), or paused near your usage limits, at the day's cap or since one was refused, the line saying which. With `chief: off`, off with it |
 | `hosts` | A host isn't connected: its state and why (the rows for a host above), four named at most and the rest counted; `attn doctor --host <name>` says more |
 | `doctor` | `attn mcp`'s `doctor` alone: the daemon's run of `attn doctor` failed, or ran out of time. Run `attn doctor` in a terminal |

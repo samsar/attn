@@ -237,6 +237,10 @@ desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
 later, and config.yaml's chief: off stops it starting (one running runs
 on until you end it, /exit in the desk). attn attach chief opens the one
 running.
+
+The desk runs on Claude alone yet. With chief: {harness: codex} the
+chief's errands run on Codex, and the desk doesn't start until you take
+that out.
 ```
 
 Flags:
@@ -939,8 +943,8 @@ attn mcp [flags]
 ```
 
 ```text
-Serve attn to an MCP client (Claude Code, OpenCode, any other) on stdin
-and stdout, for the client to start: tools that read the board, the
+Serve attn to an MCP client (Claude Code, OpenCode, Codex, any other) on
+stdin and stdout, for the client to start: tools that read the board, the
 archived agents, an agent, its events, its background work and its
 transcript (prompts and replies, and a line per tool call, never a tool's
 output), your usage and attn's status; and tools that explain attn: docs
@@ -971,8 +975,11 @@ or for one session:
   claude --mcp-config '{"mcpServers":{"attn":{"command":"/path/to/attn","args":["mcp"]}}}'
 OpenCode, an entry under "mcp" in its config (~/.config/opencode/opencode.jsonc):
   "attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}
+Codex, for every session of yours:
+  codex mcp add attn -- /path/to/attn mcp
 With ATTN_HOME set, give the client it too (claude mcp add -e ATTN_HOME=…;
-OpenCode's "environment"). attn writes no client's config.
+OpenCode's "environment"; codex mcp add --env ATTN_HOME=…). attn writes
+no client's config.
 
 The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
 which says so with every request: the daemon serves it the chief's
@@ -1052,12 +1059,13 @@ attn node
 ```
 
 ```text
-A node serves the agents on its machine (its Claude sessions and attn's
-tmux) to attn on a Mac, whose config.yaml names the machine as a host. The
-Mac reaches it over ssh, where attn host add put attn in ~/.attn, or
-through the host's exec: command, either running attn node dial-stdio
-here; that starts attn node serve where none runs. They act on this home:
-ATTN_HOME, else ~/.attn, never one a daemon serves.
+A node serves the agents on its machine (the sessions of Claude, and of
+OpenCode and Codex where the Mac takes them, and attn's tmux) to attn on
+a Mac, whose config.yaml names the machine as a host. The Mac reaches it
+over ssh, where attn host add put attn in ~/.attn, or through the host's
+exec: command, either running attn node dial-stdio here; that starts
+attn node serve where none runs. They act on this home: ATTN_HOME, else
+~/.attn, never one a daemon serves.
 ```
 
 ## attn node dial-stdio
@@ -1143,13 +1151,13 @@ answers in JSON, and refuses on a Mac and in a daemon's home.
 Flags:
 
 ```text
-      --claude    Claude's hooks alone, not OpenCode's plugin
+      --claude    Claude's hooks alone, and any that --with names, not OpenCode's plugin
       --with id   another harness's hooks too, by its id
 ```
 
 ## attn node hooks install
 
-Put attn's hooks in Claude's settings here, and its plugin in OpenCode
+Put attn's hooks in Claude's settings here, its plugin in OpenCode, and what --with names
 
 ```text
 attn node hooks install
@@ -1165,7 +1173,7 @@ attn node hooks status
 
 ## attn node hooks uninstall
 
-Take what attn put in Claude's settings and OpenCode here out
+Take what attn put in Claude's settings, OpenCode and what --with names here out
 
 ```text
 attn node hooks uninstall

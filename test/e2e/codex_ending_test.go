@@ -525,6 +525,28 @@ func (c codexTest) noted(t *testing.T) {
 	})
 }
 
+// replacing reports whether a new process of run's waits in attn's tmux for the
+// one that it replaces to end, or has yet to begin that. It reads its file as it
+// begins; one that gave up shows no command line, though a frozen tmux hasn't heard.
+func (c codexTest) replacing(t *testing.T, run string) bool {
+	t.Helper()
+	unread, err := filepath.Glob(filepath.Join(c.attnHome.Tmux(), "runs", run+"-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) > 0 {
+		return true
+	}
+	out, err := exec.CommandContext(t.Context(), "ps", "-axww", "-o", "command=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(strings.Split(string(out), "\n"), func(line string) bool {
+		f := strings.Fields(line)
+		return len(f) == 3 && f[1] == "exec-run" && strings.HasPrefix(filepath.Base(f[2]), run+"-")
+	})
+}
+
 // TestCodexHungUpLate has attn's tmux freeze as a Codex that takes no ctrl+c is
 // ended, and as one is restarted. The daemon gives up on the hangup, which tmux
 // carries out once it goes on, and only then is what that Codex began ended, and
@@ -562,6 +584,9 @@ func TestCodexHungUpLate(t *testing.T) {
 		}
 		waitUntil(t, "the hangup", says(`"msg":"a run attn ends didn't quit on ctrl\+c; hanging up","run":"`+a.RunID+`"`))
 		waitUntil(t, "the daemon to give up on it", says(tt.unsaid))
+		// The new Codex gives up some 5 s before, unless a busy machine began it that
+		// late: waiting still, it would rightly take over in this run.
+		waitUntil(t, "its new Codex to give up on it", func() bool { return !c.replacing(t, a.RunID) })
 		if !alive(a.PID) || !alive(command) {
 			t.Errorf("tmux frozen: the Codex alive %v, its command %v; want both", alive(a.PID), alive(command))
 		}

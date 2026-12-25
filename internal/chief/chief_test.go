@@ -3,6 +3,7 @@ package chief
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -61,6 +62,17 @@ func (noDesk) Observe(context.Context) (harness.Observation, error) {
 }
 func (noDesk) Launch(node.RunSpec) (harness.Command, error) { return harness.Command{}, nil }
 func (noDesk) Matches([]string) bool                        { return false }
+
+// onlyErrands is a harness that runs errands and can't host a desk.
+type onlyErrands struct{ noDesk }
+
+func (onlyErrands) ID() string                            { return "codex" }
+func (onlyErrands) Name() string                          { return "Codex" }
+func (onlyErrands) CanRunErrands() error                  { return nil }
+func (onlyErrands) ErrandModel(harness.ErrandSize) string { return "" }
+func (onlyErrands) Errand(context.Context, harness.ErrandSpec) (harness.ErrandResult, error) {
+	return harness.ErrandResult{}, nil
+}
 
 // testDesk returns a desk on h in a test home, with its setting set.
 func testDesk(t *testing.T, h harness.Harness, set model.ChiefSetting) (*Desk, home.Home) {
@@ -214,7 +226,8 @@ func TestPrepareRefuses(t *testing.T) {
 		why  string
 	}{
 		{name: "chief: off", h: &fakeHarness{}, set: model.ChiefSetting{Off: true}, why: "config.yaml says chief: off"},
-		{name: "another harness", h: &fakeHarness{}, set: model.ChiefSetting{Harness: "opencode"}, why: `attn has no harness "opencode"`},
+		{name: "another harness", h: &fakeHarness{}, set: model.ChiefSetting{Harness: "opencode"}, why: "attn doesn't run OpenCode"},
+		{name: "a harness of no adapter", h: &fakeHarness{}, set: model.ChiefSetting{Harness: "pi"}, why: `attn has no harness "pi"`},
 		{name: "a harness without a desk", h: noDesk{}, why: "Pi can't host the chief"},
 		{name: "a harness too old", h: &fakeHarness{refuse: &harness.NoDesk{Reason: "the chief needs Claude Code 2.1.304 or later"}},
 			why: "the chief needs Claude Code 2.1.304 or later"},
@@ -257,13 +270,90 @@ func TestTheDesksHarness(t *testing.T) {
 		{def: "other", want: "other", why: `attn doesn't run "other" here, the harness it starts agents on, so it starts no chief: it runs claude`},
 		{set: "claude", def: "other", want: "claude"},
 		{set: "opencode", def: "claude", want: "opencode",
-			why: `attn has no harness "opencode" (chief: harness: in config.yaml), so it starts no chief: take chief: harness: out, or set it to claude, the one harness that hosts the chief yet`},
+			why: "attn doesn't run OpenCode (chief: harness: in config.yaml), so it starts no chief there: take chief: harness: out, or set it to claude, the one harness that hosts the chief yet"},
+		{set: "pi", def: "claude", want: "pi",
+			why: `attn has no harness "pi" (chief: harness: in config.yaml), so it starts no chief: take chief: harness: out, or set it to claude, the one harness that hosts the chief yet`},
 	} {
 		d, _ := testDesk(t, &fakeHarness{}, model.ChiefSetting{Harness: tt.set})
 		d.opts.DefaultHarness = tt.def
 		if got, why := d.Harness(), d.CantStart(); got != tt.want || why != tt.why {
 			t.Errorf("chief: harness: %q, default %q: on %q, %q; want %q, %q", tt.set, tt.def, got, why, tt.want, tt.why)
 		}
+	}
+}
+
+// Codex runs the errands and not the desk, which says so; off in config.yaml it
+// runs neither, and each says what to do.
+func TestTheChiefOnCodex(t *testing.T) {
+	const (
+		noDesk = "the chief's desk can't run on Codex yet, only its errands: chief: harness: in config.yaml says where both run, so for the desk set it to claude, the one harness that hosts the chief yet"
+		offAs  = "attn doesn't run Codex (chief: harness: in config.yaml), so it starts no chief there: take chief: harness: out, or set it to claude, the one harness that hosts the chief yet"
+		off    = "attn doesn't run Codex, the harness the chief runs on, so it runs no errands: harnesses: codex: enabled: true in config.yaml turns it on, at the next attn daemon restart"
+	)
+	for _, tt := range []struct {
+		name          string
+		set, def      string
+		on            bool
+		desk, errands string
+	}{
+		{"by chief: harness:", "codex", "claude", true, noDesk, ""},
+		{"by harnesses: default:", "", "codex", true, noDesk, ""},
+		{"off", "codex", "claude", false, offAs, off},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := New(Options{
+				Home: homeIn(t), Attn: "/opt/attn/bin/attn", DefaultHarness: tt.def,
+				Setting: func() model.ChiefSetting {
+					return model.ChiefSetting{Harness: tt.set, Errands: model.ErrandKinds{Cards: true}}
+				},
+				Harness: func(id string) (harness.Harness, bool) {
+					switch {
+					case id == "claude":
+						return &fakeHarness{}, true
+					case id == "codex" && tt.on:
+						return onlyErrands{}, true
+					}
+					return nil, false
+				},
+			})
+			if got := d.CantStart(); got != tt.desk {
+				t.Errorf("the desk: %q, want %q", got, tt.desk)
+			}
+			run, err := d.errandsOf()
+			if tt.errands != "" && (err == nil || err.Error() != tt.errands) || tt.errands == "" && run != (onlyErrands{}) {
+				t.Errorf("the errands: %v, %v; want %q", run, err, tt.errands)
+			}
+		})
+	}
+}
+
+// On a harness that has no errands, turned on or off, attn doesn't say that
+// turning it on would bring them, but which harnesses have some.
+func TestNoErrandsOnTheHarness(t *testing.T) {
+	const words = "attn runs no errands of the chief's on %s: chief: harness: in config.yaml says where they run, so for errands set it to %s"
+	for _, tt := range []struct {
+		name, id string
+		runs     map[string]harness.Harness
+		want     string
+	}{
+		{"off", "opencode", map[string]harness.Harness{"claude": newErrandHarness()}, fmt.Sprintf(words, "OpenCode", "claude")},
+		{"another, off", "antigravity", map[string]harness.Harness{"claude": newErrandHarness(), "codex": onlyErrands{}}, fmt.Sprintf(words, "Antigravity", "claude or codex")},
+		{"on", "opencode", map[string]harness.Harness{"claude": newErrandHarness(), "opencode": noDesk{}}, fmt.Sprintf(words, noDesk{}.Name(), "claude")},
+		{"and nothing else", "opencode", map[string]harness.Harness{"opencode": noDesk{}}, fmt.Sprintf(words, noDesk{}.Name(), "a harness that runs them, which none attn runs does")},
+		{"unknown", "nobodys", nil, `attn doesn't run "nobodys" here, the harness the chief runs on, so it runs no errands`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := New(Options{
+				Setting: func() model.ChiefSetting { return model.ChiefSetting{Harness: tt.id, Errands: model.AllErrands} },
+				Harness: func(id string) (harness.Harness, bool) {
+					h, ok := tt.runs[id]
+					return h, ok
+				},
+			})
+			if run, err := d.errandsOf(); run != nil || err == nil || err.Error() != tt.want {
+				t.Errorf("%v, %v; want %q", run, err, tt.want)
+			}
+		})
 	}
 }
 

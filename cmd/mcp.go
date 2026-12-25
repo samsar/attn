@@ -14,8 +14,8 @@ func newMCPCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve attn's read tools to an MCP client, on stdin and stdout",
-		Long: `Serve attn to an MCP client (Claude Code, OpenCode, any other) on stdin
-and stdout, for the client to start: tools that read the board, the
+		Long: `Serve attn to an MCP client (Claude Code, OpenCode, Codex, any other) on
+stdin and stdout, for the client to start: tools that read the board, the
 archived agents, an agent, its events, its background work and its
 transcript (prompts and replies, and a line per tool call, never a tool's
 output), your usage and attn's status; and tools that explain attn: docs
@@ -46,8 +46,11 @@ or for one session:
   claude --mcp-config '{"mcpServers":{"attn":{"command":"/path/to/attn","args":["mcp"]}}}'
 OpenCode, an entry under "mcp" in its config (~/.config/opencode/opencode.jsonc):
   "attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}
+Codex, for every session of yours:
+  codex mcp add attn -- /path/to/attn mcp
 With ATTN_HOME set, give the client it too (claude mcp add -e ATTN_HOME=…;
-OpenCode's "environment"). attn writes no client's config.
+OpenCode's "environment"; codex mcp add --env ATTN_HOME=…). attn writes
+no client's config.
 
 The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
 which says so with every request: the daemon serves it the chief's
