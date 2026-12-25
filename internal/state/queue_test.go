@@ -34,6 +34,12 @@ func queueFixture(t *testing.T, change func(*node.Run)) (*fixture, node.Run) {
 	return f, r
 }
 
+// onCodexsDaemon makes r a thread of Codex's daemon: it is keyed by the thread, with no
+// process, pane or terminal of its own.
+func onCodexsDaemon(r *node.Run) {
+	r.Key, r.PID, r.RunID, r.TTY, r.Terminal = "codex:"+r.Conversation.SessionID, 0, "", "", ""
+}
+
 // endedOn is a snapshot of runs in which the reply sent under id ended so; one
 // taken, at at.
 func endedOn(id string, at time.Time, how node.ReplyOutcome, runs ...node.Run) node.Snapshot {
@@ -209,13 +215,13 @@ func TestWhereAQueueTakesAReply(t *testing.T) {
 		}, "it's working: reply once its turn has ended"},
 		{"a question before it opens", func(r *node.Run) { r.Because, r.Conversation = model.BecauseDialog, node.Conversation{} },
 			"a dialog is open in its session, which attn doesn't answer: answer it there"},
-		{"on Codex's daemon", func(r *node.Run) { r.PID, r.RunID, r.TTY, r.Terminal = 0, "", "", "" },
+		{"on Codex's daemon", onCodexsDaemon,
 			"Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux"},
 		{"in a terminal of yours", func(r *node.Run) { r.RunID, r.Terminal = "", model.TerminalITerm2 },
 			"it runs in iTerm2, which attn doesn't type into: attn replies only to the agents it started (attn new)"},
 	} {
-		f, _ := queueFixture(t, tt.run)
-		a := f.agent(queueRun)
+		f, r := queueFixture(t, tt.run)
+		a := f.agent(r.Key)
 		_, err := f.BeginReply(a.ID, model.ReplyRequest{Text: "yes", Turn: a.Turn}, nextKey(), t0.Add(time.Second))
 		if tt.why == "" && err != nil || tt.why != "" && (!errors.Is(err, ErrCantReply) || err.Error() != tt.why) {
 			t.Errorf("%s: %v\nwant %q", tt.name, err, tt.why)
@@ -440,9 +446,9 @@ func TestRestartOfAConversationNotBegun(t *testing.T) {
 
 // What Codex's daemon runs isn't attn's to restart, whichever Codex it is on.
 func TestRestartOfWhatCodexsDaemonRuns(t *testing.T) {
-	f, r := queueFixture(t, func(r *node.Run) { r.PID, r.RunID, r.TTY, r.Terminal = 0, "", "", "" })
+	f, r := queueFixture(t, onCodexsDaemon)
 	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: newerCodex(model.Hooks{Installed: true})}, t0.Add(time.Second))
-	_, _, err := f.BeginRestart(f.agent(queueRun).ID, model.RestartRequest{}, nextKey(), t0.Add(2*time.Second))
+	_, _, err := f.BeginRestart(f.agent(r.Key).ID, model.RestartRequest{}, nextKey(), t0.Add(2*time.Second))
 	if !errors.Is(err, ErrCantRestart) || !strings.HasPrefix(err.Error(), "Codex's daemon runs it: quit it there") {
 		t.Errorf("BeginRestart: %v", err)
 	}

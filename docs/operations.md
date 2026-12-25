@@ -233,7 +233,10 @@ When attn's tmux server is gone (your Mac restarted, or the server was killed), 
 - **A conversation that never began** (no message sent) is started again afresh under the same id.
 - **The card** says `resuming it in attn's tmux`, then `resumed after a restart`, or `its turn was cut short` for one that was mid-turn (say `go on` to it).
 - **When it can't:** `couldn't resume: <why>`: its folder is gone, its transcript is gone (Claude deletes one after 30 days unused, and attn has no copy), attn couldn't put its copy back, Claude exited as it started, or your login shell gave no environment. Fix the cause and press `u`, or archive it.
-- **Not by itself in one case:** where attn's daemon also started again while a session that had just lost its tmux was still exiting. The agent's card then says that it ended, or it is in Archived (`a`): `u` brings it back from either. An `agy` with no conversation yet can't be brought back: start another.
+- **Not by itself in three cases:**
+  - attn's daemon also started again while a session that had just lost its tmux was still exiting. The agent's card then says that it ended, or it is in Archived (`a`): `u` brings it back from either. An `agy` with no conversation yet can't be brought back: start another.
+  - attn finds that you went on with it in a terminal of your own. It leaves it alone then, also after you close that one, and `u` brings it back once your own session has ended. Codex's daemon keeps a thread for about a minute after its last terminal closed and its turn ended. An OpenCode session is different: attn opens it again beside yours.
+  - its harness was off in `config.yaml` when attn's tmux went. It comes back once that is on again, and `u` does nothing until then.
 - **`u` on any ended agent** resumes it in attn's tmux the same way, and opens it beside the board.
 
 ### Transcripts Claude deletes

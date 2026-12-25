@@ -289,9 +289,10 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 				s.unshown[host] = true
 			}
 			s.restartAnswered(r, now)
-		case r.Ending && !s.polled:
+		case r.Ending && (!s.polled || s.unlooked(r) && s.runsHarness(s.opts.NodeID, r.Harness)):
 			// Whether its Claude is still exiting isn't observed yet (the
-			// daemon just started): judged once it is.
+			// daemon just started): judged once it is. Of a harness that is off
+			// no look will tell, so there it counts as ended.
 		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r) && !s.serverGone(host, r.Server, gone):
 			// Its server runs but didn't answer, so its TUI may never have been
 			// stopped: judged, and stopped if it runs, once it answers.
@@ -356,6 +357,12 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		case !s.serverGone(host, r.Server, gone):
 			// Its server didn't answer but runs: judged again next poll.
 			s.unconfirmed[host] = true
+		case s.unlooked(r):
+			// Lost, but its process may run on: judged again at each poll until a
+			// look can tell, and for a harness that is off once attn starts with it on.
+			if s.runsHarness(s.opts.NodeID, r.Harness) {
+				s.unshown[host] = true
+			}
 		case host != s.opts.NodeID:
 			r.State, r.EndedAt = store.HostedLost, now
 			b.hosted = append(b.hosted, r)
@@ -741,9 +748,9 @@ func (s *State) lastProcess(id string, since time.Time) string {
 }
 
 // notResumed says why attn doesn't resume a after its run was lost, or "": its
-// process lives, another process runs its conversation (which taken says of a
-// harness it is asked for, and by which agent), attn is already resuming it, or
-// you archived it. Callers hold mu.
+// process lives, another process runs its conversation, Codex's daemon included
+// (which taken says of a harness it is asked for, and by which agent), attn is
+// already resuming it, or you archived it. Callers hold mu.
 func (s *State) notResumed(a agent) string {
 	switch {
 	case a.run != "" && !s.servedOnly(a):
@@ -761,13 +768,14 @@ func (s *State) notResumed(a agent) string {
 // sessionRuns reports whether any agent's live run carries conversation
 // session; resuming it again would put a second process on it. A session
 // only its harness's server runs, which no pane of attn's tmux shows, isn't
-// counted: two clients may show one OpenCode session. Callers hold mu.
+// counted: two clients may show one OpenCode session. A Codex thread of its
+// daemon's is: one process at a time has it open to write. Callers hold mu.
 func (s *State) sessionRuns(session string) bool {
 	if session == "" {
 		return false
 	}
 	for _, a := range s.agents {
-		if a.run != "" && a.rec.SessionID == session && !s.servedOnly(a) {
+		if a.run != "" && a.rec.SessionID == session && (!s.servedOnly(a) || s.daemons(a)) {
 			return true
 		}
 	}
@@ -827,9 +835,19 @@ func takenBy(rec store.Agent) string {
 
 // servedOnly reports whether a's live run has no process of its own and no
 // pane of attn's tmux: an OpenCode session going on in its server, or open
-// in a TUI of yours, or a Codex one of its shared daemon's. Callers hold mu.
+// in a TUI of yours, or a Codex one of its shared daemon's. Its key tells, before
+// a look has shown its pid too. Callers hold mu.
 func (s *State) servedOnly(a agent) bool {
-	return a.pid == 0 && a.runID == "" && s.harnessCan(a.rec.Harness, model.CapServed)
+	_, _, own := s.processKey(a.rec.Host, a.run)
+	return !own && a.runID == "" && s.harnessCan(a.rec.Harness, model.CapServed)
+}
+
+// unlooked reports whether r's agent has a run in a process that no look since attn
+// started has shown, or shown to have gone: its harness can't be read yet. Callers
+// hold mu.
+func (s *State) unlooked(r store.Hosted) bool {
+	a := s.agents[r.AgentID]
+	return a.run != "" && a.unshown && !s.servedOnly(a)
 }
 
 // daemons reports whether a shared server of a's harness runs it, where the
@@ -1057,9 +1075,9 @@ func (s *State) replayResume(key, id string) (model.Operation, bool, error) {
 // OpenResumes returns, once, the resumes a daemon left starting, for the caller
 // to restart under their run ids. One whose start noted a server waits for
 // Claude instead, since a silent server might get a second copy. One on a
-// host that isn't answering waits for it, and one whose agent can't be read
-// until it can: an observation then has the runs judged, which hands it out
-// (leftWaiting).
+// host that isn't answering waits for it, and one whose agent or old process
+// can't be read until it can: an observation then has the runs judged, which
+// hands it out (leftWaiting).
 func (s *State) OpenResumes(now time.Time) []Resume {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1070,7 +1088,7 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 	var out []Resume
 	for _, op := range s.openResumes() {
 		r, shows := s.hosted[op.RunID], s.runShows(op.RunID)
-		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID), r.Harness).answers {
+		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID), r.Harness).answers || s.unlooked(r) {
 			continue
 		}
 		rec, err := s.agentRecord(op.AgentID)

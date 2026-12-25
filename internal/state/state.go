@@ -184,7 +184,8 @@ type State struct {
 	cantTell    map[string]bool
 	// unshown says the host's last judging found a hosted run with no
 	// visible agent process (its Claude exiting with its pane open, or not
-	// listed yet). Every poll judges the runs again while that holds.
+	// listed yet, or its harness not read yet since the daemon started). Every
+	// poll judges the runs again while that holds.
 	unshown map[string]bool
 	// slept is each host's machine as last seen stopped or asleep while the
 	// host didn't answer, until nothing of attn's there is left to judge
