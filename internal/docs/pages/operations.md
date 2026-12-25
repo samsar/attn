@@ -541,7 +541,7 @@ To turn it off, mark its agents done first, or they stay on the board as `unknow
 
 - **No hooks yet.** attn goes by what agy keeps on disk, and `attn install hooks` leaves Antigravity out. What an agent does shows at attn's next look: within about 2 s with a board open, 15 s without.
 - **Which sessions are agents:** each `agy` in a terminal. `agy -p` and agy's other commands never are. A session on agy's shared server shows as `unknown`, since nothing says which terminal shows it.
-- **What a card says:** an approval or a question by its tool's name, a subagent's too, and never the command. After attn restarts, an approval in an agy with a very long log can take some looks to show, `unknown` until then.
+- **What a card says:** an approval or a question by its tool's name, a subagent's too, and never the command. After attn restarts, an approval in an agy with a very long log can take some looks to show, `unknown` until then. While agy tries again after a failed reply, the agent is running; after 3 minutes with nothing new it is `unknown`, and once agy says that it gave up, `error`.
 - **The same conversation open in two agys** shows both as `unknown`: agy lets you, and its records then don't say which of the two waits for you. Once one is closed, the other stays `unknown`, `it may be waiting for you in its window; another agy used this conversation`, until its own next reply. Look in that window. agy's `/fork` avoids it.
 - **attn can still get two agys on one conversation wrong:** it can miss that the first one waits for you, or show an approval on the wrong one, once attn has restarted (an upgrade does), or if the second came and went between two of its looks, was there more than an hour before attn learned of it, or keeps a log attn can't read whole. Where it can't read the second one's log, a short visit can also go unnoticed for good, and a second agy that waits for you could read as done. One agy window per conversation is never affected. Antigravity stays off by default until this is fixed.
 - **A subagent that agy never says is over** keeps its agent at work, so the board never says that the agent's turn is done; an approval or a question still shows. Ending or resuming that agy clears it.
@@ -865,7 +865,8 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | What you see | What to do |
 |---|---|
 | No Antigravity agents | Check `enabled: true` and an `attn daemon restart` since, then `attn doctor`'s `antigravity` line: it names the folder attn reads |
-| `unknown: it may be waiting for you in its window; …` | Another agy has, or had, its conversation open. Look in its window; attn can tell again from its next reply |
+| `unknown: it may be waiting for you in its window; another agy …` | Another agy has, or had, its conversation open. Look in its window; attn can tell again from its next reply |
+| `unknown: it may be waiting for you in its window; its last reply failed, …` | The model gave an error, or a filter blocked its reply, and agy has written nothing for 3 minutes. Look in its window: it may still be trying, or have given up |
 | `unknown: its steps are written in a way attn doesn't know`, or `unknown: agy keeps it in a way attn doesn't know: …` | A newer agy than this attn knows: `attn doctor` says what differs. Upgrade attn |
 | `agy writes its transcripts in a way this attn doesn't know, so what came last isn't shown` | A newer agy than this attn knows. The board still shows what the agent does. Upgrade attn |
 | `agy's files don't answer in time` | The disk `~/.gemini` is on is slow or stuck. attn tries again every 2 s |

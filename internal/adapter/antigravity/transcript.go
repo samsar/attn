@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,9 +42,12 @@ const (
 	// busyWarnEvery limits how often the log says that reads were refused.
 	busyWarnEvery = time.Minute
 	// readLimit is how long one read may take, and maxReads how many may be
-	// out at once: all are of one folder, so where one hangs they all do.
+	// out at once.
 	readLimit = 3 * time.Second
 	maxReads  = 16
+	// maxLate is how many reads of one conversation may be out past readLimit
+	// before no more is asked of it: where it hangs, the others keep their places.
+	maxLate = 2
 )
 
 // busy is a node.ErrBusy, after which a retry may work, in words of its own.
@@ -69,8 +73,6 @@ type transcripts struct {
 	asked  atomic.Uint64
 	// opens counts the reads of tallies, to tell which began later.
 	opens atomic.Uint64
-	// late counts the reads that are out past readLimit.
-	late atomic.Int32
 	// lookLimit is how long a read may take that a look at the agents waits for,
 	// and unread tells of the looks that couldn't read one.
 	lookLimit time.Duration
@@ -79,7 +81,8 @@ type transcripts struct {
 	waiting atomic.Int32
 	warned  atomic.Int64 // unix nanoseconds
 
-	mu      sync.Mutex // guards what follows
+	mu      sync.Mutex     // guards what follows
+	late    map[string]int // the reads out past readLimit, by conversation
 	tallies map[string]tally
 	uses    uint64    // of tallies, to tell the one longest unused
 	began   [2]uint64 // uses as each of the last two looks began
@@ -99,45 +102,70 @@ type transcripts struct {
 func newTranscripts(cfg Config) *transcripts {
 	return &transcripts{
 		brain: filepath.Join(cfg.Home, stateDir, brainDir), log: cfg.Log, openFile: openRegular, stat: cfg.Stat, readAt: (*os.File).ReadAt,
-		reads: looks.New(cfg.Log, readLimit, maxReads), lookLimit: cfg.lookLimit,
+		reads: looks.New(cfg.Log, readLimit, maxReads), lookLimit: cfg.lookLimit, late: map[string]int{},
 		tallies: map[string]tally{}, heads: map[string]head{}, earlier: map[string]earlier{}, odd: map[string]oddRun{}, copies: map[string]copied{},
 	}
 }
 
-// ask makes call, which reads agy's files and hands over all it has in its
-// answer. Several can be about one file at once, as when two screens show one
-// agent, so each is a thing of its own to reads.
-func ask[T any](ctx context.Context, t *transcripts, call func(context.Context) (T, error)) (T, error) {
-	return askOnce(ctx, t, strconv.FormatUint(t.asked.Add(1), 10), call)
+// ask makes call, which reads a file of conversation id, or for "" the folder that
+// all are in, and hands over all it has in its answer. Several can be about one file
+// at once, as when two screens show one agent, so each is a thing of its own to
+// reads. Once maxLate about id are late it makes none, until one of those is back.
+func ask[T any](ctx context.Context, t *transcripts, id string, call func(context.Context) (T, error)) (T, error) {
+	if late, _ := t.lateReads(id); late >= maxLate {
+		var none T
+		return none, errNoAnswer
+	}
+	return askOnce(ctx, t, id, strconv.FormatUint(t.asked.Add(1), 10), call)
 }
 
 // askOnce is ask, but makes no call while another about what is out: a look
 // that comes every few seconds leaves one behind where files hang, not all.
-func askOnce[T any](ctx context.Context, t *transcripts, what string, call func(context.Context) (T, error)) (T, error) {
+func askOnce[T any](ctx context.Context, t *transcripts, id, what string, call func(context.Context) (T, error)) (T, error) {
 	within, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
 	got, err := looks.Do(within, t.reads, what, func() (T, error) {
-		late := time.AfterFunc(readLimit, func() { t.late.Add(1) })
+		late := time.AfterFunc(readLimit, func() { t.addLate(id, 1) })
 		defer func() {
 			if !late.Stop() {
-				t.late.Add(-1)
+				t.addLate(id, -1)
 			}
 		}()
 		return call(within)
 	})
-	switch {
+	switch _, late := t.lateReads(id); {
 	case err == nil:
 		return got, nil
 	case ctx.Err() != nil:
 		return got, ctx.Err()
-	case errors.Is(err, looks.ErrTooMany) && t.late.Load() < maxReads/2:
+	case errors.Is(err, looks.ErrTooMany) && late < maxReads/2:
 		return got, node.ErrBusy // the rest answer
 	case looks.Unanswered(err), errors.Is(err, context.DeadlineExceeded):
 		return got, errNoAnswer
+	case errors.Is(err, node.ErrBusy):
+		return got, err // of one it made itself, in its words
 	case errors.Is(err, fs.ErrNotExist):
 		return got, fs.ErrNotExist
 	}
 	return got, fmt.Errorf("read agy's files: %w", cause(err))
+}
+
+// lateReads is how many reads of conversation id are late, and how many of all.
+func (t *transcripts) lateReads(id string) (its, all int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, n := range t.late {
+		all += n
+	}
+	return t.late[id], all
+}
+
+func (t *transcripts) addLate(id string, n int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.late[id] += n; t.late[id] == 0 {
+		delete(t.late, id)
+	}
 }
 
 // cursor is a place between two lines of a file: its inode, and an offset.
@@ -255,27 +283,26 @@ func (t *transcripts) await(ctx context.Context, q node.TranscriptQuery, from cu
 		}
 		defer t.waiting.Add(-1)
 	}
+	id := cmp.Or(q.Item, q.SessionID)
+	path := t.transcriptPath(id)
+	if m := taskID.FindStringSubmatch(q.Item); m != nil {
+		id, path = m[1], t.outputPath(m[1], m[2])
+	}
 	deadline := time.Now().Add(wait)
 	for {
-		got, err := ask(ctx, t, read)
+		got, err := ask(ctx, t, id, read)
 		if err != nil || q.After == "" || got.reset || got.end.offset != from.offset {
 			return got, err
 		}
-		path := t.transcriptPath(q.SessionID)
-		if m := taskID.FindStringSubmatch(q.Item); m != nil {
-			path = t.outputPath(m[1], m[2])
-		} else if q.Item != "" {
-			path = t.transcriptPath(q.Item)
-		}
-		if changed, err := t.changes(ctx, path, got.size, deadline); err != nil || !changed {
+		if changed, err := t.changes(ctx, id, path, got.size, deadline); err != nil || !changed {
 			return got, err
 		}
 	}
 }
 
-// changes waits until the file at path isn't size long, or is gone, or until
-// deadline (false).
-func (t *transcripts) changes(ctx context.Context, path string, size int64, deadline time.Time) (bool, error) {
+// changes waits until the file at path, conversation id's, isn't size long, or is
+// gone, or until deadline (false).
+func (t *transcripts) changes(ctx context.Context, id, path string, size int64, deadline time.Time) (bool, error) {
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {
@@ -288,7 +315,7 @@ func (t *transcripts) changes(ctx context.Context, path string, size int64, dead
 			return false, ctx.Err()
 		case <-step.C:
 		}
-		now, err := ask(ctx, t, func(context.Context) (int64, error) {
+		now, err := ask(ctx, t, id, func(context.Context) (int64, error) {
 			info, err := t.stat(path)
 			if err != nil {
 				return 0, err

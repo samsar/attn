@@ -834,7 +834,7 @@ func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 	switch {
 	case asks != nil:
 		return *asks
-	case unsure != "":
+	case unsure != "" && d.because != model.BecauseError: // which needs you whatever they do
 		run.Work = model.WorkCounts{}
 		return unknown(unsure)
 	case d.because != model.BecauseTurnDone:

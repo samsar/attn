@@ -175,6 +175,7 @@ func TestWhenACommandEnded(t *testing.T) {
 		{"in the second it began", "2026-12-24T09:00:01Z", "09:00:01"},
 		{"in another zone", "2026-12-24T04:00:05-05:00", "09:00:05"},
 		{"before it began", "2026-12-24T09:00:00Z", "09:00:40"},
+		{"after the agent got it", "2027-12-24T09:00:05Z", "09:00:40"},
 		{"without a time", "x", "09:00:40"},
 	} {
 		s := newShelf(t)
@@ -183,6 +184,33 @@ func TestWhenACommandEnded(t *testing.T) {
 		it := s.work(convA, time.Time{}).Items[0]
 		if got := it.EndedAt.Format(time.TimeOnly); it.Status != model.WorkFinished || got != tt.want || it.EndedAt.Location() != time.UTC {
 			t.Errorf("%s: %s at %s, want %s", tt.name, it.Status, it.EndedAt, tt.want)
+		}
+	}
+}
+
+// Of the times that are there, a command's end is one attn can read.
+func TestWhenACommandEndedWithoutATime(t *testing.T) {
+	const began, got, sent = `"created_at":"2026-12-24T09:00:01Z"`, `"created_at":"2026-12-24T09:00:40Z"`, "timestamp=2026-12-24T09:00:05Z"
+	for _, tt := range []struct{ name, without, want string }{
+		{"its message's line", got, "09:00:05"},
+		{"its start", began, "09:00:05"},
+		{"its start and its message", began + sent, "09:00:40"},
+		{"any", began + sent + got, "00:00:00"},
+	} {
+		s := newShelf(t)
+		text := stepLine(0, linePrompt, "DONE", "go") + behind(1, convA, "make") +
+			strings.Replace(heard(40, convA+"/task-1", "Command exited with code 0."), "timestamp=x", sent, 1)
+		for of, none := range map[string]string{began: `"created_at":"x"`, got: `"created_at":"x"`, sent: "timestamp=x"} {
+			if !strings.Contains(text, of) {
+				t.Fatalf("%s isn't in the transcript", of)
+			}
+			if strings.Contains(tt.without, of) {
+				text = strings.Replace(text, of, none, 1)
+			}
+		}
+		s.put(convA, text)
+		if it := s.work(convA, time.Time{}).Items[0]; it.Status != model.WorkFinished || it.EndedAt.Format(time.TimeOnly) != tt.want {
+			t.Errorf("without a time for %s: %s at %s, want %s", tt.name, it.Status, it.EndedAt, tt.want)
 		}
 	}
 }

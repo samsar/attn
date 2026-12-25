@@ -133,7 +133,7 @@ func TestWhatATranscriptShows(t *testing.T) {
 	const (
 		counted  = "text: one / two / three / four / five / six / seven / eight / nine"
 		reopened = "info: agy was opened again: its subagents and background commands "
-		blocked  = "error: An answer was blocked, in words made up / And what the model"
+		blocked  = "error: An answer was blocked, in words made up"
 	)
 	want := map[string][]string{
 		"background-and-subagent": {
@@ -416,7 +416,7 @@ func calls(names ...string) []map[string]any {
 }
 
 // A line of a kind attn doesn't know is passed over, but in the place of a
-// call's result it is that, and one with an error tells it. So is a line that
+// call's result it is that, and one with an error tells all of it. So is a line that
 // isn't a step, or isn't JSON, or has a field of another type.
 func TestLinesAttnDoesntKnow(t *testing.T) {
 	s := newShelf(t)
@@ -427,7 +427,8 @@ func TestLinesAttnDoesntKnow(t *testing.T) {
 		stepLine(2, lineReply, "DONE", "", "tool_calls", calls("one", "two"), "thinking", "a thought"),
 		stepLine(3, "RUN_COMMAND", "DONE", "Created At: now\nof another kind"),
 		stepLine(4, lineResult, "DONE", "of its own"),
-		stepLine(5, "ERROR_MESSAGE", "ERROR", "", "error", "the model is overloaded"),
+		stepLine(5, lineError, "ERROR", "", "error", "the model is overloaded\nand what it is to do"),
+		stepLine(5, "NEW_KIND", "ERROR", "", "error", "exit status 1\nthe reason itself"),
 		stepLine(6, lineResult, "DONE", "of no call"),
 		`{"step_index":7,"type":"PLANNER_RESPONSE","status":4,"created_at":12,"content":"mistyped","input_tokens":"many"}` + "\n",
 		stepLine(8, lineMessage, "DONE", "in a form of its own"),
@@ -435,7 +436,22 @@ func TestLinesAttnDoesntKnow(t *testing.T) {
 	got := s.page(node.TranscriptQuery{SessionID: convA})
 	wantShown(t, "a transcript with unknown lines", got.Records,
 		"prompt: go", "one(one it) = of another kind", "two(two it) = of its own",
-		"error: the model is overloaded", "output: of no call", "text: mistyped")
+		"error: the model is overloaded", "error: exit status 1 / the reason itself", "output: of no call", "text: mistyped")
+}
+
+// A failed reply's own words show once, whether or not it says why it failed.
+func TestAFailedReply(t *testing.T) {
+	for name, tt := range map[string]struct {
+		more []any
+		want []string
+	}{
+		"it says why":    {[]any{"error", "blocked"}, []string{"prompt: go", "text: half an ans", "error: blocked"}},
+		"it says no why": {nil, []string{"prompt: go", "text: half an ans", "error: it failed"}},
+	} {
+		s := newShelf(t)
+		s.put(convA, stepLine(0, linePrompt, "DONE", "go")+stepLine(1, lineReply, "ERROR", "half an ans", tt.more...))
+		wantShown(t, name, s.page(node.TranscriptQuery{SessionID: convA}).Records, tt.want...)
+	}
 }
 
 // Results can come in another order than their calls: a lower step than the one

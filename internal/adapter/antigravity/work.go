@@ -138,7 +138,7 @@ func (w *workLog) told(m mail, at time.Time) {
 		case it.Status != model.WorkRunning:
 		case m.from == it.ID && it.Kind == model.WorkShell:
 			it.Status, it.EndedAt = outcome(m.text), at
-			if !m.sent.Before(it.StartedAt) {
+			if !m.sent.IsZero() && !m.sent.Before(it.StartedAt) && (at.IsZero() || !m.sent.After(at)) {
 				it.EndedAt = m.sent // the agent hears of it once its reply is over
 			}
 		case all:

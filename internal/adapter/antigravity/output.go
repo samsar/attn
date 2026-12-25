@@ -29,7 +29,7 @@ func (t *transcripts) hasOutput(ctx context.Context, id string) bool {
 	if m == nil {
 		return false
 	}
-	info, err := ask(ctx, t, func(context.Context) (fs.FileInfo, error) { return t.stat(t.outputPath(m[1], m[2])) })
+	info, err := ask(ctx, t, m[1], func(context.Context) (fs.FileInfo, error) { return t.stat(t.outputPath(m[1], m[2])) })
 	return err == nil && info.Mode().IsRegular()
 }
 

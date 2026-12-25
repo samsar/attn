@@ -72,8 +72,10 @@ var harnessTools = map[string]tools{
 	model.HarnessClaude:   {edits: []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}, shells: []string{"Bash"}},
 	model.HarnessOpenCode: {edits: []string{"edit", "write"}, patches: []string{"patch"}, shells: []string{"shell", "bash"}},
 	model.HarnessCodex:    {edits: []string{"apply_patch"}, shells: []string{"Bash"}, fileSep: ", "},
-	// Which argument of its edit tools names the file isn't known yet.
-	model.HarnessAntigravity: {shells: []string{"run_command"}},
+	// Those agy 1.6.4 gives its model on a Mac, with one model and no MCP server.
+	// Its patches are those that give a subagent work, a first time or again: what
+	// that one edits doesn't show in the turn that gave it the work.
+	model.HarnessAntigravity: {edits: []string{"write_file", "edit_file"}, patches: []string{"run_workflow", "invoke_subagent", "send_message", "swarm"}, shells: []string{"run_command"}},
 }
 
 // toolsOf returns harness id's tools (Claude Code's for an empty id), or

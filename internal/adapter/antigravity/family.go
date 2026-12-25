@@ -60,7 +60,7 @@ func (t *transcripts) headOf(ctx context.Context, id string) (head, error) {
 	if ok {
 		return h, nil
 	}
-	h, err := ask(ctx, t, func(context.Context) (_ head, err error) {
+	h, err := ask(ctx, t, id, func(context.Context) (_ head, err error) {
 		s, err := t.transcript(id)
 		if err != nil {
 			return head{}, err
@@ -102,7 +102,7 @@ func (t *transcripts) descends(ctx context.Context, id, root string) error {
 // everyHead is the head of every transcript there is, by conversation. It
 // fails, rather than leave one out, when any can't be read, and says which.
 func (t *transcripts) everyHead(ctx context.Context) (map[string]head, error) {
-	folders, err := ask(ctx, t, func(context.Context) ([]os.DirEntry, error) { return os.ReadDir(t.brain) })
+	folders, err := ask(ctx, t, "", func(context.Context) ([]os.DirEntry, error) { return os.ReadDir(t.brain) })
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, &harness.TokensError{Err: err}
 	}

@@ -140,6 +140,7 @@ func (o *recorder) take(l entry) {
 		case wentCanceled:
 			notice(model.NoticeInterrupted, "interrupted")
 		case wentWrong:
+			l.Content = "" // shown, and not why it failed
 			notice(model.NoticeError, failure(l))
 		}
 	case lineCompaction:
@@ -150,10 +151,12 @@ func (o *recorder) take(l entry) {
 		}
 	case lineResult:
 		notice(model.NoticeOutput, strings.Join(resultOf(l).Head, "\n"))
+	case lineError:
+		// Any more lines are for the model: what it is to do now.
+		first, _, _ := strings.Cut(strings.TrimSpace(l.Error), "\n")
+		notice(model.NoticeError, first)
 	default:
-		if l.Error != "" {
-			notice(model.NoticeError, l.Error)
-		}
+		notice(model.NoticeError, l.Error)
 	}
 }
 

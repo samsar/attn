@@ -142,16 +142,14 @@ type beyond struct{ context.Context }
 func (beyond) Done() <-chan struct{} { return nil }
 func (beyond) Err() error            { return nil }
 
-// reads is how a tally is read on: ask, or for the looks atLook.
-type reads func(context.Context, *transcripts, func(context.Context) (tally, error)) (tally, error)
+// reads is how a conversation's tally is read on: ask, or for the looks atLook.
+type reads func(ctx context.Context, t *transcripts, id string, call func(context.Context) (tally, error)) (tally, error)
 
 // atLook is for a look at conversation id, which waits no longer than its ctx. One
 // such read is out for each conversation, maxReads are in all, and each holds a
 // block and a line that can be decoded.
-func atLook(id string) reads {
-	return func(ctx context.Context, t *transcripts, call func(context.Context) (tally, error)) (tally, error) {
-		return askOnce(ctx, t, "look at "+id, func(ctx context.Context) (tally, error) { return call(beyond{ctx}) })
-	}
+func atLook(ctx context.Context, t *transcripts, id string, call func(context.Context) (tally, error)) (tally, error) {
+	return askOnce(ctx, t, id, "look at "+id, func(ctx context.Context) (tally, error) { return call(beyond{ctx}) })
 }
 
 // tallied reads conversation id's tally on and returns it; one that can't be
@@ -165,7 +163,7 @@ func (t *transcripts) tallied(ctx context.Context, id string, reading reads) (ta
 		t.tallies[id] = was
 	}
 	t.mu.Unlock()
-	now, err := reading(ctx, t, func(ctx context.Context) (tally, error) {
+	now, err := reading(ctx, t, id, func(ctx context.Context) (tally, error) {
 		now, err := t.readOn(ctx, id, was, known)
 		if err == nil {
 			t.keep(id, now)
@@ -262,7 +260,7 @@ type usage struct {
 func (t *transcripts) use(ctx context.Context, id string) (usage, error) {
 	ctx, cancel := context.WithTimeout(ctx, t.lookLimit)
 	defer cancel()
-	y, err := t.tallied(ctx, id, atLook(id))
+	y, err := t.tallied(ctx, id, atLook)
 	if errors.Is(err, fs.ErrNotExist) {
 		return usage{}, nil // it has said nothing yet
 	}
@@ -281,7 +279,7 @@ func (t *transcripts) use(ctx context.Context, id string) (usage, error) {
 			break
 		}
 		seen[child] = true
-		theirs, unread := t.tallied(ctx, child, atLook(child))
+		theirs, unread := t.tallied(ctx, child, atLook)
 		if errors.Is(unread, fs.ErrNotExist) {
 			continue
 		}
@@ -303,7 +301,7 @@ func (t *transcripts) use(ctx context.Context, id string) (usage, error) {
 func (t *transcripts) lastModel(ctx context.Context, id string) string {
 	ctx, cancel := context.WithTimeout(ctx, t.lookLimit)
 	defer cancel()
-	word, err := ask(ctx, t, func(ctx context.Context) (_ string, err error) {
+	word, err := ask(ctx, t, id, func(ctx context.Context) (_ string, err error) {
 		s, err := t.transcript(id)
 		if err != nil {
 			return "", err

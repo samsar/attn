@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -695,12 +696,14 @@ func TestReadsPastTheMost(t *testing.T) {
 		synctest.Wait()
 		refused := func(want string) {
 			t.Helper()
-			_, read := s.Read(t.Context(), node.TranscriptQuery{SessionID: convA})
-			_, facts := s.Facts(t.Context(), node.FactsQuery{SessionID: convA})
-			_, work := s.Work(t.Context(), node.WorkQuery{SessionID: convA})
-			for _, err := range []error{read, facts, work} {
-				if !errors.Is(err, node.ErrBusy) || err.Error() != want {
-					t.Errorf("%v, want %q", err, want)
+			for _, id := range []string{convA, convB} {
+				_, read := s.Read(t.Context(), node.TranscriptQuery{SessionID: id})
+				_, facts := s.Facts(t.Context(), node.FactsQuery{SessionID: id})
+				_, work := s.Work(t.Context(), node.WorkQuery{SessionID: id})
+				for _, err := range []error{read, facts, work} {
+					if !errors.Is(err, node.ErrBusy) || err.Error() != want {
+						t.Errorf("%v, want %q", err, want)
+					}
 				}
 			}
 		}
@@ -710,8 +713,112 @@ func TestReadsPastTheMost(t *testing.T) {
 		close(hang)
 		synctest.Wait()
 		s.openFile = openRegular
-		if got := s.page(node.TranscriptQuery{SessionID: convA}); len(got.Records) == 0 || s.late.Load() != 0 {
-			t.Errorf("once they answer: %d records, %d late", len(got.Records), s.late.Load())
+		if got := s.page(node.TranscriptQuery{SessionID: convA}); len(got.Records) == 0 || len(s.late) > 0 {
+			t.Errorf("once they answer: %d records, late: %v", len(got.Records), s.late)
 		}
+	})
+}
+
+// A transcript that hangs leaves the others the places it doesn't need, however long
+// it is asked for: one for each that asks before a read is late, and one more. Once its disk answers,
+// it is read again.
+func TestATranscriptThatHangsBesideOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newShelf(t)
+		all := []string{convA, convB, convC, convD}
+		for _, id := range all {
+			s.put(id, fixture(t, "tools-canceled"))
+		}
+		hang := make(chan struct{})
+		var out, most atomic.Int32
+		s.openFile = func(path string) (*os.File, error) {
+			if path == s.transcriptPath(convA) {
+				most.Store(max(most.Load(), out.Add(1)))
+				<-hang
+				out.Add(-1)
+			}
+			return openRegular(path)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Hour)
+		defer stop()
+		var asking sync.WaitGroup
+		every := func(pause time.Duration, ask func()) {
+			asking.Go(func() {
+				for ctx.Err() == nil {
+					ask()
+					time.Sleep(pause)
+				}
+			})
+		}
+		for _, id := range all {
+			told := func(what string, err error) {
+				if (err != nil) != (id == convA) {
+					t.Errorf("%s of %s: %v", what, id, err)
+				}
+			}
+			every(2*time.Second, func() {
+				_, err := s.Read(t.Context(), node.TranscriptQuery{SessionID: id})
+				told("a page", err)
+			})
+			every(5*time.Second, func() {
+				_, err := s.Work(t.Context(), node.WorkQuery{SessionID: id})
+				told("the work", err)
+			})
+			every(2*time.Second, func() {
+				_, err := s.use(t.Context(), id)
+				told("a look", err)
+			})
+		}
+		every(30*time.Second, func() {
+			if _, err := s.TokenFiles(convB, ""); err == nil {
+				t.Error("the tokens are counted without one that can't be read")
+			}
+		})
+		asking.Wait()
+		if asks := int32(4); most.Load() > asks+1 {
+			t.Errorf("%d reads of it were out at once, with %d that ask", most.Load(), asks)
+		}
+		s.put(convMain, heard(0, convB, "go")+stepLine(1, lineReply, "DONE", "done"))
+		if got := s.page(node.TranscriptQuery{SessionID: convB, Item: convMain}); len(got.Records) != 2 {
+			t.Errorf("a subagent begun meanwhile: %d records", len(got.Records))
+		}
+		s.put(convChild, heard(0, convA, "go"))
+		if _, err := s.Read(t.Context(), node.TranscriptQuery{SessionID: convB, Item: convChild}); err == nil || err.Error() != errNoAnswer.Error() {
+			t.Errorf("a subagent whose agent hangs: %v, want %v", err, errNoAnswer)
+		}
+		close(hang)
+		synctest.Wait()
+		if got := s.page(node.TranscriptQuery{SessionID: convA}); len(got.Records) == 0 || len(s.late) > 0 {
+			t.Errorf("once its disk answers: %d records, late: %v", len(got.Records), s.late)
+		}
+		if files, err := s.TokenFiles(convB, ""); err != nil || len(files) != 2 {
+			t.Errorf("the tokens are in %d files, %v", len(files), err)
+		}
+	})
+}
+
+// Only reads that are late count against a transcript: on a disk that is slow, and
+// answers in time, it has as many at once as there are screens on it.
+func TestScreensOnOneSlowTranscript(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newShelf(t)
+		text, _ := long("", 0, 1<<20)
+		s.put(convA, text)
+		s.slowly(1 << 20)
+		var screens sync.WaitGroup
+		for range 2 * maxLate {
+			screens.Go(func() {
+				for range 20 {
+					begun := time.Now()
+					if _, err := s.Read(t.Context(), node.TranscriptQuery{SessionID: convA}); err != nil {
+						t.Errorf("a page: %v", err)
+					}
+					if took := time.Since(begun); took < readLimit/3 {
+						t.Errorf("a page took %v: the disk isn't slow", took)
+					}
+				}
+			})
+		}
+		screens.Wait()
 	})
 }

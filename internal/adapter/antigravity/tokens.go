@@ -43,7 +43,7 @@ func (t *transcripts) TokenFiles(sessionID, _ string) ([]harness.TokenFile, erro
 	var files []harness.TokenFile
 	for _, id := range append([]string{sessionID}, under(heads, sessionID)...) {
 		path := t.transcriptPath(id)
-		info, err := ask(ctx, t, func(context.Context) (fs.FileInfo, error) { return t.stat(path) })
+		info, err := ask(ctx, t, id, func(context.Context) (fs.FileInfo, error) { return t.stat(path) })
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -138,7 +138,7 @@ func (t *transcripts) before(ctx context.Context, id string, place harness.Token
 	if was.whole {
 		return was, nil
 	}
-	now, err := ask(ctx, t, func(ctx context.Context) (_ earlier, err error) {
+	now, err := ask(ctx, t, id, func(ctx context.Context) (_ earlier, err error) {
 		s, err := t.at(id, place)
 		if err != nil {
 			return earlier{}, err
@@ -159,7 +159,7 @@ func (t *transcripts) count(ctx context.Context, id string, r tokenReading, maxB
 	t.mu.Lock()
 	r.odd = t.odd[id]
 	t.mu.Unlock()
-	now, err := ask(ctx, t, func(ctx context.Context) (_ tokenReading, err error) {
+	now, err := ask(ctx, t, id, func(ctx context.Context) (_ tokenReading, err error) {
 		s, err := t.at(id, r.place)
 		if err != nil {
 			return tokenReading{}, err
@@ -266,7 +266,7 @@ func (t *transcripts) copy(ctx context.Context, id string) (copied, error) {
 	t.mu.Lock()
 	was := t.copies[id]
 	t.mu.Unlock()
-	now, err := ask(ctx, t, func(ctx context.Context) (_ copied, err error) {
+	now, err := ask(ctx, t, id, func(ctx context.Context) (_ copied, err error) {
 		s, err := t.transcript(id)
 		if err != nil {
 			return copied{}, err

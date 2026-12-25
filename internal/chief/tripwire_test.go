@@ -20,7 +20,7 @@ func call(minute int, name, input string, failed bool) model.Record {
 // repeat returns n copies of r.
 func repeat(r model.Record, n int) []model.Record { return slices.Repeat([]model.Record{r}, n) }
 
-var openCode, codex = toolsOf(model.HarnessOpenCode), toolsOf(model.HarnessCodex)
+var openCode, codex, antigravity = toolsOf(model.HarnessOpenCode), toolsOf(model.HarnessCodex), toolsOf(model.HarnessAntigravity)
 
 func TestTripwires(t *testing.T) {
 	compacted := func(minutesAgo int) model.Record {
@@ -173,6 +173,32 @@ func TestTripwires(t *testing.T) {
 			name: "Codex: tokens with a commit trip nothing",
 			turn: turn{tools: codex, grown: 120_000, records: []model.Record{call(1, "Bash", "git commit -m fix", false)}},
 		},
+		// Antigravity's.
+		{
+			name: "Antigravity: a file written once and edited 5 times while a test keeps failing",
+			turn: turn{tools: antigravity, records: slices.Concat([]model.Record{call(1, "write_file", "a, b.go", false)},
+				repeat(call(2, "edit_file", "a, b.go", false), 5), repeat(call(3, "run_command", "go test ./sync", true), 2))},
+			rules: []string{model.TripEditsFailingTests},
+			lines: []string{"a, b.go edited ×6", "run_command: go test ./sync · failed ×2"},
+		},
+		{
+			name: "Antigravity: a long turn that edited a file trips nothing",
+			turn: turn{tools: antigravity, start: turnStart, now: turnStart.Add(40 * time.Minute), grown: 120_000, records: []model.Record{call(1, "edit_file", "a.go", false)}},
+		},
+		{
+			name:  "Antigravity: a long turn of commands alone changed no file",
+			turn:  turn{tools: antigravity, start: turnStart, now: turnStart.Add(21 * time.Minute), records: []model.Record{call(1, "run_command", "make", false)}},
+			rules: []string{model.TripLongTurn},
+		},
+		{
+			name:  "Antigravity: tokens with nothing to show",
+			turn:  turn{tools: antigravity, grown: 120_000, records: []model.Record{call(1, "read_file", "a.go", false), call(2, "search_web", "how", false)}},
+			rules: []string{model.TripTokens},
+		},
+		{
+			name: "Antigravity: tokens with a commit trip nothing",
+			turn: turn{tools: antigravity, grown: 120_000, records: []model.Record{call(1, "run_command", "git commit -m fix", false)}},
+		},
 		{
 			name:  "Claude: one file whose name has a comma in it",
 			turn:  turn{records: append(repeat(call(1, "Edit", "a, b.go", false), 6), repeat(call(2, "Bash", "go test ./sync", true), 2)...)},
@@ -209,32 +235,39 @@ func TestTripwires(t *testing.T) {
 	}
 }
 
+// What a subagent edits doesn't show in the turn that gave it the work. So after a
+// call that does, attn can't say that no file changed, nor which one did.
+func TestAntigravitysHiddenEdits(t *testing.T) {
+	long := turn{tools: antigravity, start: turnStart, now: turnStart.Add(40 * time.Minute), grown: 120_000}
+	for tool, want := range map[string]int{"run_workflow": 0, "invoke_subagent": 0, "send_message": 0, "swarm": 0, "read_file": 2} {
+		long.records = []model.Record{call(1, tool, "to do", false)}
+		if trips := tripwires(long); len(trips) != want {
+			t.Errorf("a long turn with %s trips %+v, want %d", tool, trips, want)
+		}
+		again := turn{tools: antigravity, records: append(repeat(call(1, tool, "to do", false), 6), repeat(call(2, "run_command", "go test ./sync", true), 2)...)}
+		if trips := tripwires(again); len(trips) > 0 {
+			t.Errorf("%s again and again while a test fails trips %+v", tool, trips)
+		}
+	}
+}
+
 // A harness whose edit tools aren't known trips nothing for changing no file,
 // and what doesn't take knowing them still trips.
 func TestTripwiresWithoutKnownEdits(t *testing.T) {
-	for _, tt := range []struct{ harness, shell string }{{model.HarnessAntigravity, "run_command"}, {"another", "shell"}} {
-		t.Run(tt.harness, func(t *testing.T) {
-			its := toolsOf(tt.harness)
-			if len(its.edits)+len(its.patches) > 0 {
-				t.Fatalf("its edit tools are known: %+v", its)
-			}
-			long := turn{tools: its, start: turnStart, now: turnStart.Add(40 * time.Minute), grown: 120_000, records: []model.Record{call(1, "write_file", "a.go", false)}}
-			if trips := tripwires(long); len(trips) > 0 {
-				t.Errorf("a long turn trips %+v", trips)
-			}
-			edits := turn{tools: its, records: append(repeat(call(1, "edit_file", "a.go", false), 6), repeat(call(2, tt.shell, "go test ./sync", true), 2)...)}
-			if trips := tripwires(edits); len(trips) > 0 {
-				t.Errorf("edits it isn't known to make trip %+v", trips)
-			}
-			failing := turn{tools: its, records: repeat(call(1, tt.shell, "go test ./sync", true), 3)}
-			if trips := tripwires(failing); len(trips) != 1 || trips[0].Rule != model.TripRepeatedFailure {
-				t.Errorf("a command failing 3 times trips %+v", trips)
-			}
-		})
+	its := toolsOf("another")
+	if len(its.edits)+len(its.patches) > 0 {
+		t.Fatalf("its edit tools are known: %+v", its)
 	}
-	// Its shell is known, for the commits and the tests a turn ran.
-	committed := turn{tools: toolsOf(model.HarnessAntigravity), records: []model.Record{call(1, "run_command", "git commit -m fix", false)}}
-	if !committed.committed() {
-		t.Error("a commit isn't seen as one")
+	long := turn{tools: its, start: turnStart, now: turnStart.Add(40 * time.Minute), grown: 120_000, records: []model.Record{call(1, "write_file", "a.go", false)}}
+	if trips := tripwires(long); len(trips) > 0 {
+		t.Errorf("a long turn trips %+v", trips)
+	}
+	edits := turn{tools: its, records: append(repeat(call(1, "edit_file", "a.go", false), 6), repeat(call(2, "shell", "go test ./sync", true), 2)...)}
+	if trips := tripwires(edits); len(trips) > 0 {
+		t.Errorf("edits it isn't known to make trip %+v", trips)
+	}
+	failing := turn{tools: its, records: repeat(call(1, "shell", "go test ./sync", true), 3)}
+	if trips := tripwires(failing); len(trips) != 1 || trips[0].Rule != model.TripRepeatedFailure {
+		t.Errorf("a command failing 3 times trips %+v", trips)
 	}
 }

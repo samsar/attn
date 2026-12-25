@@ -32,7 +32,7 @@ func (t *transcripts) Facts(ctx context.Context, q node.FactsQuery) (model.Facts
 		SessionID: q.SessionID, Since: q.Since,
 		ToolCalls: model.Fact{From: model.FromTranscript}, Files: model.Fact{From: model.FromTranscript}, Commits: model.Fact{From: model.FromTranscript},
 	}
-	out, err := ask(ctx, t, func(ctx context.Context) (_ model.Facts, err error) {
+	out, err := ask(ctx, t, q.SessionID, func(ctx context.Context) (_ model.Facts, err error) {
 		s, err := t.transcript(q.SessionID)
 		if err != nil {
 			return none, err

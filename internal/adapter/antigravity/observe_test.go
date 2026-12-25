@@ -596,6 +596,46 @@ func TestAnAgentsOwnWaitComesFirst(t *testing.T) {
 	})
 }
 
+// An agent whose own turn failed for good needs you, whatever a subagent is doing
+// that attn can't tell. Any other word of its own may hide that the subagent waits.
+func TestASubagentInDoubtBesideAnError(t *testing.T) {
+	const failed, unsure = "needs_you | error | error", "unknown | " + unknownAgent
+	for _, tt := range []struct {
+		name string
+		last func(w *world) written // the agent's own last step
+		list string                 // what agy's list says of the agent
+		want string
+		work int
+	}{
+		{"it failed for good", func(w *world) written { return final(at(w.now, 1, stepError, statusDone)) }, summaryRunning, failed, 1},
+		{"it failed, and agy's list is at idle", func(w *world) written { return blocked(w.now.Add(-5*time.Second), 1) }, summaryIdle, failed, 1},
+		{"it failed, and agy tries again", func(w *world) written { return blocked(w.now, 1) }, summaryRunning, unsure, 0},
+		{"its turn is done", func(w *world) written { return at(w.now.Add(-5*time.Second), 1, stepReply, statusDone) }, summaryIdle, unsure, 0},
+		{"it works", func(w *world) written { return at(w.now, 1, stepReply, statusGenerating) }, summaryRunning, unsure, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.agy(100).holds(convA)
+				w.pass(time.Hour)
+				w.steps(convA, at(w.now.Add(-10*time.Second), 0, stepPrompt, statusDone), tt.last(w))
+				w.summary(convA, row{status: tt.list})
+				w.steps(convB, at(w.now.Add(-2*retryLag), 0, stepSystem, statusDone), blocked(w.now.Add(-2*retryLag), 1))
+				w.steps(convC, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepReply, statusGenerating))
+				for _, id := range []string{convB, convC} {
+					w.summary(id, row{parent: convA, status: summaryRunning})
+				}
+				if r := w.look().Runs[0]; said(r) != tt.want || r.Work.Subagents != tt.work || r.Background {
+					t.Errorf("%q, %d subagents, background %v; want %q, %d", said(r), r.Work.Subagents, r.Background, tt.want, tt.work)
+				}
+				w.steps(convC, at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+				if got := w.says(); got != saysApproval {
+					t.Errorf("with another that asks it says %q", got)
+				}
+			})
+		})
+	}
+}
+
 func TestMoreSubagentsThanAreRead(t *testing.T) {
 	inWorld(t, func(t *testing.T, w *world) {
 		onTurn(w, at(w.now, 1, stepReply, statusDone))
