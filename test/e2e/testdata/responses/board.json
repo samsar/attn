@@ -10,6 +10,10 @@
     "paused": 0,
     "total": 5
   },
+  "attention": {
+    "needs_you": 3,
+    "unknown": 0
+  },
   "columns": [
     {
       "id": "needs_you",

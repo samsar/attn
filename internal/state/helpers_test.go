@@ -234,16 +234,22 @@ func newFixture(t *testing.T) *fixture {
 // daemon has.
 func (f *fixture) restart() {
 	f.t.Helper()
-	harnesses := f.harnesses
-	if harnesses == nil {
-		harnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}}
-	}
 	began := f.began
 	if began.IsZero() {
 		began = t0.Add(-time.Hour)
 	}
+	f.restartAt(began)
+}
+
+// restartAt is restart by a daemon that starts at start.
+func (f *fixture) restartAt(start time.Time) {
+	f.t.Helper()
+	harnesses := f.harnesses
+	if harnesses == nil {
+		harnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}}
+	}
 	st, err := New(Options{
-		Start:           began,
+		Start:           start,
 		NodeID:          "local",
 		HomeDir:         "/Users/test",
 		Daemon:          model.DaemonInfo{PID: 42, Version: "test", StartedAt: t0.Add(-time.Hour), Home: "/tmp/attn", Socket: "/tmp/attn/attn.sock"},

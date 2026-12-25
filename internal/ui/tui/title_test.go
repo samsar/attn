@@ -27,6 +27,15 @@ func titled(n int) string {
 	return "\x1b]0;attn · " + strconv.Itoa(n) + " need you\x07"
 }
 
+// lostSightOf is the chief's desk, waiting on you, once attn has lost sight of
+// it, for long or just now.
+func lostSightOf(desk model.Agent, long bool) model.Chief {
+	desk.Lost = &model.Lost{At: testNow, Was: desk.State, Because: desk.Because, Unread: desk.Unread, Long: long}
+	desk.Unread = true // that it was lost sight of is news itself
+	desk.State, desk.Activity, desk.Because = model.StateUnknown, model.ActivityUnknown, ""
+	return chiefOf(&desk, true)
+}
+
 // The board titles its terminal with what needs you in words, from the whole
 // board's count as the tab status has it: several, one, none, no agents;
 // plain attn while the count can't be trusted (daemon unreachable, back
@@ -49,6 +58,13 @@ func TestTitle(t *testing.T) {
 		return msg
 	}
 	failed := dataMsg{err: errors.New("connection refused"), at: testNow}
+	// unsure is a board that sums up needYou and unknown agents, beside chief.
+	unsure := func(needYou, unknown int, chief model.Chief) dataMsg {
+		msg := fetched(9) // the cards' own count, which the title doesn't go by
+		msg.board.Attention, msg.chief = &model.Attention{NeedsYou: needYou, Unknown: unknown}, &chief
+		return msg
+	}
+	unseen := lostSightOf(desk, true)
 	tests := []struct {
 		name string
 		f    fixture
@@ -67,6 +83,15 @@ func TestTitle(t *testing.T) {
 		{"several and the chief", needingYou(t, 5), []tea.Msg{chief(3)}, "attn · 3 need you · chief"},
 		{"one and the chief", needingYou(t, 5), []tea.Msg{chief(1)}, "attn · 1 needs you · chief"},
 		{"the chief alone", needingYou(t, 5), []tea.Msg{chief(0)}, "attn · chief replied"},
+		{"one unknown", needingYou(t, 5), []tea.Msg{unsure(0, 1, model.Chief{})}, "attn · 1 unknown"},
+		{"several need you, some unknown", needingYou(t, 5), []tea.Msg{unsure(2, 3, model.Chief{})}, "attn · 2 need you · 3 unknown"},
+		{"and the chief", needingYou(t, 5), []tea.Msg{unsure(2, 1, waiting)}, "attn · 2 need you · chief · 1 unknown"},
+		{"the chief waiting, one unknown", needingYou(t, 5), []tea.Msg{unsure(0, 1, waiting)}, "attn · chief replied · 1 unknown"},
+		{"the chief lost sight of just now", needingYou(t, 5), []tea.Msg{unsure(0, 0, lostSightOf(desk, false))}, "attn · chief replied"},
+		{"the chief, read, lost sight of just now", needingYou(t, 5), []tea.Msg{unsure(0, 0, lostSightOf(deskAgent(true), false))}, "attn"},
+		{"the chief unknown", needingYou(t, 5), []tea.Msg{unsure(2, 1, unseen)}, "attn · 2 need you · 1 unknown · can't see the chief"},
+		{"the chief alone unknown", needingYou(t, 5), []tea.Msg{unsure(0, 0, unseen)}, "attn · can't see the chief"},
+		{"none any more", needingYou(t, 5), []tea.Msg{unsure(2, 1, waiting), unsure(0, 0, model.Chief{})}, "attn"},
 		{"the chief, the daemon out of reach", needingYou(t, 5), []tea.Msg{chief(3), lost}, "attn"},
 	}
 	for _, tt := range tests {

@@ -24,8 +24,12 @@ import (
 // resets open terminals when the settings change (SetStatusLines).
 
 // hintOption is the session option holding what a run's status line says
-// about other agents that need you.
-const hintOption = "@attn_hint"
+// about other agents that need you, and unknownOption the one holding how many
+// attn can't tell of, after the gap that parts the two.
+const (
+	hintOption    = "@attn_hint"
+	unknownOption = "@attn_unknown"
+)
 
 const (
 	backToBoard = DetachKey + " back to the board"
@@ -36,7 +40,7 @@ const (
 	closeSplit = DetachKey + " closes the split"
 	detach     = DetachKey + " detach"
 	attnsTmux  = "attn's tmux"
-	hintGap    = "  ·  "
+	hintGap    = model.HintGap
 	// NeedsDark and NeedsLight are the board's needs-you colors for dark
 	// and light palettes (see docs/ui.md); the board's tests keep them in
 	// step. tmux 3.8 picks one for themeyellow by the terminal's reported
@@ -45,12 +49,13 @@ const (
 )
 
 // boardStatus is the right-aligned status line in a board's own tab: the
-// hint (or the run's note) in the needs-you color, then the way back,
-// faint. The hint shows whole or not at all, only when it fits beside the
-// way back, so it never gets cut. status-right-length doesn't apply, since
+// hint (or the run's note) in the needs-you color, how many agents attn can't
+// tell of, faint, then the way back, faint. The hint shows whole or not at all,
+// only when it fits beside the way back, and what attn can't tell of only when
+// it fits beside both, so neither gets cut. status-right-length doesn't apply, since
 // the line uses status-format. tmux before 3.8 skips the unknown
 // themeyellow style and draws the hint in the terminal's own color.
-var boardStatus = "#[align=right]#{?#{" + noteOption + "}," + says(noteOption, backToBoard) + "," + says(hintOption, backToBoard) + "}" +
+var boardStatus = "#[align=right]#{?#{" + noteOption + "}," + says(noteOption, backToBoard) + "," + saysBoth(backToBoard) + "}" +
 	backToBoard + " #[default]"
 
 // says formats option's value in the needs-you color, followed by the gap
@@ -59,6 +64,13 @@ var boardStatus = "#[align=right]#{?#{" + noteOption + "}," + says(noteOption, b
 func says(option, out string) string {
 	return fmt.Sprintf("#{?#{&&:#{%[1]s},#{e|<=:#{e|+:#{w:%[1]s},%[2]d},#{client_width}}},#[fg=themeyellow]#{%[1]s}#[default]#[dim]%[3]s,#[dim]}",
 		option, ansi.StringWidth(hintGap+out+" "), hintGap)
+}
+
+// saysBoth formats the hint and what attn can't tell of, before out, where both
+// fit the client's width; else the hint as says does.
+func saysBoth(out string) string {
+	return fmt.Sprintf("#{?#{&&:#{%[2]s},#{e|<=:#{e|+:#{e|+:#{w:%[1]s},#{w:%[2]s}},%[3]d},#{client_width}}},#[fg=themeyellow]#{%[1]s}#[default]#[dim]#{%[2]s}%[4]s,%[5]s}",
+		hintOption, unknownOption, ansi.StringWidth(hintGap+out+" "), hintGap, says(hintOption, out))
 }
 
 var (
@@ -147,9 +159,11 @@ func (s *Server) SetStatusLines(ctx context.Context, setting model.StatusLine, v
 }
 
 // SetHints sets each run's hint, keyed by run id; only a board's own tab
-// shows it (boardStatus). tmux stops a batch at its first failure, so after
-// one SetHints retries with only the runs still hosted. "#" is escaped so
-// it never reads as a style. It returns ErrNoServer when no server answers.
+// shows it (boardStatus). A hint of two parts (model.HintGap) is set as two
+// options, for the second to go first where both don't fit. tmux stops a batch at
+// its first failure, so after one SetHints retries with only the runs still
+// hosted. "#" is escaped so it never reads as a style. It returns ErrNoServer
+// when no server answers.
 func (s *Server) SetHints(ctx context.Context, hints map[string]string) error {
 	for id := range hints {
 		if !runIDPattern.MatchString(id) {
@@ -188,7 +202,7 @@ func (s *Server) SetHints(ctx context.Context, hints map[string]string) error {
 func (s *Server) hint(ctx context.Context, bin string, hints map[string]string) error {
 	lists := make([][]string, 0, len(hints))
 	for _, id := range slices.Sorted(maps.Keys(hints)) {
-		lists = append(lists, []string{"set-option", "-t", paneTarget(id), hintOption, literal(strings.ReplaceAll(hints[id], "#", "##"))})
+		lists = append(lists, hintLine(id, hints[id]))
 	}
 	for _, args := range inBatches(lists) {
 		if _, err := s.tmux(ctx, bin, args...); err != nil {
@@ -196,6 +210,19 @@ func (s *Server) hint(ctx context.Context, bin string, hints map[string]string) 
 		}
 	}
 	return nil
+}
+
+// hintLine returns the commands that set run id's hint.
+func hintLine(id, hint string) []string {
+	target, quoted := paneTarget(id), strings.ReplaceAll(hint, "#", "##")
+	needs, unknown, both := strings.Cut(quoted, model.HintGap)
+	if both && needs != "" {
+		unknown = model.HintGap + unknown
+	}
+	return []string{
+		"set-option", "-t", target, hintOption, literal(needs), ";",
+		"set-option", "-t", target, unknownOption, literal(unknown),
+	}
 }
 
 // maxCommand bounds one command list's argument bytes (each with its NUL).

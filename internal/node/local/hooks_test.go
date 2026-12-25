@@ -21,6 +21,8 @@ import (
 	"github.com/samsar/attn/internal/hook"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // The run the test hooks come from: an interactive session keyed by its
@@ -662,6 +664,158 @@ func TestToolsDontEndAWaitOnYou(t *testing.T) {
 			t.Errorf("after a background agent's tool: %+v", r)
 		}
 	})
+}
+
+// cardsOf keeps a board of n's runs, as the daemon does: card is the tests' agent
+// after n's latest snapshot, and read marks it read.
+func cardsOf(t *testing.T, n *Node) (card func() model.Agent, read func()) {
+	t.Helper()
+	st, err := state.New(state.Options{Start: time.Now(), NodeID: "local", Harnesses: n.Info().Harnesses, Store: sqlitetest.Open(t), Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := state.AgentID("local", runKey)
+	card = func() model.Agent {
+		t.Helper()
+		st.Apply(n.Snapshot(), time.Now())
+		d, err := st.Agent(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Agent
+	}
+	read = func() {
+		t.Helper()
+		if _, err := st.Act(id, model.ActionSeen, model.ActionRequest{}, "read", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card()
+	return card, read
+}
+
+// A request that waits behind another dialog, as a background agent's does behind
+// a question of the session's, opens its own once you settle that one, however
+// late, and Claude writes its record anew: the card keeps the request's words,
+// time and id, and it is no news again.
+func TestARequestBehindAnotherDialog(t *testing.T) {
+	for _, tt := range []struct {
+		words   string
+		because model.Because
+	}{
+		{"input needed", model.BecauseQuestion},
+		{"sandbox request", model.BecauseApproval},
+		{"dialog open", model.BecauseDialog},
+	} {
+		t.Run(tt.words, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				obs := withHooks(t, &fakeObserver{runs: []node.Run{busyRun(time.Now())}})
+				n := startWith(t, obs, Options{})
+				card, read := cardsOf(t, n)
+				time.Sleep(time.Minute)
+				obs.setRuns(waitingRun(time.Now(), tt.because, tt.words))
+				poll(t, n)
+				card()
+				time.Sleep(28 * time.Second)
+				req := hookEvent("e1", claude.HookPermissionRequest, time.Now())
+				req.Tool, req.Wants, req.Subagent = "Bash", "go test ./...", true
+				n.Ingest(req)
+				poll(t, n)
+				asked := card()
+				if asked.Detail != "approve Bash: go test ./..." || asked.Pending == nil {
+					t.Fatalf("the request's card: %+v", asked)
+				}
+				read()
+				time.Sleep(subagentLead + 7*time.Second) // you settle the first
+				obs.setRuns(waitingRun(time.Now(), model.BecauseApproval, "permission prompt"))
+				for range 3 {
+					poll(t, n)
+					if r := only(t, n); r.Pending.ID != asked.Pending.ID || !r.ChangedAt.Equal(req.At) {
+						t.Errorf("its own dialog: request %q since %s; want %q since %s", r.Pending.ID, r.ChangedAt, asked.Pending.ID, req.At)
+					}
+					if a := card(); a.Unread || a.Detail != asked.Detail || a.Pending == nil || a.Pending.ID != asked.Pending.ID || !a.Since.Equal(asked.Since) {
+						t.Errorf("its card: %q since %s, request %+v, unread %v; want it as it was, read", a.Detail, a.Since, a.Pending, a.Unread)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A record written anew under a dialog still open, which Claude isn't known to do,
+// tells of nothing new.
+func TestARecordWrittenAnewUnderADialog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := withHooks(t, &fakeObserver{runs: []node.Run{busyRun(time.Now())}})
+		n := startWith(t, obs, Options{})
+		card, read := cardsOf(t, n)
+		time.Sleep(time.Minute)
+		req := hookEvent("e1", claude.HookPermissionRequest, time.Now())
+		req.Tool, req.Wants = "Bash", "git push"
+		n.Ingest(req)
+		obs.setRuns(waitingRun(req.At.Add(50*time.Millisecond), model.BecauseApproval, "permission prompt"))
+		poll(t, n)
+		asked := card()
+		if !asked.Unread || asked.Detail != "approve Bash: git push" {
+			t.Fatalf("the request's card: %+v", asked)
+		}
+		read()
+		time.Sleep(20 * time.Second)
+		obs.setRuns(waitingRun(time.Now(), model.BecauseApproval, "permission prompt"))
+		for range 3 {
+			poll(t, n)
+			if a := card(); a.Unread || a.State != model.StateNeedsYou || !a.Since.Equal(asked.Since) {
+				t.Errorf("%s since %s, unread %v; want it as it was, read", a.State, a.Since, a.Unread)
+			}
+		}
+	})
+}
+
+// A dialog no hook tells of (a sandbox's request, a worker's, an elicitation)
+// doesn't pass for the request before it, which you read, where attn lost sight of
+// the session in between: the node dropped that request, so the card has the
+// dialog's own words, and it is news.
+func TestADialogNoHookTellsOfIsNewsAfterAGap(t *testing.T) {
+	for _, tt := range []struct {
+		words, tool string
+		because     model.Because
+	}{
+		{"sandbox request", "Bash", model.BecauseApproval},
+		{"worker request", "Bash", model.BecauseApproval},
+		{"input needed", "AskUserQuestion", model.BecauseQuestion},
+	} {
+		for _, gap := range []time.Duration{0, 20 * time.Second} { // within the request's lead, and past it
+			t.Run(fmt.Sprintf("%s, lost sight of %s on", tt.words, gap), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					obs := withHooks(t, &fakeObserver{runs: []node.Run{busyRun(time.Now())}})
+					n := startWith(t, obs, Options{})
+					card, read := cardsOf(t, n)
+					time.Sleep(time.Minute)
+					req := hookEvent("e1", claude.HookPermissionRequest, time.Now())
+					req.Tool, req.Wants = tt.tool, "git push"
+					n.Ingest(req)
+					obs.setRuns(waitingRun(req.At.Add(50*time.Millisecond), tt.because, "permission prompt"))
+					poll(t, n)
+					if a := card(); a.Pending == nil {
+						t.Fatalf("the request's card: %+v", a)
+					}
+					read()
+					time.Sleep(gap)
+					lost := busyRun(time.Time{})
+					lost.Activity, lost.Detail = model.ActivityUnknown, "unknown: state x"
+					obs.setRuns(lost)
+					for card().State != model.StateUnknown {
+						poll(t, n)
+					}
+					obs.setRuns(waitingRun(time.Now(), tt.because, tt.words))
+					poll(t, n)
+					if a := card(); !a.Unread || a.Detail != tt.words || a.Pending != nil {
+						t.Errorf("the next dialog's card: %q, request %+v, unread %v; want its own words, news", a.Detail, a.Pending, a.Unread)
+					}
+				})
+			})
+		}
+	}
 }
 
 // A request settled without you (by your own hook, or denied for an agent

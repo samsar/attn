@@ -940,7 +940,8 @@ func TestAnArchivedTurnStartsAgainBeforeJudging(t *testing.T) {
 
 // attn can't tell whether the turn of an agent you archived goes on (OpenCode's
 // server isn't running, or attn just started): resume waits, for exitWait of
-// not knowing at most, however long the turn was known to go on before.
+// not knowing at most, the time this Mac slept left out, however long the turn
+// was known to go on before.
 func TestAnArchivedTurnAttnCantSee(t *testing.T) {
 	for _, restarted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restarted %v", restarted), func(t *testing.T) {
@@ -950,26 +951,27 @@ func TestAnArchivedTurnAttnCantSee(t *testing.T) {
 			if restarted {
 				f.restart()
 			}
-			unknown := func(at time.Time) {
+			unknown := func(from, at time.Time) {
 				t.Helper()
-				look(model.ActivityUnknown, "", time.Time{}, at)
+				look(model.ActivityUnknown, "", time.Time{}, from)
+				f.judgeThrough("local", node.Hosting{Server: server1}, from, at)
 			}
-			refused := func(at time.Time) {
+			refused := func(from, at time.Time) {
 				t.Helper()
-				unknown(at)
+				unknown(from, at)
 				if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err == nil || err.Error() != fmt.Sprintf(whyEnding, "OpenCode") {
 					t.Errorf("resume: %v", err)
 				}
 			}
 			start := t0.Add(3 * exitWait)
-			refused(start)
-			refused(start.Add(exitWait - time.Second))
+			refused(start, start.Add(exitWait-time.Second))
 			// Seen running, it is waited for afresh.
 			look(model.ActivityRunning, "", t0, start.Add(exitWait))
 			start = start.Add(exitWait + time.Second)
-			refused(start)
-			refused(start.Add(exitWait - time.Second))
-			unknown(start.Add(exitWait))
+			refused(start, start)
+			start = start.Add(time.Hour) // asleep
+			refused(start, start.Add(exitWait-time.Second))
+			unknown(start.Add(exitWait-time.Second), start.Add(exitWait))
 			if got := f.intentOf(id); got != model.IntentDone || len(f.liveHosted()) != 0 {
 				t.Errorf("exitWait on: %s, live %+v; want it done, its run ended", got, f.liveHosted())
 			}
@@ -1078,10 +1080,9 @@ func turnGivenUpOnEnds(t *testing.T, shown bool) {
 	f, id, _ := archivedInYourTUI(t, model.ActionDone, model.ActivityRunning, "")
 	bg := openCodeRun("ses_a", model.ActivityUnknown, "")
 	bg.Kind, bg.Pane, bg.TTY, bg.Terminal = model.KindBackground, node.Pane{}, "", ""
-	for _, at := range []time.Time{t0.Add(2 * time.Second), t0.Add(2*time.Second + exitWait)} {
-		f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, at)
-		f.JudgeHosting(node.Hosting{Server: server1}, at)
-	}
+	lost := t0.Add(2 * time.Second)
+	f.Apply(node.Snapshot{Runs: []node.Run{bg}, Health: openCodeObserved}, lost)
+	f.judgeThrough("local", node.Hosting{Server: server1}, lost, lost.Add(exitWait))
 	at := t0.Add(2 * exitWait)
 	if _, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), at); err != nil {
 		t.Fatalf("resume: %v", err)

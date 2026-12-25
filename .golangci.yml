@@ -81,6 +81,7 @@ linters:
             - "!**/internal/node/nodetest/**"
             - "!**/internal/adapter/adaptertest/**"
             - "!**/internal/provider/providertest/**"
+            - "!**/internal/state/statetest/**"
           deny:
             - pkg: testing
               desc: production code must not link the testing package
@@ -104,6 +105,8 @@ linters:
               desc: adaptertest is test support; production code finds the harnesses in internal/adapter
             - pkg: github.com/samsar/attn/internal/provider/providertest
               desc: providertest is the provider contract's test and its fake; production code calls providers through internal/provider
+            - pkg: github.com/samsar/attn/internal/state/statetest
+              desc: statetest is test support; it checks what the board makes of a harness's looks
         # The state keeps its records through the store interface
         # (internal/store); only the daemon, which opens attn.db, and test
         # support know it is SQLite, and only the store speaks SQL.
@@ -115,6 +118,7 @@ linters:
             - "!**/internal/daemon/**"
             - "!**/internal/store/sqlite/**"
             - "!**/internal/api/apitest/**"
+            - "!**/internal/state/statetest/**"
             - "!**/internal/adapter/opencode/**"
             - "!**/internal/adapter/antigravity/**"
             - "!**/internal/adapter/codex/**"

@@ -209,6 +209,8 @@ type Agent struct {
 	Intent    Intent   `json:"intent"`
 	Activity  Activity `json:"activity"`
 	Because   Because  `json:"because,omitempty"`
+	// Lost is set while State is unknown: what attn last knew of it.
+	Lost *Lost `json:"lost,omitempty"`
 	// WaitingOn, Note and Until qualify the intent. Until is when a pause
 	// or a timed wait ends by itself.
 	WaitingOn WaitingOn `json:"waiting_on,omitempty"`
@@ -302,8 +304,12 @@ type Board struct {
 	// doesn't search the board.
 	Search string `json:"search,omitempty"`
 	// Counts cover the whole board, whatever the search.
-	Counts  Counts   `json:"counts"`
-	Columns []Column `json:"columns"`
+	Counts Counts `json:"counts"`
+	// Attention is what the tab's title and tmux's status line sum up of
+	// the whole board, a short loss of sight left out (Agent.Counted); nil
+	// from a daemon that predates it.
+	Attention *Attention `json:"attention,omitempty"`
+	Columns   []Column   `json:"columns"`
 	// Installed is the installed Claude Code version and Behind the board's
 	// agents on an older one. Both are kept for compatibility; Harnesses
 	// says the same of every harness.

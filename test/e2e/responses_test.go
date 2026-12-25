@@ -32,8 +32,8 @@ var update = flag.Bool("update", false, "rewrite the recorded responses in testd
 // daemon runs it (their topics), byte for byte except times and
 // per-run values (pids, ids, temporary paths). The board and status minus
 // their harnesses fields (and the board's ask for a star, which a fresh home
-// with five agents makes) must also match the older shape recorded in
-// testdata/responses/step1, so older clients see no change. The statuses of
+// with five agents makes, and its attention counts) must also match the older
+// shape recorded in testdata/responses/step1, so older clients see no change. The statuses of
 // the token reader and of the transcripts' keeper are excluded, since they
 // move as they work. The scenario has a Claude newer than two sessions, hooks
 // installed, usage cached, and five sessions: one waiting on a permission
@@ -141,7 +141,7 @@ func TestResponses(t *testing.T) {
 		}
 		checkResponse(t, name, got)
 		if name == "board" || name == "status" {
-			compareResponse(t, filepath.Join("testdata", "responses", "step1", name+".json"), without(t, without(t, got, "harnesses"), "ask_star"))
+			compareResponse(t, filepath.Join("testdata", "responses", "step1", name+".json"), without(t, without(t, without(t, got, "harnesses"), "ask_star"), "attention"))
 		}
 	}
 }

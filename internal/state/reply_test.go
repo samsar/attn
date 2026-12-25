@@ -389,8 +389,9 @@ func TestReplyAcrossARestart(t *testing.T) {
 
 	late := f.typedAt(f.reply("third", "k-3", t0.Add(40*time.Second)), t0.Add(41*time.Second))
 	f.restart()
-	if f.Expire(late.Deadline.Add(time.Minute)) {
-		t.Error("expired before the first poll")
+	f.Expire(late.Deadline.Add(time.Minute))
+	if op, _ := f.Operation(late.ID); op.State != model.OperationSent {
+		t.Errorf("before the first poll: %+v; want it sent still", op)
 	}
 	f.Apply(withReplyHooks(snapshot(atPromptRun())), late.Deadline.Add(time.Minute))
 	if !f.Expire(late.Deadline.Add(time.Minute)) {

@@ -226,6 +226,7 @@ func TestChiefWaitsOnYou(t *testing.T) {
 		{"waiting, unread", chiefOf(&unread, true), true},
 		{"waiting, read", chiefOf(&read, true), false},
 		{"working", chiefOf(&working, true), false},
+		{"waiting, attn having lost sight of it just now", lostSightOf(unread, false), true},
 		{"ended", chiefOf(&unread, false), false},
 		{"never started", chiefOf(nil, false), false},
 	} {

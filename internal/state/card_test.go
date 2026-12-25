@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
 )
 
@@ -437,14 +438,63 @@ func TestErrandNeedsOnlyWhileItNeedsYou(t *testing.T) {
 	}
 }
 
+// So after a daemon's start too, of an agent you parked: what the chief said it
+// needs goes with the next such write once its run has ended, stays while attn
+// can't tell what the agent does, and at work it has gone with the look that saw it.
+func TestErrandNeedsAfterAStart(t *testing.T) {
+	r := run("a", model.ActivityNeedsYou, model.BecauseTurnDone)
+	for _, tt := range []struct {
+		name  string
+		looks []node.Snapshot // the next daemon's
+		ended bool            // before it started
+		// before and after are what the card says it needs around the write.
+		before, after string
+	}{
+		{name: "it has ended", looks: []node.Snapshot{snapshot()}, ended: true, before: "an answer"},
+		{name: "it has ended, before a look", ended: true, before: "an answer"},
+		{name: "attn can't tell", looks: []node.Snapshot{snapshot(cantTell(r))}, before: "an answer", after: "an answer"},
+		{name: "before a look", before: "an answer", after: "an answer"},
+		{name: "at work", looks: []node.Snapshot{snapshot(run("a", model.ActivityRunning, ""))}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			id := AgentID("local", "a")
+			f.Apply(snapshot(r), t0)
+			if _, err := f.WriteErrandCard(id, 0, model.CardPatch{Needs: new("an answer")}, "e-000000000001", 0, t0); err != nil {
+				t.Fatal(err)
+			}
+			f.act("a", model.ActionPark, model.ActionRequest{}, t0.Add(time.Minute))
+			if tt.ended {
+				f.Apply(snapshot(), t0.Add(2*time.Minute))
+			}
+			f.restartAt(t0.Add(3 * time.Minute))
+			for _, look := range tt.looks {
+				f.Apply(look, t0.Add(4*time.Minute))
+			}
+			was, err := f.Card(id, nil)
+			if err != nil || was.Needs.Value != tt.before {
+				t.Fatalf("before the write: needs %q, %v; want %q", was.Needs.Value, err, tt.before)
+			}
+			if _, err := f.WriteErrandCard(id, was.Version, model.CardPatch{Needs: new("a review")}, "e-000000000002", 0, t0.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if c, err := f.Card(id, nil); err != nil || c.Needs.Value != tt.after {
+				t.Errorf("needs %q, %v; want %q", c.Needs.Value, err, tt.after)
+			}
+		})
+	}
+}
+
 // What the chief may write of an agent's needs, by what the agent was last
 // known doing: written while it needs you; once it doesn't, dropped, with the
-// chief's own cleared instead and yours left.
+// chief's own cleared instead and yours left; dropped, the card's left as it is,
+// where attn hasn't seen what the agent does.
 func TestWhileItNeedsYou(t *testing.T) {
 	chiefs := map[string]store.CardField{model.FieldNeeds: {Name: model.FieldNeeds, Value: "an answer", By: model.AuthorChief}}
 	yours := map[string]store.CardField{model.FieldNeeds: {Name: model.FieldNeeds, Value: "my note", By: model.AuthorYou}}
 	for _, tt := range []struct {
 		name  string
+		now   model.Activity
 		known model.Activity
 		was   map[string]store.CardField
 		needs *string
@@ -455,12 +505,14 @@ func TestWhileItNeedsYou(t *testing.T) {
 		{name: "running, the chief's cleared", known: model.ActivityRunning, was: chiefs, needs: new("a review"), want: new("")},
 		{name: "running, yours left", known: model.ActivityRunning, was: yours, needs: new("a review")},
 		{name: "ended, the chief's cleared", known: model.ActivityEnded, was: chiefs, needs: new("a review"), want: new("")},
+		{name: "never seen, the chief's left", now: model.ActivityUnknown, was: chiefs, needs: new("a review")},
+		{name: "ended before attn saw it, the chief's cleared", now: model.ActivityEnded, was: chiefs, needs: new("a review"), want: new("")},
 		{name: "a clear stands", known: model.ActivityRunning, was: chiefs, needs: new(""), want: new("")},
 		{name: "no needs written", known: model.ActivityRunning, was: chiefs},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := model.CardPatch{Stands: new("tests pass"), Needs: tt.needs}
-			got := whileItNeedsYou(p, agent{known: doing{activity: tt.known}}, tt.was)
+			got := whileItNeedsYou(p, agent{activity: tt.now, known: doing{activity: tt.known}}, tt.was)
 			if !reflect.DeepEqual(got.Needs, tt.want) || got.Stands == nil || *got.Stands != "tests pass" {
 				t.Errorf("needs %v, stands %v; want needs %v, stands kept", deref(got.Needs), deref(got.Stands), deref(tt.want))
 			}

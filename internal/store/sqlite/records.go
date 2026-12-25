@@ -331,6 +331,25 @@ func (d *DB) CardVersions(ctx context.Context, agentID string, limit int) ([]sto
 	return out, nil
 }
 
+// selectLastActivities finds, through events_agent, the newest event of each
+// agent with a live run that says what the run was doing.
+const selectLastActivities = `SELECT seq, at, source, type, agent_id, session_id, payload FROM events WHERE seq IN (
+	SELECT (SELECT e.seq FROM events e WHERE e.agent_id = r.agent_id AND e.type IN (?, ?, ?) ORDER BY e.seq DESC LIMIT 1)
+	FROM runs r WHERE r.ended_at IS NULL)`
+
+func (d *DB) LastActivities(ctx context.Context) (map[string]store.Event, error) {
+	events, err := d.events(ctx, "load what the agents were last seen doing", selectLastActivities,
+		store.EventAdopted, store.EventRunStarted, store.EventActivity)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]store.Event, len(events))
+	for _, e := range events {
+		out[e.AgentID] = e
+	}
+	return out, nil
+}
+
 // events runs query and scans its events; what names the read in errors.
 func (d *DB) events(ctx context.Context, what, query string, args ...any) ([]store.Event, error) {
 	rows, err := d.db.QueryContext(ctx, query, args...)

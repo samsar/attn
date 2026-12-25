@@ -713,6 +713,15 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	down.srv.Sync()
 	recordRec(http.MethodGet, "/v1/agents/{id}", down.do(t, http.MethodGet, "/v1/agents/"+state.AgentID("box", "box/pid:7:7"), nil))
 
+	// An agent that needed you, which attn hasn't been able to tell of for a while.
+	lost := testRun("pid:1:1", model.ActivityNeedsYou, model.BecauseApproval)
+	unseen := newFixture(t, nil, lost)
+	lost.Activity, lost.Because = model.ActivityUnknown, ""
+	unseen.node.set(lost)
+	unseen.srv.Sync()
+	unseen.srv.opts.State.Expire(testNow.Add(model.LostAfter))
+	recordRec(http.MethodGet, "/v1/agents/{id}", unseen.do(t, http.MethodGet, "/v1/agents/"+state.AgentID("local", "pid:1:1"), nil))
+
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)
 	exchanges = append(exchanges, keptExchanges(t)...)

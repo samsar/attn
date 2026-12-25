@@ -646,14 +646,15 @@ func TestRequestsOutliveTheNode(t *testing.T) {
 		n.Ingest(said{9, "stop", "", ""}.in(t0, "s4"))
 		n.Ingest(said{8, "ask", "", "and told late"}.in(t0, "s4"))
 		shows(n, "approve git push")
+		asked := runOf(t, n.Snapshot(), "plugin:s1").Pending
 		stop()
 		if b, err := os.ReadFile(spool); err != nil || strings.Count(string(b), "\n") != 3 || strings.Contains(string(b), `"wants"`) {
 			t.Fatalf("left %q, %v", b, err)
 		}
 
 		n, stop = begin(holder{p})
-		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Because != model.BecauseApproval || r.Pending.Tool != "Bash" || r.Pending.ID == "" {
-			t.Errorf("after a restart: %+v", r)
+		if r := runOf(t, n.Snapshot(), "plugin:s1"); r.Because != model.BecauseApproval || r.Pending.Tool != "Bash" || r.Pending.ID != asked.ID || asked.ID == "" || !r.Pending.Since.Equal(asked.Since) {
+			t.Errorf("after a restart: %+v; want %s, asked at %s", r, asked.ID, asked.Since)
 		}
 		n.Ingest(said{6, "ran", "", "git push"}.in(t0, "s1"))
 		n.Ingest(said{7, "on", "", ""}.in(t0, "s1"))

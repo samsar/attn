@@ -38,22 +38,22 @@ func field(value string, by model.Author) model.Field[string] {
 func TestPolicy(t *testing.T) {
 	fine := &model.HealthLine{Verdict: model.VerdictFine, Why: "steady progress"}
 	for _, tt := range []struct {
-		name     string
-		answer   func(map[string]any)
-		card     model.Card
-		needsYou bool
-		want     model.CardPatch
-		yours    []string
+		name   string
+		answer func(map[string]any)
+		card   model.Card
+		does   model.Activity
+		want   model.CardPatch
+		yours  []string
 	}{
 		{
-			name: "a card written, the agent needing you", needsYou: true,
+			name: "a card written, the agent needing you", does: model.ActivityNeedsYou,
 			want: model.CardPatch{
 				Stands: new("tests pass; waiting on review"), NextStep: new("merge once approved"), Needs: new("a review of #482"),
 				Decisions: &[]string{"a mutex, not a queue"}, Goal: new("fix the token refresh race"), Health: fine,
 			},
 		},
 		{
-			name: "a field you wrote left as it was, and counted", needsYou: true,
+			name: "a field you wrote left as it was, and counted", does: model.ActivityNeedsYou,
 			card:  model.Card{Stands: field("my own words", model.AuthorYou), Goal: field("mine", model.AuthorYou)},
 			want:  model.CardPatch{NextStep: new("merge once approved"), Needs: new("a review of #482"), Decisions: &[]string{"a mutex, not a queue"}, Health: fine},
 			yours: []string{"stands"},
@@ -67,6 +67,11 @@ func TestPolicy(t *testing.T) {
 			},
 		},
 		{
+			name: "the chief's needs left alone while attn can't tell what the agent does", does: model.ActivityUnknown,
+			card: model.Card{Needs: field("an answer on the API shape", model.AuthorChief), Goal: field("the chief's goal", model.AuthorChief)},
+			want: model.CardPatch{Stands: new("tests pass; waiting on review"), NextStep: new("merge once approved"), Decisions: &[]string{"a mutex, not a queue"}, Health: fine},
+		},
+		{
 			name: "yours kept once it doesn't need you",
 			card: model.Card{Needs: field("my note to myself", model.AuthorYou), Goal: field("mine", model.AuthorYou)},
 			want: model.CardPatch{Stands: new("tests pass; waiting on review"), NextStep: new("merge once approved"), Decisions: &[]string{"a mutex, not a queue"}, Health: fine},
@@ -76,8 +81,8 @@ func TestPolicy(t *testing.T) {
 			answer: func(a map[string]any) {
 				a["stands"], a["next_step"], a["needs"], a["decisions"], a["goal"] = "", "", "", []string{}, ""
 			},
-			card:     model.Card{Health: model.Field[model.HealthLine]{Value: *fine, Written: model.Written{By: model.AuthorChief}}},
-			needsYou: true,
+			card: model.Card{Health: model.Field[model.HealthLine]{Value: *fine, Written: model.Written{By: model.AuthorChief}}},
+			does: model.ActivityNeedsYou,
 		},
 		{
 			name: "strings with escape sequences and invisible characters, cleaned",
@@ -87,8 +92,8 @@ func TestPolicy(t *testing.T) {
 				a["health"] = map[string]any{"verdict": "stuck", "why": "looping\x1b]0;title\x07 on TestSync"}
 				a["next_step"], a["needs"], a["goal"] = "", "", ""
 			},
-			card:     model.Card{Goal: field("mine", model.AuthorYou)},
-			needsYou: true,
+			card: model.Card{Goal: field("mine", model.AuthorYou)},
+			does: model.ActivityNeedsYou,
 			want: model.CardPatch{
 				Stands: new("tests pass; waiting"), Decisions: &[]string{"a mutex"},
 				Health: &model.HealthLine{Verdict: model.VerdictStuck, Why: "looping on TestSync"},
@@ -96,7 +101,7 @@ func TestPolicy(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := policy(answerJSON(t, tt.answer), tt.card, tt.needsYou)
+			got, err := policy(answerJSON(t, tt.answer), tt.card, tt.does)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +150,7 @@ func TestPolicyRefuses(t *testing.T) {
 		{"a number for a string", answerJSON(t, func(a map[string]any) { a["next_step"] = 42 }), "next step doesn't keep to it"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := policy(tt.out, model.Card{}, true)
+			_, err := policy(tt.out, model.Card{}, model.ActivityNeedsYou)
 			if !errors.Is(err, errBrokeSchema) || err.Error() != errBrokeSchema.Error()+": "+tt.where {
 				t.Errorf("err %v, want errBrokeSchema: %s", err, tt.where)
 			}

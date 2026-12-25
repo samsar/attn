@@ -6,7 +6,7 @@ security#reporting-a-vulnerability (Security › Reporting a vulnerability)
 
 operations#terminals (Operations › Terminals), without vulnerability
   …on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…
-  - **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501).
+  …u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501).
 
 operations#opencode (Operations › OpenCode), without vulnerability
   …else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holdin…
@@ -51,7 +51,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "id": "operations#terminals",
         "lines": [
           "…on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…",
-          "- **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501)."
+          "…u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501)."
         ],
         "missing": [
           "vulnerability"

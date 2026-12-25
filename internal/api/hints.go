@@ -24,13 +24,13 @@ const (
 
 // RunHints keeps the status lines of the runs attn hosts in step with the
 // state and config.yaml until ctx ends: what each run's line says where a
-// board shows it (how many other agents need you), and, per config.yaml's
-// status_line and view, which open terminals show one and how much (each
-// attach, switch and move sets its own terminal's). It tells the node at
-// once and after every change the watch streams hear of, sending each run
-// only when its words change and the terminals only when the setting or view
-// does, and retries what the node rejected. The log says once that it can't,
-// and once that it can again.
+// board shows it (how many other agents need you, and of how many attn can't
+// tell), and, per config.yaml's status_line and view, which open terminals show
+// one and how much (each attach, switch and move sets its own terminal's). It
+// tells the node at once and after every change the watch streams hear of,
+// sending each run only when its words change and the terminals only when the
+// setting or view does, and retries what the node rejected. The log says once
+// that it can't, and once that it can again.
 func (s *Server) RunHints(ctx context.Context) {
 	var (
 		told     map[string]string
@@ -121,33 +121,33 @@ func (t *telling) took(log *slog.Logger, err error) bool {
 }
 
 // hints is what each run attn hosts on this Mac says about the other agents
-// that need you, by run id: the runs the node hosts now that the state's
-// agents own, on the board or not (an archived agent's Claude may still be
-// open). The count is the board's, less the run's own agent if the board
-// counts it. A host's runs show no hints: a slow host would fail every
-// hint here for a line saying how many others need you.
+// that need you, or that attn can't tell of, by run id: the runs the node hosts
+// now that the state's agents own, on the board or not (an archived agent's
+// Claude may still be open). The counts are the board's (model.Attention), less
+// the run's own agent if the board counts it. A host's runs show no hints: a
+// slow host would fail every hint here for a line saying how many others need
+// you.
 func (s *Server) hints() map[string]string {
 	live := map[string]bool{}
 	for _, r := range s.opts.Node.Snapshot().Runs {
 		live[r.RunID] = r.RunID != ""
 	}
 	board := s.opts.State.Board("")
-	counted := map[string]bool{}
+	own := map[string]model.Attention{}
 	for _, c := range board.Columns {
 		for _, a := range c.Rows {
-			counted[a.ID] = a.State == model.StateNeedsYou
+			var n model.Attention
+			n.Of(a)
+			own[a.ID] = n
 		}
 	}
+	all := board.Attends()
 	hints := map[string]string{}
 	for _, a := range s.opts.State.Agents().Agents {
 		if !a.Hosted() || a.Remote() || !live[a.RunID] {
 			continue
 		}
-		others := board.Counts.NeedsYou
-		if counted[a.ID] {
-			others--
-		}
-		hints[a.RunID] = othersNeedYou(others)
+		hints[a.RunID] = others(all.NeedsYou-own[a.ID].NeedsYou, all.Unknown-own[a.ID].Unknown)
 	}
 	return hints
 }
@@ -164,14 +164,21 @@ func changedHints(told, hints map[string]string) map[string]string {
 	return changed
 }
 
-// othersNeedYou says how many other agents need you, as a run's status line
-// does; "" for none.
-func othersNeedYou(n int) string {
+// others says of how many other agents need you, and of how many attn can't
+// tell, as a run's status line does: each left out for none, "" for neither.
+func others(needYou, unknown int) string {
 	switch {
-	case n <= 0:
+	case needYou <= 0 && unknown <= 0:
 		return ""
-	case n == 1:
-		return "◆ 1 other needs you"
+	case needYou <= 0:
+		return model.HintGap + strconv.Itoa(unknown) + " other unknown"
 	}
-	return "◆ " + strconv.Itoa(n) + " others need you"
+	words := "◆ 1 other needs you"
+	if needYou > 1 {
+		words = "◆ " + strconv.Itoa(needYou) + " others need you"
+	}
+	if unknown > 0 {
+		words += model.HintGap + strconv.Itoa(unknown) + " unknown"
+	}
+	return words
 }

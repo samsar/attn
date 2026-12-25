@@ -458,8 +458,8 @@ func (s *State) editCard(b *batch, rec store.Agent, req model.ActionRequest, now
 }
 
 // NextTimer returns when the next intent ends by itself, the next reply stops
-// waiting for Claude, the next restart's save times out, or the next proposal
-// expires; zero for none.
+// waiting for Claude, the next restart's save times out, the next proposal
+// expires, or the next agent attn lost sight of counts as unknown; zero for none.
 func (s *State) NextTimer() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -477,12 +477,16 @@ func (s *State) NextTimer() time.Time {
 	if p := s.nextProposalExpiry(); !p.IsZero() && (next.IsZero() || p.Before(next)) {
 		next = p
 	}
+	if l := s.nextLong(); !l.IsZero() && (next.IsZero() || l.Before(next)) {
+		next = l
+	}
 	return next
 }
 
 // Expire ends the intents whose time has come and reports whether anything a
 // client shows changed. An agent with no live run in sight becomes due, as the
-// reminder you asked for; it also expires replies, restarts and proposals.
+// reminder you asked for; it also expires replies, restarts and proposals, and
+// has agents attn lost sight of a while ago count as unknown.
 func (s *State) Expire(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -491,10 +495,11 @@ func (s *State) Expire(now time.Time) bool {
 	replies := s.expireReplies(now)
 	restarts := s.advanceRestarts(now)
 	proposals := s.expireProposals(now)
-	if replies || restarts || proposals {
+	sights := s.expireSights(now)
+	if replies || restarts || proposals || sights {
 		s.settle(true, now)
 	}
-	return intents || replies || restarts || proposals
+	return intents || replies || restarts || proposals || sights
 }
 
 // expireIntents ends the intents whose time has come, as Expire describes.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -774,6 +775,46 @@ func TestErrandOutcomes(t *testing.T) {
 				e := agents.only(t)
 				if e.State != tt.state || !strings.HasPrefix(e.Detail, tt.detail) || len(e.Wrote) != 0 || len(agents.writes) != 0 {
 					t.Errorf("the errand: %+v, writes %+v", e, agents.writes)
+				}
+			})
+		})
+	}
+}
+
+// An errand of an agent you open just after attn lost sight of it is told what the
+// agent did, and its answer taken by the same: what it needs of you is written
+// while it counts as waiting.
+func TestErrandOfAnAgentLostSightOf(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		lost model.Lost
+		says string
+		want *string
+	}{
+		{"waiting on you a moment ago", model.Lost{Was: model.StateNeedsYou, Because: model.BecauseApproval}, "- it needs the person now", new("a review")},
+		{"running a moment ago", model.Lost{Was: model.StateRunning}, "- it doesn't need the person now", new("")},
+		{"for long", model.Lost{Was: model.StateNeedsYou, Because: model.BecauseApproval, Long: true}, "- attn can't tell whether it needs the person now", nil},
+		{"never seen", model.Lost{}, "- attn can't tell whether it needs the person now", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agents, h := newFakeAgents(), newErrandHarness()
+				a := agent("a-1", model.ActivityUnknown, 1)
+				a.Agent.State, a.Agent.Lost = model.StateUnknown, &tt.lost
+				agents.cards["a-1"] = model.Card{Needs: field("an answer", model.AuthorChief)}
+				agents.set(a)
+				r := startRunner(t, agents, h)
+				synctest.Wait()
+				r.Opened("a-1")
+				synctest.Wait()
+				if e := agents.only(t); e.State != model.ErrandDone || len(agents.writes) != 1 {
+					t.Fatalf("the errand: %+v, writes %+v", e, agents.writes)
+				}
+				if pkt := h.packetOf(1); !strings.Contains(pkt, tt.says) {
+					t.Errorf("the packet doesn't say %q:\n%s", tt.says, pkt)
+				}
+				if got := agents.writes[0].Needs; !reflect.DeepEqual(got, tt.want) {
+					t.Errorf("needs from you written as %v, want %v", got, tt.want)
 				}
 			})
 		})

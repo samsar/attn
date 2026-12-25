@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/local"
+	"github.com/samsar/attn/internal/state/statetest"
 )
 
 // What the board shows comes of the looks and the hooks' events together, as
@@ -268,6 +270,40 @@ func TestHowSoonANewTurnShows(t *testing.T) {
 			if r := n.Snapshot().Runs[0]; !r.ChangedAt.Equal(began) {
 				t.Errorf("since %v, want since the prompt", r.ChangedAt)
 			}
+		})
+	}
+}
+
+// Attn started anew, an agy at work is so at the first look, or, where its files
+// can't be told or its conversation can't be read, unknown until they can.
+func TestAcrossAStart(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		lose, back func(*world, *proc)
+	}{
+		{"its open files", func(_ *world, p *proc) { p.openErr = errors.New("not now") }, func(_ *world, p *proc) { p.openErr = nil }},
+		{
+			"its database is locked",
+			func(w *world, _ *proc) { w.lockDB(convA) },
+			func(w *world, _ *proc) {
+				w.exec(stepsName(convA), "PRAGMA locking_mode = normal")
+				w.exec(stepsName(convA), "UPDATE steps SET status = status")
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inNodesWorld(t, func(t *testing.T, w *world) {
+				p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				statetest.AcrossAStart(t, statetest.Harness{
+					Node: func() statetest.Node {
+						w.restart()
+						return local.New(harness.NewRegistry(w.a), local.Options{Host: "test-mac", Log: slog.New(slog.DiscardHandler)})
+					},
+					First: func() { time.Sleep(2 * lookLimit) }, // what a look may take
+					Lose:  func() { tt.lose(w, p) },
+					Back:  func() { tt.back(w, p) },
+				})
+			})
 		})
 	}
 }

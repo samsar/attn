@@ -11,6 +11,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/local"
+	"github.com/samsar/attn/internal/state/statetest"
 )
 
 // node runs a node beside w, both by the test's own clock.
@@ -121,5 +122,52 @@ func TestATurnsEndOnTheBoard(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// Attn started anew, a Codex session at work is so at the first look, or, where
+// that can't see or read it, unknown until one can.
+func TestAcrossAStart(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		lose, back func(*world, *fakeProc)
+	}{
+		{
+			"what it runs can't be listed",
+			func(_ *world, p *fakeProc) { p.fails = errors.New("not now") },
+			func(_ *world, p *fakeProc) { p.fails = nil },
+		},
+		{
+			"its rollout can't be read",
+			func(w *world, _ *fakeProc) { w.chmod(threadN(1), 0) },
+			func(w *world, _ *fakeProc) { w.chmod(threadN(1), 0o600) },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.now = time.Now()
+				p := w.run(100, "codex", "--no-daemon")
+				w.opens(p, threadN(1))
+				w.thread(threadN(1), "/p").turn("one")
+				cfg := w.a.cfg
+				cfg.Now = time.Now
+				statetest.AcrossAStart(t, statetest.Harness{
+					Node: func() statetest.Node {
+						return local.New(harness.NewRegistry(New(cfg)), local.Options{Host: "test-mac", Log: w.read.log})
+					},
+					Lose: func() { tt.lose(w, p) },
+					Back: func() { tt.back(w, p) },
+				})
+			})
+		})
+	}
+}
+
+// chmod sets the mode of the rollout of thread id.
+func (w *world) chmod(id string, mode os.FileMode) {
+	w.t.Helper()
+	if err := os.Chmod(w.path(id), mode); err != nil {
+		w.t.Fatal(err)
 	}
 }

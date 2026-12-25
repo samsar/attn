@@ -169,14 +169,19 @@ func fieldValues(c model.Card, name string) []string {
 func (p parts) writeAgent(b *strings.Builder) {
 	a := p.agent
 	b.WriteString("\n# The agent\n")
-	status := a.Display.Label
-	if a.Detail != "" && a.Detail != status {
+	status, since := a.Display.Label, a.CountedSince()
+	if st, because := a.Counted(); st != a.State {
+		status = model.DisplayFor(st, because).Label
+	} else if a.Detail != "" && a.Detail != status {
 		status += " (" + a.Detail + ")"
 	}
-	fmt.Fprintf(b, "- %s, %q\n- status: %s, since %s (%s ago)\n", a.ID, a.Title, status, clock(a.Since), model.FormatSince(p.now.Sub(a.Since)))
-	if a.Activity == model.ActivityNeedsYou {
+	fmt.Fprintf(b, "- %s, %q\n- status: %s, since %s (%s ago)\n", a.ID, a.Title, status, clock(since), model.FormatSince(p.now.Sub(since)))
+	switch does(a) {
+	case model.ActivityNeedsYou:
 		b.WriteString("- it needs the person now\n")
-	} else {
+	case model.ActivityUnknown:
+		b.WriteString("- attn can't tell whether it needs the person now\n")
+	case model.ActivityRunning, model.ActivityEnded:
 		b.WriteString("- it doesn't need the person now\n")
 	}
 	fmt.Fprintf(b, "- folder: %s\n", a.Cwd)
@@ -190,6 +195,19 @@ func (p parts) writeAgent(b *strings.Builder) {
 	if a.Busy != "" {
 		fmt.Fprintf(b, "- background work: it %s\n", a.Busy)
 	}
+}
+
+// does is what the packet says a does, and what the policy on its answer goes by:
+// what a did where attn lost sight of it just now (model.Agent.Counted).
+func does(a model.Agent) model.Activity {
+	st, _ := a.Counted()
+	if st == a.State {
+		return a.Activity
+	}
+	if st == model.StateNeedsYou {
+		return model.ActivityNeedsYou
+	}
+	return model.ActivityRunning
 }
 
 // writeEvents writes the newest events, up to packetEvents, that fit in

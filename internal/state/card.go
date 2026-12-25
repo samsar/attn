@@ -527,12 +527,15 @@ func (s *State) clearChiefsNeeds(b *batch, rec store.Agent, now time.Time) (stor
 
 // whileItNeedsYou drops the needs field from p, a chief's write on a's card,
 // once a no longer needs you (an errand may have judged it earlier), clearing
-// the chief's old needs instead.
+// the chief's old needs instead, or while attn hasn't seen what a does.
 func whileItNeedsYou(p model.CardPatch, a agent, was map[string]store.CardField) model.CardPatch {
 	if p.Needs == nil || *p.Needs == "" || a.known.activity == model.ActivityNeedsYou {
 		return p
 	}
 	p.Needs = nil
+	if a.activity == model.ActivityUnknown && a.known == (doing{}) {
+		return p // attn can't tell whether it does
+	}
 	if f, ok := was[model.FieldNeeds]; ok && f.By == model.AuthorChief && !emptyValue(f.Value) {
 		p.Needs = new("")
 	}

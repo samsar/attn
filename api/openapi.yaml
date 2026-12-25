@@ -3398,6 +3398,8 @@ components:
           $ref: "#/components/schemas/Activity"
         because:
           $ref: "#/components/schemas/Because"
+        lost:
+          $ref: "#/components/schemas/Lost"
         waiting_on:
           $ref: "#/components/schemas/WaitingOn"
         note:
@@ -5897,6 +5899,39 @@ components:
         pid:
           type: integer
           description: The process that made a report of attn's plugin in OpenCode, as it names itself (a TUI's). The daemon takes it only for a TUI it already knows by the hook's ancestry; it names a TUI that exited as its closing report's hook began.
+    Lost:
+      type: object
+      required: [at]
+      description: "Of an agent whose `state` is `unknown`: what attn last knew of it. It counts as `was` in `attention` until `long`, and as unknown at once without one."
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When attn lost sight of it.
+        was:
+          $ref: "#/components/schemas/State"
+        because:
+          $ref: "#/components/schemas/Because"
+        since:
+          type: string
+          format: date-time
+          description: When it entered `was`; absent without one.
+        unread:
+          type: boolean
+          description: It was `unread` already as attn lost sight of it, which is news itself.
+        long:
+          type: boolean
+          description: It has been so for over 40 s, longer than the look or two a harness may not tell for in ordinary cases.
+    Attention:
+      type: object
+      required: [needs_you, unknown]
+      description: "What the board's tab title and the status line of attn's tmux sum up of the whole board: `counts`, but an agent attn lost sight of a moment ago counts as what it was (`lost`)."
+      properties:
+        needs_you:
+          type: integer
+        unknown:
+          type: integer
+          description: The agents attn hasn't been able to tell of for over 40 s, and those of which it doesn't know what they did before.
     Counts:
       type: object
       required: [needs_you, running, unknown, waiting, paused, total]
@@ -5957,6 +5992,8 @@ components:
           description: The search, as the daemon read it; absent without one.
         counts:
           $ref: "#/components/schemas/Counts"
+        attention:
+          $ref: "#/components/schemas/Attention"
         columns:
           type: array
           description: Needs you (every needs-you reason, then unknown), Running, Waiting and Paused. Read in order, the rows are the attention order.

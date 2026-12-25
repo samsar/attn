@@ -217,6 +217,9 @@ func chiefWhy(b model.Because) string {
 	return "chief is waiting"
 }
 
+// chiefUnseen says that attn can't tell what the desk does.
+const chiefUnseen = "can't see the chief"
+
 // chiefHint is the chief's hint, first among the location bar's keys: its
 // key and "chief", unless config.yaml says chief: off. The hint never
 // lights up; what the desk waits for is the app bar's job (chiefWaits).
@@ -230,12 +233,18 @@ func (m Model) chiefHint() string {
 
 // chiefWaits is the app bar's top-right text: what the desk waits on you
 // for (chiefWhy), while it waits, you haven't looked since, and the board's
-// data is trustworthy; else "".
+// data is trustworthy, or that attn can't tell; else "".
 func (m Model) chiefWaits() string {
-	if !m.chief.WaitsOnYou() || !m.haveData || m.stale {
+	switch {
+	case !m.haveData || m.stale:
+		return ""
+	case m.chief.Unseen():
+		return chiefUnseen
+	case !m.chief.WaitsOnYou():
 		return ""
 	}
-	return chiefWhy(m.chief.Desk.Because)
+	_, because := m.chief.Desk.Counted()
+	return chiefWhy(because)
 }
 
 // openChief switches to the chief's view, its selection as you left it (y

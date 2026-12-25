@@ -247,9 +247,51 @@ func TestHintsOnlyForRunsTheNodeHosts(t *testing.T) {
 }
 
 func TestOthersNeedYou(t *testing.T) {
-	for n, want := range map[int]string{-1: "", 0: "", 1: "◆ 1 other needs you", 2: "◆ 2 others need you", 12: "◆ 12 others need you"} {
-		if got := othersNeedYou(n); got != want {
-			t.Errorf("othersNeedYou(%d) = %q, want %q", n, got, want)
+	for n, want := range map[model.Attention]string{
+		{NeedsYou: -1}: "", {}: "", {NeedsYou: 1}: "◆ 1 other needs you", {NeedsYou: 2}: "◆ 2 others need you", {NeedsYou: 12}: "◆ 12 others need you",
+		{NeedsYou: 1, Unknown: 1}: "◆ 1 other needs you" + model.HintGap + "1 unknown", {NeedsYou: 2, Unknown: 12}: "◆ 2 others need you" + model.HintGap + "12 unknown",
+		{Unknown: 1}: model.HintGap + "1 other unknown", {NeedsYou: -1, Unknown: 2}: model.HintGap + "2 other unknown",
+	} {
+		if got := others(n.NeedsYou, n.Unknown); got != want {
+			t.Errorf("others(%+v) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// An agent is on the others' status line at each moment that it may wait on you:
+// needing you until attn has lost sight of it for model.LostAfter, unknown from
+// then on, and unknown at once where attn doesn't know what it did.
+func TestHintsOfAnUnknownAgent(t *testing.T) {
+	unknown := testRun("pid:9:9", model.ActivityUnknown, "")
+	asks := testRun("pid:9:9", model.ActivityNeedsYou, model.BecauseApproval)
+	const needsYou, cant = "◆ 1 other needs you", model.HintGap + "1 other unknown"
+	for _, tt := range []struct {
+		name  string
+		looks []node.Run
+		gap   string
+	}{
+		{"seen asking once", []node.Run{asks, unknown}, needsYou},
+		{"never told", []node.Run{unknown}, cant},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, runs := hostingFixture(t, sqlitetest.Open(t), "pid:1:1")
+			working := runs["pid:1:1"]
+			working.Activity, working.Because = model.ActivityRunning, ""
+			for _, r := range tt.looks {
+				f.node.set(working, r)
+				f.srv.Sync()
+			}
+			says := func(when, want string) {
+				t.Helper()
+				if got := f.srv.hints()[working.RunID]; got != want {
+					t.Errorf("%s: %q, want %q", when, got, want)
+				}
+			}
+			says("at once", tt.gap)
+			f.srv.opts.State.Expire(testNow.Add(model.LostAfter - time.Millisecond))
+			says("just before 40 s", tt.gap)
+			f.srv.opts.State.Expire(testNow.Add(model.LostAfter))
+			says("at 40 s", cant)
+		})
 	}
 }

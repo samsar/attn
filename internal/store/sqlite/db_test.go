@@ -638,6 +638,55 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+// What each agent with a live run was last seen doing: its newest event that
+// says so, found through events_agent rather than by reading every event.
+func TestLastActivities(t *testing.T) {
+	db := openTest(t, migrations.FS).DB
+	ctx := t.Context()
+	live, begun, gone, silent := agent("a-000000000001"), agent("a-000000000002"), agent("a-000000000003"), agent("a-000000000004")
+	want := map[string]int64{}
+	err := db.Write(ctx, func(tx store.Tx) error {
+		for i, a := range []store.Agent{live, begun, gone, silent} {
+			if err := errors.Join(tx.PutAgent(a), tx.PutRun(store.Run{Key: "pid:" + a.ID, AgentID: a.ID, PID: i + 1, StartedAt: t0})); err != nil {
+				return err
+			}
+		}
+		for _, e := range []store.Event{
+			{AgentID: live.ID, Type: store.EventAdopted},
+			{AgentID: live.ID, Type: store.EventActivity},
+			{AgentID: begun.ID, Type: store.EventRunStarted},
+			{AgentID: gone.ID, Type: store.EventActivity},
+			{AgentID: live.ID, Type: store.EventIntent},
+			{AgentID: silent.ID, Type: store.EventIntent},
+		} {
+			e.At, e.Source, e.Payload = t0, store.SourcePoll, json.RawMessage(`{}`)
+			seq, err := tx.Append(e)
+			if err != nil {
+				return err
+			}
+			if e.Type != store.EventIntent && e.AgentID != gone.ID {
+				want[e.AgentID] = seq
+			}
+		}
+		return tx.EndRun("pid:"+gone.ID, t0)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := db.LastActivities(ctx)
+	got := map[string]int64{}
+	for id, e := range last {
+		got[id] = e.Seq
+	}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("LastActivities = %v, %v; want %v", got, err, want)
+	}
+	plan := queryPlan(t, db, selectLastActivities, store.EventAdopted, store.EventRunStarted, store.EventActivity)
+	if !strings.Contains(plan, "events_agent") || strings.Contains(plan, "SCAN e") {
+		t.Errorf("the query plan reads every event:\n%s", plan)
+	}
+}
+
 // An agent's open runs are its unended ones, oldest first, found through
 // runs_agent rather than by scanning every run.
 func TestOpenRuns(t *testing.T) {

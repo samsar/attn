@@ -301,7 +301,7 @@ Enter on a card brings the agent's tab to the front and marks it read. For agent
 - **How:** each key runs `/usr/bin/osascript` (or `rex`) once, with the tab's id, tty or folder passed as arguments, never as script. It only selects and activates; it types nothing, except `attn attach` after a move. Each key has 5 s.
 - **What a new tab runs:** attn's absolute path, `attach` or `shell --hold`, and the agent's id. attn refuses to open tabs from a path with a space or quote.
 - **Coming back:** keep the board in a tab of its own (`⌘1`), or run it in iTerm2's hotkey window or Ghostty's quick terminal.
-- **The board's tab** is titled with what needs you (`attn · 3 need you`). In iTerm2 3.7.5 or later it also reports that status on the tab (OSC 7501).
+- **The board's tab** is titled with what needs you (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501).
 - **After the terminal restarts** (an update, a crash, a reboot), a terminal that supports the program resume protocol (OSC 7577, as Rex does) can bring the board back in its tab: the board tells it to run attn's path again. Quitting the board (`q`, `ctrl+c`) clears that, and a board run with `ATTN_HOME` set isn't brought back. Nothing the board starts inherits the terminal's resume token.
 - **Background sessions** Claude runs (`claude --bg`, or ← at a prompt): Enter goes to the pane that shows it; where none does, the toast gives `claude attach <id>`.
 

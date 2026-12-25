@@ -1,20 +1,26 @@
 package opencode
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/state/statetest"
 	"github.com/samsar/attn/internal/terminal/locate"
 )
 
@@ -507,6 +513,36 @@ func TestAServerNamedByTwoStarts(t *testing.T) {
 		t.Errorf("%d servers reporting beside a second one, want 2", n)
 	}
 	serves("ses_fakebusy0001")
+}
+
+// Attn started anew, a session at work is so once the plugins have reported, or,
+// with no server to run its turn, unknown until one does.
+func TestAcrossAStart(t *testing.T) {
+	path, _ := openCodeDB(t) // outside the bubble, where its connections outlive the test
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(tuiStart) + time.Hour) // the processes have begun
+		a, p := testAdapter(t, path, nil)
+		reports := func() {
+			tuiShows(a, tuiKey, "ses_fakeroot0001")
+			if _, err := p.info(950); err == nil {
+				a.Take(withReporter(ServerReport(time.Now()), serverKey))
+			}
+		}
+		statetest.AcrossAStart(t, statetest.Harness{Node: func() statetest.Node {
+			cfg := a.cfg
+			cfg.Now, cfg.Warmup = time.Now, Warmup
+			cfg.Run = func(context.Context, procutil.Cmd) ([]byte, error) { return []byte("2.1.0\n"), nil }
+			a = New(cfg)
+			return local.New(harness.NewRegistry(a), local.Options{Host: "test-mac", Log: slog.New(slog.DiscardHandler)})
+		}, First: func() {
+			time.Sleep(PluginBeat)
+			reports()
+			time.Sleep(Warmup)
+		}, Lose: func() { p.end(950) }, Back: func() {
+			p.begin(950, tuiStart)
+			reports()
+		}})
+	})
 }
 
 // A server under a pid another had, begun past platform.StartSlack after it,

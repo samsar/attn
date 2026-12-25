@@ -281,7 +281,26 @@ type ChiefNewDesk struct {
 // WaitsOnYou reports whether the desk needs you and you haven't looked
 // since; the board's app bar and tab title show it.
 func (c Chief) WaitsOnYou() bool {
-	return c.Running && c.Desk != nil && c.Desk.State == StateNeedsYou && c.Desk.Unread
+	if !c.Running || c.Desk == nil {
+		return false
+	}
+	st, _ := c.Desk.Counted()
+	unread := c.Desk.Unread
+	if st != c.Desk.State {
+		unread = c.Desk.Lost.Unread // that attn lost sight of it is no reply
+	}
+	return st == StateNeedsYou && unread
+}
+
+// Unseen reports whether the running desk counts as unknown, so that WaitsOnYou
+// can't say either. A daemon that predates Lost doesn't say for how long it has
+// been so, and a gap may be of one look.
+func (c Chief) Unseen() bool {
+	if !c.Running || c.Desk == nil || c.Desk.Lost == nil {
+		return false
+	}
+	st, _ := c.Desk.Counted()
+	return st == StateUnknown
 }
 
 // NewDeskWaits reports whether a new desk you asked for waits for the

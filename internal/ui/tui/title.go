@@ -9,9 +9,11 @@ import (
 
 // The board titles its terminal's tab with what needs you, readable in any
 // terminal: "attn · 3 need you", then "· chief" if the chief's desk waits on
-// you, or "attn · chief replied" alone. It is just "attn" while the count
-// can't be trusted (before the first board, or while the daemon is
-// unreachable). The count is the whole board's Needs you, agents only.
+// you, or "attn · chief replied" alone, then, last, what attn can't tell of:
+// "· 1 unknown", "· can't see the chief". A tab cuts its title from the end, so
+// what needs you is cut last. It is just "attn" while the counts can't be trusted
+// (before the first board, or while the daemon is unreachable). The counts are
+// the whole board's (model.Attention), agents only.
 //
 // The title is set with OSC 0 (icon and window), as tmux does: iTerm2 titles
 // its tab from the icon title, which Bubble Tea's OSC 2 doesn't set. Bubble
@@ -33,7 +35,8 @@ func (m Model) title() string {
 		return statusApp
 	}
 	t := statusApp
-	switch n := m.board.Counts.NeedsYou; n {
+	attends := m.board.Attends()
+	switch n := attends.NeedsYou; n {
 	case 0:
 	case 1:
 		t += " · 1 needs you"
@@ -43,9 +46,16 @@ func (m Model) title() string {
 	switch {
 	case !m.chief.WaitsOnYou():
 	case t == statusApp:
-		t += " · " + chiefWhy(m.chief.Desk.Because)
+		_, because := m.chief.Desk.Counted()
+		t += " · " + chiefWhy(because)
 	default:
 		t += " · chief"
+	}
+	if n := attends.Unknown; n > 0 {
+		t += " · " + strconv.Itoa(n) + " unknown"
+	}
+	if m.chief.Unseen() {
+		t += " · " + chiefUnseen
 	}
 	return t
 }

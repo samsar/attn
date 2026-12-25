@@ -53,14 +53,15 @@ const exitWait = 70 * time.Second
 
 // exitWatch is how long, awake, a stopped run whose Claude attn ends has been
 // exiting since judging first found it so, or a served harness's turn going on
-// without it; since when attn can't tell whether that turn does (zero while it
-// can); whether the log has said it took longer than exitWait, which of the two
-// it said (served), and its harness. Once late, ended is the process attn ended
-// as the run's, by its key, from attn.db (endedProcess), and looked and found
-// are the process last looked at by itself and what that found (SawUnexited).
+// without it; how long, awake, attn hasn't been able to tell whether that turn
+// does (zero while it can); whether the log has said it took longer than
+// exitWait, which of the two it said (served), and its harness. Once late, ended
+// is the process attn ended as the run's, by its key, from attn.db
+// (endedProcess), and looked and found are the process last looked at by itself
+// and what that found (SawUnexited).
 type exitWatch struct {
 	exiting       awake.Span
-	unsure        time.Time
+	unsure        awake.Span
 	late, served  bool
 	harness       string
 	ended, looked string
@@ -312,13 +313,11 @@ func (s *State) stillExits(r store.Hosted, looked time.Time) bool {
 	waited := w.exiting.Since(looked)
 	switch {
 	case !unsure:
-		w.unsure = time.Time{}
-	case w.unsure.IsZero():
-		w.unsure = now
-	case now.Sub(w.unsure) >= exitWait:
+		w.unsure = awake.Span{}
+	case w.unsure.Since(looked) >= exitWait:
 		delete(s.exits, r.RunID) // or exited would say the turn has ended
 		s.log.Info("can't tell whether the turn of an agent you archived goes on in its harness's server; resume no longer waits for it",
-			"agent", r.AgentID, "run", r.RunID, "harness", r.Harness, "waited", now.Sub(w.unsure).String())
+			"agent", r.AgentID, "run", r.RunID, "harness", r.Harness, "waited", exitWait.String())
 		return false
 	}
 	switch {

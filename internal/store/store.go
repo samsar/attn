@@ -397,6 +397,11 @@ type Store interface {
 	// the health lines, say.
 	CardFieldsNamed(ctx context.Context, name string) (map[string]CardField, error)
 
+	// LastActivities returns each agent's newest event that says what its
+	// run was doing (EventAdopted, EventRunStarted, EventActivity), by agent
+	// id, of the agents with a live run.
+	LastActivities(ctx context.Context) (map[string]Event, error)
+
 	// For the stats tools: EventsSince returns every agent's events at or
 	// after since, oldest first, for the stats to replay; ErrandsBegun the
 	// chief's card errands begun in [from, to), oldest first, titles left

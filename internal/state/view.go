@@ -74,6 +74,7 @@ func (s *State) view(a agent) model.Agent {
 		Intent:      rec.Intent.Kind,
 		Activity:    a.activity,
 		Because:     because,
+		Lost:        s.lostOf(a, st),
 		WaitingOn:   rec.Intent.WaitingOn,
 		Note:        rec.Intent.Note,
 		Until:       rec.Intent.Until,

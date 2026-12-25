@@ -238,6 +238,7 @@ func TestBoardStatusLineFits(t *testing.T) {
 	env := []string{"HOME=" + os.Getenv("HOME"), "PATH=/usr/bin:/bin", "TERM=xterm-256color", "COLORTERM=truecolor"}
 	dark, light := color.RGBA{0xff, 0xd7, 0x5f, 0xff}, color.RGBA{0x7b, 0x5f, 0x06, 0xff}
 	const two, twelve, back = "◆ 2 others need you", "◆ 12 others need you", backToBoard + " "
+	const both, unknown = two + hintGap + "1 unknown", "1 other unknown"
 	for _, tt := range []struct {
 		name  string
 		width uint16
@@ -256,11 +257,19 @@ func TestBoardStatusLineFits(t *testing.T) {
 		{"a column short of it", 49, nil, twelve, back, nil},
 		{"40 columns", 40, color.White, two, back, nil},
 		{"none other", 80, nil, "", back, nil},
+		{"one unknown too", 80, nil, both, both + hintGap + back, dark},
+		// both, the gap and the way back take 63 cells.
+		{"room for both", 63, nil, both, both + hintGap + back, dark},
+		{"a column short of both", 62, nil, both, two + hintGap + back, dark},
+		{"room for neither", 48, nil, both, back, nil},
+		{"one unknown alone", 80, nil, hintGap + unknown, unknown + hintGap + back, nil},
 	} {
 		if err := s.SetHints(t.Context(), map[string]string{id: tt.hint}); err != nil {
 			t.Fatal(err)
 		}
-		shown, needs := tt.line != back, tt.needs
+		// words is what the line says in the needs-you color.
+		words, _, _ := strings.Cut(tt.hint, hintGap)
+		shown, needs := words != "" && tt.line != back, tt.needs
 		if !themed {
 			needs = nil // no theme colors: the terminal's default
 		}
@@ -273,10 +282,11 @@ func TestBoardStatusLineFits(t *testing.T) {
 			i := slices.IndexFunc(row, func(c uv.Cell) bool { return c.Content == "◆" })
 			return text(row) == want && (!shown || i >= 0 && sameColor(row[i].Style.Fg, needs))
 		})
-		// Check the hint's cells, then the way back's, skipping blanks.
+		// Check the hint's cells, then those of what attn can't tell of and of
+		// the way back, skipping blanks.
 		count := 0
 		if shown {
-			count = ansi.StringWidth(tt.hint)
+			count = ansi.StringWidth(words)
 		}
 		for i, c := range row {
 			switch faint, bold := c.Style.Attrs&uv.AttrFaint != 0, c.Style.Attrs&uv.AttrBold != 0; {
@@ -286,7 +296,7 @@ func TestBoardStatusLineFits(t *testing.T) {
 					t.Errorf("%s: %q of the count in %v, faint %v, bold %v; want plain, in %v", tt.name, c.Content, c.Style.Fg, faint, bold, needs)
 				}
 			case !faint || bold || c.Style.Fg != nil:
-				t.Errorf("%s: %q of the way back in %v, faint %v, bold %v; want faint, in the terminal's color", tt.name, c.Content, c.Style.Fg, faint, bold)
+				t.Errorf("%s: %q of the rest in %v, faint %v, bold %v; want faint, in the terminal's color", tt.name, c.Content, c.Style.Fg, faint, bold)
 			}
 		}
 		board.send(t, "\x1c")
@@ -414,7 +424,7 @@ func TestSetInBatches(t *testing.T) {
 		fmt.Fprintf(&listed, "/dev/ttys%03d %d %s %s /dev/ttys%03d %d - /dev/ttys999 - -\n", i, 1000+i, id, id, i, 1000+i)
 		hints[id] = "◆ 12 others need you"
 		lines = append(lines, statusLine(id, model.PlaceSplit, model.StatusLineOn, model.ViewFull))
-		hinted = append(hinted, []string{"set-option", "-t", paneTarget(id), hintOption, literal(hints[id])})
+		hinted = append(hinted, hintLine(id, hints[id]))
 	}
 	for _, tt := range []struct {
 		name string

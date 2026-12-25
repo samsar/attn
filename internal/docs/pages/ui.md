@@ -99,7 +99,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 **Enter** goes into the selected agent.
 
-- **An agent attn hosts** (one you started with `attn new` or `N`) opens in the board's own terminal, in place of the board, full screen. You're in Claude's own screen, every key going to Claude. **`ctrl+\`** brings the board back as you left it, the same agent selected. A faint line at the bottom names `ctrl+\`, and, in full, how many others need you. If the agent is already open in another tab, Enter goes to that tab.
+- **An agent attn hosts** (one you started with `attn new` or `N`) opens in the board's own terminal, in place of the board, full screen. You're in Claude's own screen, every key going to Claude. **`ctrl+\`** brings the board back as you left it, the same agent selected. A faint line at the bottom names `ctrl+\`, and, in full, how many others need you and how many attn can't tell of. If the agent is already open in another tab, Enter goes to that tab.
 - **A session you started in a tab of your own** brings that tab to the front, in iTerm2, Ghostty or Rex. Elsewhere, a toast says where it is.
 
 Three more keys open an agent outside the board, where the board runs in iTerm2, Ghostty or Rex:

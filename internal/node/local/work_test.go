@@ -553,6 +553,37 @@ func TestACompactionWithNothingRunning(t *testing.T) {
 	})
 }
 
+// Claude records a session anew as the shell its last turn left running ends,
+// minutes after that turn: the turn ended when the hook said so.
+func TestAShellsEndKeepsTheTurnsEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{runs: []node.Run{busyRun(time.Now())}}
+		w := &fakeWork{}
+		w.set("s1", workAnswer{counts: model.WorkCounts{Shells: 1}})
+		n := startWith(t, reading(obs, w), Options{})
+		n.Ingest(hookEvent("e0", claude.HookUserPromptSubmit, time.Now()))
+		time.Sleep(time.Minute)
+		n.Ingest(withBackground(hookEvent("e1", claude.HookStop, time.Now()), 0))
+		obs.setRuns(shellRun(time.Now().Add(100 * time.Millisecond)))
+		poll(t, n)
+		time.Sleep(time.Minute)
+		told := time.Now()
+		n.Ingest(idlePrompt("e2", told))
+		want := func(when, detail string) {
+			t.Helper()
+			if r := only(t, n); r.Because != model.BecauseTurnDone || r.Detail != detail || !r.ChangedAt.Equal(told) {
+				t.Errorf("%s: %s, %q since %s; want %q since %s", when, r.Because, r.Detail, r.ChangedAt, detail, told)
+			}
+		}
+		want("at the idle prompt", "turn done · 1 shell running")
+		time.Sleep(10 * time.Minute)
+		w.set("s1", workAnswer{})
+		obs.setRuns(idleRunAt(time.Now()))
+		poll(t, n)
+		want("once the shell ended", "turn done")
+	})
+}
+
 // Hook state is in memory only. A daemon started after the idle prompt
 // relies on the shell record alone, and a compaction it then sees keeps
 // turn done with the shell running. One started mid-compaction sees only

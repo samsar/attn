@@ -120,8 +120,12 @@ type State struct {
 	// began failing; empty and zero while they work.
 	storeErr          string
 	storeFailingSince time.Time
-	// timers is signalled when an intent with an Until is set.
+	// timers is signalled when an intent with an Until is set, and when attn
+	// loses sight of an agent.
 	timers chan struct{}
+	// sights is what each agent's live run was last seen doing, by agent id
+	// (lost.go).
+	sights map[string]sight
 	// archived is the store's off-board agents as last read; archivedRead says
 	// no write has come since, and only a write changes them.
 	archived     []store.Archived
@@ -335,6 +339,7 @@ func New(opts Options) (*State, error) {
 		seq:         uint64(opts.Start.UnixMilli()),
 		agents:      map[string]agent{},
 		fresh:       map[string]agent{},
+		sights:      map[string]sight{},
 		observed:    map[string]agent{},
 		heard:       map[string]time.Time{},
 		timers:      make(chan struct{}, 1),
@@ -381,6 +386,9 @@ func New(opts Options) (*State, error) {
 			a.activity, a.detail = model.ActivityEnded, detailEnded
 		}
 		s.agents[f.Agent.ID] = a
+	}
+	if err := s.loadSights(ctx, start); err != nil {
+		return nil, err
 	}
 	live, err := s.store.LiveHosted(ctx)
 	if err != nil {
@@ -477,8 +485,8 @@ func (s *State) Touch() uint64 {
 	return s.seq
 }
 
-// Timers is signalled when an intent that ends by itself is set, so whoever
-// waits for the next one can wait for it instead.
+// Timers is signalled when an intent that ends by itself is set, or attn loses
+// sight of an agent, so whoever waits for the next timer can wait for it instead.
 func (s *State) Timers() <-chan struct{} { return s.timers }
 
 // Board returns the board, narrowed by search when it has words: columns hold
@@ -490,14 +498,14 @@ func (s *State) Board(search string) model.Board {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	shown := slices.DeleteFunc(s.sorted(), s.underParent)
-	counts, columns := board(shown)
+	counts, attention, columns := board(shown)
 	for i, c := range columns {
 		columns[i].Rows = slices.DeleteFunc(c.Rows, func(a model.Agent) bool { return !matches(a, words) })
 		columns[i].Matching = len(columns[i].Rows)
 	}
 	installed := s.healthOf(HarnessClaude).Version
 	return model.Board{
-		View: "board", Seq: s.seq, ObservedAt: s.observedAt, Search: search, Counts: counts, Columns: columns,
+		View: "board", Seq: s.seq, ObservedAt: s.observedAt, Search: search, Counts: counts, Attention: &attention, Columns: columns,
 		Installed: installed, Behind: countBehind(shown, HarnessClaude, installed), Harnesses: s.versions(shown),
 	}
 }
@@ -598,7 +606,8 @@ func (s *State) settle(changed bool, now time.Time) bool {
 		changed = true
 	}
 	s.trust = trust
-	if changed {
+	if s.watch(now) || changed {
+		changed = true
 		s.seq++
 		s.observedAt = now
 	}

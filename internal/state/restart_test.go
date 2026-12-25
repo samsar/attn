@@ -549,8 +549,9 @@ func TestRestartSavedButNotSeen(t *testing.T) {
 			f.PutOff(op.ID, t0.Add(22*time.Second))
 			tt.since(f, took)
 			f.noStep("no look, or at work")
-			if f.Expire(t0.Add(time.Second + SaveWait - time.Millisecond)) {
-				t.Error("expired before its time")
+			f.Expire(t0.Add(time.Second + SaveWait - time.Millisecond))
+			if got, err := f.Operation(op.ID); err != nil || got.State == model.OperationFailed {
+				t.Errorf("before its time: %+v, %v", got, err)
 			}
 			f.Expire(t0.Add(time.Second + SaveWait))
 			if got, err := f.Operation(op.ID); err != nil || got.State != model.OperationFailed || got.Detail != tt.why {

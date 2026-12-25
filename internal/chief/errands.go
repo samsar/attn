@@ -829,7 +829,7 @@ func (e *Errands) answer(ctx context.Context, run harness.Errands, d due, card m
 	if !took(ctx, rec, res, err) {
 		return
 	}
-	t, err := policy(res.Output, card, d.agent.Agent.Activity == model.ActivityNeedsYou)
+	t, err := policy(res.Output, card, does(d.agent.Agent))
 	if err != nil {
 		fail("%s", firstLine(err))
 		return

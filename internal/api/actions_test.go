@@ -199,6 +199,37 @@ func hdr(key, contentType string) http.Header {
 	return h
 }
 
+// An agent attn can't tell of counts as unknown once that has lasted for
+// model.LostAfter, and the watch streams hear of it, though nothing else happens.
+func TestALossOfSightIsToldInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		asks := testRun("pid:1:1", model.ActivityNeedsYou, model.BecauseApproval)
+		f := newFixture(t, func(o *Options) { o.Now = time.Now }, asks)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go f.srv.RunTimers(ctx)
+		synctest.Wait()
+
+		asks.Activity, asks.Because = model.ActivityUnknown, ""
+		f.node.set(asks)
+		f.srv.Sync()
+		time.Sleep(model.LostAfter - time.Second)
+		synctest.Wait()
+		told := f.srv.hub.seq
+		if n := f.srv.opts.State.Board("").Attends(); n != (model.Attention{NeedsYou: 1}) {
+			t.Errorf("before its time: %+v, want one that needs you", n)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if n := f.srv.opts.State.Board("").Attends(); n != (model.Attention{Unknown: 1}) {
+			t.Errorf("its time over: %+v, want one unknown", n)
+		}
+		if f.srv.hub.seq <= told {
+			t.Error("the watch streams weren't told")
+		}
+	})
+}
+
 // An intent ends when its time comes, and the watch streams hear of it.
 func TestRunTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

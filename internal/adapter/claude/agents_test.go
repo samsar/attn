@@ -23,6 +23,7 @@ import (
 	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/state/statetest"
 	"github.com/samsar/attn/internal/terminal/locate"
 )
 
@@ -353,6 +354,48 @@ func TestAnUnreadableSessionStays(t *testing.T) {
 			t.Errorf("dead: runs %+v, want none", runs)
 		}
 	})
+}
+
+// Attn started anew, a session at work is so at the first look, or, where its
+// process can't be read or its status is new to attn, unknown until both can be
+// told.
+func TestAcrossAStart(t *testing.T) {
+	const listed = `[{"pid": 4276, "cwd": "/Users/test/a", "kind": "interactive", "sessionId": "s-a", "status": %q}]`
+	for _, tt := range []struct {
+		name       string
+		lose, back func(h *rig, status *string)
+	}{
+		{
+			"its process can't be read",
+			func(h *rig, _ *string) { h.says(func() { h.procErrs[4276] = syscall.EAGAIN }) },
+			func(h *rig, _ *string) { h.says(func() { delete(h.procErrs, 4276) }) },
+		},
+		{
+			"its status is new to attn",
+			func(_ *rig, status *string) { *status = "thinking" },
+			func(_ *rig, status *string) { *status = "busy" },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var cfg Config
+				status := "busy"
+				h := newHarness(t, func(c *Config) {
+					c.Run = func(context.Context, procutil.Cmd) ([]byte, error) {
+						return fmt.Appendf(nil, listed, status), nil
+					}
+					cfg = *c
+				})
+				statetest.AcrossAStart(t, statetest.Harness{
+					Node: func() statetest.Node {
+						return local.New(harness.NewRegistry(New(cfg)), local.Options{Host: "test-mac", Log: slog.New(slog.DiscardHandler)})
+					},
+					Lose: func() { tt.lose(h, &status) },
+					Back: func() { tt.back(h, &status) },
+				})
+			})
+		})
+	}
 }
 
 func TestObserveBadOutput(t *testing.T) {

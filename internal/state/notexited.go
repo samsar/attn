@@ -95,6 +95,7 @@ func (s *State) loseExits(host string) {
 	for run, w := range s.exits {
 		if s.hostOfRun(run) == host {
 			w.exiting.Lost()
+			w.unsure.Lost()
 			s.exits[run] = w
 		}
 	}

@@ -20,13 +20,14 @@ const statusApp = "attn"
 
 // tabStatus is the status for the board's tab, or nil while the terminal
 // hasn't answered the probe, before the first board, and while the daemon is
-// unreachable. The count is the whole board's Needs you, whatever a search
-// shows, so it matches the app bar and tmux's status line.
+// unreachable. The count is the whole board's, whatever a search shows, and the
+// one tmux's status line has (model.Attention). Agents attn can't tell of never
+// block the tab: the title names them.
 func (m Model) tabStatus() *tea.ProgramStatus {
 	if !m.termShowsStatus || !m.haveData || m.stale {
 		return nil
 	}
-	n := m.board.Counts.NeedsYou
+	n := m.board.Attends().NeedsYou
 	if n == 0 {
 		return &tea.ProgramStatus{State: tea.ProgramStateIdle, App: statusApp}
 	}

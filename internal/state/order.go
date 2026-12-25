@@ -87,15 +87,19 @@ var (
 // board groups agents, already in attention order, into the board's columns:
 // Needs you (every needs-you tier and unknown), Running, Waiting and Paused.
 // Done, dropped and ended agents aren't on the board. Reading the columns'
-// rows in order gives back the attention order.
-func board(sorted []model.Agent) (model.Counts, []model.Column) {
+// rows in order gives back the attention order. The attention sums up what needs
+// you, a short loss of sight left out.
+func board(sorted []model.Agent) (model.Counts, model.Attention, []model.Column) {
 	columns := []model.Column{columnNeedsYou, columnRunning, columnWaiting, columnPaused}
 	index := map[model.ColumnID]int{}
 	for i := range columns {
 		columns[i].Rows = []model.Agent{}
 		index[columns[i].ID] = i
 	}
-	var counts model.Counts
+	var (
+		counts    model.Counts
+		attention model.Attention
+	)
 	for _, a := range sorted {
 		var col model.ColumnID
 		switch a.State {
@@ -120,9 +124,10 @@ func board(sorted []model.Agent) (model.Counts, []model.Column) {
 		c := &columns[index[col]]
 		c.Rows = append(c.Rows, a)
 		counts.Total++
+		attention.Of(a)
 	}
 	for i := range columns {
 		columns[i].Count = len(columns[i].Rows)
 	}
-	return counts, columns
+	return counts, attention, columns
 }

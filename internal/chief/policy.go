@@ -110,7 +110,7 @@ type taken struct {
 // the packet read it. A refusal locates the schema break in attn's words
 // only: the validator's and decoder's messages quote the model's text,
 // which no errand detail, log line or attn.db may keep.
-func policy(out json.RawMessage, card model.Card, needsYou bool) (taken, error) {
+func policy(out json.RawMessage, card model.Card, does model.Activity) (taken, error) {
 	var instance any
 	if json.Unmarshal(out, &instance) != nil {
 		return taken{}, fmt.Errorf("%w: it isn't JSON", errBrokeSchema)
@@ -137,7 +137,7 @@ func policy(out json.RawMessage, card model.Card, needsYou bool) (taken, error) 
 	if v := clean(a.NextStep, textRunes); v != "" && v != card.NextStep.Value {
 		write(model.FieldNextStep, func() { t.patch.NextStep = &v })
 	}
-	if v := needs(a.Needs, card, needsYou); v != nil && *v != card.Needs.Value {
+	if v := needs(a.Needs, card, does); v != nil && *v != card.Needs.Value {
 		write(model.FieldNeeds, func() { t.patch.Needs = v })
 	}
 	if v := decisions(a.Decisions); len(v) > 0 && !slices.Equal(v, card.Decisions.Value) {
@@ -173,15 +173,19 @@ func brokenAt(instance any) string {
 	return "a field the card hasn't"
 }
 
-// needs returns the card's new needs-from-you: the answer's while the
-// agent needs the user; cleared once it doesn't, if the chief wrote them;
-// else unchanged (nil).
-func needs(answered string, card model.Card, needsYou bool) *string {
-	if needsYou {
+// needs returns the card's new needs-from-you, by what the agent does: the
+// answer's while it needs the user; cleared once it doesn't, if the chief wrote
+// them; unchanged (nil) while attn can't tell, and else.
+func needs(answered string, card model.Card, does model.Activity) *string {
+	switch does {
+	case model.ActivityUnknown:
+		return nil
+	case model.ActivityNeedsYou:
 		if v := clean(answered, textRunes); v != "" {
 			return &v
 		}
 		return nil
+	case model.ActivityRunning, model.ActivityEnded:
 	}
 	if card.Needs.By == model.AuthorChief && card.Needs.Value != "" {
 		return new("")
