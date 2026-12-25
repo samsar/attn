@@ -166,18 +166,23 @@ func (h keptVM) Hosts() []model.Host {
 }
 
 // Whose files a removal leaves: of each harness attn may have had there, not of
-// one it only watches on this Mac.
+// one that is off here.
 func TestWhoseFilesARemovalLeaves(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("harnesses:\n  codex: {enabled: true}\n  antigravity: {enabled: true}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, ok := config.HarnessesIn(path)
-	if !ok || !cfg.Runs(model.HarnessAntigravity) {
-		t.Fatalf("%+v, %v", cfg, ok)
-	}
-	if got, want := whoseFiles(cfg, nil), "Claude's, OpenCode's and Codex's"; got != want {
-		t.Errorf("%q, want %q", got, want)
+	for _, tt := range []struct{ on, want string }{
+		{"  codex: {enabled: true}\n  antigravity: {enabled: true}\n", "Claude's, OpenCode's, Codex's and Antigravity's"},
+		{"  codex: {enabled: true}\n", "Claude's, OpenCode's and Codex's"},
+	} {
+		if err := os.WriteFile(path, []byte("harnesses:\n"+tt.on), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, ok := config.HarnessesIn(path)
+		if !ok || !cfg.Runs(model.HarnessCodex) {
+			t.Fatalf("%+v, %v", cfg, ok)
+		}
+		if got := whoseFiles(cfg, nil); got != tt.want {
+			t.Errorf("%q, want %q", got, tt.want)
+		}
 	}
 }
 

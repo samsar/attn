@@ -48,7 +48,8 @@ func init() {
 // A process of yours that attn may not look into is asked for its program, and left at
 // that: it is in no count, and in the way of no resume. An agy that can't be looked at,
 // for that reason or as its first thread has ended, may have any conversation: none is
-// resumed beside it. All of it by the real process table.
+// resumed beside it. The latter is counted from the second look on, since one that is
+// ending looks the same. All of it by the real process table.
 func TestYourProcessesThatCantBeLookedAt(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root may read every process")
@@ -109,13 +110,13 @@ func TestYourProcessesThatCantBeLookedAt(t *testing.T) {
 				},
 				ProcExe: func(pid int) (string, error) { asked++; return platform.ProcExe(pid) },
 			})
-			for range 2 * programLooks {
+			for look := range 2 * programLooks {
 				obs, err := a.Observe(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(obs.Runs) != 0 || obs.Ignored != 0 || obs.Skipped != tt.skipped {
-					t.Errorf("%d runs, %d ignored and %d skipped; want 0, 0 and %d", len(obs.Runs), obs.Ignored, obs.Skipped, tt.skipped)
+				if want := min(look, tt.skipped); len(obs.Runs) != 0 || obs.Ignored != 0 || obs.Skipped != want {
+					t.Errorf("look %d: %d runs, %d ignored and %d skipped; want 0, 0 and %d", look, len(obs.Runs), obs.Ignored, obs.Skipped, want)
 				}
 			}
 			if tt.program != "agy" && asked != programLooks {

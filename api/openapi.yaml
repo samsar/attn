@@ -1365,6 +1365,10 @@ paths:
         prompt, or, with none 5 s on, as one that needs you (`dialog`),
         since it asks something first.
 
+        For Antigravity, the agy the daemon polls, its session in its own
+        process (`--no-server`); its agent shows once agy runs, also where it
+        asks first whether you trust the folder, which attn can't see.
+
         Every request carries an `Idempotency-Key`, from which the run's
         id is made: a request under a key already taken starts nothing
         new while its run lasts, so a client can always retry.
@@ -1393,7 +1397,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunResult"
         "400":
-          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, any `env` for a run on a host, or an argument the harness can't start with (OpenCode's `--session`, `--continue`, `--standalone`, `--server`, a folder or a command; Codex's `-C`, `--remote`, `--worktree`, a command or an option attn doesn't know), the detail saying why. Nothing is recorded.
+          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, any `env` for a run on a host, or an argument the harness can't start with (OpenCode's `--session`, `--continue`, `--standalone`, `--server`, a folder or a command; Codex's `-C`, `--remote`, `--worktree`, Antigravity's `--conversation`, `--server`, `-p`, and either's a command or an option attn doesn't know), the detail saying why. Nothing is recorded.
           content:
             application/problem+json:
               schema:
@@ -3693,13 +3697,13 @@ components:
           description: The host to start it on, by its name in config.yaml; this Mac when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
         harness:
           type: string
-          description: The harness to start, by its id (`claude`, `opencode`, `codex`); the daemon's default when absent.
+          description: The harness to start, by its id (`claude`, `opencode`, `codex`, `antigravity`); the daemon's default when absent.
         dir:
           type: string
           description: The absolute directory Claude starts in.
         hooks:
           type: boolean
-          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens. Refused for a run on this Mac.
+          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens; Antigravity gets none yet. Refused for a run on this Mac.
         args:
           type: array
           description: Claude's arguments, after its executable.
@@ -3718,7 +3722,7 @@ components:
           $ref: "#/components/schemas/HostedRun"
         harness:
           type: string
-          description: The id of the harness started (`claude`, `opencode`, `codex`).
+          description: The id of the harness started (`claude`, `opencode`, `codex`, `antigravity`).
         agent:
           $ref: "#/components/schemas/Agent"
         replaces:
@@ -5664,10 +5668,10 @@ components:
       properties:
         id:
           type: string
-          description: The harness's id (`claude`, `opencode`, `codex`).
+          description: The harness's id (`claude`, `opencode`, `codex`, `antigravity`).
         name:
           type: string
-          description: Its name (`Claude Code`, `OpenCode`, `Codex`).
+          description: Its name (`Claude Code`, `OpenCode`, `Codex`, `Antigravity`).
         missing:
           type: boolean
           description: It isn't on the host's login PATH; absent where it is.
@@ -5681,7 +5685,8 @@ components:
           type: boolean
           description: |
             Whether it says it is signed in there (Claude's `claude auth
-            status`, Codex's `codex login status`) or needs no sign-in, or,
+            status`, Codex's `codex login status`, Antigravity's `agy login
+            --status`) or needs no sign-in, or,
             for a harness with `accounts`, has a model to run; absent where
             the node can't tell. Starting or resuming an agent there is
             refused while it is false, naming `attn host signin <host>`

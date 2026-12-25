@@ -5,6 +5,7 @@ package e2e
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
@@ -45,10 +46,13 @@ import (
 // session is in answers.
 func fakeAgy(argv []string) int {
 	args := readAgyArgs(argv)
-	home := filepath.Join(os.Getenv("HOME"), ".gemini")
-	if err := realhome.CheckPath(model.HarnessAntigravity, home); err != nil { // the real one's things are there
+	home, onHost := filepath.Join(os.Getenv("HOME"), ".gemini"), agyOnAHost()
+	if err := realhome.CheckPath(model.HarnessAntigravity, home); err != nil && onHost == "" { // the real one's things are there
 		fmt.Fprintln(os.Stderr, "fake agy:", err)
 		return 97
+	}
+	if onHost != "" && args.command == "login" {
+		return hostAgyLogin(onHost, home, argv)
 	}
 	if out, code, ok := answers(home, argv, args); ok {
 		fmt.Print(out)
@@ -72,8 +76,13 @@ const (
 	agySlowPID = "agy-slow.pid"
 )
 
-// agyAccount is what login --status names, which attn must never repeat.
-const agyAccount = "planted-account@fake.example"
+// agyAccount is what login --status names, which attn must never repeat. It answers in the
+// words of agy 1.6.4, by which attn tells the two apart.
+const (
+	agyAccount   = "planted-account@fake.example"
+	agySignedIn  = "Signed in as " + agyAccount + " (Google OAuth).\n"
+	agySignedOut = "Error: not signed in; run 'agy login' to sign in\n"
+)
 
 // answers is what agy prints and exits with for a command that shows no session;
 // ok is false for any other. A test sets what it says by a file in its home:
@@ -95,20 +104,20 @@ func answers(home string, argv []string, args agyArgs) (out string, code int, ok
 		return agyVersion + "\n", 0, true
 	case args.command == "login" && slices.Contains(argv, "--status"):
 		if _, err := os.Stat(filepath.Join(home, "signed-out")); err == nil {
-			return "not signed in; run 'agy login' to sign in\n", 1, true
+			return agySignedOut, 1, true
 		}
-		return "signed in as " + agyAccount + "\n", 0, true
+		return agySignedIn, 0, true
 	case args.command == "usage" && slices.Contains(argv, "--json"):
 		if err := agyIsAsked(home, argv, args); err != nil {
 			fmt.Fprintln(os.Stderr, "fake agy:", err)
 			return "", 97, true
 		}
 		for end := time.Now().Add(14 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) { // attn gives it 15
-			if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), agyHolds)); err != nil {
+			if _, err := os.Stat(agyNotes(agyHolds)); err != nil {
 				break
 			}
 		}
-		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), agyFails)); err == nil {
+		if _, err := os.Stat(agyNotes(agyFails)); err == nil {
 			fmt.Fprintln(os.Stderr, "planted words of", agyAccount)
 			return "", 3, true
 		}
@@ -156,7 +165,7 @@ func agyIsAsked(home string, argv []string, args agyArgs) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), agyAsked), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(agyNotes(agyAsked), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -220,12 +229,17 @@ func (a agyArgs) one(names ...string) (string, bool) {
 
 // agyStart is what an agy that attn runs notes as it starts, a line each in agyStarts
 // in the user's home: its arguments, its folder, its process, and the names of its
-// variables that tie it to a session of agy's, of which attn gives it none.
+// variables that tie it to a session of agy's, of which attn gives it none. On a host
+// also whether it is told to look for its sign-in in the file, and whether it has the
+// login shell's environment, or anything of the Mac's.
 type agyStart struct {
 	Args    []string `json:"args"`
 	Dir     string   `json:"dir"`
 	PID     int      `json:"pid"`
 	Session []string `json:"session"`
+	InFile  bool     `json:"in_file"`
+	Login   bool     `json:"login"`
+	Mac     bool     `json:"mac"`
 }
 
 const (
@@ -242,6 +256,8 @@ const (
 	// agyLingers, in the user's home, is how long the next agy to end takes to
 	// (time.Duration), its conversation still its own. It removes the file as it begins to.
 	agyLingers = "agy-lingers"
+	// agyLetsGo, there too, has one that takes its time exit at once.
+	agyLetsGo = "agy-lets-go"
 )
 
 // agyRun is a fake agy that runs.
@@ -298,10 +314,14 @@ func (a *agyRun) serve() error {
 	go func() {
 		<-ended
 		a.mu.Lock() // for good: it does nothing more
-		path := filepath.Join(os.Getenv("HOME"), agyLingers)
+		path := agyNotes(agyLingers)
 		if b, err := os.ReadFile(path); err == nil && os.Remove(path) == nil {
 			takes, _ := time.ParseDuration(string(b))
-			time.Sleep(takes)
+			for until := time.Now().Add(takes); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat(agyNotes(agyLetsGo)); err == nil {
+					break
+				}
+			}
 		}
 		a.says("server.go:6959", "Language server shutting down")
 		os.Exit(0) //nolint:revive // it is agy's own process, which ends on the signal
@@ -353,7 +373,10 @@ func (a *agyRun) driven() (lines *bufio.Scanner, acks string, err error) {
 	if os.Getenv("TMUX") == "" || a.args.command != "" {
 		return nil, "", nil
 	}
-	start := agyStart{Args: os.Args[1:], PID: os.Getpid()}
+	start := agyStart{
+		Args: os.Args[1:], PID: os.Getpid(),
+		InFile: os.Getenv(agyFileEnv) == "1", Login: os.Getenv(loginMark) != "", Mac: os.Getenv(macOnly) != "",
+	}
 	if start.Dir, err = os.Getwd(); err != nil {
 		return nil, "", err
 	}
@@ -362,11 +385,11 @@ func (a *agyRun) driven() (lines *bufio.Scanner, acks string, err error) {
 			start.Session = append(start.Session, name)
 		}
 	}
-	path := filepath.Join(os.Getenv("HOME"), agyDriven+strconv.Itoa(start.PID))
+	path := agyNotes(agyDriven + strconv.Itoa(start.PID))
 	if lines, err = commandsAt(path); err != nil {
 		return nil, "", err
 	}
-	return lines, path + ".acks", appendLine(filepath.Join(os.Getenv("HOME"), agyStarts), start)
+	return lines, path + ".acks", appendLine(agyNotes(agyStarts), start)
 }
 
 // do does what a line says, and returns what a hook printed other than {}:
@@ -475,7 +498,7 @@ func (a *agyRun) open(id string, made bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		lock = nil
-		if err := appendLine(filepath.Join(os.Getenv("HOME"), agyTwice), id); err != nil {
+		if err := appendLine(agyNotes(agyTwice), id); err != nil {
 			return err
 		}
 	}
@@ -918,7 +941,7 @@ func openAgyDB(path, schema string) (*sql.DB, error) {
 	if missing == nil {
 		return db, db.Ping()
 	}
-	text, err := os.ReadFile(filepath.Join(os.Getenv(agySchemasEnv), schema))
+	text, err := os.ReadFile(filepath.Join(cmp.Or(os.Getenv(agySchemasEnv), agyOnAHost()), schema))
 	if err == nil {
 		_, err = db.Exec("BEGIN IMMEDIATE;" + string(text) + "COMMIT;")
 	}

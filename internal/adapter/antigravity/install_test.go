@@ -372,7 +372,7 @@ func TestThePluginTurnedOff(t *testing.T) {
 }
 
 // What ties a process to an agy's session goes from anything attn leaves
-// running, its server's token first; how you set agy up stays.
+// running, its server's token first; how you set agy up stays. No variable names its home.
 func TestSessionVariables(t *testing.T) {
 	for name, want := range map[string]bool{
 		"ANTIGRAVITY_CONVERSATION_ID": true, "ANTIGRAVITY_CSRF_TOKEN": true, "ANTIGRAVITY_LS_ADDRESS": true,
@@ -382,15 +382,15 @@ func TestSessionVariables(t *testing.T) {
 			t.Errorf("%s: %t", name, got)
 		}
 	}
-	if len(Kind.Env.Places) != 0 || len(Kind.SignIn.Args) != 0 {
-		t.Errorf("attn takes a home from %q and signs in by %q, want neither yet", Kind.Env.Places, Kind.SignIn.Args)
+	if len(Kind.Env.Places) != 0 {
+		t.Errorf("attn takes a home from %q, want none", Kind.Env.Places)
 	}
 }
 
 // The id is the one the rest of attn knows, and attn's plugin is a folder of its
 // own there.
 func TestKind(t *testing.T) {
-	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.LocalOnly || facts.HooksHeld == "" {
+	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.OnHosts() || facts.HooksHeld == "" {
 		t.Errorf("%q, %q: %+v", ID, Kind.ID, facts)
 	}
 	if got := model.HarnessWordsOf(ID); got.Command != command {

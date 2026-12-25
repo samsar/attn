@@ -501,6 +501,12 @@ func TestTwoLooksInARow(t *testing.T) {
 	read := func(w *world, _ *proc) { w.infoErr = nil }
 	unlisted := func(w *world, _ *proc) { w.listErr = errors.New("no such luck") }
 	listed := func(w *world, _ *proc) { w.listErr = nil }
+	dead := func(p *proc) {
+		p.Dead, p.argv, p.openErr, p.exeErr = true, nil, platform.ErrNoProcess, platform.ErrNoProcess
+	}
+	collected := func(w *world, p *proc) { dead(p); w.onListed = func() { w.end(100) } }
+	deadUnread := func(w *world, p *proc) { dead(p); unread(w, p) }
+	stays := func(*world, *proc) {}
 	const ended, failed = "ended", "failed"
 	unheld := "unknown | " + unknownUnheld
 	for _, tt := range []struct {
@@ -514,6 +520,8 @@ func TestTwoLooksInARow(t *testing.T) {
 		{"no such process twice", []step{{gone, saysBusy}, {gone, ended}}},
 		{"no such process, one that can't be asked about, no such process", []step{{gone, saysBusy}, {unread, saysBusy}, {read, saysBusy}, {read, ended}}},
 		{"no such process, no list at all, no such process", []step{{gone, saysBusy}, {unlisted, failed}, {listed, saysBusy}, {listed, ended}}},
+		{"dead, and collected before it is asked about", []step{{collected, saysBusy}, {stays, ended}}},
+		{"dead, and one that can't be asked about", []step{{deadUnread, saysBusy}, {read, ended}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			inWorld(t, func(t *testing.T, w *world) {

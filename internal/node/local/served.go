@@ -105,10 +105,10 @@ func (n *Node) inLogin(ctx context.Context) {
 }
 
 // putHooks puts attn's hooks in spec's harness for its run, where spec says
-// to and they aren't in it. One the harness refuses for anything but the want of
-// them leaves its hooks as they were.
+// to and they aren't in it, unless attn holds them back (model.HooksHeldWords). One
+// the harness refuses for anything but the want of them leaves its hooks as they were.
 func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
-	if !spec.Hooks || n.served == nil || n.served.PutHooks == nil {
+	if !spec.Hooks || n.served == nil || n.served.PutHooks == nil || model.HooksHeldWords(spec.Harness) != "" {
 		return nil
 	}
 	if h, ok := part[harness.Hooked](n, spec.Harness); !ok || h.HooksInstalled() {

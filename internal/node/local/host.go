@@ -69,6 +69,18 @@ func (n *Node) Start(ctx context.Context, spec node.RunSpec) (node.Started, erro
 	spec, run, says, err := n.ready(readying, spec)
 	late := err != nil && readying.Err() != nil && ctx.Err() == nil
 	done()
+	if err != nil && (run.ID != "" || late) {
+		// Asked for again under its id, as after a stream that dropped, it runs already, and can
+		// itself be what has its conversation: nothing more is started.
+		if host, hosted, herr := n.runtime.Has(ctx, spec.ID); herr == nil && hosted {
+			n.log.Info("a run asked for again is there already", "run", spec.ID, "harness", spec.Harness)
+			started, err := n.awaitRun(ctx, spec.ID, host, "", n.nameOf(spec.Harness))
+			if err == nil {
+				started.Says = says
+			}
+			return started, err
+		}
+	}
 	switch {
 	case late:
 		took := time.Since(began).Round(time.Second)
@@ -106,7 +118,8 @@ func readyIn(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // ready gets spec's run ready to start in the runtime: what it starts as, and what its
-// agent's card says of it (harness.Command.Says).
+// agent's card says of it (harness.Command.Says), both also where its harness then says it
+// can't start now (harness.Readies).
 func (n *Node) ready(ctx context.Context, spec node.RunSpec) (_ node.RunSpec, _ tmux.Spec, says string, _ error) {
 	placed, err := n.inPlace(ctx, spec)
 	if err != nil {
@@ -127,7 +140,7 @@ func (n *Node) ready(ctx context.Context, spec node.RunSpec) (_ node.RunSpec, _ 
 		readied := spec
 		readied.Env = n.completed(spec.Harness, spec.Env)
 		if err := r.Ready(ctx, readied); err != nil {
-			return spec, tmux.Spec{}, "", err
+			return spec, run, says, err
 		}
 		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
 	}

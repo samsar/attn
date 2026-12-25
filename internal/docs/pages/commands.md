@@ -378,8 +378,8 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode and its Codex where this Mac's are on: the
-version, the accounts connected or the sign-in, and attn's plugin or
+why), with its OpenCode, Codex and Antigravity where this Mac's are on:
+the version, the accounts connected or the sign-in, and attn's plugin or
 hooks. It changes nothing, though on Linux it may unpack attn's own tmux
 into attn's home, and never starts the daemon, a tmux server or OpenCode.
 It exits 1 when something is broken.
@@ -394,7 +394,9 @@ build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
 OpenCode with its accounts and attn's plugin, and, where this Mac's is on,
-Codex with its sign-in and attn's hooks).
+Codex with its sign-in and attn's hooks, and Antigravity with its sign-in).
+It changes nothing there either, but that Antigravity, asked so, notes where
+a keyring didn't answer, and then passes it over for about an hour.
 ```
 
 Flags:
@@ -741,7 +743,7 @@ Flags:
 
 ## attn host signin
 
-Sign Claude or Codex in on an ssh host, or connect an account in OpenCode there, in this terminal
+Sign Claude, Codex or Antigravity in on an ssh host, or connect an account in OpenCode there, in this terminal
 
 ```text
 attn host signin <name> [flags]
@@ -756,21 +758,23 @@ node asks Claude again, so attn host list says signed in at once.
 --harness opencode runs OpenCode's own there instead (opencode auth
 login), which connects an account in it: which one, it asks. --harness
 codex runs Codex's (codex login --device-auth): you open its link on any
-machine and type the code it shows, good for 15 minutes. Codex ends the
-sign-in it has as it begins another, so where it is signed in there, or
-attn can't tell, attn asks first. attn never reads or copies a credential.
-ctrl+c leaves it. N in the board's Hosts does this first for a harness
-there that isn't signed in, or an OpenCode with no model to run; signed in
-there meanwhile, Claude and Codex are left as they are, as --if-needed has
-it.
+machine and type the code it shows, good for 15 minutes. --harness
+antigravity runs its own (agy login --no-browser), which goes as Claude's
+does, and has agy keep the sign-in in a file there, not in a keyring. Codex
+ends the sign-in it has as it begins another, and Antigravity may, so where
+either is signed in there, or attn can't tell, attn asks first. attn never
+reads or copies a credential. ctrl+c leaves it. N in the board's Hosts does
+this first for a harness there that isn't signed in, or an OpenCode with no
+model to run; signed in there meanwhile, any but OpenCode is left as it is,
+as --if-needed has it.
 ```
 
 Flags:
 
 ```text
       --board            run by the board in its own terminal, which it hands over until the sign-in ends
-      --harness string   the harness to sign in: claude, opencode or codex (default "claude")
-      --if-needed        begin no sign-in where Claude or Codex there says it is signed in, or needs none, and exit with status 5
+      --harness string   the harness to sign in: claude, opencode, codex or antigravity (default "claude")
+      --if-needed        begin no sign-in where the harness there says it is signed in, or needs none, and exit with status 5
 ```
 
 ## attn host start
@@ -1033,15 +1037,15 @@ session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
 
 Antigravity starts with --no-server, so that its session runs in its own
-process, on this Mac alone; it needs harnesses: antigravity: enabled: true. It
-takes a prompt with -i and its own options but for those that choose the
-session, a server, its log or its home, and any attn doesn't know. Where it
-asks whether to trust the folder, its card says turn done: open it to answer.
+process; it needs harnesses: antigravity: enabled: true. It takes a prompt
+with -i and its own options but for those that choose the session, a server,
+its log or its home, and any attn doesn't know. Where it asks whether to
+trust the folder, its card says turn done: open it to answer.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude, opencode or codex the one that shell finds: --dir names
-the folder there, absolute or from ~ (that host's home). OpenCode there
+along), its claude, opencode, codex or agy the one that shell finds: --dir
+names the folder there, absolute or from ~ (that host's home). OpenCode there
 needs attn's plugin in it: where it isn't, a terminal asks to put it in
 (--hooks answers yes), and attn host remove takes it out. Codex there
 starts without attn's hooks too, its card then slower to change: where they
@@ -1069,10 +1073,10 @@ attn node
 
 ```text
 A node serves the agents on its machine (the sessions of Claude, and of
-OpenCode and Codex where the Mac takes them, and attn's tmux) to attn on
-a Mac, whose config.yaml names the machine as a host. The Mac reaches it
-over ssh, where attn host add put attn in ~/.attn, or through the host's
-exec: command, either running attn node dial-stdio here; that starts
+OpenCode, Codex and Antigravity where the Mac takes them, and attn's tmux)
+to attn on a Mac, whose config.yaml names the machine as a host. The Mac
+reaches it over ssh, where attn host add put attn in ~/.attn, or through the
+host's exec: command, either running attn node dial-stdio here; that starts
 attn node serve where none runs. They act on this home: ATTN_HOME, else
 ~/.attn, never one a daemon serves.
 ```
@@ -1119,8 +1123,10 @@ where it is, whether it is signed in, and how attn's hooks stand in it;
 one attn here doesn't know is passed over. attn doctor --host runs it over
 ssh; --host names the host as the Mac does, for the commands it says to
 run there. --json answers in JSON. It changes nothing outside attn's home,
-where it unpacks attn's own tmux if the host needs it, and refuses on a
-Mac and in a daemon's home.
+where it unpacks attn's own tmux if the host needs it, but that Antigravity,
+asked whether it is signed in, notes in its own home where a keyring didn't
+answer, and then passes it over for about an hour. It refuses on a Mac
+and in a daemon's home.
 ```
 
 Flags:
@@ -1241,20 +1247,21 @@ its handshake.
 Sign a harness in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)
 
 ```text
-attn node sign-in <claude|opencode|codex> [flags]
+attn node sign-in <claude|opencode|codex|antigravity> [flags]
 ```
 
 ```text
 Run a harness's own sign-in here, in this terminal: claude auth login,
-codex login --device-auth, or opencode auth login, which connects an
-account in OpenCode. It is the one your login shell finds, which the node
-starts agents with, in that shell's environment. Codex ends the sign-in it
-has as it begins another, so where it is signed in, or attn can't tell, attn
-asks first. --if-needed begins none, and asks nothing, where the harness
-says it is signed in, or needs no sign-in, and exits with status 5. Once it
-exits, the node asks the harness again whether it is signed in, or which
-accounts it has connected, so the Mac sees it at once. attn host signin runs
-it over ssh -t. attn never reads or copies a credential.
+codex login --device-auth, agy login --no-browser, or opencode auth login,
+which connects an account in OpenCode. It is the one your login shell finds,
+which the node starts agents with, in that shell's environment. Codex ends
+the sign-in it has as it begins another, and Antigravity may, so where
+either is signed in, or attn can't tell, attn asks first. --if-needed
+begins none, and asks nothing, where the harness says it is signed in, or
+needs no sign-in, and exits with status 5. Once it exits, the node asks the
+harness again whether it is signed in, or which accounts it has connected,
+so the Mac sees it at once. attn host signin runs it over ssh -t. attn never
+reads or copies a credential.
 ```
 
 Flags:

@@ -1097,7 +1097,7 @@ func TestHostSignIn(t *testing.T) {
 	if code := c.run("host", "signin", "vm", "--harness", "opencode"); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, append(ssh[:len(ssh)-1:len(ssh)-1], "opencode")) {
 		t.Errorf("OpenCode's: exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
 	}
-	if code := c.run("host", "signin", "vm", "--harness", "pi"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude, opencode or codex, not "pi"`) {
+	if code := c.run("host", "signin", "vm", "--harness", "pi"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude, opencode, codex or antigravity, not "pi"`) {
 		t.Errorf("another's: exit %d, %s", code, c.stderr.String())
 	}
 
@@ -1106,9 +1106,11 @@ func TestHostSignIn(t *testing.T) {
 	side := newFakeSide()
 	c, _ = hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
 	c.term = true
-	const another = "attn: attn there is another build, which knows nothing of third: attn host add vm again puts this Mac's there\n"
-	if code := c.run("host", "signin", "vm", "--harness", "third"); code == 0 || c.stderr.String() != another || len(c.execs) != 0 {
-		t.Errorf("from before the harness: exit %d, %q, ran %+v", code, c.stderr.String(), c.execs)
+	for id, word := range map[string]string{"third": "third", model.HarnessAntigravity: "Antigravity"} {
+		another := "attn: attn there is another build, which knows nothing of " + word + ": attn host add vm again puts this Mac's there\n"
+		if code := c.run("host", "signin", "vm", "--harness", id); code == 0 || c.stderr.String() != another || len(c.execs) != 0 {
+			t.Errorf("from before %s: exit %d, %q, ran %+v", word, code, c.stderr.String(), c.execs)
+		}
 	}
 	knows, silent := func() { side.hello.Info.Harnesses = []node.HarnessInfo{{ID: adaptertest.ID}} }, func() { side.hello.Info.Harnesses, side.helloErr = nil, errors.New("ssh ended") }
 	for name, set := range map[string]func(){"one that knows it": knows, "a node that doesn't answer": silent} {

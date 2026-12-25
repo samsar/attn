@@ -37,10 +37,10 @@ func newNodeCmd(d deps) *cobra.Command {
 		Use:   "node",
 		Short: "Serve this machine's agents to attn on a Mac, over a stream",
 		Long: `A node serves the agents on its machine (the sessions of Claude, and of
-OpenCode and Codex where the Mac takes them, and attn's tmux) to attn on
-a Mac, whose config.yaml names the machine as a host. The Mac reaches it
-over ssh, where attn host add put attn in ~/.attn, or through the host's
-exec: command, either running attn node dial-stdio here; that starts
+OpenCode, Codex and Antigravity where the Mac takes them, and attn's tmux)
+to attn on a Mac, whose config.yaml names the machine as a host. The Mac
+reaches it over ssh, where attn host add put attn in ~/.attn, or through the
+host's exec: command, either running attn node dial-stdio here; that starts
 attn node serve where none runs. They act on this home: ATTN_HOME, else
 ~/.attn, never one a daemon serves.`,
 		Args: cobra.NoArgs,
@@ -251,15 +251,16 @@ func newNodeSignInCmd(d deps) *cobra.Command {
 		Use:   "sign-in <" + strings.Join(adapter.Kinds.SignIns().IDs(), "|") + ">",
 		Short: "Sign a harness in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
 		Long: `Run a harness's own sign-in here, in this terminal: claude auth login,
-codex login --device-auth, or opencode auth login, which connects an
-account in OpenCode. It is the one your login shell finds, which the node
-starts agents with, in that shell's environment. Codex ends the sign-in it
-has as it begins another, so where it is signed in, or attn can't tell, attn
-asks first. --if-needed begins none, and asks nothing, where the harness
-says it is signed in, or needs no sign-in, and exits with status 5. Once it
-exits, the node asks the harness again whether it is signed in, or which
-accounts it has connected, so the Mac sees it at once. attn host signin runs
-it over ssh -t. attn never reads or copies a credential.`,
+codex login --device-auth, agy login --no-browser, or opencode auth login,
+which connects an account in OpenCode. It is the one your login shell finds,
+which the node starts agents with, in that shell's environment. Codex ends
+the sign-in it has as it begins another, and Antigravity may, so where
+either is signed in, or attn can't tell, attn asks first. --if-needed
+begins none, and asks nothing, where the harness says it is signed in, or
+needs no sign-in, and exits with status 5. Once it exits, the node asks the
+harness again whether it is signed in, or which accounts it has connected,
+so the Mac sees it at once. attn host signin runs it over ssh -t. attn never
+reads or copies a credential.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			k, ok := adapter.Kinds.SignIns().Get(args[0])
@@ -378,22 +379,25 @@ func standsWords(id string, auth harness.Auth) string {
 }
 
 // signsInAgain reports whether to go on with a sign-in of harness id that ends the
-// one it has: where id says it is signed in (auth), or needs no sign-in, or
+// one it has, or may: where id says it is signed in (auth), or needs no sign-in, or
 // doesn't say (err), only once you say so.
 func signsInAgain(ctx context.Context, d deps, id string, auth harness.Auth, err error) bool {
 	const ends = " as it begins, even if you then leave it. Go on?"
-	question := ""
+	question, verb := "", "ends"
+	if model.HarnessFactsOf(id).SignInMayEnd {
+		verb = "may end"
+	}
 	switch {
 	case ctx.Err() != nil:
 		return false
 	case err != nil:
-		question = fmt.Sprintf("attn can't tell whether %s is signed in here (%s), and a new sign-in ends any it has", model.HarnessWord(id), harness.WhyUnknown(err)) + ends
+		question = fmt.Sprintf("attn can't tell whether %s is signed in here (%s), and a new sign-in %s any it has", model.HarnessWord(id), harness.WhyUnknown(err), verb) + ends
 	case !auth.SignedIn:
 		return true
 	case auth.Method == harness.NoNeed:
 		question = standsWords(id, auth) + ". Sign in all the same?"
 	default:
-		question = standsWords(id, auth) + ", and a new sign-in ends that one" + ends
+		question = standsWords(id, auth) + ", and a new sign-in " + verb + " that one" + ends
 	}
 	fmt.Fprint(d.stdout, question+" [y/N] ")
 	answer := make(chan string, 1)

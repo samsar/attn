@@ -70,7 +70,7 @@ var harnessChecks = map[string]harnessCheck{
 		look:  func(ctx context.Context, h home.Home, in loginShell, l *hostLook) { l.codex = lookAtCodex(ctx, h, in) },
 		there: func(l hostLook) []finding { return []finding{l.codexFinding()} },
 	},
-	// Here alone: attn watches agy on this Mac, and no host's.
+	// On a host, what its harness.Kind says is all there is to check.
 	antigravity.ID: {here: checkAntigravity},
 }
 
@@ -288,6 +288,10 @@ func (l hostLook) harnessFindings() []finding {
 		}
 	}
 	on := model.Host{Name: cmp.Or(l.host, "<host>"), Kind: model.HostKindSSH}
+	// Claude stands for any that can run, Codex too: beside one, signed out is no failure (LeavesSignIn).
+	if c := l.codex; l.runsBesideCodex() || c.path != "" && (c.authErr != nil || c.auth.SignedIn) {
+		on.Harnesses = []model.HostHarness{{ID: claude.ID}}
+	}
 	for _, o := range l.others {
 		f := findingOf(on.HarnessFinding(o.HostHarness))
 		if o.signInErr != nil {

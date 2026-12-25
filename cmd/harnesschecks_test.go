@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 )
 
 // thirdHooks puts attn's hooks in a new third harness's home, returning their
@@ -210,5 +212,33 @@ func TestTheNodeDoctorOnAThirdHarness(t *testing.T) {
 	l.with = []string{k.ID}
 	if all := l.findings(); all[len(all)-1] != (finding{pass, k.ID, "checked"}) {
 		t.Errorf("asked: %+v", all)
+	}
+}
+
+// A host's doctor calls a harness that is signed out there a failure only where nothing
+// else can run, if a new sign-in may end one you have: it may be one you don't use there.
+func TestSignedOutBesideAnother(t *testing.T) {
+	agy := otherLook{ID: model.HarnessAntigravity, Name: "at /opt/agy", SignedIn: new(false)}
+	in, out := harness.Auth{SignedIn: true}, harness.Auth{}
+	for _, tt := range []struct {
+		name string
+		look hostLook
+		want verdict
+	}{
+		{"a Claude signed in", hostLook{claude: "/opt/claude", auth: in}, warn},
+		{"a Claude that doesn't say", hostLook{claude: "/opt/claude", authErr: errors.New("no answer")}, warn},
+		{"a Claude signed out", hostLook{claude: "/opt/claude", auth: out}, fail},
+		{"an OpenCode with a model", hostLook{opencode: openCodeLook{installed: true, path: "/opt/opencode", version: "2.6.7", accounts: harness.Accounts{Count: 1, Models: true}}}, warn},
+		{"a Codex signed in", hostLook{codex: codexLook{installed: true, path: "/opt/codex", auth: harness.Auth{SignedIn: true}}}, warn},
+		{"a Codex signed out", hostLook{codex: codexLook{installed: true, path: "/opt/codex"}}, fail},
+		{"nothing else", hostLook{}, fail},
+	} {
+		l := tt.look
+		l.host, l.others = "box", []otherLook{agy}
+		found := l.harnessFindings()
+		i := slices.IndexFunc(found, func(f finding) bool { return f.topic == model.HarnessAntigravity })
+		if i < 0 || found[i].verdict != tt.want || !strings.Contains(found[i].text, "not signed in: attn host signin box --harness antigravity") {
+			t.Errorf("beside %s: %+v, want its verdict %v", tt.name, found, tt.want)
+		}
 	}
 }

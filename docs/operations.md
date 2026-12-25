@@ -119,6 +119,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `id` | This attn's id, which a host's node follows |
 | `ssh/` | ssh's control sockets for attn's connections to ssh hosts, and each host's lock |
 | `made/` | An empty file per provider attn made a machine with, so one no host holds is found again |
+| `antigravity-keyring-asked` | On a host only: an empty file whose time says when attn last had `agy` look in a keyring that hasn't answered since (see Antigravity on a host). Safe to delete |
 | `node.sock`, `node.pid`, `node.start.lock`, `node/` | On a host only: the node's socket, lock, id and event log, and `node/install.json`, what `attn host add` did there |
 | `builds/`, `bin/attn` | On an ssh host only: the builds attn pushed, each in a folder named by its hash, and a link to the current one |
 
@@ -385,7 +386,7 @@ on vm:
 ```
 
 - **The doctor** (`attn doctor --host vm`, and the end of `attn host add`) is attn's own on the host: its system and memory, your login shell there, every tmux on its login PATH and the one attn uses (3.5 or later, else attn's own; replies need 3.7), Claude and whether it is signed in, attn's hooks, git, free space, and how the node is kept. Of `claude auth status` it reads only whether Claude is signed in and how, never the account's email or organization.
-- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them. With OpenCode or Codex enabled, and installed there, the same yes puts attn's plugin or hooks in it (see OpenCode on a host, Codex on a host).
+- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them. With OpenCode or Codex enabled, and installed there, the same yes puts attn's plugin or hooks in it (see OpenCode on a host, Codex on a host); Antigravity gets none yet.
 - **Signing in:** `attn host signin vm` runs Claude's own sign-in there, over `ssh -t` in this terminal: open the link it prints, and paste the code back. On the board, `N` in Hosts does it for a host whose Claude isn't signed in, then goes on to pick a folder there, and `A` for the host it just added. `attn host list` says under its table whether Claude is signed in on each host. attn never copies your login.
 - **Starting one:** `N` on the board, `tab` to the host, then a folder there; or `attn new --host vm --dir ~/project`. Nothing of this Mac's environment goes along: Claude starts in your login shell's environment there, and is the claude that shell finds. It is refused, saying why, while the host is offline or no tmux there runs agents; where Claude there isn't signed in, the board signs it in first, and `attn new` names the command.
 - **Entering one:** Enter, `o` and `b` open it by `ssh -t` through attn's connection to the host, and `ctrl+\` brings the board back. ssh's escape character is off, so `~.` reaches Claude. A terminal type the host doesn't know is taken there as `xterm-256color`.
@@ -546,7 +547,7 @@ attn new --host vm --harness codex --dir ~/code/app
 
 ## Antigravity
 
-attn shows the sessions of Antigravity's CLI, `agy`, on the board: what each is doing, when it needs you, its transcript, its background work and what it spent. It also starts `agy` in its own tmux, resumes it and ends it (below). It doesn't reply to one, move one of yours in or restart one onto a new version yet, and it has none on a host. On a Mac, your Antigravity limits are beside Claude's at the top of the board and in `attn usage`.
+attn shows the sessions of Antigravity's CLI, `agy`, on the board: what each is doing, when it needs you, its transcript, its background work and what it spent. It also starts `agy` in its own tmux, resumes it and ends it (below). It does the same on your hosts (see Antigravity on a host). It doesn't reply to one, move one of yours in or restart one onto a new version yet. On a Mac, your Antigravity limits are beside Claude's at the top of the board and in `attn usage`.
 
 1. Add `harnesses: antigravity: enabled: true` to `config.yaml`.
 2. Run `attn daemon restart`.
@@ -572,7 +573,7 @@ To turn it off, mark its agents done first, or they stay on the board as `unknow
 - **What attn writes:** nothing of its own in `~/.gemini`; an `agy` it starts keeps its sessions there, as yours do. An agy that starts tidies the list of conversations in its home, so attn asks for your limits in one of its own, `~/.attn/agy`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
 - **What attn reads of `~/.gemini`:** the conversations' transcripts, leaving the model's thinking aside, and the output of the commands they left running; the conversations' databases, read-only, the names of the lock files, the version, and which conversations agy's logs name, with the times, those of agys that have ended too. Of a step in a database, which it reads whole, it keeps the kind, status, times and tool's name. Of your sign-in, only whether it is kept in a file, never what is in it.
 - **When agy updates itself** to a version that keeps its records another way, its agents show as `unknown`, and `attn doctor` says what differs. Where only its transcripts change, the board goes on. From five lines that attn can't read at a transcript's end on, or where there is nothing else, the transcript says so; its tokens count once you have an attn that can read it. A change of the replies or their token counts alone can go unnoticed, and the stats then miss those tokens.
-- **What attn runs,** beside the agents you start with it: `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, for 3 s at most, and by the daemon once for each `agy` file, for 20 s at most, or again while one doesn't say: every 10 minutes, and sooner at first where it only took too long. An agy that is asked as the daemon stops ends with it, but that home stays: a small folder `attn-agy-…` in your temp directory (`$TMPDIR`), with nothing of yours in it, which you can delete. On a Mac, `agy usage --json` too, for your limits, in `~/.attn/agy` and with updates off.
+- **What attn runs,** beside the agents you start with it: `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, for 3 s at most, and by the daemon once for each `agy` file, for 20 s at most, or again while one doesn't say: every 10 minutes, and sooner at first where it only took too long. An agy that is asked as the daemon stops ends with it, but that home stays: a small folder `attn-agy-…` in your temp directory (`$TMPDIR`), with nothing of yours in it, which you can delete. On a Mac, `agy usage --json` too, for your limits, in `~/.attn/agy` and with updates off. On a host, see Antigravity on a host.
 - **Under launchd,** the daemon may not find `agy` on its PATH: set `harnesses: antigravity: path:`, or attn can't tell which version is installed, nor ask for your limits.
 
 ### Starting Antigravity
@@ -595,8 +596,29 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
   - **One lost before attn knew of a conversation** goes on with the one it had after all, by what `agy` left. If it had none, it starts afresh, without its first prompt; where it was given one, the card says `its first prompt may have been sent: look before you send it again`. Where attn can't tell, it starts afresh too, and the card says that. Where attn's daemon also started again while that `agy` was still exiting, it isn't brought back by itself (see Recovery after a restart).
 - **Never a conversation that is open already.** Two `agy`s on one conversation both go on, and neither sees what the other does. So attn looks at every `agy` of yours just before it resumes one. Where another has the conversation, it refuses, and names its terminal and folder: end it there, then press `u`. Where attn can't tell, it refuses too, names the `agy` it couldn't look at, and says to try again in a moment. An `agy` started with a subcommand (`agy acp`, `agy remote-control`) that attn can't look at is the exception: it refuses nothing, so a conversation that one has could be opened a second time. Between its look and the moment the new one has the conversation, an `agy` you start yourself can still get in.
 - **Done and drop** end it with a hangup. attn waits for it to exit before it resumes it again. One with no conversation yet can't be resumed: start another.
-- **Tried with `agy` 1.6.4 on a Mac.** Not tried: a `sharedServer` setting in your `agy` settings. attn always gives `--no-server`, which should keep a session in its pane all the same.
+- **Tried with `agy` 1.6.4,** on a Mac and on a Linux host. Not tried: a `sharedServer` setting in your `agy` settings. attn always gives `--no-server`, which should keep a session in its pane all the same.
 - **Under launchd,** set `harnesses: antigravity: path:`, since launchd's PATH may not find it.
+
+### Antigravity on a host
+
+With Antigravity enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where `agy` 1.6.3 or later is on its login PATH. There is nothing to configure there, and attn doesn't install agy: once you have, the node finds it in about a minute. With Antigravity off here, the node doesn't look at it. An `exec:` host runs Claude alone.
+
+```sh
+attn host signin vm --harness antigravity               # sign it in there, with a code
+attn new --host vm --harness antigravity --dir ~/code/app
+```
+
+- **Signing in** runs `agy login --no-browser` there: open the link it shows, and paste the code. `N` does it first where Antigravity is signed out, and the palette has `Sign in Antigravity on vm` in Hosts. agy then keeps that sign-in in a file on that host, `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, not in the host's keyring, so that the `agy` you run there over ssh has it too. attn looks at the file's size, and never opens or copies it. An `agy` started at the host's own desktop looks in its keyring, and may ask you to sign in there.
+- **A new sign-in may end the one Antigravity has there,** as it begins, even if you then leave it. So attn begins none by itself, and `attn host signin` asks first where Antigravity is signed in, or attn can't tell.
+- **Whether it is signed in,** attn asks agy (`agy login --status`), with the file and with the host's keyring, and its agents there start with the one that has the sign-in. Of the answer it keeps only whether, never the account. Where the file has one sign-in and the keyring another, attn goes by the file's and can't tell you of the other.
+- **`attn can't tell whether it is signed in`** shows where agy couldn't check, as offline, or where the keyring didn't answer. `N` and `attn new` then start agy all the same, and it asks for the sign-in itself as it opens; or `attn host signin` does it.
+- **A keyring that doesn't answer:** agy notes that in its own home there, and then passes the keyring over for about an hour. attn's question can cause that, so your own `agy` there may do without its keyring that long. attn asks such a keyring again only after 6 hours, or at once as you run `attn doctor --host vm`, which `attn host add` does too, or sign Antigravity in there.
+- **With no session bus** (`DBUS_SESSION_BUS_ADDRESS`) where the attn there runs, it sees no sign-in that is in the keyring alone: `attn host signin` puts one in the file.
+- **No hooks yet,** as on this Mac: what an agent does shows at attn's next look there. One that asks whether you trust its folder says `turn done`, since attn can't see that question: open it and answer. So does the first `agy` on a host, which asks for its colours and shows its terms.
+- **`unknown` before a first prompt:** where agy has had no conversation on a host yet, a second new agent there can turn the first `unknown`, until you give one of them its first prompt or close it.
+- **On the board,** `N`, `tab` to the host, then `shift+tab` to Antigravity. An agent there does what one on this Mac does, and an `agy` you start there yourself shows too. The limits at the top are this Mac's Antigravity's.
+- **Lost with attn's tmux there,** as after a reboot, an agent says so, and `u` resumes it. One with no conversation yet can't be resumed: its card says so, and `N` starts another there. Where another `agy` there has its conversation, the card names that one: end it first, then press `u`.
+- **A signed-out Antigravity** is no problem of a host whose Claude or another can run. `attn doctor --host vm` has an `antigravity` line: where it is, and whether it is signed in.
 
 ## The chief of staff
 
@@ -776,9 +798,11 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon. With the chief's errands on Codex, each is another, which has a small model answer once and saves no session (see Errands on Codex).
 
-**It runs `agy`,** with Antigravity enabled, for the agents you start with it, in attn's tmux (see Starting Antigravity).
+**It runs `agy`,** with Antigravity enabled, for the agents you start with it, in attn's tmux (see Starting Antigravity); and on a host `agy login --status`, to say whether it is signed in, and `agy login --no-browser`, when you ask to sign it in (see Antigravity on a host).
 
-**It runs `agy --version`,** with Antigravity enabled, and, on a Mac, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
+**It runs `agy --version`,** with Antigravity enabled, on this Mac and on a host; and, on a Mac, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
+
+**On a host, it looks up the version of Claude, and of the others enabled on this Mac:** Claude's and Codex's by the path they are installed at, OpenCode's, where its path doesn't say, by `opencode --version`, and Antigravity's by `agy --version`. Each of the two runs in a throwaway home, once for each program file, or again after 10 minutes where it gave none.
 
 **Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 

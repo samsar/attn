@@ -106,6 +106,7 @@ func newSignIn(cfg Config) *signIn {
 // into the file, which your own agy there reads over ssh.
 func signInOn(goos string) harness.SignIn {
 	return harness.SignIn{
+		Args: []string{"login", "--no-browser"},
 		Env: func(_ context.Context, q harness.Asking) []string {
 			if goos == "darwin" {
 				return q.Env

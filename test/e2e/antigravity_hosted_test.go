@@ -126,6 +126,11 @@ func (a agyTest) folder(t *testing.T, name string) string {
 // exits, u changes nothing, as on any agent that runs. One with no conversation yet says
 // nothing of how it ended, and leaves the board: Archived has it, and nothing brings it
 // back.
+//
+// Linux takes a process's terminal away as its tmux goes, a Mac doesn't. An agy in none is
+// nobody's agent to a daemon that hasn't seen it before, so there that daemon brings the
+// agent back by itself: it waits as long as an agy may take to exit, and then says which
+// process has the conversation. u brings it back once that has gone.
 func TestAntigravityThatEndsLate(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -138,13 +143,21 @@ func TestAntigravityThatEndsLate(t *testing.T) {
 		{"another daemon since, and no conversation yet", 8 * time.Second, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.restarts && runtime.GOOS != "darwin" {
-				// Linux takes a process's terminal away as its tmux goes, a Mac doesn't. An
-				// agy in none is nobody's agent to a daemon that hasn't seen it before.
-				t.Skip("attn runs agy on a Mac alone, where one that still exits keeps its terminal")
+			noTerminal := tt.restarts && runtime.GOOS != "darwin"
+			if noTerminal && !tt.talks {
+				t.Skip("with no terminal and no conversation, nothing ties it to its agent, which starts afresh")
+			}
+			if noTerminal {
+				tt.lingers = 2 * time.Minute // more than the daemon ever waits: it is let go below
 			}
 			a, srv, installed := agyHosting(t)
 			h := a.attnHome
+			letGo := func() {
+				if err := os.WriteFile(filepath.Join(a.home, agyLetsGo), nil, 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Cleanup(letGo) // a test that fails leaves none behind
 			args := []string{"new", "--harness", "antigravity", a.folder(t, "e2e-late")}
 			if tt.talks {
 				args = append(args, "--", "-i", "e2e planted task")
@@ -168,7 +181,21 @@ func TestAntigravityThatEndsLate(t *testing.T) {
 			}
 			waitUntil(t, "its agy to begin to end", func() bool { _, err := os.Stat(lingers); return errors.Is(err, os.ErrNotExist) })
 			detail := "resumed after a restart"
-			if tt.restarts {
+			switch {
+			case noTerminal:
+				detail = "turn done"
+				restart(t, a.bin, a.env)
+				has := fmt.Sprintf("its conversation is open in another process: in an agy with no terminal (process %d)", was.PID)
+				waitUntil(t, "its card to name that agy", func() bool { return strings.Contains(a.now(t, id).Detail, has) })
+				if r := a.now(t, id); !alive(was.PID) || len(a.starts(t)) != 1 || r.State != model.StateNeedsYou {
+					t.Errorf("as it exits: %+v\nits agy still there: %t; the agys attn ran: %+v", r, alive(was.PID), a.starts(t))
+				}
+				letGo()
+				waitUntil(t, "that agy to exit", func() bool { return !alive(was.PID) })
+				if out, code := attn(t, a.bin, a.env, "agent", "resume", id); code != 0 {
+					t.Errorf("attn agent resume: exit %d\n%s", code, out)
+				}
+			case tt.restarts:
 				detail = "turn done"
 				restart(t, a.bin, a.env)
 				waitUntil(t, "it on the board again", func() bool { return a.now(t, id).PID == was.PID })
@@ -201,7 +228,7 @@ func TestAntigravityThatEndsLate(t *testing.T) {
 				}
 			}
 			waitUntil(t, "it back", func() bool { r := a.now(t, id); return r.RunID != "" && r.RunID != run && r.PID != 0 })
-			if alive(was.PID) || time.Since(went) < tt.lingers {
+			if alive(was.PID) || !noTerminal && time.Since(went) < tt.lingers {
 				t.Errorf("back %s after attn's tmux went, with its agy still there: %t", time.Since(went), alive(was.PID))
 			}
 			time.Sleep(3 * time.Second) // for a second one to come

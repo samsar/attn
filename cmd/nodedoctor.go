@@ -66,8 +66,10 @@ where it is, whether it is signed in, and how attn's hooks stand in it;
 one attn here doesn't know is passed over. attn doctor --host runs it over
 ssh; --host names the host as the Mac does, for the commands it says to
 run there. --json answers in JSON. It changes nothing outside attn's home,
-where it unpacks attn's own tmux if the host needs it, and refuses on a
-Mac and in a daemon's home.`,
+where it unpacks attn's own tmux if the host needs it, but that Antigravity,
+asked whether it is signed in, notes in its own home where a keyring didn't
+answer, and then passes it over for about an hour. It refuses on a Mac
+and in a daemon's home.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if host != "" && !config.ValidHostName(host) {

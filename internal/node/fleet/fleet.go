@@ -521,8 +521,7 @@ func (f *Fleet) Refuses(id string, argv []string) (string, bool) {
 	return c.Refuses(id, argv)
 }
 
-// Recall asks the local node: attn has the agents of such a harness on this Mac
-// alone.
+// Recall asks the local node: attn brings agents back by itself on this Mac alone.
 func (f *Fleet) Recall(ctx context.Context, run node.LostRun) (node.Recalled, error) {
 	r, ok := f.local.(node.Recaller)
 	if !ok {

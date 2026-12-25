@@ -31,6 +31,7 @@ import (
 // What a look says is gone is believed at the second look in a row that says
 // so: a process no longer there, a lock no longer held. A look that failed says
 // neither. These alone are believed at once, being seen rather than missed:
+//   - the process table says that the process is dead, only not collected yet;
 //   - another process has the pid, or this one runs another program;
 //   - it holds another conversation's lock, or says in its log that it shows
 //     another;
@@ -228,10 +229,10 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 		}
 		return obs, fmt.Errorf("list the processes: %w", err)
 	}
-	ended, unread := a.follow(ctx, listed)
+	ended, unread, all := a.follow(ctx, listed)
 	obs.Skipped = unread
 	a.lookAtAll(ctx, ended)
-	a.meet(unread == 0)
+	a.meet(all)
 	told := a.readAll(ctx)
 	for _, key := range slices.Sorted(maps.Keys(a.agys)) {
 		p := a.agys[key]
@@ -280,8 +281,9 @@ var errNoArgs = errors.New("its command line reads as empty")
 
 // follow takes in listed, every process there is: it adds the user's agys that
 // weren't there, and drops and returns those that have ended. unread counts the
-// agys whose command line or terminal couldn't be read.
-func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*agy, unread int) {
+// agys whose command line or terminal couldn't be read, an empty command line only
+// from the second look in a row on. all says that it took in every agy there is.
+func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*agy, unread int, all bool) {
 	ctx, cancel := a.share(ctx)
 	defer cancel()
 	byPID := make(map[int]platform.Proc, len(listed))
@@ -307,7 +309,7 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 			a.lookHome(ctx, p)
 		}
 	}
-	passing := map[string]bool{}
+	passing, all := map[string]bool{}, true
 	var why error
 	var which int
 	// A map's order is another each time, so it isn't always the same ones that
@@ -319,7 +321,7 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		}
 		argv, err := a.cfg.ProcArgs(pid)
 		if err == nil && len(argv) == 0 {
-			err = errNoArgs
+			err, passing[key] = errNoArgs, true
 		}
 		if err == nil && saysVersion(argv) {
 			continue
@@ -328,9 +330,9 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		if err == nil {
 			a.lookHome(ctx, p)
 		}
+		wasEmpty, was := a.passing[key]
 		if err == nil && a.isPassing(ctx, proc, argv, byPID) {
-			passing[key] = true
-			if !a.passing[key] {
+			if passing[key] = false; !was {
 				continue
 			}
 		}
@@ -339,9 +341,14 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		}
 		switch {
 		case errors.Is(err, platform.ErrNoProcess):
+		case errors.Is(err, errNoArgs) && !wasEmpty:
+			all = false
 		case err != nil && (!p.away || p.args.use == useSession):
+			all = false
 			unread++
-			why, which = err, pid
+			if why, which = err, pid; wasEmpty { // so the last look failed too, which may not have been noted
+				a.unread.failed = max(a.unread.failed, 1)
+			}
 		default:
 			a.agys[key] = p
 		}
@@ -357,17 +364,17 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 	} else {
 		a.unread.note(a.cfg.Log, "every agy that runs", why, "pid", which)
 	}
-	return ended, unread
+	return ended, unread, all
 }
 
-// hasEnded reports whether p has ended, by processes, all there are by pid. Only
+// hasEnded reports whether p has ended, by processes, your living ones by pid. Only
 // the process table can say so, by p's pid and start: a look at its files or its
 // program that finds no process never does. One that its parent hasn't collected
 // has ended.
 func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platform.Proc) bool {
 	proc, there := processes[p.proc.PID]
 	if !there {
-		// The list leaves out one it couldn't read, so p is asked about.
+		// One that couldn't be listed isn't in it either, so p is asked about.
 		var err error
 		switch proc, err = a.cfg.ProcInfo(p.proc.PID); {
 		case errors.Is(err, platform.ErrNoProcess):

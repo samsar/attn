@@ -79,11 +79,26 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	if err := pathOfShells(filepath.Join(dir, "bin")); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	if err := os.RemoveAll(dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
 	os.Exit(code)
+}
+
+// pathOfShells has PATH lead to bin alone, a new folder with what the tests run by name: a
+// test that doesn't say where a harness's program is finds none, never yours.
+func pathOfShells(bin string) error {
+	err := os.Mkdir(bin, 0o700)
+	for _, name := range append([]string{"env"}, chainShells...) {
+		if path, missing := exec.LookPath(name); missing == nil {
+			err = errors.Join(err, os.Symlink(path, filepath.Join(bin, name)))
+		}
+	}
+	return errors.Join(err, os.Setenv("PATH", bin))
 }
 
 // testCLI is the CLI over fakes. The daemon is an apitest server whose

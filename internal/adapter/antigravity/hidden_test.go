@@ -393,7 +393,12 @@ func TestAVisitInTheHourThatComesTwice(t *testing.T) {
 func TestASecondAgyLeftOut(t *testing.T) {
 	for name, fail := range map[string]func(p *proc, err error){
 		"its command line": func(p *proc, err error) { p.argsErr = err },
-		"its terminal":     func(p *proc, err error) { p.placeErr = err },
+		"its command line, empty": func(p *proc, err error) {
+			if p.argv = nil; err == nil {
+				p.argv = []string{"agy", "--conversation", convA}
+			}
+		},
+		"its terminal": func(p *proc, err error) { p.placeErr = err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			inWorld(t, func(t *testing.T, w *world) {

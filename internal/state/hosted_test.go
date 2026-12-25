@@ -1675,7 +1675,8 @@ func TestAResumeLostOnItsHost(t *testing.T) {
 // The card of an agent whose run a host lost promises u only where u brings it back. One
 // whose harness gives a conversation its id only with a first prompt, or an answer, can
 // have none: its card says so and what you can do instead, as u's refusal does. Claude's
-// has an id from its start, and one that never began is started again under it.
+// has an id from its start, and one that never began is started again under it. An
+// Antigravity's own resume, lost, isn't another agent that has its conversation.
 func TestLostOnItsHostWithNoConversation(t *testing.T) {
 	const (
 		promised = "lost with attn's tmux on box: u resumes it there"
@@ -1687,6 +1688,8 @@ func TestLostOnItsHostWithNoConversation(t *testing.T) {
 	unprompted.Harness, unprompted.Conversation = model.HarnessAntigravity, node.Conversation{}
 	claude := unprompted
 	claude.Harness, claude.Conversation = model.HarnessClaude, node.Conversation{SessionID: "session-7"}
+	prompted := unprompted
+	prompted.Conversation = claude.Conversation
 	for _, tt := range []struct {
 		name string
 		run  node.Run
@@ -1694,6 +1697,7 @@ func TestLostOnItsHostWithNoConversation(t *testing.T) {
 	}{
 		{"Codex at its opening question", opening, none},
 		{"Antigravity before its first prompt", unprompted, none},
+		{"Antigravity with a conversation", prompted, promised},
 		{"Claude before its first prompt", claude, promised},
 	} {
 		for _, during := range []string{"its run", "a resume of it"} {
@@ -1703,29 +1707,18 @@ func TestLostOnItsHostWithNoConversation(t *testing.T) {
 				f := newFixture(t)
 				f.hosts = true
 				f.restart()
-				judge := func(minutes int, server string, runs ...node.Run) {
-					t.Helper()
-					at, ids := t0.Add(time.Duration(minutes)*time.Minute), make([]string, 0, len(runs))
-					for _, r := range runs {
-						ids = append(ids, r.RunID)
-					}
-					f.Apply(onBox(box, runs...), at)
-					if j := f.JudgeOn("box", node.Hosting{Server: server, Runs: ids}, at); len(j.Resumes) != 0 {
-						t.Errorf("%d minutes in: resumes %+v, want none by itself", minutes, j.Resumes)
-					}
-				}
 				first := tt.run
 				if during == "its run" {
 					first.RunID = "box/r-000000000007"
 				}
-				judge(0, sleptServer, first)
+				f.seenOnBox(box, 0, sleptServer, first)
 				if during != "its run" {
 					// attn begins none there of an agent with no conversation: its words are to
 					// hold all the same.
-					judge(1, sleptServer)
+					f.seenOnBox(box, 1, sleptServer)
 					f.resumesOnBox(id, tt.run.Harness, t0.Add(2*time.Minute))
 				}
-				judge(3, "30@3")
+				f.seenOnBox(box, 3, "30@3")
 
 				a, _ := f.agentByID(id)
 				failed := f.rec.eventsOf(id, store.EventResumeFailed)
@@ -1736,14 +1729,79 @@ func TestLostOnItsHostWithNoConversation(t *testing.T) {
 				if offered := slices.Contains(a.Actions, model.ActionResume); offered != (tt.want == promised) || started != offered {
 					t.Errorf("u offered %v, and taken %v (%v); its card says %q", offered, started, err, a.Detail)
 				}
-				if tt.want == promised && (res.Host != "box" || res.Session != "session-7" || res.Begun) {
-					t.Errorf("u: %+v, want it started again on box", res)
+				begun := tt.run.Harness == model.HarnessAntigravity // whose id says that it has a conversation
+				if tt.want == promised && (res.Host != "box" || res.Session != "session-7" || res.Begun != begun) {
+					t.Errorf("u: %+v, want it back on box, its conversation begun %v", res, begun)
 				}
 				if tt.want == none && (!errors.Is(err, ErrEnded) || !strings.Contains(err.Error(), "it has no session attn can resume")) {
 					t.Errorf("u: %v, want it refused for want of a session", err)
 				}
 			})
 		}
+	}
+}
+
+// seenOnBox has box seen with runs so many minutes in, and those of attn's judged against
+// server, its tmux there, which brings nothing back by itself.
+func (f *fixture) seenOnBox(box node.Host, minutes int, server string, runs ...node.Run) {
+	f.t.Helper()
+	at, ids := t0.Add(time.Duration(minutes)*time.Minute), make([]string, 0, len(runs))
+	for _, r := range runs {
+		if r.RunID != "" {
+			ids = append(ids, r.RunID)
+		}
+	}
+	f.Apply(onBox(box, runs...), at)
+	if j := f.JudgeOn("box", node.Hosting{Server: server, Runs: ids}, at); len(j.Resumes) != 0 {
+		f.t.Errorf("%d minutes in: resumes %+v, want none by itself", minutes, j.Resumes)
+	}
+}
+
+// An agent that its host lost while another agent there has its conversation. An agy's card
+// names that one, as u's refusal does, and promises no u, which brings it back once the
+// other has ended. Claude's and Codex's say nothing: their conversation goes on.
+func TestLostOnItsHostWhileItsConversationRuns(t *testing.T) {
+	const (
+		taken = "its conversation runs already, as another agent: “yours”"
+		lost  = "lost with attn's tmux on box, and " + taken
+	)
+	for _, tt := range []struct{ harness, during, want, refusal string }{
+		{model.HarnessAntigravity, "its run", lost, taken},
+		{model.HarnessAntigravity, "a resume of it", lost, taken},
+		{model.HarnessClaude, "its run", "", whyTaken},
+		{model.HarnessCodex, "its run", "", whyTaken},
+	} {
+		t.Run(tt.harness+", "+tt.during, func(t *testing.T) {
+			hosted, yours := boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone), boxRun("pid:8:8", model.ActivityNeedsYou, model.BecauseTurnDone)
+			hosted.RunID, yours.Name = "box/r-000000000007", "yours"
+			for _, r := range []*node.Run{&hosted, &yours} {
+				r.Harness, r.Conversation = tt.harness, node.Conversation{SessionID: onX}
+			}
+			box, id := answering, boxed("pid:7:7")
+			box.Harnesses = []string{tt.harness}
+			f := newFixture(t)
+			f.hosts = true
+			f.restart()
+			f.seenOnBox(box, 0, sleptServer, hosted, yours)
+			if tt.during != "its run" {
+				f.seenOnBox(box, 1, sleptServer, yours)
+				f.resumesOnBox(id, tt.harness, t0.Add(2*time.Minute))
+			}
+			f.seenOnBox(box, 3, "30@3", yours)
+
+			failed := f.rec.eventsOf(id, store.EventResumeFailed)
+			if tt.want != "" && !f.lostAs(id, tt.want) || tt.want == "" && len(failed) != 0 {
+				a, _ := f.agentByID(id)
+				t.Errorf("its card: %s, %q; events %+v; want %q", a.State, a.Detail, failed, tt.want)
+			}
+			if _, started, err := f.BeginResume(id, nextKey(), t0.Add(4*time.Minute)); started || !errors.Is(err, ErrCantResume) || err.Error() != tt.refusal {
+				t.Errorf("u: %v, %v; want it refused: %s", started, err, tt.refusal)
+			}
+			f.seenOnBox(box, 5, "30@3")
+			if res, started, err := f.BeginResume(id, nextKey(), t0.Add(6*time.Minute)); err != nil || !started || res.Host != "box" || res.Session != onX {
+				t.Errorf("u once the other has ended: %+v, %v, %v; want it resumed on box", res, started, err)
+			}
+		})
 	}
 }
 

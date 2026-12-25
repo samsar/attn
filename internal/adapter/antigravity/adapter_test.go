@@ -312,6 +312,10 @@ func TestMain(m *testing.M) {
 	if holds := os.Getenv(holdsEnv); holds != "" {
 		os.Exit(hold(holds))
 	}
+	// A test that doesn't say where agy is finds none, never yours.
+	if err := os.Setenv("PATH", filepath.Join(os.TempDir(), "no-programs")); err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 

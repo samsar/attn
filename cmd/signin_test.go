@@ -323,6 +323,59 @@ esac
 	}
 }
 
+// Whether a new sign-in ends the one Antigravity has isn't known, so attn node sign-in
+// asks first as for Codex, in words that say so much and no more. It says nothing of what
+// agy answers with, which names the account.
+func TestAntigravitysSignInAsksFirst(t *testing.T) {
+	const (
+		begun, planted = "agy begins its sign-in", "planted-account@fake.example"
+		in             = "Signed in as " + planted + " (Google OAuth)."
+		out            = "Error: not signed in; run '\\''agy login'\\'' to sign in"
+		unsure         = "Error: could not verify saved credentials: " + planted
+	)
+	k, _ := adapter.Kinds.Get(model.HarnessAntigravity)
+	for _, tt := range []struct {
+		name, status string
+		exit         int
+		answer       string
+		code         int
+		says         string
+		begins       bool
+		ifNeeded     bool
+	}{
+		{"signed out", out, 1, "", 0, "", true, false},
+		{"signed in, yes", in, 0, "y\n", 0, "Antigravity is signed in here, and a new sign-in may end that one as it begins, even if you then leave it. Go on? [y/N] ", true, false},
+		{"signed in, no", in, 0, "n\n", exitUnchanged, "Antigravity is signed in here, and a new sign-in may end that one", false, false},
+		{"it couldn't check, no", unsure, 1, "\n", exitUnchanged,
+			"attn can't tell whether Antigravity is signed in here (agy has a sign-in but couldn't check it, as when it can't reach Google), and a new sign-in may end any it has as it begins,", false, false},
+		{"needed, signed out", out, 1, "", 0, "", true, true},
+		{"not needed", in, 0, "y\n", exitNotNeeded, "Antigravity is signed in here.\n", false, true},
+		{"it doesn't say whether it's needed", "agy says something new of " + planted, 1, "n\n", exitUnchanged, "attn can't tell whether Antigravity is signed in here (agy login --status gave an answer attn doesn't know", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bin, _ := loginShellIn(t)
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "bus"))
+			script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+"login --status") echo '%s' >&2; exit %d ;;
+"login --no-browser") echo '%s' ;;
+*) exit 9 ;;
+esac
+`, tt.status, tt.exit, begun)
+			if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var printed, errs bytes.Buffer
+			err := signInHere(t.Context(), deps{stdin: strings.NewReader(tt.answer), stdout: &printed, stderr: &errs}, home.Home{Path: t.TempDir()}, k, tt.ifNeeded)
+			asks := tt.says != "" && tt.code != exitNotNeeded
+			if got := codeOf(err); got != tt.code || !strings.HasPrefix(printed.String(), tt.says) || strings.Contains(printed.String(), "[y/N]") != asks ||
+				strings.Contains(printed.String(), begun) != tt.begins || strings.Contains(printed.String(), "Nothing changed.") != (tt.code == exitUnchanged) || strings.Contains(printed.String()+errs.String(), planted) {
+				t.Errorf("exit %d (%v), want %d; printed %q, %q", got, err, tt.code, printed.String(), errs.String())
+			}
+		})
+	}
+}
+
 // Claude's sign-in, which ends none, is never asked about: wanted only if it is
 // needed, it begins unless Claude says it is signed in.
 func TestClaudesSignInIfNeeded(t *testing.T) {

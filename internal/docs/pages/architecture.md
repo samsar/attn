@@ -33,7 +33,7 @@ The board runs the terminal drivers itself (iTerm2, Ghostty, Rex), since only it
 
 **Agent.** A row on the board: one harness session, followed across everything that happens to it. attn gives it an id (`a-…`) that stays the same across `/clear`, a resume, a restart of its process and a reboot. An agent is either *adopted* (a session you started in a tab of your own, which attn finds) or *hosted* (one attn started in its own tmux, with `attn new`).
 
-**Harness.** The agent CLI a session runs in: Claude Code (`claude`), OpenCode (`opencode`), Codex (`codex`) or Antigravity (`agy`). attn reaches each through an adapter behind one interface. attn starts sessions of each in its own tmux on this Mac, and of the first three on your hosts.
+**Harness.** The agent CLI a session runs in: Claude Code (`claude`), OpenCode (`opencode`), Codex (`codex`) or Antigravity (`agy`). attn reaches each through an adapter behind one interface. attn starts sessions of each in its own tmux, on this Mac and on your hosts.
 
 **Conversation.** One harness session id and its transcript. An agent goes through a sequence of them: `/clear` starts a new one, a resume continues one.
 
@@ -266,7 +266,7 @@ internal/version                 the build's identity, set by the Makefile
 - Accounts beyond the default Claude config directory, read from `claude auth status`.
 - Typing into, restarting or moving OpenCode sessions.
 - The chief's desk on Codex or OpenCode, and its errands on OpenCode.
-- Antigravity on a host, moving one of your `agy` sessions in, restarting one onto a new version, replying to it, its hooks, and its limits on Linux.
+- Moving one of your `agy` sessions in, restarting one onto a new version, replying to it, its hooks, and its limits on Linux.
 - Entering an adopted agent on a remote host.
 - systemd units for Linux nodes.
 - Rollover: a handoff written to the card, then a fresh conversation in the same agent.

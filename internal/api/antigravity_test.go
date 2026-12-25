@@ -485,33 +485,49 @@ func TestLostAsAnotherDaemonStarts(t *testing.T) {
 	}
 }
 
-// No host starts an Antigravity, asked for by name or as your default, though the host's
-// node says it runs one, and whether or not that host answers. Nothing is recorded.
-func TestNoHostStartsAntigravity(t *testing.T) {
-	for name, def := range map[string]string{model.HarnessAntigravity: "", "": model.HarnessAntigravity} {
-		db := sqlitetest.Open(t)
-		box := newFakeNode()
-		at := &model.Host{Name: "box", Kind: model.HostKindSSH, Harnesses: []model.HostHarness{{ID: model.HarnessAntigravity, Name: "Antigravity"}}}
-		f := newFixture(t, func(o *Options) {
-			o.State = newTestState(t, db, func(so *state.Options) {
-				so.Harnesses, so.DefaultHarness = append(slices.Clone(testHarnesses), agyInfo), def
+// A host starts an Antigravity, asked for by name or as your default, whose node says it
+// runs one. Nothing starts on an older one, which doesn't, nor where agy is signed out.
+func TestStartRunOfAntigravityOnAHost(t *testing.T) {
+	agy := func(in *bool) []model.HostHarness {
+		return []model.HostHarness{{ID: model.HarnessAntigravity, Name: "Antigravity", SignedIn: in}}
+	}
+	for _, tt := range []struct {
+		name          string
+		asked, def    string
+		there         []model.HostHarness
+		problem, says string
+	}{
+		{"by name", model.HarnessAntigravity, "", agy(new(true)), "", ""},
+		{"as your default", "", model.HarnessAntigravity, agy(new(true)), "", ""},
+		{"it can't tell", model.HarnessAntigravity, "", agy(nil), "", ""},
+		{"an older node", model.HarnessAntigravity, "", []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code"}}, problemNoHarness, `attn doesn't run "antigravity" on box`},
+		{"signed out", model.HarnessAntigravity, "", agy(new(false)), problemSignedOut, "Antigravity on box isn't signed in: attn host signin box --harness antigravity signs it in"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := sqlitetest.Open(t)
+			f := newFixture(t, func(o *Options) {
+				o.State = newTestState(t, db, func(so *state.Options) {
+					so.Harnesses, so.DefaultHarness = append(slices.Clone(testHarnesses), agyInfo), tt.def
+				})
+				o.Hosts = boxHosts{local: o.Node, box: o.Node, status: &model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, Harnesses: tt.there}}
 			})
-			o.Hosts = boxHosts{local: o.Node, box: box, status: at}
-		})
-		f.node.harnesses = append(slices.Clone(testHarnesses), agyInfo)
-		box.harnesses = f.node.harnesses
-		for _, answers := range []model.HostState{model.HostConnected, model.HostOffline} {
-			at.State = answers
-			rec := f.startRun(t, "k-"+string(answers), runBody(t, model.RunRequest{Host: "box", Harness: name, Dir: t.TempDir()}))
+			f.node.harnesses = append(slices.Clone(testHarnesses), agyInfo)
+			rec := f.startRun(t, "k-1", runBody(t, model.RunRequest{Host: "box", Harness: tt.asked, Dir: "/srv/code"}))
+			if tt.problem == "" {
+				if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != model.HarnessAntigravity ||
+					len(f.node.starts) != 1 || !strings.HasPrefix(f.node.starts[0].ID, "box/") || f.node.starts[0].Harness != model.HarnessAntigravity {
+					t.Errorf("%d %+v, asked %+v", rec.Code, res, f.node.starts)
+				}
+				return
+			}
 			p := decode[model.Problem](t, rec, "application/problem+json")
 			live, err := db.LiveHosted(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rec.Code != http.StatusConflict || p.Type != problemNoHarness || p.Detail != "attn doesn't start Antigravity on a host yet" ||
-				len(f.node.starts)+len(box.starts) != 0 || len(live) != 0 {
-				t.Errorf("harness %q on a host that is %s: %d %s %q, recorded %+v", name, answers, rec.Code, p.Type, p.Detail, live)
+			if rec.Code != http.StatusConflict || p.Type != tt.problem || p.Detail != tt.says || len(f.node.starts) != 0 || len(live) != 0 {
+				t.Errorf("%d %s %q, recorded %+v", rec.Code, p.Type, p.Detail, live)
 			}
-		}
+		})
 	}
 }

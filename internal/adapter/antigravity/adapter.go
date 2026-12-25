@@ -136,7 +136,8 @@ type Adapter struct {
 	// other processes were found to run, by pid.
 	agys map[string]*agy
 	ran  map[int]program
-	// passing are the agys the last look left out as another's own (isPassing).
+	// passing are the agys the last look left out: another's own (isPassing), and, as
+	// true, those whose command line read as empty.
 	passing map[string]bool
 	// look counts the looks, and began is when this adapter was made.
 	look  int

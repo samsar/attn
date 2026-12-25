@@ -119,6 +119,9 @@ type HarnessFacts struct {
 	// that you didn't ask for, and asks first where it may have one; and signed
 	// out it is a harness you may not use there, not one to fix.
 	SignInEnds bool
+	// SignInMayEnd: whether it does so isn't known. attn then does as for one that
+	// does, and says that it may.
+	SignInMayEnd bool
 	// SignIn is its own command that signs it in, or connects an account in it,
 	// and SignInHow how that goes on, which the board says over it.
 	SignIn, SignInHow string

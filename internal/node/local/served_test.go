@@ -446,14 +446,22 @@ func TestASlowHarnessHoldsUpNoOther(t *testing.T) {
 
 // A run whose login shell and harness take too long to get ready is refused,
 // saying so, before its caller stops waiting and with nothing started; one
-// that is ready in time starts.
+// that is ready in time starts. One that is there already, asked for again as
+// after a stream that dropped, is refused neither for what its harness lacks now
+// nor for a login shell that takes too long.
 func TestASlowStartIsRefusedInTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rt := &fakeRuntime{}
-		rt.host(tmux.Session{ID: "r-1", PID: 42})
 		oc := &connecting{installed: true, hooks: true, accounts: harness.Accounts{Models: true}}
 		shell := 4 * time.Second
-		slow := &Served{LoginEnv: func(context.Context) ([]string, error) { time.Sleep(shell); return loginEnv, nil }}
+		slow := &Served{LoginEnv: func(ctx context.Context) ([]string, error) {
+			select {
+			case <-time.After(shell):
+				return loginEnv, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
 		n := startBeside(t, &fakeObserver{auths: []harness.Auth{{}}}, oc, Options{Runtime: rt, Served: slow})
 		start := func(ready time.Duration) (time.Duration, error) {
 			oc.slow = ready
@@ -467,8 +475,16 @@ func TestASlowStartIsRefusedInTime(t *testing.T) {
 		if !errors.Is(err, node.ErrCantStart) || !strings.HasSuffix(err.Error(), ": OpenCode wasn't ready to start after 9s: try again in a moment") || took != 9*time.Second || len(rt.created) != 0 {
 			t.Errorf("too slow: %v after %s, started %d", err, took, len(rt.created))
 		}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
 		if took, err := start(4 * time.Second); err != nil || took < 8*time.Second || len(rt.created) != 1 {
 			t.Errorf("in time: %v after %s, started %d", err, took, len(rt.created))
+		}
+		if _, err := start(time.Minute); err != nil || len(rt.created) != 1 {
+			t.Errorf("asked for again: %v, started %d", err, len(rt.created))
+		}
+		shell = time.Minute
+		if _, err := start(0); err != nil || len(rt.created) != 1 {
+			t.Errorf("asked for again, its login shell slow: %v, started %d", err, len(rt.created))
 		}
 	})
 }

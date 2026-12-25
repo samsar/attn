@@ -141,8 +141,9 @@ var Harnesses = []HarnessWords{
 		},
 		ExitWait: func([]string) time.Duration { return antigravityExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Plugin: true, LocalOnly: true, IDAtPrompt: true, OneProcess: true,
-			SignIn: "agy login", Install: "install Antigravity's CLI",
+			Polled: true, Plugin: true, IDAtPrompt: true, OneProcess: true,
+			SignInEnds: true, SignInMayEnd: true, SignIn: "agy login --no-browser",
+			SignInHow: "Open the link in your browser, then paste the code it gives you here.", Install: "install Antigravity's CLI",
 			// Until a waiting step in agy's records stands over a hook's word:
 			// a turn's end could hide an approval that still waits. Without this
 			// line attn install hooks puts them in.

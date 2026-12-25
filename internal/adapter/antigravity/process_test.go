@@ -3,6 +3,7 @@ package antigravity
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -316,6 +317,108 @@ func TestAnEmptyCommandLine(t *testing.T) {
 			wantSaying(t, w, "its conversation named", map[int]string{100: saysUnheld})
 			p.argv = nil
 		}
+	})
+}
+
+// An agy that starts or ends has an empty command line for a moment on Linux, as each
+// `agy --version` of attn's does. It is counted only if it still has at the next look,
+// by which the log says why. One that can be read by then is shown at once.
+func TestAnEmptyCommandLineThatPasses(t *testing.T) {
+	const stays = "its command line reads as empty"
+	empty := func(p *proc) { p.argv = nil }
+	ends := func(p *proc) { p.w.end(p.PID) }
+	starts := func(p *proc) { p.argv = []string{"agy"} }
+	fails := func(p *proc) { p.argsErr = errors.New("no such luck") }
+	for _, tt := range []struct {
+		name  string
+		looks []func(p *proc) // what comes of it before each
+		want  string          // runs and skipped at each
+		why   string          // in the log from the second look on
+	}{
+		{"one that ends", []func(*proc){empty, ends, nil}, "0+0 0+0 0+0", ""},
+		{"one that starts", []func(*proc){empty, starts, nil}, "0+0 1+0 1+0", ""},
+		{"one that another starts", []func(*proc){func(p *proc) { p.PPID, p.argv = 200, nil }, starts, nil}, "0+0 1+0 1+0", ""},
+		{"one of another's that ends", []func(*proc){func(p *proc) { p.PPID = 200 }, empty, ends}, "0+0 0+0 0+0", ""},
+		{"one that stays so", []func(*proc){empty, nil, nil}, "0+0 0+1 0+1", stays},
+		{"one that stays so, and starts", []func(*proc){empty, nil, starts}, "0+0 0+1 1+0", stays},
+		{"one that can't be read then", []func(*proc){empty, fails, nil}, "0+0 0+1 0+1", "no such luck"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.agy(200)
+				w.look()
+				p := w.agy(100)
+				var got []string
+				for i, comes := range tt.looks {
+					if comes != nil {
+						comes(p)
+					}
+					obs := w.look()
+					got = append(got, fmt.Sprintf("%d+%d", len(obs.Runs)-1, obs.Skipped))
+					said := strings.Contains(w.log.String(), fmt.Sprintf(`msg="attn can't look at every agy that runs" err=%q pid=100`, tt.why))
+					if warned := strings.Contains(w.log.String(), "every agy that runs"); said != (tt.why != "" && i > 0) || warned != said {
+						t.Errorf("look %d: the log says why: %t, and warns: %t", i+1, said, warned)
+					}
+				}
+				if got := strings.Join(got, " "); got != tt.want {
+					t.Errorf("runs and skipped are %s, want %s", got, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// Several that start or end one after another, each empty at one look alone, are nothing
+// to count or to log, and the one after them that stays so is logged by its own pid.
+func TestEmptyCommandLinesOneAfterAnother(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		for i, pid := range []int{100, 200, 300} {
+			w.agy(pid).argv = nil
+			if obs := w.look(); obs.Skipped != 0 || strings.Contains(w.log.String(), "level=WARN") {
+				t.Errorf("look %d: %d skipped, want none and no warning:\n%s", i+1, obs.Skipped, &w.log)
+			}
+			if pid != 300 {
+				w.end(pid)
+			}
+		}
+		for range 2 {
+			if n := w.look().Skipped; n != 1 {
+				t.Errorf("%d skipped once one stays so, want 1", n)
+			}
+		}
+		if log := w.log.String(); strings.Count(log, "level=WARN") != 1 || !strings.Contains(log, `err="its command line reads as empty" pid=300`) {
+			t.Errorf("the log doesn't name that one, once:\n%s", log)
+		}
+	})
+}
+
+// One whose command line reads as empty can be on any conversation, at its first look
+// too. So once a second agy has been on an agent's, a reply beside such a one can be that
+// one's, and the agent's steps say what it does only from its next reply on.
+func TestAReplyBesideAnEmptyCommandLine(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		onTurn(w)
+		var turns []written
+		replies := func() {
+			w.pass(time.Second)
+			n := len(turns)
+			turns = append(turns, at(w.now, n, stepPrompt, statusDone), at(w.now, n+1, stepReply, statusDone))
+			w.steps(convA, turns...)
+		}
+		replies()
+		w.summary(convA, row{status: summaryIdle})
+		w.agy(200, "--conversation", convA).holds(convA)
+		wantSaying(t, w, "with a second", map[int]string{100: saysShared, 200: saysShared})
+		w.end(200)
+		w.look()
+		wantSaying(t, w, "once that has gone", map[int]string{100: saysLeft})
+		replies()
+		w.agy(300).argv = nil
+		wantSaying(t, w, "a reply as another starts or ends", map[int]string{100: saysLeft})
+		w.end(300)
+		wantSaying(t, w, "once that has gone too", map[int]string{100: saysLeft})
+		replies()
+		wantSaying(t, w, "after the next reply", map[int]string{100: saysDone})
 	})
 }
 

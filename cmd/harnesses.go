@@ -54,9 +54,9 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 	return harness.NewRegistry(hs...)
 }
 
-// hostHarnesses is the harnesses a host's node runs: Claude's, OpenCode's and
-// Codex's, each where the login shell finds it. Whether to take the latter two is
-// the Mac's config.yaml's to say, so no host needs one. attn's hooks in either
+// hostHarnesses is the harnesses a host's node runs: Claude's, OpenCode's, Codex's
+// and Antigravity's, each where the login shell finds it. Whether to take any but
+// Claude's is the Mac's config.yaml's to say, so no host needs one. attn's hooks
 // there run the home's bin/attn, which outlives this build: where attn didn't
 // put itself, as on a host reached by a command of yours, there is none for them
 // to run, and Claude's agents alone.
@@ -65,7 +65,7 @@ func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home
 	if on.installed {
 		cc := openCodeHere(cfg, getenv, userHome, true, log)
 		cc.OnHost, cc.UserHome, cc.Attn, cc.WorkDir, cc.Scope = true, userHome, h.Bin(), h.Path, on.openCode
-		hs = append(hs, opencode.New(cc), codexThere(getenv, h, userHome, log))
+		hs = append(hs, opencode.New(cc), codexThere(getenv, h, userHome, log), antigravityThere(cfg, getenv, h, userHome, log))
 	}
 	return harness.NewRegistry(hs...)
 }
@@ -77,6 +77,16 @@ func codexThere(getenv func(string) string, h home.Home, userHome string, log *s
 	return codex.New(codex.Config{
 		Home: filepath.Dir(hooks), User: os.Getuid(), Env: completing(true)(codex.ID, adapter.Kinds.Scrub(os.Environ())),
 		OnHost: true, UserHome: userHome, WorkDir: h.Path, Log: log,
+	})
+}
+
+// antigravityThere configures Antigravity's adapter for a host. It is to ask agy about
+// its sign-in in the home, as the doctor there and attn node sign-in do: its note of
+// when it last asked is kept there, for all three to go by.
+func antigravityThere(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *antigravity.Adapter {
+	return antigravity.New(antigravity.Config{
+		Home: cfg.Install(antigravity.ID, getenv, userHome).Home, UID: os.Getuid(),
+		OnHost: true, WorkDir: h.Path, Log: log,
 	})
 }
 

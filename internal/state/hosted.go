@@ -456,7 +456,7 @@ const lostOnHostPrefix = "lost with attn's tmux on "
 // hold mu.
 func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
 	// First, so the log says how the host lost a run whatever its agent.
-	lostOn := s.whyLostOn(host, lost.AgentID)
+	lostOn := s.whyLostOn(b, host, lost.AgentID)
 	if lost.AgentID == "" {
 		s.log.Info("a run attn's tmux lost on a host had no agent: "+model.HarnessWord(lost.Harness)+" never listed it", "host", host, "run", lost.RunID)
 		return
@@ -474,11 +474,14 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 }
 
 // whyLostOn is why agent id of host's needs you, its run lost with attn's tmux there:
-// with no conversation, u is refused (BeginResume), so it isn't promised. Callers hold mu.
-func (s *State) whyLostOn(host, id string) Reason {
+// with no conversation, or a taken one, u is refused (BeginResume), so it isn't
+// promised. Callers hold mu.
+func (s *State) whyLostOn(b *batch, host, id string) Reason {
 	todo := ": u resumes it there"
 	if rec, err := s.agentRecord(id); err == nil && rec.SessionID == "" {
 		todo = ", with no conversation attn can resume: N starts another there"
+	} else if why := s.taken(b, rec, rec.SessionID); why != "" {
+		todo = ", and " + why
 	}
 	return Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + s.lostHow(host) + todo}
 }
@@ -1550,7 +1553,7 @@ func (s *State) loseResume(b *batch, op store.Operation, now time.Time) {
 		why.Text = whyLostAfresh
 	}
 	if host := s.hostOfRun(op.RunID); host != s.opts.NodeID {
-		why = s.whyLostOn(host, op.AgentID)
+		why = s.whyLostOn(b, host, op.AgentID)
 	}
 	op.State, op.Detail, op.EndedAt = model.OperationFailed, why.Text, now
 	delete(s.resuming, op.AgentID)

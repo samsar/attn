@@ -332,18 +332,19 @@ func TestPickUpInItsHarness(t *testing.T) {
 }
 
 // Each harness says where attn starts none of its agents: nowhere those of one it
-// only watches, and on no host those of one that attn has on this Mac alone, as
-// Antigravity's.
+// only watches, and on no host those of one that attn has on this Mac alone.
 func TestWhereAttnStartsNone(t *testing.T) {
 	known := Harnesses
 	t.Cleanup(func() { Harnesses = known })
-	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Command: "third", Facts: HarnessFacts{Watched: true}})
+	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Command: "third", Facts: HarnessFacts{Watched: true}},
+		HarnessWords{ID: "fourth", Word: "Fourth", Facts: HarnessFacts{LocalOnly: true}})
 	for id, want := range map[string]struct {
 		watched, localOnly string
 		onHosts            bool
 	}{
-		HarnessAntigravity: {localOnly: "attn doesn't start Antigravity on a host yet"},
+		"fourth":           {localOnly: "attn doesn't start Fourth on a host yet"},
 		"third":            {watched: "attn doesn't start Third yet; run third in a terminal, and it is on the board"},
+		HarnessAntigravity: {onHosts: true},
 		HarnessCodex:       {onHosts: true},
 		HarnessClaude:      {onHosts: true},
 		HarnessOpenCode:    {onHosts: true},

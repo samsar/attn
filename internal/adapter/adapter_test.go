@@ -29,10 +29,9 @@ func TestKindsAreThoseConfigKnows(t *testing.T) {
 
 // What attn says signs a harness in is what it runs to, the command it finds
 // on PATH among them, and one whose Kind can ask whether it is signed in has
-// one sign-in. One attn signs in on no host yet isn't among them, and says
-// nothing of how that goes.
+// one sign-in. One that may end the sign-in it has is treated as one that does.
 func TestKindsSignIn(t *testing.T) {
-	if got, want := Kinds.SignIns().IDs(), []string{model.HarnessClaude, model.HarnessOpenCode, model.HarnessCodex}; !slices.Equal(got, want) {
+	if got, want := Kinds.SignIns().IDs(), []string{model.HarnessClaude, model.HarnessOpenCode, model.HarnessCodex, model.HarnessAntigravity}; !slices.Equal(got, want) {
 		t.Errorf("attn signs in %q, want %q", got, want)
 	}
 	for _, k := range Kinds.SignIns() {
@@ -43,6 +42,9 @@ func TestKindsSignIn(t *testing.T) {
 		}
 		if facts.SignInHow == "" || facts.Install == "" || facts.Accounts == (k.SignIn.Check != nil) {
 			t.Errorf("%s: %+v, a check of it: %v", k.ID, facts, k.SignIn.Check != nil)
+		}
+		if facts.SignInMayEnd && !facts.SignInEnds {
+			t.Errorf("%s: a new sign-in may end the one it has, and attn asks nothing before one", k.ID)
 		}
 	}
 }
@@ -119,7 +121,7 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 }
 
 // The servers that sessions share are told by their command lines on every
-// machine, a host too, whose node runs no Antigravity.
+// machine, a host too.
 func TestKindsShareServers(t *testing.T) {
 	for argv, want := range map[string]bool{
 		"codex app-server --managed-daemon": true,

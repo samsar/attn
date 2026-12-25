@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/adaptertest"
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
 	"github.com/samsar/attn/internal/model"
@@ -349,12 +351,12 @@ func TestDaemonHarnesses(t *testing.T) {
 	}
 }
 
-// A host's node runs OpenCode and Codex beside Claude where attn installed
+// A host's node runs OpenCode, Codex and Antigravity beside Claude where attn installed
 // itself, whose hooks run the attn there, and Claude alone anywhere else.
 func TestHostHarnesses(t *testing.T) {
 	for _, installed := range []bool{true, false} {
 		reg := hostHarnesses(config.Harnesses{}, func(string) string { return "" }, home.Home{Path: t.TempDir()}, t.TempDir(), &hostNode{installed: installed}, slog.New(slog.DiscardHandler))
-		for _, id := range []string{opencode.ID, codex.ID} {
+		for _, id := range []string{opencode.ID, codex.ID, antigravity.ID} {
 			if _, runs := reg.Get(id); runs != installed {
 				t.Errorf("installed %v: runs %s %v", installed, id, runs)
 			}
@@ -362,6 +364,27 @@ func TestHostHarnesses(t *testing.T) {
 		if _, runs := reg.Get(claude.ID); !runs {
 			t.Errorf("installed %v: doesn't run Claude", installed)
 		}
+	}
+}
+
+// A host's node finds agy where the login shell does, not on its own PATH, and asks it in
+// attn's home there, where the note of when it last asked is kept.
+func TestAHostsAgyIsAskedInAttnsHome(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // the node's own, with no agy
+	h, user, bin := home.Home{Path: t.TempDir()}, t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\npwd -P > \"$HOME/asked-in\"\necho 'Signed in as someone'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agy, _ := hostHarnesses(config.Harnesses{}, func(string) string { return "" }, h, user, &hostNode{installed: true}, slog.New(slog.DiscardHandler)).Get(antigravity.ID)
+	env := []string{"HOME=" + user, "PATH=" + bin}
+	agy.(harness.InLogin).Login(env)
+	auth, err := agy.(harness.Authed).Auth(t.Context(), env, harness.Routine)
+	if err != nil || !auth.SignedIn {
+		t.Errorf("signed in: %t, %v", auth.SignedIn, err)
+	}
+	in, _ := os.ReadFile(filepath.Join(user, "asked-in"))
+	if want, err := filepath.EvalSymlinks(h.Path); err != nil || strings.TrimSpace(string(in)) != want {
+		t.Errorf("asked in %q, want %q (%v)", in, want, err)
 	}
 }
 

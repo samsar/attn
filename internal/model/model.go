@@ -405,8 +405,7 @@ const HarnessOpenCode = "opencode"
 // HarnessCodex is OpenAI Codex's id (from 0.180).
 const HarnessCodex = "codex"
 
-// HarnessAntigravity is the id of Antigravity's CLI, agy (from 1.6.3), which attn
-// has on this Mac alone.
+// HarnessAntigravity is the id of Antigravity's CLI, agy (from 1.6.3).
 const HarnessAntigravity = "antigravity"
 
 // The harness capabilities attn gates on, as a node's handshake and the

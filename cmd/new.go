@@ -55,15 +55,15 @@ session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
 
 Antigravity starts with --no-server, so that its session runs in its own
-process, on this Mac alone; it needs harnesses: antigravity: enabled: true. It
-takes a prompt with -i and its own options but for those that choose the
-session, a server, its log or its home, and any attn doesn't know. Where it
-asks whether to trust the folder, its card says turn done: open it to answer.
+process; it needs harnesses: antigravity: enabled: true. It takes a prompt
+with -i and its own options but for those that choose the session, a server,
+its log or its home, and any attn doesn't know. Where it asks whether to
+trust the folder, its card says turn done: open it to answer.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude, opencode or codex the one that shell finds: --dir names
-the folder there, absolute or from ~ (that host's home). OpenCode there
+along), its claude, opencode, codex or agy the one that shell finds: --dir
+names the folder there, absolute or from ~ (that host's home). OpenCode there
 needs attn's plugin in it: where it isn't, a terminal asks to put it in
 (--hooks answers yes), and attn host remove takes it out. Codex there
 starts without attn's hooks too, its card then slower to change: where they
