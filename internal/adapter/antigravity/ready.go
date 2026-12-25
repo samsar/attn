@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,7 +99,9 @@ func (a *Adapter) endsBy(proc platform.Proc) time.Time {
 // neither shows what the other does. So it looks anew at every agy of yours, those for
 // one prompt and the shared server too. It refuses with node.ErrInUse where one has it,
 // and with node.ErrMayBeInUse where that can't be told or is about to pass. An agy that
-// attn itself has ended is waited for, as long as one may take to exit.
+// attn itself has ended is waited for, as long as one may take to exit, and so is one
+// with no terminal of the kind that attn starts, which is on its way out: Linux takes a
+// process's terminal away as its tmux goes, and a node begun since doesn't know it.
 //
 // Between this look and the moment the new agy has the conversation another can open
 // it: agy has no way to be started only if none has.
@@ -107,7 +110,7 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 	if id == "" {
 		return nil
 	}
-	until := time.Now().Add(readyWithin)
+	until, began := time.Now().Add(readyWithin), a.cfg.Now()
 	select {
 	case a.readying.turn <- struct{}{}:
 		defer func() { <-a.readying.turn }()
@@ -118,7 +121,7 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 		return err
 	}
 	for failed := false; ; {
-		has, miss := a.whoHas(ctx, id)
+		has, miss := a.whoHas(ctx, id, began)
 		switch {
 		case has == nil && miss == nil:
 			return nil
@@ -127,7 +130,7 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 		case has == nil:
 			a.cfg.Log.Warn("not resuming an Antigravity conversation: attn can't tell whether another agy has it", "run", spec.ID, "pid", miss.pid, "err", whyNot(miss.err))
 			return fmt.Errorf("%w: %s", node.ErrMayBeInUse, a.unlooked(miss.pid))
-		case has.by.IsZero():
+		case has.by.IsZero(), has.stray && !a.cfg.Now().Before(has.by):
 			return has.refuse()
 		case !a.cfg.Now().Before(has.by):
 			a.cfg.Log.Warn("an agy that attn ended still has its conversation", "run", spec.ID, "pid", has.proc.PID, "after", exitWait())
@@ -175,6 +178,7 @@ type occupant struct {
 	where string // its terminal, "" for none
 	quits bool   // its log says that it ends
 	opens bool   // it is about to open its last one, which this can be
+	stray bool   // of the kind attn starts, in no terminal, and attn didn't end it
 	by    time.Time
 }
 
@@ -191,19 +195,19 @@ func (a *Adapter) unlooked(pid int) string {
 		return "attn couldn't read which processes run"
 	}
 	which := fmt.Sprintf("an agy (process %d)", pid)
-	if where := a.terminalOf(pid); where != "" {
+	if where, err := a.terminalOf(pid); err == nil && where != "" {
 		which = "the agy in " + where
 	}
 	return "attn couldn't look at " + which + ", which you can end if this goes on"
 }
 
-// terminalOf is the terminal that process pid is in, "" where attn knows of none.
-func (a *Adapter) terminalOf(pid int) string {
+// terminalOf is the terminal that process pid is in, "" for none.
+func (a *Adapter) terminalOf(pid int) (string, error) {
 	place, err := a.cfg.Locate(pid)
 	if err != nil || place.TTY == "" {
-		return ""
+		return "", err
 	}
-	return cmp.Or(place.App.Name(), "a terminal") + " (" + filepath.Base(place.TTY) + ")"
+	return cmp.Or(place.App.Name(), "a terminal") + " (" + strings.TrimPrefix(place.TTY, "/dev/") + ")", nil
 }
 
 // whyNot is why a look failed, in words that name no file, which would hold a
@@ -215,9 +219,10 @@ func whyNot(err error) string {
 	return procutil.ExitCause(cause(err))
 }
 
-// whoHas is an agy that has conversation id, or nil: one that attn hasn't ended before
-// one it has. Where it found none, it returns one that it couldn't look at, if any.
-func (a *Adapter) whoHas(ctx context.Context, id string) (*occupant, *missed) {
+// whoHas is an agy that has conversation id, or nil: one that is waited for only where no
+// other has it. Where it found none, it returns one that it couldn't look at, if any. began
+// is when these looks began.
+func (a *Adapter) whoHas(ctx context.Context, id string, began time.Time) (*occupant, *missed) {
 	listed, err := a.cfg.Processes()
 	if err != nil {
 		return nil, &missed{err: err}
@@ -228,7 +233,7 @@ func (a *Adapter) whoHas(ctx context.Context, id string) (*occupant, *missed) {
 		if proc.UID != a.cfg.UID || proc.Dead {
 			continue
 		}
-		has, err := a.occupantOf(ctx, proc, id)
+		has, err := a.occupantOf(ctx, proc, id, began)
 		switch {
 		case err != nil:
 			// One there was no place left to ask about is named only for want of another.
@@ -252,7 +257,7 @@ func (a *Adapter) whoHas(ctx context.Context, id string) (*occupant, *missed) {
 // holds open, by what its log says it shows, or by its command line while its log names
 // none. Whatever says that the process has ended, its files too, is asked of the
 // process table.
-func (a *Adapter) occupantOf(ctx context.Context, proc platform.Proc, id string) (*occupant, error) {
+func (a *Adapter) occupantOf(ctx context.Context, proc platform.Proc, id string, began time.Time) (*occupant, error) {
 	if !a.isAgy(ctx, proc) {
 		return nil, nil //nolint:nilnil // one that doesn't have it is no error
 	}
@@ -292,7 +297,13 @@ func (a *Adapter) occupantOf(ctx context.Context, proc platform.Proc, id string)
 	default:
 		return nil, nil //nolint:nilnil // one that doesn't have it is no error
 	}
-	h.where = a.terminalOf(proc.PID)
+	h.where, err = a.terminalOf(proc.PID)
+	if err != nil && a.unlessEnded(proc, err) == nil {
+		return nil, nil //nolint:nilnil // it has let the conversation go since
+	}
+	if h.by.IsZero() && err == nil && h.where == "" && h.args.use == useSession && h.args.noServer {
+		h.stray, h.by = true, began.Add(exitWait())
+	}
 	return h, nil
 }
 
@@ -363,7 +374,7 @@ func (h *occupant) at() string {
 		return "in Antigravity's shared server"
 	case h.args.use == usePrint:
 		at = fmt.Sprintf("in an agy that answers one prompt (process %d)", h.proc.PID)
-	case h.args.use == useOther:
+	case h.args.use == useOther, h.args.noServer:
 		at = fmt.Sprintf("in an agy with no terminal (process %d)", h.proc.PID)
 	default:
 		// agy can start its shared server as it starts a session.

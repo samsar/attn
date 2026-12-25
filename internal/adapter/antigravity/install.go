@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"github.com/samsar/attn/internal/harness"
@@ -26,6 +27,7 @@ var Kind = harness.Kind{
 	ID:     ID,
 	Env:    harness.Env{Session: func(name string) bool { return slices.Contains(sessionEnv, name) }},
 	Hooks:  pluginFolder{},
+	SignIn: signInOn(runtime.GOOS),
 	Shares: Shares,
 }
 

@@ -362,7 +362,8 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 
 // hasEnded reports whether p has ended, by processes, all there are by pid. Only
 // the process table can say so, by p's pid and start: a look at its files or its
-// program that finds no process never does.
+// program that finds no process never does. One that its parent hasn't collected
+// has ended.
 func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platform.Proc) bool {
 	proc, there := processes[p.proc.PID]
 	if !there {
@@ -379,8 +380,8 @@ func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platfo
 		}
 	}
 	p.gone = false
-	if proc.Start.Sub(p.proc.Start).Abs() > platform.StartSlack {
-		return true // another process has its pid
+	if proc.Dead || proc.Start.Sub(p.proc.Start).Abs() > platform.StartSlack {
+		return true // or another process has its pid
 	}
 	if proc.Comm != p.proc.Comm && a.runsOther(ctx, proc) {
 		return true

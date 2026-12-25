@@ -529,6 +529,34 @@ func TestAProcessOnlyTheTableFinds(t *testing.T) {
 	}
 }
 
+// One that has ended and that its parent never collects stays in the process table, with
+// nothing left to look at. It has ended all the same, for an attn that saw it run and for
+// one that didn't, and isn't found again, whether or not the list of processes has it.
+func TestAnAgyNeverCollected(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		inWorld(t, func(t *testing.T, w *world) {
+			p := onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+			if got := w.says(); got != saysBusy {
+				t.Fatalf("at first: %q", got)
+			}
+			p.Dead, p.argv, p.openErr, p.exeErr = true, nil, platform.ErrNoProcess, platform.ErrNoProcess
+			if !listed {
+				w.a.cfg.Processes = func() ([]platform.Proc, error) { return nil, nil }
+				w.cfg.Processes = w.a.cfg.Processes
+			}
+			for i := range 5 {
+				if obs := w.look(); len(obs.Runs)+obs.Ignored+obs.Skipped != 0 {
+					t.Errorf("listed %v, look %d: %d runs, %d ignored, %d skipped", listed, i, len(obs.Runs), obs.Ignored, obs.Skipped)
+				}
+			}
+			w.restart()
+			if obs := w.look(); len(obs.Runs)+obs.Ignored+obs.Skipped != 0 {
+				t.Errorf("listed %v, by another attn: %d runs, %d ignored, %d skipped", listed, len(obs.Runs), obs.Ignored, obs.Skipped)
+			}
+		})
+	}
+}
+
 // A look that misses the lock can miss more: what the one before it saw open
 // counts still.
 func TestALookThatMissesASubagentsDatabase(t *testing.T) {

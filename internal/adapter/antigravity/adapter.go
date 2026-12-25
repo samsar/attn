@@ -7,9 +7,9 @@
 // behind it and what it spent come from its transcripts (transcript.go, work.go,
 // tokens.go), which never say what it is doing. It says how attn starts one
 // (launch.go, args.go), looks before it resumes a conversation whether another agy has
-// it (ready.go), and runs one itself only to ask for its version (version.go)
-// and for the usage of your limits (usage.go). It never opens a file that holds a
-// sign-in or a token.
+// it (ready.go), and runs one itself only to ask for its version (version.go), for the
+// usage of your limits (usage.go) and, on a host, whether it is signed in (signin.go). It
+// never opens a file that holds a sign-in or a token.
 package antigravity
 
 import (
@@ -32,6 +32,7 @@ import (
 	"github.com/samsar/attn/internal/looks"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/shellenv"
 	"github.com/samsar/attn/internal/terminal/locate"
 )
 
@@ -47,6 +48,10 @@ var (
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
 	_ harness.Tokens      = (*Adapter)(nil)
+	_ harness.InLogin     = (*Adapter)(nil)
+	_ harness.Authed      = (*Adapter)(nil)
+	_ harness.Completes   = (*Adapter)(nil)
+	_ harness.Remembers   = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New
@@ -66,6 +71,11 @@ type Config struct {
 	UsageHome string
 	// OS is the system attn runs on, as runtime.GOOS has it.
 	OS string
+	// OnHost says a host's node runs it: agy is then where the login shell finds it
+	// (Login), and its sign-in can be in a file. WorkDir is a folder of attn's there to
+	// ask about that in.
+	OnHost  bool
+	WorkDir string
 
 	LookPath  func(string) (string, error)
 	Processes func() ([]platform.Proc, error)
@@ -113,10 +123,13 @@ type Adapter struct {
 	starts, recalls *looks.Looks
 	starting        singleflight.Group // has a start wait for the answer to another's look
 	readying        readying
+	signIn          *signIn
 
 	// node is the context of the node that looks at agys through this adapter, whose
 	// news of every harness's agents waits for each look; nil in a command.
 	node atomic.Pointer[context.Context]
+	// loginPath is the PATH of a host's login shell, as last read.
+	loginPath atomic.Pointer[string]
 	// observing guards what one observation leaves the next.
 	observing sync.Mutex
 	// agys are agy's processes at the last look, by key. ran is what the user's
@@ -232,6 +245,7 @@ func New(cfg Config) *Adapter {
 		starts:   looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		recalls:  looks.New(cfg.Log, cfg.observeLimit, maxStuck),
 		readying: newReadying(cfg),
+		signIn:   newSignIn(cfg),
 		agys:     map[string]*agy{},
 		ran:      map[int]program{},
 		passing:  map[string]bool{},
@@ -249,7 +263,17 @@ func (*Adapter) Name() string { return Name }
 // Matches reports whether argv is an agy with a session in a terminal.
 func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
 
-// Path is the configured agy, else the one on PATH; "" for none.
+// Login takes where agy is from env, a host's login shell's environment as just read
+// (harness.InLogin), so that one installed or moved since attn started is found.
+func (a *Adapter) Login(env []string) {
+	if a.cfg.OnHost {
+		path := shellenv.Value(env, "PATH")
+		a.loginPath.Store(&path)
+	}
+}
+
+// Path is the configured agy, else the one on PATH, on a host the login shell's first; ""
+// for none.
 func (a *Adapter) Path() string { return a.found(context.Background()) }
 
 func (a *Adapter) found(ctx context.Context) string {
@@ -257,6 +281,11 @@ func (a *Adapter) found(ctx context.Context) string {
 		return a.cfg.Bin
 	}
 	return a.path.ask(ctx, a.cfg.Log, "the folders on PATH", func() (string, error) {
+		if on := a.loginPath.Load(); on != nil {
+			if path := shellenv.Find(*on, command); path != "" {
+				return path, nil
+			}
+		}
 		path, err := a.cfg.LookPath(command)
 		if errors.Is(err, exec.ErrNotFound) {
 			return "", nil

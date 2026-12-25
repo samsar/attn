@@ -321,8 +321,7 @@ func TestAnEmptyCommandLine(t *testing.T) {
 
 // An agy that has ended and that its parent hasn't collected keeps its name and its
 // terminal. One attn never saw is no run, nor the shared server for want of a terminal,
-// which would leave unknown what each other agy does. One it knew goes on, unknown,
-// until it is collected.
+// which would leave unknown what each other agy does. One it knew has ended.
 func TestADeadAgy(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -344,15 +343,10 @@ func TestADeadAgy(t *testing.T) {
 					}
 				}
 				dies(w.procs[200])
-				w.look()
-				gone := "unknown | " + unknownFiles + " (last seen at " + w.now.Local().Format(time.TimeOnly) + ")"
 				for range 3 {
-					wantSaying(t, w, "dead itself", map[int]string{200: gone})
-				}
-				w.end(200)
-				w.look()
-				if n := len(w.look().Runs); n != 0 {
-					t.Errorf("%d runs once it is collected, want none", n)
+					if obs := w.look(); len(obs.Runs)+obs.Ignored+obs.Skipped != 0 {
+						t.Errorf("dead itself: %d runs, %d ignored and %d skipped, want none", len(obs.Runs), obs.Ignored, obs.Skipped)
+					}
 				}
 			})
 		})

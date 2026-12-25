@@ -29,21 +29,20 @@ const homeName = ".gemini"
 // Launch returns the command that resumes spec's conversation, or begins one, with
 // what of spec's arguments suits that, in spec's environment as LaunchEnv gives it.
 // agy names a conversation itself, so there is none to begin under an id
-// (RunSpec.Begin). It refuses, wrapping node.ErrCantStart, an agy
-// it can't find, one from before those attn has looked at, and one that would keep
-// its conversations where attn doesn't look.
+// (RunSpec.Begin). It refuses, wrapping node.ErrCantStart, an agy it can't find (on a
+// host node.ErrNotInstalled), one from before those attn has looked at, and one that
+// would keep its conversations where attn doesn't look.
 //
 // Of its own it gives agy which conversation to open and noServer, and nothing that
 // has agy ask you less than your settings do.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
 	path := a.Path()
-	if why := a.cantRun(path); why != "" {
-		return harness.Command{}, fmt.Errorf("%w: %s", node.ErrCantStart, why)
+	if err := a.cantRun(path); err != nil {
+		return harness.Command{}, err
 	}
 	env := LaunchEnv(spec.Env)
 	if home := homeOf(env); home != "" && a.cfg.Home != "" && !a.sameFolder(home, a.cfg.Home) {
-		return harness.Command{}, fmt.Errorf("%w: attn's daemon reads Antigravity's home %s, and yours here is %s, whose sessions it wouldn't see: restart the daemon with yours",
-			node.ErrCantStart, a.cfg.Home, home)
+		return harness.Command{}, fmt.Errorf("%w: %s", node.ErrCantStart, a.wrongHome(home))
 	}
 	args, says := Start(spec.Args), ""
 	if spec.Resume != "" {
@@ -58,26 +57,44 @@ func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
 // one it had.
 const checkModel = "check its model"
 
-// cantRun says why attn starts no agy at path, "" where it does. A version that
+// cantRun is why attn starts no agy at path, nil where it does. A version that
 // isn't known yet, as agy can take a while to say it, is no reason.
-func (a *Adapter) cantRun(path string) string {
+func (a *Adapter) cantRun(path string) error {
 	if path == "" {
-		return "attn can't find agy: " + howToFind
+		return a.missing("agy")
 	}
 	_, err, _ := a.starting.Do(path, func() (any, error) {
 		return looks.Do(context.Background(), a.starts, path, func() (fs.FileInfo, error) { return a.cfg.Stat(path) })
 	})
 	switch {
 	case looks.Unanswered(err):
-		return "the folder of " + path + " doesn't answer in time: try again in a moment"
+		return fmt.Errorf("%w: the folder of %s doesn't answer in time: try again in a moment", node.ErrCantStart, path)
 	case err != nil:
-		return "attn can't find agy at " + path + ": " + howToFind
+		return a.missing("agy at " + path)
 	}
 	version := a.InstalledVersion(path)
 	if order, ok := model.CompareVersions(version, OldestVersion); ok && order < 0 {
-		return fmt.Sprintf("attn starts agy %s or later, and %s is %s: run agy update", OldestVersion, path, version)
+		return fmt.Errorf("%w: attn starts agy %s or later, and %s is %s: run agy update", node.ErrCantStart, OldestVersion, path, version)
 	}
-	return ""
+	return nil
+}
+
+// missing is why attn starts no agy where it can't find what.
+func (a *Adapter) missing(what string) error {
+	if a.cfg.OnHost {
+		return node.ErrNotInstalled
+	}
+	return fmt.Errorf("%w: attn can't find %s: %s", node.ErrCantStart, what, howToFind)
+}
+
+// wrongHome says why attn starts no agy that would keep its conversations in home, which
+// isn't the one attn reads, and what to do about it: first on a host, whose words are cut
+// to a length.
+func (a *Adapter) wrongHome(home string) string {
+	if a.cfg.OnHost {
+		return fmt.Sprintf("leave HOME in the login shell there as your account has it: attn reads Antigravity's home %s, and an agy started there would keep its sessions in %s", a.cfg.Home, home)
+	}
+	return fmt.Sprintf("attn's daemon reads Antigravity's home %s, and yours here is %s, whose sessions it wouldn't see: restart the daemon with yours", a.cfg.Home, home)
 }
 
 // homeOf is the home of an agy run in env, "" where env doesn't say.

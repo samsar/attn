@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/terminal/locate"
 )
 
 // kept makes the conversations of ids, as agy keeps them.
@@ -23,8 +25,11 @@ func (w *world) kept(ids ...string) {
 	}
 }
 
-// ready is how long a resume of convA took to be told something, and what.
+// ready is how long a resume of convA took to be told something, and what. A wait without
+// an end is cut short, for its test to say so.
 func (w *world) ready(ctx context.Context) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	began := time.Now()
 	err := w.a.Ready(ctx, node.RunSpec{ID: "r-1", Harness: ID, Resume: convA})
 	return time.Since(began), err
@@ -447,6 +452,105 @@ func TestReadyWaitsForAnAgyAttnEnded(t *testing.T) {
 			took, err := w.ready(ctx)
 			if got := words(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
 				t.Errorf("%s: %q after %s, want %q after %s", tt.name, got, took, tt.want, tt.took)
+			}
+		})
+	}
+}
+
+// An agy of the kind attn starts with no terminal is on its way out, whoever ended it:
+// Linux takes its terminal as its tmux goes, and a node begun since knows nothing of it.
+// It is waited for from when the resume was asked for, and refused by its process where it stays. No
+// other in no terminal is, the shared server above all.
+func TestReadyWaitsForAnAgyThatLostItsTerminal(t *testing.T) {
+	const stays = inUse + "in an agy with no terminal (process 100), in /work"
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		does  func(w *world, p *proc)
+		exits time.Duration // 0 for never
+		want  string
+		took  time.Duration
+	}{
+		{name: "it exits", args: []string{noServer}, exits: 2 * time.Second, took: 2 * time.Second},
+		{name: "it has let the conversation go", args: []string{noServer}, does: func(_ *world, p *proc) { p.ends().closes(convA) }},
+		{name: "it was resumed there", args: []string{"--conversation", convA, noServer}, exits: time.Second, took: time.Second},
+		{name: "it stays", args: []string{noServer}, want: stays, took: 5 * time.Second},
+		{name: "it stays, and says that it ends", args: []string{noServer}, does: func(_ *world, p *proc) { p.ends() },
+			want: maybeIn + "an agy that has it is ending in an agy with no terminal (process 100), in /work", took: 5 * time.Second},
+		{name: "another has it too", args: []string{noServer}, does: func(w *world, _ *proc) { w.agy(200).holds(convA) }, want: inUse + "in Ghostty (ttys200), in /work"},
+		{name: "it has a terminal", args: []string{noServer}, does: func(_ *world, p *proc) { p.TTY = "/dev/pts/3" }, want: inUse + "in Ghostty (pts/3), in /work"},
+		{name: "its terminal can't be told", args: []string{noServer}, does: func(_ *world, p *proc) { p.placeErr = errors.New("no such luck") }, want: stays},
+		{name: "one that may be on the shared server", want: inUse + "in an agy with no terminal, perhaps Antigravity's shared server (process 100), in /work"},
+		{name: "one that answers one prompt", args: []string{noServer, "-p", "go on"}, want: inUse + "in an agy that answers one prompt (process 100), in /work"},
+	} {
+		inWorld(t, func(t *testing.T, w *world) {
+			began := time.Now()
+			w.kept(convA)
+			p := w.agy(100, tt.args...).holds(convA)
+			p.TTY = ""
+			if tt.does != nil {
+				tt.does(w, p)
+			}
+			w.cfg.Now = func() time.Time { return w.now.Add(time.Since(began)) }
+			w.cfg.Processes = func() ([]platform.Proc, error) {
+				if tt.exits > 0 && time.Since(began) >= tt.exits {
+					w.end(100)
+				}
+				return w.inOrder()
+			}
+			w.restart()
+			took, err := w.ready(t.Context())
+			if got := words(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
+				t.Errorf("%s: %q after %s, want %q after %s", tt.name, got, took, tt.want, tt.took)
+			}
+		})
+	}
+}
+
+// A resume that waits for its turn behind another counts that time as its own: each is
+// refused in time, by the agy that has its conversation, and none is told of the other's.
+func TestReadyBehindAnAgyThatStays(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		began := time.Now()
+		w.kept(convA, convB)
+		w.agy(100, noServer).holds(convA).TTY = ""
+		w.agy(200, noServer).holds(convB).TTY = ""
+		w.cfg.Now = func() time.Time { return w.now.Add(time.Since(began)) }
+		w.restart()
+		ctx, cancel := context.WithTimeout(t.Context(), exitWait()+time.Second)
+		defer cancel()
+		var both sync.WaitGroup
+		for i, id := range []string{convA, convB} {
+			both.Go(func() {
+				time.Sleep(time.Duration(i) * 10 * time.Millisecond)
+				err := w.a.Ready(ctx, node.RunSpec{ID: "r", Harness: ID, Resume: id})
+				want := fmt.Sprintf(inUse+"in an agy with no terminal (process %d), in /work", 100*(i+1))
+				if took := time.Since(began); words(err) != want || took > exitWait()+2*readyPace {
+					t.Errorf("%q after %s, want %q", words(err), took, want)
+				}
+			})
+		}
+		both.Wait()
+		if w.log.Len() > 0 {
+			t.Errorf("the log:\n%s", w.log.String())
+		}
+	})
+}
+
+// An agy that exits as it is looked at has let the conversation go: what can't be told of
+// it any more refuses nothing.
+func TestReadyOfAnAgyThatExitsMeanwhile(t *testing.T) {
+	for _, args := range [][]string{{noServer}, nil} {
+		inWorld(t, func(t *testing.T, w *world) {
+			w.kept(convA)
+			w.agy(100, args...).holds(convA)
+			w.cfg.Locate = func(int) (locate.Place, error) {
+				w.end(100)
+				return locate.Place{}, platform.ErrNoProcess
+			}
+			w.restart()
+			if took, err := w.ready(t.Context()); err != nil || took > 2*readyPace {
+				t.Errorf("%q: %v after %s", args, err, took)
 			}
 		})
 	}
