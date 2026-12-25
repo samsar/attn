@@ -73,6 +73,7 @@ type Reason struct {
 // CauseNotExited, the hung-up Claude outlived its run; CauseNoAnswer, attn's tmux
 // didn't answer as a restart hung it up; CauseDaemonStopped, the daemon stopped
 // meanwhile; CauseNotSaved, the save a restart waited for didn't come;
+// CauseChanging, the session kept changing (maxChanges);
 // CauseNotBack, a desk reload's new Claude wasn't listed within DeskComesBack.
 const (
 	CauseNoConversation = "no_conversation"
@@ -83,6 +84,7 @@ const (
 	CauseNoAnswer       = "no_answer"
 	CauseDaemonStopped  = "daemon_stopped"
 	CauseNotSaved       = "not_saved"
+	CauseChanging       = "changing"
 	CauseNotBack        = "not_back"
 	CauseNoAgent        = "no_agent"
 )
@@ -133,6 +135,19 @@ type Resume struct {
 	Begun   bool
 	Lost    string
 }
+
+// asChecked reports whether what a check of the resume checked found holds for res:
+// it goes on with the same conversation, begun or not, in the same folder.
+func (res Resume) asChecked(checked Resume) bool {
+	return res.Session == checked.Session && res.Begun == checked.Begun && res.Dir == checked.Dir
+}
+
+// A move or a restart (%s) whose session isn't as checked any more is checked anew,
+// but gives up the maxChanges-th time.
+const (
+	maxChanges  = 3
+	whyChanging = "its conversation or folder kept changing as attn went to %s it, so attn didn't: it goes on as it is"
+)
 
 // Judged is what JudgeHosting found: the resumes to start, oldest first; the
 // runs to stop (those of skipped resumes the runtime hosts); and whether the

@@ -50,7 +50,7 @@ const moveNotExited = "the %s attn ended in your tab hasn't exited, so attn star
 // (kept in attn.db as moveNotExited), after which no daemon asks again. putOff is
 // the node's last look at its harness as its step was put off (PutOff), zero for
 // one that wasn't; missed is that look where it hadn't found the Claude, whose
-// process ran on.
+// process ran on. checked and changes are as a restart's.
 type move struct {
 	op       store.Operation
 	args     []string
@@ -59,6 +59,8 @@ type move struct {
 	outlived bool
 	putOff   time.Time
 	missed   time.Time
+	checked  Resume
+	changes  int
 }
 
 // gone reports whether the last look found no process of a, m's agent: the Claude
@@ -247,9 +249,9 @@ func (s *State) MoveSteps() []MoveStep {
 			s.log.Error("read an agent attn moves", "agent", m.op.AgentID, "err", err)
 			continue
 		}
-		m.step = stepTaken
+		m.step, m.checked = stepTaken, moveResume(m, rec)
 		s.moves[m.op.AgentID] = m
-		steps = append(steps, MoveStep{Op: opView(m.op), Run: m.op.RunKey, Gone: m.gone(s.agents[m.op.AgentID]), Resume: moveResume(m, rec)})
+		steps = append(steps, MoveStep{Op: opView(m.op), Run: m.op.RunKey, Gone: m.gone(s.agents[m.op.AgentID]), Resume: m.checked})
 	}
 	return steps
 }
@@ -264,7 +266,7 @@ func moveResume(m move, rec store.Agent) Resume {
 // BeginEnd reports whether move opID should end its agent's Claude now and
 // returns that Claude's run key, or "" where it wasn't found (MoveStep.Gone); if
 // not, the step is due again at the next safe point, or the move is over, its
-// conversation going on in another process.
+// conversation going on in another process or changing time and again.
 func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -281,9 +283,17 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	}
 	gone := m.gone(a)
 	ready := !gone && s.moveWaits(m, a) == "" && !archived(a.rec)
-	if !ready && (m.op.State == model.OperationWaiting || !gone) {
+	changed := ready && !moveResume(m, a.rec).asChecked(m.checked)
+	if changed || !ready && (m.op.State == model.OperationWaiting || !gone) {
 		m.step = stepNone
+		if changed {
+			m.changes++
+		}
 		s.moves[m.op.AgentID] = m
+		if m.changes == maxChanges {
+			s.endMove(m, model.OperationFailed, Reason{Cause: CauseChanging, Text: fmt.Sprintf(whyChanging, "move")}, store.SourcePoll, now)
+			s.settle(true, now)
+		}
 		return "", false
 	}
 	if m.op.State != model.OperationEnding {

@@ -97,7 +97,8 @@ const (
 // previous daemon left it, whether the hung-up Claude outlived its run, and when
 // its step was put off, as a move's. late is that tmux didn't answer the hangup in
 // time, which can come yet, and answered when tmux first did since, the old process
-// still there. A desk reload (desk.go) carries its causes and timing too.
+// still there. checked is the resume its step was handed out with, changes how often
+// that had changed by the end. A desk reload (desk.go) carries its causes and timing too.
 type restart struct {
 	op       store.Operation
 	save     store.Operation
@@ -113,6 +114,8 @@ type restart struct {
 	began    time.Time
 	gone     time.Time
 	putOff   time.Time
+	checked  Resume
+	changes  int
 }
 
 // RestartStep is a restart step for the caller: type Save and report with
@@ -447,7 +450,7 @@ func (s *State) RestartSteps() []RestartStep {
 				s.restarts[r.op.AgentID] = r
 				continue
 			}
-			step.Start = &res
+			step.Start, r.checked = &res, res
 		}
 		r.step = stepTaken
 		s.restarts[r.op.AgentID] = r
@@ -490,8 +493,9 @@ func (s *State) SaveTyped(opID string, err error, now time.Time) {
 }
 
 // BeginStart reports whether restart opID should end its agent's Claude now:
-// still at its safe point and not called off. If so it records the restart
-// starting and returns the run to start and the process it replaces.
+// still at its safe point, as its step was checked for, and not called off. If so
+// it records the restart starting and returns the run to start and the process it
+// replaces.
 func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,14 +505,22 @@ func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace stri
 		return Resume{}, "", false
 	}
 	a := s.agents[r.op.AgentID]
-	if !s.readyToStart(r, a, now) {
+	res, _ = s.restartResume(r)
+	if ready := s.readyToStart(r, a, now); !ready || !res.asChecked(r.checked) {
 		r.step = stepNone
+		if ready {
+			r.changes++
+		}
 		s.restarts[r.op.AgentID] = r
+		if r.changes == maxChanges {
+			s.endRestart(r, model.OperationFailed, Reason{Cause: CauseChanging, Text: fmt.Sprintf(whyChanging, "restart")}, store.SourcePoll, now)
+			s.settle(true, now)
+		}
 		return Resume{}, "", false
 	}
 	was := r
 	r.op.State, r.op.RunKey, r.op.RunID, r.op.Deadline = model.OperationStarting, a.run, a.runID, time.Time{}
-	r.began = now
+	r.began, r.left = now, false
 	b := newBatch()
 	b.ops = append(b.ops, r.op)
 	if err := s.commit(b, now); err != nil {

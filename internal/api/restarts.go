@@ -251,18 +251,6 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		return
 	}
 	s.hub.publish(s.opts.State.Seq())
-	if res.Session != step.Start.Session || res.Begun != step.Start.Begun {
-		// The look found another conversation, or that this one has begun: check
-		// that it can start, as nothing was ended yet.
-		afresh, why = s.resumeCheck(ctx, res)
-		switch {
-		case cutShort(ctx):
-			return
-		case why.Text != "":
-			s.opts.State.RestartFailed(step.Op.ID, why, s.opts.Now())
-			return
-		}
-	}
 	spec := node.RestartSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session, Replace: replace}
 	if afresh {
 		spec.Resume, spec.Begin = "", res.Session
