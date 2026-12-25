@@ -84,6 +84,7 @@ const (
 	CauseDaemonStopped  = "daemon_stopped"
 	CauseNotSaved       = "not_saved"
 	CauseNotBack        = "not_back"
+	CauseNoAgent        = "no_agent"
 )
 
 // whyLost is why a resume failed whose run attn's tmux lost with its server
@@ -303,6 +304,9 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			b.hosted = append(b.hosted, r)
 			s.tuiWent(r, tuiLost)
 			s.loseResume(b, op, now)
+			if host != s.opts.NodeID {
+				continue // resumed there once you ask, as its card now says
+			}
 			if res, ok := s.decide(b, r, now); ok {
 				resumes = append(resumes, res)
 			}
@@ -437,7 +441,7 @@ const lostOnHostPrefix = "lost with attn's tmux on "
 // hold mu.
 func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
 	// First, so the log says how the host lost a run whatever its agent.
-	how := s.lostHow(host)
+	lostOn := s.whyLostOn(host)
 	if lost.AgentID == "" {
 		s.log.Info("a run attn's tmux lost on a host had no agent: "+model.HarnessWord(lost.Harness)+" never listed it", "host", host, "run", lost.RunID)
 		return
@@ -451,8 +455,13 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 		s.log.Info("an agent attn's tmux lost on a host goes on", "agent", a.rec.ID, "run", lost.RunID, "why", why)
 		return
 	}
-	why := Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + how + ": u resumes it there"}
-	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, why, now)
+	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, lostOn, now)
+}
+
+// whyLostOn is why an agent of host's needs you whose run was lost with attn's tmux
+// there. Callers hold mu.
+func (s *State) whyLostOn(host string) Reason {
+	return Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + s.lostHow(host) + ": u resumes it there"}
 }
 
 // sleep is a host's machine as last seen stopped or asleep while the host
@@ -1026,8 +1035,9 @@ func (s *State) replayResume(key, id string) (model.Operation, bool, error) {
 // OpenResumes returns, once, the resumes a daemon left starting, for the caller
 // to restart under their run ids. One whose start noted a server waits for
 // Claude instead, since a silent server might get a second copy. One on a
-// host that isn't answering waits for it: the observation that shows it
-// answering has the runs judged, which hands it out (leftWaiting).
+// host that isn't answering waits for it, and one whose agent can't be read
+// until it can: an observation then has the runs judged, which hands it out
+// (leftWaiting).
 func (s *State) OpenResumes(now time.Time) []Resume {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1037,28 +1047,37 @@ func (s *State) OpenResumes(now time.Time) []Resume {
 	now = stamp(now)
 	var out []Resume
 	for _, op := range s.openResumes() {
-		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID), s.hosted[op.RunID].Harness).answers {
+		r, shows := s.hosted[op.RunID], s.runShows(op.RunID)
+		if !s.left[op.ID] || !s.reachOf(s.hostOfRun(op.RunID), r.Harness).answers {
+			continue
+		}
+		rec, err := s.agentRecord(op.AgentID)
+		if err != nil && !shows && r.Server == "" {
+			if isNotFound(err) {
+				s.log.Error("can't resume an agent a daemon was resuming, as attn.db has it no more", "agent", op.AgentID)
+				s.endResume(op, model.OperationFailed, Reason{Cause: CauseNoAgent, Text: "attn has no record of its agent any more"}, now)
+			} else if !s.unread[op.ID] {
+				s.unread[op.ID] = true
+				s.log.Error("can't resume an agent a daemon was resuming, as attn can't read it; trying again at every poll", "agent", op.AgentID, "err", err)
+			}
 			continue
 		}
 		delete(s.left, op.ID)
-		a := s.agents[op.AgentID]
-		taken := s.taken(newBatch(), a.rec, a.rec.SessionID)
+		run, taken := s.agents[op.AgentID].run, s.taken(newBatch(), rec, rec.SessionID)
 		switch {
-		case s.runShows(op.RunID):
+		case shows:
 			s.endResume(op, model.OperationStarted, Reason{Text: op.Detail}, now)
-		case a.run == "" && taken != "":
+		case run == "" && taken != "":
 			s.endResume(op, model.OperationFailed, Reason{Cause: CauseTaken, Text: taken}, now)
-		case a.run != "" || s.sessionRuns(a.rec.SessionID):
+		case run != "" || s.sessionRuns(rec.SessionID):
 			s.endResume(op, model.OperationSkipped, Reason{Text: skipRunning}, now)
-		case s.hosted[op.RunID].Server != "":
+		case r.Server != "":
 			s.awaiting[op.ID] = true
 			s.log.Info("waiting for "+s.wordOf(op.AgentID)+" to list the run of a resume a daemon left", "agent", op.AgentID, "run", op.RunID)
 		default:
-			r := s.hosted[op.RunID]
-			rec, err := s.agentRecord(op.AgentID)
-			if err != nil {
-				s.log.Error("can't resume an agent a daemon was resuming", "agent", op.AgentID, "err", err)
-				continue
+			if _, ok := s.agents[op.AgentID]; !ok {
+				s.take(endedAgent(rec, now)) // unread until now: on the board as it starts
+				s.settle(true, now)
 			}
 			lost := ""
 			if rec.SessionID == "" {
@@ -1323,7 +1342,7 @@ func (s *State) endResume(op store.Operation, state model.OperationState, why Re
 	delete(s.left, op.ID)
 	s.opChanged()
 	rec, err := s.agentRecord(op.AgentID)
-	if err != nil {
+	if err != nil && why.Cause != CauseNoAgent {
 		s.log.Error("record how a resume went", "operation", op.ID, "err", err)
 		return opView(op)
 	}
@@ -1345,7 +1364,10 @@ func (s *State) endResume(op store.Operation, state model.OperationState, why Re
 			r.State, r.EndedAt = store.HostedEnded, now
 			b.hosted = append(b.hosted, r)
 		}
-		s.failResume(b, rec, op, why, now)
+		if err == nil {
+			s.failResume(b, rec, op, why, now)
+		}
+		err = nil // with no agent to say it on, its claim is let go all the same
 	case state == model.OperationSkipped:
 		s.log.Info("not resuming an agent a daemon was resuming", "agent", op.AgentID, "run", op.RunID, "cause", why.Cause)
 		if op.Kind == model.OperationMove {
@@ -1501,12 +1523,15 @@ func (s *State) Starting(opID string) (model.Operation, bool) {
 }
 
 // loseResume writes to b that resume op failed, its run lost with attn's tmux
-// before Claude listed it, so the caller judges its agent again. Callers hold
-// mu.
+// before Claude listed it, so the caller judges its agent again, or, on another
+// host, you resume it there. Callers hold mu.
 func (s *State) loseResume(b *batch, op store.Operation, now time.Time) {
 	why := Reason{Cause: CauseLost, Text: whyLost}
 	if op.Fresh {
 		why.Text = whyLostAfresh
+	}
+	if host := s.hostOfRun(op.RunID); host != s.opts.NodeID {
+		why = s.whyLostOn(host)
 	}
 	op.State, op.Detail, op.EndedAt = model.OperationFailed, why.Text, now
 	delete(s.resuming, op.AgentID)

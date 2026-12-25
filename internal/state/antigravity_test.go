@@ -418,6 +418,54 @@ func TestAnAgyRecalledOntoAnothersConversation(t *testing.T) {
 	}
 }
 
+// A daemon that couldn't read, as it began, an agy whose resume was left to it asks for
+// the claim on its conversation all the same once it can: where the other agent runs on
+// it by then, none is brought back beside that.
+func TestALeftResumeAsksForTheClaim(t *testing.T) {
+	f, ids, resumes := lostAgys(t, onX, onX)
+	res, other, pid, why := resumes[0], ids[1], 901, takenBy2
+	if res.Op.Agent == other {
+		other, pid, why = ids[0], 900, takenBy1
+	}
+	f.rec.failReads(res.Op.Agent, errors.New("disk I/O error"))
+	f.restart()
+	r := agyRun("", pid, onX, model.ActivityNeedsYou, model.BecauseTurnDone)
+	r.Name = fmt.Sprintf("agy %d", pid-899)
+	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: agyObserved}, t0.Add(4*time.Second))
+	if a := f.byID(other); a.PID != pid {
+		t.Fatalf("the other: %+v, want it running on the conversation", a)
+	}
+	f.rec.find(res.Op.Agent)
+	if left := f.OpenResumes(t0.Add(5 * time.Second)); len(left) != 0 {
+		t.Errorf("left: %+v, want none beside the other", left)
+	}
+	if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != why {
+		t.Errorf("the resume: %+v, %v; want it refused: %s", op, err, why)
+	}
+}
+
+// A left resume whose agent attn.db has no more ends, and lets go what it might have
+// claimed: another agy is refused while it is under way, and resumed from then on.
+func TestALeftResumeOfNoAgentLetsGo(t *testing.T) {
+	f, ids, resumes := lostAgys(t, onX, onX)
+	res, other := resumes[0], ids[1]
+	if res.Op.Agent == other {
+		other = ids[0]
+	}
+	f.rec.lose(res.Op.Agent)
+	f.restart()
+	f.Apply(node.Snapshot{Health: agyObserved}, t0.Add(4*time.Second))
+	if _, _, err := f.BeginResume(other, nextKey(), t0.Add(4*time.Second)); err == nil || !strings.Contains(err.Error(), whyMayRun) {
+		t.Errorf("the other before: %v, want %q", err, whyMayRun)
+	}
+	if left := f.OpenResumes(t0.Add(5 * time.Second)); len(left) != 0 {
+		t.Errorf("left: %+v, want none", left)
+	}
+	if got, started, err := f.BeginResume(other, nextKey(), t0.Add(6*time.Second)); err != nil || !started || got.Session != onX {
+		t.Errorf("the other after: %+v, %v, %v; want it resumed", got, started, err)
+	}
+}
+
 // Whatever ends the start of an agy lets its conversation go: a start that fails, one
 // that runs out of time, whose run may still show and so keeps it until that is gone,
 // and a daemon that stops in the middle, whose next one ends it. And an agy's own run,
@@ -444,6 +492,22 @@ func TestAConversationIsLetGo(t *testing.T) {
 				f.t.Fatalf("left: %+v, want the one, on its conversation", left)
 			}
 			refused(t0.Add(5 * time.Second))
+			f.ResumeFailed(left[0].Op.ID, Reason{Cause: "test", Text: "no"}, t0.Add(6*time.Second))
+		}},
+		{"a daemon stops in the middle, and the next can't read its agent at once", func(f *fixture, res Resume, refused func(time.Time)) {
+			f.rec.failReads(res.Op.Agent, errors.New("disk I/O error"))
+			f.restart()
+			f.Apply(node.Snapshot{Health: agyObserved}, t0.Add(4*time.Second))
+			if left := f.OpenResumes(t0.Add(4 * time.Second)); len(left) != 0 {
+				f.t.Fatalf("left: %+v, want none yet", left)
+			}
+			f.refusedU(f.Agents().Agents[0].ID, whyMayRun, t0.Add(4*time.Second)) // the other: the one isn't on the board
+			f.rec.find(res.Op.Agent)
+			refused(t0.Add(4 * time.Second))
+			left := f.OpenResumes(t0.Add(5 * time.Second))
+			if len(left) != 1 || left[0].Session != onX {
+				f.t.Fatalf("left: %+v, want the one, on its conversation", left)
+			}
 			f.ResumeFailed(left[0].Op.ID, Reason{Cause: "test", Text: "no"}, t0.Add(6*time.Second))
 		}},
 	} {

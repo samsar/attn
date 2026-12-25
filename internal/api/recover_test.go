@@ -487,6 +487,77 @@ func TestRecoverAfterACrash(t *testing.T) {
 	}
 }
 
+// A daemon that stops while resuming an agent, and a next one that can't read that
+// agent's record as it takes the resume over: the agent comes back by itself at the
+// first poll after it can, under the same run id, once. u says why until then.
+func TestRecoverOnceTheAgentCanBeRead(t *testing.T) {
+	for _, tt := range []struct {
+		harness string
+		hosting func(t *testing.T, db store.Store) (*fixture, node.Run)
+		start   func(f *fixture)
+	}{
+		{model.HarnessClaude, func(t *testing.T, db store.Store) (*fixture, node.Run) {
+			f, runs := hostingFixture(t, db, "pid:1:1")
+			return f, runs["pid:1:1"]
+		}, (*fixture).startResumed},
+		{model.HarnessAntigravity, func(t *testing.T, db store.Store) (*fixture, node.Run) {
+			return agyHostingOver(t, db, "00000000-0000-4000-8000-0000000000a7")
+		}, (*fixture).startAgys},
+	} {
+		t.Run(tt.harness, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db := &failingStore{Store: sqlitetest.Open(t)}
+				f, r := tt.hosting(t, db)
+				f.lose()
+				stopping, stop := context.WithCancel(t.Context())
+				f.node.start = func(context.Context, node.RunSpec) (node.Started, error) {
+					stop()
+					return node.Started{}, fmt.Errorf("start run: %w", context.Canceled)
+				}
+				f.srv.recover(stopping)
+
+				broken := errors.New("disk I/O error")
+				db.failing.Store(&broken)
+				again := agyFixture(t, db)
+				tt.start(again)
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					again.srv.RunRecovery(ctx)
+				}()
+				for range 3 {
+					again.srv.Sync()
+					synctest.Wait()
+				}
+				if starts := again.node.Starts(); len(starts) != 0 {
+					t.Errorf("before its record can be read: started %+v, want nothing", starts)
+				}
+				if u := again.post(t, r.Key, model.ActionResume, "k-u", ""); u.Code != http.StatusInternalServerError || !strings.Contains(u.Body.String(), "disk I/O error") {
+					t.Errorf("u before its record can be read: %d %s", u.Code, u.Body)
+				}
+
+				db.failing.Store(nil)
+				for range 3 {
+					again.srv.Sync()
+					synctest.Wait()
+				}
+				if starts := again.node.Starts(); len(starts) != 1 || starts[0].ID != state.RunID("restart:"+r.RunID) || starts[0].Resume != r.Conversation.SessionID {
+					t.Errorf("once it can: started %+v, want its conversation resumed under its run id, once", starts)
+				}
+				if a := again.agentOf(t, r.Key); a.RunID != state.RunID("restart:"+r.RunID) || a.PID == 0 || a.Detail != "resumed after a restart" {
+					t.Errorf("once it can: run %s, pid %d, %q; want the same agent back", a.RunID, a.PID, a.Detail)
+				}
+				if op, err := again.srv.opts.State.Operation(operationID(t, "restart:"+r.RunID)); err != nil || op.State != model.OperationStarted {
+					t.Errorf("its resume: %+v, %v; want it started", op, err)
+				}
+				cancel()
+				<-done
+			})
+		})
+	}
+}
+
 // Done on an agent attn is resuming skips the resume. Archived while the
 // resume reads your login shell, it starts nothing. Archived while its run
 // waits for Claude to list it, that run is stopped and the agent stays

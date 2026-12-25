@@ -484,6 +484,56 @@ func TestSignedInSinceOnAHost(t *testing.T) {
 	}
 }
 
+// The tmux on a host gone while an agent is being resumed there: the daemon's recovery
+// starts nothing on this Mac, whose folder of that name is another, and u resumes the
+// agent there again, once.
+func TestAResumeLostOnAHostStaysThere(t *testing.T) {
+	box := newFakeNode()
+	box.transcripts = present{}
+	f := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts = true })
+		o.Hosts = boxHosts{local: o.Node, box: box, status: signedIn(new(true))}
+		o.LoginEnv = func(context.Context) ([]string, error) { return loginEnv, nil }
+	})
+	look := func(runs ...node.Run) {
+		f.node.mu.Lock()
+		f.node.snap.Runs, f.node.snap.Hosts = runs, []node.Host{{Name: "box", Answering: true, Harnesses: []string{"claude"}}}
+		f.node.mu.Unlock()
+		f.srv.Sync()
+	}
+	// Your first prompt there hadn't come, so no transcript is missed here.
+	r := onHost("box", "pid:7:7")
+	r.Cwd, r.Conversation.Title = t.TempDir(), ""
+	look(r)
+	id := state.AgentID("box", r.Key)
+	if _, err := f.srv.opts.State.Act(id, model.ActionPark, model.ActionRequest{}, "k-park", testNow); err != nil {
+		t.Fatal(err)
+	}
+	look()
+	u := func(key string, starts int) string {
+		t.Helper()
+		f.send(t, http.MethodPost, "/v1/agents/"+id+"/actions/resume", http.Header{"Idempotency-Key": {key}}, "")
+		all := f.node.Starts()
+		if len(all) != starts || runHost(all[len(all)-1].ID) != "box" {
+			t.Fatalf("u: started %+v, want %d, the last on box", all, starts)
+		}
+		return all[len(all)-1].ID
+	}
+	u("k-1", 1)
+	f.srv.recover(t.Context())
+
+	look()
+	f.srv.recover(t.Context())
+	f.srv.recover(t.Context())
+	if all := f.node.Starts(); len(all) != 1 {
+		t.Errorf("its tmux gone: started %+v too, want nothing", all[1:])
+	}
+	if a, err := f.srv.opts.State.Agent(id); err != nil || a.Agent.Detail != "lost with attn's tmux on box: u resumes it there" {
+		t.Errorf("its card: %+v", a.Agent)
+	}
+	u("k-2", 2)
+}
+
 // redialed is a node that counts the dials asked of it.
 type redialed struct {
 	*fakeNode

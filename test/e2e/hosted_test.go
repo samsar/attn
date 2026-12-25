@@ -829,6 +829,7 @@ func TestKillTmuxWaitsForItsAgents(t *testing.T) {
 		"ATTN_HOME="+h.Path,
 		"CLAUDE_CONFIG_DIR="+t.TempDir(),
 		"ATTN_CLAUDE_BIN="+self,
+		"PATH="+filepath.Dir(bin)+":/usr/bin:/bin", // its hook runs the attn it finds there
 		modeEnv+"=claude",
 		agentsEnv+"="+writeAgents(t, nil),
 		hostedEnv+"="+t.TempDir(),

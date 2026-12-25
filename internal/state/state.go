@@ -146,9 +146,11 @@ type State struct {
 	judge    chan struct{}
 	// polled says the state has taken an observation since start; until then
 	// nothing is judged lost. left holds a previous daemon's resumes for
-	// OpenResumes; awaiting, started resumes Claude hasn't listed.
+	// OpenResumes, and unread those whose agent the log said attn can't read;
+	// awaiting, started resumes Claude hasn't listed.
 	polled   bool
 	left     map[string]bool
+	unread   map[string]bool
 	awaiting map[string]bool
 	// stopping maps run id to agent for runs attn must stop (skipped resumes,
 	// and Claudes ended by archiving). skippedRuns says when each agent's last
@@ -356,6 +358,7 @@ func New(opts Options) (*State, error) {
 		notes:       map[string]resumedNote{},
 		judge:       make(chan struct{}, 1),
 		left:        map[string]bool{},
+		unread:      map[string]bool{},
 		awaiting:    map[string]bool{},
 		stopping:    map[string]string{},
 		skippedRuns: map[string]span{},

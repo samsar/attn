@@ -131,7 +131,7 @@ func TestMain(m *testing.M) {
 	if refusals, err = os.MkdirTemp("", "attn-e2e-refused"); err != nil {
 		panic(err)
 	}
-	if err := beginOurs(); err != nil {
+	if err := errors.Join(beginOurs(), hideYourAttn(filepath.Join(homeDir, "path"))); err != nil {
 		panic(err)
 	}
 	// Likewise OpenCode's config and database, and Codex's home, which install,
@@ -634,7 +634,8 @@ func buildVersion(t *testing.T, path, version, launchctl string) {
 // goBuild builds the attn that a test runs on this machine, at path, with the
 // build tags tags, none where empty. It refuses to run where a harness's folder
 // is your own (main_e2e.go), and a test in which it did fails, however it was
-// started. It finds no process but the tests' own (internal/platform's
+// started, as does one that would have run the attn you have installed (hideYourAttn).
+// It finds no process but the tests' own (internal/platform's
 // proc_e2e.go). An attn built for Linux, to run in a container, has a home of its
 // own there and doesn't refuse, and all it finds there is the test's.
 func goBuild(t *testing.T, path, tags, ldflags string) {
@@ -648,8 +649,10 @@ func goBuild(t *testing.T, path, tags, ldflags string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if why := refusal(t, path); why != "" {
-			t.Error(why)
+		for _, note := range []string{path, notOurs} {
+			if why := refusal(t, note); why != "" {
+				t.Error(why)
+			}
 		}
 	})
 }
@@ -760,6 +763,54 @@ func refusedSince() string {
 		out.WriteString(cmp.Or(string(why), emptyNote))
 	}
 	return out.String()
+}
+
+// notOurs names the note (refusal) of the attns that no test built.
+const notOurs = "not ours"
+
+// hideYourAttn has PATH find no attn but one that a test puts there first. A folder that
+// holds one, as Homebrew's may, gives way to one in dir of links to all else in it, with
+// a stand-in for that attn, which runs nothing and notes what it was asked: by that the
+// test fails that asked (goBuild), or the whole run (TestMain).
+func hideYourAttn(dir string) error {
+	folders := filepath.SplitList(os.Getenv("PATH"))
+	for i, from := range folders {
+		yours, to := filepath.Join(from, "attn"), filepath.Join(dir, strconv.Itoa(i))
+		if _, err := os.Stat(yours); err != nil {
+			continue
+		}
+		entries, err := os.ReadDir(from)
+		err = errors.Join(err, os.MkdirAll(to, 0o700))
+		for _, e := range entries {
+			if !strings.EqualFold(e.Name(), "attn") {
+				err = errors.Join(err, os.Symlink(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())))
+			}
+		}
+		why := "a test would have run " + yours + ", not its own: put its attn's folder first on its PATH"
+		script := fmt.Sprintf("#!/bin/sh\necho \"attn $*:\" %s >> %s\nexit 97\n", shellQuote(why), shellQuote(refusedNote(notOurs)))
+		if err := errors.Join(err, os.WriteFile(filepath.Join(to, "attn"), []byte(script), 0o700)); err != nil {
+			return err
+		}
+		folders[i] = to
+	}
+	return os.Setenv("PATH", strings.Join(folders, string(filepath.ListSeparator)))
+}
+
+// The attn that you have installed is run by no test. With none, PATH stays.
+func TestNoTestRunsYourAttn(t *testing.T) {
+	with := t.TempDir()
+	if err := os.WriteFile(filepath.Join(with, "attn"), []byte("#!/bin/sh\necho yours ran\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/usr/bin:/bin", with + ":/usr/bin:/bin"} {
+		t.Setenv("PATH", path)
+		err := hideYourAttn(t.TempDir())
+		out, _ := exec.Command("/bin/sh", "-c", "attn status 2>/dev/null").Output()
+		why := refusal(t, notOurs)
+		if hidden := os.Getenv("PATH") != path; err != nil || len(out) != 0 || hidden != strings.HasPrefix(path, with) || hidden != strings.HasPrefix(why, "attn status: a test would have run "+with) {
+			t.Errorf("on %s: %v, PATH %s, printed %q, noted %q", path, err, os.Getenv("PATH"), out, why)
+		}
+	}
 }
 
 // fakeLaunchctl writes a launchctl that records each call and answers as

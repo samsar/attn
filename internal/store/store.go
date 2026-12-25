@@ -57,9 +57,12 @@ type Agent struct {
 	// while not archived; empty otherwise. It is cleared like Due.
 	ResumeFailed string
 	// Begun reports that its conversation (SessionID) has begun, as attn
-	// saw it: a turn ran, or transcript-only content was read. Claude
+	// saw it: a turn ran, or transcript-only content was read; or that attn
+	// found it by what a lost run left, with a prompt in it or not. Claude
 	// writes a transcript from the first message, so resuming one that
-	// never began starts it fresh.
+	// never began starts it fresh. One that its harness named itself
+	// (model.HarnessFacts.IDAtPrompt) is resumed by its id also where
+	// this is false, as with no prompt yet.
 	Begun bool
 	// Card is what the board shows of its card.
 	Card Card

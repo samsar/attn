@@ -1108,6 +1108,201 @@ func TestOpenResumes(t *testing.T) {
 	}
 }
 
+// A resume a daemon left, of an agent the next one can't read at first: it stays
+// under way, asked for again at every poll, which the log says once, and starts
+// nothing. Once the agent can be read it is handed out, once, and the agent is on the
+// board as it starts, and the same one once it has.
+func TestOpenResumesOnceTheAgentCanBeRead(t *testing.T) {
+	for _, tt := range []struct {
+		harness string
+		lost    func(t *testing.T) (*fixture, string, Resume)
+		seen    func(runs ...node.Run) node.Snapshot
+	}{
+		{model.HarnessClaude, func(t *testing.T) (*fixture, string, Resume) {
+			f, res := lostAndJudged(t)
+			return f, AgentID("local", "pid:42:1"), res
+		}, snapshot},
+		{model.HarnessAntigravity, func(t *testing.T) (*fixture, string, Resume) { return lostAgy(t, onX) }, func(runs ...node.Run) node.Snapshot {
+			return node.Snapshot{Runs: runs, Health: agyObserved}
+		}},
+	} {
+		t.Run(tt.harness, func(t *testing.T) {
+			f, id, res := tt.lost(t)
+			f.rec.failReads(id, errors.New("disk I/O error"))
+			f.restart()
+			poll := func(minutes int, runs ...node.Run) []Resume {
+				t.Helper()
+				at := t0.Add(time.Duration(minutes) * time.Minute)
+				f.Apply(tt.seen(runs...), at)
+				if len(runs) == 0 && !judged(f.Hosting()) {
+					t.Errorf("minute %d: a poll left nothing to judge", minutes)
+				}
+				open := f.OpenResumes(at)
+				if j := f.JudgeHosting(node.Hosting{}, at); len(j.Resumes) != 0 || j.Idle {
+					t.Errorf("minute %d: judged %+v, want the run left to its resume", minutes, j)
+				}
+				return open
+			}
+			for minutes := 3; minutes < 6; minutes++ {
+				if open := poll(minutes); len(open) != 0 {
+					t.Errorf("minute %d: open %+v, want none", minutes, open)
+				}
+				if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationStarting {
+					t.Errorf("minute %d: %+v, %v; want it starting still", minutes, op, err)
+				}
+				if _, started, err := f.BeginResume(id, nextKey(), t0.Add(time.Duration(minutes)*time.Minute)); started || err == nil || !strings.Contains(err.Error(), "disk I/O error") {
+					t.Errorf("minute %d: u: %v, %v; want why it can't be read", minutes, started, err)
+				}
+			}
+			if n := strings.Count(f.logs.String(), "can't resume an agent a daemon was resuming, as attn can't read it"); n != 1 {
+				t.Errorf("the log says %d times that it can't be read, want once:\n%s", n, f.logs.String())
+			}
+
+			f.rec.find(id)
+			open := poll(6)
+			if len(open) != 1 || open[0].Op.ID != res.Op.ID || open[0].Op.Run != res.Op.Run || open[0].Session != res.Session || !open[0].Begun || !slices.Equal(open[0].Args, res.Args) {
+				t.Fatalf("once it can be read: open %+v\nwant %+v", open, res)
+			}
+			if a := f.byID(id); a.State != model.StateNeedsYou || a.Detail != "resuming it in attn's tmux" {
+				t.Errorf("its card as it starts: %s, %q", a.State, a.Detail)
+			}
+			if again := f.OpenResumes(t0.Add(6 * time.Minute)); len(again) != 0 {
+				t.Errorf("open again %+v, want none", again)
+			}
+			r := withSession(run("pid:950:1", model.ActivityNeedsYou, model.BecauseTurnDone), res.Session)
+			r.Harness = tt.harness
+			f.ResumeStarted(res.Op.ID, t0.Add(6*time.Minute))
+			poll(7, hosted(r, res.Op.Run))
+			if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationStarted {
+				t.Errorf("once its run shows: %+v, %v", op, err)
+			}
+			if a := f.byID(id); a.RunID != res.Op.Run {
+				t.Errorf("back in %q, want %s", a.RunID, res.Op.Run)
+			}
+		})
+	}
+}
+
+// One that is handed out once its agent can be read, and then can't start: the agent is
+// on the board once, saying why, and u tries again.
+func TestOpenResumesThatThenFail(t *testing.T) {
+	f, res := lostAndJudged(t)
+	id := AgentID("local", "pid:42:1")
+	f.rec.failReads(id, errors.New("disk I/O error"))
+	f.restart()
+	f.Apply(snapshot(), t0.Add(3*time.Minute))
+	if open := f.OpenResumes(t0.Add(3 * time.Minute)); len(open) != 0 {
+		t.Fatalf("open %+v before it can be read", open)
+	}
+	f.rec.find(id)
+	if open := f.OpenResumes(t0.Add(4 * time.Minute)); len(open) != 1 {
+		t.Fatalf("open %+v, want its resume", open)
+	}
+	f.ResumeFailed(res.Op.ID, Reason{Cause: "gone", Text: "its folder is gone"}, t0.Add(4*time.Minute))
+	for minutes := 5; minutes < 8; minutes++ {
+		agents := f.Agents().Agents
+		on := make([]string, 0, len(agents))
+		for _, a := range agents {
+			on = append(on, a.ID+" "+string(a.State)+" "+a.Detail)
+		}
+		if want := []string{id + " needs_you couldn't resume: its folder is gone"}; !slices.Equal(on, want) {
+			t.Errorf("before minute %d: on the board %q, want %q", minutes, on, want)
+		}
+		f.Apply(snapshot(), t0.Add(time.Duration(minutes)*time.Minute))
+	}
+	if again, started, err := f.BeginResume(id, nextKey(), t0.Add(8*time.Minute)); err != nil || !started || again.Op.ID == res.Op.ID {
+		t.Errorf("u: %+v, %v, %v; want another resume", again, started, err)
+	}
+}
+
+// One of an agent you had archived, which u was bringing back as the daemon stopped,
+// is handed out and stays off the board until its run shows, as with one daemon.
+func TestOpenResumesOfAnArchivedAgent(t *testing.T) {
+	f, _ := hostingFixture(t)
+	id := AgentID("local", "pid:42:1")
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{}, nextKey(), t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.Apply(snapshot(), t0.Add(2*time.Minute))
+	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(2*time.Minute))
+	res, started, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Minute))
+	if err != nil || !started {
+		t.Fatalf("u: %v, %v", started, err)
+	}
+	f.rec.failReads(id, errors.New("disk I/O error"))
+	f.restart()
+	f.Apply(snapshot(), t0.Add(4*time.Minute))
+	if open := f.OpenResumes(t0.Add(4 * time.Minute)); len(open) != 0 {
+		t.Errorf("open %+v before it can be read", open)
+	}
+	f.rec.find(id)
+	open := f.OpenResumes(t0.Add(5 * time.Minute))
+	if len(open) != 1 || open[0].Op.ID != res.Op.ID {
+		t.Errorf("open %+v, want its resume", open)
+	}
+	if on := f.Agents().Agents; len(on) != 0 {
+		t.Errorf("on the board as it starts: %+v, want nothing", on)
+	}
+	f.ResumeFailed(res.Op.ID, Reason{Cause: "gone", Text: "its folder is gone"}, t0.Add(5*time.Minute))
+	f.Apply(snapshot(), t0.Add(6*time.Minute))
+	if on := f.Agents().Agents; len(on) != 0 {
+		t.Errorf("on the board once that failed: %+v, want nothing", on)
+	}
+}
+
+// One whose agent can't be found ends, once: tried again it would keep its claim for
+// ever. The next daemon finds nothing under way, as attn.db still has the agent here:
+// without it, it takes no change of the operation, and each daemon ends it for itself.
+func TestOpenResumesOfNoAgent(t *testing.T) {
+	f, res := lostAndJudged(t)
+	f.rec.lose(AgentID("local", "pid:42:1"))
+	f.restart()
+	ended := func(when string, at time.Time) {
+		t.Helper()
+		f.Apply(snapshot(), at)
+		if open := f.OpenResumes(at); len(open) != 0 {
+			t.Errorf("%s: open %+v, want none", when, open)
+		}
+		if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != "attn has no record of its agent any more" {
+			t.Errorf("%s: %+v, %v; want it failed", when, op, err)
+		}
+		if live := f.liveOn("local"); len(live) != 0 {
+			t.Errorf("%s: its run is live still: %+v", when, live)
+		}
+		drain(f.Hosting())
+		f.Apply(snapshot(), at.Add(time.Second))
+		if judged(f.Hosting()) {
+			t.Errorf("%s: a poll has it judged again", when)
+		}
+	}
+	ended("at first", t0.Add(3*time.Minute))
+	f.restart()
+	ended("another daemon later", t0.Add(4*time.Minute))
+}
+
+// One whose agent can't be read, but whose start noted a server: its run may be up, so
+// nothing starts it again, and it waits as any such does.
+func TestOpenResumesUnreadWithAServer(t *testing.T) {
+	for name, err := range map[string]error{"unread": errors.New("disk I/O error"), "gone": store.ErrNotFound} {
+		t.Run(name, func(t *testing.T) {
+			f, res := lostAndJudged(t)
+			f.JudgeHosting(node.Hosting{Server: server2, Runs: []string{res.Op.Run}}, t0.Add(2*time.Minute))
+			f.rec.failReads(AgentID("local", "pid:42:1"), err)
+			f.restart()
+			f.Apply(snapshot(), t0.Add(3*time.Minute))
+			if open := f.OpenResumes(t0.Add(3 * time.Minute)); len(open) != 0 {
+				t.Errorf("open %+v, want none", open)
+			}
+			if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationStarting {
+				t.Errorf("its resume: %+v, %v; want it waiting", op, err)
+			}
+			if live := f.liveOn("local"); len(live) != 1 {
+				t.Errorf("live %+v, want its run", live)
+			}
+		})
+	}
+}
+
 // A resume a daemon left whose start noted a server isn't started again; it
 // waits for Claude and judging settles it.
 func TestOpenResumesWaitsForARunItStarted(t *testing.T) {
@@ -1392,6 +1587,150 @@ func TestNothingLostAfterAPause(t *testing.T) {
 	if want := "lost with attn's tmux on box: u resumes it there"; !f.lostAs(id, want) {
 		a, _ := f.agentByID(id)
 		t.Errorf("lost later: %s, %q; want %q", a.State, a.Detail, want)
+	}
+}
+
+// A resume on a host whose tmux there goes before its run shows: nothing brings the
+// agent back on this Mac, its card says what any run lost there says, its events say it
+// once, and u resumes it there, once. One you had archived stays so.
+func TestAResumeLostOnItsHost(t *testing.T) {
+	const want = "lost with attn's tmux on box: u resumes it there"
+	for _, before := range []string{model.ActionPark, model.ActionDone} {
+		t.Run(before, func(t *testing.T) {
+			f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"))
+			id := boxed("pid:7:7")
+			if _, err := f.Act(id, before, model.ActionRequest{}, nextKey(), t0.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			f.Apply(onBox(answering), t0.Add(2*time.Minute))
+			f.JudgeOn("box", node.Hosting{Server: sleptServer}, t0.Add(2*time.Minute))
+			u := func(at time.Time) Resume {
+				t.Helper()
+				res, started, err := f.BeginResume(id, nextKey(), at)
+				if err != nil || !started || res.Host != "box" || res.Session != "session-pid:7:7" {
+					t.Fatalf("u: %+v, %v, %v; want it resumed on box", res, started, err)
+				}
+				f.ResumeStarted(res.Op.ID, at)
+				if j := f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{res.Op.Run}}, at); len(j.Resumes) != 0 {
+					t.Errorf("as it starts: %+v", j)
+				}
+				return res
+			}
+			res := u(t0.Add(3 * time.Minute))
+
+			f.Apply(onBox(answering), t0.Add(4*time.Minute))
+			if j := f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(4*time.Minute)); len(j.Resumes) != 0 {
+				t.Errorf("its tmux gone: resumes %+v, want none", j.Resumes)
+			}
+			if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationFailed || op.Detail != want {
+				t.Errorf("the resume: %+v, %v; want it failed, %q", op, err, want)
+			}
+			if failed := f.rec.eventsOf(id, store.EventResumeFailed); len(failed) != 1 || !strings.Contains(string(failed[0].Payload), `"why":"`+want+`"`) {
+				t.Errorf("its events: %+v, want one that says %q", failed, want)
+			}
+			if a, _ := f.agentByID(id); before == model.ActionPark && !f.lostAs(id, want) || before == model.ActionDone && a.ID != "" {
+				t.Errorf("its card: %+v", a)
+			}
+
+			again := u(t0.Add(5 * time.Minute))
+			back := boxHosted("pid:8:8", again.Op.Run)
+			back.Conversation.SessionID = again.Session
+			f.Apply(onBox(answering, back), t0.Add(6*time.Minute))
+			if j := f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{again.Op.Run}}, t0.Add(6*time.Minute)); len(j.Resumes) != 0 {
+				t.Errorf("back: resumes %+v, want none", j.Resumes)
+			}
+			if a, _ := f.agentByID(id); a.RunID != again.Op.Run || a.Host != "box" {
+				t.Errorf("back: %+v, want the same agent in %s", a, again.Op.Run)
+			}
+		})
+	}
+}
+
+// What became of an agent before its resume on a host was lost stands: one you archived
+// meanwhile stays archived, its resume skipped, and one that you started there by hand
+// is shown running, and leaves the board as you end it.
+func TestAResumeLostOnItsHostMeanwhile(t *testing.T) {
+	resuming := func(t *testing.T) (*fixture, string, Resume) {
+		f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"))
+		id := boxed("pid:7:7")
+		if _, err := f.Act(id, model.ActionPark, model.ActionRequest{}, nextKey(), t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		f.Apply(onBox(answering), t0.Add(2*time.Minute))
+		f.JudgeOn("box", node.Hosting{Server: sleptServer}, t0.Add(2*time.Minute))
+		res, started, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Minute))
+		if err != nil || !started {
+			t.Fatalf("u: %v, %v", started, err)
+		}
+		f.ResumeStarted(res.Op.ID, t0.Add(3*time.Minute))
+		f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{res.Op.Run}}, t0.Add(3*time.Minute))
+		return f, id, res
+	}
+
+	t.Run("archived", func(t *testing.T) {
+		f, id, res := resuming(t)
+		if _, err := f.Act(id, model.ActionDone, model.ActionRequest{}, nextKey(), t0.Add(4*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		f.Apply(onBox(answering), t0.Add(5*time.Minute))
+		if j := f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(5*time.Minute)); len(j.Resumes) != 0 {
+			t.Errorf("its tmux gone: resumes %+v, want none", j.Resumes)
+		}
+		op, err := f.Operation(res.Op.ID)
+		if _, shown := f.agentByID(id); shown || err != nil || op.State != model.OperationSkipped || len(f.rec.eventsOf(id, store.EventResumeFailed)) != 0 || len(f.liveOn("box")) != 0 {
+			t.Errorf("on the board %v; its resume %+v, %v; its events %+v; live %+v", shown, op, err, f.rec.eventsOf(id), f.liveOn("box"))
+		}
+	})
+
+	t.Run("running", func(t *testing.T) {
+		f, id, _ := resuming(t)
+		byHand := withSession(boxRun("pid:9:9", model.ActivityNeedsYou, model.BecauseTurnDone), "session-pid:7:7")
+		f.Apply(onBox(answering, byHand), t0.Add(4*time.Minute))
+		if j := f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(4*time.Minute)); len(j.Resumes) != 0 {
+			t.Errorf("its tmux gone: resumes %+v, want none", j.Resumes)
+		}
+		if a, _ := f.agentByID(id); a.Activity != model.ActivityNeedsYou || strings.Contains(a.Detail, "lost with") {
+			t.Errorf("run by hand: %s, %q", a.Activity, a.Detail)
+		}
+		f.Apply(onBox(answering, byHand), t0.Add(5*time.Minute))
+		f.Apply(onBox(answering), t0.Add(6*time.Minute))
+		if a, shown := f.agentByID(id); shown {
+			t.Errorf("once you ended it: %s, %q; want it off the board", a.State, a.Detail)
+		}
+	})
+}
+
+// A machine that stops takes a run and a resume with it: both cards say when, each
+// agent's events once, and the log once for the host.
+func TestARunAndAResumeLostAtOnce(t *testing.T) {
+	runs := boxHosted("pid:8:8", "box/r-000000000008")
+	f := hostingOnBox(t, boxHosted("pid:7:7", "box/r-000000000007"), runs)
+	id := boxed("pid:7:7")
+	if _, err := f.Act(id, model.ActionPark, model.ActionRequest{}, nextKey(), t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.Apply(onBox(answering, runs), t0.Add(2*time.Minute))
+	f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{runs.RunID}}, t0.Add(2*time.Minute))
+	res, started, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Minute))
+	if err != nil || !started {
+		t.Fatalf("u: %v, %v", started, err)
+	}
+	f.ResumeStarted(res.Op.ID, t0.Add(3*time.Minute))
+	f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{runs.RunID, res.Op.Run}}, t0.Add(3*time.Minute))
+	stopped := t0.Add(4 * time.Minute)
+	f.Apply(onBox(boxMachine(model.MachineStopped, stopped)), t0.Add(5*time.Minute))
+	f.Apply(onBox(answering), t0.Add(6*time.Minute))
+	if j := f.JudgeOn("box", node.Hosting{Server: "30@3"}, t0.Add(6*time.Minute)); len(j.Resumes) != 0 {
+		t.Errorf("resumes %+v, want none", j.Resumes)
+	}
+	want := "lost with attn's tmux on box when its machine stopped on " + stopped.Local().Format("Jan 2 15:04") + ": u resumes it there"
+	for _, lost := range []string{id, boxed("pid:8:8")} {
+		if a, _ := f.agentByID(lost); !f.lostAs(lost, want) {
+			t.Errorf("%s: %s, %q; events %+v; want %q, once", lost, a.State, a.Detail, f.rec.eventsOf(lost, store.EventResumeFailed), want)
+		}
+	}
+	if n := strings.Count(f.logs.String(), "a host came back from a stop without attn's tmux"); n != 1 {
+		t.Errorf("the log says %d times how the host lost them, want once:\n%s", n, f.logs.String())
 	}
 }
 

@@ -39,32 +39,34 @@ type recorder struct {
 	// proposalsFail, when set, fails each proposal's write within its
 	// transaction, after what was written before it.
 	proposalsFail error
-	// lost are the agents whose reads find nothing, as if attn.db had
-	// dropped their rows.
-	lost map[string]bool
+	// lost are the agents whose reads fail, and how.
+	lost map[string]error
 }
 
 func (r *recorder) Agent(ctx context.Context, id string) (store.Agent, error) {
 	r.mu.Lock()
-	lost := r.lost[id]
+	err := r.lost[id]
 	r.mu.Unlock()
-	if lost {
-		return store.Agent{}, fmt.Errorf("agent %s: %w", id, store.ErrNotFound)
+	if err != nil {
+		return store.Agent{}, fmt.Errorf("agent %s: %w", id, err)
 	}
 	return r.Store.Agent(ctx, id)
 }
 
-// lose makes agent id's reads find nothing.
-func (r *recorder) lose(id string) {
+// lose makes agent id's reads find nothing, as if attn.db had dropped its row.
+func (r *recorder) lose(id string) { r.failReads(id, store.ErrNotFound) }
+
+// failReads makes agent id's reads fail with err.
+func (r *recorder) failReads(id string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.lost == nil {
-		r.lost = map[string]bool{}
+		r.lost = map[string]error{}
 	}
-	r.lost[id] = true
+	r.lost[id] = err
 }
 
-// find undoes lose.
+// find undoes lose and failReads.
 func (r *recorder) find(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
