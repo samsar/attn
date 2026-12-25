@@ -553,7 +553,7 @@ func TestArchivingStopsAResume(t *testing.T) {
 		if stops := f.node.stops; !slices.Equal(stops, []string{resumed}) || f.node.endIdles != 1 {
 			t.Errorf("stopped %q, %d ends of an idle server; want its run stopped, then the server ended", stops, f.node.endIdles)
 		}
-		if !strings.Contains(f.log.String(), `"msg":"stopped a run attn ends","run":"`+resumed+`"`) {
+		if !strings.Contains(f.log.String(), `"msg":"ending a run in attn's tmux","run":"`+resumed+`"`) {
 			t.Errorf("the log doesn't say it stopped it:\n%s", f.log.String())
 		}
 		f.node.set()
@@ -587,8 +587,34 @@ func TestArchivingStopsAResume(t *testing.T) {
 		f.node.stopErr = nil
 		f.node.mu.Unlock()
 		f.srv.recover(t.Context())
-		if !strings.Contains(f.log.String(), `"msg":"stopped a run attn ends","run":"`+resumed+`"`) || len(f.node.stops) != 3 {
+		if !strings.Contains(f.log.String(), `"msg":"ending a run in attn's tmux","run":"`+resumed+`"`) || len(f.node.stops) != 3 {
 			t.Errorf("stopped %q; the log:\n%s", f.node.stops, f.log.String())
+		}
+	})
+	t.Run("as its run takes its time to quit", func(t *testing.T) {
+		f, runs := hostingFixture(t, sqlitetest.Open(t), "pid:1:1")
+		run := runs["pid:1:1"].RunID
+		f.post(t, "pid:1:1", model.ActionDone, "k-done", "")
+		f.node.mu.Lock()
+		f.node.quits = true
+		f.node.mu.Unlock()
+		for range 3 {
+			f.srv.recover(t.Context())
+		}
+		if len(f.node.stops) != 3 || f.node.endIdles != 0 {
+			t.Errorf("stopped it %d times, %d ends of a server that hosts it; want it asked at each poll, and none", len(f.node.stops), f.node.endIdles)
+		}
+		f.node.mu.Lock()
+		f.node.hosting.Runs = nil
+		f.node.mu.Unlock()
+		f.node.set()
+		f.srv.Sync()
+		f.srv.recover(t.Context())
+		if len(f.node.stops) != 3 || f.node.endIdles != 1 || f.srv.opts.State.Stopping(run) {
+			t.Errorf("once it quit: %d stops, %d ends of its server, stopping still: %v", len(f.node.stops), f.node.endIdles, f.srv.opts.State.Stopping(run))
+		}
+		if logs := f.log.String(); strings.Count(logs, `"msg":"ending a run in attn's tmux"`) != 1 || strings.Contains(logs, "no longer stopping") || len(f.srv.stops) != 0 {
+			t.Errorf("the log, want it stopped once and nothing more; %d kept:\n%s", len(f.srv.stops), logs)
 		}
 	})
 	t.Run("as its run won't stop, until its server goes", func(t *testing.T) {
@@ -615,7 +641,7 @@ func TestArchivingStopsAResume(t *testing.T) {
 		if n := strings.Count(f.log.String(), `"msg":"no longer stopping a run attn ends: it ended","run":"`+resumed+`"`); n != 1 {
 			t.Errorf("the log says %d times that it no longer stops it, want once:\n%s", n, f.log.String())
 		}
-		if strings.Contains(f.log.String(), `"msg":"stopped a run attn ends"`) || len(f.node.Starts()) != 1 {
+		if strings.Contains(f.log.String(), `"msg":"ending a run in attn's tmux"`) || len(f.node.Starts()) != 1 {
 			t.Errorf("stopped %q, started %d; want no stop, nothing started again:\n%s", f.node.stops, len(f.node.Starts()), f.log.String())
 		}
 	})

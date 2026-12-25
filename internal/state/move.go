@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,14 +47,27 @@ const moveNotExited = "the %s attn ended in your tab hasn't exited, so attn star
 
 // move is an open move: its operation, its Claude's arguments, step, whether a
 // previous daemon left it, and whether its ended Claude outlived End's wait
-// (kept in attn.db as moveNotExited), after which no daemon asks again.
+// (kept in attn.db as moveNotExited), after which no daemon asks again. putOff is
+// the node's last look at its harness as its step was put off (PutOff), zero for
+// one that wasn't; missed is that look where it hadn't found the Claude, whose
+// process ran on.
 type move struct {
 	op       store.Operation
 	args     []string
 	step     stepState
 	left     bool
 	outlived bool
+	putOff   time.Time
+	missed   time.Time
 }
+
+// gone reports whether the last look found no process of a, m's agent: the Claude
+// that m ends has ended, or that look missed it, which the node can tell.
+func (move) gone(a agent) bool { return a.run == "" }
+
+// elsewhere reports whether another process than the one m ends carries on the
+// conversation of a, m's agent: one you resumed it in, say, as no daemon ran.
+func (m move) elsewhere(a agent) bool { return a.run != "" && a.run != m.op.RunKey }
 
 // notExited reports whether the Claude m ended has outlived End's wait with no
 // step of m's under way, so attn starts nothing and m can be called off.
@@ -63,10 +77,13 @@ func (m move) notExited() bool {
 
 // MoveStep is a move step for the caller: once BeginEnd confirms, end Run and
 // report with MoveEnded. Resume is the resume that will follow, which the
-// caller checks before ending anything.
+// caller checks before ending anything. Gone says that no process of the agent's
+// was found, so the step ends nothing and needs no look first: the caller has the
+// node confirm that Run has ended, and puts the step off if it runs on.
 type MoveStep struct {
 	Op     model.Operation
 	Run    string
+	Gone   bool
 	Resume Resume
 }
 
@@ -152,12 +169,16 @@ func (s *State) cantMove(a agent) string {
 		return elsewhere(a, "moving an agent into attn's tmux")
 	case a.run == "" || a.activity == model.ActivityEnded:
 		return "its process has ended: resume brings it back, in attn's tmux"
+	case s.daemons(a):
+		return model.HarnessWordsOf(a.rec.Harness).InDaemon()
 	case a.runID != "":
 		return "attn hosts it already: it runs in attn's tmux"
 	case a.rec.Kind != model.KindInteractive || a.pane != "" || a.startedBy != "":
 		return "it runs as a background job of " + word + "'s, in no terminal of yours"
 	case a.rec.SessionID == "":
 		return word + " hasn't given it a conversation to resume yet"
+	case a.cantMove != "":
+		return a.cantMove
 	case archived(a.rec):
 		return "you archived it: resume brings it back first"
 	case s.movingNow(a.rec.ID):
@@ -228,7 +249,7 @@ func (s *State) MoveSteps() []MoveStep {
 		}
 		m.step = stepTaken
 		s.moves[m.op.AgentID] = m
-		steps = append(steps, MoveStep{Op: opView(m.op), Run: m.op.RunKey, Resume: moveResume(m, rec)})
+		steps = append(steps, MoveStep{Op: opView(m.op), Run: m.op.RunKey, Gone: m.gone(s.agents[m.op.AgentID]), Resume: moveResume(m, rec)})
 	}
 	return steps
 }
@@ -241,8 +262,9 @@ func moveResume(m move, rec store.Agent) Resume {
 }
 
 // BeginEnd reports whether move opID should end its agent's Claude now and
-// returns that Claude's run key; if not, the step is due again at the next safe
-// point.
+// returns that Claude's run key, or "" where it wasn't found (MoveStep.Gone); if
+// not, the step is due again at the next safe point, or the move is over, its
+// conversation going on in another process.
 func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,8 +274,13 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 		return "", false
 	}
 	a := s.agents[m.op.AgentID]
-	gone := a.run != m.op.RunKey
-	ready := !gone && s.moveWaits(a) == "" && !archived(a.rec)
+	if m.elsewhere(a) {
+		s.moveElsewhere(m, now)
+		s.settle(true, now)
+		return "", false
+	}
+	gone := m.gone(a)
+	ready := !gone && s.moveWaits(m, a) == "" && !archived(a.rec)
 	if !ready && (m.op.State == model.OperationWaiting || !gone) {
 		m.step = stepNone
 		s.moves[m.op.AgentID] = m
@@ -265,7 +292,7 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 		b.ops = append(b.ops, m.op)
 		if err := s.commit(b, now); err != nil {
 			s.log.Error("record that a move ends its agent's "+s.wordOf(m.op.AgentID), "operation", opID, "err", err)
-			m.op.State, m.step = model.OperationWaiting, stepNone
+			m.op.State, m.step, m.putOff = model.OperationWaiting, stepNone, s.lookOf(m.op.AgentID)
 			s.moves[m.op.AgentID] = m
 			s.settle(false, now)
 			return "", false
@@ -275,12 +302,16 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	}
 	s.moves[m.op.AgentID] = m
 	s.settle(true, now)
+	if gone {
+		return "", true
+	}
 	return m.op.RunKey, true
 }
 
 // MoveEnded records how ending move opID's Claude went: on nil the move becomes
-// a starting resume for the caller; on node.ErrNotExited it fails once that
-// Claude ends; any other error fails it.
+// a starting resume for the caller, unless another process carries the
+// conversation on by then; on node.ErrNotExited it fails once that Claude ends;
+// any other error fails it.
 func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -316,6 +347,10 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 	case err != nil:
 		s.endMove(m, model.OperationFailed, Reason{Cause: CauseCantEnd, Text: "attn couldn't end its " + word + ", so it left it as it is: " + firstLine(err.Error())},
 			store.SourcePoll, now)
+		s.settle(true, now)
+		return Resume{}, false
+	case m.elsewhere(s.agents[m.op.AgentID]):
+		s.moveElsewhere(m, now)
 		s.settle(true, now)
 		return Resume{}, false
 	}
@@ -372,34 +407,45 @@ func (s *State) advanceMoves(now time.Time) bool {
 	before := s.opsChanged
 	for _, m := range s.openMoves() {
 		a, live := s.agents[m.op.AgentID]
-		gone := a.run != m.op.RunKey
 		switch {
 		case m.op.State == model.OperationEnding:
-			s.moveEnding(m, a, gone, now)
+			s.moveEnding(m, a, now)
 		case !live || a.run == "":
 			s.endMove(m, model.OperationSkipped, Reason{Text: fmt.Sprintf(whyMoveEnded, s.wordOf(m.op.AgentID))}, store.SourcePoll, now)
 		case archived(a.rec):
 			s.endMove(m, model.OperationSkipped, Reason{Text: whyMoveArchived}, store.SourcePoll, now)
-		case gone || a.runID != "":
-			s.endMove(m, model.OperationSkipped, Reason{Text: whyMoveOtherRun}, store.SourcePoll, now)
-		case m.step == stepNone && s.moveWaits(a) == "":
+		case m.elsewhere(a) || a.runID != "":
+			s.moveElsewhere(m, now)
+		case m.step == stepNone && s.moveWaits(m, a) == "":
 			s.moveDueNow(m)
 		}
 	}
 	return s.opsChanged != before
 }
 
-// moveEnding moves on a move ending a's Claude: it fails once an outlived
-// Claude exits; one a previous daemon left is due again once its Claude is gone
-// or idle. Callers hold mu.
-func (s *State) moveEnding(m move, a agent, gone bool, now time.Time) {
+// moveEnding moves on a move ending a's Claude: it is over once another process
+// carries on the conversation, which must not run twice, and fails once an
+// outlived Claude exits; one a previous daemon left, or that attn.db didn't take,
+// is due again once its Claude is idle or gone, which one that a look missed isn't
+// until a later look. A step under way sees to it itself (BeginEnd, MoveEnded).
+// Callers hold mu.
+func (s *State) moveEnding(m move, a agent, now time.Time) {
 	switch {
+	case m.step == stepTaken:
+	case m.elsewhere(a):
+		s.moveElsewhere(m, now)
 	case m.step != stepNone:
-	case m.outlived && gone:
+	case m.outlived && m.gone(a):
 		s.endMove(m, model.OperationFailed, Reason{Cause: CauseNotExited, Text: fmt.Sprintf(whyMoveOutlived, s.wordOf(m.op.AgentID))}, store.SourcePoll, now)
-	case m.left && !m.outlived && (gone || s.moveWaits(a) == ""):
+	case m.left && !m.outlived && (m.gone(a) && s.lookWaits(m.op.AgentID, m.missed) == "" || s.moveWaits(m, a) == ""):
 		s.moveDueNow(m)
 	}
+}
+
+// moveElsewhere ends m as another process carries on its agent's conversation.
+// Callers hold mu.
+func (s *State) moveElsewhere(m move, now time.Time) {
+	s.endMove(m, model.OperationSkipped, Reason{Text: whyMoveOtherRun}, store.SourcePoll, now)
 }
 
 // moveDueNow makes m's step due and signals the caller. Callers hold mu.
@@ -410,10 +456,11 @@ func (s *State) moveDueNow(m move) {
 	signal(s.moveDue)
 }
 
-// moveWaits says what a move of a waits for, in words that follow "waits for",
-// or "" once a is at its safe point (safePointWaits). Callers hold mu.
-func (s *State) moveWaits(a agent) string {
-	return s.safePointWaits(a, false)
+// moveWaits says what m, a's move, waits for, in words that follow "waits for",
+// or "" once a is at its safe point (safePointWaits) and seen since m was put
+// off. Callers hold mu.
+func (s *State) moveWaits(m move, a agent) string {
+	return cmp.Or(s.safePointWaits(a, false), s.lookWaits(m.op.AgentID, m.putOff))
 }
 
 // endMove ends m in state with reason why, from source, and writes its event;
@@ -561,8 +608,8 @@ func (s *State) recoverMoves(open []store.Operation) error {
 func (s *State) moveView(a agent) *model.Move {
 	if m, ok := s.moves[a.rec.ID]; ok {
 		v := &model.Move{Operation: m.op.ID, State: m.op.State, NotExited: m.notExited()}
-		if m.op.State == model.OperationWaiting || m.left && m.step == stepNone && !m.outlived && a.run == m.op.RunKey {
-			v.Waits = s.moveWaits(a)
+		if m.op.State == model.OperationWaiting || m.left && m.step == stepNone && !m.outlived && !m.gone(a) {
+			v.Waits = s.moveWaits(m, a)
 		}
 		return v
 	}

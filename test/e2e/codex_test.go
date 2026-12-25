@@ -48,12 +48,16 @@ func readCodexHooks(dir string) (hooks codexHooks, trusted bool, err error) {
 }
 
 // fakeCodex is Codex: its app-server on stdin, which says how its hooks stand,
-// and what is used of its account's limits (codexLimits); otherwise a TUI or its shared server, which does what the lines on
-// hooksEnv's FIFO say: open <thread> and close <thread>, whose lock file it
-// holds between, hook <event> <json>, which runs what hooks.json has for the
-// event, where you trust it, as Codex does, and begin <thread> <command> and end
-// <thread> <command>, the process of a command it runs. As it begins the first,
-// it begins its helper that runs scripts, which stays.
+// what is used of its account's limits (codexLimits), and keeps each thread's
+// queue (answerQueue); otherwise a TUI or its
+// shared server, which does what the lines on hooksEnv's FIFO say, or on its own
+// where attn runs it (openHosted): open <thread> and close <thread>, whose lock
+// file it holds between, hook <event> <json>, which runs what hooks.json has for
+// the event, where you trust it, as Codex does, begin <thread> <command> and end
+// <thread> <command>, the process of a command it runs, take <thread>, the first
+// message on its queue as a prompt of yours, work <command>, which its turn goes
+// on with (codexTUI), and quit. As it begins the first command, it begins its
+// helper that runs scripts, which stays.
 func fakeCodex(args []string) int {
 	dir := os.Getenv("CODEX_HOME")
 	fail := func(err error) int {
@@ -66,19 +70,29 @@ func fakeCodex(args []string) int {
 		}
 		return 0
 	}
-	fifo, err := os.Open(os.Getenv(hooksEnv))
+	held, commands := map[string]*os.File{}, map[string]io.Closer{}
+	acks := os.Getenv(acksEnv)
+	var lines *bufio.Scanner
+	var tui *codexTUI
+	var err error
+	if path := os.Getenv(hooksEnv); path != "" {
+		lines, err = linesOf(path)
+	} else if tui, err = newCodexTUI(dir); err == nil {
+		lines, acks, err = openHosted(dir, args, held, tui)
+	}
 	if err != nil {
 		return fail(err)
 	}
-	defer fifo.Close()
-	held, commands := map[string]*os.File{}, map[string]io.Closer{}
-	lines := bufio.NewScanner(fifo)
+	time.AfterFunc(10*time.Minute, func() { panic("fake codex: no test ended it") })
 	for lines.Scan() {
 		verb, rest, _ := strings.Cut(lines.Text(), " ")
 		var out []byte
 		switch verb {
 		case "open":
 			held[rest], err = openLock(dir, rest)
+			if tui != nil {
+				tui.shows(rest)
+			}
 		case "close":
 			err = held[rest].Close()
 			delete(held, rest)
@@ -93,16 +107,22 @@ func fakeCodex(args []string) int {
 		case "end":
 			err = commands[rest].Close()
 			delete(commands, rest)
+		case "take":
+			out, err = takeQueued(dir, rest)
+		case "work":
+			err = tui.work(rest)
 		}
-		ack, openErr := os.OpenFile(os.Getenv(acksEnv), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		ack, openErr := os.OpenFile(acks, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 		if openErr != nil {
 			return fail(openErr)
 		}
 		fmt.Fprintf(ack, "%s exit=%v output=%q\n", verb, err, out)
 		ack.Close()
+		if verb == "quit" {
+			return 0
+		}
 	}
-	time.Sleep(10 * time.Minute) // until the test kills it
-	return 0
+	return fail(lines.Err())
 }
 
 // scriptHost is the helper of Codex's that runs its scripts.
@@ -163,8 +183,9 @@ func answerAppServer(dir string) error {
 	requests := bufio.NewScanner(os.Stdin)
 	for requests.Scan() {
 		var asked struct {
-			ID     int    `json:"id"`
-			Method string `json:"method"`
+			ID     int             `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal(requests.Bytes(), &asked); err != nil {
 			return err
@@ -194,6 +215,11 @@ func answerAppServer(dir string) error {
 		case "account/rateLimits/read":
 			var err error
 			if result, err = codexLimits(dir); err != nil {
+				return err
+			}
+		case "thread/queue/add", "thread/queue/list", "thread/queue/delete":
+			var err error
+			if result, err = answerQueue(dir, asked.Method, asked.Params); err != nil {
 				return err
 			}
 		default: // initialized, which has no answer
@@ -440,9 +466,6 @@ func TestCodexObserved(t *testing.T) {
 	})
 	if out, _ := attn(t, c.bin, c.env, "doctor"); !strings.Contains(out, "! codex-hooks  attn's hooks in it wait for you: run codex, then /hooks, and trust attn's") {
 		t.Errorf("attn doctor while they wait:\n%s", out)
-	}
-	if out, code := attn(t, c.bin, c.env, "new", "--harness", "codex", c.folder(t, "own")); code == 0 || !strings.Contains(out, model.WatchedWords(model.HarnessCodex)) {
-		t.Errorf("attn new --harness codex: exit %d\n%s", code, out)
 	}
 
 	// A TUI that runs its own thread, before its first prompt and at it.

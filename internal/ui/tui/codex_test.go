@@ -23,7 +23,7 @@ func codexSession(a *model.Agent) {
 // codexStatus lists Codex as its daemon does.
 func codexStatus(f *fixture) {
 	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{ID: model.HarnessCodex, Name: "Codex",
-		Capabilities: []string{"hooks", "transcripts", "versions", "tokens", "served", "hosts_alone"}})
+		Capabilities: []string{"hooks", "transcripts", "end", "quit", "arguments", "versions", "tokens", "served", "hosts_alone", "restart", "move", "reply", "queue"}})
 }
 
 // Where attn can't tell which terminal shows a thread, Enter and its view say
@@ -191,17 +191,30 @@ func TestCodexAgentViewGolden(t *testing.T) {
 	}
 }
 
-// Nothing offers to start a Codex: attn only watches it.
-func TestNothingOffersToStartCodex(t *testing.T) {
+// N starts a Codex on this Mac, and offers none on a host, even one whose node
+// says it runs it.
+func TestNewAgentOfCodex(t *testing.T) {
 	f := cardFixture(t)
 	codexStatus(&f)
-	m := boardModel(t, f, 120, 32)
-	if got := m.startHarnesses(model.HostLocal); slices.Contains(got, model.HarnessCodex) || !slices.Contains(got, model.HarnessClaude) {
-		t.Errorf("the picker offers %q", got)
+	m, api := apiModel(t, f, 120, 32)
+	api.mu.Lock()
+	api.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box.example", Home: "/home/dev",
+		Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code"}, {ID: model.HarnessCodex, Name: "Codex"}}}}
+	api.mu.Unlock()
+	m = run(t, m, m.fetchCmd())
+	m, cmd := pressCmd(t, m, "N")
+	m = press(t, settle(t, m, cmd), "shift+tab")
+	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessCodex || !strings.Contains(plain, "New agent on this Mac  Codex in attn's tmux, opened here") {
+		t.Errorf("shift+tab: on %q of %q\n%s", m.picker.harness, m.picker.harnesses, plain)
 	}
-	for _, row := range paletteRows(press(t, m, ":")) {
-		if strings.Contains(row, "odex") {
-			t.Errorf("the palette offers %q", row)
-		}
+	if onBox := press(t, m, "tab"); onBox.picker.host != "box" || !slices.Equal(onBox.picker.harnesses, []string{model.HarnessClaude}) {
+		t.Errorf("tab to box: %q of %q", onBox.picker.host, onBox.picker.harnesses)
+	}
+	dir := t.TempDir()
+	m, look := pressCmd(t, typePicker(t, m, dir), "enter")
+	next, start := m.Update(look())
+	settle(t, next.(Model), start)
+	if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessCodex || api.starts[0].Dir != dir || api.starts[0].Host != "" {
+		t.Errorf("started %+v", api.starts)
 	}
 }

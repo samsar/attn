@@ -40,6 +40,8 @@ func TestArchivingEndsAHostedClaude(t *testing.T) {
 		{"asking a question", func(r *node.Run) { r.Because = model.BecauseQuestion }, "is asking you a question"},
 		{"at a dialog", func(r *node.Run) { r.Because = model.BecauseDialog }, "has a dialog open"},
 		{"quiet", func(r *node.Run) { r.Activity, r.Because = model.ActivityUnknown, "" }, "may be working"},
+		{"at its prompt, not all of it seen", func(r *node.Run) { r.Unsure = true }, "may be working"},
+		{"working, not all of it seen", func(r *node.Run) { r.Activity, r.Because, r.Unsure = model.ActivityRunning, "", true }, "is working"},
 	}
 	for _, st := range states {
 		for _, action := range []string{model.ActionDone, model.ActionDrop} {

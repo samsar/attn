@@ -14,9 +14,10 @@ import (
 )
 
 // testRun is a file of the end-to-end tests' that says what is theirs: the pid of
-// the test process and when that began, in microseconds, then the path of each
-// program they made to run, a line each. goBuild links it into the attn they run
-// (test/e2e).
+// the test process and when that began, in microseconds, then, a line each, the path
+// of each program they made to run, or the pid of a process of theirs and when that
+// began, as of a command that outlived the agent whose it was. goBuild links it into
+// the attn they run (test/e2e).
 var testRun string
 
 // What the end-to-end tests build finds no process but the tests' own. Any other,
@@ -33,10 +34,10 @@ func init() {
 }
 
 // ofTheTests is those of all that are the tests' own: this process and the test
-// process; what runs a program of theirs, with what is above it, as far as it began
-// after the tests did; and all that these began. The program tells where the
-// parents don't: attn's tmux server is nobody's child, and an agent there may be
-// below a script that launched it. Only a process that began after the tests did is
+// process; the processes they name; what runs a program of theirs, with what is above
+// it, as far as it began after the tests did; and all that these began. The program
+// tells where the parents don't: attn's tmux server is nobody's child, and an agent
+// there may be below a script that launched it. Only a process that began after the tests did is
 // asked for its program, and none for its environment or, but under Rosetta
 // (programOf), its arguments.
 //
@@ -54,17 +55,30 @@ func ofTheTests(all []Proc) ([]Proc, error) {
 			return nil, fmt.Errorf("the tests that built this attn are over: %w", err)
 		}
 		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-		var pid int
-		var began int64
-		if _, err := fmt.Sscan(lines[0], &pid, &began); err != nil {
+		// Another process can get the pid of one that has ended, as of tests that were
+		// killed, which leave the file.
+		named := func(line string) (p Proc, runs bool, err error) {
+			var pid int
+			var began int64
+			if _, err := fmt.Sscan(line, &pid, &began); err != nil {
+				return Proc{}, false, err
+			}
+			p, runs = byPID[pid]
+			return p, runs && p.Start.Sub(time.UnixMicro(began)).Abs() <= StartSlack, nil
+		}
+		tests, run, err := named(lines[0])
+		if err != nil {
 			return nil, fmt.Errorf("read which tests built this attn: %w", err)
 		}
-		// Tests that were killed leave the file, and another process can get their pid.
-		tests, run := byPID[pid]
-		if !run || tests.Start.Sub(time.UnixMicro(began)).Abs() > StartSlack {
+		if !run {
 			return nil, errors.New("the tests that built this attn are over")
 		}
-		own[pid] = true
+		own[tests.PID] = true
+		for _, line := range lines[1:] {
+			if p, runs, err := named(line); err == nil && runs { // else a program, or one that has ended
+				own[p.PID] = true
+			}
+		}
 		for _, p := range all {
 			if p.Start.Before(tests.Start) {
 				continue

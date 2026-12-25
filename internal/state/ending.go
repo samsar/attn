@@ -72,8 +72,8 @@ type exitWatch struct {
 func hostsLive(a agent) bool { return a.run != "" && a.runID != "" }
 
 // busy says, in words that follow its title, what ending a's Claude would cut
-// short, or "" while it idles. claude --bg jobs go on as their own agents and
-// aren't counted.
+// short, or "" while it idles. What a finished turn left running doesn't make it
+// busy (cutsShort). claude --bg jobs go on as their own agents and aren't counted.
 func busy(a agent) string {
 	work := a.work
 	work.Jobs = 0
@@ -96,6 +96,26 @@ func busy(a agent) string {
 	return ""
 }
 
+// cutsShort is what ending a's process would cut short, as busy says it: where
+// all that attn hosts of a harness ends with its process, and it can run several
+// sessions (CapHostsAlone), also what finished turns left running, and the turns
+// of the others, which its card alone can't show. Where the last look couldn't see
+// all that the process does, it may cut something short. Callers hold mu.
+func (s *State) cutsShort(a agent) string {
+	work := a.work
+	work.Jobs = 0
+	if b := busy(a); b != "" {
+		return b
+	}
+	switch {
+	case work.Any() && s.harnessCan(a.rec.Harness, model.CapHostsAlone):
+		return "has " + work.Words() + " running"
+	case a.unsure:
+		return "may be working"
+	}
+	return ""
+}
+
 // turnGoesOn reports whether a's turn hasn't ended: it runs, or waits for your
 // approval or answer. An unknown activity tells neither, so it is no reason to
 // say one goes on.
@@ -109,7 +129,7 @@ func (s *State) busyOf(a agent) string {
 	if _, ending := s.stops(a); !hostsLive(a) || ending {
 		return ""
 	}
-	return busy(a)
+	return s.cutsShort(a)
 }
 
 // stops returns the run attn is stopping that a's live process is, if any: a
@@ -221,7 +241,7 @@ func (s *State) claudeFor(a agent, p model.ProcessChoice) (claudeFate, error) {
 	case p == model.ProcessKeep:
 		return claudeFate{claude: claudeKept}, nil
 	case p == "":
-		if b := busy(a); b != "" {
+		if b := s.cutsShort(a); b != "" {
 			return claudeFate{}, &Refusal{Kind: ErrWorking, Reason: fmt.Sprintf("“%s” %s", s.view(a).Title, b), Harness: a.rec.Harness}
 		}
 	}
@@ -244,7 +264,7 @@ func (s *State) endHosted(b *batch, rec store.Agent, run string, now time.Time) 
 // stop, and the runs are judged, which stops it. Callers hold mu.
 func (s *State) ended(id, run string) {
 	s.stopping[run] = id
-	harness := cmp.Or(s.agents[id].rec.Harness, model.HarnessClaude)
+	harness := s.hosted[run].Harness
 	s.log.Info("ending the "+model.HarnessWord(harness)+" of an agent you archived", "agent", id, "run", run, "harness", harness)
 	signal(s.judge)
 }
@@ -252,10 +272,11 @@ func (s *State) ended(id, run string) {
 // stopWords says why resume refuses an agent while attn stops its run: for
 // a process slow to exit, how to end it; for one attn can't tell of, what it
 // waits for; for a served harness's session whose turn goes on in its server,
-// that it does. Callers hold mu.
+// that it does. An archived agent leaves s.agents as its process ends, before
+// its run is judged, so the run's record names the harness. Callers hold mu.
 func (s *State) stopWords(run string) string {
 	a := s.agents[s.stopping[run]]
-	name := model.HarnessWord(a.rec.Harness)
+	name := model.HarnessWord(s.hosted[run].Harness)
 	switch {
 	case !s.hosted[run].Ending:
 		return whyStopping

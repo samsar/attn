@@ -7,6 +7,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -56,6 +57,12 @@ type Options struct {
 	Log  *slog.Logger
 	// Spool is the hook spool drained at every observation; empty for none.
 	Spool string
+	// Replies is the file that notes the replies the node put on a harness's
+	// queue (queue.go), never what they say; empty notes them in memory alone.
+	Replies string
+	// Hangups is the file that notes what the runs being hung up have begun
+	// (leftover.go); empty notes it in memory alone.
+	Hangups string
 	// Processes reads the machine's processes; nil for this machine's.
 	Processes Processes
 	// Runtime hosts the runs the node starts (attn new); nil starts none.
@@ -88,10 +95,11 @@ type Node struct {
 	watched  bool
 	inFlight bool
 	lastEnd  time.Time
-	// lookAt is when an observation is due whatever the cadence, zero for none:
-	// one begun before then may miss what it is for.
-	lookAt time.Time
-	done   chan struct{} // closed when the attempt in flight (or the next) completes
+	// lookAt and dueAt are when an observation is due whatever the cadence, zero
+	// for none: by a hook (lookIn), and by the harnesses (Observation.Due). One
+	// begun before then may miss what it is for, so neither stands for the other.
+	lookAt, dueAt time.Time
+	done          chan struct{} // closed when the attempt in flight (or the next) completes
 	// staleAfter is how long after a harness's last success its runs still
 	// count. It follows the slowest cadence since the last attempt ended,
 	// so a node that just sped up isn't judged by a pace it hasn't had a
@@ -118,6 +126,12 @@ type Node struct {
 	samplesMu sync.Mutex
 	samples   map[string]sample
 	reads     singleflight.Group
+
+	replies *replyQueue // those on a harness's queue (queue.go)
+	quits   *quits      // the hosted runs quitting (quit.go)
+	hangups *hangups    // those being hung up (leftover.go)
+	// emptied is the server that attn ended last, as it hosted nothing (EndIdle).
+	emptied atomic.Value
 
 	runtime  Runtime
 	served   *Served                                     // Options.Served
@@ -275,6 +289,9 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		seen:       map[string]struct{}{},
 		procs:      opts.Processes,
 		samples:    map[string]sample{},
+		replies:    newReplyQueue(opts.Replies, opts.Log),
+		quits:      newQuits(),
+		hangups:    newHangups(opts.Hangups, opts.Log),
 		runtime:    opts.Runtime,
 		served:     opts.Served,
 		complete:   opts.Complete,
@@ -340,6 +357,41 @@ func (n *Node) Refresh(ctx context.Context) error {
 	if !inFlight {
 		signal(n.kick)
 	}
+	return closed(ctx, done)
+}
+
+// Look waits for an observation that began after the call, however recent the
+// last one, and returns why the harness id couldn't be observed in it.
+func (n *Node) Look(ctx context.Context, id string) error {
+	w := n.watchOf(id)
+	if w == nil {
+		return fmt.Errorf("%w: %q", node.ErrNoHarness, id)
+	}
+	n.mu.Lock()
+	done, inFlight := n.done, n.inFlight
+	n.mu.Unlock()
+	if inFlight {
+		if err := closed(ctx, done); err != nil {
+			return err
+		}
+		n.mu.Lock()
+		done = n.done
+		n.mu.Unlock()
+	}
+	signal(n.kick)
+	if err := closed(ctx, done); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if w.health.LastError != "" {
+		return fmt.Errorf("observe %s: %s", id, w.health.LastError)
+	}
+	return nil
+}
+
+// closed waits until done is closed, or ctx ends.
+func closed(ctx context.Context, done <-chan struct{}) error {
 	select {
 	case <-done:
 		return nil
@@ -351,10 +403,23 @@ func (n *Node) Refresh(ctx context.Context) error {
 // Run observes until ctx ends: at once, then one interval after each
 // attempt ends. Attempts never overlap; a kick or a cadence change
 // reschedules the next one. It returns only after any usage refresh it
-// began has ended, and leaves the requests still open for the next node.
+// began has ended, and leaves the requests still open, and the replies on a
+// harness's queue, for the next node.
 func (n *Node) Run(ctx context.Context) error {
 	defer n.refreshes.Wait()
 	defer n.leaveRequests()
+	var following sync.WaitGroup
+	defer following.Wait()
+	n.mu.Lock()
+	observed := n.done // closed as the first attempt ends
+	n.mu.Unlock()
+	following.Go(func() { n.followReplies(ctx, observed) })
+	following.Go(func() { n.followQuits(ctx) })
+	following.Go(func() {
+		if closed(ctx, observed) == nil {
+			n.followHangups(ctx)
+		}
+	})
 	if n.served != nil {
 		var signIns sync.WaitGroup
 		defer signIns.Wait()
@@ -367,8 +432,10 @@ func (n *Node) Run(ctx context.Context) error {
 	for {
 		n.mu.Lock()
 		due := n.lastEnd.Add(n.interval())
-		if !n.lookAt.IsZero() && n.lookAt.Before(due) {
-			due = n.lookAt
+		for _, at := range []time.Time{n.lookAt, n.dueAt} {
+			if !at.IsZero() && at.Before(due) {
+				due = at
+			}
 		}
 		n.mu.Unlock()
 		timer.Reset(max(time.Until(due), 0))
@@ -414,8 +481,12 @@ func (n *Node) interval() time.Duration {
 func (n *Node) attempt(ctx context.Context) {
 	n.mu.Lock()
 	n.inFlight = true
-	if !time.Now().Before(n.lookAt) {
+	now := time.Now()
+	if !now.Before(n.lookAt) {
 		n.lookAt = time.Time{}
+	}
+	if !now.Before(n.dueAt) {
+		n.dueAt = time.Time{}
 	}
 	n.mu.Unlock()
 	// This attempt answers any pending kick; its sender waits on done.
@@ -442,6 +513,9 @@ func (n *Node) attempt(ctx context.Context) {
 	var end time.Time
 	for i, w := range n.watches {
 		w.take(looks[i])
+		if at := looks[i].obs.Due; !at.IsZero() && (n.dueAt.IsZero() || at.Before(n.dueAt)) {
+			n.dueAt = at
+		}
 		if looks[i].end.After(end) {
 			end = looks[i].end
 		}
@@ -484,9 +558,10 @@ func (w *watch) observe(ctx context.Context) look {
 }
 
 // placeRuns fills in hosting and resume arguments for the runs of every
-// successful look. A failed harness's last runs are placed alongside, so
-// their hosting and arguments aren't forgotten while it can't answer.
-// Only the observation loop calls it.
+// successful look, and takes out the Opening ones the node doesn't host. A
+// failed harness's last runs are placed alongside, so their hosting and
+// arguments aren't forgotten while it can't answer. Only the observation loop
+// calls it.
 func (n *Node) placeRuns(ctx context.Context, looks []look) {
 	var all, kept []node.Run
 	ok := false
@@ -509,6 +584,7 @@ func (n *Node) placeRuns(ctx context.Context, looks []look) {
 	for i := range looks {
 		if looks[i].err == nil {
 			all = all[copy(looks[i].obs.Runs, all):]
+			looks[i].obs.Runs = slices.DeleteFunc(looks[i].obs.Runs, func(r node.Run) bool { return r.Opening && r.RunID == "" })
 		}
 	}
 }
@@ -573,10 +649,13 @@ func (w *watch) hearExits(exits map[string]model.Exit, polled time.Time) {
 // only the poll says which runs are alive. Ended runs stay ended. Each
 // harness is judged alone.
 func (n *Node) Snapshot() node.Snapshot {
+	// Before mu, since a reply's end is written to disk under the queue's own.
+	replies := map[string][]node.ReplyEnd{}
+	n.replies.ends(replies)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := time.Now()
-	snap := node.Snapshot{Exits: map[string]model.Exit{}, Usage: n.usageAt(now), Prompts: map[string][]node.Prompt{}}
+	snap := node.Snapshot{Exits: map[string]model.Exit{}, Usage: n.usageAt(now), Prompts: map[string][]node.Prompt{}, Replies: replies}
 	for _, w := range n.watches {
 		runs, h := w.snapshot(now, n.staleAfter)
 		if w.meter != nil {

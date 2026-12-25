@@ -3,6 +3,7 @@ package codex
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestBackgroundCommands(t *testing.T) {
 // another no longer than one look for each like it.
 func TestBackgroundBesideACommandThatHangs(t *testing.T) {
 	w := newWorld(t)
-	w.a.begun = looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.begun = looks.New(nil, hangLimit, maxStuck)
 	d := w.daemon(10)
 	w.opens(d, threadN(1))
 	w.pass(time.Second)
@@ -143,6 +144,22 @@ func TestBackgroundBesideACommandThatHangs(t *testing.T) {
 		w.background("two that hang", model.WorkCounts{Shells: 2}, false)
 		w.pass(time.Second)
 	}
+}
+
+// A command that has ended runs no longer, though Codex hasn't collected it.
+func TestBackgroundOfACommandThatDied(t *testing.T) {
+	w := newWorld(t)
+	d := w.daemon(10)
+	w.opens(d, threadN(1))
+	w.pass(time.Second)
+	th := w.thread(threadN(1), "/p").turn("one").runs("a", "make")
+	c := w.begins(20, d, "make")
+	w.pass(time.Second)
+	th.returned("a").done()
+	w.background("it runs", model.WorkCounts{Shells: 1}, true)
+	c.dead = true
+	w.pass(time.Second)
+	w.background("it died", model.WorkCounts{}, false)
 }
 
 // What else Codex begins, during a turn or long after it, is no command: not one
@@ -297,6 +314,222 @@ func TestBackgroundSubagents(t *testing.T) {
 	w.pass(time.Second)
 	grandchild.aborted()
 	w.background("none left", model.WorkCounts{}, false)
+}
+
+// A TUI that runs several of your sessions, as one that a /new left in its turn,
+// shows one, and what all of them do ends with it: their turns, their commands
+// and their subagents.
+func TestBackgroundOfTheOtherSessions(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	w.pass(time.Second)
+	left := w.thread(threadN(1), "/p").turn("one").runs("a", "make")
+	w.begins(20, p, "make")
+	w.pass(time.Second)
+	w.opens(p, threadN(2))
+	w.pass(time.Second)
+	w.thread(threadN(2), "/p").turn("two").done()
+	check := func(when string, want model.WorkCounts) {
+		t.Helper()
+		runs := w.observe().Runs
+		if len(runs) != 1 || runs[0].Conversation.SessionID != threadN(2) || runs[0].Because != model.BecauseTurnDone || runs[0].Unsure {
+			t.Fatalf("%s: %+v; want the second session alone, its turn done", when, runs)
+		}
+		if r := runs[0]; r.Work != want || r.ShellLeft != want.Any() {
+			t.Errorf("%s: %+v, left %v; want %+v", when, r.Work, r.ShellLeft, want)
+		}
+		w.pass(time.Second)
+	}
+	check("the first in its turn", model.WorkCounts{Sessions: 1})
+	w.opens(p, threadN(3))
+	child := w.subagent(threadN(3), threadN(1), threadN(1)).turn("look")
+	check("with a subagent", model.WorkCounts{Subagents: 1, Sessions: 1})
+	left.returned("a").done()
+	check("its turn over, a command and the subagent going on", model.WorkCounts{Subagents: 1, Shells: 1})
+	child.done()
+	delete(w.procs, 20)
+	left.ended("make")
+	check("all over", model.WorkCounts{})
+}
+
+// A command that a subagent left running counts for the session it works for,
+// though the subagent's own turn is over: it ends with the process, as the
+// session's do. A subagent of the shared server's other session is that one's.
+func TestBackgroundOfASubagentsCommand(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		by   func(w *world) *fakeProc
+	}{
+		{"in a terminal", func(w *world) *fakeProc { return w.run(100, "codex", "--no-daemon") }},
+		{"in the daemon", func(w *world) *fakeProc { return w.daemon(100) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			p := tt.by(w)
+			w.opens(p, threadN(1))
+			w.pass(time.Second)
+			th := w.thread(threadN(1), "/p").turn("one")
+			w.pass(time.Second)
+			w.opens(p, threadN(2))
+			child := w.subagent(threadN(2), threadN(1), threadN(1)).turn("serve it").runs("a", "make serve")
+			w.begins(20, p, "make", "serve").of(threadN(2))
+			w.pass(time.Second)
+			w.opens(p, threadN(3))
+			grandchild := w.subagent(threadN(3), threadN(1), threadN(2)).turn("watch it").runs("b", "make watch")
+			w.begins(21, p, "make", "watch").of(threadN(3))
+			check := func(when string, want model.WorkCounts, left bool) {
+				t.Helper()
+				runs := w.observe().Runs
+				if len(runs) != 1 || runs[0].Work != want || runs[0].ShellLeft != left || runs[0].Unsure {
+					t.Errorf("%s: %+v; want %+v, left %v", when, runs, want, left)
+				}
+				w.pass(time.Second)
+			}
+			w.pass(time.Second)
+			check("both at work", model.WorkCounts{Subagents: 2}, false)
+			child.returned("a").done()
+			grandchild.returned("b").done()
+			th.done()
+			check("all turns over", model.WorkCounts{Shells: 2}, true)
+			delete(w.procs, 20)
+			child.ended("make serve")
+			delete(w.procs, 21)
+			grandchild.ended("make watch")
+			check("the commands too", model.WorkCounts{}, false)
+		})
+	}
+}
+
+// A look that couldn't see all that a run does says so, at the first one that
+// missed it too, whose word is still the last one's: of its process, of another
+// session's rollout, and of the run itself.
+func TestALookThatIsntSure(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	w.pass(time.Second)
+	w.thread(threadN(1), "/p").turn("one").done()
+	check := func(when string, unsure bool) {
+		t.Helper()
+		runs := w.observe().Runs
+		if len(runs) != 1 || runs[0].Unsure != unsure || runs[0].Because != model.BecauseTurnDone {
+			t.Errorf("%s: %+v; want its turn done, unsure %v", when, runs, unsure)
+		}
+		w.pass(time.Second)
+	}
+	check("alone", false)
+	w.opens(p, threadN(2))
+	w.pass(time.Second)
+	other := w.thread(threadN(2), "/p")
+	check("with another", false)
+	p.fails = errors.New("not now")
+	check("its process doesn't answer", true)
+	p.fails = nil
+	check("it does again", false)
+	if os.Getuid() != 0 {
+		other.turn("two")
+		if err := os.Chmod(w.path(threadN(2)), 0); err != nil {
+			t.Fatal(err)
+		}
+		check("the other's rollout can't be read", true)
+		check("nor again", true)
+		if err := os.Chmod(w.path(threadN(2)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		other.aborted()
+		check("it can", false)
+	}
+	delete(w.procs, 100)
+	check("missed once", true)
+}
+
+// A look is sure of a Codex that idles, whether you prompted it yet or not, so that
+// done and drop end it unasked. One that reads it as holding no thread has another
+// follow a second later, once, rather than leave it so until the next look is due.
+func TestALookIsSureOfAnIdleCodex(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	check := func(when string, unsure, again bool) {
+		t.Helper()
+		obs := w.observe()
+		if len(obs.Runs) != 1 || obs.Runs[0].Because != model.BecauseTurnDone || obs.Runs[0].Unsure != unsure || obs.Runs[0].Work.Any() {
+			t.Errorf("%s: %+v; want it idle, unsure %v", when, obs.Runs, unsure)
+		}
+		if want := w.now.Add(agreeAfter); obs.Due.Equal(want) != again || !again && !obs.Due.IsZero() {
+			t.Errorf("%s: the next look due %s; want one %s later: %v", when, obs.Due, agreeAfter, again)
+		}
+		w.pass(agreeAfter)
+	}
+	w.opens(p, threadN(1))
+	check("not prompted yet", false, false)
+	w.thread(threadN(1), "/p").turn("one").done()
+	check("its turn done", false, false)
+	w.pass(time.Hour)
+	check("an hour on", false, false)
+	w.opens(p, threadN(2))
+	check("after a /new", false, false)
+	p.closes(threadN(1))
+	check("the one it left closed", false, false)
+
+	holds := p.holds
+	p.holds = nil
+	check("holding none", true, true)
+	p.holds = holds
+	check("read again", false, false)
+	p.holds = nil
+	check("holding none again", true, true)
+	check("holding none still", true, false)
+}
+
+// One look can miss a Codex, or read one as holding no thread. It isn't sure then,
+// and what its sessions do is as the last one had it. A second that reads it as
+// holding none can say nothing of them, until a look reads them.
+func TestALookThatMissesItsThreads(t *testing.T) {
+	no := errors.New("not now")
+	for name, misses := range map[string][]func(*world, *fakeProc){
+		"it holds none": {func(_ *world, p *fakeProc) { p.holds = nil }},
+		"it isn't in the list": {
+			func(w *world, p *fakeProc) { delete(w.procs, p.pid) },
+			func(w *world, p *fakeProc) { w.procs[p.pid], p.fails = p, no },
+		},
+	} {
+		w := newWorld(t)
+		p := w.run(100, "codex", "--no-daemon")
+		w.opens(p, threadN(1))
+		w.pass(time.Second)
+		left := w.thread(threadN(1), "/p").turn("one").runs("a", "make")
+		w.begins(20, p, "make")
+		w.pass(time.Second)
+		w.opens(p, threadN(2))
+		w.pass(time.Second)
+		shown := w.thread(threadN(2), "/p").turn("two").runs("b", "sleep 60")
+		w.begins(21, p, "sleep 60")
+		w.pass(time.Second)
+		shown.returned("b").done()
+		holds := p.holds
+		check := func(when string, unsure bool, want model.WorkCounts) {
+			t.Helper()
+			runs := w.observe().Runs
+			if len(runs) != 1 || runs[0].Because != model.BecauseTurnDone || runs[0].Unsure != unsure || runs[0].Work != want || runs[0].ShellLeft != want.Any() {
+				t.Errorf("%s, %s: %+v; want its turn done, unsure %v, with %+v", name, when, runs, unsure, want)
+			}
+			w.pass(100 * time.Millisecond)
+		}
+		both := model.WorkCounts{Shells: 1, Sessions: 1}
+		check("before", false, both)
+		for i, miss := range misses {
+			miss(w, p)
+			check(fmt.Sprintf("look %d", i+1), true, both)
+		}
+		if p.holds == nil {
+			check("none still", true, model.WorkCounts{})
+		}
+		w.procs[p.pid], p.fails, p.holds = p, nil, holds
+		check("read again", false, both)
+		left.returned("a").done()
+		check("the other's turn over", false, model.WorkCounts{Shells: 2})
+	}
 }
 
 // A look goes on from the commands the last one read, and again from the

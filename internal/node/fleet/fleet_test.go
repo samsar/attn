@@ -189,7 +189,7 @@ func sameHost(a, b node.Host) bool {
 }
 
 // The snapshot adds each answering host's runs with every key (pane,
-// StartedBy, exits, prompts) and run id prefixed, Host forced to the host's
+// StartedBy, exits, prompts, replies) and run id prefixed, Host forced to the host's
 // name, fields about this Mac's terminals cleared, and runs with keys no
 // node makes dropped. The host lists its handshake's harnesses, which the
 // state uses to place its runs. Health and usage stay the local node's.
@@ -204,6 +204,7 @@ func TestSnapshot(t *testing.T) {
 		Health:  node.Health{Interval: 15 * time.Second, Harnesses: []node.HarnessHealth{{Harness: "claude", Stale: true}}},
 		Exits:   map[string]model.Exit{"pid:42:1791858000000000": model.ExitClosed, "../etc": model.ExitClosed},
 		Prompts: map[string][]node.Prompt{"pid:42:1791858000000000": {{Hash: "h1"}}},
+		Replies: map[string][]node.ReplyEnd{"pid:42:1791858000000000": {{Hash: "h1", How: node.ReplyTaken}}, "../etc": {{How: node.ReplyTaken}}},
 	})
 	box.harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "opencode"}}
 	f := fleet.New(local, self, discard)
@@ -228,6 +229,9 @@ func TestSnapshot(t *testing.T) {
 	}
 	if p := snap.Prompts["box/pid:42:1791858000000000"]; len(snap.Prompts) != 1 || len(p) != 1 || p[0].Hash != "h1" {
 		t.Errorf("prompts %v", snap.Prompts)
+	}
+	if r := snap.Replies["box/pid:42:1791858000000000"]; len(snap.Replies) != 1 || len(r) != 1 || r[0].How != node.ReplyTaken {
+		t.Errorf("replies %v", snap.Replies)
 	}
 	if snap.Health.Interval != 2*time.Second || len(snap.Usage) != 1 {
 		t.Errorf("health %+v, usage %+v: want the local node's", snap.Health, snap.Usage)

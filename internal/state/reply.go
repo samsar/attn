@@ -18,12 +18,21 @@ import (
 
 // Replies (see docs/architecture.md). A reply is typed at a hosted agent's idle
 // prompt and recorded first, so it is never typed twice; a UserPromptSubmit
-// hook confirms it.
+// hook confirms it. One for a harness that keeps a queue (model.CapQueue) goes
+// there instead, and the node, which waits for the harness to take it and takes
+// it back when it doesn't, says how it ended (node.Snapshot's Replies).
 
-// ReplyWait is how long a reply waits, from when attn pressed Enter, for Claude
-// to say it took it. Claude runs its UserPromptSubmit hooks within a second of
-// taking a prompt; the rest leaves room for your own hooks that run first.
-const ReplyWait = 15 * time.Second
+const (
+	// ReplyWait is how long a reply waits, from when attn pressed Enter, for
+	// Claude to say it took it. Claude runs its UserPromptSubmit hooks within a
+	// second of taking a prompt; the rest leaves room for your own hooks that run
+	// first.
+	ReplyWait = 15 * time.Second
+	// queuedWait is how long one on a queue waits for the node to say how it
+	// ended: past the longest the node takes, so that only a node that lost it
+	// says nothing by then.
+	queuedWait = 6 * node.QueueWait
+)
 
 // Kinds of reply refusal besides Act's, each wrapped in a *Refusal.
 var (
@@ -49,6 +58,18 @@ const (
 	whyUnreadable = "%[1]s took a prompt, but attn's hook couldn't read which from what %[1]s gave it: look in its session"
 	whyEnded      = "its process ended before %s took it"
 	whyRestarted  = "the daemon stopped as it typed it: look in its session"
+)
+
+// Why a reply put on its harness's queue, or refused there, wasn't delivered; %s
+// is the harness.
+const (
+	whyNotBegun = "its conversation hasn't begun, and %s's queue takes nothing until it has: give it its first prompt in its session"
+	whyHeld     = "you interrupted its last turn, and %s takes nothing from its queue after that until you prompt it in its session"
+	whyNotTaken = "%s didn't take it within 30s, so attn took it back"
+	whyPassed   = "%s took another prompt first, so attn took it back"
+	whyUntold   = "it isn't on %[1]s's queue, but attn's hooks didn't say that %[1]s took it: look in its session before you send it again"
+	whyStuck    = "%s hasn't taken it, and attn couldn't take it back: it may still take it, so look in its session before you send it again"
+	whyUnheard  = "attn can't tell whether %s took it: look in its session before you send it again"
 )
 
 // Begun is a reply BeginReply took: its operation and, when new, the text to
@@ -144,6 +165,8 @@ func (s *State) cantReply(a agent) string {
 		return harness.WhyNoReply(s.harnessName(harness.ID))
 	case a.run == "" || a.activity == model.ActivityEnded:
 		return "its process has ended"
+	case s.daemons(a):
+		return harness.InDaemon()
 	case a.runID == "":
 		where := "a terminal of yours"
 		if name := s.view(a).TerminalName(); name != "" {
@@ -157,12 +180,32 @@ func (s *State) cantReply(a agent) string {
 	case !s.hooked(a.rec) && s.remote(a):
 		return "attn's hooks aren't in " + harness.HooksIn + " on " + a.rec.Host + ", and they are how " + harness.Word + " says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
 	case !s.hooked(a.rec):
-		return "attn's hooks aren't installed, and they are how " + harness.Word + " says it took a reply: run attn install hooks"
+		return s.unhooked(a.rec.Harness, "a reply")
 	case s.inFlight(a.rec.ID):
 		return "a reply to it is on its way already: wait for " + harness.Word + " to take it"
+	case s.queues(harness.ID) && a.activity == model.ActivityNeedsYou && a.pending.AfterTurn:
+		// A message on the queue lands in no dialog, and is a turn of its own.
+		return ""
 	}
 	return atPrompt(a)
 }
+
+// unhooked says why attn's hooks don't tell it that harness, on this Mac, took
+// what, and what to do. Callers hold mu.
+func (s *State) unhooked(harness, what string) string {
+	h, how := s.healthOf(harness).Hooks, "they are how "+model.HarnessWord(harness)+" says it took "+what
+	switch {
+	case h.Waiting != "":
+		return model.HooksWaitingWords(harness, h.Waiting) + " (" + how + ")"
+	case h.Unsure != "":
+		return "attn's hooks are in it, but " + h.Unsure + " (" + how + ")"
+	}
+	return "attn's hooks aren't installed, and " + how + ": run attn install hooks"
+}
+
+// queues reports whether attn puts replies to agents of harness on a queue that
+// the harness keeps, rather than type them. Callers hold mu.
+func (s *State) queues(harness string) bool { return s.harnessCan(harness, model.CapQueue) }
 
 // atPrompt says why a isn't waiting at its prompt with no dialog open, or ""
 // when it is: its turn is done, or ended in an error, and it asks nothing.
@@ -206,8 +249,9 @@ func (s *State) moveReplies(from, into string) {
 	}
 }
 
-// ReplyTyped records how typing operation id went, err being Send's result:
-// sent, failed (nothing typed), or unconfirmed (maybe typed). A hook
+// ReplyTyped records how sending operation id went, err being Send's result:
+// sent, failed (nothing sent), or unconfirmed (maybe typed). One that may be on
+// its harness's queue counts as sent, since the node says how it ends. A hook
 // confirmation that arrived meanwhile stands.
 func (s *State) ReplyTyped(id string, err error, now time.Time) (model.Operation, error) {
 	s.mu.Lock()
@@ -225,7 +269,12 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 		return opView(op), nil
 	}
 	b := newBatch()
+	harness := s.harnessOf(op.AgentID)
 	switch {
+	case s.queues(harness) && (err == nil || errors.Is(err, node.ErrMaybeTyped)):
+		op.State, op.Deadline = model.OperationSent, now.Add(queuedWait)
+		s.log.Info("queued a reply", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
+		signal(s.timers)
 	case err == nil:
 		op.State, op.Deadline = model.OperationSent, now.Add(ReplyWait)
 		s.log.Info("typed a reply", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
@@ -234,8 +283,8 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 		endReply(&op, model.OperationUnconfirmed, whyMaybeTyped, now)
 		s.log.Warn("typing a reply failed partway", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
 	default:
-		endReply(&op, model.OperationFailed, whyFailed(err), now)
-		s.log.Info("a reply wasn't typed", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
+		endReply(&op, model.OperationFailed, s.whyFailed(harness, err), now)
+		s.log.Info("a reply wasn't sent", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
 	}
 	if err := s.writeReply(b, op, store.SourceYou, now); err != nil {
 		s.log.Error("record how typing a reply went", "operation", op.ID, "err", err)
@@ -244,15 +293,23 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 	return opView(op), nil
 }
 
-// whyFailed says why typing a reply was refused, with nothing typed.
-func whyFailed(err error) string {
+// whyFailed says why sending a reply to an agent of harness was refused, with
+// nothing sent. Callers hold mu.
+func (s *State) whyFailed(harness string, err error) string {
+	word := model.HarnessWord(harness)
 	switch {
+	case errors.Is(err, node.ErrNotBegun):
+		return fmt.Sprintf(whyNotBegun, word)
+	case errors.Is(err, node.ErrHeld):
+		return fmt.Sprintf(whyHeld, word)
 	case errors.Is(err, node.ErrAttached):
 		return whyAttached
 	case errors.Is(err, node.ErrNotReady):
 		return whyNotReady
 	case errors.Is(err, node.ErrNoRun):
 		return whyNoRun
+	case s.queues(harness):
+		return "attn couldn't put it on " + word + "'s queue: " + firstLine(err.Error())
 	}
 	return "attn's tmux failed: " + firstLine(err.Error())
 }
@@ -330,7 +387,8 @@ func (s *State) agentRecord(id string) (store.Agent, error) {
 }
 
 // confirm settles the replies in flight against snap's hook prompts and ended
-// runs, and reports whether any changed. Callers hold mu.
+// runs, or, for those on a harness's queue, what the node says of each, and
+// reports whether any changed. Callers hold mu.
 func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 	live := make(map[string]bool, len(s.agents))
 	for _, a := range s.agents {
@@ -340,6 +398,13 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 	for _, id := range sortedKeys(s.replies) {
 		op := s.replies[id]
 		source := store.SourceHook
+		if s.queues(s.harnessOf(op.AgentID)) {
+			if end, ok := howEnded(snap.Replies[op.RunKey], op); ok {
+				s.queuedEnded(op, end, now)
+				changed = true
+			}
+			continue
+		}
 		switch p, ok := firstPromptSince(snap.Prompts[op.RunKey], op.CreatedAt); {
 		case ok && p.Hash == op.PromptHash:
 			op.State, op.EndedAt = model.OperationDelivered, now
@@ -364,6 +429,45 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 	return changed
 }
 
+// howEnded returns how op, on a queue, ended, once ends has it: its run's first
+// with its words since op was made.
+func howEnded(ends []node.ReplyEnd, op store.Operation) (node.ReplyEnd, bool) {
+	for _, e := range ends {
+		if e.Hash == op.PromptHash && !e.At.Before(op.CreatedAt) {
+			return e, true
+		}
+	}
+	return node.ReplyEnd{}, false
+}
+
+// queuedEnded records that op, on its harness's queue, ended as end says: one
+// taken, when it was, which a restart goes by (saveEnded). Callers hold mu.
+func (s *State) queuedEnded(op store.Operation, end node.ReplyEnd, now time.Time) {
+	source := store.SourcePoll
+	switch end.How {
+	case node.ReplyTaken:
+		source = store.SourceHook
+		op.State, op.EndedAt = model.OperationDelivered, now
+		if !end.TakenAt.IsZero() {
+			op.EndedAt = stamp(end.TakenAt)
+		}
+	case node.ReplyNotTaken:
+		endReply(&op, model.OperationFailed, s.whyReply(whyNotTaken, op), now)
+	case node.ReplyPassed:
+		endReply(&op, model.OperationFailed, s.whyReply(whyPassed, op), now)
+	case node.ReplyUntold:
+		endReply(&op, model.OperationUnconfirmed, s.whyReply(whyUntold, op), now)
+	case node.ReplyStuck:
+		endReply(&op, model.OperationUnconfirmed, s.whyReply(whyStuck, op), now)
+	default:
+		endReply(&op, model.OperationUnconfirmed, s.whyReply(whyUnheard, op), now)
+	}
+	s.logOutcome(op)
+	if err := s.writeReply(newBatch(), op, source, now); err != nil {
+		s.log.Error("record how a reply ended", "operation", op.ID, "err", err)
+	}
+}
+
 // firstPromptSince returns the first of prompts submitted at or after since.
 func firstPromptSince(prompts []node.Prompt, since time.Time) (node.Prompt, bool) {
 	for _, p := range prompts {
@@ -380,7 +484,7 @@ func (s *State) logOutcome(op store.Operation) {
 		s.log.Info(s.wordOf(op.AgentID)+" took a reply", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
 		return
 	}
-	s.log.Warn("a reply wasn't confirmed", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "why", op.Detail)
+	s.log.Warn("a reply wasn't delivered", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "why", op.Detail)
 }
 
 // expireReplies ends as unconfirmed the replies whose wait is over. It waits
@@ -401,7 +505,10 @@ func (s *State) expireReplies(now time.Time) bool {
 			continue
 		}
 		why := whyTimedOut
-		if op.Command {
+		switch {
+		case s.queues(s.harnessOf(op.AgentID)):
+			why = whyUnheard
+		case op.Command:
 			why = whyCommand
 		}
 		endReply(&op, model.OperationUnconfirmed, s.whyReply(why, op), now)
@@ -428,11 +535,16 @@ func (s *State) nextReplyDeadline() time.Time {
 
 // recoverReplies takes up a previous daemon's replies: a sent one waits on,
 // since spooled hooks may confirm it; one being typed becomes unconfirmed and
-// is never retyped. Callers hold mu, or own s alone.
+// is never retyped. One for a queue waits for what the node knows of it, sent or
+// not, and is never queued again. Callers hold mu, or own s alone.
 func (s *State) recoverReplies(open []store.Operation, now time.Time) error {
 	for _, op := range open {
 		switch {
 		case op.Kind != model.OperationReply:
+			continue
+		case s.queues(s.harnessOf(op.AgentID)):
+			op.State, op.Deadline = model.OperationSent, now.Add(queuedWait)
+			s.replies[op.ID] = op
 			continue
 		case op.State == model.OperationSent:
 			s.replies[op.ID] = op

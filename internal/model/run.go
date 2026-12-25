@@ -1,6 +1,9 @@
 package model
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // RunRequest is POST /v1/runs: start Harness (the default when empty) on
 // Host (this Mac when empty) in the absolute directory Dir, with Args after
@@ -82,9 +85,15 @@ type HarnessFacts struct {
 	// Watched: attn shows those of its sessions that you start on this Mac, and
 	// starts none itself yet, here or on a host.
 	Watched bool
+	// LocalOnly: attn starts and shows its agents on this Mac, and none on a host
+	// yet.
+	LocalOnly bool
 	// Unplaced: nothing says which terminal shows a session its server runs, so
 	// attn names one only where it can be no other.
 	Unplaced bool
+	// Queues: it keeps a queue of messages for each conversation, where attn puts
+	// a reply for it to take, rather than type it at its prompt.
+	Queues bool
 	// Accounts: it works through whatever accounts you connect to it, and may
 	// have a model to run with none. Any other has one sign-in, and runs nothing
 	// signed out, which a doctor calls a failure.
@@ -116,6 +125,10 @@ func InstallWords(id string) string {
 	return words
 }
 
+// OnHosts reports whether attn has the harness's agents on a host too, rather
+// than on this Mac alone.
+func (f HarnessFacts) OnHosts() bool { return !f.Watched && !f.LocalOnly }
+
 // WatchedWords says why attn starts no agent of harness id, one it only
 // watches; "" for one it starts.
 func WatchedWords(id string) string {
@@ -124,6 +137,16 @@ func WatchedWords(id string) string {
 		return ""
 	}
 	return "attn doesn't start " + w.Word + " yet; run " + w.Command + " in a terminal, and it is on the board"
+}
+
+// LocalOnlyWords says why attn starts no agent of harness id on a host, one it
+// starts on this Mac alone; "" for any other.
+func LocalOnlyWords(id string) string {
+	w := HarnessWordsOf(id)
+	if !w.Facts.LocalOnly {
+		return ""
+	}
+	return "attn doesn't start " + w.Word + " on a host yet"
 }
 
 // HooksHeldWords says that attn puts no hooks in harness id yet, and what it
@@ -158,16 +181,19 @@ func (r RunRequest) NewCommand() string {
 	return strings.Join(words, " ")
 }
 
-// Command is the shell command that does r by hand in a terminal, with the
-// command of r's harness (Claude's where it names none). For a harness whose
-// command attn doesn't know it is the cd alone.
+// Command is the shell command that does r by hand in a terminal, as attn
+// would, with the command of r's harness (Claude's where it names none). For a
+// harness whose command attn doesn't know it is the cd alone.
 func (r RunRequest) Command() string {
-	cd, command := "cd "+shellQuote(r.Dir), HarnessWordsOf(r.Harness).Command
-	if command == "" {
+	cd, h := "cd "+shellQuote(r.Dir), HarnessWordsOf(r.Harness)
+	if h.Command == "" {
 		return cd
 	}
-	words := make([]string, 0, 1+len(r.Args))
-	words = append(words, command)
+	words := make([]string, 0, 2+len(r.Args))
+	words = append(words, h.Command)
+	if h.Alone != "" && !slices.Contains(r.Args, h.Alone) {
+		words = append(words, h.Alone)
+	}
 	for _, a := range r.Args {
 		words = append(words, shellQuote(a))
 	}

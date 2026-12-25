@@ -192,6 +192,22 @@ func TestRestartStartsOrFails(t *testing.T) {
 	}
 }
 
+// A turn begun since the last look is found before a restart ends anything: it
+// waits for it.
+func TestRestartLooksAgainBeforeItEnds(t *testing.T) {
+	f, r := restartFixture(t)
+	_, op := f.restartAgent(t, r, "k-r8", false)
+	busy := r
+	busy.Activity, busy.Because = model.ActivityRunning, ""
+	f.node.mu.Lock()
+	f.node.sees = []node.Run{busy}
+	f.node.mu.Unlock()
+	f.takeRestartSteps(t.Context())
+	if got, _ := f.srv.opts.State.Operation(op.ID); got.State != model.OperationWaiting || len(f.node.Restarts()) != 0 {
+		t.Errorf("at work since: %+v, restarted %+v; want it waiting", got, f.node.Restarts())
+	}
+}
+
 // A restart that didn't start fails with the node's words: the new Claude
 // exiting, with the command that shows why; the run gone or another process
 // in it, nothing ended; no runtime; tmux failing.
@@ -338,6 +354,45 @@ func TestRestartOutlivedItsRun(t *testing.T) {
 	}
 	if logs := f.log.String(); !strings.Contains(logs, `"cause":"not_exited"`) {
 		t.Errorf("the log:\n%s", logs)
+	}
+}
+
+// A restart whose hangup attn's tmux didn't answer isn't failed: once the old
+// process has gone after all, with the new one having given up, attn starts the
+// agent's session again, in a run of its own.
+func TestRestartHungUpLate(t *testing.T) {
+	f, r := restartFixture(t)
+	if code, _ := f.restartAgent(t, r, "k-r1", false); code != http.StatusCreated {
+		t.Fatalf("POST restart: %d", code)
+	}
+	f.node.restart = func(context.Context, node.RestartSpec) (node.Started, error) {
+		return node.Started{}, fmt.Errorf("%w: timed out after 5s", node.ErrMaybeHungUp)
+	}
+	f.takeRestartSteps(t.Context())
+	f.srv.recover(t.Context())
+	if op, _ := f.srv.opts.State.Operation(operationID(t, "k-r1")); op.State != model.OperationStarting || len(f.node.Starts()) != 0 {
+		t.Errorf("no answer to its hangup: %+v, started %+v; want it starting still", op, f.node.Starts())
+	}
+
+	f.node.mu.Lock()
+	f.node.hosting = node.Hosting{Server: server1}
+	f.node.mu.Unlock()
+	f.node.set()
+	f.srv.Sync()
+	f.srv.recover(t.Context())
+	if op, _ := f.srv.opts.State.Operation(operationID(t, "k-r1")); op.State != model.OperationFailed || !strings.Contains(op.Detail, "which ended later: attn resumes it") {
+		t.Errorf("once it was hung up: %+v", op)
+	}
+	starts := f.node.Starts()
+	if len(starts) != 1 || starts[0].ID == f.node.Restarts()[0].ID || starts[0].Resume != f.node.Restarts()[0].Resume || starts[0].Resume == "" {
+		t.Fatalf("started %+v; want its session resumed once", starts)
+	}
+	again := r
+	again.Key, again.PID, again.RunID, again.Version = "pid:21:21", 21, starts[0].ID, "2.1.301"
+	f.node.set(again)
+	f.srv.Sync()
+	if a := f.agentOf(t, r.Key); a.State != model.StateNeedsYou || a.PID != 21 || a.Intent != model.IntentActive {
+		t.Errorf("after: %+v", a)
 	}
 }
 

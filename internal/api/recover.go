@@ -128,7 +128,7 @@ func (s *Server) recoverOn(ctx context.Context, host string) {
 		judged, ok = s.judgeHosting(ctx, host, n)
 	}
 	if ok {
-		s.forgetUnstopped()
+		s.forgetStops()
 	}
 	if !ok || !judged.Idle {
 		return
@@ -168,32 +168,38 @@ func (s *Server) startLock(host string) *sync.RWMutex {
 }
 
 // stop stops runs that should not run: those of resumes skipped as they
-// started, and those whose Claude you had attn end. A run that won't stop
-// (tmux refused or didn't answer) is retried at every poll until it does, or
-// until it ends some other way (forgetUnstopped), logged once each way. The
-// state's log says why each is stopped.
+// started, and those whose Claude you had attn end. One that takes its time to
+// quit (harness.Quits) is asked of again at every poll meanwhile, and so is one
+// that won't stop (tmux refused or didn't answer), until it ends (forgetStops).
+// Each is logged once, and as it changes from the one to the other. The state's
+// log says why each is stopped.
 func (s *Server) stop(ctx context.Context, runs []string) {
 	for _, run := range runs {
+		failed, asked := s.stops[run]
 		err := s.opts.Node.Stop(ctx, run)
+		if err != nil && ctx.Err() != nil {
+			return
+		}
+		s.stops[run] = err != nil
 		switch {
-		case err == nil:
-			delete(s.unstopped, run)
-			s.log.Info("stopped a run attn ends", "run", run)
-		case ctx.Err() != nil:
-		case !s.unstopped[run]:
-			s.unstopped[run] = true
+		case err == nil && (failed || !asked):
+			s.log.Info("ending a run in attn's tmux", "run", run)
+		case err != nil && !failed:
 			s.log.Warn("can't stop a run attn ends; trying again at every poll until it stops", "run", run, "err", err)
 		}
 	}
 }
 
-// forgetUnstopped forgets each run logged as won't-stop that attn no longer
-// stops because its record ended some other way (its server seen gone, say),
-// logging that once.
-func (s *Server) forgetUnstopped() {
-	for run := range s.unstopped {
-		if !s.opts.State.Stopping(run) {
-			delete(s.unstopped, run)
+// forgetStops forgets each run that attn no longer stops, its record having
+// ended, and logs one that ended some other way than by a stop, each of which
+// failed (its server seen gone, say).
+func (s *Server) forgetStops() {
+	for run, failed := range s.stops {
+		if s.opts.State.Stopping(run) {
+			continue
+		}
+		delete(s.stops, run)
+		if failed {
 			s.log.Info("no longer stopping a run attn ends: it ended", "run", run)
 		}
 	}

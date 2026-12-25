@@ -74,6 +74,26 @@ func TestReply(t *testing.T) {
 	}
 }
 
+// What attn reply prints of a reply to a harness that keeps a queue.
+func TestReplyThroughAQueue(t *testing.T) {
+	for ended, want := range map[model.OperationState]string{
+		model.OperationDelivered:   "a-1  ✓ delivered  Codex took the reply (o-1)\n",
+		model.OperationFailed:      "a-1  ✖ not delivered  why (o-1)\n",
+		model.OperationUnconfirmed: "a-1  ✖ not confirmed  why (o-1)\n",
+		model.OperationSent:        "a-1  … still waiting for Codex (o-1): attn agent events a-1 says how it ends\n",
+	} {
+		op := model.Operation{ID: "o-1", Agent: "a-1", State: ended}
+		if ended == model.OperationFailed || ended == model.OperationUnconfirmed {
+			op.Detail = "why"
+		}
+		var out strings.Builder
+		printReply(&out, op, model.HarnessWordsOf(model.HarnessCodex))
+		if out.String() != want {
+			t.Errorf("%s: printed %q, want %q", ended, out.String(), want)
+		}
+	}
+}
+
 // What attn reply refuses, before reaching the daemon and from it, and a
 // reply refused or failed partway: exit 1, saying why.
 func TestReplyRefused(t *testing.T) {
@@ -173,7 +193,7 @@ func TestReplyStillWaiting(t *testing.T) {
 		t.Fatalf("followReply = %+v, %v; want it as it was", op, err)
 	}
 	var out strings.Builder
-	printReply(&out, op, "Claude")
+	printReply(&out, op, model.HarnessWordsOf(model.HarnessClaude))
 	if want := "a-000000000001  … still waiting for Claude (o-0123456789ab): attn agent events a-000000000001 says how it ends\n"; out.String() != want {
 		t.Errorf("printed %q, want %q", out.String(), want)
 	}

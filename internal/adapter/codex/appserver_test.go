@@ -44,9 +44,18 @@ func fakeAppServer(mode string) int {
 		return 67
 	}
 	in := bufio.NewScanner(os.Stdin)
+	experimental := false
 	for in.Scan() {
 		switch line := in.Text(); {
+		case strings.Contains(line, `"thread/queue/`):
+			if err := answerOfQueue(mode, line, experimental); err != nil {
+				return 68
+			}
 		case strings.Contains(line, `"initialize"`):
+			if mode == "exits at hello" {
+				return 1
+			}
+			experimental = strings.Contains(line, `"capabilities":{"experimentalApi":true}`)
 			fmt.Printf(`{"id":1,"result":{"codexHome":%q}}`+"\n", os.Getenv("CODEX_HOME"))
 			fmt.Println(`{"method":"account/updated","params":{"id":2,"email":"PLANTED"}}`)
 			fmt.Println(`{"id":2,"method":"a/request/of/its/own","params":{}}`)
@@ -253,11 +262,38 @@ func (b *brokenPipe) Close() error            { b.closed = true; return nil }
 
 // What can't be asked is an error, whatever came before.
 func TestExchangeWithoutAnAnswer(t *testing.T) {
-	a, err := exchange(&brokenPipe{}, strings.NewReader("{\"id\":1}\nnot JSON\n"), "")
-	if a != nil || !errors.Is(err, io.ErrClosedPipe) {
-		t.Errorf("exchange = %+v, %v", a, err)
+	a, sent, err := exchange(&brokenPipe{}, strings.NewReader("{\"id\":1}\nnot JSON\n"), "", "")
+	if a != nil || !sent || !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("exchange = %+v, sent %t, %v", a, sent, err)
 	}
-	if a, err = exchange(&brokenPipe{}, strings.NewReader(strings.Repeat("x", 2*maxAnswer)), ""); a != nil || !errors.Is(err, bufio.ErrTooLong) {
-		t.Errorf("a line without end: %+v, %v", a, err)
+	if a, sent, err = exchange(&brokenPipe{}, strings.NewReader(strings.Repeat("x", 2*maxAnswer)), "", ""); a != nil || sent || !errors.Is(err, bufio.ErrTooLong) {
+		t.Errorf("a line without end: %+v, sent %t, %v", a, sent, err)
+	}
+}
+
+type written struct{ strings.Builder }
+
+func (*written) Close() error { return nil }
+
+// Nothing is asked until the app-server has answered hello, so one that never
+// did can't have done what it was to be asked.
+func TestExchangeAsksOnceGreeted(t *testing.T) {
+	for _, tt := range []struct {
+		out, in string
+		sent    bool
+		answer  int
+	}{
+		{"", "hello", false, 0},
+		{`{"method":"a/notification"}`, "hello", false, 0},
+		{`{"id":2,"result":{}}`, "hello", false, 0},
+		{`{"id":1,"error":{"code":-32600}}`, "hello", false, helloID},
+		{`{"id":1,"result":{}}`, "hello asked", true, 0},
+		{`{"id":1,"result":{}}` + "\n" + `{"id":2,"result":{}}`, "hello asked", true, askID},
+	} {
+		var in written
+		a, sent, err := exchange(&in, strings.NewReader(tt.out), "hello", " asked")
+		if err != nil || sent != tt.sent || in.String() != tt.in || (a == nil) != (tt.answer == 0) || a != nil && a.ID != tt.answer {
+			t.Errorf("%s: %+v, sent %t, wrote %q, %v", tt.out, a, sent, in.String(), err)
+		}
 	}
 }

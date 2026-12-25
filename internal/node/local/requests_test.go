@@ -325,6 +325,47 @@ func TestATurnsEndThatSaysNothingOfWhatItLeft(t *testing.T) {
 	})
 }
 
+// A look that a harness is due and the one that a turn's end asks for don't take
+// each other's place, whichever was asked for first and whichever comes first.
+func TestATurnsEndAsAHarnessIsDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		obs := &fakeObserver{}
+		p := &plugin{runs: []node.Run{pluginRun("s1", model.ActivityRunning, "", t0)}}
+		n := startBeside(t, obs, holder{p}, Options{})
+		looks := func(what string, after time.Duration, want int) {
+			t.Helper()
+			before := p.callCount()
+			time.Sleep(after)
+			synctest.Wait()
+			if got := p.callCount() - before; got != want {
+				t.Errorf("%s: %d looks, want %d", what, got, want)
+			}
+		}
+		due := func(at time.Time) { // by a look now
+			obs.mu.Lock()
+			obs.due = at
+			obs.mu.Unlock()
+			signal(n.kick)
+			synctest.Wait()
+			obs.mu.Lock()
+			obs.due = time.Time{}
+			obs.mu.Unlock()
+		}
+
+		n.Ingest(said{0, "over", "", ""}.in(t0, "s1"))
+		due(time.Now().Add(recordLag / 2))
+		looks("as the harness is due", recordLag/2, 1)
+		looks("once the turn's end is recorded", recordLag/2, 1)
+		looks("until its own time", idleInterval-time.Millisecond, 0)
+
+		due(time.Now().Add(recordLag / 2))
+		n.Ingest(said{20, "over", "", ""}.in(t0, "s1"))
+		looks("as the harness is due, a turn ended since", recordLag/2, 1)
+		looks("once that turn's end is recorded", recordLag/2, 1)
+	})
+}
+
 // Nor does it bring back a question the last look had, once a hook has told that
 // the run goes on.
 func TestATurnsEndAfterYouAnswered(t *testing.T) {

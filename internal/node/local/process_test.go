@@ -19,7 +19,7 @@ import (
 )
 
 // fakeProcesses is a process table the test sets. A signal sent to a
-// process ends it at once unless it lingers.
+// process ends it at once unless it lingers, which only SIGKILL ends.
 type fakeProcesses struct {
 	mu      sync.Mutex
 	procs   []platform.Proc
@@ -30,6 +30,8 @@ type fakeProcesses struct {
 	lists   int
 	sent    []signalled
 	lingers map[int]bool
+	// denied are the pids that no signal reaches.
+	denied map[int]bool
 	// readErrs fails reading a process's args or env while it still
 	// exists; blinds hides a pid's start once signalled, until it exits.
 	readErrs map[int]error
@@ -39,6 +41,15 @@ type fakeProcesses struct {
 	// moved and clockErr are what ClockMoved returns.
 	moved    time.Duration
 	clockErr error
+	// listErr fails List, when set.
+	listErr error
+}
+
+// fail sets what List fails with.
+func (f *fakeProcesses) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 type signalled struct {
@@ -78,7 +89,9 @@ func (f *fakeProcesses) Signal(pid int, sig syscall.Signal) error {
 	switch {
 	case i < 0:
 		return platform.ErrNoProcess
-	case !f.lingers[pid]:
+	case f.denied[pid]:
+		return platform.ErrNotPermitted
+	case !f.lingers[pid] || sig == syscall.SIGKILL:
 		f.procs = slices.Delete(f.procs, i, i+1)
 	case f.blinds[pid]:
 		f.errs[pid] = errors.New("sysctl: resource temporarily unavailable")
@@ -108,6 +121,9 @@ func (f *fakeProcesses) signals() []signalled {
 func (f *fakeProcesses) List() ([]platform.Proc, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	f.lists++
 	return slices.Clone(f.procs), nil
 }

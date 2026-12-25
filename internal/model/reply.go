@@ -15,8 +15,8 @@ import (
 // Claude truncates a paste in its prompt to its ends.
 const MaxReplyBytes = 8 << 10
 
-// ReplyRequest is POST /v1/agents/{id}/replies: Text to type at the
-// agent's prompt, for the agent's Turn as it was when you began.
+// ReplyRequest is POST /v1/agents/{id}/replies: Text to send the agent, as a
+// prompt of yours, for the agent's Turn as it was when you began.
 type ReplyRequest struct {
 	Text string `json:"text"`
 	Turn string `json:"turn"`
@@ -54,7 +54,8 @@ func CheckReplyText(text string) error {
 
 // CheckReply says why normalized text can't be a reply to an agent of
 // harness. Control characters other than tabs and line breaks are refused
-// because they would reach it as keys.
+// because they would reach it as keys. One that takes replies from its queue
+// reads no commands there.
 func CheckReply(text, harness string) error {
 	w := HarnessWordsOf(harness)
 	switch err := CheckReplyText(text); {
@@ -62,6 +63,10 @@ func CheckReply(text, harness string) error {
 		return err
 	case holdsKeys(text) && w.NoReply != "":
 		return notReply{w.WhyNoReply(w.Word)}
+	case w.Facts.Queues && IsCommand(text):
+		return notReply{"it begins with ! or /, and " + w.Word + "'s queue takes words, not commands: give it the command in its session"}
+	case holdsKeys(text) && w.Facts.Queues:
+		return notReply{"it holds a control character, which attn puts on no queue"}
 	case holdsKeys(text):
 		return notReply{"it holds a control character, which would reach " + w.Word + " as a key"}
 	}
@@ -96,7 +101,7 @@ func IsCommand(text string) bool {
 }
 
 // PromptHash matches a prompt without keeping it: attn's hook sends it for
-// each prompt Claude submits, confirming a typed reply with the same hash.
+// each prompt a harness takes, confirming a reply with the same hash.
 // It hashes the words alone so Claude's own normalization changes nothing:
 // whitespace runs collapse, ends are trimmed, and the invisible characters
 // Claude strips (format characters, variation selectors) are dropped.
@@ -124,10 +129,9 @@ func PromptHash(text string) string {
 // UserPromptSubmit's prompt: Claude took a prompt, but which is unknown.
 const PromptUnreadable = "unreadable"
 
-// Operation kinds: a reply typed at a hosted agent's prompt, a
-// conversation resumed in attn's runtime, a hosted Claude restarted onto
-// the installed version, and a session you started moved into attn's
-// runtime.
+// Operation kinds: a reply sent to a hosted agent, a conversation resumed in
+// attn's runtime, a hosted Claude restarted onto the installed version, and a
+// session you started moved into attn's runtime.
 const (
 	OperationReply   = "reply"
 	OperationResume  = "resume"
@@ -139,18 +143,19 @@ const (
 type OperationState string
 
 const (
-	// OperationTyping: attn is typing the reply.
+	// OperationTyping: attn is typing the reply, or putting it on its
+	// harness's queue.
 	OperationTyping OperationState = "typing"
-	// OperationSent: typed and Enter pressed; waiting for Claude to
-	// confirm it.
+	// OperationSent: typed and Enter pressed, or on the queue; waiting for the
+	// harness to take it.
 	OperationSent OperationState = "sent"
 	// OperationDelivered: its UserPromptSubmit matched.
 	OperationDelivered OperationState = "delivered"
-	// OperationUnconfirmed: it may have been typed, but Claude never
-	// confirmed it. attn never types it again.
+	// OperationUnconfirmed: it may have been taken, but nothing confirmed it.
+	// attn never sends it again.
 	OperationUnconfirmed OperationState = "unconfirmed"
-	// OperationFailed: nothing was typed, or a resume didn't start; Detail
-	// says why.
+	// OperationFailed: nothing was typed, attn took the reply back off the
+	// queue, or a resume didn't start; Detail says why.
 	OperationFailed OperationState = "failed"
 	// OperationStarting: a resume is starting; a restart is ending its
 	// Claude and resuming; a move is resuming in attn's runtime after its
@@ -211,7 +216,7 @@ type Operation struct {
 	From      *RunPlace `json:"from,omitempty"`
 	To        *RunPlace `json:"to,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
-	// Deadline is when attn stops waiting for Claude to confirm a sent
+	// Deadline is when attn stops waiting to hear what became of a sent
 	// reply, or for a restart's save to end.
 	Deadline time.Time `json:"deadline,omitzero"`
 	EndedAt  time.Time `json:"ended_at,omitzero"`

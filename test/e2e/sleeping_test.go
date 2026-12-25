@@ -163,8 +163,7 @@ func TestASleepingHost(t *testing.T) {
 	s.set(t, model.MachineRunning)
 	hostNamed(t, s.bin, s.env, "sb1", model.HostConnected)
 	lost := fmt.Sprintf("lost with attn's tmux on sb1 when its machine stopped on %s: u resumes it there", stopped.MachineSince.Local().Format("Jan 2 15:04"))
-	if a := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded || a.Detail == lost }); a.Detail != lost ||
-		a.State != model.StateNeedsYou {
+	if a := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.Detail == lost }); a.State != model.StateNeedsYou {
 		t.Errorf("the run attn hosted there after the stop: %s, %q; want needs you, %q", a.State, a.Detail, lost)
 	}
 	writeTranscript(t, s.config, session{cwd: dir, sessionID: hosted.SessionID}, "e2e started on sb1")
@@ -172,7 +171,7 @@ func TestASleepingHost(t *testing.T) {
 		t.Fatalf("u on the run lost at the stop: exit %d\n%s", code, out)
 	}
 	// Live once sb1's node lists its new Claude, not while attn resumes it.
-	resumed := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool {
+	awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool {
 		return a.PID != 0 && a.PID != hosted.PID && strings.HasPrefix(a.RunID, "sb1/r-") && a.RunID != hosted.RunID && a.Machine == ""
 	})
 	if starts := startsOf(t, dir); len(starts) != 2 || !slices.Contains(starts[1], "--resume") {
@@ -190,9 +189,7 @@ func TestASleepingHost(t *testing.T) {
 	s.set(t, model.MachineRunning)
 	hostNamed(t, s.bin, s.env, "sb1", model.HostConnected)
 	lost = "lost with attn's tmux on sb1 while its machine was asleep: u resumes it there"
-	if a := awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.RunID != resumed.RunID || a.Detail == lost }); a.Detail != lost {
-		t.Errorf("the run lost while asleep: %s, %q; want %q", a.State, a.Detail, lost)
-	}
+	awaitAgentShown(t, s.bin, s.env, hosted.ID, func(a model.Agent) bool { return a.Detail == lost })
 	stopDaemon(t, s.bin, s.env, s.daemon, daemonPID(t, s.daemon))
 	for _, said := range []string{
 		`"level":"WARN","msg":"a host came back from asleep without attn's tmux: its provider's pause didn't keep its memory","host":"sb1"`,

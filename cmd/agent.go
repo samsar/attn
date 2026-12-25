@@ -55,15 +55,15 @@ func newAgentCmd(d deps) *cobra.Command {
                                      lives; once it has ended, resumes
                                      its conversation in attn's tmux
                                      (claude --resume, opencode
-                                     --session), starts it again there
-                                     if its conversation never began,
-                                     or, where attn can't, says how to
-                                     pick it up
+                                     --session, codex resume), starts it
+                                     again there if its conversation never
+                                     began, or, where attn can't, says how
+                                     to pick it up
   done <id>, drop <id>               it leaves the board; for one attn
                                      started (attn new), attn ends its
-                                     Claude or OpenCode, which resume
-                                     picks up later: at once while it
-                                     waits at its prompt; while it
+                                     Claude, OpenCode or Codex, which
+                                     resume picks up later: at once while
+                                     it waits at its prompt; while it
                                      works, only with --end (which stops
                                      an OpenCode turn first), or
                                      --keep-running to leave it running;

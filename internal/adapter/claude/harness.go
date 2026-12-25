@@ -182,7 +182,7 @@ func (*Adapter) Refuses([]string) string { return "" }
 // only while it shows.
 func (*Adapter) Restarts() {}
 
-func (*Adapter) Moves() {}
+func (*Adapter) Moves([]string) string { return "" }
 
 func (*Adapter) Replies() {}
 

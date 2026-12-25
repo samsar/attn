@@ -70,6 +70,8 @@ func (h Home) Config() string        { return filepath.Join(h.Path, "config.yaml
 func (h Home) BackupsDir() string    { return filepath.Join(h.Path, "backups") }
 func (h Home) SpoolDir() string      { return filepath.Join(h.Path, "spool") }
 func (h Home) HookSpool() string     { return filepath.Join(h.SpoolDir(), "hooks.jsonl") }
+func (h Home) QueuedReplies() string { return filepath.Join(h.Path, "replies.json") }
+func (h Home) Hangups() string       { return filepath.Join(h.Path, "hangups.json") }
 func (h Home) marker() string        { return filepath.Join(h.Path, markerName) }
 
 // Tmux is the directory of attn's own tmux server: its socket, its

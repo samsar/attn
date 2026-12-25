@@ -15,21 +15,23 @@ const (
 	// maxReplyBody caps a reply's request: its text (at most
 	// model.MaxReplyBytes) escaped as JSON, and its turn.
 	maxReplyBody = 64 << 10
-	// typeTimeout bounds typing a reply: a few tmux commands and a tenth of a
-	// second, within the client's own request timeout.
+	// typeTimeout bounds typing a reply, a few tmux commands and a tenth of a
+	// second, or putting it on its harness's queue, one question to the harness:
+	// within the client's own request timeout.
 	typeTimeout = 8 * time.Second
 	// maxOperationWait caps how long a read of an operation waits for it to end;
-	// a reply waits state.ReplyWait for Claude.
+	// a reply waits state.ReplyWait for Claude, longer on a queue.
 	maxOperationWait = 20
 )
 
-// reply types a reply at the prompt of a hosted agent, as an operation. A
+// reply sends a reply to a hosted agent (the node types it at the agent's
+// prompt, or puts it on its harness's queue), as an operation. A
 // reply the agent can't take now, or a malformed one, is refused before
 // anything is recorded: 409 cant-reply or moved-on, or 400. Otherwise it is
-// recorded, typed, and answered 201 with its operation: sent (waiting for
-// Claude to take it), or failed or unconfirmed when typing went wrong. The
+// recorded, sent, and answered 201 with its operation: sent (waiting for the
+// harness to take it), or failed or unconfirmed when that went wrong. The
 // Idempotency-Key header is required: a request under an already taken key
-// gets 200 with that operation as it is now, typing nothing.
+// gets 200 with that operation as it is now, sending nothing.
 func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	if !idempotencyKey.MatchString(key) {

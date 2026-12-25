@@ -11,6 +11,8 @@ func TestRunRequestCommand(t *testing.T) {
 	}{
 		{RunRequest{Dir: "/Users/test/my proj", Args: []string{"--resume", "s-1"}}, "cd '/Users/test/my proj' && claude --resume s-1"},
 		{RunRequest{Harness: HarnessOpenCode, Dir: "/Users/test/proj", Args: []string{"--session", "ses_a"}}, "cd /Users/test/proj && opencode --session ses_a"},
+		{RunRequest{Harness: HarnessCodex, Dir: "/Users/test/proj", Args: []string{"-m", "gpt"}}, "cd /Users/test/proj && codex --no-daemon -m gpt"},
+		{RunRequest{Harness: HarnessCodex, Dir: "/Users/test/proj", Args: []string{"--no-daemon"}}, "cd /Users/test/proj && codex --no-daemon"},
 	} {
 		if got := tt.r.Command(); got != tt.want {
 			t.Errorf("Command() = %q, want %q", got, tt.want)

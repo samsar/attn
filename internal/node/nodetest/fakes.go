@@ -247,6 +247,10 @@ type fakeRuntime struct {
 	mu       sync.Mutex
 	sessions []tmux.Session
 	nextPID  int
+	// quits are the runs that quit on ctrl+c, on the first, and killed those
+	// that got a hangup.
+	quits  map[string]bool
+	killed []string
 	// exits makes a created run exit at once, leaving no session.
 	exits bool
 	// sendErr is how typing into each run fails, by run id.
@@ -259,7 +263,7 @@ type fakeRuntime struct {
 
 func newRuntime(procs *fakeProcesses) *fakeRuntime {
 	procs.add(fakeServer.PID, fakeServer.Started, 1, "tmux")
-	return &fakeRuntime{procs: procs, nextPID: 5000, sendErr: map[string]error{}}
+	return &fakeRuntime{procs: procs, nextPID: 5000, quits: map[string]bool{}, sendErr: map[string]error{}}
 }
 
 // Create starts a session with a new process for spec's run, unless one
@@ -273,6 +277,7 @@ func (r *fakeRuntime) Create(_ context.Context, spec tmux.Spec) (tmux.Host, erro
 	r.nextPID++
 	r.procs.add(r.nextPID, time.UnixMicro(time.Now().UnixMicro()), fakeServer.PID, "fake")
 	r.sessions = append(r.sessions, tmux.Session{ID: spec.ID, PID: r.nextPID})
+	r.quits[spec.ID] = spec.Quits
 	return fakeServer, nil
 }
 
@@ -312,9 +317,34 @@ func (r *fakeRuntime) Send(_ context.Context, id, text string) error {
 func (r *fakeRuntime) Kill(_ context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sessions = slices.DeleteFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id })
+	r.end(id)
+	r.killed = append(r.killed, id)
 	return nil
 }
+
+// end ends run id's session and reports whether it was there. Callers hold mu.
+func (r *fakeRuntime) end(id string) bool {
+	n := len(r.sessions)
+	r.sessions = slices.DeleteFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id })
+	return len(r.sessions) < n
+}
+
+func (r *fakeRuntime) Ending(_ context.Context, id string) (tmux.Ending, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return tmux.Ending{Host: fakeServer, Quits: r.quits[id]}, nil
+}
+
+func (r *fakeRuntime) Interrupt(_ context.Context, id string, _ int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.end(id) {
+		return tmux.ErrNoSession
+	}
+	return nil
+}
+
+func (*fakeRuntime) HangUp(context.Context, string, int) error { return tmux.ErrNoSession }
 
 // EndIdle ends the server once it hosts nothing.
 func (r *fakeRuntime) EndIdle(context.Context) (bool, error) {
@@ -421,6 +451,52 @@ func (p *fakeProcesses) Signal(pid int, _ syscall.Signal) error {
 }
 
 func (*fakeProcesses) ClockMoved() (time.Duration, error) { return 0, nil }
+
+// queuedHarness is the fake harness as one that keeps a queue of messages for
+// each session, as Codex does, and takes none; each run is on session.
+type queuedHarness struct {
+	*fakeHarness
+	refusal error
+	queue   map[string]string // by its id there: "<session> <text>"
+}
+
+func (h *queuedHarness) refuse(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.refusal = err
+}
+
+func (h *queuedHarness) on() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Collect(maps.Values(h.queue))
+}
+
+func (h *queuedHarness) Enqueue(_ context.Context, session, id, text string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.refusal != nil {
+		return h.refusal
+	}
+	h.queue = map[string]string{id: session + " " + text}
+	return nil
+}
+
+func (h *queuedHarness) Dequeue(_ context.Context, _, id string) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, on := h.queue[id]
+	delete(h.queue, id)
+	return on, nil
+}
+
+func (h *queuedHarness) Observe(ctx context.Context) (harness.Observation, error) {
+	obs, err := h.fakeHarness.Observe(ctx)
+	for i := range obs.Runs {
+		obs.Runs[i].Conversation.SessionID = session
+	}
+	return obs, err
+}
 
 // servedHarness is the fake harness as one whose sessions live in a server
 // apart from the TUIs that show them, as OpenCode's do: each pane the

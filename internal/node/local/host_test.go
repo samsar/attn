@@ -44,6 +44,20 @@ type fakeRuntime struct {
 	sendErr      error
 	sent         []string
 	killErr      error
+	killed       []string
+	// quits are the runs whose program quits on ctrl+c, by how many it takes:
+	// none is enough for 0. pressed is when each got one, as "id pid". endingErr
+	// and interruptErr fail Ending and Interrupt.
+	quits        map[string]int
+	endingErr    error
+	pressed      map[string][]time.Time
+	interruptErr error
+	// pressTakes is how long each ctrl+c takes tmux; with dials, one that the limit
+	// cuts short is told as a dial is, which finds no server. killing is called as a
+	// run is hung up, and hungUp once that has gone well.
+	pressTakes      time.Duration
+	dials           bool
+	killing, hungUp func()
 	// hinted records each SetHints call.
 	hinted   []map[string]string
 	hintErr  error
@@ -200,11 +214,109 @@ func (r *fakeRuntime) Send(_ context.Context, id, text string) error {
 func (r *fakeRuntime) Kill(_ context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.killed = append(r.killed, id)
+	if r.killing != nil {
+		r.killing()
+	}
 	if r.killErr != nil {
 		return r.killErr
 	}
 	r.sessions = slices.DeleteFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id })
+	if r.hungUp != nil {
+		r.hungUp()
+	}
 	return nil
+}
+
+func (r *fakeRuntime) Ending(_ context.Context, id string) (tmux.Ending, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id })
+	if i < 0 || r.endingErr != nil {
+		return tmux.Ending{}, cmp.Or(r.endingErr, tmux.ErrNoSession)
+	}
+	_, quits := r.quits[id]
+	return tmux.Ending{Host: fakeServer, PID: r.sessions[i].PID, Quits: quits}, nil
+}
+
+// Interrupt ends a run that quits with the last ctrl+c it takes; one that is
+// restarted has its next process at once.
+func (r *fakeRuntime) Interrupt(ctx context.Context, id string, pid int) error {
+	if by, ok := ctx.Deadline(); ok && r.dials && time.Until(by) < r.pressTakes {
+		time.Sleep(time.Until(by))
+		return tmux.ErrNoServer
+	}
+	if err := answer(ctx, r.pressTakes); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id })
+	switch {
+	case r.interruptErr != nil:
+		return r.interruptErr
+	case i < 0:
+		return tmux.ErrNoSession
+	case pid != 0 && r.sessions[i].PID != pid:
+		return tmux.ErrReplaced
+	}
+	if r.pressed == nil {
+		r.pressed = map[string][]time.Time{}
+	}
+	key := fmt.Sprintf("%s %d", id, pid)
+	r.pressed[key] = append(r.pressed[key], time.Now())
+	if n := r.quits[id]; n == 0 || len(r.pressed[key]) != n {
+		return nil
+	}
+	r.replaced(i, pid)
+	return nil
+}
+
+func (r *fakeRuntime) HangUp(_ context.Context, id string, pid int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.killed = append(r.killed, fmt.Sprintf("%s %d", id, pid))
+	i := slices.IndexFunc(r.sessions, func(s tmux.Session) bool { return s.ID == id && s.PID == pid })
+	switch {
+	case r.killErr != nil:
+		return r.killErr
+	case i < 0:
+		return tmux.ErrReplaced
+	}
+	r.replaced(i, pid)
+	if r.hungUp != nil {
+		r.hungUp()
+	}
+	return nil
+}
+
+// replaced ends the process of session i: the run with it, unless it was
+// asked of pid alone, whose place the next process takes. Callers hold mu.
+func (r *fakeRuntime) replaced(i, pid int) {
+	if pid == 0 {
+		r.sessions = slices.Delete(slices.Clone(r.sessions), i, i+1)
+		return
+	}
+	r.sessions = slices.Clone(r.sessions)
+	r.sessions[i].PID = pid + 1
+}
+
+// presses is how long after since each ctrl+c came that key ("id pid") got.
+func (r *fakeRuntime) presses(key string, since time.Time) []time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]time.Duration, 0, len(r.pressed[key]))
+	for _, at := range r.pressed[key] {
+		out = append(out, at.Sub(since))
+	}
+	return out
+}
+
+// hangups are the runs that got a hangup, and the processes, as "id pid".
+func (r *fakeRuntime) hangups() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.killed)
 }
 
 func (r *fakeRuntime) SetHints(_ context.Context, hints map[string]string) error {
@@ -340,6 +452,57 @@ func TestHost(t *testing.T) {
 		synctest.Wait()
 		if rt.listCount() != 5 {
 			t.Errorf("%d listings, want 5: a run placed as none of attn's isn't asked about again", rt.listCount())
+		}
+	})
+}
+
+// A run that a pane's process launched is that pane's, as an npm install's codex
+// launches the real one, through a shell or not; one of a pane that is a run
+// already isn't, nor what a run launched, nor one of your own tmux. A look that can't list the processes leaves it for the next.
+func TestHostPlacesALaunchedRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 42}, tmux.Session{ID: "r-2", PID: 60}, tmux.Session{ID: "r-3", PID: 50})
+		procs := &fakeProcesses{
+			procs: []platform.Proc{
+				{PID: 42, PPID: 7}, {PID: 43, PPID: 42}, {PID: 44, PPID: 43}, {PID: 45, PPID: 44},
+				{PID: 50, PPID: 7}, {PID: 51, PPID: 50}, {PID: 52, PPID: 51}, {PID: 53, PPID: 52},
+				{PID: 60, PPID: 7}, {PID: 61, PPID: 60}, {PID: 71, PPID: 70}, {PID: 80, PPID: 81}, {PID: 81, PPID: 80},
+			},
+			listErr: errors.New("no"),
+		}
+		obs := &fakeObserver{runs: []node.Run{
+			inTmux("pid:43:1", 43), inTmux("pid:45:1", 45), inTmux("pid:53:1", 53),
+			inTmux("pid:60:1", 60), inTmux("pid:61:1", 61), inTmux("pid:71:1", 71), inTmux("pid:80:1", 80),
+		}}
+		n := startWith(t, obs, Options{Runtime: rt, Processes: procs})
+		want := map[string]string{"pid:43:1": "", "pid:45:1": "", "pid:53:1": "", "pid:60:1": "r-2", "pid:61:1": "", "pid:71:1": "", "pid:80:1": ""}
+		if got := runIDs(n); !maps.Equal(got, want) {
+			t.Errorf("with no list of processes: %v, want %v", got, want)
+		}
+		procs.fail(nil)
+		n.SetWatched(true)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		want["pid:43:1"], want["pid:53:1"] = "r-1", "r-3"
+		if got := runIDs(n); !maps.Equal(got, want) {
+			t.Errorf("with one: %v, want %v", got, want)
+		}
+	})
+}
+
+// A run that has no conversation yet, as it asks you something first, is shown
+// where attn hosts it alone.
+func TestHostShowsTheOpeningItHosts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
+		hosted, inYourTmux, inATerminal := inTmux("pid:42:1", 42), inTmux("pid:43:1", 43), inTmux("pid:44:1", 44)
+		inATerminal.Terminal = model.TerminalGhostty
+		hosted.Opening, inYourTmux.Opening, inATerminal.Opening = true, true, true
+		n := startWith(t, &fakeObserver{runs: []node.Run{inYourTmux, hosted, inATerminal, inTmux("pid:45:1", 45)}}, Options{Runtime: rt})
+		if got, want := runIDs(n), map[string]string{"pid:42:1": "r-1", "pid:45:1": ""}; !maps.Equal(got, want) {
+			t.Errorf("shown %v, want %v", got, want)
 		}
 	})
 }

@@ -5,9 +5,10 @@
 // The files and processes say which there are (observe.go); attn's hooks, and
 // the end of each thread's rollout, what they are doing (hooks.go, state.go).
 //
-// It changes nothing in Codex's home but attn's own hooks (install.go), and
-// runs Codex only to ask it whether you trust those (trust.go), and how much
-// of its account's limits is used (metering.go).
+// It changes nothing in Codex's home but attn's own hooks (install.go). It runs
+// Codex as the agents you ask for (launch.go), and to ask it whether you trust
+// those hooks (trust.go) and how much of its account's limits is used
+// (metering.go).
 //
 // Codex's files also hold what attn must never keep, show or log: its
 // system prompt and developer messages, encrypted reasoning, and the ids of

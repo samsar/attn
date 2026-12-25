@@ -331,18 +331,21 @@ func TestPickUpInItsHarness(t *testing.T) {
 	}
 }
 
-func TestWatchedWords(t *testing.T) {
-	for id, want := range map[string]string{
-		HarnessCodex:       "attn doesn't start Codex yet; run codex in a terminal, and it is on the board",
-		HarnessAntigravity: "attn doesn't start Antigravity yet; run agy in a terminal, and it is on the board",
+// Each harness says where attn starts none of its agents: Antigravity's nowhere,
+// Codex's on no host.
+func TestWhereAttnStartsNone(t *testing.T) {
+	for id, want := range map[string]struct {
+		watched, localOnly string
+		onHosts            bool
+	}{
+		HarnessAntigravity: {watched: "attn doesn't start Antigravity yet; run agy in a terminal, and it is on the board"},
+		HarnessCodex:       {localOnly: "attn doesn't start Codex on a host yet"},
+		HarnessClaude:      {onHosts: true},
+		HarnessOpenCode:    {onHosts: true},
+		"another":          {onHosts: true},
 	} {
-		if got := WatchedWords(id); got != want {
-			t.Errorf("%s: %q, want %q", id, got, want)
-		}
-	}
-	for _, id := range []string{HarnessClaude, HarnessOpenCode, "another"} {
-		if got := WatchedWords(id); got != "" {
-			t.Errorf("%s: %q", id, got)
+		if watched, localOnly, onHosts := WatchedWords(id), LocalOnlyWords(id), HarnessFactsOf(id).OnHosts(); watched != want.watched || localOnly != want.localOnly || onHosts != want.onHosts {
+			t.Errorf("%s: %q, %q, on hosts %v; want %+v", id, watched, localOnly, onHosts, want)
 		}
 	}
 }

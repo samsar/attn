@@ -265,6 +265,11 @@ func TestMoveWaitsForItsSafePoint(t *testing.T) {
 		{"a shell it left", withShellLeft(yours(model.ActivityNeedsYou, model.BecauseTurnDone)), waitsWork},
 		{"a question", yours(model.ActivityNeedsYou, model.BecauseQuestion), waitsYou},
 		{"unknown", yours(model.ActivityUnknown, ""), waitsUnknown},
+		{"not all of it seen", func() node.Run {
+			r := yours(model.ActivityNeedsYou, model.BecauseTurnDone)
+			r.Unsure = true
+			return r
+		}(), waitsUnknown},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := moveFixture(t)
@@ -294,6 +299,178 @@ func TestMoveWaitsForItsSafePoint(t *testing.T) {
 	f.moveStep()
 	if _, ok := f.BeginEnd(op.ID, t0.Add(time.Minute)); !ok {
 		t.Error("BeginEnd at its next safe point refused")
+	}
+}
+
+// seenAt is s, its harnesses last seen at at.
+func seenAt(s node.Snapshot, at time.Time) node.Snapshot {
+	s.Health.Harnesses = slices.Clone(s.Health.Harnesses)
+	for i := range s.Health.Harnesses {
+		s.Health.Harnesses[i].LastSuccess = at
+	}
+	return s
+}
+
+// A step whose caller couldn't look at the agent anew, or that attn.db didn't
+// take, is due again once a later look has succeeded, and not before, or the
+// caller would look again and again: a move's, and a restart's.
+func TestAStepPutOff(t *testing.T) {
+	idle := yours(model.ActivityNeedsYou, model.BecauseTurnDone)
+	f := moveFixture(t)
+	f.Apply(seenAt(snapshot(idle), t0), t0)
+	op := f.beginMove(t0.Add(time.Second))
+	putOff := func(at time.Time) { f.PutOff(op.ID, at) }
+	failed := func(at time.Time) {
+		t.Helper()
+		f.rec.fail(errors.New("disk full"))
+		if _, ok := f.BeginEnd(op.ID, at); ok {
+			t.Error("BeginEnd with attn.db failing: ok")
+		}
+		f.rec.fail(nil)
+	}
+	at := t0
+	for _, back := range []func(time.Time){putOff, failed, putOff} {
+		f.moveStep()
+		back(at.Add(2 * time.Second))
+		for i := range 3 {
+			f.Apply(seenAt(snapshot(idle), at), at.Add(time.Duration(3+i)*time.Second))
+			f.noMoveStep("no look since")
+		}
+		if a := f.agent(yoursRun); a.Move == nil || a.Move.State != model.OperationWaiting || a.Move.Waits != waitsLook {
+			t.Errorf("put off: %+v", a.Move)
+		}
+		at = at.Add(15 * time.Second)
+		f.Apply(seenAt(snapshot(idle), at), at)
+	}
+	f.moveStep()
+	if _, ok := f.BeginEnd(op.ID, at.Add(time.Second)); !ok {
+		t.Error("BeginEnd after a look: refused")
+	}
+
+	g := restartFixture(t)
+	resting := behind(model.ActivityNeedsYou, model.BecauseTurnDone)
+	g.Apply(seenAt(restartSnap(nil, resting), t0), t0)
+	op = g.beginRestart(false, t0.Add(time.Second))
+	putOff = func(at time.Time) { g.PutOff(op.ID, at) }
+	failed = func(at time.Time) {
+		g.rec.fail(errors.New("disk full"))
+		if _, _, ok := g.BeginStart(op.ID, at); ok {
+			t.Error("BeginStart with attn.db failing: ok")
+		}
+		g.rec.fail(nil)
+	}
+	at = t0
+	for _, back := range []func(time.Time){putOff, failed} {
+		g.step()
+		back(at.Add(2 * time.Second))
+		for i := range 3 {
+			g.Apply(seenAt(restartSnap(nil, resting), at), at.Add(time.Duration(3+i)*time.Second))
+			g.noStep("no look since")
+		}
+		if a := g.agent(restartRun); a.Restart == nil || a.Restart.State != model.OperationWaiting || a.Restart.Waits != waitsLook {
+			t.Errorf("put off: %+v", a.Restart)
+		}
+		at = at.Add(15 * time.Second)
+		g.Apply(seenAt(restartSnap(nil, resting), at), at)
+	}
+	g.step()
+	if _, _, ok := g.BeginStart(op.ID, at.Add(time.Second)); !ok {
+		t.Error("BeginStart after a look: refused")
+	}
+}
+
+// A move's step says when the Claude it ends is gone already, as its caller then
+// needs no look first: a daemon left it ending, and it has exited since, also
+// where a look had failed before that was seen.
+func TestAMoveSaysItsClaudeIsGone(t *testing.T) {
+	idle := yours(model.ActivityNeedsYou, model.BecauseTurnDone)
+	f := moveFixture(t)
+	f.Apply(seenAt(snapshot(idle), t0), t0)
+	op := f.beginMove(t0.Add(time.Second))
+	if step := f.moveStep(); step.Gone {
+		t.Errorf("at its prompt: %+v; want it there", step)
+	}
+	f.BeginEnd(op.ID, t0.Add(2*time.Second))
+	f.restart()
+	f.Apply(seenAt(snapshot(idle), t0), t0.Add(3*time.Second))
+	if step := f.moveStep(); step.Gone {
+		t.Errorf("left ending, at its prompt: %+v; want it there", step)
+	}
+	f.PutOff(op.ID, t0.Add(4*time.Second))
+	f.Apply(seenAt(snapshot(idle), t0), t0.Add(5*time.Second))
+	f.noMoveStep("no look since")
+	f.Apply(seenAt(ended(), t0), t0.Add(6*time.Second))
+	if step := f.moveStep(); !step.Gone {
+		t.Errorf("exited since: %+v; want it gone", step)
+	}
+}
+
+// A session you resumed yourself before attn did, in a terminal of yours as no
+// daemon ran, say, is never resumed beside that process: a move that a daemon
+// left ending is over, whenever the new process shows.
+func TestAMoveWhoseSessionYouResumed(t *testing.T) {
+	idle := snapshot(yours(model.ActivityNeedsYou, model.BecauseTurnDone))
+	resumed := func(a model.Activity) node.Snapshot {
+		r := withSession(inITerm2(run("pid:4250:3", a, model.BecauseTurnDone)), "session-"+yoursRun)
+		r.PID, r.Cwd = 4250, "/Users/test/projects/"+yoursRun
+		return snapshot(r)
+	}
+	for _, tt := range []struct {
+		name string
+		// take takes the move op up on the daemon that finds it ending, and
+		// resumes nothing.
+		take func(f *fixture, op string)
+	}{
+		{"as no daemon ran", func(f *fixture, _ string) {
+			f.Apply(resumed(model.ActivityNeedsYou), t0.Add(time.Minute))
+		}},
+		{"as no daemon ran, and at work", func(f *fixture, _ string) {
+			f.Apply(resumed(model.ActivityRunning), t0.Add(time.Minute))
+		}},
+		{"as its step is due", func(f *fixture, _ string) {
+			f.Apply(idle, t0.Add(time.Minute))
+			f.Apply(resumed(model.ActivityNeedsYou), t0.Add(2*time.Minute))
+		}},
+		{"right before attn ends the old one", func(f *fixture, op string) {
+			f.Apply(ended(), t0.Add(time.Minute))
+			f.moveStep()
+			f.Apply(resumed(model.ActivityNeedsYou), t0.Add(2*time.Minute))
+			if run, ok := f.BeginEnd(op, t0.Add(2*time.Minute)); ok {
+				t.Errorf("BeginEnd = %q; want it refused", run)
+			}
+		}},
+		{"as attn waited for the old one", func(f *fixture, op string) {
+			f.Apply(idle, t0.Add(time.Minute))
+			f.moveStep()
+			f.BeginEnd(op, t0.Add(time.Minute))
+			f.Apply(resumed(model.ActivityNeedsYou), t0.Add(2*time.Minute))
+			if res, ok := f.MoveEnded(op, nil, t0.Add(2*time.Minute)); ok {
+				t.Errorf("MoveEnded = %+v; want nothing resumed", res)
+			}
+		}},
+		{"as the old one outlived attn's wait", func(f *fixture, op string) {
+			f.Apply(idle, t0.Add(time.Minute))
+			f.moveStep()
+			f.BeginEnd(op, t0.Add(time.Minute))
+			f.MoveEnded(op, node.ErrNotExited, t0.Add(2*time.Minute))
+			f.Apply(resumed(model.ActivityNeedsYou), t0.Add(3*time.Minute))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := moveFixture(t)
+			op := f.beginMove(t0.Add(time.Second))
+			f.moveStep()
+			f.BeginEnd(op.ID, t0.Add(2*time.Second))
+			f.restart()
+			tt.take(f, op.ID)
+			f.noMoveStep("it runs in a process of yours")
+			if got, _ := f.Operation(op.ID); got.State != model.OperationSkipped || got.Detail != whyMoveOtherRun {
+				t.Errorf("the move: %+v; want it skipped, %q", got, whyMoveOtherRun)
+			}
+			if a := f.agent(yoursRun); a.PID != 4250 || a.Move != nil || strings.HasPrefix(a.Detail, "couldn't resume") {
+				t.Errorf("the agent: %+v; want it in your process, no move open", a)
+			}
+		})
 	}
 }
 

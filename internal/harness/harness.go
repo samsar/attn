@@ -68,6 +68,9 @@ type Observation struct {
 	// that Runs doesn't have may be one of its, and so can't be said to have
 	// ended.
 	Unseen bool
+	// Due is when the harness should be observed again, later than this look,
+	// if no observation comes sooner; zero for no such time.
+	Due time.Time
 	// ServerVersion is the version of the harness's running server, for a
 	// harness whose sessions live in one (OpenCode's); "" while none reports.
 	ServerVersion string
@@ -208,6 +211,20 @@ type Ending interface {
 	End() (syscall.Signal, time.Duration)
 }
 
+// Quits is a harness whose runs in the node's runtime end on ctrl+c, as you
+// would end them there, rather than on a hangup alone: quitting, it ends the
+// commands it began, which a hangup leaves running.
+type Quits interface{ Quits() }
+
+// Shares is a harness whose sessions can share a server, which a command line
+// tells. It isn't a capability: it keeps the node from ending such a server with
+// the run, of any harness, that it was begun in.
+type Shares interface {
+	// Shares reports whether argv is the command line of a server that sessions
+	// share, whichever of them started it.
+	Shares(argv []string) bool
+}
+
 // Deletes is a harness that deletes a conversation's transcript once it has
 // gone unused for a while (Claude Code), so attn keeps copies of them
 // (internal/transcripts). It isn't a capability: only this machine's daemon uses it.
@@ -286,12 +303,31 @@ type Restarts interface{ Restarts() }
 // Moves is a harness whose sessions you started the node moves into its
 // runtime: it ends your process (Ending), then resumes the conversation
 // with the options it carries (Arguments).
-type Moves interface{ Moves() }
+type Moves interface {
+	// Moves says why the session that argv, its process's command line, began
+	// can't be moved, as with an option that no resume could give back; ""
+	// when it can. argv is nil for one that couldn't be read.
+	Moves(argv []string) string
+}
 
 // Replies is a harness whose hosted runs take a reply typed at their
 // prompt (node.Node's Send): its TUI takes a bracketed paste only while
 // the prompt is up, so a reply never lands in a dialog.
 type Replies interface{ Replies() }
+
+// Queues is a harness that keeps a queue of messages for each conversation, from
+// which the process that runs it takes the next as a prompt of yours, once no
+// turn runs. The node puts a reply there (node.Node's Send) rather than type it,
+// so it lands in no dialog and touches nothing you have typed.
+type Queues interface {
+	// Enqueue puts text on session's queue under id, the node's own for it. An
+	// error that wraps node.ErrMaybeTyped may have put it there; any other hasn't,
+	// node.ErrNotBegun and node.ErrHeld among them. No error quotes text.
+	Enqueue(ctx context.Context, session, id, text string) error
+	// Dequeue takes what Enqueue put there under id off session's queue, and
+	// reports whether it was still on it.
+	Dequeue(ctx context.Context, session, id string) (bool, error)
+}
 
 // Arguments is a harness whose processes' command lines and environments
 // the node reads to move a run into its own runtime.
@@ -698,6 +734,7 @@ func Capabilities(h Harness) []string {
 		{"hooks", is[Hooked](h)},
 		{"transcripts", is[Transcripts](h)},
 		{"end", is[Ending](h)},
+		{"quit", is[Quits](h)},
 		{"arguments", is[Arguments](h)},
 		{"usage", is[Metered](h)},
 		{"versions", is[Versioned](h)},
@@ -710,7 +747,8 @@ func Capabilities(h Harness) []string {
 		{"interrupt", is[Interrupts](h)},
 		{"restart", is[Restarts](h)},
 		{"move", is[Moves](h)},
-		{"reply", is[Replies](h)},
+		{"reply", is[Replies](h) || is[Queues](h)},
+		{"queue", is[Queues](h)},
 	} {
 		if part.has {
 			caps = append(caps, part.name)

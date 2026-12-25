@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
@@ -43,6 +44,13 @@ var (
 	_ harness.Metered     = (*Adapter)(nil)
 	_ harness.Refreshes   = (*Adapter)(nil)
 	_ harness.Homed       = (*Adapter)(nil)
+	_ harness.Arguments   = (*Adapter)(nil)
+	_ harness.Queues      = (*Adapter)(nil)
+	_ harness.Restarts    = (*Adapter)(nil)
+	_ harness.Quits       = (*Adapter)(nil)
+	_ harness.Shares      = (*Adapter)(nil)
+	_ harness.Ending      = (*Adapter)(nil)
+	_ harness.Moves       = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New fills
@@ -170,11 +178,6 @@ func (*Adapter) Name() string { return Name }
 // Matches reports whether argv is a Codex TUI.
 func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
 
-// Launch refuses: attn starts no Codex yet.
-func (*Adapter) Launch(node.RunSpec) (harness.Command, error) {
-	return harness.Command{}, fmt.Errorf("%w: %s", node.ErrCantStart, model.WatchedWords(ID))
-}
-
 func (*Adapter) Interpret(e model.HookEvent) harness.Signal { return Interpret(e) }
 
 // Rules are that events match by session, since the hooks of a thread on the
@@ -208,8 +211,50 @@ func (a *Adapter) HooksUnsure() string {
 	return unsure
 }
 
-// HostsAlone: Codex begun by attn would run its own thread (--no-daemon).
+// HostsAlone: a Codex attn starts runs its own threads (noDaemon).
 func (*Adapter) HostsAlone() {}
+
+// Restarts: a Codex attn hosts exits as it is asked to, and a resume goes on with
+// its thread.
+func (*Adapter) Restarts() {}
+
+// Quits: ctrl+c closes a dialog, clears a draft or stops the turn, and then quits,
+// which ends the thread's commands and runs its last hooks, where a hangup ends
+// Codex at once and leaves a running command. It asks first, and never quits,
+// while another of its sessions is in a turn.
+func (*Adapter) Quits() {}
+
+// Shares: its shared servers are its daemon and what updates that, which on Linux
+// stay children of the TUI that started them, and any other app-server.
+func (*Adapter) Shares(argv []string) bool {
+	switch ProgramOf(argv) {
+	case ProgramDaemon, ProgramUpdater, ProgramServer:
+		return true
+	case NotCodex, ProgramTUI, ProgramExec, ProgramCommand:
+	}
+	return false
+}
+
+// End is SIGTERM, which ends a TUI at once, with the terminal's modes left on
+// (model.HarnessWords' LeavesModes): only its terminal could have it quit.
+func (*Adapter) End() (syscall.Signal, time.Duration) {
+	return syscall.SIGTERM, model.HarnessWordsOf(ID).ExitWait(nil)
+}
+
+// Moves says why a TUI started as argv can't be moved, as by an option that a
+// resume wouldn't give back (Loses).
+func (*Adapter) Moves(argv []string) string {
+	if !Matches(argv) {
+		return "attn can't tell how its Codex was started"
+	}
+	if commandOf(argv[1:]) == "agents" {
+		return "it runs codex agents, where several sessions can be at work, and attn would move one alone: quit it there, and u resumes a session of it in attn's tmux"
+	}
+	if option := Loses(argv[1:]); option != "" {
+		return "it was started with " + option + ", which attn starts no Codex with, so moving it would lose that"
+	}
+	return ""
+}
 
 // InstalledVersion is the version of the Codex at path: of the one the last look
 // found, as it found it, since following a path's links can block.

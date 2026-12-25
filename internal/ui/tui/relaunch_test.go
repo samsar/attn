@@ -123,7 +123,7 @@ func TestTerminalReportsHowToBringTheBoardBack(t *testing.T) {
 	}
 	select {
 	case <-b.ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(drawnWithin):
 		t.Fatal("ctrl+c didn't quit the board")
 	}
 	if quit := resumeReports(t, b.written()[since:]); len(quit) != 1 || !strings.HasSuffix(quit[0], ":clear=1") {

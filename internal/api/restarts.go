@@ -22,8 +22,8 @@ import (
 // one for every hosted agent on an older Claude.
 //
 // RunRestarts takes each restart's steps as they come due, independently of
-// the others and a few at a time: it types the save prompt as a reply is
-// typed, then, at the agent's next safe point, ends its Claude and resumes
+// the others and a few at a time: it sends the save prompt as a reply is
+// sent, then, at the agent's next safe point, ends its Claude and resumes
 // the conversation in its run, in your login shell's environment, as
 // recovery does. A reload of the chief's desk (desk.go) is a restart attn
 // asked for: it resumes with the desk's current recipe (chiefSpec), never the
@@ -163,7 +163,7 @@ func (s *Server) RunRestarts(ctx context.Context) {
 	}
 }
 
-// takeRestartSteps runs the due steps in g as g has room: typing each save
+// takeRestartSteps runs the due steps in g as g has room: sending each save
 // prompt, and each start in your login shell's environment, read once for
 // them all.
 func (s *Server) takeRestartSteps(ctx context.Context, g *errgroup.Group) {
@@ -181,7 +181,7 @@ func (s *Server) takeRestartSteps(ctx context.Context, g *errgroup.Group) {
 	for _, step := range steps {
 		g.Go(func() error {
 			if step.Save != nil {
-				s.typeSave(ctx, step)
+				s.sendSave(ctx, step)
 			} else {
 				s.startRestart(ctx, step, env, envErr)
 			}
@@ -191,12 +191,12 @@ func (s *Server) takeRestartSteps(ctx context.Context, g *errgroup.Group) {
 	}
 }
 
-// typeSave types step's save prompt at its agent's prompt, as a reply is
-// typed, and records the outcome; Claude may have taken it as it was typed,
-// which what the node heard since says. A stopping daemon types nothing: the
-// save prompt, recorded as typing, is unconfirmed when the next daemon starts
-// and its restart fails, so nothing is typed twice.
-func (s *Server) typeSave(ctx context.Context, step state.RestartStep) {
+// sendSave sends step's save prompt to its agent, as a reply is sent, and
+// records the outcome; Claude may have taken it as it was typed, which what the
+// node heard since says. A stopping daemon sends nothing: the save prompt,
+// recorded as typing, is confirmed by nothing once the next daemon starts, and
+// its restart fails, so nothing is sent twice.
+func (s *Server) sendSave(ctx context.Context, step state.RestartStep) {
 	if cutShort(ctx) {
 		return
 	}
@@ -212,9 +212,11 @@ func (s *Server) typeSave(ctx context.Context, step state.RestartStep) {
 // its safe point, and records the outcome. It is started, or still starting
 // while Claude hasn't listed the new process, which the poll settles (as it
 // does for a run that ended while the hung-up Claude ran on,
-// node.ErrNotExited). It fails leaving the Claude as it was if nothing was
+// node.ErrNotExited, and for one that may be hung up yet, node.ErrMaybeHungUp).
+// It fails leaving the Claude as it was if nothing was
 // ended (no environment, folder gone, no transcript); otherwise the agent
-// needs you, as after a failed resume. Cut short by the daemon stopping, it
+// needs you, as after a failed resume. It is put off while attn can't look at
+// the session anew. Cut short by the daemon stopping, it
 // is left for the next daemon: waiting for its safe point again if Claude
 // wasn't ended yet, else for the poll to settle.
 func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env []string, envErr error) {
@@ -233,6 +235,9 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		return
 	case why.Text != "":
 		s.opts.State.RestartFailed(step.Op.ID, why, s.opts.Now())
+		return
+	}
+	if !s.seenAnew(ctx, step.Op.ID, res.Harness) {
 		return
 	}
 	if step.Desk != nil {
@@ -274,10 +279,11 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 	if err != nil && step.Desk != nil {
 		s.putStartBack(before)
 	}
+	open := errors.Is(err, node.ErrNotExited) || step.Desk == nil && errors.Is(err, node.ErrMaybeHungUp)
 	switch {
 	case cutShort(ctx):
 		return
-	case err != nil && !errors.Is(err, node.ErrNotExited):
+	case err != nil && !open:
 		s.opts.State.RestartFailed(step.Op.ID, restartFailure(err, res, step.Desk != nil, spec.RunSpec), s.opts.Now())
 		return
 	case step.Desk != nil && err == nil:

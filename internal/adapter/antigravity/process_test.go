@@ -53,6 +53,26 @@ func TestMatches(t *testing.T) {
 	}
 }
 
+// Its shared server is no run's own, and nothing else of agy's is one.
+func TestShares(t *testing.T) {
+	for argv, want := range map[string]bool{
+		"/Users/you/.local/bin/agy server run":                     true,
+		"agy --sandbox server start":                               true,
+		"/Users/you/.local/bin/agy.1798086561585268000.old server": true,
+		"agy":              false,
+		"agy --server":     false, // a session on it
+		"agy -i server":    false,
+		"agy -p hi":        false,
+		"python server.py": false,
+		"opencode server":  false,
+		"":                 false,
+	} {
+		if got := New(Config{}).Shares(strings.Fields(argv)); got != want {
+			t.Errorf("Shares(%q) = %v, want %v", argv, got, want)
+		}
+	}
+}
+
 func TestReadArgs(t *testing.T) {
 	for _, tt := range []struct {
 		argv []string

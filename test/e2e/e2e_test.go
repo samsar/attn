@@ -655,7 +655,8 @@ func goBuild(t *testing.T, path, tags, ldflags string) {
 }
 
 // ours is a file that tells the attn under test which processes are the tests':
-// the test process's pid and start, then the programs made for them to run (runsOurs).
+// the test process's pid and start, then the programs made for them to run (runsOurs)
+// and the processes that are theirs whoever began them (staysOurs).
 var ours string
 
 func beginOurs() error {
@@ -679,11 +680,26 @@ func runsOurs(program string) error {
 	if err != nil {
 		return err
 	}
+	return addOurs(program)
+}
+
+// staysOurs says that process pid is the tests', also once the one of theirs that
+// began it has gone, where its program is one that others run too, as a shell that a
+// fake agent leaves running.
+func staysOurs(pid int) error {
+	start, err := platform.ProcStart(pid)
+	if err != nil {
+		return err
+	}
+	return addOurs(pid, start.UnixMicro())
+}
+
+func addOurs(line ...any) error {
 	f, err := os.OpenFile(ours, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(f, program)
+	_, err = fmt.Fprintln(f, line...)
 	return errors.Join(err, f.Close())
 }
 

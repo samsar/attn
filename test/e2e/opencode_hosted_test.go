@@ -87,14 +87,19 @@ func recordService(dir, name string) error {
 	return appendLine(filepath.Join(dir, name), ocService{TMUX: os.Getenv("TMUX") != "", Attn: attnVar})
 }
 
-// commandsAt makes a FIFO at path and reads the lines written to it, whoever
-// comes and goes at its other end. It opens it to write too, so that the open
-// doesn't wait for a writer: under Rosetta, a signal to a thread waiting in
-// one is held until the open returns, and a hangup would never arrive.
+// commandsAt makes a FIFO at path and reads the lines written to it (linesOf).
 func commandsAt(path string) (*bufio.Scanner, error) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		return nil, err
 	}
+	return linesOf(path)
+}
+
+// linesOf reads the lines written to the FIFO at path, whoever comes and goes at
+// its other end. It opens it to write too, so that the open doesn't wait for a
+// writer: under Rosetta, a signal to a thread waiting in one is held until the
+// open returns, and a hangup would never arrive.
+func linesOf(path string) (*bufio.Scanner, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err

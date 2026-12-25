@@ -95,3 +95,17 @@ func TestAgentMoveLeavesUnknown(t *testing.T) {
 		t.Errorf("printed\n%s", c.stdout.String())
 	}
 }
+
+// Where the harness leaves its terminal's modes on as a move ends it, attn agent
+// move has you reset that terminal, whose attach it doesn't open itself.
+func TestAgentMoveHasYouReset(t *testing.T) {
+	var out strings.Builder
+	op := model.Operation{ID: "o-1", Agent: "a-000000000001"}
+	printMove(&out, op, model.Agent{ID: op.Agent, Title: "fix the build", Harness: model.HarnessCodex}, model.MovePreview{})
+	want := "a-000000000001  move into attn  fix the build  (o-1)\n" +
+		"its tab gets its shell back as its Codex ends; to open it there then: attn attach a-000000000001\n" +
+		"Codex leaves that terminal's modes on as it ends so: run reset there first\n"
+	if out.String() != want {
+		t.Errorf("printed\n%s\nwant\n%s", out.String(), want)
+	}
+}

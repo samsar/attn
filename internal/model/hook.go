@@ -120,6 +120,9 @@ type Pending struct {
 	Tool  string      `json:"tool"`
 	Wants string      `json:"wants,omitempty"`
 	Since time.Time   `json:"since"`
+	// AfterTurn: the turn that asks has ended, so a prompt begins the next one
+	// and leaves this unanswered.
+	AfterTurn bool `json:"after_turn,omitempty"`
 }
 
 // Exit is how an agent's process ended, as far as attn can tell.

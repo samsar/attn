@@ -505,9 +505,56 @@ func TestRestartSaveFails(t *testing.T) {
 			if err != nil || got.State != model.OperationFailed || got.Detail != tt.failure {
 				t.Errorf("Operation = %+v, %v; want it failed: %q", got, err, tt.failure)
 			}
+			if out := f.logs.String(); !strings.Contains(out, `"cause":"not_saved"`) {
+				t.Errorf("the log doesn't say what ended it:\n%s", out)
+			}
 			f.noStep("failed")
 			if a := f.agent(restartRun); a.Restart != nil || a.Version != older {
 				t.Errorf("after: restart %+v, version %q; want its Claude as it was", a.Restart, a.Version)
+			}
+		})
+	}
+}
+
+// A restart whose save has ended, but which attn couldn't look at again before
+// SaveWait was over, says so, and not that the save took too long: also once its
+// harness's view is stale. One seen since, at work again, was held by that.
+func TestRestartSavedButNotSeen(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		since func(f *fixture, took node.Prompt)
+		why   string
+	}{
+		{"no look since", func(*fixture, node.Prompt) {}, whyNoLook},
+		{"its harness's view stale", func(f *fixture, took node.Prompt) {
+			quiet := behind(model.ActivityUnknown, "")
+			f.Apply(seenAt(restartSnap([]node.Prompt{took}, quiet), t0), t0.Add(5*time.Minute))
+		}, whyNoLook},
+		{"seen since, at work", func(f *fixture, took node.Prompt) {
+			f.Apply(seenAt(restartSnap([]node.Prompt{took}, behind(model.ActivityRunning, "")), t0.Add(5*time.Minute)), t0.Add(5*time.Minute))
+		}, whySaveTooLong},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := restartFixture(t)
+			f.Apply(seenAt(restartSnap(nil, behind(model.ActivityNeedsYou, model.BecauseTurnDone)), t0), t0)
+			op := f.beginRestart(true, t0.Add(time.Second))
+			f.step()
+			f.SaveTyped(op.ID, nil, t0.Add(2*time.Second))
+			took := node.Prompt{Hash: model.PromptHash(claudesPrompt), At: t0.Add(2500 * time.Millisecond)}
+			saved := withHint(behind(model.ActivityNeedsYou, model.BecauseTurnDone), t0.Add(20*time.Second))
+			f.Apply(seenAt(restartSnap([]node.Prompt{took}, saved), t0), t0.Add(21*time.Second))
+			if step := f.step(); step.Start == nil {
+				t.Fatalf("saved: %+v; want its start", step)
+			}
+			f.PutOff(op.ID, t0.Add(22*time.Second))
+			tt.since(f, took)
+			f.noStep("no look, or at work")
+			if f.Expire(t0.Add(time.Second + SaveWait - time.Millisecond)) {
+				t.Error("expired before its time")
+			}
+			f.Expire(t0.Add(time.Second + SaveWait))
+			if got, err := f.Operation(op.ID); err != nil || got.State != model.OperationFailed || got.Detail != tt.why {
+				t.Errorf("Operation = %+v, %v; want it failed: %q", got, err, tt.why)
 			}
 		})
 	}
@@ -571,8 +618,8 @@ func TestRestartAcrossADaemonRestart(t *testing.T) {
 	// Left starting with the old process still the run's: it never ended.
 	f.restart()
 	f.Apply(restartSnap(nil, behind(model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(5*time.Minute))
-	if got, _ := f.Operation(waiting.ID); got.State != model.OperationFailed || got.Detail != claudes(whyLeft) {
-		t.Errorf("left before it ended Claude: %+v", got)
+	if got, _ := f.Operation(waiting.ID); got.State != model.OperationFailed || got.Detail != claudes(whyLeft) || !strings.Contains(f.logs.String(), `"cause":"daemon_stopped"`) {
+		t.Errorf("left before it ended Claude: %+v; the log:\n%s", got, f.logs.String())
 	}
 
 	// Left starting, with the new process seen after.

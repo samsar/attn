@@ -151,12 +151,14 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // startsOn reports whether host can start a run of harness now, answering
-// why not when it can't: a harness it doesn't run, a host that isn't
-// answering, or one there that says it is signed out.
+// why not when it can't: a harness it doesn't run, one attn starts nowhere
+// yet, or on no host, a host that isn't answering, or one there that says it is signed out.
 func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness string) bool {
 	switch on, found := s.hostStatus(host); {
 	case !found:
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, fmt.Sprintf("attn holds no host %s: attn host list lists them", host))
+	case host != model.HostLocal && model.HarnessFactsOf(harness).LocalOnly:
+		writeProblem(w, r, http.StatusConflict, problemNoHarness, model.LocalOnlyWords(harness))
 	case host != model.HostLocal && on.State != model.HostConnected:
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
 	case !s.runsOn(host, harness):

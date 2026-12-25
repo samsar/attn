@@ -352,10 +352,12 @@ func (t *tail) end() (harness.Signal, Outcome) {
 		return failedWith(t.ended.payload.Error.code()), OutcomeFailed
 	case t.plan != nil:
 		s := harness.Signal{Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: detailPlan}
-		s.Pending = model.Pending{ID: pendingID(t.plan.payload.Item.ID), Kind: model.PendingApproval, Tool: itemPlan, Since: t.plan.at}
+		s.Pending = model.Pending{ID: pendingID(t.plan.payload.Item.ID), Kind: model.PendingApproval, Tool: itemPlan, Since: t.plan.at, AfterTurn: true}
 		return s, OutcomeDone
 	case t.leaves():
-		return t.asking(), OutcomeDone
+		s := t.asking()
+		s.Pending.AfterTurn = true
+		return s, OutcomeDone
 	}
 	return turnDone, OutcomeDone
 }

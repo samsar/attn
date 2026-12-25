@@ -295,9 +295,9 @@ func (l hostLook) harnessFindings() []finding {
 }
 
 // askedOf are the harnesses config.yaml has attn run that a host's doctor
-// speaks of only when asked: none that attn watches on this Mac alone.
+// speaks of only when asked: none that attn has on this Mac alone.
 func askedOf(cfg config.Harnesses) []string {
 	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool {
-		return !cfg.Runs(id) || model.HarnessFactsOf(id).Watched || slices.Contains(hostinstall.Topics, id)
+		return !cfg.Runs(id) || !model.HarnessFactsOf(id).OnHosts() || slices.Contains(hostinstall.Topics, id)
 	})
 }

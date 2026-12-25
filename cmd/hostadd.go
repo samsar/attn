@@ -722,7 +722,7 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 		case known.Always:
 			always = append(always, k)
 			install = install || stand == hostinstall.HooksAttn || stand == hostinstall.HooksTheirs
-		case cfg.Runs(k.ID) && !model.HarnessFactsOf(k.ID).Watched:
+		case cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts():
 			on = append(on, k)
 			if p.hooks || stand == hostinstall.HooksAttn {
 				others = append(others, k)

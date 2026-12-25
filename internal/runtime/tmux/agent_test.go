@@ -33,8 +33,8 @@ const (
 	// modeEnv is "agent", "still" (never redraws on resize), "plain"
 	// (never enables bracketed paste), "lingering" (takes a moment to exit
 	// after a hangup, like Claude's shutdown), "stuck" (never exits after
-	// one, its shutdown hung), "busy" (redraws constantly), "creator" or
-	// "board".
+	// one, its shutdown hung), "busy" (redraws constantly), "quits" (on its
+	// second ctrl+c, as Codex does in a turn), "creator" or "board".
 	modeEnv = "ATTN_TMUX_TEST_MODE"
 	execRun = "exec-run"
 	// idEnv is the run id: a creator creates it in the server at ./tmux,
@@ -80,6 +80,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAgent(true, true, time.Hour))
 	case "busy":
 		os.Exit(busyAgent())
+	case "quits":
+		os.Exit(quittingAgent())
 	case "creator":
 		os.Exit(creator())
 	case "board":
@@ -199,6 +201,60 @@ func busyAgent() int {
 		}
 	}
 }
+
+// quittingAgent mimics Codex in a turn: its first ctrl+c stops the turn and
+// the second quits, which it notes, as it does a hangup, which ends it at once.
+func quittingAgent() int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return 1
+	}
+	b, err := json.Marshal(report{PID: os.Getpid(), Args: os.Args[1:], Cwd: cwd, Env: os.Environ()})
+	if err != nil {
+		return 1
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP)
+	st, err := term.MakeRaw(os.Stdin.Fd())
+	if err != nil {
+		return 1
+	}
+	defer term.Restore(os.Stdin.Fd(), st)
+	if writeFile(reportName, b) != nil {
+		return 1
+	}
+	os.Stdout.WriteString("\x1b[?1049h\x1b[H" + agentMark)
+	keys := make(chan byte)
+	go func() {
+		buf := make([]byte, 1)
+		for {
+			if _, err := os.Stdin.Read(buf); err != nil {
+				return // the hangup says why
+			}
+			keys <- buf[0]
+		}
+	}()
+	for stopped := false; ; {
+		select {
+		case <-signals:
+			appendFile(signalsName, []byte("hangup\n"))
+			return 0
+		case key := <-keys:
+			appendFile(inputName, []byte{key})
+			if key != ctrlC {
+				continue
+			}
+			if stopped {
+				appendFile(signalsName, []byte("quit\n"))
+				return 0
+			}
+			stopped = true
+		}
+	}
+}
+
+// ctrlC is what a program that reads its terminal raw gets for ctrl+c.
+const ctrlC = 0x03
 
 func appendFile(path string, b []byte) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)

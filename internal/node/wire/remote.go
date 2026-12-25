@@ -906,7 +906,7 @@ func (r *Remote) Snapshot() node.Snapshot {
 // copied returns snap with its slices and maps cloned.
 func copied(snap node.Snapshot) node.Snapshot {
 	snap.Runs, snap.Usage, snap.Health.Harnesses = slices.Clone(snap.Runs), slices.Clone(snap.Usage), slices.Clone(snap.Health.Harnesses)
-	snap.Exits, snap.Prompts = maps.Clone(snap.Exits), maps.Clone(snap.Prompts)
+	snap.Exits, snap.Prompts, snap.Replies = maps.Clone(snap.Exits), maps.Clone(snap.Prompts), maps.Clone(snap.Replies)
 	return snap
 }
 

@@ -41,6 +41,7 @@ var (
 	_ harness.Harness   = (*Adapter)(nil)
 	_ harness.Hooked    = (*Adapter)(nil)
 	_ harness.Versioned = (*Adapter)(nil)
+	_ harness.Shares    = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New

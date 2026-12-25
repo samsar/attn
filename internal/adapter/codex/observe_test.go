@@ -46,6 +46,7 @@ type fakeProc struct {
 	place       locate.Place
 	holds       []string // threads
 	fails       error
+	dead        bool // it ended, and its parent hasn't collected it
 	hangs       chan struct{}
 	aboutHangs  chan struct{} // the same, but for the locks it holds
 }
@@ -59,7 +60,7 @@ func newWorld(t *testing.T) *world {
 		Processes: func() ([]platform.Proc, error) {
 			out := make([]platform.Proc, 0, len(w.procs))
 			for _, p := range w.procs {
-				out = append(out, platform.Proc{PID: p.pid, PPID: p.parent, UID: p.uid, Comm: filepath.Base(p.argv[0]), Start: p.start})
+				out = append(out, platform.Proc{PID: p.pid, PPID: p.parent, UID: p.uid, Comm: filepath.Base(p.argv[0]), Start: p.start, Dead: p.dead})
 			}
 			return out, nil
 		},
@@ -265,7 +266,347 @@ func (w *world) say(r node.Run) string {
 	return fmt.Sprintf("%s %s: %s%s", key, shortThread(r.Conversation.SessionID), r.Detail, where)
 }
 
-func shortThread(id string) string { return "t" + strings.TrimLeft(id[len(id)-12:], "0") }
+func shortThread(id string) string {
+	if id == "" {
+		return "opening"
+	}
+	return "t" + strings.TrimLeft(id[len(id)-12:], "0")
+}
+
+// A Codex that would run its own session and opens none for a while asks you
+// something first; one that shows the daemon's never does.
+func TestObserveAnOpeningQuestion(t *testing.T) {
+	w := newWorld(t)
+	w.daemon(10)
+	w.run(90, "codex") // shows the daemon's
+	p := w.run(100, "codex", "--no-daemon")
+	w.now = p.start.Add(asksAfter - time.Second)
+	if obs := w.shows("as it starts"); !obs.Due.Equal(p.start.Add(asksAfter)) || !obs.Unseen {
+		t.Errorf("as it starts: due %s, unseen %t; want a look as soon as it should have opened", obs.Due, obs.Unseen)
+	}
+	w.pass(time.Second)
+	obs := w.shows("once it should have opened", "p100 opening: "+detailOpening+" in ttys100")
+	if !obs.Due.IsZero() || obs.Unseen {
+		t.Errorf("as it asks: due %s, unseen %t", obs.Due, obs.Unseen)
+	}
+	r := obs.Runs[0]
+	if !r.Opening || r.PID != 100 || !r.StartedAt.Equal(p.start) || r.Kind != model.KindInteractive || r.Cwd != p.dir ||
+		r.Activity != model.ActivityNeedsYou || r.Because != model.BecauseDialog || !r.ChangedAt.Equal(p.start) {
+		t.Errorf("run = %+v", r)
+	}
+
+	w.opens(p, threadN(1))
+	w.pass(time.Second)
+	if r := w.shows("answered", "p100 t1: turn done in ttys100").Runs[0]; r.Opening {
+		t.Errorf("run = %+v", r)
+	}
+	p.holds = nil // between two threads
+	w.pass(time.Minute)
+	w.shows("one look without", "p100 t1: turn done in ttys100")
+
+	delete(w.procs, p.pid)
+	unseen := w.run(110, "codex", "--no-daemon")
+	unseen.fails = errors.New("no")
+	w.pass(time.Minute)
+	for _, r := range w.observe().Runs {
+		if r.Opening {
+			t.Errorf("one whose threads were never seen asks: %+v", r)
+		}
+	}
+}
+
+// One look is no proof that a Codex asks something, nor that one that did is
+// gone: right after attn starts, a working one can read as holding no thread.
+func TestObserveAnOpeningTwoLooksAgreeOn(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.pass(time.Hour)
+	if obs := w.shows("one look at an old one"); !obs.Due.Equal(w.now.Add(agreeAfter)) || !obs.Unseen {
+		t.Errorf("due %s, unseen %t; want another look in %s, and its run not said to have ended", obs.Due, obs.Unseen, agreeAfter)
+	}
+	w.opens(p, threadN(1))
+	w.pass(agreeAfter)
+	if obs := w.shows("the next", "p100 t1: turn done in ttys100"); !obs.Due.IsZero() || obs.Unseen {
+		t.Errorf("due %s, unseen %t", obs.Due, obs.Unseen)
+	}
+
+	asks := "p110 opening: " + detailOpening + " in ttys110"
+	q := w.run(110, "codex", "--no-daemon")
+	delete(w.procs, p.pid)
+	w.a = New(w.a.cfg) // attn starts again
+	w.pass(time.Hour)
+	w.shows("one look at one that asks")
+	w.pass(agreeAfter)
+	w.shows("two", asks)
+	missed := func(when string) {
+		t.Helper()
+		delete(w.procs, q.pid)
+		w.pass(agreeAfter)
+		obs := w.observe()
+		if len(obs.Runs) != 1 || !obs.Runs[0].Opening || obs.Runs[0].PID != q.pid {
+			t.Errorf("%s: %+v, want it kept", when, obs.Runs)
+		}
+		if !obs.Due.Equal(w.now.Add(agreeAfter)) {
+			t.Errorf("%s: due %s, want another look in %s", when, obs.Due, agreeAfter)
+		}
+	}
+	missed("missed once")
+	w.procs[q.pid] = q
+	w.pass(agreeAfter)
+	if obs := w.shows("found again", asks); !obs.Due.IsZero() {
+		t.Errorf("found again: due %s", obs.Due)
+	}
+	missed("missed again")
+	w.pass(agreeAfter)
+	if obs := w.shows("gone"); !obs.Due.IsZero() {
+		t.Errorf("gone: due %s", obs.Due)
+	}
+}
+
+// A look that couldn't read a Codex says nothing of whether it asks you something:
+// only one that read it can agree with another that did. It is looked at once more
+// for that, a second later, and then as often as any; and one shown as asking
+// stays so until a look reads it.
+func TestObserveAnOpeningThatCantBeRead(t *testing.T) {
+	w := newWorld(t)
+	look := func(when string, due time.Time, unseen bool, runs ...string) {
+		t.Helper()
+		if obs := w.shows(when, runs...); !obs.Due.Equal(due) || obs.Unseen != unseen {
+			t.Errorf("%s: due %s, unseen %t; want %s, %t", when, obs.Due, obs.Unseen, due, unseen)
+		}
+	}
+	no := errors.New("no")
+	p := w.run(100, "codex", "--no-daemon")
+	asks, opens := "p100 opening: "+detailOpening+" in ttys100", p.start.Add(asksAfter)
+	look("as it starts", opens, true)
+	p.fails = no
+	w.pass(time.Second)
+	look("unread before it should have opened", opens, true)
+	w.now = opens
+	look("unread as it should have", opens.Add(agreeAfter), true)
+	w.pass(agreeAfter / 2)
+	look("a hook's look between", opens.Add(agreeAfter), true)
+	w.pass(agreeAfter / 2)
+	look("unread once more", time.Time{}, true)
+	w.pass(time.Minute)
+	look("unread for a while", time.Time{}, true)
+	p.fails = nil
+	look("read again", time.Time{}, false, asks)
+
+	p.fails = no
+	w.pass(agreeAfter)
+	look("unread as it asks", time.Time{}, false, asks)
+	w.pass(time.Minute)
+	look("and for a while", time.Time{}, false, asks)
+	delete(w.procs, p.pid)
+	w.pass(agreeAfter)
+	w.observe()
+	w.procs[p.pid] = p
+	w.pass(agreeAfter)
+	look("unread after a look that missed it", time.Time{}, false, asks)
+	p.fails = nil
+	w.opens(p, threadN(1))
+	w.pass(agreeAfter)
+	look("answered", time.Time{}, false, "p100 t1: turn done in ttys100")
+
+	// A working one, as attn starts: the first look reads it as holding nothing.
+	delete(w.procs, p.pid)
+	q := w.run(110, "codex", "--no-daemon")
+	w.a = New(w.a.cfg)
+	w.pass(time.Hour)
+	look("read once", w.now.Add(agreeAfter), true)
+	q.fails = no
+	w.pass(time.Minute) // as after a sleep
+	look("then unread", w.now.Add(agreeAfter), true)
+	q.fails = nil
+	w.opens(q, threadN(2))
+	w.pass(agreeAfter)
+	look("then read as it is", time.Time{}, false, "p110 t2: turn done in ttys110")
+
+	delete(w.procs, q.pid)
+	r := w.run(120, "codex", "--no-daemon")
+	r.fails = no
+	w.a = New(w.a.cfg)
+	w.pass(time.Hour)
+	look("unread at first", time.Time{}, true)
+	r.fails = nil
+	w.pass(time.Minute)
+	look("then read once", w.now.Add(agreeAfter), true)
+	w.pass(agreeAfter)
+	look("and twice", time.Time{}, false, "p120 opening: "+detailOpening+" in ttys120")
+}
+
+// A run that a look misses is looked for once more, as soon as two looks can
+// agree that it is gone, whatever looks come between and unless one is due
+// sooner; found or gone, it brings no more.
+func TestObserveOnceMoreForAMissedRun(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	due := func(when string, want time.Time, runs ...string) {
+		t.Helper()
+		if obs := w.shows(when, runs...); !obs.Due.Equal(want) {
+			t.Errorf("%s: due %s, want %s", when, obs.Due, want)
+		}
+	}
+	const shown = "p100 t1: turn done in ttys100"
+	due("running", time.Time{}, shown)
+	key := node.ProcessKey(p.pid, p.start)
+	kept := key + " t1: turn done in ttys100"
+	for range 2 {
+		delete(w.procs, p.pid)
+		w.pass(time.Minute)
+		agree := w.now.Add(agreeAfter)
+		due("missed", agree, kept)
+		w.pass(agreeAfter / 2)
+		due("a hook's look between", agree, kept)
+		w.procs[p.pid] = p
+		w.pass(agreeAfter / 2)
+		due("found", time.Time{}, shown)
+	}
+
+	delete(w.procs, p.pid)
+	w.pass(time.Minute)
+	q := w.run(110, "codex", "--no-daemon")
+	due("missed as another starts", w.now.Add(agreeAfter), kept)
+	w.pass(agreeAfter)
+	due("gone, the other still to open", q.start.Add(asksAfter))
+}
+
+// Only a look that read what a process runs can agree with one that missed it
+// that a thread has gone: found again and unread, it is as it was. What has gone,
+// or been let go, ends as soon as ever.
+func TestObserveAMissedProcessThatCantBeRead(t *testing.T) {
+	no := errors.New("no")
+	for _, tt := range []struct {
+		name string
+		run  func(*world) *fakeProc
+		// is what its thread's run is, before what it says; lets says that a thread
+		// it lets go for another is a run that ends.
+		is   string
+		lets int
+	}{
+		{"a TUI", func(w *world) *fakeProc { return w.run(100, "codex", "--no-daemon") }, "p100 t%d: %s in ttys100", 0},
+		{"the daemon", func(w *world) *fakeProc { return w.daemon(100) }, "daemon's t%d: %s", 1},
+	} {
+		// missed is a world whose last look missed p, which ran a thread.
+		missed := func(t *testing.T) (*world, *fakeProc) {
+			w := newWorld(t)
+			p := tt.run(w)
+			w.opens(p, threadN(1))
+			w.thread(threadN(1), w.folder("proj-1")).turn("one")
+			w.shows("before", fmt.Sprintf(tt.is, 1, "busy"))
+			delete(w.procs, p.pid)
+			w.pass(agreeAfter)
+			if obs := w.observe(); len(obs.Runs) != 1 || !obs.Due.Equal(w.now.Add(agreeAfter)) {
+				t.Errorf("missed once: %+v", obs)
+			}
+			w.pass(agreeAfter)
+			return w, p
+		}
+		look := func(t *testing.T, w *world, when string, due time.Time, exits int, runs ...string) {
+			t.Helper()
+			obs := w.shows(when, runs...)
+			if !obs.Due.Equal(due) || len(obs.Exits) != exits {
+				t.Errorf("%s: due %s, exits %v; want %s, %d", when, obs.Due, obs.Exits, due, exits)
+			}
+			for _, exit := range obs.Exits {
+				if exit != model.ExitOnPurpose {
+					t.Errorf("%s: exit %q", when, exit)
+				}
+			}
+		}
+		busy, unseen := fmt.Sprintf(tt.is, 1, "busy"), fmt.Sprintf(tt.is, 1, detailUnseen)
+
+		t.Run(tt.name+", unread for a while", func(t *testing.T) {
+			w, p := missed(t)
+			w.procs[p.pid], p.fails = p, no
+			look(t, w, "unread", time.Time{}, 0, busy)
+			w.pass(time.Minute)
+			look(t, w, "and for a while", time.Time{}, 0, unseen)
+			p.fails = nil
+			look(t, w, "read again", time.Time{}, 0, busy)
+		})
+		t.Run(tt.name+", its arguments unread too", func(t *testing.T) {
+			w, p := missed(t)
+			args := w.a.cfg.ProcArgs
+			w.a.cfg.ProcArgs = func(int) ([]string, error) { return nil, no }
+			w.procs[p.pid], p.fails = p, no
+			look(t, w, "unread", time.Time{}, 0, busy)
+			w.a.cfg.ProcArgs, p.fails = args, nil
+			look(t, w, "read again", time.Time{}, 0, busy)
+		})
+		t.Run(tt.name+", which let the thread go for another", func(t *testing.T) {
+			w, p := missed(t)
+			w.procs[p.pid] = p
+			p.closes(threadN(1))
+			w.opens(p, threadN(2))
+			w.thread(threadN(2), w.folder("proj-1")).turn("two")
+			look(t, w, "read", time.Time{}, tt.lets, fmt.Sprintf(tt.is, 2, "busy"))
+		})
+		t.Run(tt.name+", unread, which then exits", func(t *testing.T) {
+			w, p := missed(t)
+			w.procs[p.pid], p.fails = p, no
+			look(t, w, "unread", time.Time{}, 0, busy)
+			w.hook(HookSessionEnd, threadN(1), "")
+			delete(w.procs, p.pid)
+			look(t, w, "said to have ended", time.Time{}, 1)
+		})
+	}
+
+	// Read as let go, before the daemon was missed and found unread.
+	w := newWorld(t)
+	d := w.daemon(10)
+	w.opens(d, threadN(1))
+	w.thread(threadN(1), w.folder("proj-1")).turn("one").done()
+	const daemons = "daemon's t1: turn done"
+	w.shows("before", daemons)
+	d.closes(threadN(1))
+	w.pass(agreeAfter)
+	w.shows("let go", daemons)
+	delete(w.procs, d.pid)
+	w.pass(agreeAfter)
+	w.shows("then missed", daemons)
+	w.procs[d.pid], d.fails = d, no
+	w.pass(agreeAfter)
+	if obs := w.shows("then unread"); len(obs.Exits) != 1 {
+		t.Errorf("then unread: exits %v", obs.Exits)
+	}
+
+	// Gone without a word: two looks more, as for one never missed before.
+	w = newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	const shown = "p100 t1: turn done in ttys100"
+	key := node.ProcessKey(p.pid, p.start)
+	kept := key + " t1: turn done in ttys100"
+	w.shows("before", shown)
+	delete(w.procs, p.pid)
+	w.pass(agreeAfter)
+	w.shows("missed", kept)
+	w.procs[p.pid], p.fails = p, no
+	w.pass(agreeAfter)
+	w.shows("unread", shown)
+	delete(w.procs, p.pid)
+	w.pass(agreeAfter)
+	if obs := w.shows("missed again", key+" t1: "+detailUnseen+" in ttys100"); !obs.Due.Equal(w.now.Add(agreeAfter)) {
+		t.Errorf("missed again: due %s", obs.Due)
+	}
+	w.pass(agreeAfter)
+	w.shows("gone")
+
+	// Its pid is another's by the next look.
+	w = newWorld(t)
+	p = w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	w.shows("before", shown)
+	delete(w.procs, p.pid)
+	w.pass(time.Minute)
+	w.shows("missed", kept)
+	w.pass(time.Minute)
+	w.run(100, "codex", "--no-daemon").fails = no
+	w.shows("its pid used again")
+}
 
 // A Codex that runs its own session is on the board as it opens, and what it
 // does is what its rollout says.
@@ -401,6 +742,7 @@ func TestObserveEndings(t *testing.T) {
 		exit  model.Exit
 	}{
 		{"a TUI killed", embedded, func(w *world, p *fakeProc) { delete(w.procs, p.pid) }, time.Second, 1, ""},
+		{"a TUI killed that its parent hasn't collected", embedded, func(_ *world, p *fakeProc) { p.dead = true }, time.Second, 1, ""},
 		{"a TUI you quit", embedded, func(w *world, p *fakeProc) {
 			w.hook(HookSessionEnd, threadN(1), "")
 			delete(w.procs, p.pid)
@@ -426,13 +768,17 @@ func TestObserveEndings(t *testing.T) {
 		w.pass(time.Second)
 		tt.then(w, p)
 		for i := range tt.looks {
-			if obs := w.observe(); len(obs.Runs) != 1 || len(obs.Exits) != 0 {
-				t.Errorf("%s: look %d has %d runs, exits %v", tt.name, i+1, len(obs.Runs), obs.Exits)
+			var due time.Time // the first alone brings another
+			if i == 0 {
+				due = w.now.Add(agreeAfter)
+			}
+			if obs := w.observe(); len(obs.Runs) != 1 || len(obs.Exits) != 0 || !obs.Due.Equal(due) {
+				t.Errorf("%s: look %d has %d runs, exits %v, due %s; want one, due %s", tt.name, i+1, len(obs.Runs), obs.Exits, obs.Due, due)
 			}
 			w.pass(tt.every)
 		}
-		if obs := w.observe(); len(obs.Runs) != 0 || obs.Exits[key] != tt.exit {
-			t.Errorf("%s: then %d runs, exits %v; want %q", tt.name, len(obs.Runs), obs.Exits, tt.exit)
+		if obs := w.observe(); len(obs.Runs) != 0 || obs.Exits[key] != tt.exit || !obs.Due.IsZero() {
+			t.Errorf("%s: then %d runs, exits %v, due %s; want %q", tt.name, len(obs.Runs), obs.Exits, obs.Due, tt.exit)
 		}
 	}
 }
@@ -797,6 +1143,11 @@ func TestATurnThatMayLeaveAQuestion(t *testing.T) {
 	}
 }
 
+// hangLimit is how long a call has to answer in the tests of those that never do.
+// Each of those costs a test this long, but healthy ones beside them go by it too:
+// on a loaded machine one can take more than 20 ms, and it isn't asked again soon.
+const hangLimit = 250 * time.Millisecond
+
 // answered waits until the last call about what, given up on, has answered.
 func answered(t *testing.T, l *looks.Looks, what string) {
 	t.Helper()
@@ -812,7 +1163,7 @@ func answered(t *testing.T, l *looks.Looks, what string) {
 // A process that hangs costs one look a moment, and is asked about once.
 func TestObserveAProcessThatHangs(t *testing.T) {
 	w := newWorld(t)
-	w.a.each = looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.each = looks.New(nil, hangLimit, maxStuck)
 	d, p := w.daemon(10), w.run(100, "codex", "--no-daemon")
 	w.opens(d, threadN(1))
 	w.opens(p, threadN(2))
@@ -834,7 +1185,7 @@ func TestObserveAProcessThatHangs(t *testing.T) {
 // one of them, so that some that hang leave the others seen.
 func TestObserveBesideProcessesThatHang(t *testing.T) {
 	w := newWorld(t)
-	w.a.each, w.a.about = looks.New(nil, 20*time.Millisecond, maxStuck), looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.each, w.a.about = looks.New(nil, hangLimit, maxStuck), looks.New(nil, hangLimit, maxStuck)
 	exe := w.a.cfg.ProcExe
 	var asked atomic.Int32
 	w.a.cfg.ProcExe = func(pid int) (string, error) {
@@ -862,7 +1213,7 @@ func TestObserveBesideProcessesThatHang(t *testing.T) {
 // which threads it holds.
 func TestObserveAProcessWhoseFileHangs(t *testing.T) {
 	w := newWorld(t)
-	w.a.about = looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.about = looks.New(nil, hangLimit, maxStuck)
 	p := w.run(100, "codex", "--no-daemon")
 	p.aboutHangs = make(chan struct{})
 	defer close(p.aboutHangs)
@@ -985,7 +1336,7 @@ func TestObserveFails(t *testing.T) {
 	w := newWorld(t)
 	w.opens(w.run(100, "codex", "--no-daemon"), threadN(1))
 	w.shows("before", "p100 t1: turn done in ttys100")
-	w.a.whole = looks.New(nil, 20*time.Millisecond, 1)
+	w.a.whole = looks.New(nil, hangLimit, 1)
 	list, hangs := w.a.cfg.Processes, make(chan struct{})
 	w.a.cfg.Processes = func() ([]platform.Proc, error) { <-hangs; return nil, nil }
 	for _, want := range []error{looks.ErrSlow, looks.ErrStuck} {

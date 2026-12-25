@@ -315,6 +315,9 @@ func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 		unknown = w.ingestLocked(e, s, fromSpool, time.Now())
 	}
 	n.mu.Unlock()
+	if news && s.Event == harness.EventPrompt && !e.Subagent {
+		n.replies.hear(e.HarnessOf(), e.SessionID, e.PromptHash, e.At)
+	}
 	switch {
 	case unknown && s.Event == harness.EventBegin,
 		news && s.Event == harness.EventAgentEnd,

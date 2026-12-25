@@ -196,6 +196,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		a.attached, a.attachedIn, a.shownBy, a.tab = n.attached, n.attachedIn, n.shownBy, n.tab
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
+		a.unsure = n.unsure
 		a.since, a.known, a.pending, a.startedBy, a.started = n.since, n.known, n.pending, n.startedBy, n.started
 		a.lastLive, a.machine, a.machineSince = n.lastLive, n.machine, n.machineSince
 		out[id] = a
@@ -301,8 +302,9 @@ type resolution struct {
 }
 
 // resolve finds each run's agent in two passes, known runs and parked jobs
-// first, then the rest by conversation or as new agents, so a resumed
-// conversation never claims an agent whose own run is still live.
+// first, then the rest by the run attn started them in, by conversation or as
+// new agents, so a resumed conversation never claims an agent whose own run is
+// still live.
 func (s *State) resolve(runs []node.Run) ([]resolution, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
@@ -359,9 +361,12 @@ func (s *State) resolve(runs []node.Run) ([]resolution, error) {
 			live[found[i].id] = true
 			continue
 		}
-		id, err := s.resumed(ctx, r.Conversation.SessionID, s.hostOf(r), live)
-		if err != nil {
-			return nil, err
+		id := s.startedFor(r)
+		if id == "" || live[id] {
+			var err error
+			if id, err = s.resumed(ctx, r.Conversation.SessionID, s.hostOf(r), live); err != nil {
+				return nil, err
+			}
 		}
 		found[i] = resolution{id: id, how: resumed}
 		if id == "" {
@@ -370,6 +375,17 @@ func (s *State) resolve(runs []node.Run) ([]resolution, error) {
 		live[found[i].id] = true
 	}
 	return found, nil
+}
+
+// startedFor returns the agent attn started r's process for, in its tmux,
+// whatever conversation it has: a harness may ask you something before it opens
+// one, or begin another. "" for a run with no process of its own, a session of
+// its harness's server that any TUI may show. Callers hold mu.
+func (s *State) startedFor(r node.Run) string {
+	if r.PID == 0 || r.RunID == "" {
+		return ""
+	}
+	return s.hosted[r.RunID].AgentID
 }
 
 // parkedIn returns the agent of a job that pane's session parked: the session's
@@ -468,8 +484,8 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, process: processOf(r), tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
 		shownBy: shownByOf(r.Pane), tab: tabOf(r),
 		context: r.Conversation.Context, model: r.Conversation.Model, spent: spentOf(r), spends: r.Conversation.Spent != nil, version: r.Version,
-		activity: r.Activity, because: r.Because, background: r.Background, work: r.Work, shellLeft: r.ShellLeft, detail: r.Detail,
-		pending: r.Pending, known: doingOf(r),
+		activity: r.Activity, because: r.Because, background: r.Background, work: r.Work, shellLeft: r.ShellLeft, unsure: r.Unsure, detail: r.Detail,
+		pending: r.Pending, known: doingOf(r), cantMove: r.CantMove,
 	}
 	if found.merge != "" {
 		b.merges = append(b.merges, merge{from: found.merge, into: id, run: r.Key})
@@ -500,6 +516,10 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	}
 
 	session := r.Conversation.SessionID
+	if r.Opening {
+		// One attn resumes keeps the conversation it is to go on with.
+		session = rec.SessionID
+	}
 	newRun := prev.run != r.Key
 	// A run of the agent's own that had ended is live again under its key: a
 	// session keyed by itself rather than by a process (OpenCode's) that a TUI
@@ -508,7 +528,9 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	newConversation := !isNew && !newRun && session != "" && session != rec.SessionID
 	a.rec.Kind, a.rec.Cwd, a.rec.SessionID = r.Kind, r.Cwd, session
 	a.rec.Begun = session != "" && ((rec.Begun && session == rec.SessionID) || (observed && begun(r)))
-	a.rec.Title, a.rec.TitleSource = s.title(r)
+	if !r.Opening || rec.Title == "" {
+		a.rec.Title, a.rec.TitleSource = s.title(r)
+	}
 	// A live run in sight: whatever came due, ended or failed to resume
 	// meanwhile, the agent shows what it is doing again.
 	a.rec.Due = a.rec.Due && !observed
@@ -569,7 +591,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 			Run: r.Key, Afresh: s.startsAfresh(id, r.RunID), Again: again, Activity: a.activity, Because: a.because,
 		})
 	case newConversation:
-		err = b.event(a.rec, now, store.SourcePoll, store.EventConversationStarted, conversationPayload{SessionID: session})
+		err = b.event(a.rec, now, store.SourcePoll, store.EventConversationStarted, conversationPayload{SessionID: session, First: rec.SessionID == ""})
 	}
 	if err != nil {
 		return agent{}, err
@@ -701,6 +723,10 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 		// Its TUI says it closed whether you quit it, attn's tmux ended or
 		// attn ended it.
 		closing, exit = s.closedHow(a, how, judged)
+	}
+	if _, stopping := s.stops(a); stopping && exit == model.ExitOnPurpose {
+		// One that attn has quit says what it says as you quit it.
+		exit = model.ExitClosed
 	}
 	if err := writeRunEnded(b, a, now, runPayload{Exit: exit, Restart: restarted, Move: moved}); err != nil {
 		return agent{}, err

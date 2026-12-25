@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +42,9 @@ type Runtime interface {
 	Send(ctx context.Context, id, text string) error
 	Respawn(ctx context.Context, spec tmux.Spec) (tmux.Host, error)
 	Kill(ctx context.Context, id string) error
+	Ending(ctx context.Context, id string) (tmux.Ending, error)
+	Interrupt(ctx context.Context, id string, pid int) error
+	HangUp(ctx context.Context, id string, pid int) error
 	EndIdle(ctx context.Context) (bool, error)
 	SetHints(ctx context.Context, hints map[string]string) error
 	SetStatusLines(ctx context.Context, setting model.StatusLine, view model.View) error
@@ -132,12 +137,14 @@ func (n *Node) runSpec(spec node.RunSpec) (tmux.Spec, error) {
 	if err != nil {
 		return tmux.Spec{}, err
 	}
-	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Note: spec.Note}, nil
+	_, quits := h.(harness.Quits)
+	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Quits: quits, Note: spec.Note}, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the
-// same pane (tmux.Server.Respawn), so a terminal showing the run keeps
-// showing it, and waits for the new process to show. A run the runtime
+// same run (tmux.Server.Respawn), so a terminal showing the run keeps
+// showing it, and waits for the new process to show. One that quits on ctrl+c
+// (harness.Quits) is had to quit first, as Stop has a run. A run the runtime
 // doesn't host, or whose process is another, is node.ErrNoRun and ends
 // nothing.
 func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {
@@ -166,23 +173,50 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 	case err != nil:
 		return node.Started{}, err
 	}
+	if run.Quits {
+		err := n.quit(ctx, quitting{run: spec.ID, host: host, program: tree{pid: pid, start: start}}, pid, func() error {
+			err := n.runtime.HangUp(ctx, spec.ID, pid)
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = fmt.Errorf("%w: %w", node.ErrMaybeHungUp, err)
+			}
+			return err
+		})
+		switch {
+		case errors.Is(err, errTmuxWent):
+			// The new process went with it: the run is lost, as the next look at it says.
+			return node.Started{ID: spec.ID, Server: serverName(host)}, nil
+		case errors.Is(err, node.ErrMaybeHungUp), err != nil && ctx.Err() == nil:
+			return node.Started{}, err
+		}
+		// Cut short, the new process begins all the same if the old one quits.
+	}
 	n.log.Info("started a run again in its own pane in attn's tmux", "run", spec.ID, "replaced", pid, "afresh", spec.Begin != "")
 	started, err := n.awaitRun(ctx, spec.ID, host, spec.Replace, n.nameOf(spec.Harness))
 	if errors.Is(err, node.ErrExited) {
 		// The new process gave up waiting for the old one to exit
 		// (tmux.ExecRun), or its harness exited at start.
-		if began, perr := n.procs.Start(pid); perr == nil && began.Equal(start) {
+		if n.same(pid, start) == nil {
 			return started, fmt.Errorf("%w: pid %d", node.ErrNotExited, pid)
 		}
 	}
 	return started, err
 }
 
-// Send types text at the prompt of a hosted run (tmux.Server.Send),
-// mapping the runtime's refusals to the node contract's errors.
+// Send gives text to a hosted run: on its harness's queue where it keeps one
+// (enqueue), else typed at its prompt (tmux.Server.Send), mapping the runtime's
+// refusals to the node contract's errors. A run the last observation didn't see
+// is refused where it could be of a harness with a queue: typed there, the text
+// could answer a dialog.
 func (n *Node) Send(ctx context.Context, run, text string) error {
 	if n.runtime == nil {
 		return fmt.Errorf("%w: this node has no runtime", node.ErrNoRun)
+	}
+	if r, ok := n.runOf(run); ok {
+		if h, ok := part[harness.Queues](n, r.Harness); ok {
+			return n.enqueue(ctx, h, r, text)
+		}
+	} else if n.queues() {
+		return fmt.Errorf("%w: attn didn't see %s at its last look", node.ErrNoRun, run)
 	}
 	err := n.runtime.Send(ctx, run, text)
 	switch {
@@ -200,12 +234,33 @@ func (n *Node) Send(ctx context.Context, run, text string) error {
 	return err
 }
 
-// Stop ends a hosted run (tmux.Server.Kill).
+// queues reports whether any harness of the node's keeps a queue.
+func (n *Node) queues() bool {
+	return slices.ContainsFunc(n.watches, func(w *watch) bool {
+		_, ok := w.h.(harness.Queues)
+		return ok
+	})
+}
+
+// Stop ends a hosted run: with a hangup (tmux.Server.Kill), or, where its
+// harness quits on ctrl+c, by having it quit first, which goes on after Stop
+// returns (quit.go).
 func (n *Node) Stop(ctx context.Context, run string) error {
-	if n.runtime == nil {
+	if n.runtime == nil || n.quits.has(run) {
 		return nil
 	}
-	return n.runtime.Kill(ctx, run)
+	e, err := n.runtime.Ending(ctx, run)
+	switch {
+	case errors.Is(err, tmux.ErrNoSession):
+		return nil
+	case err != nil:
+		return err
+	case !e.Quits:
+		return n.runtime.Kill(ctx, run)
+	}
+	program, err := n.programOf(e)
+	n.quits.begin(quitting{run: run, host: e.Host, program: program, unknown: err})
+	return nil
 }
 
 // Hint sets each run's hint, by run id (tmux.Server.SetHints). With no server there is no run to tell.
@@ -287,6 +342,7 @@ func parseServerName(name string) (pid int, started int64, ok bool) {
 
 var (
 	_ node.Carrier   = (*Node)(nil)
+	_ node.Looker    = (*Node)(nil)
 	_ node.Terminals = (*Node)(nil)
 )
 
@@ -321,11 +377,18 @@ func (n *Node) EndIdle(ctx context.Context) (bool, error) {
 	if n.runtime == nil {
 		return false, nil
 	}
-	ended, err := n.runtime.EndIdle(ctx)
-	if ended {
-		n.log.Info("ended attn's tmux server: it hosts nothing")
+	// Noted first: a run that has just quit may be told of its server's end at once
+	// (tmuxWent).
+	if l, err := n.runtime.List(ctx); err == nil {
+		n.emptied.Store(serverName(l.Host))
 	}
-	return ended, err
+	ended, err := n.runtime.EndIdle(ctx)
+	if !ended {
+		n.emptied.Store("")
+		return false, err
+	}
+	n.log.Info("ended attn's tmux server: it hosts nothing")
+	return true, err
 }
 
 // awaitRun waits until ctx ends for run id's process to show in an
@@ -359,6 +422,18 @@ func (n *Node) awaitRun(ctx context.Context, id string, server tmux.Host, replac
 		case <-pace.C:
 		}
 	}
+}
+
+// runOf is the run the last observation saw as run id.
+func (n *Node) runOf(id string) (node.Run, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	runs := n.runs()
+	i := slices.IndexFunc(runs, func(r node.Run) bool { return r.RunID == id })
+	if i < 0 {
+		return node.Run{}, false
+	}
+	return runs[i], true
 }
 
 // hostedRun is the key of the run the last observation saw as run id,
@@ -471,13 +546,18 @@ func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 	for _, s := range l.Sessions {
 		panes[s.PID] = s.ID
 	}
+	unsure := n.launched(panes, runs)
+	if unsure != nil {
+		n.log.Debug("can't tell yet which runs the panes of attn's tmux launched", "err", unsure)
+	}
 	for _, r := range runs {
 		for _, p := range hostings(r) {
-			if _, placed := n.hosted[p.key]; placed || !p.hostable {
+			id := panes[p.pid]
+			if _, placed := n.hosted[p.key]; placed || !p.hostable || id == "" && unsure != nil {
 				continue
 			}
-			n.hosted[p.key] = panes[p.pid]
-			if id := panes[p.pid]; id != "" {
+			n.hosted[p.key] = id
+			if id != "" {
 				n.log.Info("found a run attn hosts", "run", id, "pid", p.pid)
 			}
 		}
@@ -491,6 +571,48 @@ func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 		n.listErr = ""
 		n.log.Info("can list attn's tmux again")
 	}
+}
+
+// launched adds to panes, the run id of each pane by its process, each of runs
+// that a pane's process launched rather than became, itself or through others,
+// as an npm install of Codex does: its codex is a script that runs the real one.
+// A pane whose process is a run, or shows one, has no other, and what a run
+// launched isn't its pane's. An error leaves panes as they were.
+func (n *Node) launched(panes map[int]string, runs []node.Run) error {
+	free, waiting, running := maps.Clone(panes), map[int]bool{}, map[int]bool{}
+	for _, r := range runs {
+		running[r.PID], running[r.Pane.PID] = true, true
+		delete(free, r.PID)
+		delete(free, r.Pane.PID)
+		if _, placed := n.hosted[r.Key]; !placed && r.PID != 0 && hostable(r) && panes[r.PID] == "" {
+			waiting[r.PID] = true
+		}
+	}
+	if len(waiting) == 0 || len(free) == 0 {
+		return nil
+	}
+	all, err := n.procs.List()
+	if err != nil {
+		return fmt.Errorf("list the processes: %w", err)
+	}
+	parents := make(map[int]int, len(all))
+	for _, p := range all {
+		parents[p.PID] = p.PPID
+	}
+	for pid := range waiting {
+		by := parents[pid]
+		// Bounded, as a pid used again while they were listed could make a loop.
+		for range all {
+			if by <= 1 || panes[by] != "" || running[by] {
+				break
+			}
+			by = parents[by]
+		}
+		if id := free[by]; id != "" {
+			panes[pid] = id
+		}
+	}
+	return nil
 }
 
 // shownIn maps each attached session's run id to where it shows: a

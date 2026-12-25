@@ -580,6 +580,44 @@ func TestEndedInItsOwnWords(t *testing.T) {
 		"cd /Users/test/projects/pid:42:1 && mer resume session-pid:42:1")
 }
 
+// Resumed in the moment after the process attn ended is gone and before its run
+// is judged ended, an agent is refused in its own harness's words, though the
+// board no longer has it.
+func TestResumedBeforeItsRunIsJudgedEnded(t *testing.T) {
+	const run1 = "r-000000000001"
+	for _, tt := range []struct {
+		name   string
+		start  func(t *testing.T) (*fixture, node.Run)
+		health node.Health
+	}{
+		{"Codex", func(t *testing.T) (*fixture, node.Run) {
+			f := codexFixture(t)
+			return f, hostedCodex(t, f, run1, model.ActivityNeedsYou)
+		}, codexObserved},
+		{"OpenCode", func(t *testing.T) (*fixture, node.Run) {
+			f := openCodeFixture(t)
+			return f, hostedOpenCode(t, f, run1, "ses_a", model.ActivityNeedsYou)
+		}, openCodeObserved},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, r := tt.start(t)
+			r.Because = model.BecauseTurnDone
+			f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: tt.health}, t0)
+			f.JudgeHosting(node.Hosting{Server: server1, Runs: []string{run1}}, t0)
+			f.act(r.Key, model.ActionDone, model.ActionRequest{}, t0.Add(time.Second))
+			f.Apply(node.Snapshot{Health: tt.health}, t0.Add(2*time.Second))
+			id := AgentID("local", r.Key)
+			if _, on := f.agents[id]; on || !f.Stopping(run1) {
+				t.Fatalf("followed %t, stopping %t; want it gone, its run still to be judged", on, f.Stopping(run1))
+			}
+			want := "attn is ending its " + tt.name + ", as you archived it: try again in a moment"
+			if _, _, err := f.BeginResume(id, nextKey(), t0.Add(3*time.Second)); !errors.Is(err, ErrCantResume) || err.Error() != want {
+				t.Errorf("resume: %v\nwant %q", err, want)
+			}
+		})
+	}
+}
+
 // An agent lost with attn's tmux whose harness gave it no conversation says so
 // of its own harness.
 func TestLostWithNoConversationInItsOwnWords(t *testing.T) {

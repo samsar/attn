@@ -53,6 +53,7 @@ type fakeObserver struct {
 	transcripts harness.Transcripts
 	noClaude    bool
 	adapter     *claude.Adapter
+	due         time.Time // Observation.Due
 }
 
 // claudeAdapter builds the wrapped adapter lazily, after the test has set
@@ -106,7 +107,7 @@ func (f *fakeObserver) Observe(ctx context.Context) (harness.Observation, error)
 	if len(f.queue) > 0 {
 		err, f.queue = f.queue[0], f.queue[1:]
 	}
-	gate, runs := f.gate, f.runs
+	gate, runs, due := f.gate, f.runs, f.due
 	f.mu.Unlock()
 	if runs == nil {
 		runs = []node.Run{idleRun}
@@ -135,7 +136,7 @@ func (f *fakeObserver) Observe(ctx context.Context) (harness.Observation, error)
 	for i := range runs {
 		runs[i].Harness = claude.ID
 	}
-	return harness.Observation{Runs: runs, Skipped: 2, Ignored: 1, Path: "/opt/test/claude"}, nil
+	return harness.Observation{Runs: runs, Skipped: 2, Ignored: 1, Path: "/opt/test/claude", Due: due}, nil
 }
 
 func (f *fakeObserver) Launch(spec node.RunSpec) (harness.Command, error) {
@@ -357,6 +358,25 @@ func TestWatchedCadence(t *testing.T) {
 	})
 }
 
+// A harness says when it should be looked at next, and is, before its turn.
+func TestObservedWhenDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{due: time.Now().Add(5 * time.Second)}
+		start(t, obs)
+		obs.mu.Lock()
+		obs.due = time.Time{}
+		obs.mu.Unlock()
+		time.Sleep(5*time.Second - time.Millisecond)
+		wantCalls(t, obs, 1, "before it is due")
+		time.Sleep(time.Millisecond)
+		wantCalls(t, obs, 2, "as it is due")
+		time.Sleep(14 * time.Second)
+		wantCalls(t, obs, 2, "14s later")
+		time.Sleep(time.Second)
+		wantCalls(t, obs, 3, "15s later")
+	})
+}
+
 func TestSetWatchedAfterIdlingObservesAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		obs := &fakeObserver{}
@@ -393,6 +413,54 @@ func TestRefresh(t *testing.T) {
 		if err := <-refreshed; err != nil {
 			t.Fatal(err)
 		}
+	})
+}
+
+// Look is content with no look that began before it: neither one just made nor
+// the one under way, whose reading may be older. It says why its harness couldn't
+// be observed.
+func TestLook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &fakeObserver{}
+		n := start(t, obs)
+		time.Sleep(freshFor / 4)
+		if err := n.Look(t.Context(), claude.ID); err != nil {
+			t.Fatal(err)
+		}
+		wantCalls(t, obs, 2, "a Look half a second after an attempt")
+
+		gate := obs.hold()
+		go func() { _ = n.Look(t.Context(), claude.ID) }()
+		synctest.Wait()
+		wantCalls(t, obs, 3, "one under way")
+		looked := make(chan error, 1)
+		go func() { looked <- n.Look(t.Context(), claude.ID) }()
+		synctest.Wait()
+		obs.mu.Lock()
+		obs.queue = []error{errors.New("not now")}
+		obs.mu.Unlock()
+		gate <- struct{}{}
+		synctest.Wait()
+		select {
+		case err := <-looked:
+			t.Fatalf("Look returned %v as the attempt before it ended", err)
+		default:
+		}
+		wantCalls(t, obs, 4, "a Look as another was under way")
+		gate <- struct{}{}
+		if err := <-looked; err == nil || !strings.Contains(err.Error(), "not now") {
+			t.Errorf("Look of a harness that can't be observed = %v, want why", err)
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := n.Look(ctx, claude.ID); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Look at one that doesn't answer = %v, want its deadline", err)
+		}
+		if err := n.Look(t.Context(), "other"); !errors.Is(err, node.ErrNoHarness) {
+			t.Errorf("Look at a harness the node doesn't run = %v", err)
+		}
+		close(gate)
 	})
 }
 

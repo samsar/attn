@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	// replyFollow bounds how long attn reply follows a reply until Claude
-	// takes it; the daemon itself waits 15 s for Claude.
-	replyFollow = 45 * time.Second
+	// replyFollow is how long attn reply goes on following a reply past when
+	// the daemon stops waiting for it to be taken.
+	replyFollow = 30 * time.Second
 	// operationWait is the longest the daemon waits in one read.
 	operationWait = 20 * time.Second
 )
@@ -34,7 +34,7 @@ func newReplyCmd(d deps) *cobra.Command {
 	var opts replyOptions
 	cmd := &cobra.Command{
 		Use:   "reply <id> <text|->",
-		Short: "Type a reply at the prompt of an agent attn hosts, and wait for Claude to take it",
+		Short: "Send a reply to an agent attn hosts, and wait for it to be taken",
 		Long: `Type text at the prompt of agent <id>, one attn started (attn new), as you
 would there, then wait for Claude to say it took it, which attn's hooks
 report. - reads the text from stdin, 8 KiB at most; line breaks and tabs
@@ -44,9 +44,16 @@ bound to the turn the agent is on as you run this, or --turn's (from attn
 agent show --json), and refused once the agent has moved on. Text that
 begins with ! or /, which Claude runs as a shell command or a slash
 command, needs --command; Claude doesn't say when it takes a command.
-attn never types a reply twice. It exits 0 once Claude took the reply,
-and 1 otherwise, saying why, or that it still waits for Claude after 45s,
-which attn agent events <id> follows.`,
+
+To a Codex agent, attn puts the text on Codex's own queue rather than type
+it, whether or not a terminal shows the agent. Codex looks there every 10 s;
+what it hasn't taken in 30 s, attn takes back. Its queue takes words, not
+commands, and nothing after a turn you interrupted, until you prompt it in
+its session.
+
+attn never sends a reply twice. It exits 0 once the reply was taken, and 1
+otherwise, saying why, or that it still waits, which attn agent events <id>
+follows.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(2)(cmd, args); err != nil {
 				return err
@@ -66,8 +73,8 @@ which attn agent events <id> follows.`,
 	return cmd
 }
 
-// reply types text (stdin's for "-") at agent id's prompt, then follows it
-// until Claude takes it or it ends otherwise.
+// reply sends text (stdin's for "-") to agent id, then follows it until its
+// harness takes it or it ends otherwise.
 func reply(ctx context.Context, d deps, id, text string, opts replyOptions) error {
 	if text == "-" {
 		var err error
@@ -98,19 +105,23 @@ func reply(ctx context.Context, d deps, id, text string, opts replyOptions) erro
 	if !known && !opts.json {
 		harness = harnessOf(ctx, c, id)
 	}
-	word := model.HarnessWord(harness)
+	h := model.HarnessWordsOf(harness)
 	if op.State == model.OperationSent && !opts.json {
-		fmt.Fprintf(d.stderr, "attn: typed it at the prompt of %s; waiting for %s to take it\n", id, word)
+		sent := "typed it at the prompt of " + id
+		if h.Facts.Queues {
+			sent = "put it on " + h.Word + "'s queue for " + id
+		}
+		fmt.Fprintf(d.stderr, "attn: %s; waiting for %s to take it\n", sent, h.Word)
 	}
-	if op, err = followReply(ctx, c, op, replyFollow); err != nil {
-		return fmt.Errorf("reply to %s, typed (%s): %w", id, op.ID, err)
+	if op, err = followReply(ctx, c, op, max(0, time.Until(op.Deadline))+replyFollow); err != nil {
+		return fmt.Errorf("reply to %s, sent (%s): %w", id, op.ID, err)
 	}
 	if opts.json {
 		if err := printJSON(d.stdout, op); err != nil {
 			return err
 		}
 	} else {
-		printReply(d.stdout, op, word)
+		printReply(d.stdout, op, h)
 	}
 	if op.State != model.OperationDelivered {
 		return exitCode(exitFailure)
@@ -183,13 +194,17 @@ func replyError(id string, err error) error {
 	return fmt.Errorf("reply to %s: %w", id, err)
 }
 
-// printReply says how op, a reply to an agent of harness, word, went.
-func printReply(w io.Writer, op model.Operation, word string) {
+// printReply says how op, a reply to an agent of harness h, went.
+func printReply(w io.Writer, op model.Operation, h model.HarnessWords) {
+	word, failed := h.Word, "not typed"
+	if h.Facts.Queues {
+		failed = "not delivered"
+	}
 	switch op.State {
 	case model.OperationDelivered:
 		fmt.Fprintf(w, "%s  ✓ delivered  %s took the reply (%s)\n", op.Agent, word, op.ID)
 	case model.OperationFailed:
-		fmt.Fprintf(w, "%s  ✖ not typed  %s (%s)\n", op.Agent, notTyped(op), op.ID)
+		fmt.Fprintf(w, "%s  ✖ %s  %s (%s)\n", op.Agent, failed, notTyped(op), op.ID)
 	case model.OperationUnconfirmed:
 		fmt.Fprintf(w, "%s  ✖ not confirmed  %s (%s)\n", op.Agent, op.Detail, op.ID)
 	case model.OperationTyping, model.OperationSent:

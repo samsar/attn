@@ -157,7 +157,7 @@ func TestStartRunsHarness(t *testing.T) {
 		{"none asked: the default", "", "claude", http.StatusCreated, "claude"},
 		{"one asked", "claude", "claude", http.StatusCreated, "claude"},
 		{"one the node doesn't run", "opencode", "claude", http.StatusConflict, ""},
-		{"a default the node doesn't run", "", "codex", http.StatusConflict, ""},
+		{"a default the node doesn't run", "", "meridian", http.StatusConflict, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := sqlitetest.Open(t)
@@ -190,19 +190,54 @@ func TestStartRunsHarness(t *testing.T) {
 func TestStartRunOfAWatchedHarness(t *testing.T) {
 	db := sqlitetest.Open(t)
 	f := newFixture(t, func(o *Options) { o.State = newTestState(t, db) })
-	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"hooks"}})
+	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: model.HarnessAntigravity, Name: "Antigravity", Capabilities: []string{"hooks", "versions"}})
 	dir := filepath.Join(t.TempDir(), "new")
-	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: "codex", Dir: dir, Create: true}))
+	rec := f.startRun(t, "k", runBody(t, model.RunRequest{Harness: model.HarnessAntigravity, Dir: dir, Create: true}))
 	p := decode[model.Problem](t, rec, "application/problem+json")
 	live, err := db.LiveHosted(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != model.WatchedWords("codex") || len(f.node.starts) != 0 || len(live) != 0 {
+	if rec.Code != http.StatusServiceUnavailable || p.Type != problemCantStart || p.Detail != model.WatchedWords(model.HarnessAntigravity) || len(f.node.starts) != 0 || len(live) != 0 {
 		t.Errorf("%d %s %q, started %+v, recorded %+v", rec.Code, p.Type, p.Detail, f.node.starts, live)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the folder was made: %v", err)
+	}
+}
+
+// Codex starts on this Mac, by the arguments attn starts one with, and on no
+// host, whether or not it answers, with nothing recorded or made there.
+func TestStartRunOfAHarnessOfThisMacAlone(t *testing.T) {
+	db := sqlitetest.Open(t)
+	box := newFakeNode()
+	at := &model.Host{Name: "box", Kind: model.HostKindSSH}
+	f := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, db)
+		o.Hosts = boxHosts{local: o.Node, box: box, status: at}
+	})
+	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"arguments", "hosts_alone"}})
+	dir := filepath.Join(t.TempDir(), "new")
+	for _, answers := range []model.HostState{model.HostConnected, model.HostOffline} {
+		at.State = answers
+		rec := f.startRun(t, "k-"+string(answers), runBody(t, model.RunRequest{Host: "box", Harness: "codex", Dir: dir, Create: true}))
+		p := decode[model.Problem](t, rec, "application/problem+json")
+		live, err := db.LiveHosted(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusConflict || p.Type != problemNoHarness || p.Detail != "attn doesn't start Codex on a host yet" ||
+			len(f.node.starts)+len(box.starts) != 0 || len(live) != 0 {
+			t.Errorf("on a host that is %s: %d %s %q, recorded %+v", answers, rec.Code, p.Type, p.Detail, live)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the folder was made: %v", err)
+		}
+	}
+	rec := f.startRun(t, "k-here", runBody(t, model.RunRequest{Harness: "codex", Dir: dir, Create: true, Args: []string{"-s", "read-only"}}))
+	if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != "codex" ||
+		len(f.node.starts) != 1 || !slices.Equal(f.node.starts[0].Args, []string{"-s", "read-only"}) {
+		t.Errorf("here: %d %+v, node asked %+v", rec.Code, res, f.node.starts)
 	}
 }
 

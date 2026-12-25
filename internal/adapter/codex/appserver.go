@@ -22,16 +22,26 @@ const (
 	// askTimeout bounds one question to codex app-server, which takes about
 	// a third of a second to answer.
 	askTimeout = 15 * time.Second
-	// maxAnswer is the longest message read from it.
-	maxAnswer = 1 << 20
+	// maxAnswer is the longest message read from it, which a thread's queue,
+	// whole messages of yours, can make long.
+	maxAnswer = 16 << 20
 )
 
 // errForm means attn can't read an answer. It quotes nothing of it, which may
 // hold the account's own.
 var errForm = errors.New("codex app-server's answer isn't of a form attn knows")
 
-// askID is the id of the request whose answer attn waits for.
-const askID = 2
+// errNoAnswer means a request was sent and nothing says what became of it.
+var errNoAnswer = errors.New("codex app-server gave no answer")
+
+// errNoHello means it answered nothing at all, so no request was sent.
+var errNoHello = errors.New("codex app-server didn't start")
+
+// helloID and askID are the ids of hello and of the request after it.
+const (
+	helloID = 1
+	askID   = 2
+)
 
 // invalidRequest is the JSON-RPC code Codex refuses a request with that it
 // can't answer as things are, and needsAccount what it says with it when that
@@ -42,12 +52,23 @@ const (
 	needsAccount   = "authentication required"
 )
 
-// question is what attn says to codex app-server, a JSON-RPC message a line:
-// hello, then a request with its parameters.
-const question = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"attn","title":"attn","version":"1"}}}
-{"method":"initialized"}
+// hello and question are what attn says to codex app-server, a JSON-RPC message
+// a line: who asks, then, once that is answered, a request with its parameters.
+// Codex refuses a request it calls experimental, as those for a thread's queue
+// are, unless hello says so.
+const (
+	hello = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"attn","title":"attn","version":"1"}%s}}
+`
+	question = `{"method":"initialized"}
 {"id":2,"method":%q,"params":%s}
 `
+)
+
+const experimental = `,"capabilities":{"experimentalApi":true}`
+
+// request is one to codex app-server: its method, its parameters in JSON, and
+// what hello says beside who asks (experimental, or nothing).
+type request struct{ method, params, hello string }
 
 // refused is codex app-server's refusal of a request, by its JSON-RPC code, and
 // whether it was for want of an account.
@@ -66,7 +87,7 @@ func (e *refused) Error() string { return fmt.Sprintf("codex app-server refused 
 func (r *Reader) AskUsage(ctx context.Context, path string, env []string) (harness.Usage, error) {
 	var raw json.RawMessage
 	// Those Codex may reset early aren't asked for.
-	err := r.ask(ctx, path, env, "account/rateLimits/read", `{"excludeResetCreditDetails":true}`, &raw)
+	err := r.ask(ctx, path, env, request{method: "account/rateLimits/read", params: `{"excludeResetCreditDetails":true}`}, &raw)
 	now := r.now().Round(0) // a time to show and compare with those Codex wrote down
 	if no, ok := errors.AsType[*refused](err); ok && no.noAccount {
 		return harness.Usage{State: model.UsageNoAccount, FetchedAt: now}, nil
@@ -81,11 +102,12 @@ func (r *Reader) AskUsage(ctx context.Context, path string, env []string) (harne
 	return harness.Usage{State: model.UsageCached, FetchedAt: now, Limits: limits}, nil
 }
 
-// ask has the Codex at path, run in env, answer method for the Reader's home,
-// and decodes from the answer what v names. It is a `codex app-server` of its
-// own, over its stdin and stdout, which starts no daemon, touches none that
-// runs, and ends with the answer. No error quotes the answer.
-func (r *Reader) ask(ctx context.Context, path string, env []string, method, params string, v any) error {
+// ask has the Codex at path, run in env, answer q for the Reader's home, and
+// decodes from the answer what v names. It is a `codex app-server` of its own,
+// over its stdin and stdout, which starts no daemon, touches none that runs, and
+// ends with the answer. No error quotes q or the answer; one that wraps
+// errNoAnswer or errForm leaves open what became of q.
+func (r *Reader) ask(ctx context.Context, path string, env []string, q request, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "app-server")
@@ -107,9 +129,13 @@ func (r *Reader) ask(ctx context.Context, path string, env []string, method, par
 	// Killing it doesn't end the read: a process it left behind may hold its
 	// output open.
 	stop := context.AfterFunc(ctx, func() { _ = out.Close() })
-	a, askErr := exchange(in, out, fmt.Sprintf(question, method, params))
+	a, sent, askErr := exchange(in, out, fmt.Sprintf(hello, q.hello), fmt.Sprintf(question, q.method, q.params))
 	stop()
 	exitErr := cmd.Wait()
+	silent := errNoAnswer
+	if !sent {
+		silent = errNoHello
+	}
 	switch {
 	case a != nil && a.Error != nil:
 		return &refused{code: a.Error.Code, noAccount: a.Error.Code == invalidRequest && strings.Contains(a.Error.Message, needsAccount)}
@@ -120,27 +146,34 @@ func (r *Reader) ask(ctx context.Context, path string, env []string, method, par
 		}
 		return nil
 	case ctx.Err() != nil:
-		return fmt.Errorf("codex app-server gave no answer: %w", ctx.Err())
+		return fmt.Errorf("%w: %w", silent, ctx.Err())
 	default:
-		return fmt.Errorf("codex app-server gave no answer: %w", errors.Join(askErr, exitErr, io.ErrUnexpectedEOF))
+		return fmt.Errorf("%w: %w", silent, errors.Join(exitErr, askErr, io.ErrUnexpectedEOF))
 	}
 }
 
-// exchange sends asked and returns its answer; nil when out ends without
-// one. in stays open until the answer comes, since the app-server drops what
-// it was asked as its input ends, and its closing then ends the app-server.
-func exchange(in io.WriteCloser, out io.Reader, asked string) (*answer, error) {
-	_, writeErr := io.WriteString(in, asked)
+// exchange says greeting, then sends asked once that is answered, and returns
+// its answer, or greeting's when that was refused; nil when out ends without one.
+// sent is whether asked was, in whole or in part. in stays open until the answer
+// comes, since the app-server drops what it was asked as its input ends, and its
+// closing then ends the app-server.
+func exchange(in io.WriteCloser, out io.Reader, greeting, asked string) (a *answer, sent bool, err error) {
+	_, err = io.WriteString(in, greeting)
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, maxAnswer)
 	for lines.Scan() {
 		var a answer
-		if !decode(lines.Bytes(), &a) || a.ID != askID || a.Method != "" {
-			continue // a notification, or the answer to hello
+		switch {
+		case !decode(lines.Bytes(), &a) || a.Method != "":
+			// a notification, or a request of its own
+		case a.ID == helloID && a.Error == nil && !sent:
+			_, askErr := io.WriteString(in, asked)
+			sent, err = true, errors.Join(err, askErr)
+		case a.ID == helloID && !sent, a.ID == askID && sent:
+			return &a, sent, errors.Join(err, in.Close())
 		}
-		return &a, errors.Join(writeErr, in.Close())
 	}
-	return nil, errors.Join(writeErr, lines.Err())
+	return nil, sent, errors.Join(err, lines.Err())
 }
 
 // answer is a message from codex app-server.

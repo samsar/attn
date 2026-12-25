@@ -159,18 +159,19 @@ func (all rollouts) commands(ctx context.Context, thread string, since time.Time
 	return now, pathless(err)
 }
 
-// running are the ids of the commands that r left running behind its turn. Each
-// child of its Codex, the last begun first, is taken for the last command begun
-// before it that its argv says it runs, and any other child then for the last
-// one of its thread: a variable or a program of its own can change the words.
-func (v view) running(r sighting) map[string]bool {
+// running are the ids of the commands that p's threads left running behind their
+// turns, by thread. Each child of p, the last begun first, is taken for the last
+// command begun before it that its argv says it runs, and any other child then
+// for the last one of its thread: a variable or a program of its own can change
+// the words.
+func (v view) running(p process) map[string]map[string]bool {
 	type begun struct {
 		command
 		thread string
 		behind bool
 	}
 	var left []begun
-	for _, t := range r.by.threads {
+	for _, t := range p.threads {
 		w := v.cards[t.id].commands.log
 		for _, c := range w.begun {
 			if !c.at.Before(t.since) {
@@ -179,20 +180,23 @@ func (v view) running(r sighting) map[string]bool {
 		}
 	}
 	slices.SortStableFunc(left, func(a, b begun) int { return b.at.Compare(a.at) })
-	ids := map[string]bool{}
+	ids := map[string]map[string]bool{}
 	take := func(ch child, is func(begun) bool) bool {
 		i := slices.IndexFunc(left, func(c begun) bool { return !c.at.After(ch.start.Add(startSlack)) && is(c) })
 		if i < 0 {
 			return false
 		}
-		if left[i].behind && left[i].thread == r.thread.id {
-			ids[left[i].id()] = true
+		if c := left[i]; c.behind {
+			if ids[c.thread] == nil {
+				ids[c.thread] = map[string]bool{}
+			}
+			ids[c.thread][c.id()] = true
 		}
 		left = slices.Delete(left, i, i+1)
 		return true
 	}
 	var others []child // the last begun first
-	for _, ch := range slices.Backward(r.by.children) {
+	for _, ch := range slices.Backward(p.children) {
 		if !take(ch, func(c begun) bool { return (ch.thread == "" || ch.thread == c.thread) && runs(ch.argv, c.text) }) {
 			others = append(others, ch)
 		}
@@ -203,21 +207,49 @@ func (v view) running(r sighting) map[string]bool {
 	return ids
 }
 
-// work counts what runs behind r's turn.
+// work counts what runs behind r's turn. A TUI that runs its own threads can run
+// others of yours beside the one it shows, as one you left with a /new or
+// another of codex agents, and all of them end with it: they and what runs behind
+// them count too. So do the subagents of each, and the commands that one of those
+// left running, its own turn over or not.
 func (v view) work(r sighting) model.WorkCounts {
-	n := model.WorkCounts{Shells: len(v.running(r))}
+	var n model.WorkCounts
+	mine := map[string]bool{r.thread.id: true}
+	if r.by.program == ProgramTUI {
+		for _, t := range yours(r.by.threads) {
+			mine[t.id] = true
+		}
+	}
+	helps := func(c card) bool { return c.kind.subagent && mine[c.root] }
+	for id, left := range v.running(r.by) {
+		if mine[id] || helps(v.cards[id]) {
+			n.Shells += len(left)
+		}
+	}
 	for _, t := range r.by.threads {
-		if c := v.cards[t.id]; c.kind.subagent && c.root == r.thread.id && c.midTurn(t.since) {
+		switch c := v.cards[t.id]; {
+		case !c.midTurn(t.since):
+		case helps(c):
 			n.Subagents++
+		case mine[t.id] && t.id != r.thread.id:
+			n.Sessions++
 		}
 	}
 	return n
 }
 
+// unsure reports whether the look couldn't see all that r's process runs of its
+// own, or r itself.
+func (v view) unsure(r sighting) bool {
+	return !r.seen() || !r.by.unseen.IsZero() ||
+		r.by.program == ProgramTUI && slices.ContainsFunc(r.by.threads, func(t heldThread) bool { return !v.cards[t.id].unread.IsZero() })
+}
+
 // midTurn reports whether the thread, opened at opened, is in a turn: one that
-// goes on, not one cut short with an earlier process.
+// goes on, not one cut short with an earlier process. One with no rollout has had
+// none.
 func (c card) midTurn(opened time.Time) bool {
-	return c.status.open() && !c.status.Turn.unfinished(c.file, opened)
+	return c.file != nil && c.status.open() && !c.status.Turn.unfinished(c.file, opened)
 }
 
 // settle takes out of w, the work of session as its rollouts have it, the
@@ -227,7 +259,7 @@ func (v view) settle(w *model.Work, session string) {
 		if r.thread.id != session {
 			continue
 		}
-		known, running := map[string]bool{}, v.running(r)
+		known, running := map[string]bool{}, v.running(r.by)[session]
 		for _, c := range v.cards[session].commands.log.begun {
 			known[c.id()] = true
 		}

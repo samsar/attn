@@ -49,6 +49,10 @@ var (
 	// restart, the old process outlived the new run's wait for it; or a
 	// process End signalled outlived its wait.
 	ErrNotExited = errors.New("it hasn't exited")
+	// ErrMaybeHungUp means the runtime gave no answer in time as a restart hung up
+	// the old process: that runs on, and may be hung up yet, the new one starting
+	// then, or having given up.
+	ErrMaybeHungUp = errors.New("it may be hung up yet")
 	// ErrNoRun means the runtime holds no such run.
 	ErrNoRun = errors.New("no such run")
 	// ErrNoFolder means a run's folder isn't a folder there. The error
@@ -66,6 +70,12 @@ var (
 	// ErrMaybeTyped means typing failed partway: the text may be in the
 	// prompt, submitted or not.
 	ErrMaybeTyped = errors.New("it may have been typed")
+	// ErrNotBegun means the run's conversation hasn't begun, and its harness's
+	// queue takes no reply before it has.
+	ErrNotBegun = errors.New("its conversation hasn't begun")
+	// ErrHeld means the harness takes nothing from the conversation's queue until
+	// you prompt it there, as after a turn you interrupted.
+	ErrHeld = errors.New("its queue waits for a prompt of yours")
 	// ErrNoEnv means the node can't read a process's starting environment,
 	// so what moving it would leave behind is unknown.
 	ErrNoEnv = errors.New("its environment can't be read")
@@ -133,6 +143,15 @@ type Terminals interface {
 type Carrier interface {
 	Carried(harness string, argv []string) ([]string, bool)
 	Refuses(harness string, argv []string) (string, bool)
+}
+
+// Looker is an extra interface of a node that observes anew when asked, for a
+// caller about to end a run by what it does: Refresh is content with a look a
+// moment old, in which a turn begun since doesn't show. Look returns once an
+// observation that began after the call has ended, or with why harness couldn't
+// be observed in it.
+type Looker interface {
+	Look(ctx context.Context, harness string) error
 }
 
 // Started is a run a node started: its run id, its key once the node has
@@ -239,12 +258,13 @@ type Node interface {
 	Start(ctx context.Context, spec RunSpec) (Started, error)
 	// Restart ends the harness in run spec.ID, whose process must be the
 	// one spec.Replace names, and starts it again in the same run once that
-	// process has exited. A terminal showing the run keeps showing it, and
+	// process has exited, having quit where Stop would have it quit. A
+	// terminal showing the run keeps showing it, and
 	// the conversation is never in two processes at once. It then waits as
 	// Start does. ErrNoRun when there is no such run or its process differs
 	// (nothing is ended); ErrExited when the new harness exited before it
-	// showed; ErrNotExited when the old process still runs then.
-	// ErrCantStart when the node can't start runs.
+	// showed; ErrNotExited when the old process still runs then; ErrMaybeHungUp
+	// when it may be hung up yet. ErrCantStart when the node can't start runs.
 	Restart(ctx context.Context, spec RestartSpec) (Started, error)
 	// End ends a harness process the node doesn't host (one you started in
 	// your own terminal), by its run key. The pid and start time are checked
@@ -265,15 +285,25 @@ type Node interface {
 	// ErrNoProcess once the process has ended; ErrNoEnv when there is no
 	// environment to read, which is never taken as an empty one.
 	LeftBehind(ctx context.Context, run string, env []string) ([]string, error)
-	// Send pastes text at the prompt of a run the runtime hosts (by run id)
-	// and presses Enter, only while no terminal shows it and its harness
-	// takes a paste. ErrNoRun, ErrAttached and ErrNotReady type nothing; an
-	// error wrapping ErrMaybeTyped came after typing began; any other error
-	// typed nothing.
+	// Send gives text to a run the runtime hosts (by run id), as a prompt of
+	// yours. It pastes it at the run's prompt and presses Enter, only while no
+	// terminal shows it and its harness takes a paste, or, for a harness that
+	// keeps a queue of messages (harness.Queues), puts it there and waits, on
+	// its own, for the harness to take it, taking it back when it doesn't in
+	// QueueWait: Snapshot.Replies says how that ended. ErrNoRun, ErrAttached,
+	// ErrNotReady, ErrNotBegun and ErrHeld send nothing; an error wrapping
+	// ErrMaybeTyped came after typing began, or left it unknown whether the
+	// queue has it, which Snapshot.Replies then says too; any other error sent
+	// nothing.
 	Send(ctx context.Context, run, text string) error
 	// Stop sends a hangup to a run the runtime hosts (by run id), as a
-	// closing terminal would. A run the runtime doesn't host is nothing to
-	// stop; a server that doesn't answer is an error, and the run may go on.
+	// closing terminal would. One whose harness quits on ctrl+c, ending what it
+	// began (harness.Quits), is had to quit instead, and hung up only if it
+	// doesn't: that takes a few seconds, which Stop doesn't wait out, and to be
+	// asked again meanwhile changes nothing. A node that ends first leaves it
+	// unfinished, so the caller asks until the run is gone. A run the runtime
+	// doesn't host is nothing to stop; a server that doesn't answer is an
+	// error, and the run may go on.
 	Stop(ctx context.Context, run string) error
 	// Hint sets hints[run] on each hosted run (by run id), shown where a
 	// board would be, since the board's toasts are out of sight there: what
@@ -337,9 +367,9 @@ func (i Info) HarnessIDs() []string {
 
 // HarnessInfo is a harness a node runs: its id, its display name ("Claude
 // Code"), and the parts of the harness interface its adapter implements
-// ("hooks", "transcripts", "end", "arguments", "usage", "versions", "desk",
-// "errands", "tokens", "served", "begin", "interrupt", "restart", "move",
-// "reply"; see internal/harness).
+// ("hooks", "transcripts", "end", "quit", "arguments", "usage", "versions",
+// "desk", "errands", "tokens", "served", "hosts_alone", "begin", "interrupt",
+// "restart", "move", "reply", "queue"; see internal/harness).
 type HarnessInfo struct {
 	ID           string
 	Name         string
@@ -386,9 +416,13 @@ type Run struct {
 	// (OpenCode's). Nil otherwise, including for a session shown alone.
 	Tab          *model.Tab
 	Conversation Conversation
-	Activity     model.Activity
-	Because      model.Because
-	Detail       string
+	// Opening says the run has no conversation yet, and waits for you before it
+	// opens one: a Codex that asks whether to trust its folder. The node shows
+	// one it hosts alone, as nothing else says what such a process is.
+	Opening  bool
+	Activity model.Activity
+	Because  model.Because
+	Detail   string
 	// ChangedAt is when the harness says the run entered its activity;
 	// zero when it can't say.
 	ChangedAt time.Time
@@ -413,6 +447,9 @@ type Run struct {
 	// itself (OpenCode's background subagents) sets it in its observation,
 	// and that stands while the hooks leave the turn done.
 	ShellLeft bool
+	// Unsure says the last look couldn't see all that the run does, so that some
+	// of it is as an earlier one had it: reason enough not to end it unasked.
+	Unsure bool `json:",omitempty"`
 	// Version is the harness version the process runs, as the harness
 	// records it; empty when unknown.
 	Version string
@@ -422,6 +459,9 @@ type Run struct {
 	// prompt among them is dropped, never kept.
 	Args     []string
 	ArgsRead bool
+	// CantMove is why the node can't move the run into its runtime, by those
+	// arguments (harness.Moves); "" for a run it can, or doesn't know of.
+	CantMove string
 	// StartedBy is the run whose conversation started this background job
 	// (claude --bg); empty for any other run.
 	StartedBy string
@@ -451,6 +491,37 @@ type Prompt struct {
 	Hash string
 	At   time.Time
 }
+
+// QueueWait is how long the node leaves a reply on a harness's queue before it
+// takes it back.
+const QueueWait = 30 * time.Second
+
+// ReplyEnd is how a reply the node put on a harness's queue at At ended, Hash
+// being its model.PromptHash.
+type ReplyEnd struct {
+	Hash string
+	At   time.Time
+	How  ReplyOutcome
+	// TakenAt is when the harness took it, as its hook says, for ReplyTaken.
+	TakenAt time.Time
+}
+
+// ReplyOutcome is how a reply put on a harness's queue ended.
+type ReplyOutcome string
+
+const (
+	// ReplyTaken: the harness's hooks said it took it.
+	ReplyTaken ReplyOutcome = "taken"
+	// ReplyNotTaken: it was still on the queue after QueueWait, and is off it.
+	ReplyNotTaken ReplyOutcome = "not_taken"
+	// ReplyPassed: the harness took another prompt first, and it is off the queue.
+	ReplyPassed ReplyOutcome = "passed"
+	// ReplyUntold: it left the queue, and no hook said that the harness took it.
+	ReplyUntold ReplyOutcome = "untold"
+	// ReplyStuck: the node couldn't take it back, so the harness may still take
+	// it. The node goes on trying.
+	ReplyStuck ReplyOutcome = "stuck"
+)
 
 // Pane is the process that shows a run whose own process no terminal shows.
 // For Claude Code, it is an interactive session parked on a background job:
@@ -584,6 +655,9 @@ type Snapshot struct {
 	// Prompts are each run's recently submitted prompts, by run key, oldest
 	// first; they confirm a reply typed into it.
 	Prompts map[string][]Prompt
+	// Replies are how the replies the node put on a harness's queue ended, by
+	// the key of the run each was for, oldest first, each kept a while.
+	Replies map[string][]ReplyEnd
 	// Hosts is what a node holding other hosts says of each; empty for any
 	// other node.
 	Hosts []Host

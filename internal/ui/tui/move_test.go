@@ -179,6 +179,53 @@ func TestPaletteMoveElsewhere(t *testing.T) {
 	}
 }
 
+// A Codex of yours moves as Claude does, but for the modes it leaves on in its
+// terminal: where attn doesn't open the attach there itself, you are told to
+// reset it. One that Codex's daemon runs isn't moved, saying what to do.
+func TestPaletteMovesACodex(t *testing.T) {
+	const reset = "Codex leaves that terminal's modes on as it ends so: run reset there."
+	fixtureOf := func(edit func(*model.Agent)) fixture {
+		f := cardFixture(t)
+		codexStatus(&f)
+		a := &f.Board.Columns[0].Rows[0]
+		a.Harness = model.HarnessCodex
+		edit(a)
+		return f
+	}
+	daemons := fixtureOf(func(a *model.Agent) { a.PID = 0 })
+	want := []string{"action Move into attn (Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux)"}
+	if rows := moveRows(press(t, boardModel(t, daemons, 120, 32), ":")); !slices.Equal(rows, want) {
+		t.Errorf("one its daemon runs: %q, want %q", rows, want)
+	}
+
+	for _, tt := range []struct {
+		name  string
+		tab   terminal.Tab
+		err   error // of the attach there
+		box   bool
+		toast string
+	}{
+		{"in Ghostty", terminal.Tab{App: model.TerminalGhostty}, terminal.ErrCantOpen, true, " moved into attn · Enter opens it · run reset in the tab it left"},
+		{"in iTerm2", iTermTab, nil, false, " moved into attn · its tab shows it again"},
+		{"in iTerm2, its shell not at its prompt", iTermTab, terminal.ErrNotAtPrompt, false, " moved into attn · Enter opens it · run reset in the tab it left"},
+	} {
+		m, api := apiModel(t, fixtureOf(func(a *model.Agent) { a.PID = 700 }), 120, 32)
+		codex := m.board.Columns[0].Rows[0]
+		openerOf(m).tab, openerOf(m).reattachErr = tt.tab, tt.err
+		m = runPalette(t, m, "move into attn")
+		if box := boxWords(m); strings.Contains(box, reset) != tt.box || strings.Contains(box, "resume command") {
+			t.Errorf("%s: its reset said %v, want %v:\n%s", tt.name, !tt.box, tt.box, box)
+		}
+		api.moved = model.Operation{ID: "o-1", Kind: model.OperationMove, Agent: codex.ID, State: model.OperationWaiting}
+		api.looks = []model.Operation{{ID: "o-1", Kind: model.OperationMove, Agent: codex.ID, State: model.OperationStarted}}
+		m, cmd := pressCmd(t, m, "y")
+		m = settle(t, m, cmd)
+		if texts := toastTexts(m); texts[len(texts)-1] != "“"+codex.Title+"”"+tt.toast {
+			t.Errorf("%s: toasts %q, want the last %q", tt.name, texts, tt.toast)
+		}
+	}
+}
+
 // Call off the move asks the daemon to call it off, and a toast says so.
 func TestPaletteCallsTheMoveOff(t *testing.T) {
 	f := cardFixture(t)

@@ -324,10 +324,10 @@ func TestPlaceReadAgain(t *testing.T) {
 	}
 }
 
-// links has w's folders asked about for 20 ms at most. link makes one to a
+// links has w's folders asked about for hangLimit at most. link makes one to a
 // folder, and stalls has asking about it hang.
 func (w *world) links() (link func(name, to string) string, stalls func(path string)) {
-	w.a.dirs = looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.dirs = looks.New(nil, hangLimit, maxStuck)
 	var stalled sync.Map
 	hangs := make(chan struct{})
 	w.t.Cleanup(func() { close(hangs) })

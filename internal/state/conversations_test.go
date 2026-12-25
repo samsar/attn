@@ -183,6 +183,7 @@ func TestEventSummaries(t *testing.T) {
 		{store.EventRunUnparked, parkPayload{Run: "r", Job: "j"}, "its session took it back; the background job goes on as another agent"},
 		{store.EventMerged, mergedPayload{Agent: "a", Run: "r"}, "merged with the agent attn had made of its background job"},
 		{store.EventConversationStarted, conversationPayload{SessionID: "s"}, "a new conversation in its process: /clear or /resume"},
+		{store.EventConversationStarted, conversationPayload{SessionID: "s", First: true}, "it opened its conversation"},
 		{store.EventIntent, intentPayload{From: store.Intent{Kind: model.IntentDone}, To: store.Intent{Kind: model.IntentActive}, Why: "it needs you again"}, "done → active · it needs you again"},
 		{store.EventIntent, intentPayload{From: store.Intent{Kind: model.IntentActive}, To: store.Intent{Kind: model.IntentPaused, Until: time.Date(2026, 10, 9, 9, 0, 0, 0, time.Local)}}, "active → paused until Oct 9 09:00"},
 		{store.EventSeen, seenPayload{Through: 4}, "marked read"},

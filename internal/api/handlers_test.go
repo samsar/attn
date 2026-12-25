@@ -55,6 +55,7 @@ type fakeNode struct {
 	harnesses []node.HarnessInfo
 	refreshes int
 	block     bool
+	sees      []node.Run // what a Look finds, when set, unless lookErr fails it
 	watched   []bool
 	ingested  []model.HookEvent
 	processes map[string]model.Process // by run key
@@ -99,11 +100,12 @@ type fakeNode struct {
 	idleEnds   bool
 	// running is the servers whose process runs, by name, which ServerGone says
 	// aren't gone (every other is); stops is what Stop was asked, each run
-	// leaving hosting unless stopErr fails it.
+	// leaving hosting unless stopErr fails it, or it quits in its own time.
 	running map[string]bool
 	gone    func(process string) (bool, error) // ServerGone, unless nil
 	stops   []string
 	stopErr error
+	quits   bool
 	// hinted is what Hint was told, call by call, unless hintErr fails it; lines
 	// and views are what StatusLines was told, unless linesErr fails it.
 	hinted   []map[string]string
@@ -111,6 +113,8 @@ type fakeNode struct {
 	lines    []model.StatusLine
 	views    []model.View
 	linesErr error
+	lookErr  error
+	looks    int
 	// leftBehind is what LeftBehind names for every run, unless leftBehindErr
 	// fails it; ended is what End was asked, answered by end when set (else
 	// ended at once).
@@ -162,6 +166,20 @@ func (n *fakeNode) Refresh(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Look finds what sees says, which a Refresh, content with the last look,
+// doesn't.
+func (n *fakeNode) Look(context.Context, string) error {
+	n.mu.Lock()
+	n.looks++
+	err, sees := n.lookErr, n.sees
+	n.mu.Unlock()
+	if err == nil && sees != nil {
+		n.set(sees...)
+	}
+	return err
+}
+
 func (*fakeNode) Run(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 func (n *fakeNode) Ingest(e model.HookEvent) {
 	n.mu.Lock()
@@ -335,7 +353,7 @@ func (n *fakeNode) Stop(_ context.Context, run string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.stops = append(n.stops, run)
-	if n.stopErr != nil {
+	if n.stopErr != nil || n.quits {
 		return n.stopErr
 	}
 	n.hosting.Runs = slices.DeleteFunc(n.hosting.Runs, func(id string) bool { return id == run })

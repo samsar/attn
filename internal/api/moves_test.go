@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
@@ -27,8 +29,14 @@ const yoursKey = "pid:30:30"
 // returns that run.
 func moveFixture(t *testing.T) (*fixture, node.Run) {
 	t.Helper()
+	return moveFixtureOn(t, sqlitetest.Open(t))
+}
+
+// moveFixtureOn is moveFixture over db.
+func moveFixtureOn(t *testing.T, db store.Store) (*fixture, node.Run) {
+	t.Helper()
 	f := newFixture(t, func(o *Options) {
-		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts, so.Log = true, o.Log })
+		o.State = newTestState(t, db, func(so *state.Options) { so.Hosts, so.Log = true, o.Log })
 		o.LoginEnv = func(context.Context) ([]string, error) { return loginEnv, nil }
 	})
 	f.node.transcripts = present{}
@@ -182,6 +190,223 @@ func TestMoveFailsBeforeItStarts(t *testing.T) {
 			}
 			if starts := f.node.Starts(); len(starts) != 0 {
 				t.Errorf("started %+v; want nothing", starts)
+			}
+		})
+	}
+}
+
+// A turn begun since the last look is found before anything ends: the move waits
+// for it.
+func TestMoveLooksAgainBeforeItEnds(t *testing.T) {
+	f, r := moveFixture(t)
+	_, op := f.moveAgent(t, r, "k-m6")
+	busy := r
+	busy.Activity, busy.Because = model.ActivityRunning, ""
+	f.node.mu.Lock()
+	f.node.sees = []node.Run{busy}
+	f.node.mu.Unlock()
+	f.takeMoveSteps(t.Context())
+	if got, _ := f.srv.opts.State.Operation(op.ID); got.State != model.OperationWaiting || len(f.node.ended) != 0 {
+		t.Errorf("at work since: %+v, ended %q; want it waiting", got, f.node.ended)
+	}
+	f.node.mu.Lock()
+	f.node.sees = []node.Run{r}
+	f.node.mu.Unlock()
+	f.node.set(r)
+	f.srv.Sync()
+	f.takeMoveSteps(t.Context())
+	if ended := f.node.ended; !slices.Equal(ended, []string{r.Key}) {
+		t.Errorf("its turn over: ended %q, want your Claude", ended)
+	}
+}
+
+// Where the node can't look anew, a move and a restart end nothing, and look
+// again only once an ordinary look has succeeded: never at once, as each would
+// make the step due again.
+func TestNothingEndsWithoutALook(t *testing.T) {
+	seen := func(f *fixture, at time.Time) {
+		f.node.mu.Lock()
+		f.node.snap.Health = withClaude(f.node.snap.Health, func(c *node.HarnessHealth) { c.LastSuccess = at })
+		f.node.mu.Unlock()
+		f.srv.Sync()
+	}
+	moving, r := moveFixture(t)
+	restarting, hosted := restartFixture(t)
+	for _, tt := range []struct {
+		name  string
+		f     *fixture
+		asks  func() model.Operation
+		takes func()
+		ended func() int
+	}{
+		{"a move", moving, func() model.Operation { _, op := moving.moveAgent(t, r, "k-m7"); return op },
+			func() { moving.takeMoveSteps(t.Context()) }, func() int { return len(moving.node.ended) }},
+		{"a restart", restarting, func() model.Operation { _, op := restarting.restartAgent(t, hosted, "k-r7", false); return op },
+			func() { restarting.takeRestartSteps(t.Context()) }, func() int { return len(restarting.node.Restarts()) }},
+	} {
+		seen(tt.f, testNow)
+		tt.f.node.lookErr = errors.New("observe claude: exit status 1")
+		op := tt.asks()
+		for range 3 {
+			tt.takes()
+			tt.f.srv.Sync()
+		}
+		if got, _ := tt.f.srv.opts.State.Operation(op.ID); got.State != model.OperationWaiting || tt.ended() != 0 || tt.f.node.looks != 1 {
+			t.Errorf("%s, the look failed: %+v, ended %d, %d looks; want it waiting, after one", tt.name, got, tt.ended(), tt.f.node.looks)
+		}
+		tt.f.node.lookErr = nil
+		tt.takes()
+		if tt.ended() != 0 {
+			t.Errorf("%s, not seen since: ended", tt.name)
+		}
+		seen(tt.f, testNow.Add(15*time.Second))
+		tt.takes()
+		if tt.ended() != 1 || tt.f.node.looks != 2 {
+			t.Errorf("%s, seen again: ended %d, %d looks; want one, after a second look", tt.name, tt.ended(), tt.f.node.looks)
+		}
+	}
+}
+
+// A move a daemon left ending whose session has exited since has nothing left to
+// end: the next daemon resumes it at once, without a look, which may fail, and
+// each of those would make the step due again.
+func TestAMoveWhoseSessionIsGoneIsResumedWithoutALook(t *testing.T) {
+	db := sqlitetest.Open(t)
+	f, r := moveFixtureOn(t, db)
+	_, op := f.moveAgent(t, r, "k-m8")
+	stopping, stop := context.WithCancel(t.Context())
+	f.node.end = func(ctx context.Context) error {
+		stop()
+		return ctx.Err()
+	}
+	f.takeMoveSteps(stopping)
+
+	reads := 0
+	next := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, db, func(so *state.Options) { so.Hosts = true })
+		o.LoginEnv = func(context.Context) ([]string, error) { reads++; return loginEnv, nil }
+	})
+	next.node.transcripts = present{}
+	next.node.lookErr = errors.New("observe claude: exit status 1")
+	for range 3 {
+		next.takeMoveSteps(t.Context())
+		next.srv.Sync()
+	}
+	if starts := next.node.Starts(); len(starts) != 1 || starts[0].ID != op.Run || starts[0].Resume != r.Conversation.SessionID {
+		t.Errorf("started %+v; want its conversation resumed, once", starts)
+	}
+	if next.node.looks != 0 || reads != 1 {
+		t.Errorf("%d looks and %d reads of your login shell; want none, and one", next.node.looks, reads)
+	}
+}
+
+// leftEnding is a daemon that takes up a move which the one before it left
+// ending, with the run and the operation; env reads your login shell.
+func leftEnding(t *testing.T, key string, env func() []string) (*fixture, node.Run, model.Operation) {
+	t.Helper()
+	db := sqlitetest.Open(t)
+	f, r := moveFixtureOn(t, db)
+	_, op := f.moveAgent(t, r, key)
+	stopping, stop := context.WithCancel(t.Context())
+	f.node.end = func(ctx context.Context) error {
+		stop()
+		return ctx.Err()
+	}
+	f.takeMoveSteps(stopping)
+	next := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, db, func(so *state.Options) { so.Hosts = true })
+		o.LoginEnv = func(context.Context) ([]string, error) { return env(), nil }
+	})
+	next.node.transcripts = present{}
+	return next, r, op
+}
+
+// A look can miss a Claude that runs on (an entry of its list that attn can't
+// read, say). A move that a daemon left ending asks the node before it takes such
+// a one for ended: it signals nothing, starts nothing, and looks again only once
+// a later look has succeeded. Once the process has ended, its session is resumed;
+// found again, it is ended as any other.
+func TestAMoveWhoseSessionALookMissed(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// seen is whether the daemon's first look finds it, so that the one right
+		// before attn ends it is the look that misses it.
+		seen bool
+		// cant is whether the node can't tell whether it runs, as long as it does.
+		cant bool
+		// found is whether a later look finds it, instead of its process ending.
+		found bool
+	}{
+		{name: "by the poll"},
+		{name: "by the poll, the node unable to tell", cant: true},
+		{name: "by the look before it ends", seen: true},
+		{name: "by the poll, then found", found: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reads := 0
+			f, r, op := leftEnding(t, "k-m9", func() []string { reads++; return loginEnv })
+			at := testNow
+			look := func(runs ...node.Run) {
+				at = at.Add(15 * time.Second)
+				f.node.set(runs...)
+				f.node.mu.Lock()
+				f.node.snap.Health = withClaude(f.node.snap.Health, func(c *node.HarnessHealth) { c.LastSuccess = at })
+				f.node.mu.Unlock()
+				f.srv.Sync()
+			}
+			pid, start, _ := node.ParseProcessKey(r.Key)
+			asked, runs := 0, true
+			f.node.gone = func(process string) (bool, error) {
+				asked++
+				if want := node.ServerName(pid, start); process != want {
+					t.Errorf("asked about %q, want %q", process, want)
+				}
+				if tt.cant && runs {
+					return false, errors.New("operation not permitted")
+				}
+				return !runs, nil
+			}
+			left := func(when string, asks, envs int) {
+				t.Helper()
+				got, _ := f.srv.opts.State.Operation(op.ID)
+				if starts := f.node.Starts(); got.State != model.OperationEnding || len(f.node.ended) != 0 || len(starts) != 0 {
+					t.Errorf("%s: %+v, asked to end %q, started %+v; want it ending, nothing done", when, got, f.node.ended, starts)
+				}
+				if asked != asks || reads != envs {
+					t.Errorf("%s: asked the node %d times, read your login shell %d times; want %d and %d", when, asked, reads, asks, envs)
+				}
+			}
+
+			envs := 0
+			if tt.seen {
+				look(r)
+				f.node.sees, envs = []node.Run{}, 1
+			} else {
+				look()
+			}
+			for range 3 {
+				f.takeMoveSteps(t.Context())
+				f.srv.Sync()
+			}
+			left("missed", 1, envs)
+			look()
+			f.takeMoveSteps(t.Context())
+			left("missed again", 2, envs)
+
+			var ended []string
+			if tt.found {
+				look(r)
+				ended = []string{r.Key}
+			} else {
+				runs = false
+				look()
+			}
+			f.takeMoveSteps(t.Context())
+			if starts := f.node.Starts(); len(starts) != 1 || starts[0].ID != op.Run || starts[0].Resume != r.Conversation.SessionID || !slices.Equal(f.node.ended, ended) {
+				t.Errorf("asked to end %q, started %+v; want %q ended and its conversation resumed", f.node.ended, starts, ended)
+			}
+			if looks := f.node.looks; (looks == 1) != (tt.seen || tt.found) {
+				t.Errorf("%d looks", looks)
 			}
 		})
 	}

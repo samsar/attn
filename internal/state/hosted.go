@@ -55,13 +55,18 @@ type Reason struct {
 }
 
 // Causes of a failed resume or restart that the state detects itself:
-// CauseNotExited, the hung-up Claude outlived its run; CauseNotBack, a desk
-// reload's new Claude wasn't listed within DeskComesBack.
+// CauseNotExited, the hung-up Claude outlived its run; CauseNoAnswer, attn's tmux
+// didn't answer as a restart hung it up; CauseDaemonStopped, the daemon stopped
+// meanwhile; CauseNotSaved, the save a restart waited for didn't come;
+// CauseNotBack, a desk reload's new Claude wasn't listed within DeskComesBack.
 const (
 	CauseNoConversation = "no_conversation"
 	CauseExited         = "exited"
 	CauseLost           = "lost"
 	CauseNotExited      = "not_exited"
+	CauseNoAnswer       = "no_answer"
+	CauseDaemonStopped  = "daemon_stopped"
+	CauseNotSaved       = "not_saved"
 	CauseNotBack        = "not_back"
 )
 
@@ -227,9 +232,11 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		stop    []string
 		exited  []store.Operation
 		// restarts holds the starting restarts whose runs ended, and why;
-		// outlived is whether one ended while the Claude it hung up runs on.
+		// outlived is whether one ended while the Claude it hung up runs on, and
+		// exiting whether one hung up late does.
 		restarts = map[string]Reason{}
 		outlived bool
+		exiting  bool
 	)
 	for _, r := range s.liveOn(host) {
 		op, resuming := starting[r.RunID]
@@ -247,6 +254,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 				// next poll.
 				s.unshown[host] = true
 			}
+			s.restartAnswered(r, now)
 		case r.Ending && !s.polled:
 			// Whether its Claude is still exiting isn't observed yet (the
 			// daemon just started): judged once it is.
@@ -280,6 +288,10 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			if res, ok := s.decide(b, r, now); ok {
 				resumes = append(resumes, res)
 			}
+		case r.Server == h.Server && s.restartLate(r) && s.restartOutlives(r):
+			// Hung up late by its restart, and still exiting: judged again at each
+			// poll until it has.
+			exiting = true
 		case r.Server == "" || r.Server == h.Server:
 			r.State, r.EndedAt = store.HostedEnded, now
 			b.hosted = append(b.hosted, r)
@@ -290,6 +302,13 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 				// The Claude a restart hung up runs on: the restart fails once
 				// the poll has seen it end (restartStarting).
 				outlived = s.restartOutlived(r) || outlived
+			case s.restartLate(r):
+				// The new process had given up by then, so its agent is brought back
+				// as after a lost run.
+				restarts[r.RunID] = Reason{Cause: CauseNoAnswer, Text: fmt.Sprintf(whyCameLate, model.HarnessWord(r.Harness))}
+				if res, ok := s.decide(b, r, now); ok {
+					resumes = append(resumes, res)
+				}
 			case s.restartStartingOn(r.RunID):
 				restarts[r.RunID] = Reason{Cause: CauseExited, Text: s.restartExited(r)}
 			}
@@ -342,7 +361,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 	}
 	s.forgetUnanswered(host)
 	s.settle(len(b.events) > 0 || len(resumes) > 0 || outlived, now)
-	return Judged{Resumes: resumes, Stop: stop, Idle: h.Server != "" && len(h.Runs) == 0 && !s.resumingOn(host)}
+	return Judged{Resumes: resumes, Stop: stop, Idle: h.Server != "" && len(h.Runs) == 0 && !exiting && !s.resumingOn(host)}
 }
 
 // serverOn names server, a server's name as host's Hosting gave it, among
@@ -678,6 +697,13 @@ func (s *State) sessionRuns(session string) bool {
 // in a TUI of yours, or a Codex one of its shared daemon's. Callers hold mu.
 func (s *State) servedOnly(a agent) bool {
 	return a.pid == 0 && a.runID == "" && s.harnessCan(a.rec.Harness, model.CapServed)
+}
+
+// daemons reports whether a shared server of a's harness runs it, where the
+// harness runs those attn hosts in their own processes: a Codex of its daemon's.
+// Callers hold mu.
+func (s *State) daemons(a agent) bool {
+	return s.servedOnly(a) && s.harnessCan(a.rec.Harness, model.CapHostsAlone)
 }
 
 // goesOn reports whether a session of harness that attn hosts goes on in the

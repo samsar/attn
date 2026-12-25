@@ -236,7 +236,7 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 func whoseFiles() string {
 	whose := make([]string, 0, len(config.Known))
 	for _, k := range config.Known {
-		if !model.HarnessFactsOf(k.ID).Watched {
+		if model.HarnessFactsOf(k.ID).OnHosts() {
 			whose = append(whose, model.HarnessWord(k.ID)+"'s")
 		}
 	}

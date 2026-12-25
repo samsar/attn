@@ -197,6 +197,8 @@ type fixture struct {
 	harnesses []node.HarnessInfo
 	running   map[string]bool
 	chiefHome string
+	// began is when restart starts the next daemon: an hour before t0 for zero.
+	began time.Time
 	*State
 }
 
@@ -236,8 +238,12 @@ func (f *fixture) restart() {
 	if harnesses == nil {
 		harnesses = []node.HarnessInfo{{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}}}
 	}
+	began := f.began
+	if began.IsZero() {
+		began = t0.Add(-time.Hour)
+	}
 	st, err := New(Options{
-		Start:           t0.Add(-time.Hour),
+		Start:           began,
 		NodeID:          "local",
 		HomeDir:         "/Users/test",
 		Daemon:          model.DaemonInfo{PID: 42, Version: "test", StartedAt: t0.Add(-time.Hour), Home: "/tmp/attn", Socket: "/tmp/attn/attn.sock"},

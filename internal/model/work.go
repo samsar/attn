@@ -129,6 +129,9 @@ type WorkCounts struct {
 	Shells    int `json:"shells,omitempty"`
 	Monitors  int `json:"monitors,omitempty"`
 	Jobs      int `json:"jobs,omitempty"`
+	// Sessions are other sessions of yours in a turn in the same process, which
+	// ends with it: one you left with Codex's /new goes on.
+	Sessions int `json:"sessions,omitempty"`
 }
 
 // Add counts one more of kind; workflow agents count under their
@@ -165,6 +168,7 @@ func (c WorkCounts) Words() string {
 		{c.Shells, "shell", "shells"},
 		{c.Monitors, "monitor", "monitors"},
 		{c.Jobs, "job", "jobs"},
+		{c.Sessions, "other session", "other sessions"},
 	} {
 		switch {
 		case k.n == 1:

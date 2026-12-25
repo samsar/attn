@@ -324,6 +324,7 @@ type (
 	}
 	conversationPayload struct {
 		SessionID string `json:"session_id"`
+		First     bool   `json:"first,omitempty"` // it had none before
 	}
 	activityPayload struct {
 		Activity   model.Activity `json:"activity"`

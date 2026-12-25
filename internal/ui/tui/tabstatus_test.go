@@ -225,7 +225,7 @@ func (b *inTerminal) waitForReport(t *testing.T, n int) {
 // screen shows that view.
 func (b *inTerminal) waitForViewShowing(t *testing.T, what, text string) {
 	t.Helper()
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	for {
 		view := b.view.get()

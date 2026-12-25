@@ -172,6 +172,9 @@ type Spec struct {
 	// for a pane (TERM and kin, TMUX, TMUX_PANE), and variables naming the
 	// requesting terminal are dropped (PaneKeeps).
 	Env []string
+	// Quits says its program quits on ctrl+c, and then ends what it began,
+	// which a hangup would leave running (quit.go).
+	Quits bool
 	// Replaces, for Respawn only, is the process now in the pane, which
 	// the new run waits out. Note is a line printed on the pane before the
 	// run starts, once any replaced process has exited.
@@ -245,6 +248,9 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 	// One command list, so the option is set even on a run that exits at
 	// once.
 	args = append(args, ";", "set-option", "-t", paneTarget(spec.ID), runOption, spec.ID)
+	if spec.Quits {
+		args = append(args, setQuits(spec.ID)...)
+	}
 	start := s.tmux
 	if !running && s.opts.Scope != nil {
 		start = s.scoped
@@ -762,9 +768,15 @@ func (s *Server) attached(ctx context.Context, bin string, v Viewer) (bool, erro
 }
 
 // noServer returns ErrNoServer, or ctx's error if it has ended, since a
-// caller's own timeout says nothing about the server or its runs.
+// caller's own timeout says nothing about the server or its runs. A dial goes
+// by ctx's deadline itself, and so can fail on it a moment before ctx says that
+// it has ended.
 func noServer(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if by, ok := ctx.Deadline(); err == nil && ok && !time.Now().Before(by) {
+		err = context.DeadlineExceeded
+	}
+	if err != nil {
 		return fmt.Errorf("ask attn's tmux: %w", err)
 	}
 	return ErrNoServer

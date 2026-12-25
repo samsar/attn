@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/looks"
-	"github.com/samsar/attn/internal/node"
 )
 
 // hookAnswer is Codex's answer to hooks/list, a hook each: "<attn's or
@@ -92,8 +90,8 @@ func (w *world) answered() (installed bool, waiting string) {
 	}
 }
 
-// Codex is asked about attn's hooks once they are in, again as its files
-// change, at most once a minute; until it answers, what it last said holds.
+// Codex is asked about attn's hooks once they are in, and again as its files
+// change; until it answers, what it last said holds.
 func TestHooksWaitForYou(t *testing.T) {
 	w := newWorld(t)
 	say := w.asking(hookAnswer("attn's untrusted"))
@@ -138,6 +136,83 @@ func TestHooksWaitForYou(t *testing.T) {
 	if log := w.log.String(); strings.Contains(log, "PLANTED") || strings.Contains(log, w.dir) {
 		t.Errorf("the log says too much: %s", log)
 	}
+}
+
+// While the hooks wait for you, a change of Codex's files has it asked within
+// seconds, since you may just have trusted them; once they are trusted, or after
+// a time that failed, it waits the minute. An unchanged file is never asked about
+// again, and a change made while Codex is asked is.
+func TestHooksAskedAgainSoonWhileTheyWait(t *testing.T) {
+	w := newWorld(t)
+	say := w.asking(hookAnswer("attn's untrusted"))
+	config, written := filepath.Join(w.dir, "config.toml"), "[hooks]\n"
+	changes := func() {
+		written += "\n"
+		w.write(config, written)
+	}
+	stands := func(when, want string) {
+		t.Helper()
+		if installed, waiting := w.answered(); installed != (want == "") || waiting != want {
+			t.Errorf("%s: installed %t, waiting %q; want %q", when, installed, waiting, want)
+		}
+	}
+	w.write(filepath.Join(w.dir, "hooks.json"), fmt.Sprintf(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":%q}]}]}}`, Hooks("/opt/attn")[0].Command))
+	stands("put in", Trust)
+
+	say(hookAnswer("attn's trusted"))
+	w.pass(askAfterFailing)
+	stands("nothing changed", Trust)
+	say(hookAnswer("attn's untrusted"))
+	changes()
+	stands("another change", Trust)
+	say(hookAnswer("attn's trusted"))
+	changes()
+	w.pass(askWaiting - time.Millisecond)
+	stands("asked just before", Trust)
+	w.pass(time.Millisecond)
+	stands("trusted", "")
+
+	say(hookAnswer("attn's modified"))
+	changes()
+	w.pass(askEvery - time.Millisecond)
+	stands("changed within the minute", "")
+	w.pass(time.Millisecond)
+	stands("the minute over", Trust)
+
+	say("")
+	changes()
+	w.pass(askWaiting)
+	stands("no answer", Trust)
+	say(hookAnswer("attn's trusted"))
+	changes()
+	w.pass(askEvery - time.Millisecond)
+	stands("changed soon after no answer", Trust)
+	say(hookAnswer("attn's untrusted"))
+	w.pass(time.Millisecond)
+	stands("the minute after it over", Trust)
+
+	say("")
+	answer := strings.TrimPrefix(w.a.cfg.Env[1], "ATTN_TEST_ANSWER=")
+	if err := syscall.Mkfifo(answer, 0o600); err != nil { // Codex answers once it is written to
+		t.Fatal(err)
+	}
+	changes()
+	w.pass(askWaiting)
+	w.a.HooksInstalled()
+	changes()
+	w.a.HooksInstalled()
+	w.a.trust.mu.Lock()
+	asking := w.a.trust.asking
+	w.a.trust.mu.Unlock()
+	if !asking {
+		t.Fatal("not being asked")
+	}
+	say(hookAnswer("attn's untrusted"))
+	stands("changed while it was asked", Trust)
+	say("")
+	say(hookAnswer("attn's trusted"))
+	w.pass(askWaiting)
+	stands("asked of that change too", "")
 }
 
 // Where nothing tells that Codex runs attn's hooks, it says why and what to do,
@@ -190,7 +265,7 @@ func TestHooksOnAStalledVolume(t *testing.T) {
 	if installed, _ := w.answered(); !installed {
 		t.Fatal("not trusted")
 	}
-	w.a.each = looks.New(nil, 20*time.Millisecond, maxStuck)
+	w.a.each = looks.New(nil, hangLimit, maxStuck)
 	w.remove(hooks)
 	if err := syscall.Mkfifo(hooks, 0o600); err != nil {
 		t.Fatal(err)
@@ -205,11 +280,5 @@ func TestHooksOnAStalledVolume(t *testing.T) {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestLaunchRefuses(t *testing.T) {
-	if _, err := New(Config{}).Launch(node.RunSpec{}); !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), "run codex in a terminal") {
-		t.Errorf("err = %v", err)
 	}
 }

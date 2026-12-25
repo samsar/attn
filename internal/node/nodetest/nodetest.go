@@ -57,6 +57,7 @@ func Run(t *testing.T, wrap Wrap) {
 		{"End", end},
 		{"LeftBehind", leftBehind},
 		{"Send", send},
+		{"SendOntoAQueue", sendOntoAQueue},
 		{"TheRuntime", theRuntime},
 		{"LogAChangeAndTheSnapshotAtIt", logAChange},
 		{"LogReadInPages", logPages},
@@ -114,6 +115,7 @@ func paned() node.Run {
 type fixture struct {
 	h      *fakeHarness
 	served *servedHarness // the harness the node runs instead of h, when set
+	queued *queuedHarness // another it may run so
 	second *secondHarness // one the node runs beside it, when set
 	rt     *fakeRuntime
 	procs  *fakeProcesses
@@ -176,6 +178,9 @@ func (fx *fixture) start(t *testing.T, wrap Wrap) {
 	var h harness.Harness = fx.h
 	if fx.served != nil {
 		h = fx.served
+	}
+	if fx.queued != nil {
+		h = fx.queued
 	}
 	harnesses := []harness.Harness{h}
 	if fx.second != nil {
@@ -623,6 +628,43 @@ func send(t *testing.T, wrap Wrap) {
 	}
 }
 
+// sendOntoAQueue: a reply for a harness that keeps a queue goes there, is taken
+// back when it isn't taken, and the snapshot says so.
+func sendOntoAQueue(t *testing.T, wrap Wrap) {
+	fx := &fixture{procs: newProcesses()}
+	fx.rt = newRuntime(fx.procs)
+	fx.h = newHarness(fx.rt, fx.procs)
+	fx.queued = &queuedHarness{fakeHarness: fx.h}
+	fx.start(t, wrap)
+	run, err := fx.n.Start(t.Context(), spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []error{node.ErrNotBegun, node.ErrHeld} {
+		fx.queued.refuse(want)
+		wantErr(t, "Send of what the harness refuses", fx.n.Send(t.Context(), run.ID, "hello"), want)
+	}
+	fx.queued.refuse(nil)
+	if err := fx.n.Send(t.Context(), run.ID, "carry on"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got := fx.queued.on(); !slices.Equal(got, []string{session + " carry on"}) || len(fx.rt.sent) != 0 {
+		t.Errorf("on the queue %q, typed %q", got, fx.rt.sent)
+	}
+	time.Sleep(2 * node.QueueWait)
+	if err := fx.n.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+	ends := fx.n.Snapshot().Replies[run.Key]
+	if len(ends) != 1 || ends[0].Hash != model.PromptHash("carry on") || ends[0].How != node.ReplyNotTaken || ends[0].At.IsZero() {
+		t.Errorf("replies %+v, want it not taken", ends)
+	}
+	if got := fx.queued.on(); len(got) != 0 {
+		t.Errorf("left on the queue: %q", got)
+	}
+}
+
 // theRuntime: Hosting, Hint, StatusLines, Stop, EndIdle and ServerGone.
 func theRuntime(t *testing.T, wrap Wrap) {
 	fx := setUp(t, wrap, true)
@@ -646,6 +688,17 @@ func theRuntime(t *testing.T, wrap Wrap) {
 	if err := fx.n.Stop(t.Context(), "r-1"); err != nil {
 		t.Errorf("Stop: %v", err)
 	}
+	// One whose harness quits on ctrl+c ends so, on its own once asked.
+	if _, err := fx.rt.Create(t.Context(), tmux.Spec{ID: "r-2", Quits: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.n.Stop(t.Context(), "r-2"); err != nil {
+		t.Errorf("Stop of one that quits: %v", err)
+	}
+	eventually(t, "the run to quit", func() bool {
+		h, err := fx.n.Hosting(t.Context())
+		return err == nil && len(h.Runs) == 0
+	})
 	if ended, err := fx.n.EndIdle(t.Context()); err != nil || !ended {
 		t.Errorf("EndIdle once it hosts nothing = %v, %v", ended, err)
 	}
@@ -658,7 +711,7 @@ func theRuntime(t *testing.T, wrap Wrap) {
 	fx.rt.mu.Lock()
 	defer fx.rt.mu.Unlock()
 	if !reflect.DeepEqual(fx.rt.hinted, hints) || !slices.Equal(fx.rt.lines, []model.StatusLine{model.StatusLineBoard}) ||
-		!slices.Equal(fx.rt.views, []model.View{model.ViewFull}) || len(fx.rt.sessions) != 0 {
-		t.Errorf("the runtime was told hints %v, lines %v in %v, and hosts %v", fx.rt.hinted, fx.rt.lines, fx.rt.views, fx.rt.sessions)
+		!slices.Equal(fx.rt.views, []model.View{model.ViewFull}) || len(fx.rt.sessions) != 0 || !slices.Equal(fx.rt.killed, []string{"r-1"}) {
+		t.Errorf("the runtime was told hints %v, lines %v in %v, hosts %v and hung up %v", fx.rt.hinted, fx.rt.lines, fx.rt.views, fx.rt.sessions, fx.rt.killed)
 	}
 }

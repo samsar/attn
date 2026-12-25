@@ -61,7 +61,8 @@ func moveAgentCmd(ctx context.Context, d deps, id string, cancel, asJSON bool) e
 // what the move leaves behind. The tab gets its shell back, below the
 // command that resumes the conversation where the harness prints one as it
 // ends (Claude's claude --resume); running that would start a second process
-// on the conversation attn now hosts.
+// on the conversation attn now hosts. A harness that leaves its terminal's modes
+// on, ended so, has you reset it.
 func printMove(w io.Writer, op model.Operation, a model.Agent, preview model.MovePreview) {
 	words := "move into attn"
 	if m := a.Move; m != nil && m.Operation == op.ID {
@@ -73,6 +74,9 @@ func printMove(w io.Writer, op model.Operation, a model.Agent, preview model.Mov
 		hint = ", not the resume command " + h.Word + " prints there"
 	}
 	fmt.Fprintf(w, "its tab gets its shell back as its %s ends; to open it there then: attn attach %s%s\n", h.Word, op.Agent, hint)
+	if h.LeavesModes {
+		fmt.Fprintf(w, "%s leaves that terminal's modes on as it ends so: run reset there first\n", h.Word)
+	}
 	switch {
 	case preview.Unknown:
 		fmt.Fprintf(w, "left behind: unknown (attn can't read the environment its %s began with; it resumes in your login shell's)\n", h.Word)

@@ -5,6 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samsar/attn/internal/adapter/antigravity"
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
+	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
@@ -55,6 +59,42 @@ func TestKindsSignInEnv(t *testing.T) {
 		if got := k.SignInEnv(t.Context(), harness.Asking{Env: env}); !slices.Equal(got, want) {
 			t.Errorf("%s signs in in %q, want %q", id, got, want)
 		}
+	}
+}
+
+// The facts attn words a reply by, with no node to ask, are what each adapter
+// does with one. It gives no reason for a harness it only watches, and starts
+// none to reply to.
+func TestReplyFactsAreTheAdapters(t *testing.T) {
+	adapters := []harness.Harness{(*claude.Adapter)(nil), (*opencode.Adapter)(nil), (*codex.Adapter)(nil), (*antigravity.Adapter)(nil)}
+	if len(adapters) != len(Kinds) {
+		t.Fatalf("%d adapters for %d harnesses", len(adapters), len(Kinds))
+	}
+	for _, a := range adapters {
+		caps, w := harness.Capabilities(a), model.HarnessWordsOf(a.ID())
+		if queues := slices.Contains(caps, model.CapQueue); queues != w.Facts.Queues {
+			t.Errorf("%s: its adapter keeps a queue is %t, its facts say %t", a.ID(), queues, w.Facts.Queues)
+		}
+		if replies := slices.Contains(caps, model.CapReply); replies != (w.NoReply == "" && !w.Facts.Watched) {
+			t.Errorf("%s: its adapter takes replies is %t, and why not is %q", a.ID(), replies, w.NoReply)
+		}
+	}
+}
+
+// attn ends by ctrl+c, and moves, no more than the harnesses made for it: it only
+// watches Antigravity, whose adapter has a part that Codex's has for its ending.
+func TestWhichAreQuitAndMoved(t *testing.T) {
+	for _, tt := range []struct {
+		harness     harness.Harness
+		quit, moved bool
+	}{{(*claude.Adapter)(nil), false, true}, {(*opencode.Adapter)(nil), false, false}, {(*codex.Adapter)(nil), true, true}, {(*antigravity.Adapter)(nil), false, false}} {
+		caps := harness.Capabilities(tt.harness)
+		if quit, moved := slices.Contains(caps, model.CapQuit), slices.Contains(caps, model.CapMove); quit != tt.quit || moved != tt.moved {
+			t.Errorf("%s quits %t, moves %t; want %t, %t", tt.harness.ID(), quit, moved, tt.quit, tt.moved)
+		}
+	}
+	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "usage", "versions"}; !slices.Equal(caps, want) {
+		t.Errorf("Antigravity's capabilities are %q, want %q", caps, want)
 	}
 }
 

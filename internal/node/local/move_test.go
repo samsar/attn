@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
@@ -97,6 +98,49 @@ func TestReadArgs(t *testing.T) {
 	})
 }
 
+// picky is a harness that says why each of its sessions can't be moved.
+type picky struct{ *fakeObserver }
+
+func (picky) Moves(argv []string) string {
+	if argv == nil {
+		return "not unread"
+	}
+	return "not with " + strings.Join(argv, " ")
+}
+
+// Why a session can't be moved is judged by all it was started with, or as one
+// whose command line can't be read, and said of no run that attn hosts.
+func TestReadArgsSaysWhatCantBeMoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.UnixMicro(1_700_000_000_000_000)
+		mine, unread, hosted := yours(4242, began), yours(4250, began), yours(4300, began)
+		hosted.Terminal = model.TerminalTmux
+		procs := &fakeProcesses{
+			procs:    []platform.Proc{{PID: 4242, Start: began}, {PID: 4250, Start: began}, {PID: 4300, Start: began}},
+			args:     map[int][]string{4242: {"claude", "--worktree"}, 4300: {"claude"}},
+			readErrs: map[int]error{4250: errors.New("sysctl: not now")},
+		}
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 4300})
+		obs := picky{&fakeObserver{runs: []node.Run{mine, unread, hosted}}}
+		n := New(harness.NewRegistry(obs), Options{Processes: procs, Runtime: rt, Log: slog.New(slog.DiscardHandler)})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = n.Run(ctx) // it ends with ctx
+		}()
+		defer func() { cancel(); <-done }()
+		synctest.Wait()
+		for _, r := range n.Snapshot().Runs {
+			want := map[string]string{mine.Key: "not with claude --worktree", unread.Key: "not unread"}[r.Key]
+			if r.CantMove != want {
+				t.Errorf("run %s can't be moved for %q, want %q", r.Key, r.CantMove, want)
+			}
+		}
+	})
+}
+
 // End signals only a verified process: one gone or whose pid was reused
 // counts as ended with nothing sent. It waits up to Claude's shutdown time,
 // then returns ErrNotExited. Asked again, it signals again.
@@ -116,6 +160,7 @@ func TestEnd(t *testing.T) {
 		{"after its shutdown", []platform.Proc{{PID: 4242, Start: began}}, 30 * time.Second, key, nil, 1, 30 * time.Second},
 		{"never", []platform.Proc{{PID: 4242, Start: began}}, -1, key, node.ErrNotExited, 1, model.HarnessWordsOf("claude").ExitWait(nil)},
 		{"gone already", nil, 0, key, nil, 0, 0},
+		{"dead, not collected yet", []platform.Proc{{PID: 4242, Start: began, Dead: true}}, 0, key, nil, 0, 0},
 		{"its pid another's", []platform.Proc{{PID: 4242, Start: began.Add(time.Minute)}}, 0, key, nil, 0, 0},
 		{"no process's key", []platform.Proc{{PID: 4242, Start: began}}, 0, "bg:4242", node.ErrNoRun, 0, 0},
 	} {

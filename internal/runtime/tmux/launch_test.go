@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
 )
 
@@ -163,6 +165,33 @@ func TestExecRunNamesItsHarness(t *testing.T) {
 	}
 }
 
+// A run that replaces one had to quit first waits for as long as that may take
+// as well.
+func TestExecRunWaitsForTheOneItReplacesToQuit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start, err := platform.ProcStart(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		const exit = 2 * time.Second
+		for quits, want := range map[bool]time.Duration{false: exit, true: exit + QuitWithin} {
+			path, err := New(t.TempDir(), Options{}).writeLaunch(Spec{ID: "r-0123456789ab", Dir: t.TempDir(), Argv: []string{"/opt/test/codex"},
+				Quits: quits, Replaces: Process{PID: os.Getpid(), Start: start}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			err = ExecRun(path, func(string, []string) (string, time.Duration) { return "Codex", exit }, io.Discard, func(string, []string, []string) error {
+				t.Error("started beside the one it replaces")
+				return nil
+			})
+			if waited := time.Since(began); err == nil || waited != want {
+				t.Errorf("quits %t: ExecRun = %v after %s, want it to give up after %s", quits, err, waited, want)
+			}
+		}
+	})
+}
+
 // noWait is an ExecRun wait that fails the test if called.
 func noWait(t *testing.T) Shutdown {
 	return func(string, []string) (string, time.Duration) {
@@ -218,8 +247,15 @@ func TestCreateHandsTheRunAFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "start run r-0123456789ab in attn's tmux: exit status 1: command too long") {
 		t.Errorf("Create = %v, want tmux's refusal", err)
 	}
+	file := ""
+	if i := slices.Index(f.created, "exec-run"); i >= 0 && i+1 < len(f.created) {
+		file = f.created[i+1]
+	}
+	if !strings.HasPrefix(file, filepath.Join(s.launchesDir(), spec.ID)+"-") {
+		t.Errorf("the run's file is %q, want it in %s by the run's id", file, s.launchesDir())
+	}
 	want := []string{"-S", s.Socket(), "-f", s.ConfigFile(), "new-session", "-d", "-P", "-F", serverFormat, "-s", spec.ID, "--", "/opt/attn/attn", "exec-run",
-		filepath.Join(s.launchesDir(), spec.ID), ";", "set-option", "-t", "=r-0123456789ab:", "@attn_run", spec.ID}
+		file, ";", "set-option", "-t", "=r-0123456789ab:", "@attn_run", spec.ID}
 	if !slices.Equal(f.created, want) {
 		t.Errorf("tmux was asked %q, want %q", f.created, want)
 	}

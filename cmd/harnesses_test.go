@@ -228,7 +228,7 @@ func TestStatusHarnesses(t *testing.T) {
 	// are there all the same are told of.
 	adaptertest.Add(t)
 	adaptertest.HoldHooks("its log says as much")
-	model.Harnesses[len(model.Harnesses)-1].Facts.Watched = true
+	model.Harnesses[len(model.Harnesses)-1].Facts.Polled = true
 	for _, tt := range []struct {
 		hooks model.Hooks
 		want  string

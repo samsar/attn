@@ -35,10 +35,11 @@ var perShell = map[string]bool{
 }
 
 // runArgs is the part of a run's process arguments that a resume carries,
-// and whether the node could read them.
+// whether the node could read them, and why they keep the run from being moved.
 type runArgs struct {
-	args []string
-	read bool
+	args     []string
+	read     bool
+	cantMove string
 }
 
 // readArgs sets each unhosted interactive run's carried arguments, read
@@ -64,7 +65,7 @@ func (n *Node) readArgs(runs []node.Run) {
 			a = n.argsOf(*r)
 			n.args[r.Key] = a
 		}
-		r.Args, r.ArgsRead = a.args, a.read
+		r.Args, r.ArgsRead, r.CantMove = a.args, a.read, a.cantMove
 	}
 }
 
@@ -73,7 +74,7 @@ func (n *Node) readArgs(runs []node.Run) {
 // read, so no other process is read, and after, so a pid reused mid-read
 // isn't taken for r's. A process that wrote a title over its arguments
 // (npm's install of Claude, run by node) has none read, and a move refuses
-// rather than lose them.
+// rather than lose them; its harness may say why too.
 func (n *Node) argsOf(r node.Run) runArgs {
 	pid, start, ok := node.ParseProcessKey(r.Key)
 	arguments, has := part[harness.Arguments](n, r.Harness)
@@ -88,27 +89,34 @@ func (n *Node) argsOf(r node.Run) runArgs {
 	if err == nil {
 		err = n.same(pid, start)
 	}
+	var a runArgs
 	switch {
 	case errors.Is(err, platform.ErrArgsOverwritten):
 		n.log.Info("can't read the arguments a session you started was started with: its process wrote over them", "pid", pid)
-		return runArgs{}
+		argv = nil
 	case err != nil:
 		n.log.Debug("can't read the arguments a session was started with", "pid", pid, "err", err)
-		return runArgs{}
+		argv = nil
+	default:
+		a = runArgs{args: arguments.Carried(argv), read: true}
 	}
-	return runArgs{args: arguments.Carried(argv), read: true}
+	if m, ok := part[harness.Moves](n, r.Harness); ok {
+		a.cantMove = m.Moves(argv)
+	}
+	return a
 }
 
 // same returns nil if pid is still the process that began at start, and
-// ErrNoProcess once it has ended (its pid perhaps reused).
+// ErrNoProcess once it has ended (its pid perhaps reused, or it not collected by
+// its parent yet).
 func (n *Node) same(pid int, start time.Time) error {
-	began, err := n.procs.Start(pid)
+	p, err := n.procs.Info(pid)
 	switch {
-	case errors.Is(err, platform.ErrNoProcess):
+	case errors.Is(err, platform.ErrNoProcess), err == nil && p.Dead:
 		return fmt.Errorf("pid %d: %w", pid, node.ErrNoProcess)
 	case err != nil:
 		return fmt.Errorf("look at process %d: %w", pid, err)
-	case !began.Equal(start):
+	case !p.Start.Equal(start):
 		return fmt.Errorf("pid %d is another process's now: %w", pid, node.ErrNoProcess)
 	}
 	return nil

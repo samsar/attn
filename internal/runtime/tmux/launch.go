@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,10 +51,11 @@ type launch struct {
 
 // replaced is the process a respawned run replaces. Start (Unix
 // microseconds) keeps a later process that reused the pid from being
-// waited for.
+// waited for. Quits says ctrl+c is pressed at it first, for QuitWithin.
 type replaced struct {
 	PID   int   `json:"pid"`
 	Start int64 `json:"start"`
+	Quits bool  `json:"quits,omitempty"`
 }
 
 func (s *Server) launchesDir() string { return filepath.Join(s.dir, launchesName) }
@@ -84,7 +86,9 @@ func (s *Server) sweepLaunches() error {
 }
 
 // writeLaunch writes spec's file (0600, in a 0700 directory) and returns
-// its path, first sweeping abandoned files.
+// its path, first sweeping abandoned files. Each start has a file of its own,
+// named by its run: one of the same run that is still starting, and that a
+// Respawn is about to end, would take the new one's with it.
 func (s *Server) writeLaunch(spec Spec) (string, error) {
 	dir := s.launchesDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -95,13 +99,13 @@ func (s *Server) writeLaunch(spec Spec) (string, error) {
 	}
 	l := launch{Harness: spec.Harness, Dir: spec.Dir, Argv: spec.Argv, Env: paneEnv(spec.Env), Note: spec.Note}
 	if p := spec.Replaces; p.PID > 0 {
-		l.Replaces = &replaced{PID: p.PID, Start: p.Start.UnixMicro()}
+		l.Replaces = &replaced{PID: p.PID, Start: p.Start.UnixMicro(), Quits: spec.Quits}
 	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, spec.ID)
+	path := filepath.Join(dir, spec.ID+"-"+strings.ToLower(rand.Text()))
 	return path, writeFile(path, b)
 }
 
@@ -158,6 +162,9 @@ func ExecRun(path string, shutdown Shutdown, w io.Writer, exec func(argv0 string
 	}
 	if p := l.Replaces; p != nil {
 		name, wait := shutdown(l.Harness, l.Env)
+		if p.Quits {
+			wait += QuitWithin
+		}
 		if err := awaitExit(*p, name, wait, platform.ProcStart, w); err != nil {
 			return err
 		}

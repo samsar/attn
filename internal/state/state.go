@@ -259,10 +259,12 @@ type agent struct {
 	activity model.Activity
 	because  model.Because
 	// background says only background work keeps it running, its turn over;
-	// work is how much runs; shellLeft says a shell command it left still runs.
+	// work is how much runs; shellLeft says a shell command it left still runs;
+	// unsure that the last look couldn't see all it does (node.Run's).
 	background bool
 	work       model.WorkCounts
 	shellLeft  bool
+	unsure     bool
 	detail     string
 	// pending is what its live run asks you for, as its hooks said.
 	pending model.Pending
@@ -273,6 +275,9 @@ type agent struct {
 	spent   model.Spent
 	spends  bool
 	version string
+	// cantMove is why the node can't move its live run into attn's runtime, as
+	// it was started (node.Run's).
+	cantMove string
 	// since is when it entered its activity; changed is when the node last said
 	// it did, which a turn begun and ended between observations moves but since
 	// doesn't.

@@ -844,7 +844,7 @@ paths:
   /v1/agents/{id}/replies:
     post:
       operationId: reply
-      summary: Type a reply at the prompt of an agent attn hosts
+      summary: Send a reply to an agent attn hosts
       description: |
         Types `text` at the agent's prompt as one bracketed paste, then
         presses Enter, and waits for Claude to say it took it: the
@@ -858,16 +858,24 @@ paths:
         Claude takes as a shell command or a slash command, needs
         `command`.
 
-        The reply is recorded as an operation before anything is typed,
-        and answered once typed: `sent`, waiting for Claude; or `failed`,
-        nothing typed (a terminal attached as it typed), or `unconfirmed`,
-        typing failed partway. `GET /v1/operations/{id}` follows it to
-        `delivered` or `unconfirmed`. attn never types a reply again: not
-        on a retry, not after a restart.
+        A reply to an agent whose harness has the `queue` capability (Codex)
+        goes on the queue the harness keeps for its conversation, and is not
+        typed: a terminal may show the agent, and `text` that begins with
+        `!` or `/` is refused, `command` or not. What the harness hasn't
+        taken in 30 s is taken back.
+
+        The reply is recorded as an operation before anything is sent,
+        and answered once it is: `sent`, waiting for the harness; or
+        `failed`, nothing sent (a terminal attached as attn typed it, a
+        conversation not begun, or one whose last turn you interrupted,
+        after which Codex holds its queue), or `unconfirmed`, typing failed
+        partway. `GET /v1/operations/{id}` follows it to `delivered`,
+        `unconfirmed`, or, taken back off the queue, `failed`. attn never
+        sends a reply again: not on a retry, not after a restart.
 
         Every request carries an `Idempotency-Key`: a request already
         taken under its key is answered 200 with its operation as it is
-        now, typing nothing. The same key for another request is refused
+        now, sending nothing. The same key for another request is refused
         with 422.
       parameters:
         - name: id
@@ -896,13 +904,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Operation"
         "201":
-          description: The reply's operation, once typed, or once typing failed.
+          description: The reply's operation, once sent, or once sending it failed.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Operation"
         "400":
-          description: No Idempotency-Key, a body that isn't a reply, text that is blank, longer than 8 KiB, not UTF-8 or holds a control character but tabs and line breaks, or begins with `!` or `/` without `command`.
+          description: No Idempotency-Key, a body that isn't a reply, text that is blank, longer than 8 KiB, not UTF-8 or holds a control character but tabs and line breaks, or begins with `!` or `/` without `command` (on a queue, with it too).
           content:
             application/problem+json:
               schema:
@@ -917,10 +925,10 @@ paths:
           description: |
             The agent can't take a reply now (`urn:attn:problem:cant-reply`):
             attn doesn't host it, its process ended, it isn't waiting at its
-            prompt, a dialog is open, attn's hooks aren't installed, or a
-            reply to it is on its way already; the detail says which. Or it
-            moved on from `turn` (`urn:attn:problem:moved-on`). Nothing is
-            recorded or typed.
+            prompt, a dialog is open, attn's hooks aren't installed or wait
+            for you in its harness, or a reply to it is on its way already;
+            the detail says which. Or it moved on from `turn`
+            (`urn:attn:problem:moved-on`). Nothing is recorded or sent.
           content:
             application/problem+json:
               schema:
@@ -944,9 +952,11 @@ paths:
         reply of yours on its way), never cutting a turn or a dialog short;
         then, by default, types a prompt at its prompt asking it to save to
         its memory or notes what it would want after the restart, then
-        stop, as a reply is typed (so only while no terminal shows it, and
-        with attn's hooks installed, which say Claude took it), and waits
-        for that turn to end at a safe point, 10 minutes at most; then it
+        stop, as a reply is sent (so, typed, only while no terminal shows it,
+        and with attn's hooks installed, which say Claude took it), and waits
+        for that turn to end at a safe point, 10 minutes at most; then,
+        once a look right before finds it still at its safe point (one that
+        fails ends nothing, and the restart waits for the next), it
         ends Claude (a hangup, as a closing terminal gives) and resumes its
         conversation (`claude --resume`, the arguments it was started
         with) in the same run, once the old one has exited, so that a
@@ -1115,7 +1125,9 @@ paths:
         done, nothing running behind it but the jobs it started, nothing
         asked of you), never cutting a turn or a dialog short; then, once
         your login shell's environment, its folder and its conversation's
-        transcript say it can resume there, it ends your Claude (SIGTERM,
+        transcript say it can resume there, and a look right before finds
+        it still at its safe point (one that fails ends nothing, and the
+        move waits for the next), it ends your Claude (SIGTERM,
         its pid and start checked first: Claude puts your tab's terminal
         back and saves its conversation as it exits), waits for it to
         exit, and resumes its conversation in attn's tmux (`claude
@@ -1347,6 +1359,12 @@ paths:
         prompt. A TUI whose version differs from OpenCode's running server
         replaces that server, as any OpenCode TUI does; `replaces` says so.
 
+        For Codex, on this Mac alone yet, the codex the daemon polls, its
+        session in its own process (`--no-daemon`) and its question about an
+        update turned off; its agent shows once it has opened a session,
+        before the first prompt, or, with none 5 s on, as one that needs you
+        (`dialog`), since it asks something first.
+
         Every request carries an `Idempotency-Key`, from which the run's
         id is made: a request under a key already taken starts nothing
         new while its run lasts, so a client can always retry.
@@ -1375,7 +1393,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunResult"
         "400":
-          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, any `env` for a run on a host, or an argument the harness can't start with (OpenCode's `--session`, `--continue`, `--standalone`, `--server`, a folder or a command), the detail saying why. Nothing is recorded.
+          description: No Idempotency-Key, a body that isn't a run, a `dir` that isn't an absolute directory that exists (on a host, as its node finds it), an `env` entry that isn't `NAME=value`, any `env` for a run on a host, or an argument the harness can't start with (OpenCode's `--session`, `--continue`, `--standalone`, `--server`, a folder or a command; Codex's `-C`, `--remote`, `--worktree`, a command or an option attn doesn't know), the detail saying why. Nothing is recorded.
           content:
             application/problem+json:
               schema:
@@ -1387,7 +1405,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
+          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs, or that attn starts on no host yet (Codex); a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
           content:
             application/problem+json:
               schema:
@@ -3564,7 +3582,7 @@ components:
           type: string
           enum: [reply, resume, restart, move]
           description: |
-            `reply`, a reply typed at a hosted agent's prompt;
+            `reply`, a reply sent to a hosted agent;
             `resume`, an agent's conversation resumed in attn's tmux, after
             a restart or as you asked, or, `fresh`, its agent
             started again there afresh; `restart`, a hosted agent's Claude
@@ -3583,11 +3601,12 @@ components:
           type: string
           enum: [typing, sent, delivered, unconfirmed, failed, starting, started, skipped, waiting, saving, ending]
           description: |
-            A reply: `typing`, then `sent` (typed and Enter pressed; attn
-            waits for Claude to take it); then `delivered` (Claude took it:
-            the UserPromptSubmit with its words' hash) or `unconfirmed` (it
-            may have been typed, but Claude didn't say it took it: look in
-            its session). `failed`: nothing was typed. attn never types it
+            A reply: `typing`, then `sent` (typed and Enter pressed, or on
+            its harness's queue; attn waits for the harness to take it);
+            then `delivered` (it took it: the UserPromptSubmit with its
+            words' hash) or `unconfirmed` (it may have been taken, but
+            nothing said so: look in its session). `failed`: nothing was
+            typed, or attn took it back off the queue. attn never sends it
             again. A resume: `starting`, then `started` (its run started,
             and Claude listed it), `failed` (it didn't start, or its Claude
             exited before it listed it, the detail saying why), or `skipped`
@@ -3597,7 +3616,7 @@ components:
             started it is started again under its run id, which starts
             nothing twice, or, its run started already, waits for Claude
             to list it. A restart: `waiting` for its agent's safe point;
-            `saving` (attn typed the save prompt, a reply of its own, and
+            `saving` (attn sent the save prompt, a reply of its own, and
             waits for that turn to end at a safe point); `starting` (attn
             ended its Claude and resumes its conversation in its run); then
             `started` (Claude listed the new process), `failed` (the detail
@@ -3670,7 +3689,7 @@ components:
           description: The host to start it on, by its name in config.yaml; this Mac when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
         harness:
           type: string
-          description: The harness to start, by its id (`claude`, `opencode`); the daemon's default when absent.
+          description: The harness to start, by its id (`claude`, `opencode`, `codex`); the daemon's default when absent.
         dir:
           type: string
           description: The absolute directory Claude starts in.
@@ -3695,7 +3714,7 @@ components:
           $ref: "#/components/schemas/HostedRun"
         harness:
           type: string
-          description: The id of the harness started (`claude`, `opencode`).
+          description: The id of the harness started (`claude`, `opencode`, `codex`).
         agent:
           $ref: "#/components/schemas/Agent"
         replaces:
@@ -5227,6 +5246,9 @@ components:
         since:
           type: string
           format: date-time
+        after_turn:
+          type: boolean
+          description: The turn that asks has ended (a plan Codex proposed, a question it didn't wait on), so a prompt, or a reply on Codex's queue, begins the next one and leaves this unanswered. Absent otherwise.
     Context:
       type: object
       description: |
@@ -5832,7 +5854,7 @@ components:
           description: How many background agents and workflows the session still runs, as a Stop or SubagentStop lists them, without the agent whose own end a SubagentStop is. Absent when the event doesn't say.
         prompt_hash:
           type: string
-          description: For a UserPromptSubmit of the session's own, a hash of the prompt's words (whitespace runs one space, the ends trimmed, invisible characters dropped), which confirms a reply attn typed; the prompt never leaves the hook. `unreadable` when the hook couldn't read the prompt from Claude's input. Absent from an older attn's hook.
+          description: For a UserPromptSubmit of the session's own, a hash of the prompt's words (whitespace runs one space, the ends trimmed, invisible characters dropped), which confirms a reply attn sent; the prompt never leaves the hook. `unreadable` when the hook couldn't read the prompt from Claude's input. Absent from an older attn's hook.
         terminal_id:
           type: string
           description: The tab the hook's Claude runs in, as its terminal app names it in the environment Claude inherited, which the hook sends with every event. Rex's pane (`session:<uuid>/block:<uuid>`, from `REX_SESSION` and `REX_BLOCK`), where those name one; else iTerm2's session id, the UUID of `ITERM_SESSION_ID` (`w0t1p0` and a colon before it). The daemon keeps the newest a run's hooks sent, and serves it as the agent's `terminal_id` for a run in the app whose shape it has (iTerm2's for a run in iTerm2, Rex's for a run in Rex); one of neither shape is passed over. Absent outside iTerm2 and Rex. An older attn's hook sent iTerm2's as `iterm_session`, which the daemon no longer reads.
@@ -6597,10 +6619,10 @@ components:
           description: The version of its running server, for a harness whose sessions live in one (OpenCode's); absent while none reports. A start whose `version` differs replaces that server.
         capabilities:
           type: array
-          description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `hosts_alone` (beside `served`: those of a session attn hosts end with its process), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them."
+          description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `hosts_alone` (beside `served`: those of a session attn hosts end with its process), `quit` (its runs quit on ctrl+c as attn ends them, rather than on a hangup alone), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them (beside `reply`, `queue`: attn puts a reply on a queue the harness keeps, rather than type it)."
           items:
             type: string
-            enum: [hooks, transcripts, end, arguments, usage, versions, desk, errands, tokens, served, hosts_alone, begin, interrupt, restart, move, reply]
+            enum: [hooks, transcripts, end, quit, arguments, usage, versions, desk, errands, tokens, served, hosts_alone, begin, interrupt, restart, move, reply, queue]
         poll:
           $ref: "#/components/schemas/Poll"
         hooks:

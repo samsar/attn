@@ -6,6 +6,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -157,12 +158,15 @@ func (f *Fleet) Info() node.Info { return f.local.Info() }
 // the harnesses attn takes from it alone.
 func (f *Fleet) Snapshot() node.Snapshot {
 	snap := f.local.Snapshot()
-	snap.Exits, snap.Prompts = maps.Clone(snap.Exits), maps.Clone(snap.Prompts)
+	snap.Exits, snap.Prompts, snap.Replies = maps.Clone(snap.Exits), maps.Clone(snap.Prompts), maps.Clone(snap.Replies)
 	if snap.Exits == nil {
 		snap.Exits = map[string]model.Exit{}
 	}
 	if snap.Prompts == nil {
 		snap.Prompts = map[string][]node.Prompt{}
+	}
+	if snap.Replies == nil {
+		snap.Replies = map[string][]node.ReplyEnd{}
 	}
 	for _, m := range f.members {
 		h, theirs := f.shown(m)
@@ -172,6 +176,11 @@ func (f *Fleet) Snapshot() node.Snapshot {
 			for key, prompts := range theirs.Prompts {
 				if f.made(m.Name(), key) {
 					snap.Prompts[node.OnHost(m.Name(), key)] = prompts
+				}
+			}
+			for key, ends := range theirs.Replies {
+				if f.made(m.Name(), key) {
+					snap.Replies[node.OnHost(m.Name(), key)] = ends
 				}
 			}
 		}
@@ -496,6 +505,15 @@ func (f *Fleet) Refuses(id string, argv []string) (string, bool) {
 	return c.Refuses(id, argv)
 }
 
+// Look has the local node look: only this Mac's runs are moved or restarted.
+func (f *Fleet) Look(ctx context.Context, harness string) error {
+	l, ok := f.local.(node.Looker)
+	if !ok {
+		return fmt.Errorf("look at %s again: %w", harness, errors.ErrUnsupported)
+	}
+	return l.Look(ctx, harness)
+}
+
 // Interrupt goes to the host holding spec.Run, else to this Mac's node.
 func (f *Fleet) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
 	n, key, ok := f.route(spec.Run)
@@ -589,5 +607,6 @@ func (f *Fleet) EndIdle(ctx context.Context) (bool, error) { return f.local.EndI
 
 var (
 	_ node.Carrier  = (*Fleet)(nil)
+	_ node.Looker   = (*Fleet)(nil)
 	_ node.HostLogs = (*Fleet)(nil)
 )

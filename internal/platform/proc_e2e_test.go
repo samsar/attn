@@ -20,8 +20,8 @@ import (
 
 // What the end-to-end tests build finds this process and those it began, and one
 // that nothing of theirs began only once its program is said to be theirs, with the
-// script that launched it and all that it began. Without that word every other is
-// left out. Once the tests are over it finds none, whoever has their pid.
+// script that launched it and all that it began, or once it is itself, with all that
+// it began. Without that word every other is left out. Once the tests are over it finds none, whoever has their pid.
 func TestProcessesAreTheTestsOwn(t *testing.T) {
 	was := testRun
 	t.Cleanup(func() { testRun = was })
@@ -118,6 +118,14 @@ func TestProcessesAreTheTestsOwn(t *testing.T) {
 	}
 	say(tests, named)
 	want("once it is", slices.Concat(mine, []int{script, agent, itsChild})...)
+	p, err := ProcInfo(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(tests, fmt.Sprint(agent, " ", p.Start.UnixMicro()))
+	want("once it is itself", slices.Concat(mine, []int{agent, itsChild})...)
+	say(tests, fmt.Sprint(agent, " ", p.Start.Add(-time.Minute).UnixMicro()))
+	want("with one named that had its pid before", mine...)
 	over := func(when string) {
 		t.Helper()
 		if found, err := Processes(); err == nil {

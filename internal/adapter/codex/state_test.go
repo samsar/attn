@@ -18,6 +18,9 @@ func said(s harness.Signal) string {
 	if s.Pending != (model.Pending{}) {
 		parts = append(parts, fmt.Sprintf("[%s %s %q]", s.Pending.Kind, s.Pending.Tool, s.Pending.Wants))
 	}
+	if s.Pending.AfterTurn {
+		parts = append(parts, "after its turn")
+	}
 	if s.Held {
 		parts = append(parts, "held")
 	}
@@ -51,8 +54,8 @@ func TestStatusOfRecordedThreads(t *testing.T) {
 		{"its first line alone", "turns", 1, "needs_you turn_done turn done", ""},
 		{"a turn begun", "turns", 11, "running busy", ""},
 		{"its command running", "turns", 27, "running busy", ""},
-		{"done, a command left running and a question that didn't wait", "turns", 42, `needs_you question question: fake title 14 [question request_user_input_async "fake title 14"]`, OutcomeDone},
-		{"that command ended since", "turns", 43, `needs_you question question: fake title 14 [question request_user_input_async "fake title 14"]`, OutcomeDone},
+		{"done, a command left running and a question that didn't wait", "turns", 42, `needs_you question question: fake title 14 [question request_user_input_async "fake title 14"] after its turn`, OutcomeDone},
+		{"that command ended since", "turns", 43, `needs_you question question: fake title 14 [question request_user_input_async "fake title 14"] after its turn`, OutcomeDone},
 		{"the next turn begun", "turns", 50, "running busy", ""},
 		{"an ask of the reviewer's or yours", "turns", 53, "running busy", ""},
 		{"failed", "turns", 95, "needs_you error error: model not found", OutcomeFailed},
@@ -60,7 +63,7 @@ func TestStatusOfRecordedThreads(t *testing.T) {
 		{"interrupted, its command ended since", "turns", 0, "needs_you turn_done turn done · interrupted", OutcomeInterrupted},
 		{"a question answered", "root", 57, "running busy", ""},
 		{"compacted by hand", "root", 71, "needs_you turn_done turn done", OutcomeDone},
-		{"a plan proposed", "root", 82, "needs_you approval approve the plan [approval Plan \"\"]", OutcomeDone},
+		{"a plan proposed", "root", 82, `needs_you approval approve the plan [approval Plan ""] after its turn`, OutcomeDone},
 		{"a turn steered midway", "root", 0, "needs_you turn_done turn done", OutcomeDone},
 		{"a subagent's own", "child", 0, "needs_you turn_done turn done", OutcomeDone},
 		{"cut off as its process was killed", "killed", 0, "running busy", ""},
@@ -128,7 +131,7 @@ func TestStatusOfQuestions(t *testing.T) {
 		}, "running busy"},
 		{"interrupted instead", func(s *script) { call(s.turn(), blocking).event(typeTurnAborted, `,"reason":"interrupted"`) }, "needs_you turn_done turn done · interrupted"},
 		{"one that doesn't block, its turn running", func(s *script) { s.turn().item(itemWords, async) }, "running busy"},
-		{"its turn over", func(s *script) { s.turn().item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"its turn over", func(s *script) { s.turn().item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"] after its turn`},
 		{"that one answered", func(s *script) { s.turn().item(itemWords, async).prompt(replyTo("item-2")).done() }, "needs_you turn_done turn done"},
 		{"answered in a form attn doesn't know", func(s *script) { s.turn().item(itemWords, async).prompt("<" + answerTag + "a</" + answerTag).done() }, "needs_you turn_done turn done"},
 		{"answered with one it can't be told to be to", func(s *script) {
@@ -142,13 +145,13 @@ func TestStatusOfQuestions(t *testing.T) {
 			s.turn().item(itemWords, async).item(itemWords, async).prompt(replyTo("item-3", "item-9")).done()
 		}, "needs_you turn_done turn done"},
 		{"answered as you steered the turn", func(s *script) { s.turn().item(itemWords, async).prompt("a").done() }, "needs_you turn_done turn done"},
-		{"asked after you did", func(s *script) { s.turn().prompt("a").item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		{"asked after you did", func(s *script) { s.turn().prompt("a").item(itemWords, async).done() }, `needs_you question question: Which one? [question request_user_input_async "Which one?"] after its turn`},
 		{"another answered", func(s *script) {
 			s.turn().item(itemWords, async).item(itemWords, async).prompt(replyTo("item-3")).done()
-		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"] after its turn`},
 		{"another answered, in no words", func(s *script) {
 			s.turn().item(itemWords, async).item(itemWords, async).prompt(strings.Replace(replyTo("item-3"), `"Tea"`, `["Tea"]`, 1)).done()
-		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"]`},
+		}, `needs_you question question: Which one? [question request_user_input_async "Which one?"] after its turn`},
 		{"answered with a list of something else", func(s *script) {
 			s.turn().item(itemWords, async).prompt("<" + answerTag + `["a"]</` + answerTag).done()
 		}, "needs_you turn_done turn done"},
@@ -307,7 +310,7 @@ func TestStatusOfQuestionsLeftOpen(t *testing.T) {
 			s.prompt(replyTo(next))
 			sleep()
 		}, busy},
-		{"one more, its turn over", func() { wake(); ask("Cake?"); s.done() }, asks("Cake?")},
+		{"one more, its turn over", func() { wake(); ask("Cake?"); s.done() }, asks("Cake?") + " after its turn"},
 		{"and your next prompt's over", func() { s.turn().prompt("go on").done() }, "needs_you turn_done turn done"},
 	} {
 		tt.do()

@@ -82,6 +82,23 @@ func TestReplyRefusedByHarness(t *testing.T) {
 	}
 }
 
+// A harness's queue takes words alone: neither a command, which it would read as
+// words, nor a control character.
+func TestCheckReplyForAQueue(t *testing.T) {
+	const command = "it begins with ! or /, and Codex's queue takes words, not commands: give it the command in its session"
+	for text, want := range map[string]string{
+		"go on\n\tand push": "", "use /compact": "",
+		"/compact": command, " \n!ls": command, "/a\x1b": command,
+		"a\x1bb": "it holds a control character, which attn puts on no queue",
+		" ":      "there is nothing to send",
+	} {
+		switch err := CheckReply(text, HarnessCodex); {
+		case want == "" && err != nil, want != "" && (!errors.Is(err, ErrNotReply) || err.Error() != want):
+			t.Errorf("%q: %v\nwant %s", text, err, want)
+		}
+	}
+}
+
 // A reply beginning with ! or /, past its spaces, is a command to Claude.
 func TestIsCommand(t *testing.T) {
 	for text, want := range map[string]bool{

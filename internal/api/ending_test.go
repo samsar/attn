@@ -38,7 +38,7 @@ func TestDoneEndsAHostedClaude(t *testing.T) {
 		f.node.mu.Lock()
 		stops, idles := slices.Clone(f.node.stops), f.node.endIdles
 		f.node.mu.Unlock()
-		if !slices.Equal(stops, []string{r.RunID}) || !strings.Contains(f.log.String(), `"msg":"stopped a run attn ends","run":"`+r.RunID+`"`) {
+		if !slices.Equal(stops, []string{r.RunID}) || !strings.Contains(f.log.String(), `"msg":"ending a run in attn's tmux","run":"`+r.RunID+`"`) {
 			t.Errorf("stopped %q; want its run, logged:\n%s", stops, f.log.String())
 		}
 		if idles == 0 {

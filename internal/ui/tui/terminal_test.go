@@ -26,6 +26,11 @@ import (
 	"github.com/samsar/attn/internal/model"
 )
 
+// drawnWithin is how long a test waits for the board to draw something, or to
+// end: a race build on a busy two-CPU machine has needed over 5 s. No test
+// waits it out unless it fails.
+const drawnWithin = 20 * time.Second
+
 // The board runs as Run runs it, in a pseudo-terminal drawn by an emulator
 // that, like iTerm2, keeps tab stops only up to the width when they were set.
 // The board starts narrow with paused cards' since labels ticking in the
@@ -225,7 +230,8 @@ func (v *latestView) get() string {
 }
 
 // clocked is the board with a test-driven clock: the board's own ticks are
-// dropped and a testTick advances it. It records every view it renders.
+// dropped and a testTick advances it. It records every view it renders with the
+// agents in it: a key typed before, as on a busy machine, would find none.
 type clocked struct {
 	Model
 	view *latestView
@@ -251,7 +257,9 @@ func (c clocked) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (c clocked) View() tea.View {
 	v := c.Model.View()
-	c.view.set(v.Content)
+	if c.haveData {
+		c.view.set(v.Content)
+	}
 	return v
 }
 
@@ -358,7 +366,7 @@ func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers termin
 		b.p.Quit()
 		select {
 		case <-b.ended:
-		case <-time.After(5 * time.Second):
+		case <-time.After(drawnWithin):
 			t.Error("the board didn't quit")
 			cancel()
 			<-b.ended
@@ -375,7 +383,7 @@ func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers termin
 		if _, err := b.screen.Write([]byte("\x1b[?2026l")); err != nil {
 			t.Error(err)
 		}
-		for deadline := time.Now().Add(5 * time.Second); ; {
+		for deadline := time.Now().Add(drawnWithin); ; {
 			if _, err := b.screen.Write([]byte("\x1b[5n")); err != nil {
 				t.Error(err)
 			}
@@ -449,7 +457,7 @@ func (b *inTerminal) resize(t *testing.T, w, h int) {
 // view.
 func (b *inTerminal) waitForView(t *testing.T, what string) {
 	t.Helper()
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	for {
 		got, want := plain(b.screen.Render()), b.view.get()
@@ -471,7 +479,7 @@ func (b *inTerminal) typeKeys(t *testing.T, sent, want string) {
 	if _, err := b.pty.Write([]byte(sent)); err != nil {
 		t.Fatal(err)
 	}
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	for {
 		view := b.view.get()
@@ -491,7 +499,7 @@ func (b *inTerminal) typeKeys(t *testing.T, sent, want string) {
 func (b *inTerminal) quit(t *testing.T, until string) {
 	t.Helper()
 	b.p.Quit()
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	select {
 	case <-b.ended:
@@ -507,7 +515,7 @@ func (b *inTerminal) quit(t *testing.T, until string) {
 // waitForWritten waits until done reports the board's output complete.
 func (b *inTerminal) waitForWritten(t *testing.T, what string, done func([]byte) bool) {
 	t.Helper()
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	for !done(b.written()) {
 		select {
@@ -648,7 +656,7 @@ func TestTerminalIsntLentAsTheBoardQuits(t *testing.T) {
 	}
 	select {
 	case <-b.ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(drawnWithin):
 		t.Fatal("the board didn't quit")
 	}
 	if b.runErr != nil || bytes.Contains(b.written(), []byte("FAKE-ATTACH")) {
@@ -676,7 +684,7 @@ func TestTerminalZoomsTheSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	split := "split " + race.ID
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(drawnWithin)
 	for !slices.Contains(here.asked(), split) {
 		if time.Now().After(deadline) {
 			t.Fatalf("back from the zoom, the board asked for %q, want the split again", here.asked())
@@ -703,7 +711,7 @@ func TestTerminalShowsWhyAnAgentDidntOpen(t *testing.T) {
 // waitForScreen waits until the screen shows text.
 func (b *inTerminal) waitForScreen(t *testing.T, what, text string) {
 	t.Helper()
-	timeout := time.NewTimer(5 * time.Second)
+	timeout := time.NewTimer(drawnWithin)
 	defer timeout.Stop()
 	for !strings.Contains(plain(b.screen.Render()), text) {
 		select {

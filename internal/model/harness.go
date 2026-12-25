@@ -23,6 +23,9 @@ type HarnessWords struct {
 	// one under that id. The same words in both do either, as the id is
 	// known or not.
 	Resume, Begin string
+	// Alone is the option that has it run a session in its own process, as attn
+	// has it, where it would otherwise use a server its sessions share.
+	Alone string
 	// Next is what begins the next conversation in a running session.
 	Next string
 	// Shows says that a session is there to be seen, after Word: "shows it"
@@ -42,6 +45,10 @@ type HarnessWords struct {
 	// PrintsResume says it prints the command that resumes its conversation
 	// as it ends.
 	PrintsResume bool
+	// LeavesModes says that ended by a signal, as a move ends it, it leaves on
+	// what it set of its terminal (a screen of its own, the mouse, how keys and
+	// pastes come), so that you run reset there.
+	LeavesModes bool
 	// Unwritten is why a conversation in progress may have no transcript yet.
 	Unwritten string
 	// Cuts says what became of a transcript once what was read of it no
@@ -106,7 +113,7 @@ var Harnesses = []HarnessWords{
 	},
 	{
 		ID: HarnessCodex, Word: "Codex", Command: "codex", Site: "https://github.com/openai/codex",
-		Resume: "resume", Next: "/new, a resume or a fork", Served: true,
+		Resume: "resume", Alone: "--no-daemon", Next: "/new, a resume or a fork", Served: true, LeavesModes: true,
 		Unwritten: "Codex writes it from the conversation's first prompt",
 		Cuts:      "the transcript was cut short (a revert?)",
 		HooksIn:   "Codex's hooks.json",
@@ -117,7 +124,7 @@ var Harnesses = []HarnessWords{
 		},
 		ExitWait: func([]string) time.Duration { return codexExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Watched: true, Unplaced: true,
+			Polled: true, LocalOnly: true, Unplaced: true, Queues: true,
 			SignIn: "codex login", Install: "install Codex",
 		},
 	},
@@ -186,6 +193,12 @@ func (w HarnessWords) A() string {
 	return "a " + w.Word
 }
 
+// InDaemon is why attn neither replies to, restarts nor moves a session that a
+// shared server of w's harness runs, where it hosts none there, and what to do.
+func (w HarnessWords) InDaemon() string {
+	return w.Word + "'s daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux"
+}
+
 // ResumeCommand is the command that resumes a conversation, less its id, or
 // "" when attn doesn't know it.
 func (w HarnessWords) ResumeCommand() string {
@@ -203,6 +216,8 @@ func (w HarnessWords) SeeWhy(dir, session string, fresh bool) string {
 	switch {
 	case w.Command == "", !fresh && w.Resume == "":
 		return ""
+	case !fresh && w.Alone != "":
+		r.Args = []string{w.Resume, session, w.Alone}
 	case !fresh:
 		r.Args = []string{w.Resume, session}
 	case w.Begin != "":

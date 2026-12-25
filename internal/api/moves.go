@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -32,6 +33,9 @@ const (
 	// previewWait bounds a move preview: your login shell, which gets 5s at
 	// most, then a read of one process.
 	previewWait = 8 * time.Second
+	// lookWait bounds the look right before a move or a restart ends a session:
+	// one takes a second or two, and a machine under load several.
+	lookWait = 15 * time.Second
 )
 
 // movePreview answers what moving agent id into attn's tmux now would leave
@@ -143,9 +147,10 @@ func (s *Server) RunMoves(ctx context.Context) {
 }
 
 // takeMoveSteps runs the due steps in g as g has room, in your login shell's
-// environment, read once for them all.
+// environment, read once for them all. One whose Claude a look merely missed is
+// put off first.
 func (s *Server) takeMoveSteps(ctx context.Context, g *errgroup.Group) {
-	steps := s.opts.State.MoveSteps()
+	steps := slices.DeleteFunc(s.opts.State.MoveSteps(), func(step state.MoveStep) bool { return step.Gone && !s.hasEnded(step) })
 	if len(steps) == 0 {
 		return
 	}
@@ -160,12 +165,13 @@ func (s *Server) takeMoveSteps(ctx context.Context, g *errgroup.Group) {
 }
 
 // moveStep ends step's agent's Claude and resumes its conversation in attn's
-// tmux, in env (or not, for envErr), and records the outcome. It fails,
-// leaving the Claude as is, when the environment is missing, the folder is
-// gone, there is no transcript, or the node couldn't end it. It stays ending
-// while that Claude outlives End's wait, which the poll settles. Otherwise it
-// resumes as recovery does. Cut short by the daemon stopping, it is left for
-// the next daemon.
+// tmux, in env (or not, for envErr), and records the outcome. It puts the step
+// off when attn can't look at the session anew, which it doesn't do for one that
+// has ended already: that one is only resumed, nothing signalled. It fails,
+// leaving the Claude as is, when the environment is missing, the folder is gone,
+// there is no transcript, or the node couldn't end it. It stays ending while that
+// Claude outlives End's wait, which the poll settles. Otherwise it resumes as
+// recovery does. Cut short by the daemon stopping, it is left for the next daemon.
 func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string, envErr error) {
 	switch {
 	case cutShort(ctx):
@@ -183,12 +189,20 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 		s.opts.State.MoveFailed(step.Op.ID, why, s.opts.Now())
 		return
 	}
+	if !step.Gone && !s.seenAnew(ctx, step.Op.ID, step.Resume.Harness) {
+		return
+	}
 	run, ok := s.opts.State.BeginEnd(step.Op.ID, s.opts.Now())
 	if !ok {
 		return
 	}
 	s.hub.publish(s.opts.State.Seq())
-	err := s.opts.Node.End(ctx, run)
+	var err error
+	if run != "" {
+		err = s.opts.Node.End(ctx, run)
+	} else if !s.hasEnded(step) {
+		return
+	}
 	res, ok := s.opts.State.MoveEnded(step.Op.ID, err, s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
 	if !ok {
@@ -196,4 +210,46 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 	}
 	// The operation and the agent record how it went.
 	_, _ = s.startResume(ctx, res, env, nil)
+}
+
+// hasEnded has the node confirm, by pid and start, that the process step's move
+// ends has ended, as the last look didn't find it: a look can miss one, whose
+// session must neither end mid-turn nor run twice. Where it runs on, or the node
+// can't tell, it puts the step off until a later look, and is false.
+func (s *Server) hasEnded(step state.MoveStep) bool {
+	pid, start, ok := node.ParseProcessKey(step.Run)
+	ended, err := false, node.ErrNoRun
+	if ok {
+		ended, err = s.opts.Node.ServerGone(node.ServerName(pid, start))
+	}
+	if ended && err == nil {
+		return true
+	}
+	s.log.Debug("not resuming a session that the last look didn't find and whose process may run on; trying again after the next", "operation", step.Op.ID, "err", err)
+	s.opts.State.PutOff(step.Op.ID, s.opts.Now())
+	s.hub.publish(s.opts.State.Seq())
+	return false
+}
+
+// seenAnew has the state show what the sessions of harness do now, before
+// operation op ends one: a turn begun since the last look, which only a look
+// tells of where no hook does, would end with its process. Where attn can't look
+// it puts op's step off, until the agent is next seen at its safe point, and is
+// false.
+func (s *Server) seenAnew(ctx context.Context, op, harness string) bool {
+	looking, cancel := context.WithTimeout(ctx, lookWait)
+	defer cancel()
+	err := errors.ErrUnsupported
+	if l, ok := s.opts.Node.(node.Looker); ok {
+		err = l.Look(looking, harness)
+	}
+	s.Sync()
+	if err == nil {
+		return true
+	}
+	if !cutShort(ctx) {
+		s.log.Debug("not ending a session that attn can't look at now; trying again once it can", "operation", op, "err", err)
+	}
+	s.opts.State.PutOff(op, s.opts.Now())
+	return false
 }

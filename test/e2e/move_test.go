@@ -301,8 +301,14 @@ func (y *yourTmux) tab(t *testing.T, name, dir string, vars []string, args ...st
 	if err != nil {
 		t.Fatal(err)
 	}
+	y.tabOf(t, name, dir, vars, self, args...)
+}
+
+// tabOf is tab, running program.
+func (y *yourTmux) tabOf(t *testing.T, name, dir string, vars []string, program string, args ...string) {
+	t.Helper()
 	words := make([]string, 0, 1+len(args))
-	words = append(words, shellQuote(self))
+	words = append(words, shellQuote(program))
 	for _, a := range args {
 		words = append(words, shellQuote(a))
 	}

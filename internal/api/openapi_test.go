@@ -186,7 +186,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	waiting.ChangedAt = testNow.Add(-time.Hour)
 	waiting.TTY, waiting.Terminal, waiting.TerminalID = "/dev/ttys003", model.TerminalITerm2, "0D5F2A6E-1111-4222-8333-944455556666"
 	asking := testRun("pid:3:3", model.ActivityNeedsYou, model.BecauseQuestion)
-	asking.Pending = model.Pending{ID: "r-1", Kind: model.PendingQuestion, Tool: "AskUserQuestion", Wants: "Which one?", Since: testNow}
+	asking.Pending = model.Pending{ID: "r-1", Kind: model.PendingQuestion, Tool: "AskUserQuestion", Wants: "Which one?", Since: testNow, AfterTurn: true}
 	asking.HeardAt, asking.By = testNow, node.ByHook
 	asking.Conversation.Context = node.Context{Tokens: 124_500, Window: 200_000}
 	asking.Conversation.Model, asking.Conversation.SessionID = "claude-opus-5-5", "00000000-0000-4000-8000-000000000003"

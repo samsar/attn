@@ -72,17 +72,19 @@ func (r *Reader) AskHooks(ctx context.Context, path string, env []string) (Stand
 		return HooksUnknown, fmt.Errorf("ask Codex whether it runs attn's hooks: %w", err)
 	}
 	var l hookList
-	if err := r.ask(ctx, path, env, "hooks/list", fmt.Sprintf(`{"cwds":%s}`, folders), &l); err != nil {
+	if err := r.ask(ctx, path, env, request{method: "hooks/list", params: fmt.Sprintf(`{"cwds":%s}`, folders)}, &l); err != nil {
 		return HooksUnknown, fmt.Errorf("ask Codex whether it runs attn's hooks: %w", err)
 	}
 	return l.standing(), nil
 }
 
 // How often Codex is asked again: as its hooks or its config change, but no
-// sooner than askEvery after the last time, and after a time that failed no
-// sooner than askAfterFailing.
+// sooner than askEvery after the last time, or askWaiting where it said then that
+// they wait for you, since the change may be you trusting them; and, changed or
+// not, askAfterFailing after a time that failed.
 const (
 	askEvery        = time.Minute
+	askWaiting      = 5 * time.Second
 	askAfterFailing = 10 * time.Minute
 )
 
@@ -136,8 +138,11 @@ func (a *Adapter) standing() (_ Standing, unsure string) {
 	if !now.in {
 		return t.stands()
 	}
-	since := a.cfg.Now().Sub(t.asked)
-	due := (t.changed && since >= askEvery) || (t.failed && since >= askAfterFailing)
+	since, soonest := a.cfg.Now().Sub(t.asked), askEvery
+	if t.said == HooksUntrusted && !t.failed {
+		soonest = askWaiting
+	}
+	due := (t.changed && since >= soonest) || (t.failed && since >= askAfterFailing)
 	if due && !t.asking && now.path != "" {
 		t.asking, t.changed, t.asked = true, false, a.cfg.Now()
 		go a.askHooks(now.path)

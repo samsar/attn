@@ -146,8 +146,8 @@ func harnessLine(hs model.HarnessStatus, claude model.ClaudeInfo, now time.Time)
 		path += " · config " + claude.ConfigDir
 	case hs.Hooks.Reporting != nil:
 		path += " · " + pluginLine(hs, now)
-	case model.HarnessFactsOf(hs.ID).Watched:
-		path += " · " + watchedLine(hs, now)
+	case model.HarnessFactsOf(hs.ID).Polled:
+		path += " · " + polledLine(hs, now)
 	}
 	if hs.Usage != nil {
 		path += " · " + sourceLine(usageWords(*hs.Usage, now), *hs.Usage, now)
@@ -176,9 +176,9 @@ func pluginLine(hs model.HarnessStatus, now time.Time) string {
 	return strings.Join(parts, " · ")
 }
 
-// watchedLine says how the hooks of a harness attn only watches reach it, and
-// its looks' failure while they fail.
-func watchedLine(hs model.HarnessStatus, now time.Time) string {
+// polledLine says how the hooks of a harness attn sees without them (Codex,
+// Antigravity) reach it, and its looks' failure while they fail.
+func polledLine(hs model.HarnessStatus, now time.Time) string {
 	word := model.HarnessFactsOf(hs.ID).HooksWord()
 	line := word + " " + hooksLine(hs.Hooks, now)
 	if held := model.HooksHeldWords(hs.ID); held != "" && !hs.Hooks.Installed {

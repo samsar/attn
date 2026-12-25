@@ -287,7 +287,7 @@ func inFront(t *testing.T, answer http.HandlerFunc) {
 // of an agent whose harness prints no resume command has no word on one.
 func TestWordsWithNoDaemonAsked(t *testing.T) {
 	var out bytes.Buffer
-	printReply(&out, model.Operation{ID: "o-1", Agent: "a-1", State: model.OperationSent}, "Meridian")
+	printReply(&out, model.Operation{ID: "o-1", Agent: "a-1", State: model.OperationSent}, model.HarnessWordsOf(modeltest.Meridian))
 	if want := "a-1  … still waiting for Meridian (o-1): attn agent events a-1 says how it ends\n"; out.String() != want {
 		t.Errorf("%q, want %q", out.String(), want)
 	}

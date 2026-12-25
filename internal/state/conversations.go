@@ -216,6 +216,10 @@ func summary(e store.Event, harness string) string {
 	case store.EventMerged:
 		return "merged with the agent attn had made of its background job"
 	case store.EventConversationStarted:
+		var p conversationPayload
+		if json.Unmarshal(e.Payload, &p) == nil && p.First {
+			return "it opened its conversation"
+		}
 		return "a new conversation in its process: /clear or /resume"
 	case store.EventIntent:
 		var p intentPayload
@@ -234,7 +238,7 @@ func summary(e store.Event, harness string) string {
 	case store.EventReplySent, store.EventReplyDelivered, store.EventReplyUnconfirmed, store.EventReplyFailed:
 		var p replyPayload
 		if json.Unmarshal(e.Payload, &p) == nil {
-			return replyWords(e.Type, p, word)
+			return replyWords(e.Type, p, model.HarnessWordsOf(harness))
 		}
 	case store.EventResumed, store.EventResumeFailed:
 		var p resumePayload
@@ -256,9 +260,13 @@ func summary(e store.Event, harness string) string {
 }
 
 // replyWords describes what became of a reply, a command, or a restart's
-// save prompt, typed to an agent of harness, word.
-func replyWords(typ string, p replyPayload, word string) string {
-	what := "your reply"
+// save prompt, sent to an agent of harness h.
+func replyWords(typ string, p replyPayload, h model.HarnessWords) string {
+	what, word := "your reply", h.Word
+	sent, failed := "typed it at its prompt", " wasn't typed: "
+	if h.Facts.Queues {
+		sent, failed = "put it on "+word+"'s queue", " wasn't delivered: "
+	}
 	switch {
 	case p.Save && typ == store.EventReplySent:
 		return "attn asked it to save what it would keep before the restart, and waits for " + word + " to take that"
@@ -270,13 +278,13 @@ func replyWords(typ string, p replyPayload, word string) string {
 	switch typ {
 	case store.EventReplySent:
 		if p.Command {
-			return "you sent a command: attn typed it at its prompt"
+			return "you sent a command: attn " + sent
 		}
-		return "you replied: attn typed it at its prompt, and waits for " + word + " to take it"
+		return "you replied: attn " + sent + ", and waits for " + word + " to take it"
 	case store.EventReplyDelivered:
 		return word + " took " + what
 	case store.EventReplyFailed:
-		return what + " wasn't typed: " + p.Detail
+		return what + failed + p.Detail
 	}
 	return what + " isn't confirmed: " + p.Detail
 }

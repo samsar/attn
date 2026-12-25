@@ -280,24 +280,31 @@ func (n *Node) readProcesses(pid int, start time.Time) (sample, error) {
 // matches: the start may come from another process's read (an OpenCode
 // hook's), and on Linux two processes can read one start apart.
 func under(all []platform.Proc, pid int, start time.Time) []platform.Proc {
-	children := map[int][]platform.Proc{}
-	var root *platform.Proc
-	for i := range all {
-		p := all[i]
-		if p.PID == pid && p.Start.Sub(start).Abs() <= platform.StartSlack {
-			root = &all[i]
-		}
-		children[p.PPID] = append(children[p.PPID], p)
-	}
-	if root == nil {
+	i := slices.IndexFunc(all, func(p platform.Proc) bool {
+		return p.PID == pid && p.Start.Sub(start).Abs() <= platform.StartSlack
+	})
+	if i < 0 {
 		return nil
 	}
-	tree := []platform.Proc{*root}
+	return descend(all, all[i:i+1], func(platform.Proc) bool { return true })
+}
+
+// descend is roots, then their descendants among all, nearest first, leaving
+// out each that keep refuses with its own.
+func descend(all, roots []platform.Proc, keep func(platform.Proc) bool) []platform.Proc {
+	children := map[int][]platform.Proc{}
+	for _, p := range all {
+		children[p.PPID] = append(children[p.PPID], p)
+	}
+	tree := slices.Clone(roots)
 	// No real table has a cycle, but one would never end the walk.
-	seen := map[int]bool{pid: true}
+	seen := map[int]bool{}
+	for _, p := range roots {
+		seen[p.PID] = true
+	}
 	for i := 0; i < len(tree); i++ {
 		for _, c := range children[tree[i].PID] {
-			if !seen[c.PID] {
+			if !seen[c.PID] && keep(c) {
 				seen[c.PID] = true
 				tree = append(tree, c)
 			}

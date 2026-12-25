@@ -23,11 +23,11 @@ operations#troubleshooting (Operations › Troubleshooting), without vulnerabili
 architecture#harnesses (Architecture › Harnesses), without vulnerability
   …s a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. at…
 
+architecture#hosting-agents (Architecture › Hosting agents), without vulnerability
+  … confirmed by the next prompt the hooks report. One that isn't confirmed within 15 s says so and is never retried. A harness that keeps a queue of messages, as Codex does, gets it there instead, whether or not a terminal shows the agent. …
+
 security#secrets-in-the-repository (Security › Secrets in the repository), without vulnerability
   If you find a credential in the repository or its history, report it privately as above rather than opening an issue.
-
-operations#install-and-first-run (Operations › Install and first run), without vulnerability
-  attn install hooks                          # Claude Code reports each session to attn
 
 9 more sections hold a word.
 
@@ -102,6 +102,16 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "path": "Architecture › Harnesses"
       },
       {
+        "id": "architecture#hosting-agents",
+        "lines": [
+          "… confirmed by the next prompt the hooks report. One that isn't confirmed within 15 s says so and is never retried. A harness that keeps a queue of messages, as Codex does, gets it there instead, whether or not a terminal shows the agent. …"
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Architecture › Hosting agents"
+      },
+      {
         "id": "security#secrets-in-the-repository",
         "lines": [
           "If you find a credential in the repository or its history, report it privately as above rather than opening an issue."
@@ -110,16 +120,6 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
           "vulnerability"
         ],
         "path": "Security › Secrets in the repository"
-      },
-      {
-        "id": "operations#install-and-first-run",
-        "lines": [
-          "attn install hooks                          # Claude Code reports each session to attn"
-        ],
-        "missing": [
-          "vulnerability"
-        ],
-        "path": "Operations › Install and first run"
       }
     ],
     "words": [

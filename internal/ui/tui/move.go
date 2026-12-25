@@ -134,6 +134,8 @@ func cantMove(a model.Agent) string {
 		return "attn hosts it already"
 	case !live(a):
 		return "its process has ended: u resumes it in attn's tmux"
+	case a.PID == 0 && model.HarnessWordsOf(a.Harness).Served:
+		return model.HarnessWordsOf(a.Harness).InDaemon()
 	case a.Kind != model.KindInteractive || a.Parent != "":
 		return "it runs as a background job, in no terminal of yours"
 	case a.State == model.StateDone || a.State == model.StateDropped:
@@ -290,13 +292,17 @@ func refused(err error) bool {
 // it left, or else opened with Enter.
 func (m Model) onReattached(msg reattachedMsg) (tea.Model, tea.Cmd) {
 	title := "“" + msg.agent.Title + "”"
+	reset := ""
+	if m.harnessWords(msg.agent).LeavesModes {
+		reset = " · run reset in the tab it left"
+	}
 	switch {
 	case msg.err == nil:
 		m.addToast(toastOK, title+" moved into attn · its tab shows it again")
 	case errors.Is(msg.err, terminal.ErrCantOpen), errors.Is(msg.err, terminal.ErrNotAtPrompt):
-		m.addToast(toastOK, title+" moved into attn · Enter opens it")
+		m.addToast(toastOK, title+" moved into attn · Enter opens it"+reset)
 	default:
-		m.addToast(toastOK, title+" moved into attn · Enter opens it (attn couldn't open it in its tab: "+cleanErr(msg.err)+")")
+		m.addToast(toastOK, title+" moved into attn · Enter opens it (attn couldn't open it in its tab: "+cleanErr(msg.err)+")"+reset)
 	}
 	return m, m.requestFetch()
 }
@@ -336,6 +342,7 @@ func (m Model) moveBox(c moveConfirm) string {
 // of h: its shell returns, below the command h may print on exit to resume the
 // conversation, which would start a second process on the one attn now hosts;
 // then attn attach, where attn types into its app's tabs (iTerm2's, Rex's).
+// Elsewhere what h left on of the terminal is yours to reset.
 func tabWords(tab terminal.Tab, h model.HarnessWords) string {
 	hint := ""
 	if h.PrintsResume {
@@ -343,6 +350,9 @@ func tabWords(tab terminal.Tab, h model.HarnessWords) string {
 	}
 	if tab.Types {
 		return "Its tab gets its shell back, then runs attn attach, showing it there again." + hint
+	}
+	if h.LeavesModes {
+		hint = " " + h.Word + " leaves that terminal's modes on as it ends so: run reset there." + hint
 	}
 	return "Its tab gets its shell back; Enter on the board, or attn attach there, opens it." + hint
 }

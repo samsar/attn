@@ -50,6 +50,11 @@ const (
 	agreeAfter = time.Second
 	// forgetSaid is how long what a hook said of a thread nothing runs is kept.
 	forgetSaid = time.Minute
+	// asksAfter is how long a TUI that runs its own threads goes without one
+	// before it is taken to ask you something first: whether to trust the folder
+	// or your hooks, or to sign in. One that asks nothing opens its thread within
+	// a second or two.
+	asksAfter = 5 * time.Second
 	// maxCwdRunes bounds a folder's name on the board.
 	maxCwdRunes = 1024
 )
@@ -73,8 +78,10 @@ type process struct {
 	// children are the processes it has begun, that still run and may be
 	// commands, the first begun first.
 	children []child
-	// met: what it holds was seen, once or more.
-	met bool
+	// met: what it holds was seen, once or more. bare is since when a TUI was
+	// seen to hold no thread, and never one.
+	met  bool
+	bare time.Time
 	// unseen is since when what it holds couldn't be looked at, zero when it
 	// was; threads are then the last seen.
 	unseen time.Time
@@ -86,14 +93,47 @@ func (p process) args() []string { return p.argv[1:] }
 
 func (p process) key() string { return node.ProcessKey(p.pid, p.start) }
 
+// asksFrom is when p, unless it opens a thread by then, is taken to ask you
+// something before its first, by a look that can read it; zero for never. One
+// look can read a process that runs one as holding none, so another has to agree.
+func (p process) asksFrom() time.Time {
+	if p.bare.IsZero() || !embeds(p.args()) {
+		return time.Time{}
+	}
+	from, agreed := p.start.Add(asksAfter), p.bare.Add(agreeAfter)
+	if agreed.After(from) {
+		return agreed
+	}
+	return from
+}
+
 // sighting is a run as a look has it: a thread, and what runs it.
 type sighting struct {
-	thread heldThread
+	thread heldThread // the zero one for a TUI that asks you something first
 	by     process
+	// work is what ran behind its turn. One look that didn't find it, or its
+	// threads, leaves it as the last one had it.
+	work model.WorkCounts
 	// missed counts the looks in a row that didn't find it, since gone.
 	missed int
 	gone   time.Time
 }
+
+// miss counts one more look, at, that didn't find r.
+func (r *sighting) miss(at time.Time) {
+	if r.missed == 0 {
+		r.gone = at
+	}
+	r.missed++
+}
+
+// seen reports whether the look found r, and the threads of what runs it, which
+// now and then reads as running none (held).
+func (r sighting) seen() bool { return r.missed == 0 && len(r.by.threads) > 0 }
+
+// agreed reports whether the looks that missed r, the last at at, agree that it
+// is gone.
+func (r sighting) agreed(at time.Time) bool { return r.missed >= 2 && at.Sub(r.gone) >= agreeAfter }
 
 // card is what a thread's rollout says of it, as last read from file.
 type card struct {
@@ -131,9 +171,15 @@ type view struct {
 	path, version string
 	procs         map[string]process // by process key
 	runs          map[string]sighting
-	cards         map[string]card // by thread
-	names         names
-	folders       *folders
+	// openings are the TUIs that ask you something before their first thread, by
+	// process key.
+	openings map[string]sighting
+	// due is when the next look is wanted, zero for whenever: once a TUI would be
+	// taken to ask you something, or two looks can agree that a run is gone.
+	due     time.Time
+	cards   map[string]card // by thread
+	names   names
+	folders *folders
 	// families are the rollouts of the threads that work for each of yours, and
 	// used what the responses in each, and in yours, used, by its id.
 	families map[string][]kin
@@ -214,6 +260,7 @@ func (a *Adapter) look(ctx context.Context, was view, heard told) (view, error) 
 	}
 	now.names = a.namesAfter(was.names)
 	now.sight(was, heard)
+	now.sightOpenings(was)
 	now.partings(was)
 	now.shown = now.place()
 	for thread := range heard.asked {
@@ -232,6 +279,8 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 	if err != nil {
 		return fmt.Errorf("list the processes: %w", err)
 	}
+	// One that has ended runs and shows nothing, whenever its parent collects it.
+	all = slices.DeleteFunc(all, func(p platform.Proc) bool { return p.Dead })
 	argvs, ending, children := map[int][]string{}, map[int]bool{}, map[int][]platform.Proc{}
 	for _, p := range all {
 		children[p.PPID] = append(children[p.PPID], p)
@@ -277,6 +326,12 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 		case err == nil:
 			p.threads, p.unseen, p.met = threads, time.Time{}, true
 			p.own = p.program == ProgramTUI && (p.own || len(threads) > 0)
+			switch {
+			case p.own || p.program != ProgramTUI:
+				p.bare = time.Time{}
+			case p.bare.IsZero():
+				p.bare = now.at
+			}
 		case p.unseen.IsZero():
 			if !gone { // else it may be ending: the next list of processes tells
 				a.cfg.Log.Warn("can't see which threads a Codex process runs", "pid", p.pid, "program", p.program, "err", err)
@@ -324,12 +379,23 @@ func (a *Adapter) askAbout(ctx context.Context, now *view, p *process, children 
 	a.readChildren(ctx, now, p, children)
 }
 
-// process is found as the last look had it. Two readings of one process's
-// start may differ a little (platform.StartSlack).
+// process is found as the last look had it, or, where that one missed it, as the
+// last that did, while a run or a question of its is kept. Two readings of one
+// process's start may differ a little (platform.StartSlack).
 func (v view) process(found platform.Proc) (process, bool) {
+	is := func(p process) bool {
+		return p.pid == found.PID && p.start.Sub(found.Start).Abs() <= platform.StartSlack
+	}
 	for _, p := range v.procs {
-		if p.pid == found.PID && p.start.Sub(found.Start).Abs() <= platform.StartSlack {
+		if is(p) {
 			return p, true
+		}
+	}
+	for _, kept := range []map[string]sighting{v.runs, v.openings} {
+		for _, r := range kept {
+			if is(r.by) {
+				return r.by, true
+			}
 		}
 	}
 	return process{}, false
@@ -559,7 +625,7 @@ func (v *view) sight(was view, heard told) {
 			continue
 		}
 		if t, ok := v.shownBy(p, was.runs[key]); ok {
-			v.runs[key] = sighting{thread: t, by: p}
+			v.runs[key] = sighting{thread: t, by: p, work: was.runs[key].work}
 			continue
 		}
 		v.unseen = true
@@ -576,22 +642,87 @@ func (v *view) sight(was view, heard told) {
 		if found || running[r.thread.id] { // or it goes on elsewhere, as another run
 			continue
 		}
-		if r.missed == 0 {
-			r.gone = v.at
-		}
-		r.missed++
+		r.miss(v.at)
 		if exit, ended := v.ended(r, heard); ended {
 			if exit != "" {
 				v.exits[key] = exit
 			}
 			continue
 		}
-		if _, lives := v.procs[r.by.key()]; !lives && r.by.program == ProgramDaemon {
+		if p, lives := v.procs[r.by.key()]; lives {
+			r.by = p // as it is without r, should the next look miss it
+		} else if r.by.program == ProgramDaemon {
 			if since, ok := v.unseenDaemon(); ok {
 				r.by.unseen = since // its threads are that one's now, or nobody's
 			}
 		}
+		v.wantAgreed(r)
 		v.runs[key] = r
+	}
+	for key, r := range v.runs {
+		switch {
+		case r.missed > 0:
+		case !r.seen() && was.runs[key].seen():
+			v.wantBy(v.at.Add(agreeAfter)) // read as holding none: as a rule the next isn't
+		default:
+			r.work = v.work(r)
+			v.runs[key] = r
+		}
+	}
+}
+
+// wantAgreed asks for the look that can agree that r is gone, unless those that
+// missed it do. That one either finds r or agrees, and neither asks for another,
+// so a run that comes and goes brings one look more each time, not one after
+// another.
+func (v *view) wantAgreed(r sighting) {
+	if !r.agreed(v.at) {
+		v.wantBy(r.gone.Add(agreeAfter))
+	}
+}
+
+// wantBy asks for the next look at at, if none is wanted sooner.
+func (v *view) wantBy(at time.Time) {
+	if v.due.IsZero() || at.Before(v.due) {
+		v.due = at
+	}
+}
+
+// sightOpenings has v hold the TUIs that ask you something before they open, and
+// those of the last look that this one didn't find but may have missed.
+func (v *view) sightOpenings(was view) {
+	v.openings = map[string]sighting{}
+	for key, p := range v.procs {
+		from := p.asksFrom()
+		_, asked := was.openings[key]
+		switch {
+		case from.IsZero():
+			continue
+		case asked || p.unseen.IsZero() && !from.After(v.at):
+			v.openings[key] = sighting{by: p}
+			continue
+		}
+		// Until then it may run a thread, one shown before attn started too.
+		v.unseen = true
+		if !from.After(v.at) {
+			// Due, but it can't be read: once more soon, then as often as any.
+			if p.unseen.After(from) {
+				from = p.unseen
+			}
+			from = from.Add(agreeAfter)
+		}
+		if from.After(v.at) {
+			v.wantBy(from)
+		}
+	}
+	for key, r := range was.openings {
+		if _, lives := v.procs[key]; lives {
+			continue
+		}
+		if r.miss(v.at); !r.agreed(v.at) {
+			v.wantAgreed(r)
+			v.openings[key] = r
+		}
 	}
 }
 
@@ -619,7 +750,7 @@ func (v *view) ended(r sighting, heard told) (model.Exit, bool) {
 	switch {
 	case heard.let(r.thread):
 		return model.ExitOnPurpose, true
-	case r.missed < 2 || v.at.Sub(r.gone) < agreeAfter:
+	case !r.agreed(v.at):
 		return "", false
 	case r.by.program == ProgramTUI:
 		return "", true
@@ -658,11 +789,33 @@ func (v *view) shownBy(p process, last sighting) (heldThread, bool) {
 
 // observation is v as the node takes it.
 func (v view) observation() harness.Observation {
-	obs := harness.Observation{Path: v.path, Skipped: v.skipped, Unseen: v.unseen, Exits: v.exits, Stopped: v.stopped}
+	obs := harness.Observation{Path: v.path, Skipped: v.skipped, Unseen: v.unseen, Exits: v.exits, Stopped: v.stopped, Due: v.due}
 	for _, key := range slices.Sorted(maps.Keys(v.runs)) {
 		obs.Runs = append(obs.Runs, v.runOf(key))
 	}
+	for _, key := range slices.Sorted(maps.Keys(v.openings)) {
+		obs.Runs = append(obs.Runs, v.openings[key].by.opening())
+	}
 	return obs
+}
+
+// opening is p, which asks you something before it opens, as the node takes it.
+func (p process) opening() node.Run {
+	r := node.Run{
+		Key: p.key(), Harness: ID, Kind: model.KindInteractive, PID: p.pid, StartedAt: p.start,
+		Cwd: textutil.Clean(p.tui.folder, maxCwdRunes), Version: p.version, Opening: true,
+		Activity: model.ActivityNeedsYou, Because: model.BecauseDialog, Detail: detailOpening, ChangedAt: p.start, By: node.ByPoll,
+	}
+	p.tui.put(&r)
+	return r
+}
+
+// put says in r which terminal t runs in.
+func (t tui) put(r *node.Run) {
+	r.TTY, r.Terminal = t.place.TTY, t.place.App
+	if r.Terminal.NamesTab(t.terminalID) {
+		r.TerminalID = t.terminalID
+	}
 }
 
 // runOf is run key as the node takes it.
@@ -675,6 +828,7 @@ func (v view) runOf(key string) node.Run {
 		Cwd: textutil.Clean(c.cwd, maxCwdRunes), Version: cmp.Or(of.by.version, c.version),
 		Conversation: node.Conversation{SessionID: of.thread.id, Title: titleFrom(v.names.byID[of.thread.id], c.prompt), Model: c.status.Model},
 		Activity:     doing.Activity, Because: doing.Because, Detail: doing.Detail, Pending: doing.Pending, ChangedAt: since, By: node.ByPoll,
+		Unsure: v.unsure(of),
 	}
 	if used := c.status.Context; used != nil {
 		r.Conversation.Context = node.Context{Tokens: used.UsedTokens, Window: used.WindowTokens}
@@ -684,7 +838,7 @@ func (v view) runOf(key string) node.Run {
 		r.Conversation.Spent = &spent
 	}
 	if r.Activity != model.ActivityUnknown {
-		r.Work = v.work(of)
+		r.Work = of.work
 		r.ShellLeft = r.Because == model.BecauseTurnDone && r.Work.Any()
 	}
 	in, ok := v.shown[of.thread.id]
@@ -696,16 +850,16 @@ func (v view) runOf(key string) node.Run {
 		r.Pane = node.Pane{Key: in.key(), PID: in.pid, StartedAt: in.start, Screen: true}
 	}
 	if ok {
-		r.TTY, r.Terminal = in.tui.place.TTY, in.tui.place.App
-		if r.Terminal.NamesTab(in.tui.terminalID) {
-			r.TerminalID = in.tui.terminalID
-		}
+		in.tui.put(&r)
 	}
 	return r
 }
 
-// The card's words for a thread that can't be seen.
+// The card's words for a Codex that opens no thread, and for a thread that can't
+// be seen.
 const (
+	detailOpening = "Codex asks something before it opens: answer it there"
+
 	detailUnseen = "unknown: attn can't see which sessions this Codex runs"
 	detailUnread = "unknown: attn can't read its transcript"
 )
