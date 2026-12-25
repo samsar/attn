@@ -108,8 +108,8 @@ func (c *Conn) Snapshot(ctx context.Context) (node.Snapshot, Timing, error) {
 // checkSnapshot refuses an answer that names more runs than a node may,
 // before the daemon copies it into the board.
 func checkSnapshot(snap node.Snapshot) error {
-	if len(snap.Runs) > maxRuns {
-		return fmt.Errorf("%w: its snapshot names %d runs, over %d", ErrTooLarge, len(snap.Runs), maxRuns)
+	if n := len(snap.Runs) + len(snap.Unseen); n > maxRuns {
+		return fmt.Errorf("%w: its snapshot names %d runs, over %d", ErrTooLarge, n, maxRuns)
 	}
 	return nil
 }
@@ -187,8 +187,13 @@ func (c *Conn) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, er
 	return a.Interrupted, err
 }
 
-func (c *Conn) Send(ctx context.Context, run, text string) error {
-	_, err := c.call(ctx, http.MethodPost, "send", nil, sendRequest{Run: run, Text: text}, nil, 0)
+func (c *Conn) Send(ctx context.Context, run string, r node.Reply) error {
+	_, err := c.call(ctx, http.MethodPost, "send", nil, sendRequest{Run: run, Reply: r}, nil, 0)
+	return err
+}
+
+func (c *Conn) AskSignIn(ctx context.Context, harness string) error {
+	_, err := c.call(ctx, http.MethodPost, "ask-sign-in", nil, askSignInRequest{Harness: harness}, nil, 0)
 	return err
 }
 

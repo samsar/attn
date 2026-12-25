@@ -31,6 +31,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/shellenv"
 	"github.com/samsar/attn/internal/terminal/locate"
 	"github.com/samsar/attn/internal/textutil"
 )
@@ -297,7 +298,7 @@ func (a *Adapter) Path() string {
 	if a.cfg.Bin != "" {
 		return a.cfg.Bin
 	}
-	if path := onPath(a.placed.Load().path, "opencode"); path != "" {
+	if path := shellenv.Find(a.placed.Load().path, "opencode"); path != "" {
 		return path
 	}
 	path, err := a.cfg.LookPath("opencode")
@@ -307,21 +308,6 @@ func (a *Adapter) Path() string {
 	return path
 }
 
-// onPath is the first executable name in the folders of path, a PATH; ""
-// for none.
-func onPath(path, name string) string {
-	for _, dir := range filepath.SplitList(path) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		file := filepath.Join(dir, name)
-		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			return file
-		}
-	}
-	return ""
-}
-
 // Login takes where OpenCode is and keeps its files from env, the login
 // shell's environment on a host as just read (harness.InLogin), which may have
 // changed since attn started.
@@ -329,7 +315,7 @@ func (a *Adapter) Login(env []string) {
 	if !a.cfg.OnHost {
 		return
 	}
-	getenv := func(name string) string { return valueIn(env, name) }
+	getenv := func(name string) string { return shellenv.Value(env, name) }
 	now := &places{path: getenv("PATH"), config: ConfigDir(getenv, a.cfg.UserHome), database: DatabasePath(getenv, a.cfg.UserHome), env: env}
 	was := a.placed.Swap(now)
 	if was.config != now.config || was.database != now.database {

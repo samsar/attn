@@ -402,8 +402,7 @@ const HarnessClaude = "claude"
 // sessions but starts none of them yet.
 const HarnessOpenCode = "opencode"
 
-// HarnessCodex is OpenAI Codex's id (from 0.180). attn starts its agents on
-// this Mac, and none on a host yet.
+// HarnessCodex is OpenAI Codex's id (from 0.180).
 const HarnessCodex = "codex"
 
 // HarnessAntigravity is the id of Antigravity's CLI, agy (from 1.6.3). attn

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,6 +237,60 @@ func (f *openCodeFleet) Hosts() []model.Host {
 	return hosts
 }
 
+// signedInSince is an openCodeFleet whose vm, asked again, says that you signed
+// its harness in there meanwhile.
+type signedInSince struct {
+	openCodeFleet
+	asked atomic.Bool
+}
+
+func (f *signedInSince) For(host string) (node.Node, bool) {
+	n, held := f.openCodeFleet.For(host)
+	return askedAgain{n, f}, held
+}
+
+func (f *signedInSince) Hosts() []model.Host {
+	hosts := f.openCodeFleet.Hosts()
+	if f.asked.Load() {
+		hosts[1].Harnesses[1].SignedIn = new(true)
+	}
+	return hosts
+}
+
+type askedAgain struct {
+	node.Node
+	fleet *signedInSince
+}
+
+func (n askedAgain) AskSignIn(context.Context, string) error { n.fleet.asked.Store(true); return nil }
+
+// attn new starts a Codex that you signed in on the host since it last said it
+// wasn't, and says then that it goes without attn's hooks, which it couldn't ask
+// about first; not where they are in it.
+func TestNewCodexSignedInSince(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		hh   model.HostHarness
+		says string
+	}{
+		{"without attn's hooks", model.HostHarness{ID: "codex", Name: "Codex", SignedIn: new(false)}, "attn: Codex on vm has none of attn's hooks, so its card is slower to change; --hooks puts them in\n"},
+		{"with them", model.HostHarness{ID: "codex", Name: "Codex", SignedIn: new(false), Hooks: true}, ""},
+	} {
+		n := apitest.NewNode(node.Snapshot{Health: healthy})
+		n.WithHarness(node.HarnessInfo{ID: "codex", Name: "Codex"})
+		fleet := &signedInSince{openCodeFleet: openCodeFleet{homeFleet{vmFleet{vm: model.HostConnected}}, tt.hh}}
+		s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) { o.Hosts = fleet }})
+		t.Setenv("ATTN_HOME", s.Home)
+		c := &testCLI{t: t, term: true}
+		if code := c.run("new", "--host", "vm", "--dir", "/home/dev/keep", "--harness", "codex"); code != 0 || c.stderr.String() != tt.says || strings.Contains(c.stdout.String(), "[y/N]") {
+			t.Errorf("%s: exit %d, printed %q, %q; want %q", tt.name, code, c.stdout.String(), c.stderr.String(), tt.says)
+		}
+		if starts := s.Node.Starts(); len(starts) != 1 || starts[0].Harness != "codex" || starts[0].Hooks {
+			t.Errorf("%s: asked the node for %+v, want one Codex", tt.name, starts)
+		}
+	}
+}
+
 // attn new --harness opencode on a host whose OpenCode lacks attn's plugin
 // asks in a terminal to put it in, then starts; --hooks answers yes; with no
 // terminal, or answering no, nothing starts and the refusal says how.
@@ -289,5 +344,60 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 	startAPI(t, nil, healthy)
 	if code := c.run("new", "--harness", "opencode", "--hooks", t.TempDir()); code != exitUsage || !strings.Contains(c.stderr.String(), "on this Mac, attn install hooks does") {
 		t.Errorf("--hooks on this Mac: exit %d, %q", code, c.stderr.String())
+	}
+}
+
+// attn new --harness codex on a host whose Codex lacks attn's hooks asks in a
+// terminal to put them in first; --hooks answers yes. It starts all the same
+// where you say no, or where nothing can ask, saying what puts them in; and it
+// asks nothing where they are in it, or where Codex is signed out, which the
+// start is refused for. Codex may be the default harness.
+func TestNewCodexOnAHost(t *testing.T) {
+	const question = "vm: put attn's hooks in Codex there first, so each turn reaches the board at once? It asks you to trust them as it opens, and attn host remove takes them out [y/N]"
+	const says = "attn: Codex on vm has none of attn's hooks, so its card is slower to change; --hooks puts them in\n"
+	waiting := model.HostHarness{ID: "codex", Name: "Codex", HooksWaiting: "trust them"}
+	signedOut := model.HostHarness{ID: "codex", Name: "Codex", SignedIn: new(false)}
+	for _, tt := range []struct {
+		name   string
+		hh     model.HostHarness
+		args   []string
+		term   bool
+		answer string
+		hooks  bool
+		asks   bool
+		tells  bool
+	}{
+		{"asked, yes", model.HostHarness{ID: "codex", Name: "Codex"}, []string{"--harness", "codex"}, true, "y\n", true, true, false},
+		{"asked, no", model.HostHarness{ID: "codex", Name: "Codex"}, []string{"--harness", "codex"}, true, "n\n", false, true, false},
+		{"by default", model.HostHarness{ID: "codex", Name: "Codex"}, nil, true, "y\n", true, true, false},
+		{"no terminal", model.HostHarness{ID: "codex", Name: "Codex"}, []string{"--harness", "codex"}, false, "", false, false, true},
+		{"--json", model.HostHarness{ID: "codex", Name: "Codex"}, []string{"--harness", "codex", "--json"}, true, "", false, false, true},
+		{"--hooks", model.HostHarness{ID: "codex", Name: "Codex"}, []string{"--harness", "codex", "--hooks"}, true, "", true, false, false},
+		{"in it", waiting, []string{"--harness", "codex"}, true, "", false, false, false},
+		{"signed out", signedOut, []string{"--harness", "codex"}, true, "", false, false, false},
+		{"signed out, no terminal", signedOut, []string{"--harness", "codex"}, false, "", false, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := apitest.NewNode(node.Snapshot{Health: healthy})
+			n.WithHarness(node.HarnessInfo{ID: "codex", Name: "Codex"})
+			fleet := &openCodeFleet{homeFleet{vmFleet{vm: model.HostConnected}}, tt.hh}
+			s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, Default: "codex",
+				API: func(o *api.Options) { o.Hosts = fleet }})
+			t.Setenv("ATTN_HOME", s.Home)
+			c := &testCLI{t: t, term: tt.term, stdin: tt.answer}
+			code := c.run(append([]string{"new", "--host", "vm", "--dir", "~/projects/keep"}, tt.args...)...)
+			if refused := tt.hh.NoModel(); refused {
+				if said := c.stdout.String() + c.stderr.String(); code == 0 || strings.Contains(said, "hooks") || !strings.Contains(said, "attn host signin vm --harness codex") || len(s.Node.Starts()) != 0 {
+					t.Errorf("exit %d, printed %q; want it refused for want of a sign-in alone", code, said)
+				}
+				return
+			}
+			if code != 0 || strings.Contains(c.stdout.String(), question) != tt.asks || (c.stderr.String() == says) != tt.tells {
+				t.Errorf("exit %d, asked %v, told %v; printed %q, %q", code, tt.asks, tt.tells, c.stdout.String(), c.stderr.String())
+			}
+			if starts := s.Node.Starts(); len(starts) != 1 || starts[0].Harness != "codex" || starts[0].Hooks != tt.hooks {
+				t.Errorf("asked the node for %+v, want one Codex, hooks %v", starts, tt.hooks)
+			}
+		})
 	}
 }

@@ -50,6 +50,7 @@ var contractErrors = []struct {
 	{"not-ready", node.ErrNotReady, http.StatusConflict},
 	{"not-begun", node.ErrNotBegun, http.StatusConflict},
 	{"held", node.ErrHeld, http.StatusConflict},
+	{"signed-out", node.ErrSignedOut, http.StatusConflict},
 	{"no-env", node.ErrNoEnv, http.StatusConflict},
 	{"busy", node.ErrBusy, http.StatusServiceUnavailable},
 	{"locked", node.ErrLocked, http.StatusServiceUnavailable},

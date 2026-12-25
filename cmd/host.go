@@ -51,40 +51,52 @@ daemon restart reads it again.`,
 }
 
 func newHostSignInCmd(d deps) *cobra.Command {
-	var board bool
+	var o signInOptions
 	var harness string
 	cmd := &cobra.Command{
 		Use:   "signin <name>",
-		Short: "Sign Claude in on an ssh host, or connect an account in OpenCode there, in this terminal",
+		Short: "Sign Claude or Codex in on an ssh host, or connect an account in OpenCode there, in this terminal",
 		Long: `Sign Claude in on an ssh host: this terminal becomes ssh -t there, running
 Claude's own sign-in (claude auth login), the claude attn starts agents
 with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once.
 --harness opencode runs OpenCode's own there instead (opencode auth
-login), which connects an account in it: which one, it asks. attn never
-reads or copies a credential. ctrl+c leaves it. N in the board's Hosts
-does this first for a harness there that isn't signed in, or an OpenCode
-with no model to run.`,
+login), which connects an account in it: which one, it asks. --harness
+codex runs Codex's (codex login --device-auth): you open its link on any
+machine and type the code it shows, good for 15 minutes. Codex ends the
+sign-in it has as it begins another, so where it is signed in there, or
+attn can't tell, attn asks first. attn never reads or copies a credential.
+ctrl+c leaves it. N in the board's Hosts does this first for a harness
+there that isn't signed in, or an OpenCode with no model to run; signed in
+there meanwhile, Claude and Codex are left as they are, as --if-needed has
+it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if ids := adapter.Kinds.SignIns().IDs(); !slices.Contains(ids, harness) {
 				return fmt.Errorf("--harness takes %s, not %q", anyOf(ids), harness)
 			}
-			return signIn(cmd.Context(), d, args[0], harness, board)
+			return signIn(cmd.Context(), d, args[0], harness, o)
 		},
 	}
 	cmd.Flags().StringVar(&harness, "harness", model.SignInDefault, "the harness to sign in: "+anyOf(adapter.Kinds.SignIns().IDs()))
-	cmd.Flags().BoolVar(&board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
+	cmd.Flags().BoolVar(&o.board, "board", false, "run by the board in its own terminal, which it hands over until the sign-in ends")
+	cmd.Flags().BoolVar(&o.ifNeeded, ifNeededFlag, false, "begin no sign-in where Claude or Codex there says it is signed in, or needs none, and exit with status 5")
 	return cmd
 }
 
+// signInOptions say how attn host signin was asked for: by the board, and only
+// where the harness doesn't say that it needs none.
+type signInOptions struct{ board, ifNeeded bool }
+
 // signIn replaces this process with ssh -t to host name, running attn node
-// sign-in harness there. The board (board) gives it the terminal as stdin
+// sign-in harness there. The board (o.board) gives it the terminal as stdin
 // alone, showing what it prints there itself. An attn there that doesn't know
 // the harness is said to be another build first, as one from before the
-// harness refuses to sign it in.
-func signIn(ctx context.Context, d deps, name, harness string, board bool) error {
+// harness refuses to sign it in; and only one of this build is told that a
+// sign-in may not be needed, as an older one refuses the flag, and signs in
+// without it.
+func signIn(ctx context.Context, d deps, name, harness string, o signInOptions) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
@@ -97,20 +109,26 @@ func signIn(ctx context.Context, d deps, name, harness string, board bool) error
 	if err != nil {
 		return err
 	}
-	if (board && !d.inTerminal()) || (!board && !d.isTerminal()) {
+	if (o.board && !d.inTerminal()) || (!o.board && !d.isTerminal()) {
 		return fmt.Errorf("%s signs %s in in this terminal, and this isn't one: run it in a terminal", model.SignInCommand(name, harness), model.HarnessWord(harness))
 	}
 	side, err := d.host(h, name, target{dest: dest, shown: r.shown()})
 	if err != nil {
 		return err
 	}
-	if knowsNothingOf(ctx, side, harness) {
-		return errors.New(hostinstall.KnowsNothingOf(name, harness))
+	args := []string{"node", "sign-in"}
+	if early := !slices.Contains(hostinstall.OwnFields, harness); early || o.ifNeeded {
+		switch hello, err := side.Hello(ctx); {
+		case ctx.Err() != nil:
+			return exitCode(exitInterrupted) // left while the node was asked
+		case err != nil: // ssh is left to say why
+		case early && !slices.Contains(hello.Info.HarnessIDs(), harness):
+			return errors.New(hostinstall.KnowsNothingOf(name, harness))
+		case o.ifNeeded && hello.Version == version.Version && hello.Commit == version.Commit:
+			args = append(args, "--"+ifNeededFlag)
+		}
 	}
-	if ctx.Err() != nil {
-		return exitCode(exitInterrupted) // left while the node was asked
-	}
-	argv, err := side.Terminal("node", "sign-in", harness)
+	argv, err := side.Terminal(append(args, harness)...)
 	if err != nil {
 		return err
 	}
@@ -118,17 +136,6 @@ func signIn(ctx context.Context, d deps, name, harness string, board bool) error
 		return fmt.Errorf("run %s: %w", argv[0], err)
 	}
 	return nil
-}
-
-// knowsNothingOf reports whether the attn on side is a build from before
-// harness, as its node says; not where the node can't be asked, which ssh is
-// left to say why, nor of a harness every build knows.
-func knowsNothingOf(ctx context.Context, side hostSide, harness string) bool {
-	if slices.Contains(hostinstall.OwnFields, harness) {
-		return false
-	}
-	hello, err := side.Hello(ctx)
-	return err == nil && !slices.Contains(hello.Info.HarnessIDs(), harness)
 }
 
 func newHostListCmd(d deps) *cobra.Command {

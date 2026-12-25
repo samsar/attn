@@ -421,15 +421,15 @@ func (m Model) onAddEnded(msg addEndedMsg) (tea.Model, tea.Cmd) {
 }
 
 // signInUnsaid reports whether host name, of hosts, is connected and has yet
-// to say whether a harness there with one sign-in is signed in, or that it
-// isn't there.
+// to say whether a harness an add signs in (addSignsIn) is signed in, or that
+// it isn't there.
 func signInUnsaid(hosts []model.Host, name string) bool {
 	i := slices.IndexFunc(hosts, func(h model.Host) bool { return h.Name == name })
 	if i < 0 || hosts[i].State != model.HostConnected {
 		return false
 	}
 	return len(hosts[i].Harnesses) == 0 || slices.ContainsFunc(hosts[i].Harnesses, func(hh model.HostHarness) bool {
-		return hh.SignedIn == nil && !hh.Missing && !model.HarnessFactsOf(hh.ID).Accounts
+		return hh.SignedIn == nil && !hh.Missing && addSignsIn(hh.ID)
 	})
 }
 
@@ -507,6 +507,9 @@ func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 func (m Model) addedWords(name string, said heard) string {
 	r, _ := m.hostNamed(name)
 	needs := m.needsSignIn(r.Host, said)
+	if id := m.toSignIn(r.Host); needs == "" && model.HarnessFactsOf(id).SignInEnds {
+		needs = id // yours to ask for, and nothing starts there before
+	}
 	switch {
 	case tmuxStartsNone(r.Host):
 		return name + " connected: " + r.Tmux.Words() + said.findings(name, isTmux)
@@ -570,12 +573,12 @@ func (s heard) findings(name string, said func(string) bool) string {
 	return "; attn doctor --host " + name + " has " + countOf(n, "thing") + " to look at"
 }
 
-// signedOut are the harnesses with one sign-in that the host's doctor says
-// aren't signed in, which its node may not have said yet.
+// signedOut are the harnesses an add signs in (addSignsIn) that the host's
+// doctor says aren't signed in, which its node may not have said yet.
 func (s heard) signedOut() []string {
 	var ids []string
 	for _, l := range s.toLook {
-		if words := strings.Fields(l); len(words) > 1 && !model.HarnessFactsOf(words[1]).Accounts && isSignedOut(words[1])(l) {
+		if words := strings.Fields(l); len(words) > 1 && addSignsIn(words[1]) && isSignedOut(words[1])(l) {
 			ids = append(ids, words[1])
 		}
 	}

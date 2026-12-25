@@ -66,8 +66,9 @@ const (
 	// callWait bounds calls that have no deadline of their own: the
 	// handshake, a snapshot read, ServerGone.
 	callWait = 10 * time.Second
-	// maxWhyRunes caps why a host isn't connected, and what hooks wait for; maxWordRunes caps each
-	// one-word handshake field (machine, OS, hash, ...).
+	// maxWhyRunes caps why a host isn't connected, what hooks wait for, and why
+	// they may not run; maxWordRunes caps each one-word handshake field
+	// (machine, OS, hash, ...).
 	maxWhyRunes  = 200
 	maxWordRunes = 64
 )
@@ -278,7 +279,7 @@ func (r *Remote) harnesses() []model.HostHarness {
 		hh := model.HostHarness{ID: hi.ID, Name: hi.Name, Version: textutil.Clean(health.Version, maxWordRunes),
 			ServerVersion: textutil.Clean(health.ServerVersion, maxWordRunes), Missing: health.Missing(),
 			Method: textutil.Clean(health.Method, maxWordRunes), Accounts: accounts(health.Accounts), Hooks: health.Hooks.Installed,
-			HooksWaiting: textutil.Clean(health.Hooks.Waiting, maxWhyRunes)}
+			HooksWaiting: textutil.Clean(health.Hooks.Waiting, maxWhyRunes), HooksUnsure: textutil.Clean(health.Hooks.Unsure, maxWhyRunes)}
 		if health.SignedIn != nil {
 			signedIn := *health.SignedIn
 			hh.SignedIn = &signedIn
@@ -907,6 +908,7 @@ func (r *Remote) Snapshot() node.Snapshot {
 func copied(snap node.Snapshot) node.Snapshot {
 	snap.Runs, snap.Usage, snap.Health.Harnesses = slices.Clone(snap.Runs), slices.Clone(snap.Usage), slices.Clone(snap.Health.Harnesses)
 	snap.Exits, snap.Prompts, snap.Replies = maps.Clone(snap.Exits), maps.Clone(snap.Prompts), maps.Clone(snap.Replies)
+	snap.Unseen = slices.Clone(snap.Unseen)
 	return snap
 }
 
@@ -935,6 +937,23 @@ func (r *Remote) Refresh(ctx context.Context) error {
 		return err
 	}
 	if err := conn.Refresh(ctx); err != nil {
+		return err
+	}
+	if err := r.read(ctx, conn, false); err != nil {
+		return err
+	}
+	signal(r.catch)
+	return nil
+}
+
+// AskSignIn has the node ask harness, by id, whether it is signed in now, and
+// rereads its snapshot, for Status to say the answer.
+func (r *Remote) AskSignIn(ctx context.Context, harness string) error {
+	conn, err := r.current()
+	if err != nil {
+		return err
+	}
+	if err := conn.AskSignIn(ctx, harness); err != nil {
 		return err
 	}
 	if err := r.read(ctx, conn, false); err != nil {
@@ -1035,14 +1054,14 @@ func (r *Remote) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, 
 }
 
 // Send is never retried: a call whose answer was lost may have typed,
-// which ErrMaybeTyped says and the prompt's hash settles. A host that
-// doesn't answer typed nothing.
-func (r *Remote) Send(ctx context.Context, run, text string) error {
+// which ErrMaybeTyped says and the prompt's hash settles, or, for one put on a
+// queue, the node's next snapshot. A host that doesn't answer typed nothing.
+func (r *Remote) Send(ctx context.Context, run string, reply node.Reply) error {
 	conn, err := r.current()
 	if err != nil {
 		return err
 	}
-	err = conn.Send(ctx, run, text)
+	err = conn.Send(ctx, run, reply)
 	if _, answered := errors.AsType[*Error](err); err != nil && !answered {
 		return fmt.Errorf("%w: its answer was lost: %w", node.ErrMaybeTyped, err)
 	}

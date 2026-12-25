@@ -3,6 +3,7 @@ package local
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -98,6 +99,52 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 }
 
 func signedIn(n *Node, id string) *bool { return n.Snapshot().Health.Harness(id).SignedIn }
+
+// AskSignIn returns with what the harness says now in its health, from a check
+// begun since it was asked, one cut short by a sign-in that ended meanwhile begun
+// again; or once its caller gives up.
+func TestAskSignIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cli := &thirdCLI{exit: 1, took: time.Second}
+		n, _, _ := thirdBeside(t, cli, &fakeRuntime{})
+		n.SetTakes([]string{adaptertest.ID})
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		ask := func(within time.Duration) error {
+			ctx, cancel := context.WithTimeout(t.Context(), within)
+			defer cancel()
+			return n.AskSignIn(ctx, adaptertest.ID)
+		}
+		if in := signedIn(n, adaptertest.ID); in == nil || *in {
+			t.Fatalf("signed in %v before", in)
+		}
+		cli.set(func(c *thirdCLI) { c.exit = 0 })
+		if err := ask(8 * time.Second); err != nil || signedIn(n, adaptertest.ID) == nil || !*signedIn(n, adaptertest.ID) {
+			t.Errorf("signed in since: %v, said %v", err, signedIn(n, adaptertest.ID))
+		}
+
+		cli.set(func(c *thirdCLI) { c.exit = 1 })
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			n.LookAtSignIn()
+		}()
+		if err := ask(8 * time.Second); err != nil || signedIn(n, adaptertest.ID) == nil || *signedIn(n, adaptertest.ID) {
+			t.Errorf("cut short by a sign-in's end: %v, said %v", err, signedIn(n, adaptertest.ID))
+		}
+
+		cli.set(func(c *thirdCLI) { c.exit = 3 })
+		if err := ask(8 * time.Second); err != nil || signedIn(n, adaptertest.ID) != nil {
+			t.Errorf("unreadable: %v, said %v", err, signedIn(n, adaptertest.ID))
+		}
+		cli.set(func(c *thirdCLI) { c.took = time.Minute })
+		if err := ask(8 * time.Second); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("too slow: %v", err)
+		}
+		if err := n.AskSignIn(t.Context(), "nosuch"); !errors.Is(err, node.ErrNoHarness) {
+			t.Errorf("no such harness: %v", err)
+		}
+	})
+}
 
 // A harness is asked whether it is signed in because something waits on the
 // answer, as the node starts and once a sign-in there ends, however it ended,

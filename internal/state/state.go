@@ -170,6 +170,9 @@ type State struct {
 	// Claude attn ends still exiting with its session gone, and whether the log
 	// has said it outlived exitWait.
 	exits map[string]exitWatch
+	// endedAs is, by run id, the process attn ended as a run it ends, once
+	// attn.db was asked (endedProcess).
+	endedAs map[string]string
 	// Each of these is by host, judged apart. unconfirmed says the host's last
 	// judging left a run unjudged because its server didn't answer;
 	// unanswered holds those servers (serverOn), and cantTell says the host's
@@ -356,6 +359,7 @@ func New(opts Options) (*State, error) {
 		quit:        map[string]string{},
 		tuiEnds:     map[string]tuiEnd{},
 		exits:       map[string]exitWatch{},
+		endedAs:     map[string]string{},
 		unconfirmed: map[string]bool{},
 		unanswered:  map[string]bool{},
 		cantTell:    map[string]bool{},

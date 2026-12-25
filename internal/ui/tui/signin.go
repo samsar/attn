@@ -27,7 +27,9 @@ import (
 // picker; so does an add that ended well, for one that can't on the host it
 // added, where you still are on it, and stops there; so does Enter in the
 // picker, for the harness picked, then starting the agent; and a palette row
-// does it alone. Once it ends, the board reads the hosts until that one says
+// does it alone. On the way to something else, one that the harness there says
+// it doesn't need, signed in since it last said, is none, and the board goes
+// on, saying so. Once it ends, the board reads the hosts until that one says
 // how the harness stands. Of what the sign-in prints, the board keeps at most
 // the line that says why it failed, for its toast. Whether a harness has one
 // sign-in, or accounts to connect, is model.HarnessFacts' to say.
@@ -134,7 +136,7 @@ func (m Model) lendToSignIn(s signIn) (next Model, cmd tea.Cmd, why string) {
 		on, _ := r.Harness(s.harness)
 		s.had = on.Accounts
 	}
-	h, err := m.here.SignIn(m.ctx, s.host, s.harness)
+	h, err := m.here.SignIn(m.ctx, s.host, s.harness, s.then != signInAlone)
 	switch {
 	case errors.Is(err, terminal.ErrCantOpen):
 		return m, nil, model.SignInCommand(s.host, s.harness) + " " + signsInWords(s.harness) + ": run it in another terminal, as the board can't hand over this one"
@@ -199,13 +201,13 @@ func (m Model) signInAfter(run *addRun) (signIn, bool) {
 	return s, true
 }
 
-// needsSignIn is the harness on h, just added, that has one sign-in and is
-// signed out, as h says, or, where h doesn't yet, its doctor (said): the one a
-// new agent there would use, else the first; "" for none.
+// needsSignIn is the harness on h, just added, that an add signs in (addSignsIn)
+// and is signed out, as h says, or, where h doesn't yet, its doctor (said): the
+// one a new agent there would use, else the first; "" for none.
 func (m Model) needsSignIn(h model.Host, said heard) string {
 	var ids []string
 	for _, hh := range h.Harnesses {
-		if signedOut(hh) {
+		if signedOut(hh) && addSignsIn(hh.ID) {
 			ids = append(ids, hh.ID)
 		}
 	}
@@ -218,6 +220,14 @@ func (m Model) needsSignIn(h model.Host, said heard) string {
 		return ""
 	}
 	return m.defaultHarness(h.Name, ids)
+}
+
+// addSignsIn reports whether adding a host goes on to sign harness id in there:
+// it has one sign-in, and beginning that ends none it has, which is yours to ask
+// for.
+func addSignsIn(id string) bool {
+	facts := model.HarnessFactsOf(id)
+	return !facts.Accounts && !facts.SignInEnds
 }
 
 // signedOut reports whether hh has one sign-in and says it is signed out,
@@ -244,10 +254,34 @@ func (m Model) onSignedIn(msg signedInMsg) (tea.Model, tea.Cmd) {
 
 // readSignIn reads the hosts once s ended: until its host says how its
 // harness stands now (settled), or, where the sign-in failed or was left
-// (ended), once.
+// (ended), once. One left before it began, or that wasn't needed (unbegun), had
+// the host say that the harness may be signed in: it reads until the host's node
+// says no more that it is signed out.
 func (m Model) readSignIn(s signIn, ended error) tea.Cmd {
-	return m.readUntil(func(read hostsRead) bool { return ended != nil || read.err == nil && s.settled(read.hosts.Hosts) },
-		func(read hostsRead) tea.Msg { return signInReadMsg{s, read, ended} })
+	done := func(read hostsRead) bool { return read.err == nil && s.settled(read.hosts.Hosts) }
+	switch {
+	case unbegun(ended):
+		done = func(read hostsRead) bool {
+			return read.err == nil && (s.settled(read.hosts.Hosts) || slices.ContainsFunc(read.hosts.Hosts, func(h model.Host) bool {
+				return h.Name == s.host && h.State == model.HostConnected && !h.SignedOut(s.harness)
+			}))
+		}
+	case ended != nil:
+		done = func(hostsRead) bool { return true }
+	}
+	return m.readUntil(done, func(read hostsRead) tea.Msg { return signInReadMsg{s, read, ended} })
+}
+
+// unbegun reports whether a sign-in that ended with err did before the harness's
+// own began, and notNeeded whether that is as the harness there needs none.
+func unbegun(err error) bool {
+	h, ok := errors.AsType[*terminal.HandoverError](err)
+	return ok && (h.Unchanged || h.NotNeeded)
+}
+
+func notNeeded(err error) bool {
+	h, ok := errors.AsType[*terminal.HandoverError](err)
+	return ok && h.NotNeeded
 }
 
 // readUntil reads the hosts until done with a read, for hostSettles at most,
@@ -314,19 +348,23 @@ func (m Model) onSignInRead(msg signInReadMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	starts, picks := msg.then == signInToStart && picking != nil, msg.then == signInToPick && m.stillOn(msg.signIn)
+	if notNeeded(msg.ended) && (starts || picks) {
+		m.addToast(toastInfo, msg.name()+" on "+msg.host+" says it needs no sign-in now")
+	}
 	switch {
-	case msg.then == signInToStart && picking != nil:
+	case starts:
 		return m.pickFolder(*picking)
-	case msg.then == signInToPick && m.stillOn(msg.signIn):
+	case picks:
 		return m.newAgentOn(msg.host)
 	}
 	r, _ := m.hostNamed(msg.host)
-	sure, starts := r.SignedIn(msg.harness), m.keys.says(keys.New, "starts an agent there")
+	sure, next := r.SignedIn(msg.harness), m.keys.says(keys.New, "starts an agent there")
 	switch on, _ := r.Harness(msg.harness); {
 	case msg.then == signInAdded && sure:
-		m.addToast(toastOK, msg.host+" connected, "+msg.name()+" signed in: "+starts)
+		m.addToast(toastOK, msg.host+" connected, "+msg.name()+" signed in: "+next)
 	case msg.then == signInAdded:
-		m.addToast(toastInfo, msg.host+" connected. "+msg.unsure()+": "+starts)
+		m.addToast(toastInfo, msg.host+" connected. "+msg.unsure()+": "+next)
 	case !msg.connects() && sure:
 		m.addToast(toastOK, msg.name()+" is signed in on "+msg.host)
 	case !msg.connects():
@@ -368,14 +406,20 @@ func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
 	if read && held && r.State == model.HostConnected && msg.done(r.Host) {
 		return toastOK, ""
 	}
-	h, failed := errors.AsType[*terminal.HandoverError](msg.ended)
+	ended, well := msg.ended, msg.name()+"'s sign-in ended well"
+	if notNeeded(ended) {
+		ended, well = nil, msg.name()+" there says it needs no sign-in"
+	}
+	h, failed := errors.AsType[*terminal.HandoverError](ended)
 	switch {
+	case failed && h.Unchanged && read && r.State == model.HostConnected && !r.SignedOut(msg.harness):
+		return toastInfo, cantTell + msg.host + ", and any sign-in it has stands"
 	case failed && h.Left && (!read || r.State == model.HostConnected):
 		return toastInfo, still
 	case failed && !h.Left:
 		return toastErr, msg.couldnt() + textutil.Clean(h.Said, 200)
-	case msg.ended != nil && !failed:
-		return toastErr, msg.couldnt() + cleanErr(msg.ended)
+	case ended != nil && !failed:
+		return toastErr, msg.couldnt() + cleanErr(ended)
 	case !read:
 		return toastErr, cantTell + msg.host + ": " + cleanErr(msg.err)
 	case !held:
@@ -387,7 +431,7 @@ func (m Model) notSignedIn(msg signInReadMsg) (toastKind, string) {
 		if msg.connects() {
 			lacks = "it has no model to run"
 		}
-		return toastErr, fmt.Sprintf("%s's sign-in ended well, but %s still says %s: attn doctor --host %s says more", msg.name(), msg.host, lacks, msg.host)
+		return toastErr, fmt.Sprintf("%s, but %s still says %s: attn doctor --host %s says more", well, msg.host, lacks, msg.host)
 	}
 	return toastOK, ""
 }

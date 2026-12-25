@@ -75,7 +75,7 @@ func TestReply(t *testing.T) {
 	f := replyFixture(t)
 	var deadline time.Duration
 	var cancelled bool
-	f.node.send = func(ctx context.Context, _, _ string) error {
+	f.node.send = func(ctx context.Context, _ string, _ node.Reply) error {
 		if dl, ok := ctx.Deadline(); ok {
 			deadline = time.Until(dl)
 		}
@@ -119,7 +119,7 @@ func TestReply(t *testing.T) {
 // Claude may take the reply as it is typed: the answer says so at once.
 func TestReplyTakenAsTyped(t *testing.T) {
 	f := replyFixture(t)
-	f.node.send = func(context.Context, string, string) error {
+	f.node.send = func(context.Context, string, node.Reply) error {
 		f.node.mu.Lock()
 		defer f.node.mu.Unlock()
 		f.node.snap.Prompts = map[string][]node.Prompt{hostedKey: {{Hash: model.PromptHash("yes"), At: testNow}}}
@@ -144,7 +144,7 @@ func TestReplyTypingFails(t *testing.T) {
 		{fmt.Errorf("%w: timed out", node.ErrMaybeTyped), model.OperationUnconfirmed, "typing failed partway"},
 	} {
 		f := replyFixture(t)
-		f.node.send = func(context.Context, string, string) error { return tt.err }
+		f.node.send = func(context.Context, string, node.Reply) error { return tt.err }
 		rec := f.replyTo(t, hostedKey, "k-1", replyBody("yes", f.turn(t, hostedKey)))
 		if op := decode[model.Operation](t, rec, "application/json"); rec.Code != http.StatusCreated || op.State != tt.state || !strings.HasPrefix(op.Detail, tt.says) {
 			t.Errorf("%v: %d %+v", tt.err, rec.Code, op)

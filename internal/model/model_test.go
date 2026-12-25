@@ -332,14 +332,18 @@ func TestPickUpInItsHarness(t *testing.T) {
 }
 
 // Each harness says where attn starts none of its agents: Antigravity's nowhere,
-// Codex's on no host.
+// and on no host those of one that attn has on this Mac alone.
 func TestWhereAttnStartsNone(t *testing.T) {
+	known := Harnesses
+	t.Cleanup(func() { Harnesses = known })
+	Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: HarnessFacts{LocalOnly: true}})
 	for id, want := range map[string]struct {
 		watched, localOnly string
 		onHosts            bool
 	}{
 		HarnessAntigravity: {watched: "attn doesn't start Antigravity yet; run agy in a terminal, and it is on the board"},
-		HarnessCodex:       {localOnly: "attn doesn't start Codex on a host yet"},
+		"third":            {localOnly: "attn doesn't start Third on a host yet"},
+		HarnessCodex:       {onHosts: true},
 		HarnessClaude:      {onHosts: true},
 		HarnessOpenCode:    {onHosts: true},
 		"another":          {onHosts: true},
@@ -408,6 +412,16 @@ func TestAHostsHarnessWords(t *testing.T) {
 			Finding{VerdictPass, "third", "Third 1.1 · signed in (device) · attn's hooks in it"}},
 		{"Claude without hooks", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai"},
 			Finding{VerdictWarn, "claude", "Claude Code 2.1.322 · signed in (claude.ai) · attn's hooks not there: attn host add box --hooks puts them there"}},
+		{"Codex, its hooks not in yet", HostHarness{ID: HarnessCodex, Name: "Codex", Version: "0.180.0", SignedIn: new(true), Method: "chatgpt"},
+			Finding{VerdictPass, "codex", "Codex 0.180.0 · signed in (chatgpt) · attn's hooks go in as an agent starts"}},
+		{"Codex, its hooks trusted", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), Hooks: true},
+			Finding{VerdictPass, "codex", "Codex · signed in · attn's hooks there"}},
+		{"Codex, its hooks not trusted", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), HooksWaiting: "trust them there"},
+			Finding{VerdictWarn, "codex", "Codex · signed in · attn's hooks in it wait for you: trust them there"}},
+		{"Codex, its hooks unsure", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), HooksUnsure: "Codex didn't say whether it runs them"},
+			Finding{VerdictWarn, "codex", "Codex · signed in · attn's hooks there, but Codex didn't say whether it runs them"}},
+		{"Codex signed out, alone", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(false), Hooks: true},
+			Finding{VerdictFail, "codex", "Codex · not signed in: attn host signin box --harness codex · attn's hooks there"}},
 	} {
 		if got := box.HarnessFinding(c.hh); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
@@ -416,6 +430,31 @@ func TestAHostsHarnessWords(t *testing.T) {
 	box.Kind = HostKindExec
 	if got := box.HarnessFinding(HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322"}); got.Verdict != VerdictWarn || !strings.Contains(got.Text, "attn install hooks, run there in its node's home") {
 		t.Errorf("a host attn puts nothing on: %+v", got)
+	}
+}
+
+// A signed-out Codex is one you may not use where another harness there can run,
+// and what stops agents there where none can; Claude always counts.
+func TestASignInLeftToYou(t *testing.T) {
+	codex, claude := HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(false)}, HostHarness{ID: HarnessClaude, Name: "Claude Code"}
+	out, missing := claude, claude
+	out.SignedIn, missing.Missing = new(false), true
+	for _, c := range []struct {
+		name  string
+		hh    HostHarness
+		other []HostHarness
+		want  string
+	}{
+		{"beside a Claude that can run", codex, []HostHarness{claude}, VerdictWarn},
+		{"beside a Claude signed out", codex, []HostHarness{out}, VerdictFail},
+		{"beside no Claude", codex, []HostHarness{missing}, VerdictFail},
+		{"alone", codex, nil, VerdictFail},
+		{"Claude beside a Codex that can run", out, []HostHarness{{ID: HarnessCodex, SignedIn: new(true)}}, VerdictFail},
+	} {
+		box := Host{Name: "box", Kind: HostKindSSH, Harnesses: append([]HostHarness{c.hh}, c.other...)}
+		if got := box.HarnessFinding(c.hh); got.Verdict != c.want || box.LeavesSignIn(c.hh) != (c.want == VerdictWarn) {
+			t.Errorf("%s: %+v, left to you %v; want %s", c.name, got, box.LeavesSignIn(c.hh), c.want)
+		}
 	}
 }
 
@@ -434,6 +473,7 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 		{Host{Name: "local", Kind: HostKindLocal}, HostHarness{}, "attn's hooks not there: attn install hooks puts them there"},
 		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{Hooks: true}, "attn's hooks there"},
 		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{HooksWaiting: "approve them"}, "attn's hooks in it wait for you: approve them"},
+		{Host{Name: "box", Kind: HostKindSSH}, HostHarness{HooksUnsure: "it didn't say"}, "attn's hooks there, but it didn't say"},
 	} {
 		c.hh.ID, c.hh.Name = "third", "Third"
 		if got := c.on.HooksWords(c.hh); got != c.want {
@@ -464,8 +504,8 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 	}
 }
 
-// Claude's agents start without attn's hooks; any other harness there needs
-// them in it first, though not approved yet. One that isn't there says where to get it.
+// Claude's agents start without attn's hooks; any other harness there gets them
+// first, though not approved yet. One that isn't there says where to get it.
 func TestWhatAHostsHarnessLacks(t *testing.T) {
 	for _, c := range []struct {
 		hh   HostHarness
@@ -477,6 +517,11 @@ func TestWhatAHostsHarnessLacks(t *testing.T) {
 		{HostHarness{ID: HarnessOpenCode, Missing: true}, false},
 		{HostHarness{ID: "third"}, true},
 		{HostHarness{ID: "third", HooksWaiting: "approve them"}, false},
+		{HostHarness{ID: HarnessCodex}, true},
+		{HostHarness{ID: HarnessCodex, Hooks: true}, false},
+		{HostHarness{ID: HarnessCodex, HooksWaiting: "trust them"}, false},
+		{HostHarness{ID: HarnessCodex, HooksUnsure: "it didn't say"}, false},
+		{HostHarness{ID: HarnessCodex, Missing: true}, false},
 	} {
 		if got := c.hh.LacksHooks(); got != c.want {
 			t.Errorf("%+v lacks hooks: %v", c.hh, got)

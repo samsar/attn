@@ -128,9 +128,10 @@ func readArgs(argv []string) start {
 // it do. It is on no conversation, so no other agy is in doubt once it has gone.
 func saysVersion(argv []string) bool { return len(argv) == 2 && argv[1] == "--version" }
 
-// Shares: agy's shared server is any agy started as one. A command of a hosted
-// agent's can have begun it, for sessions of yours that go on in it.
-func (*Adapter) Shares(argv []string) bool {
+// Shares reports whether argv is agy's shared server: any agy started as one. A
+// command of a hosted agent's can have begun it, for sessions of yours that go on
+// in it.
+func Shares(argv []string) bool {
 	return len(argv) > 0 && isAgy(filepath.Base(argv[0])) && readArgs(argv).use == useServer
 }
 

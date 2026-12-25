@@ -1,14 +1,18 @@
 package tui
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal"
 )
 
 const codexThread = "01b00000-0000-7000-8000-000000000054"
@@ -191,24 +195,15 @@ func TestCodexAgentViewGolden(t *testing.T) {
 	}
 }
 
-// N starts a Codex on this Mac, and offers none on a host, even one whose node
-// says it runs it.
+// N starts a Codex on this Mac.
 func TestNewAgentOfCodex(t *testing.T) {
 	f := cardFixture(t)
 	codexStatus(&f)
 	m, api := apiModel(t, f, 120, 32)
-	api.mu.Lock()
-	api.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "dev@box.example", Home: "/home/dev",
-		Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code"}, {ID: model.HarnessCodex, Name: "Codex"}}}}
-	api.mu.Unlock()
-	m = run(t, m, m.fetchCmd())
 	m, cmd := pressCmd(t, m, "N")
 	m = press(t, settle(t, m, cmd), "shift+tab")
-	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessCodex || !strings.Contains(plain, "New agent on this Mac  Codex in attn's tmux, opened here") {
+	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessCodex || !strings.Contains(plain, "New agent  Codex in attn's tmux, opened here") {
 		t.Errorf("shift+tab: on %q of %q\n%s", m.picker.harness, m.picker.harnesses, plain)
-	}
-	if onBox := press(t, m, "tab"); onBox.picker.host != "box" || !slices.Equal(onBox.picker.harnesses, []string{model.HarnessClaude}) {
-		t.Errorf("tab to box: %q of %q", onBox.picker.host, onBox.picker.harnesses)
 	}
 	dir := t.TempDir()
 	m, look := pressCmd(t, typePicker(t, m, dir), "enter")
@@ -216,5 +211,244 @@ func TestNewAgentOfCodex(t *testing.T) {
 	settle(t, next.(Model), start)
 	if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessCodex || api.starts[0].Dir != dir || api.starts[0].Host != "" {
 		t.Errorf("started %+v", api.starts)
+	}
+}
+
+// codexThere is Codex on a host as its node says it: installed, signed in, its
+// hooks not in it, each change made to it.
+func codexThere(changes ...func(*model.HostHarness)) model.HostHarness {
+	hh := model.HostHarness{ID: model.HarnessCodex, Name: "Codex", Version: "0.180.0", SignedIn: new(true), Method: "chatgpt"}
+	for _, change := range changes {
+		change(&hh)
+	}
+	return hh
+}
+
+// On a host, N starts a Codex as it does here, saying before Enter that attn's
+// hooks go in it, or that those in it wait for you, and nothing where it runs
+// them, or where nothing tells that it does. One that is missing says where to
+// get it.
+func TestNewAgentOfCodexOnAHost(t *testing.T) {
+	const puts = "puts attn's hooks in Codex on box, which attn host remove takes out"
+	const waits = "attn's hooks in it wait for you: trust them there"
+	for _, c := range []struct {
+		name  string
+		hh    model.HostHarness
+		says  string
+		hooks bool
+	}{
+		{"no hooks yet", codexThere(), puts, true},
+		{"its hooks trusted", codexThere(plugged), "", false},
+		{"its hooks not trusted", codexThere(func(hh *model.HostHarness) { hh.HooksWaiting = "trust them there" }), waits, false},
+		{"nothing tells", codexThere(func(hh *model.HostHarness) { hh.HooksUnsure = "Codex didn't say" }), "", false},
+	} {
+		m, api := boxPicker(t, 120, 32, c.hh)
+		m = press(t, m, "shift+tab")
+		plain := ansi.Strip(m.View().Content)
+		if !strings.Contains(plain, "New agent on box  Codex in attn's tmux, opened here") || !strings.Contains(plain, c.says) ||
+			strings.Contains(plain, puts) != (c.says == puts) || strings.Contains(plain, waits) != (c.says == waits) {
+			t.Errorf("%s: want %q in\n%s", c.name, c.says, plain)
+		}
+		m, cmd := pressCmd(t, m, "enter")
+		run(t, m, cmd)
+		if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessCodex || api.starts[0].Host != "box" || api.starts[0].Hooks != c.hooks {
+			t.Errorf("%s: started %+v", c.name, api.starts)
+		}
+	}
+	m, api := boxPicker(t, 120, 32, codexThere(missing))
+	m, _ = pressCmd(t, press(t, m, "shift+tab"), "enter")
+	if m.picker == nil || !strings.HasPrefix(m.picker.note, "Codex isn't on box's login PATH: install it there (https://") || len(api.starts) != 0 {
+		t.Errorf("Enter where it is missing: %+v, started %+v", m.picker, api.starts)
+	}
+}
+
+// codexOn has fresh say whether Claude there (nil for one that is missing) and
+// Codex are signed in.
+func codexOn(claude *bool, in bool) func(api *fakeAPI) {
+	return func(api *fakeAPI) {
+		freshOf(api).Harnesses = []model.HostHarness{
+			{ID: model.HarnessClaude, Name: "Claude Code", Version: "2.1.328", SignedIn: claude, Missing: claude == nil, Hooks: true},
+			codexThere(func(hh *model.HostHarness) { hh.SignedIn = &in }),
+		}
+	}
+}
+
+// A Codex signed out beside a Claude that can run is nothing wrong with its
+// host: N opens the picker, whose Enter on Codex signs it in first, and the
+// palette offers it only while it is signed out. Where nothing there can run, N
+// signs it in, by a code you type in a browser.
+func TestSignsCodexIn(t *testing.T) {
+	signsIn := func(t *testing.T, m Model, cmd tea.Cmd, here *fakeOpener) {
+		t.Helper()
+		if cmd == nil || len(here.signIns) != 1 || here.opened[len(here.opened)-1] != "sign in fresh codex" || m.opening == nil || m.opening.what != "Signing Codex in on fresh" ||
+			!strings.Contains(ansi.Strip(here.signIns[0].Before), "type the code there: it is good for 15 minutes. ctrl+c goes back to the board.") {
+			t.Fatalf("opened %q, opening %+v, toasts %q", here.opened, m.opening, toastTexts(m))
+		}
+	}
+	model120 := func(t *testing.T, says func(*fakeAPI)) (Model, *fakeOpener) {
+		t.Helper()
+		m, api, here := signInModel(t, 120, 32)
+		return serve(t, m, api, func() { says(api) }), here
+	}
+
+	m, here := model120(t, codexOn(new(true), false))
+	if h := m.hostSelected(); m.toSignIn(h) != "" || len(m.hostProblems(h)) != 0 || len(m.hostFixes(h)) != 0 {
+		t.Errorf("beside Claude: signs in %q first, wrong there %+v, fixes %q", m.toSignIn(h), m.hostProblems(h), m.hostFixes(h))
+	}
+	if screen := ansi.Strip(switchBy(t, m, "d").View().Content); !strings.Contains(screen, "0.180.0 · not signed in · attn's hooks go in as an agent starts") {
+		t.Errorf("its details\n%s", screen)
+	}
+	if _, offers := m.signInsHere(); !slices.Equal(offers, []string{model.HarnessCodex}) {
+		t.Errorf("the palette signs in %q", offers)
+	}
+	picking := press(t, pickerOnFresh(t, m), "shift+tab")
+	picking, cmd := pressCmd(t, picking, "enter")
+	signsIn(t, picking, cmd, here)
+
+	m, _ = model120(t, codexOn(new(true), true))
+	if _, offers := m.signInsHere(); len(offers) != 0 {
+		t.Errorf("signed in, the palette signs in %q", offers)
+	}
+
+	m, here = model120(t, codexOn(nil, false))
+	if fixes := m.hostFixes(m.hostSelected()); !slices.Equal(fixes, []string{"N signs it in, as attn host signin fresh --harness codex does"}) || len(m.hostProblems(m.hostSelected())) != 1 {
+		t.Errorf("alone: fixes %q, wrong there %+v", fixes, m.hostProblems(m.hostSelected()))
+	}
+	m, cmd = pressCmd(t, m, "N")
+	signsIn(t, m, cmd, here)
+}
+
+// Adding a host never goes on to sign Codex in, by its node or its doctor, nor
+// waits to hear whether it is: its sign-in is yours to ask for. Claude's goes on
+// beside it, and where Codex alone is there, the toast says what signs it in.
+func TestAddHostLeavesCodexsSignIn(t *testing.T) {
+	const found = "✗ codex   codex 0.180.0 at /usr/bin/codex; not signed in: attn host signin sb3 --harness codex signs it in; attn's hooks go in as an agent starts"
+	m, api, _ := signInModel(t, 120, 32)
+	for _, c := range []struct {
+		name   string
+		claude *bool
+		want   string
+	}{
+		{"Claude signed in", new(true), ""},
+		{"Claude signed out", new(false), model.HarnessClaude},
+		{"no Claude", nil, ""},
+	} {
+		at := serve(t, m, api, func() { codexOn(c.claude, false)(api) })
+		at.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessCodex, Default: true}}
+		if got := at.needsSignIn(at.hostSelected(), heard{toLook: []string{found}}); got != c.want {
+			t.Errorf("%s: goes on to sign in %q, want %q", c.name, got, c.want)
+		}
+		if c.claude == nil {
+			const says = "fresh connected: N signs Codex in there"
+			if got := at.addedWords("fresh", heard{toLook: []string{found}}); got != says {
+				t.Errorf("%s: %q, want %q", c.name, got, says)
+			}
+		}
+	}
+	unsaid := m.hostSelected()
+	unsaid.Harnesses = []model.HostHarness{{ID: model.HarnessClaude, SignedIn: new(true)}, {ID: model.HarnessCodex}}
+	if signInUnsaid([]model.Host{unsaid}, "fresh") {
+		t.Error("waits to hear whether Codex is signed in")
+	}
+}
+
+// A sign-in you declined as the host asked, having found Codex signed in or
+// not telling, is no word on whether it is: the board goes by what the host's
+// node says once it has asked again. Signed in, what you were at goes on.
+func TestDecliningCodexsSignIn(t *testing.T) {
+	declined := &terminal.HandoverError{Left: true, Unchanged: true, Err: errors.New("exit status 4")}
+	unsure := func(api *fakeAPI) {
+		freshOf(api).Harnesses = []model.HostHarness{codexThere(func(hh *model.HostHarness) { hh.SignedIn, hh.Method = nil, "" })}
+	}
+	for _, c := range []struct {
+		name  string
+		err   error
+		then  signInFor
+		later func(*fakeAPI)
+		took  time.Duration
+		says  string
+		picks bool
+	}{
+		{"signed in", declined, signInAlone, codexOn(new(true), true), time.Second, "Codex is signed in on fresh", false},
+		{"signed in, on the way to an agent", declined, signInToPick, codexOn(new(true), true), time.Second, "", true},
+		{"it can't tell", declined, signInToPick, unsure, time.Second, "attn can't tell whether Codex is signed in on fresh, and any sign-in it has stands", false},
+		{"signed out after all", declined, signInAlone, codexOn(new(true), false), hostSettles, "Codex still isn't signed in on fresh", false},
+		{"one begun, then left", &terminal.HandoverError{Left: true, Err: errors.New("exit status 130")}, signInAlone, codexOn(new(true), true), 0, "Codex still isn't signed in on fresh", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, api, _ := signInModel(t, 120, 32)
+			m = serve(t, m, api, func() { codexOn(new(true), false)(api) })
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				time.AfterFunc(time.Second, func() {
+					api.mu.Lock()
+					defer api.mu.Unlock()
+					c.later(api)
+				})
+				_, read := m.Update(signedInMsg{host: "fresh", harness: model.HarnessCodex, then: c.then, level: m.hostView.level, err: c.err})
+				at := m
+				for _, msg := range msgsOf(read) {
+					if msg, ok := msg.(signInReadMsg); ok {
+						next, _ := m.Update(msg)
+						at = next.(Model)
+					}
+				}
+				if took := time.Since(began); took < c.took || took > c.took+2*hostSettleEvery {
+					t.Errorf("read the hosts for %s, want %s", took, c.took)
+				}
+				if lastToast(at) != c.says || (at.picker != nil) != c.picks {
+					t.Errorf("picker %+v, toasts %q; want %q", at.picker, toastTexts(at), c.says)
+				}
+				time.Sleep(time.Second)
+			})
+		})
+	}
+}
+
+// A Codex that attn hosts on another host ends from the board as one here does: D
+// asks where that would cut something short, X's confirmation says that its Codex
+// ends, and e ends it. Restarting it onto a new version, or moving one of yours
+// there into attn, is offered nowhere: the rows say why they don't apply, and a
+// restart of all counts none.
+func TestACodexOnAnotherHostEnds(t *testing.T) {
+	f := hostedFixture(t)
+	codexStatus(&f)
+	f.Board.Harnesses = append(f.Board.Harnesses, model.HarnessVersions{ID: model.HarnessCodex, Installed: "0.181.0", Behind: 1})
+	race := &f.Board.Columns[0].Rows[1]
+	race.Host, race.RunID, race.Harness, race.Version = "box", "box/r-0123456789ab", model.HarnessCodex, "0.180.0"
+
+	m, _ := apiModel(t, f, 120, 32)
+	m = press(t, m, "j", "X")
+	if m.form == nil || !strings.Contains(ansi.Strip(m.formBox(*m.form)), "attn ends its Codex; u resumes it later") {
+		t.Errorf("X on one at its prompt: %+v", m.form)
+	}
+	for _, busy := range []string{"has 1 other session running", "may be working"} {
+		race.Busy = busy
+		for key, action := range map[string]string{"D": model.ActionDone, "X": model.ActionDrop} {
+			m, api := apiModel(t, f, 120, 32)
+			api.result = model.ActionResult{Agent: archivedAs(*race, action), Change: 9, Ending: race.RunID}
+			m = press(t, m, "j", key)
+			if m.form == nil || m.form.busy != "“token refresh, safely” "+busy || len(api.acts) != 0 {
+				t.Fatalf("%s on one that %s: form %+v, acts %+v; want it to ask", key, busy, m.form, api.acts)
+			}
+			m, cmd := pressCmd(t, m, keyEndIt)
+			m = run(t, m, cmd)
+			if len(api.acts) != 1 || api.acts[0].action != action || api.acts[0].req.Process != model.ProcessEnd ||
+				len(m.toasts) != 1 || !strings.HasSuffix(m.toasts[0].text, "; attn is ending its Codex") {
+				t.Errorf("%s, then e: acts %+v, toasts %+v", key, api.acts, m.toasts)
+			}
+		}
+	}
+
+	m, _ = apiModel(t, f, 120, 32)
+	yours := *race
+	yours.Runtime, yours.RunID = model.RuntimeAdopted, ""
+	const restart, move = "it runs on box: restarting an agent onto a new version on another host comes later", "it runs on box: moving an agent into attn's tmux on another host comes later"
+	for name, want := range map[string]string{restartRow: restart, restartPlainRow: restart, moveRow: move, restartAllRow: "no agent attn started runs an older Codex, with no restart open"} {
+		items := append(m.restartItems(*race, true), m.moveItems(yours, true)...)
+		i := slices.IndexFunc(items, func(it paletteItem) bool { return it.name == name })
+		if i < 0 || items[i].why != want {
+			t.Errorf("%s: %+v; want it to say %q", name, items, want)
+		}
 	}
 }

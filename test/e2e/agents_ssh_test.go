@@ -341,19 +341,20 @@ func awaitAgentShown(t *testing.T, bin string, env []string, id string, done fun
 
 // agentsHomeListing is homeListing less what the fake claude keeps of its
 // own (~/.e2e), the folder its sessions write in, and what is the harnesses'
-// and stays: Claude's transcripts, OpenCode's data.
+// and stays: Claude's transcripts, OpenCode's data, Codex's home.
 func (s *sshBox) agentsHomeListing(t *testing.T) string {
 	t.Helper()
-	const pruned = `-path ./.attn -prune -o -path ./.e2e -prune -o -path ./projects/work -prune -o -path ./.claude/projects -prune -o -path ./.local/share/opencode -prune -o`
+	const pruned = `-path ./.attn -prune -o -path ./.e2e -prune -o -path ./projects/work -prune -o -path ./.claude/projects -prune -o -path ./.local/share/opencode -prune -o -path ./.codex -prune -o`
 	return s.home(t, `find . `+pruned+` -printf "%p %y %m %s\n" | sort; find . `+pruned+` -type f -exec sha256sum {} + | sort`)
 }
 
 // removeAgents removes box, as remove does, and checks Claude's settings
 // there are byte for byte as before add, and the rest of the home as it
 // was, no attn and no tmux left running.
-func (s *sshBox) removeAgents(t *testing.T, before, settings string) {
+func (s *sshBox) removeAgents(t *testing.T, before, settings string) string {
 	t.Helper()
-	if out, code := s.attn(t, "host", "remove", "box", "--yes"); code != 0 || !strings.Contains(out, "box: attn's hooks taken out of /home/dev/.claude/settings.json") {
+	out, code := s.attn(t, "host", "remove", "box", "--yes")
+	if code != 0 || !strings.Contains(out, "box: attn's hooks taken out of /home/dev/.claude/settings.json") {
 		t.Fatalf("attn host remove: exit %d\n%s", code, out)
 	}
 	if got := s.home(t, "cat ~/.claude/settings.json"); got != settings {
@@ -365,6 +366,7 @@ func (s *sshBox) removeAgents(t *testing.T, before, settings string) {
 	if got := s.home(t, "test -e ~/.attn && echo there; pgrep -u dev -x attn; pgrep -u dev -x tmux; true"); got != "" {
 		t.Errorf("left on the host: %q", got)
 	}
+	return out
 }
 
 // holdsNoEmail checks the account's email never left the host: not in the

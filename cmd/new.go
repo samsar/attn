@@ -51,14 +51,16 @@ and doesn't ask about an update first; it needs harnesses: codex: enabled:
 true. It takes a prompt and its own options but for those that choose the
 session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
-attn starts none on a host yet.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude or opencode the one that shell finds: --dir names the
-folder there, absolute or from ~ (that host's home). OpenCode there needs
-attn's plugin in it: where it isn't, a terminal asks to put it in
-(--hooks answers yes), and attn host remove takes it out.`,
+along), its claude, opencode or codex the one that shell finds: --dir names
+the folder there, absolute or from ~ (that host's home). OpenCode there
+needs attn's plugin in it: where it isn't, a terminal asks to put it in
+(--hooks answers yes), and attn host remove takes it out. Codex there
+starts without attn's hooks too, its card then slower to change: where they
+aren't in it, a terminal asks to put them in first (--hooks answers yes),
+and Codex asks you to trust them as the agent opens.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			dirs, _ := splitAtDash(cmd, args)
 			switch {
@@ -130,33 +132,48 @@ func startAgent(ctx context.Context, d deps, req model.RunRequest, asJSON bool) 
 // startAgentOn has the daemon start req's harness on its host in its
 // folder there, absolute or from ~ (the host's home), with its arguments,
 // in the host's own login shell's environment: no environment of this
-// shell's is sent. A harness that lacks the hooks its runs report by gets
-// them where you say so, in a terminal.
+// shell's is sent. A harness that lacks attn's hooks gets them where you say
+// so, in a terminal: before the start where it can go without them, and isn't
+// about to be refused for want of a sign-in, else once that is refused.
 func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool) error {
 	host, dir := req.Host, req.Dir
 	_, c, err := d.connect(ctx)
 	if err != nil {
 		return err
 	}
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		held, err := c.Hosts(ctx)
-		if err != nil {
+	harness, err := harnessToStart(ctx, c, req.Harness)
+	if err != nil {
+		return err
+	}
+	fromHome := dir == "~" || strings.HasPrefix(dir, "~/")
+	first := model.HarnessFactsOf(harness).HooksTrusted && !req.Hooks
+	var there model.Host
+	if fromHome || first {
+		if there, err = hostHeld(ctx, c, host); err != nil {
 			return err
 		}
-		i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == host })
-		if i < 0 || held.Hosts[i].Home == "" {
+	}
+	if fromHome {
+		if there.Home == "" {
 			return fmt.Errorf("attn doesn't know %s's home yet: give --dir as an absolute path there", host)
 		}
-		dir = filepath.Join(held.Hosts[i].Home, dir[1:])
+		dir = filepath.Join(there.Home, dir[1:])
 	}
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("attn new --host %s takes the folder there as an absolute path, or from ~, not %q", host, dir)
 	}
 	req.Dir = filepath.Clean(dir)
+	asks := d.isTerminal() && !asJSON
+	hh, runs := there.Harness(harness)
+	lacks := runs && first && hh.LacksHooks()
+	if lacks && !hh.NoModel() {
+		req.Hooks, err = d.hooksFirst(ctx, host, harness, asks)
+		if err != nil {
+			return err
+		}
+	}
 	res, err := c.StartRun(ctx, req, client.NewIdempotencyKey())
-	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Type == model.ProblemNoHooks && d.isTerminal() && !asJSON {
-		// Claude's agents need no hooks, so a default harness is another.
-		harness := cmp.Or(req.Harness, model.HarnessOpenCode)
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.Problem.Type == model.ProblemNoHooks && asks {
 		facts := model.HarnessFactsOf(harness)
 		question := fmt.Sprintf("%s: put attn's %s in %s there, so its agents reach the board? attn host remove takes %s out",
 			host, facts.HooksWord(), model.HarnessWord(harness), facts.Agree("it", "them"))
@@ -166,7 +183,62 @@ func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool
 		req.Hooks = true
 		res, err = c.StartRun(ctx, req, client.NewIdempotencyKey())
 	}
+	if err == nil && lacks && hh.NoModel() {
+		d.tellNoHooks(host, harness) // it was signed in there since it said it wasn't
+	}
 	return started(ctx, d, c, res, err, asJSON)
+}
+
+// harnessToStart is the harness a start asks for, asked being its id, else the
+// one the daemon starts by default.
+func harnessToStart(ctx context.Context, c *client.Client, asked string) (string, error) {
+	if asked != "" {
+		return asked, nil
+	}
+	st, err := c.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.Default }); i >= 0 {
+		return st.Harnesses[i].ID, nil
+	}
+	return model.HarnessClaude, nil
+}
+
+// hostHeld is the host by that name as the daemon holds it, zero where it holds
+// none.
+func hostHeld(ctx context.Context, c *client.Client, name string) (model.Host, error) {
+	held, err := c.Hosts(ctx)
+	if err != nil {
+		return model.Host{}, err
+	}
+	i := slices.IndexFunc(held.Hosts, func(h model.Host) bool { return h.Name == name })
+	if i < 0 {
+		return model.Host{}, nil
+	}
+	return held.Hosts[i], nil
+}
+
+// hooksFirst reports whether to put attn's hooks in harness on host before an
+// agent starts there, which it can without them: what you say where attn asks,
+// else no, saying how they go in.
+func (d deps) hooksFirst(ctx context.Context, host, harness string, asks bool) (bool, error) {
+	if !asks {
+		d.tellNoHooks(host, harness)
+		return false, nil
+	}
+	err := d.confirm(fmt.Sprintf("%s: put attn's hooks in %s there first, so each turn reaches the board at once? It asks you to trust them as it opens, and attn host remove takes them out",
+		host, model.HarnessWord(harness)), false, "")
+	if errors.Is(err, errDeclined) {
+		return false, ctx.Err()
+	}
+	return err == nil, err
+}
+
+// tellNoHooks says that harness's agent on host starts without attn's hooks, and
+// how they go in.
+func (d deps) tellNoHooks(host, harness string) {
+	fmt.Fprintf(d.stderr, "attn: %s on %s has none of attn's hooks, so its card is slower to change; --hooks puts them in\n", model.HarnessWord(harness), host)
 }
 
 // started says what the daemon started (res), or why not (err), then asks

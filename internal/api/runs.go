@@ -31,6 +31,10 @@ const (
 	// shell's environment (5s at most), may put attn's hooks in, and has
 	// OpenCode's server started first. It too stays under the client's.
 	hostStartWait = 13 * time.Second
+	// signInAsk is how much of either wait a host has to say again whether its
+	// harness is signed in: its login shell's environment, and the harness's own
+	// answer, a second or two.
+	signInAsk = 6 * time.Second
 )
 
 // waitOn is how long a start on host waits for its node to see it.
@@ -88,7 +92,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
 	harness := cmp.Or(req.Harness, s.opts.State.DefaultHarness())
-	if !s.startsOn(w, r, host, harness) {
+	if !s.startsOn(ctx, w, r, host, harness) {
 		return
 	}
 	if c, ok := s.opts.Node.(node.Carrier); ok {
@@ -151,9 +155,9 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // startsOn reports whether host can start a run of harness now, answering
-// why not when it can't: a harness it doesn't run, one attn starts nowhere
-// yet, or on no host, a host that isn't answering, or one there that says it is signed out.
-func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness string) bool {
+// why not when it can't: a harness it doesn't run, one attn starts nowhere yet, or
+// on no host, a host that isn't answering, or one there that says it is signed out.
+func (s *Server) startsOn(ctx context.Context, w http.ResponseWriter, r *http.Request, host, harness string) bool {
 	switch on, found := s.hostStatus(host); {
 	case !found:
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, fmt.Sprintf("attn holds no host %s: attn host list lists them", host))
@@ -165,12 +169,41 @@ func (s *Server) startsOn(w http.ResponseWriter, r *http.Request, host, harness 
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.noHarness(harness, host))
 	case model.HarnessFactsOf(harness).Watched:
 		writeProblem(w, r, http.StatusServiceUnavailable, problemCantStart, model.WatchedWords(harness))
-	case on.SignedOut(harness):
+	case s.signedOutStill(ctx, on, harness):
 		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on.Name, harness))
 	default:
 		return true
 	}
 	return false
+}
+
+// signInAsker is a host's node that can be asked for a harness's sign-in now
+// (wire.Remote).
+type signInAsker interface {
+	AskSignIn(ctx context.Context, harness string) error
+}
+
+// signedOutStill reports whether harness on host on, which last said that it
+// isn't signed in, or has no model to run, still says so: its node, which looks
+// only every few minutes, asks it again, as you may have signed it in there
+// yourself since. One that can't be asked is as it last said.
+func (s *Server) signedOutStill(ctx context.Context, on model.Host, harness string) bool {
+	if !on.SignedOut(harness) {
+		return false
+	}
+	n, _ := s.hostNode(on.Name)
+	asks, ok := n.(signInAsker)
+	if !ok {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, signInAsk)
+	defer cancel()
+	if err := asks.AskSignIn(ctx, harness); err != nil {
+		s.log.Info("can't ask a host again whether a harness is signed in", "host", on.Name, "harness", harness, "err", err)
+		return true
+	}
+	now, held := s.hostStatus(on.Name)
+	return !held || now.SignedOut(harness)
 }
 
 // startError is a failure to start on a host in words that say how to put it

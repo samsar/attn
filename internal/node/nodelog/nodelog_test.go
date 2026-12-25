@@ -680,3 +680,75 @@ func TestOpenCodeRuns(t *testing.T) {
 		t.Errorf("live again: %+v; want the run whole", recs[3])
 	}
 }
+
+// A node that began again, whose harness has runs it can't see yet, logs none of
+// those from before as gone, and names them in its snapshot: until each is
+// shown, has an exit, goes on as another run, or the harness is seen whole. One
+// shown since is gone as soon as it is.
+func TestRunsNotSeenSinceTheNodeBegan(t *testing.T) {
+	its := func(key, session, id string) node.Run {
+		return node.Run{Key: key, Harness: model.HarnessCodex, RunID: id, Activity: model.ActivityNeedsYou, Conversation: node.Conversation{SessionID: session}}
+	}
+	asks, own, thread, other := its("pid:9:9", "", "r-000000000009"), its("pid:8:8", "s8", ""), its("codex:s7", "s7", ""), run("pid:1:1", model.ActivityRunning)
+	health := func(unseen bool) node.Health {
+		return node.Health{Harnesses: []node.HarnessHealth{looked.Harnesses[0], {Harness: model.HarnessCodex, LastSuccess: time.Unix(1791858000, 0), Unseen: unseen}}}
+	}
+	again := its("pid:10:10", "", asks.RunID)
+	type step struct {
+		what   string
+		runs   []node.Run
+		exits  map[string]model.Exit
+		seen   bool
+		unseen []string // as the snapshot has them
+		gone   []string // logged at the step
+	}
+	for _, tt := range []struct {
+		name  string
+		steps []step
+	}{
+		{"shown again, then gone", []step{
+			{"none seen", nil, nil, false, []string{"codex:s7", "pid:8:8", "pid:9:9"}, []string{"pid:1:1"}},
+			{"one shown", []node.Run{asks}, nil, false, []string{"codex:s7", "pid:8:8"}, nil},
+			{"it is gone", nil, nil, false, []string{"codex:s7", "pid:8:8"}, []string{"pid:9:9"}},
+			{"all seen", nil, nil, true, nil, []string{"codex:s7", "pid:8:8"}},
+		}},
+		{"an exit", []step{
+			{"one is known to have ended", []node.Run{other}, map[string]model.Exit{own.Key: model.ExitOnPurpose}, false, []string{"codex:s7", "pid:9:9"}, []string{"pid:8:8"}},
+		}},
+		{"another run", []step{
+			{"a thread the server runs now, and a new process in attn's tmux", []node.Run{other, its("codex:s8", "s8", ""), again}, nil, false, []string{"codex:s7"}, []string{"pid:8:8", "pid:9:9"}},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n, dir := newFake(), t.TempDir()
+			l := open(t, n, dir, Options{})
+			n.show(nil, asks, own, thread, other)
+			n.health(health(false))
+			if snap := l.Snapshot(); len(snap.Unseen) != 0 || len(records(t, l, 0)) != 1 {
+				t.Fatalf("before: unseen %q", snap.Unseen)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			n.show(nil)
+			n.health(node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude"}, {Harness: model.HarnessCodex}}})
+			l = open(t, n, dir, Options{})
+			if snap := l.Snapshot(); len(snap.Unseen) != 0 || snap.Log.Seq != 1 {
+				t.Fatalf("not looked yet: unseen %q at %d", snap.Unseen, snap.Log.Seq)
+			}
+			for _, s := range tt.steps {
+				n.show(s.exits, s.runs...)
+				n.health(health(!s.seen))
+				after := l.LogInfo().Last
+				snap := l.Snapshot()
+				var gone []string
+				for _, rec := range records(t, l, after) {
+					gone = append(gone, rec.Gone...)
+				}
+				if !slices.Equal(snap.Unseen, s.unseen) || !slices.Equal(gone, s.gone) {
+					t.Errorf("%s: unseen %q, gone %q; want %q and %q", s.what, snap.Unseen, gone, s.unseen, s.gone)
+				}
+			}
+		})
+	}
+}

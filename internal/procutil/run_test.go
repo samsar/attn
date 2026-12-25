@@ -194,6 +194,23 @@ func TestRunExitError(t *testing.T) {
 	}
 }
 
+// Joined, a command's stderr comes with its stdout, in the order it wrote them,
+// under the one cap.
+func TestRunJoined(t *testing.T) {
+	c := fake(t, "fail")
+	c.Joined = true
+	_, err := Run(t.Context(), c)
+	exitErr, ok := errors.AsType[*ExitError](err)
+	if want := "{\"is_error\":true}\x1b[31mboom\x1b[0m\nsecond line"; !ok || string(exitErr.Stdout) != want || exitErr.Stderr != "" || exitErr.Tail != "" {
+		t.Errorf("err = %#v, want stdout %q", err, want)
+	}
+	c = fake(t, "verbose")
+	c.Joined, c.MaxStdout = true, 1<<10
+	if _, err := Run(t.Context(), c); !errors.Is(err, ErrOutputTooLarge) {
+		t.Errorf("past the cap: %v", err)
+	}
+}
+
 // A command that says why last, after more than the head holds, keeps it
 // in Tail: its last 4 KiB, cut on a rune.
 func TestRunExitErrorTail(t *testing.T) {

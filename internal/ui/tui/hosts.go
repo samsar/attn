@@ -389,7 +389,7 @@ func (m Model) hostProblems(h model.Host) []problem {
 		out = append(out, problem{"not reached yet", "not reached yet", merelySo})
 	}
 	for _, hh := range h.Harnesses {
-		if signedOut(hh) {
+		if signedOut(hh) && !h.LeavesSignIn(hh) {
 			out = append(out, problem{hh.ID + " not signed in", model.HarnessWord(hh.ID) + " isn't signed in there", toFix})
 		}
 	}
@@ -1137,7 +1137,7 @@ func (m Model) hostFixes(h model.Host) []string {
 		fixes = append(fixes, "attn doctor --host "+h.Name)
 	}
 	for _, hh := range h.Harnesses {
-		if !signedOut(hh) || !signsIn(h, hh.ID) {
+		if !signedOut(hh) || h.LeavesSignIn(hh) || !signsIn(h, hh.ID) {
 			continue
 		}
 		fix := model.SignInCommand(h.Name, hh.ID)

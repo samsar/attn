@@ -203,7 +203,7 @@ func (a *Adapter) RefreshUsage(ctx context.Context) error {
 	}
 	u, err := harness.Usage{}, errNoCodex
 	if path := a.Path(); path != "" {
-		u, err = a.read.AskUsage(ctx, path, a.cfg.Env)
+		u, err = a.read.AskUsage(ctx, path, a.env())
 	}
 	if err != nil {
 		return err

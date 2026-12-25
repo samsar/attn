@@ -330,8 +330,7 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 // startHarnesses are the ids of the harnesses the picker offers on host, those
 // attn only watches (model.HarnessFacts.Watched) not among them: this Mac's from
 // the daemon's status, a host's from its node's handshake, one it lacks among
-// them (harnessThere) but none that attn starts on this Mac alone; Claude alone
-// where neither says.
+// them (harnessThere); Claude alone where neither says.
 func (m Model) startHarnesses(host string) []string {
 	var ids []string
 	if host == model.HostLocal {

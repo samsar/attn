@@ -87,17 +87,35 @@ func (n *Node) login(ctx context.Context) ([]string, error) {
 			h.Login(n.completed(w.h.ID(), env))
 		}
 	}
+	n.loginRead.Store(true)
 	return env, nil
 }
 
+// inLogin has a served node's harnesses told where the login shell puts them, if
+// none has been yet: one that just started may have a reply to see to before
+// anything else reads that. A shell that can't be read leaves the harness to say
+// what it lacks.
+func (n *Node) inLogin(ctx context.Context) {
+	if n.served == nil || n.loginRead.Load() {
+		return
+	}
+	if _, err := n.login(ctx); err != nil {
+		n.log.Warn("can't read the login shell's environment to ask about a harness's queue in", "err", err)
+	}
+}
+
 // putHooks puts attn's hooks in spec's harness for its run, where spec says
-// to and they aren't in it.
+// to and they aren't in it. One the harness refuses for anything but the want of
+// them leaves its hooks as they were.
 func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
 	if !spec.Hooks || n.served == nil || n.served.PutHooks == nil {
 		return nil
 	}
 	if h, ok := part[harness.Hooked](n, spec.Harness); !ok || h.HooksInstalled() {
 		return nil
+	}
+	if _, err := n.runSpec(spec); err != nil && !errors.Is(err, node.ErrNoHooks) {
+		return err
 	}
 	if err := n.served.PutHooks(ctx, spec.Harness, spec.Env); err != nil {
 		return fmt.Errorf("%w: %w", node.ErrCantStart, err)
@@ -141,6 +159,50 @@ func (n *Node) LookAtSignIn() {
 	}
 }
 
+// AskSignIn has a served node ask harness id for its sign-in now, and returns
+// once its health has the answer, which stands for unknown where attn can't read
+// it.
+func (n *Node) AskSignIn(ctx context.Context, id string) error {
+	w := n.watchOf(id)
+	if w == nil || n.served == nil || w.authed == nil && w.connected == nil {
+		return fmt.Errorf("%w: %q", node.ErrNoHarness, id)
+	}
+	answered := make(chan struct{})
+	n.mu.Lock()
+	w.signInAsks = append(w.signInAsks, answered)
+	n.mu.Unlock()
+	signal(w.signIn)
+	select {
+	case <-answered:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("ask whether %s is signed in: %w", w.h.Name(), ctx.Err())
+	}
+}
+
+// signedOut is node.ErrSignedOut where harness id says it isn't signed in: asked
+// again where it said so last, as you may have signed it in since. One that
+// can't tell isn't out.
+func (n *Node) signedOut(ctx context.Context, id string) error {
+	w := n.watchOf(id)
+	out := func() bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		said := w.health.SignedIn
+		return said != nil && !*said
+	}
+	if w == nil || !out() {
+		return nil
+	}
+	if err := n.AskSignIn(ctx, id); err != nil {
+		return err
+	}
+	if out() {
+		return node.ErrSignedOut
+	}
+	return nil
+}
+
 // watchSignIns asks each harness for its sign-in until ctx ends, each on its
 // own, so that a slow one holds up no other's.
 func (n *Node) watchSignIns(ctx context.Context) {
@@ -163,6 +225,10 @@ func (n *Node) watchSignIn(ctx context.Context, w *watch) {
 		case <-w.signIn: // answered by the read below
 		default:
 		}
+		n.mu.Lock()
+		asks := w.signInAsks
+		w.signInAsks = nil
+		n.mu.Unlock()
 		asking, cut := context.WithCancel(ctx)
 		w.cutCheck.Store(&cut)
 		ended = w.signInEnded.Swap(false) || ended
@@ -183,7 +249,13 @@ func (n *Node) watchSignIn(ctx context.Context, w *watch) {
 			// It told nothing of the sign-in that ended: asked again at once,
 			// whether or not w.signIn still says to.
 			why = harness.AskedFor
+			n.mu.Lock()
+			w.signInAsks = append(w.signInAsks, asks...)
+			n.mu.Unlock()
 			continue
+		}
+		for _, answered := range asks {
+			close(answered)
 		}
 		ended = false
 		select {

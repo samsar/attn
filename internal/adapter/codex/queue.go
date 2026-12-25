@@ -97,12 +97,15 @@ func (a *Adapter) Dequeue(ctx context.Context, thread, id string) (bool, error) 
 // which, and decodes from the answer what v names.
 func (a *Adapter) askQueue(ctx context.Context, what string, params, v any) error {
 	path := a.Path()
-	if path == "" {
+	switch {
+	case path == "" && a.cfg.OnHost:
+		return errors.New("there is no codex on the login PATH")
+	case path == "":
 		return errors.New("attn can't find codex: " + howToFind)
 	}
 	b, err := json.Marshal(params)
 	if err != nil {
 		return fmt.Errorf("write what to ask Codex: %w", err)
 	}
-	return a.read.ask(ctx, path, a.cfg.Env, request{method: "thread/queue/" + what, params: string(b), hello: experimental}, v)
+	return a.read.ask(ctx, path, a.env(), request{method: "thread/queue/" + what, params: string(b), hello: experimental}, v)
 }

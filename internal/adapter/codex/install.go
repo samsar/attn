@@ -27,6 +27,9 @@ var Kind = harness.Kind{
 	ID:    ID,
 	Env:   harness.Env{Places: []string{homeEnv}, Session: func(name string) bool { return slices.Contains(sessionEnv, name) }},
 	Hooks: hooksFile{},
+	// A host has no browser for Codex to open, nor a way back to it from yours.
+	SignIn: harness.SignIn{Args: []string{"login", "--device-auth"}, Check: AuthOf, Cant: NoHome},
+	Shares: Shares,
 }
 
 // How long Codex waits for one of attn's hooks, in seconds, though attn's
@@ -102,14 +105,26 @@ func InstalledHooks(home string) ([]string, error) {
 func (hooksFile) Path(in string) string { return in }
 
 func (hooksFile) Put(s harness.Site) (harness.Edit, error) {
-	if _, err := os.Stat(filepath.Dir(s.In)); errors.Is(err, fs.ErrNotExist) {
-		return harness.Edit{}, fmt.Errorf("%w at %s: run codex once, then attn install hooks again", ErrNoHome, filepath.Dir(s.In))
+	home := filepath.Dir(s.In)
+	if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) {
+		switch {
+		case s.MakesHome:
+			if err := os.Mkdir(home, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return harness.Edit{}, fmt.Errorf("make Codex's home: %w", err)
+			}
+		case s.OnHost:
+			return harness.Edit{NoHome: true}, nil
+		default:
+			return harness.Edit{}, fmt.Errorf("%w at %s: run codex once, then attn install hooks again", ErrNoHome, home)
+		}
 	}
 	hooks := Hooks(s.Attn)
 	e, err := hookfile.PutInPlace(s, hooks, IsHookCommand)
 	switch {
 	case err != nil:
 		return harness.Edit{}, fmt.Errorf("%s: %w", s.In, err)
+	case e.Theirs:
+		return e, nil
 	case !e.Changed:
 		e.Did = "hooks already installed in " + s.In
 		return e, nil
@@ -144,3 +159,7 @@ var ErrNoHome = errors.New("no Codex home")
 
 // Trust is what you do before Codex runs attn's hooks.
 const Trust = "run codex, then /hooks, and trust attn's"
+
+// TrustThere is what you do on a host, where an agent attn starts asks it as it
+// opens.
+const TrustThere = "trust them as a Codex agent opens there, or in its /hooks"

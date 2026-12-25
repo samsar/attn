@@ -115,7 +115,8 @@ func checkNodeHome(h home.Home, goos string) error {
 // shell, how long it took, and its environment and PATH (else why not),
 // with this process's own PATH beside; the machine; each tmux on the
 // login PATH; Claude, where it is, its version and sign-in; its settings;
-// git; free space in the home; how systemd keeps the node; OpenCode.
+// git; free space in the home; how systemd keeps the node; OpenCode; and
+// Codex, where it is asked of.
 type hostLook struct {
 	host, shell, userHome string
 	env                   []string
@@ -139,6 +140,7 @@ type hostLook struct {
 	gitErr   error
 	keeping  daemon.Keeping
 	opencode openCodeLook
+	codex    codexLook
 	// with are the harnesses it was asked of beside those a doctor always says
 	// (hostinstall.OwnFields), and others those of them attn has no checks for.
 	with   []string

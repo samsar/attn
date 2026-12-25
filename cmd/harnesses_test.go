@@ -15,6 +15,7 @@ import (
 
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
@@ -348,13 +349,15 @@ func TestDaemonHarnesses(t *testing.T) {
 	}
 }
 
-// A host's node runs OpenCode beside Claude where attn installed itself,
-// whose plugin runs the attn there, and Claude alone anywhere else.
+// A host's node runs OpenCode and Codex beside Claude where attn installed
+// itself, whose hooks run the attn there, and Claude alone anywhere else.
 func TestHostHarnesses(t *testing.T) {
 	for _, installed := range []bool{true, false} {
 		reg := hostHarnesses(config.Harnesses{}, func(string) string { return "" }, home.Home{Path: t.TempDir()}, t.TempDir(), &hostNode{installed: installed}, slog.New(slog.DiscardHandler))
-		if _, runs := reg.Get(opencode.ID); runs != installed {
-			t.Errorf("installed %v: runs OpenCode %v", installed, runs)
+		for _, id := range []string{opencode.ID, codex.ID} {
+			if _, runs := reg.Get(id); runs != installed {
+				t.Errorf("installed %v: runs %s %v", installed, id, runs)
+			}
 		}
 		if _, runs := reg.Get(claude.ID); !runs {
 			t.Errorf("installed %v: doesn't run Claude", installed)

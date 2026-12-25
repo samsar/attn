@@ -34,12 +34,12 @@ func queueFixture(t *testing.T, change func(*node.Run)) (*fixture, node.Run) {
 	return f, r
 }
 
-// endedOn is a snapshot of runs in which the reply with text, put on the queue at
-// at, ended so; one taken, a second later.
-func endedOn(text string, at time.Time, how node.ReplyOutcome, runs ...node.Run) node.Snapshot {
-	end := node.ReplyEnd{Hash: model.PromptHash(text), At: at, How: how}
+// endedOn is a snapshot of runs in which the reply sent under id ended so; one
+// taken, at at.
+func endedOn(id string, at time.Time, how node.ReplyOutcome, runs ...node.Run) node.Snapshot {
+	end := node.ReplyEnd{ID: id, How: how}
 	if how == node.ReplyTaken {
-		end.TakenAt = at.Add(time.Second)
+		end.TakenAt = at
 	}
 	return node.Snapshot{Runs: runs, Health: codexObserved, Replies: map[string][]node.ReplyEnd{queueRun: {end}}}
 }
@@ -73,6 +73,8 @@ func TestQueuedReplyEnds(t *testing.T) {
 		event string
 	}{
 		{node.ReplyTaken, model.OperationDelivered, "", "Codex took your reply"},
+		{node.ReplyUnsent, model.OperationFailed, "attn couldn't put it on Codex's queue, so it was never sent: send it again",
+			"your reply wasn't delivered: attn couldn't put it on Codex's queue, so it was never sent: send it again"},
 		{node.ReplyNotTaken, model.OperationFailed, "Codex didn't take it within 30s, so attn took it back",
 			"your reply wasn't delivered: Codex didn't take it within 30s, so attn took it back"},
 		{node.ReplyPassed, model.OperationFailed, "Codex took another prompt first, so attn took it back",
@@ -90,13 +92,12 @@ func TestQueuedReplyEnds(t *testing.T) {
 		if err != nil || sent.State != model.OperationSent || !sent.Deadline.After(t0.Add(node.QueueWait+time.Minute)) {
 			t.Fatalf("queued: %+v, %v", sent, err)
 		}
-		// Neither an earlier one with its words, nor another's, says anything of it.
-		f.Apply(endedOn("yes", t0, node.ReplyTaken, r), t0.Add(3*time.Second))
-		f.Apply(endedOn("no", t0.Add(4*time.Second), node.ReplyTaken, r), t0.Add(4*time.Second))
+		// Another's end says nothing of it, whenever that was.
+		f.Apply(endedOn("o-0123456789ab", t0.Add(3*time.Second), node.ReplyTaken, r), t0.Add(4*time.Second))
 		if op, _ := f.Operation(b.Op.ID); op.State != model.OperationSent {
 			t.Errorf("%s: after another's end: %+v", tt.how, op)
 		}
-		f.Apply(endedOn("yes", t0.Add(time.Second), tt.how, r), t0.Add(40*time.Second))
+		f.Apply(endedOn(b.Op.ID, t0.Add(2*time.Second), tt.how, r), t0.Add(40*time.Second))
 		ended := t0.Add(40 * time.Second)
 		if tt.how == node.ReplyTaken {
 			ended = t0.Add(2 * time.Second)
@@ -176,7 +177,7 @@ func TestQueuedReplyAcrossARestart(t *testing.T) {
 			t.Fatalf("taken up %v on: %+v, %v", later, op, err)
 		}
 	}
-	f.Apply(endedOn("yes", t0.Add(time.Second), node.ReplyTaken, r), f.began)
+	f.Apply(endedOn(b.Op.ID, t0.Add(2*time.Second), node.ReplyTaken, r), f.began)
 	if op, err := f.Operation(b.Op.ID); err != nil || op.State != model.OperationDelivered {
 		t.Errorf("%+v, %v; want it delivered", op, err)
 	}
@@ -309,7 +310,7 @@ func TestRestartSavesThroughTheQueue(t *testing.T) {
 	f.SaveTyped(op.ID, nil, t0.Add(3*time.Second))
 	f.noStep("nobody took it yet")
 
-	taken := endedOn(save.Save.Text, t0.Add(2*time.Second), node.ReplyTaken)
+	taken := endedOn(save.Save.Op.ID, t0.Add(3*time.Second), node.ReplyTaken)
 	taken.Health = health
 	r.Activity, r.Because = model.ActivityRunning, ""
 	taken.Runs = []node.Run{r}
@@ -350,13 +351,13 @@ func TestRestartWaitsForTheSavesOwnTurn(t *testing.T) {
 		// attn's hook tells of the turn's end, and Codex writes it down after.
 		r.Activity, r.Because, r.ChangedAt = model.ActivityNeedsYou, model.BecauseTurnDone, ms(0)
 		look(ms(1), nil)
-		text := f.step().Save.Text
+		save := f.step().Save.Op.ID
 		f.SaveTyped(op.ID, nil, ms(300))
 		r.ChangedAt = ms(5)
 		if tt.then != nil {
 			tt.then(&r)
 		}
-		taken := map[string][]node.ReplyEnd{queueRun: {{Hash: model.PromptHash(text), At: ms(2), How: node.ReplyTaken, TakenAt: ms(800)}}}
+		taken := map[string][]node.ReplyEnd{queueRun: {{ID: save, How: node.ReplyTaken, TakenAt: ms(800)}}}
 		look(ms(810), taken)
 		f.noStep(tt.name + ": the save's turn has just begun")
 		if a := f.agent(queueRun); a.Restart == nil || a.Restart.Waits != waitsSaved {
@@ -396,10 +397,10 @@ func TestRestartWhoseSaveCodexDoesntTake(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := f.step().Save.Text
+		save := f.step().Save.Op.ID
 		f.SaveTyped(op.ID, tt.typed, t0.Add(3*time.Second))
 		if tt.how != "" {
-			s := endedOn(text, t0.Add(2*time.Second), tt.how, r)
+			s := endedOn(save, t0.Add(3*time.Second), tt.how, r)
 			s.Health = newerCodex(model.Hooks{Installed: true})
 			f.Apply(s, t0.Add(40*time.Second))
 		}

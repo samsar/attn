@@ -216,12 +216,13 @@ node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
 It asks to put attn's hooks in Claude's settings there, and attn's plugin
-in OpenCode where that is there and on in config.yaml here, so each
-agent's turn reaches the board at once (--hooks answers yes; with no
-terminal the answer is no); attn host remove takes out exactly what it
-put in. Last, it says what the host has for agents, as attn doctor --host
-does. Nothing of attn's goes outside ~/.attn there but lingering, the
-hooks and the plugin, if you say so. Run again, it puts right what it
+in OpenCode and its hooks in Codex where each is there and on in
+config.yaml here, so each agent's turn reaches the board at once (--hooks
+answers yes; with no terminal the answer is no); attn host remove takes
+out exactly what it put in. Codex runs them once you trust them, which an
+agent asks as it opens there. Last, it says what the host has for agents,
+as attn doctor --host does. Nothing of attn's goes outside ~/.attn there
+but lingering, the hooks and the plugin, if you say so. Run again, it puts right what it
 finds wrong: for a host config.yaml names, its name alone will do (attn
 host add <name> --hooks).
 
@@ -256,7 +257,7 @@ the provider's way in.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking")
 	cmd.Flags().BoolVar(&force, "force", false, "move the host onto the machine though ssh: doesn't resolve to it")
 	keys.flags(cmd)
 	return cmd
@@ -291,7 +292,7 @@ and --replace-host-key do.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking")
 	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
 	keys.flags(cmd)
 	return cmd
@@ -701,13 +702,13 @@ func hostDoctor(ctx context.Context, side hostSide, with []string) []finding {
 var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
 
 // putHooks has attn's hooks put in the harness attn always runs there
-// (Claude), and in each other that is there, that config.yaml turns on here
-// and attn starts, where you say so: a terminal asks once for all (--hooks
-// answers yes; without one the answer is no), unless Claude's are there
-// already, attn's or someone else's, which an add again puts right without
-// asking. A yes to Claude's alone, before another harness was there, is none to
-// that one's: its first start there asks. The answer is recorded there; a
-// failure leaves the add going on without them, saying so.
+// (Claude), and in each other that is there and that config.yaml turns on here,
+// where you say so: a terminal asks once for all (--hooks answers yes; without
+// one the answer is no), unless Claude's are there already, attn's or someone
+// else's, which an add again puts right without asking. A yes to Claude's alone,
+// before another harness was there, is none to that one's: its first start there
+// asks. The answer is recorded there; a failure leaves the add going on without
+// them, saying so.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
 	var rec hostinstall.Record
 	if probe.Record != nil {
@@ -759,14 +760,32 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 		p.say("attn's hooks taken out of %s", hooked.Path)
 	}
 	for _, k := range others {
-		switch one := hooked.Of(k.ID); {
-		case one == nil:
-		case model.HarnessFactsOf(k.ID).Plugin && one.Hooks == hostinstall.HooksTheirs:
-			p.say("%s holds a plugin this attn didn't write, which attn left alone", one.Path)
-		case one.Changed:
-			p.say("attn's %s put in %s, at %s", model.HarnessFactsOf(k.ID).HooksWord(), model.HarnessWord(k.ID), one.Path)
+		if words := hookedWords(k.ID, hooked.Of(k.ID)); words != "" {
+			p.say("%s", words)
 		}
 	}
+}
+
+// hookedWords says what putting attn's hooks in harness id on a host came to,
+// one being its part of the answer, nil where it isn't there; "" where that
+// changed nothing.
+func hookedWords(id string, one *hostinstall.Hooked) string {
+	facts, name := model.HarnessFactsOf(id), model.HarnessWord(id)
+	switch {
+	case one == nil:
+		return ""
+	case facts.Plugin && one.Hooks == hostinstall.HooksTheirs:
+		return one.Path + " holds a plugin this attn didn't write, which attn left alone"
+	case one.Hooks == hostinstall.HooksOff:
+		return fmt.Sprintf("%s has no home there yet: attn's %s go in as an agent starts", name, facts.HooksWord())
+	case !one.Changed:
+		return ""
+	}
+	words := fmt.Sprintf("attn's %s put in %s, at %s", facts.HooksWord(), name, one.Path)
+	if facts.HooksTrusted {
+		words += "; it runs them once you trust them, which an agent asks as it opens there"
+	}
+	return words
 }
 
 // askedToo are the harnesses of on that stand says are there, beside those

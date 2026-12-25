@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,7 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/adaptertest"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
@@ -130,7 +135,7 @@ func TestSignInHere(t *testing.T) {
 	signIn := func(want int) {
 		t.Helper()
 		var out, errs bytes.Buffer
-		if got := codeOf(signInHere(t.Context(), deps{stdin: strings.NewReader(""), stdout: &out, stderr: &errs}, h, k)); got != want {
+		if got := codeOf(signInHere(t.Context(), deps{stdin: strings.NewReader(""), stdout: &out, stderr: &errs}, h, k, false)); got != want {
 			t.Errorf("exit %d, want %d: %s", got, want, errs.String())
 		}
 		if out.String() != adaptertest.Account+"\n" {
@@ -202,14 +207,14 @@ func TestSignInHereRunsNothing(t *testing.T) {
 	defer cancel()
 	left := k
 	left.SignIn.Env = func(_ context.Context, q harness.Asking) []string { cancel(); return q.Env }
-	if got := codeOf(signInHere(ctx, d, h, left)); got != exitInterrupted {
+	if got := codeOf(signInHere(ctx, d, h, left, false)); got != exitInterrupted {
 		t.Errorf("left as it was asked: exit %d", got)
 	}
 	if err := os.Remove(filepath.Join(bin, adaptertest.Command)); err != nil {
 		t.Fatal(err)
 	}
 	const missing = "third-cli isn't on the login PATH here: install third"
-	if err := signInHere(t.Context(), d, h, k); err == nil || err.Error() != missing {
+	if err := signInHere(t.Context(), d, h, k, false); err == nil || err.Error() != missing {
 		t.Errorf("not there: %v, want %q", err, missing)
 	}
 	if ran, err := os.ReadFile(filepath.Join(thirdHome, adaptertest.Ran)); err == nil {
@@ -257,5 +262,141 @@ func TestTheDoctorsAskEachOnItsOwn(t *testing.T) {
 	l := lookAtHost(t.Context(), home.Home{Path: t.TempDir()}, "box", []string{adaptertest.ID})
 	if l.authErr != nil || !l.auth.SignedIn || len(l.others) != 1 || !reflect.DeepEqual(l.others[0].SignedIn, new(false)) {
 		t.Errorf("on a host: claude %+v (%v), others %+v", l.auth, l.authErr, l.others)
+	}
+}
+
+// Codex ends the sign-in it has as it begins another, so attn node sign-in asks
+// first where Codex is signed in, or doesn't say, and begins none unless you say
+// yes, nor where it needs none; signed out, it asks nothing. Wanted only if it is
+// needed, it asks nothing of one that says it isn't, says so and begins none; one
+// that doesn't say is asked about all the same. It says nothing of what Codex
+// answers with.
+func TestCodexsSignInAsksFirst(t *testing.T) {
+	const begun, planted = "codex begins its sign-in", "PLANTED"
+	k, _ := adapter.Kinds.Get(codex.ID)
+	for _, tt := range []struct {
+		name, status string
+		exit         int
+		needs        bool
+		answer       string
+		code         int
+		says         string
+		begins       bool
+		ifNeeded     bool
+	}{
+		{"signed out", "Not logged in", 1, true, "", 0, "", true, false},
+		{"signed in, yes", "Logged in using ChatGPT", 0, true, "y\n", 0, "Codex is signed in (chatgpt) here, and a new sign-in ends that one as it begins, even if you then leave it. Go on? [y/N] ", true, false},
+		{"signed in, no", "Logged in using an API key - sk-" + planted, 0, true, "n\n", exitUnchanged, "Codex is signed in (api-key) here, and", false, false},
+		{"signed in, no answer", "Logged in using ChatGPT", 0, true, "y", exitUnchanged, "Codex is signed in (chatgpt) here, and", false, false},
+		{"another provider, no", "Not logged in", 1, false, "n\n", exitUnchanged, "Codex uses another provider here, and needs no sign-in. Sign in all the same? [y/N] ", false, false},
+		{"another provider, yes", "Not logged in", 1, false, "y\n", 0, "Codex uses another provider here, and needs no sign-in. Sign in all the same? [y/N] ", true, false},
+		{"it doesn't say, no", "Error loading configuration: " + planted, 1, true, "\n", exitUnchanged,
+			"attn can't tell whether Codex is signed in here (codex login status exited with status 1), and a new sign-in ends any it has as it begins,", false, false},
+		{"it doesn't say, yes", "Error loading configuration: " + planted, 1, true, "yes\n", 0, "attn can't tell whether Codex is signed in here", true, false},
+		{"needed, signed out", "Not logged in", 1, true, "", 0, "", true, true},
+		{"not needed", "Logged in using ChatGPT", 0, true, "y\n", exitNotNeeded, "Codex is signed in (chatgpt) here.\n", false, true},
+		{"not needed, by another provider", "Not logged in", 1, false, "y\n", exitNotNeeded, "Codex uses another provider here, and needs no sign-in.\n", false, true},
+		{"it doesn't say whether it's needed", "Error loading configuration: " + planted, 1, true, "n\n", exitUnchanged, "attn can't tell whether Codex is signed in here", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bin, _ := loginShellIn(t)
+			t.Setenv("CODEX_HOME", t.TempDir())
+			script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+"login status") echo '%s' >&2; exit %d ;;
+app-server) read -r l; echo '{"id":1,"result":{}}'; read -r l; read -r l; echo '{"id":2,"result":{"requiresOpenaiAuth":%t}}'; read -r l ;;
+"login --device-auth") echo '%s' ;;
+*) exit 9 ;;
+esac
+`, tt.status, tt.exit, tt.needs, begun)
+			if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var out, errs bytes.Buffer
+			err := signInHere(t.Context(), deps{stdin: strings.NewReader(tt.answer), stdout: &out, stderr: &errs}, home.Home{Path: t.TempDir()}, k, tt.ifNeeded)
+			asks := tt.says != "" && tt.code != exitNotNeeded
+			if got := codeOf(err); got != tt.code || !strings.HasPrefix(out.String(), tt.says) || strings.Contains(out.String(), "[y/N]") != asks ||
+				strings.Contains(out.String(), begun) != tt.begins || strings.Contains(out.String(), "Nothing changed.") != (tt.code == exitUnchanged) || !asks && tt.says != "" && out.String() != tt.says || strings.Contains(out.String()+errs.String(), planted) {
+				t.Errorf("exit %d (%v), want %d; printed %q, %q", got, err, tt.code, out.String(), errs.String())
+			}
+		})
+	}
+}
+
+// Claude's sign-in, which ends none, is never asked about: wanted only if it is
+// needed, it begins unless Claude says it is signed in.
+func TestClaudesSignInIfNeeded(t *testing.T) {
+	const begun = "claude begins its sign-in\n"
+	k, _ := adapter.Kinds.Get(model.HarnessClaude)
+	for name, tt := range map[string]struct {
+		status   string
+		ifNeeded bool
+		code     int
+		prints   string
+	}{
+		"signed in":              {`{"loggedIn": true, "authMethod": "claude.ai"}`, true, exitNotNeeded, "Claude is signed in (claude.ai) here.\n"},
+		"signed out":             {`{"loggedIn": false, "authMethod": "none"}`, true, 0, begun},
+		"it doesn't say":         {`{}`, true, 0, begun},
+		"signed in, and wanted":  {`{"loggedIn": true, "authMethod": "claude.ai"}`, false, 0, begun},
+		"signed out, and wanted": {`{"loggedIn": false, "authMethod": "none"}`, false, 0, begun},
+	} {
+		bin, _ := loginShellIn(t)
+		script := "#!/bin/sh\nif [ \"$2\" = status ]; then echo '" + tt.status + "'; else printf '" + strings.TrimSpace(begun) + "\\n'; fi\n"
+		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var out, errs bytes.Buffer
+		err := signInHere(t.Context(), deps{stdin: strings.NewReader(""), stdout: &out, stderr: &errs}, home.Home{Path: t.TempDir()}, k, tt.ifNeeded)
+		if got := codeOf(err); got != tt.code || out.String() != tt.prints {
+			t.Errorf("%s: exit %d (%v), printed %q; want %d, %q", name, got, err, out.String(), tt.code, tt.prints)
+		}
+	}
+}
+
+// A question left with a ctrl+c begins no sign-in, though nothing was typed.
+func TestCodexsSignInLeftAsItAsks(t *testing.T) {
+	bin, _ := loginShellIn(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	ran := filepath.Join(bin, "ran")
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n[ \"$2\" = status ] || echo ran >"+ran+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := adapter.Kinds.Get(codex.ID)
+	stdin, typed := io.Pipe()
+	defer typed.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	out := &log{}
+	go func() {
+		for !strings.Contains(out.String(), "[y/N]") {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+	err := signInHere(ctx, deps{stdin: stdin, stdout: out, stderr: out}, home.Home{Path: t.TempDir()}, k, false)
+	if got := codeOf(err); got != exitUnchanged {
+		t.Errorf("exit %d (%v): %s", got, err, out)
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Codex's sign-in ran: %v", err)
+	}
+}
+
+// A Codex whose home the login shell names wrongly can't sign in, nor say
+// whether it is: attn says what is wrong, asking nothing.
+func TestCodexsSignInWithoutItsHome(t *testing.T) {
+	bin, _ := loginShellIn(t)
+	gone, ran := filepath.Join(t.TempDir(), "gone"), filepath.Join(bin, "ran")
+	t.Setenv("CODEX_HOME", gone)
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho ran >"+ran+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := adapter.Kinds.Get(codex.ID)
+	var out bytes.Buffer
+	err := signInHere(t.Context(), deps{stdin: strings.NewReader("y\n"), stdout: &out, stderr: &out}, home.Home{Path: t.TempDir()}, k, false)
+	if err == nil || err.Error() != codex.NoHome([]string{"CODEX_HOME=" + gone}) || out.Len() != 0 {
+		t.Errorf("%v, printed %q", err, out.String())
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Codex ran: %v", err)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -121,8 +120,8 @@ func (n *Node) begunBy(program tree) (begun []tree, unread []int, err error) {
 }
 
 // endsWithRun reports whether p, begun under a run, is ended with it: not one of
-// servers, nor another server that sessions share, as its harness says, which one
-// begun there may have started, nor this node. The error is why p's command line,
+// servers, nor another server that sessions share (Options.Shares), which one begun
+// there may have started, nor this node. The error is why p's command line,
 // which tells, can't be read.
 func (n *Node) endsWithRun(p platform.Proc, servers []tree) (bool, error) {
 	if p.Dead || p.PID == os.Getpid() || slices.ContainsFunc(servers, func(t tree) bool { return t.near(p) }) {
@@ -135,10 +134,7 @@ func (n *Node) endsWithRun(p platform.Proc, servers []tree) (bool, error) {
 	case err != nil && !errors.Is(err, platform.ErrArgsOverwritten):
 		return false, err
 	}
-	return !slices.ContainsFunc(n.watches, func(w *watch) bool {
-		s, ok := w.h.(harness.Shares)
-		return ok && s.Shares(argv)
-	}), nil
+	return n.shares == nil || !n.shares(argv), nil
 }
 
 // sharedServers are the processes that ran, at the last look, the sessions that

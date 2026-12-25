@@ -172,6 +172,9 @@ type HostHarness struct {
 	// HooksWaiting is what you do before the harness runs attn's hooks, which
 	// are in it (Hooks is false until then); "" for any other.
 	HooksWaiting string `json:"hooks_waiting,omitempty"`
+	// HooksUnsure is why nothing tells that the harness runs attn's hooks, which
+	// are in it (Hooks is false then too); "" for any other.
+	HooksUnsure string `json:"hooks_unsure,omitempty"`
 }
 
 // HostAccounts is the accounts a harness on a host has connected: how many,
@@ -497,6 +500,8 @@ func (h Host) HooksWords(hh HostHarness) string {
 	switch {
 	case hh.HooksWaiting != "" && !hh.Hooks:
 		return HooksWaitingWords(hh.ID, hh.HooksWaiting)
+	case hh.HooksUnsure != "" && !hh.Hooks:
+		return what + " there, but " + hh.HooksUnsure
 	case facts.HooksHeld != "" && !hh.Hooks:
 		return HooksHeldWords(hh.ID)
 	case facts.Polled && facts.Plugin && !hh.Hooks && h.Kind == HostKindLocal:
@@ -505,6 +510,8 @@ func (h Host) HooksWords(hh HostHarness) string {
 		return what + " there"
 	case facts.Polled && h.Kind == HostKindLocal:
 		return what + " not there: attn install hooks puts them there"
+	case facts.HooksTrusted:
+		return what + " go in as an agent starts"
 	case facts.Polled && h.Kind == HostKindExec:
 		return what + " not there: attn install hooks, run there in its node's home, puts them there"
 	case facts.Polled:
@@ -526,11 +533,12 @@ func HooksWaitingWords(id, waiting string) string {
 	return "attn's hooks in it wait for you: " + waiting
 }
 
-// LacksHooks reports whether a start of the harness there needs attn's hooks
-// put in it first, as one whose agents report by them alone does. Hooks that
-// wait for you are in it.
+// LacksHooks reports whether a start of the harness there puts attn's hooks in
+// it first: they aren't in it, and its agents report by them alone, or it asks
+// you to trust them as an agent opens. Hooks that wait for you are in it.
 func (hh HostHarness) LacksHooks() bool {
-	return !HarnessFactsOf(hh.ID).Polled && !hh.Missing && !hh.Hooks && hh.HooksWaiting == ""
+	facts := HarnessFactsOf(hh.ID)
+	return (!facts.Polled || facts.HooksTrusted) && !hh.Missing && !hh.Hooks && hh.HooksWaiting == "" && hh.HooksUnsure == ""
 }
 
 // MissingWords says the harness isn't installed on host, and where it says how
@@ -603,25 +611,36 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 
 // HarnessFinding is hh, a harness on h, as attn's doctors say it: its version
 // and sign-in or accounts, and whether attn's hooks run there. One that needs
-// a sign-in and has none fails, and hooks that wait for you warn, as none does
-// where attn puts them in only at attn host add; a harness that isn't there,
-// has no account or gets its hooks as an agent starts is nothing to fix.
+// a sign-in and has none fails, or warns where attn leaves its sign-in to you
+// (SignInEnds) and another harness there can run; hooks that wait for you, or
+// may not run, warn, as none does where attn puts them in only at attn host
+// add; a harness that isn't there, has no account or gets its hooks as an agent
+// starts is nothing to fix.
 func (h Host) HarnessFinding(hh HostHarness) Finding {
 	text, verdict, facts := hh.Words(h.Name), VerdictPass, HarnessFactsOf(hh.ID)
 	if !hh.Missing {
 		text += " · " + h.HooksWords(hh)
-		if !hh.Hooks && (facts.Polled || hh.HooksWaiting != "") {
+		if atAdd := facts.Polled && !facts.HooksTrusted; !hh.Hooks && (atAdd || hh.HooksWaiting != "" || hh.HooksUnsure != "") {
 			verdict = VerdictWarn
 		}
 	}
 	switch {
 	case !hh.NoModel():
-	case facts.Accounts:
+	case facts.Accounts, h.LeavesSignIn(hh):
 		verdict = VerdictWarn
 	default:
 		verdict = VerdictFail
 	}
 	return Finding{verdict, hh.ID, text}
+}
+
+// LeavesSignIn reports whether hh, a harness on h that isn't signed in, may be
+// one you don't use there: attn leaves its sign-in to you (SignInEnds), and
+// another harness there can run.
+func (h Host) LeavesSignIn(hh HostHarness) bool {
+	return HarnessFactsOf(hh.ID).SignInEnds && slices.ContainsFunc(h.Harnesses, func(other HostHarness) bool {
+		return other.ID != hh.ID && !other.Missing && !other.NoModel()
+	})
 }
 
 // reachedBy says how attn reaches h: (ssh dev@box), or its kind.
@@ -631,3 +650,12 @@ func (h Host) reachedBy() string {
 	}
 	return " (" + string(h.Kind) + ")"
 }
+
+// SignInUnchanged is the status attn node sign-in exits with, on a host, where
+// you left it before the harness's own began: any sign-in it has stands.
+const SignInUnchanged = 4
+
+// SignInNotNeeded is the status it exits with where, asked for a sign-in only if
+// one is needed, it began none: the harness says that it is signed in, or needs
+// no sign-in.
+const SignInNotNeeded = 5

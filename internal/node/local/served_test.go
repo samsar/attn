@@ -193,6 +193,7 @@ type connecting struct {
 	mu        sync.Mutex
 	installed bool
 	hooks     bool
+	refuses   error // what Launch refuses for, before it looks at the hooks
 	accounts  harness.Accounts
 	err       error
 	gate      chan struct{}
@@ -207,7 +208,10 @@ func (*connecting) Name() string          { return "OpenCode" }
 func (*connecting) Matches([]string) bool { return false }
 
 func (c *connecting) Launch(node.RunSpec) (harness.Command, error) {
-	if !c.HooksInstalled() {
+	switch {
+	case c.refuses != nil:
+		return harness.Command{}, c.refuses
+	case !c.HooksInstalled():
 		return harness.Command{}, node.ErrNoHooks
 	}
 	return harness.Command{Argv: []string{"/usr/local/bin/opencode"}}, nil
@@ -471,7 +475,8 @@ func TestASlowStartIsRefusedInTime(t *testing.T) {
 
 // A run told to put attn's hooks in its harness first does, where they
 // aren't, in the environment it starts in; any other start of a harness
-// without them is refused, as is one whose hooks can't be put there.
+// without them is refused, as is one whose hooks can't be put there. One the
+// harness refuses for another reason has none put in.
 func TestTheHooksPutInForARun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rt := &fakeRuntime{}
@@ -505,13 +510,18 @@ func TestTheHooksPutInForARun(t *testing.T) {
 			t.Errorf("one that can't be put in: %v, started %d", err, len(rt.created))
 		}
 		putErr = nil
+		oc.refuses, puts = fmt.Errorf("%w: its home moved", node.ErrCantStart), nil
+		if err := start("r-1", true); !errors.Is(err, oc.refuses) || len(puts) != 0 {
+			t.Errorf("refused all the same: %v, put in %d times", err, len(puts))
+		}
+		oc.refuses = nil
 		for _, id := range []string{"r-1", "r-2"} {
 			if err := start(id, true); err != nil {
 				t.Errorf("start %s: %v", id, err)
 			}
 		}
-		if !slices.Equal(puts, []string{model.HarnessOpenCode, model.HarnessOpenCode}) || len(rt.created) != 2 {
-			t.Errorf("put in %q, started %d; want once more, for the first alone", puts, len(rt.created))
+		if !slices.Equal(puts, []string{model.HarnessOpenCode}) || len(rt.created) != 2 {
+			t.Errorf("put in %q, started %d; want once, for the first alone", puts, len(rt.created))
 		}
 	})
 }

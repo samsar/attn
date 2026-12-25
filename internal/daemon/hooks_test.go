@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node/hostinstall"
@@ -542,5 +544,79 @@ func TestRefreshPlugin(t *testing.T) {
 	}
 	if changed, err := refreshPlugin(o.Home, *readRecord(o.Home), opencode.Kind, o.now()); changed || err != nil || !opencode.PluginRuns(config, "/opt/other/attn") {
 		t.Errorf("another attn's: %v, %v", changed, err)
+	}
+}
+
+// codexAt puts Codex on the login shell's PATH of o, which names home as
+// Codex's, "" for none, and returns its hooks' file.
+func codexAt(t *testing.T, o *HooksOptions, home string) string {
+	t.Helper()
+	userHome := filepath.Dir(o.Home.Path)
+	bin := filepath.Join(userHome, "bin")
+	writeFile(t, filepath.Join(bin, "codex"), "")
+	if err := os.Chmod(filepath.Join(bin, "codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	if home != "" {
+		env = append(env, "CODEX_HOME="+home)
+	}
+	o.LoginEnv, o.Harnesses = func(context.Context) ([]string, error) { return env, nil }, []string{codex.ID}
+	return codex.HooksFile(cmp.Or(home, filepath.Join(userHome, ".codex")))
+}
+
+// A Codex that never ran has no home for attn's hooks: attn host add makes none,
+// and records them off; an agent's start, which would make it, does, where it is
+// Codex's default. They come out exactly.
+func TestHooksOfACodexThatNeverRan(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	path := codexAt(t, &o, "")
+	off := hostinstall.Hooked{Path: path, Hooks: hostinstall.HooksOff}
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.Harnesses[codex.ID] != off {
+		t.Errorf("added: %+v, %v", put, err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Codex's home was made: %v", err)
+	}
+	o.starting = true
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.Harnesses[codex.ID] != (hostinstall.Hooked{Changed: true, Path: path, Hooks: hostinstall.HooksAttn}) {
+		t.Errorf("as an agent starts: %+v, %v", put, err)
+	}
+	if events, err := codex.InstalledHooks(filepath.Dir(path)); err != nil || len(events) != len(codex.Hooks("")) {
+		t.Errorf("in it: %v, %v", events, err)
+	}
+	if took, err := UninstallHooks(t.Context(), o); err != nil || took.Harnesses[codex.ID].Hooks != hostinstall.HooksOff || !took.Harnesses[codex.ID].Changed {
+		t.Errorf("taken out: %+v, %v", took, err)
+	}
+	if events, err := codex.InstalledHooks(filepath.Dir(path)); err != nil || len(events) != 0 {
+		t.Errorf("left in it: %v, %v", events, err)
+	}
+
+	gone := filepath.Join(t.TempDir(), "gone")
+	path = codexAt(t, &o, gone)
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.Harnesses[codex.ID] != (hostinstall.Hooked{Path: path, Hooks: hostinstall.HooksOff}) {
+		t.Errorf("a home that is named and isn't there: %+v, %v", put, err)
+	}
+	if _, err := os.Stat(gone); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("it was made: %v", err)
+	}
+}
+
+// A Codex home that moved leaves none of attn's hooks in the old one, which no
+// uninstall would look in any more.
+func TestHooksFollowCodexsHome(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	was, now := t.TempDir(), t.TempDir()
+	const mine = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/true"}]}]}}`
+	writeFile(t, codexAt(t, &o, was), mine)
+	if _, err := InstallHooks(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	path := codexAt(t, &o, now)
+	if put, err := InstallHooks(t.Context(), o); err != nil || put.Harnesses[codex.ID].Path != path || readRecord(o.Home).HooksOf(codex.ID).In != path {
+		t.Errorf("moved: %+v, %v", put, err)
+	}
+	if b, err := os.ReadFile(codex.HooksFile(was)); err != nil || string(b) != mine {
+		t.Errorf("left in the old one: %s, %v", b, err)
 	}
 }

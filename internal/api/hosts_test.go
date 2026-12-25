@@ -397,6 +397,93 @@ func TestLoginsArePublished(t *testing.T) {
 	}
 }
 
+// reasked is a node that counts how often it was asked for a sign-in now, and does
+// says as it is.
+type reasked struct {
+	*fakeNode
+	says func(ctx context.Context, harness string) error
+	asks int
+}
+
+func (r *reasked) AskSignIn(ctx context.Context, harness string) error {
+	r.asks++
+	return r.says(ctx, harness)
+}
+
+// Before attn refuses to start an agent on a host, or to resume one there, for
+// want of a sign-in, it has the host ask the harness again: one you signed in
+// there since starts; one still out, or that can't be asked, is refused. A host
+// that says it is signed in isn't asked.
+func TestSignedInSinceOnAHost(t *testing.T) {
+	box := signedIn(new(true))
+	n := &reasked{fakeNode: newFakeNode()}
+	n.transcripts = present{}
+	f := newFixture(t, func(o *Options) {
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts = true })
+		o.Hosts = boxHosts{local: o.Node, box: n, status: box}
+	})
+	since := func(context.Context, string) error { *box = *signedIn(new(true)); return nil }
+	for i, tt := range []struct {
+		name   string
+		before *bool
+		says   func(context.Context, string) error
+		asks   int
+		starts bool
+	}{
+		{"signed in", new(true), since, 0, true},
+		{"it can't tell", nil, since, 0, true},
+		{"signed in since", new(false), since, 1, true},
+		{"it can't tell any more", new(false), func(context.Context, string) error { *box = *signedIn(nil); return nil }, 1, true},
+		{"still out", new(false), func(context.Context, string) error { return nil }, 1, false},
+		{"it can't be asked", new(false), func(context.Context, string) error { return node.ErrNotAnswering }, 1, false},
+		{"it answers too late", new(false), func(ctx context.Context, _ string) error {
+			if by, ok := ctx.Deadline(); !ok || time.Until(by) > signInAsk {
+				t.Errorf("asked with no end in %v", signInAsk)
+			}
+			return context.DeadlineExceeded
+		}, 1, false},
+	} {
+		*box, n.says, n.asks = *signedIn(tt.before), tt.says, 0
+		had := len(f.node.Starts())
+		rec := f.send(t, http.MethodPost, "/v1/runs", http.Header{"Idempotency-Key": {fmt.Sprintf("k-%d", i)}, "Content-Type": {"application/json"}}, `{"host":"box","dir":"/home/dev/keep"}`)
+		if started := len(f.node.Starts()) > had; (rec.Code == http.StatusCreated) != tt.starts || started != tt.starts || n.asks != tt.asks {
+			t.Errorf("%s: %d %s, asked %d times, want %d", tt.name, rec.Code, rec.Body, n.asks, tt.asks)
+		}
+		if !tt.starts {
+			if p := decode[model.Problem](t, rec, "application/problem+json"); p.Type != problemSignedOut || !strings.Contains(p.Detail, "attn host signin box") {
+				t.Errorf("%s: refused as %s %q", tt.name, p.Type, p.Detail)
+			}
+		}
+	}
+
+	r := onHost("box", "pid:7:7")
+	r.Cwd = "/home/dev/keep"
+	look := func(runs ...node.Run) {
+		f.node.mu.Lock()
+		f.node.snap.Runs, f.node.snap.Hosts = runs, []node.Host{{Name: "box", Answering: true, Harnesses: []string{"claude"}}}
+		f.node.mu.Unlock()
+		f.srv.Sync()
+	}
+	look(r)
+	id := state.AgentID("box", r.Key)
+	if _, err := f.srv.opts.State.Act(id, model.ActionPark, model.ActionRequest{}, "k-park", testNow); err != nil {
+		t.Fatal(err)
+	}
+	look()
+	resume := func(key string) *httptest.ResponseRecorder {
+		return f.send(t, http.MethodPost, "/v1/agents/"+id+"/actions/resume", http.Header{"Idempotency-Key": {key}}, "")
+	}
+	had := len(f.node.Starts())
+	*box, n.says, n.asks = *signedIn(new(false)), func(context.Context, string) error { return nil }, 0
+	if rec := resume("k-out"); rec.Code != http.StatusConflict || n.asks != 1 || len(f.node.Starts()) != had {
+		t.Errorf("resumed, still out: %d %s, asked %d times", rec.Code, rec.Body, n.asks)
+	}
+	n.says = since
+	if rec := resume("k-in"); n.asks != 2 || len(f.node.Starts()) != had+1 {
+		t.Errorf("resumed, signed in since: %d %s, asked %d times", rec.Code, rec.Body, n.asks)
+	}
+}
+
 // redialed is a node that counts the dials asked of it.
 type redialed struct {
 	*fakeNode

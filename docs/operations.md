@@ -264,6 +264,7 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 - `✖ not confirmed` means Codex may have taken it, or may still: look in its session before you send it again. attn never puts a reply there twice, also when it restarts meanwhile.
 - **Refused:** after a turn you interrupted, until you prompt the session yourself; before its first prompt; text that starts with `!` or `/`, since the queue takes words, not commands; and while attn's hooks wait for your trust.
 - With `Implement this plan?` open, a reply begins a turn of its own, and the plan isn't implemented.
+- **To a Codex on a host,** the attn there queues the reply and takes it back, also while the host is out of reach. `attn reply` then says that the host stopped answering, and `attn agent events <id>` how the reply ended, once it answers again.
 
 ### Restarting onto a new Claude
 
@@ -340,7 +341,7 @@ On the board, `A` in Hosts does the same: pick `one you reach by ssh`, type the 
 - **Keeping the node:** where your systemd user manager lingers, the node runs as the transient unit `attn-node.service` (another home than `~/.attn` gets `attn-node-<8 hex>.service`), restarted if it fails (no unit file); elsewhere detached. Either way it starts in your login shell's PATH and `CLAUDE_CONFIG_DIR`, as a terminal there gets them, not the ssh session's, which misses what `~/.bashrc` sets after it returns early for a command ssh runs. It takes the first tmux 3.5 or later on that PATH, else attn's own (below). With lingering off, `add` asks to turn it on (`--linger` says yes). Over ssh that usually needs `sudo loginctl enable-linger <user>` there, which attn names and never runs.
 - **Upgrades are automatic:** after a `brew upgrade attn` or a `make build`, the next attn command's daemon finds the host's node of another build, by its hash, and puts the new one there: the host shows `upgrading`, its agents offline, then `connected`. Two builds are kept there. One that fails is said in `attn host list` and tried again 10 minutes later. The daemon pushes the Linux build it found as it started: where only the Linux builds changed, `attn daemon restart`. A host with no `~/.attn` stays offline, asked again every 15 minutes: attn installs only where `attn host add` put it.
 - **A login it can't make** (a password, a passphrase or a code wanted, an unknown or changed host key) says `needs you` and is asked again every 15 minutes, or as soon as `attn host login` logs in. For a host key ssh doesn't know, `attn host add <name>` in a terminal shows it and asks; for one that changed, `attn host key <name>`.
-- **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session. `--forget` takes the host off this Mac alone.
+- **`attn host remove vm`** asks first (`--yes` answers): it stops the node, turns lingering off if attn turned it on, removes `~/.attn` there, then takes the host out of `config.yaml`. Your other files there are untouched. It refuses while attn's tmux there holds a session, but waits, 15 s at most, for one of an agent that attn is just ending. `--forget` takes the host off this Mac alone.
 - **`attn host take vm`** follows a node another attn follows, or put there, from this Mac. It asks first: the other attn loses what it hadn't read, and is refused from then on.
 - **One change at a time:** `add`, `take`, `remove` and the daemon's upgrades of a host wait for each other; a command that waits says so, and ctrl+c stops it.
 - **Not yet:** a host's agents resumed by attn by itself after its tmux was lost (`u` resumes each); a pasted sign-in token.
@@ -382,13 +383,13 @@ on vm:
 ```
 
 - **The doctor** (`attn doctor --host vm`, and the end of `attn host add`) is attn's own on the host: its system and memory, your login shell there, every tmux on its login PATH and the one attn uses (3.5 or later, else attn's own; replies need 3.7), Claude and whether it is signed in, attn's hooks, git, free space, and how the node is kept. Of `claude auth status` it reads only whether Claude is signed in and how, never the account's email or organization.
-- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them. With OpenCode enabled, and installed there, the same yes puts attn's plugin in it (see OpenCode on a host).
+- **Hooks:** `attn host add` asks before it puts attn's hooks in Claude's settings there (`--hooks` answers yes), backing the file up into `~/.attn/backups` there first and keeping every other setting. They tell the board as each turn ends, within a second. `attn host remove` takes them out exactly. A reply to an agent there needs them. With OpenCode or Codex enabled, and installed there, the same yes puts attn's plugin or hooks in it (see OpenCode on a host, Codex on a host).
 - **Signing in:** `attn host signin vm` runs Claude's own sign-in there, over `ssh -t` in this terminal: open the link it prints, and paste the code back. On the board, `N` in Hosts does it for a host whose Claude isn't signed in, then goes on to pick a folder there, and `A` for the host it just added. `attn host list` says under its table whether Claude is signed in on each host. attn never copies your login.
 - **Starting one:** `N` on the board, `tab` to the host, then a folder there; or `attn new --host vm --dir ~/project`. Nothing of this Mac's environment goes along: Claude starts in your login shell's environment there, and is the claude that shell finds. It is refused, saying why, while the host is offline or no tmux there runs agents; where Claude there isn't signed in, the board signs it in first, and `attn new` names the command.
 - **Entering one:** Enter, `o` and `b` open it by `ssh -t` through attn's connection to the host, and `ctrl+\` brings the board back. ssh's escape character is off, so `~.` reaches Claude. A terminal type the host doesn't know is taken there as `xterm-256color`.
 - **Replies and `u`** work as on this Mac; `u` resumes it on its host, in its folder and conversation.
 - **Upgrades and restarts never end an agent:** where systemd keeps the node, each attn tmux server there runs in a scope of its own (`attn-tmux-*.scope`). A process an agent leaves running keeps its server's scope after the server ends; the next server starts in another.
-- **`attn host remove`** is refused while an agent runs there, saying how to end it, and stops every scope of attn's tmux there, with what its agents left running.
+- **`attn host remove`** is refused while an agent runs there that attn isn't ending, saying how to end it, and stops every scope of attn's tmux there, with what its agents left running.
 
 **On Linux,** attn runs as a node: the daemon's poll, attn's tmux and the hook spool, as on macOS; the board stays on the Mac. It takes the system's tmux where that is 3.5 or later (Debian 13 has 3.5a), else its own. Replies, and restarts that save first, need tmux 3.7. `attn daemon install` refuses there. Setting the clock by more than a second while a node runs can lose hook events; `attn daemon restart` puts it back in step.
 
@@ -472,7 +473,7 @@ attn host signin vm --harness opencode        # connect an account there
 
 ## Codex
 
-attn shows Codex sessions (0.180 or later) on the board: what each is doing, what it waits on you for, its transcript, its background work, its context and what it spent. It also starts Codex in its own tmux, replies to it, resumes it, restarts it onto a new version, ends it, and moves one of yours in, as it does Claude (below). It has none on a host yet. Your Codex limits are beside Claude's at the top of the board and in `attn usage`.
+attn shows Codex sessions (0.180 or later) on the board: what each is doing, what it waits on you for, its transcript, its background work, its context and what it spent. It also starts Codex in its own tmux, replies to it, resumes it, restarts it onto a new version, ends it, and moves one of yours in, as it does Claude (below). On a host, see Codex on a host, below. Your Codex limits are beside Claude's at the top of the board and in `attn usage`.
 
 1. Add `harnesses: codex: enabled: true` to `config.yaml`.
 2. Run `attn daemon restart`.
@@ -510,6 +511,24 @@ In `N`'s picker, `shift+tab` picks the harness while more than one can start; it
 - **Moving yours in** works for a Codex that runs its own session (`--no-daemon`, `-c`, `-p`), as for a Claude (see Moving a session in). Codex, ended from outside, leaves its terminal's modes on: run `reset` there, unless the board opens the agent in that tab itself. One that Codex's shared daemon runs is refused: quit it there, and once it has ended on the board, `u` resumes it in attn's tmux. So are one that runs `codex agents`, and one started with an option a resume can't give back, such as `--worktree`.
 - **When attn restarts,** an approval you haven't answered stays on its card, with the tool's name but not the command. After a crash it doesn't: answer it in Codex.
 - **Under launchd,** set `harnesses: codex: path:`, since launchd's PATH won't find it, and attn can't tell whether Codex runs its hooks, or have it ask for your limits.
+
+### Codex on a host
+
+With Codex enabled on this Mac, a host attn installed itself on (`attn host add`) runs it too, where Codex 0.180 or later is on its login PATH. There is nothing to configure there, and attn doesn't install Codex: once you have, the node finds it in about a minute. An `exec:` host runs Claude alone.
+
+```sh
+attn host signin vm --harness codex                     # sign it in there, with a code
+attn new --host vm --harness codex --dir ~/code/app
+```
+
+- **Signing in** runs `codex login --device-auth` there: open the link it prints in a browser on any machine, and type the one-time code, which is good for 15 minutes. `N` does it first where Codex is signed out, and the palette has `Sign in Codex on vm` in Hosts.
+- **A new sign-in ends the one Codex has there,** as soon as it begins, even if you then leave it. So attn begins none by itself, and `attn host signin` asks first where Codex is signed in, needs no sign-in, or attn can't tell. If you signed Codex in on the host yourself, `N` and `attn new` notice, and start the agent without a new sign-in.
+- **attn's hooks** go in as you first start Codex there: the picker says so before Enter, and `attn new` asks, or takes `--hooks`. Codex then asks you to trust them as the agent opens, once per host: the card says `Codex asks something before it opens: answer it there`. Without them it starts all the same, and one that waits for your approval shows as running. `attn host add --hooks` puts them in too, once Codex has run there, and `attn host remove` takes out exactly attn's.
+- **On the board,** `N`, `tab` to the host, then `shift+tab` to Codex. An agent there does what one on this Mac does, replies included (see Replies), but attn doesn't restart it onto a new version yet; and a `codex` you start there yourself shows too, which attn doesn't move into its tmux there. The limits at the top are this Mac's Codex's.
+- **Done and drop** have it quit as on this Mac, and ask first in the same cases. The attn there does it by itself, so an ending goes on when the connection is lost: Archived says `its Codex may still run: vm isn't answering` until the host answers again. An agent you archive while its host is out of reach is ended once that answers.
+- **A signed-out Codex** is no problem of a host whose Claude or OpenCode can run. `attn doctor --host vm` has a `codex` line: its version, whether it is signed in, and whether it runs attn's hooks.
+- **`CODEX_HOME`,** where the host's login shell sets it, must name a folder that is there.
+- **Its sandbox** on Linux needs bubblewrap (`bwrap`) and user namespaces, which Docker's default profile and Ubuntu 24.04's AppArmor rule can block. attn changes nothing about it: Codex warns as it opens where it can't sandbox.
 
 ## Antigravity
 
@@ -668,7 +687,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 - Its own home, and the launchd plist `attn daemon install` writes.
 - Claude's `settings.json`, only when you run `attn install hooks` or `attn uninstall hooks`, backed up first when installing; uninstall removes attn's settings backups.
 - A transcript Claude deleted, back into Claude's `projects/`, only as you resume its agent, and only where there is none (see Transcripts Claude deletes).
-- Codex's `hooks.json`, as you run `attn install hooks` with Codex enabled, or `attn uninstall hooks`, backed up first.
+- Codex's `hooks.json`, as you run `attn install hooks` with Codex enabled, or `attn uninstall hooks`, backed up first; on an ssh host, once you say yes or start Codex there.
 - OpenCode's `plugins/attn` folder, only with OpenCode enabled; on an ssh host, once you say yes or start OpenCode there.
 - On an ssh host you add, `~/.attn` there, and lingering for your user only if you say yes. `attn host remove` takes both away again.
 - Through ssh, your `known_hosts`: a provider's VM attn made has its host key added the first time attn reaches it (`StrictHostKeyChecking=accept-new`). Any other host's only once you trust it, after attn shows its fingerprint (`attn host add`, or `A` in Hosts): ssh's line for it, appended to the first of your `UserKnownHostsFile`. A key that changed is replaced there only once you type the host's name, after attn shows both, and the file as it was is kept beside it.
@@ -686,7 +705,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `opencode`,** with OpenCode enabled, for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there (see OpenCode on a host).
 
-**It runs `codex`,** with Codex enabled, for the agents you start with it, in attn's tmux (see Codex).
+**It runs `codex`,** with Codex enabled, for the agents you start with it, in attn's tmux (see Codex); and on a host `codex login status`, to say whether it is signed in, and `codex login --device-auth` when you ask to sign it in.
 
 **It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon.
 
@@ -826,7 +845,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | No `codex` at the top, `Codex has no account with usage limits signed in` in `attn usage` | Codex isn't signed in, or is with an API key, which has no limits: `codex login` |
 | `attn's last refresh … failed` for Codex in `attn usage` | `attn finds no codex …`: set `harnesses: codex: path:`, then `attn daemon restart`. Otherwise Codex couldn't get your limits from OpenAI: the numbers there were stay, and attn asks again after 10 minutes |
 | `terminal unknown` on its card | Its session runs in Codex's daemon, and more than one terminal could show it. Go to it yourself, or start it with `codex resume <id>` or `--no-daemon` |
-| `attn doesn't start Codex on a host yet` | Start it on this Mac, or another harness there |
+| `Codex isn't on vm's login PATH` | Install Codex on that host. If it is there, check that a login shell finds it |
+| `Codex on vm isn't signed in: …` | Run the `attn host signin` it names |
+| `make the folder CODEX_HOME names there, or unset it` | Make that folder on the host, or unset `CODEX_HOME` in its login shell |
 | `Codex's daemon runs it: quit it there, …` | Its session runs in Codex's shared daemon, which attn never ends. `/quit` it, wait about a minute until it has ended on the board, then `u` |
 | Its old terminal shows odd characters after a move | Run `reset` there, typed blind if need be |
 | `attn's daemon reads Codex's home …, and yours here is …` from `attn new` or `N` | Start it with the `CODEX_HOME` it names, or run `attn daemon restart` from the shell with yours |

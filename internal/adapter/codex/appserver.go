@@ -102,17 +102,23 @@ func (r *Reader) AskUsage(ctx context.Context, path string, env []string) (harne
 	return harness.Usage{State: model.UsageCached, FetchedAt: now, Limits: limits}, nil
 }
 
-// ask has the Codex at path, run in env, answer q for the Reader's home, and
-// decodes from the answer what v names. It is a `codex app-server` of its own,
-// over its stdin and stdout, which starts no daemon, touches none that runs, and
-// ends with the answer. No error quotes q or the answer; one that wraps
-// errNoAnswer or errForm leaves open what became of q.
-func (r *Reader) ask(ctx context.Context, path string, env []string, q request, v any) error {
+// ask has the Codex at path, run in env, answer asked for the Reader's home, as
+// askServer does.
+func (r *Reader) ask(ctx context.Context, path string, env []string, asked request, v any) error {
+	// In the home, no project's settings apply.
+	return askServer(ctx, harness.Asking{Path: path, Env: append(slices.Clone(env), homeEnv+"="+r.home), Dir: r.home}, asked, v)
+}
+
+// askServer has the Codex at q answer asked, and decodes from the answer what v
+// names. It is a `codex app-server` of its own, over its stdin and stdout, which
+// starts no daemon, touches none that runs, and ends with the answer. No error
+// quotes asked or the answer; one that wraps errNoAnswer or errForm leaves open
+// what became of asked.
+func askServer(ctx context.Context, q harness.Asking, asked request, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "app-server")
-	cmd.Env = append(slices.Clone(env), homeEnv+"="+r.home)
-	cmd.Dir = r.home // where no project's settings apply
+	cmd := exec.CommandContext(ctx, q.Path, "app-server") //nolint:gosec // G204: the Codex attn found, run without a shell
+	cmd.Env, cmd.Dir = q.Env, q.Dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	in, err := cmd.StdinPipe()
@@ -129,12 +135,12 @@ func (r *Reader) ask(ctx context.Context, path string, env []string, q request, 
 	// Killing it doesn't end the read: a process it left behind may hold its
 	// output open.
 	stop := context.AfterFunc(ctx, func() { _ = out.Close() })
-	a, sent, askErr := exchange(in, out, fmt.Sprintf(hello, q.hello), fmt.Sprintf(question, q.method, q.params))
+	a, sent, askErr := exchange(in, out, fmt.Sprintf(hello, asked.hello), fmt.Sprintf(question, asked.method, asked.params))
 	stop()
 	exitErr := cmd.Wait()
-	silent := errNoAnswer
+	silent := &unanswered{what: errNoAnswer}
 	if !sent {
-		silent = errNoHello
+		silent.what = errNoHello
 	}
 	switch {
 	case a != nil && a.Error != nil:
@@ -146,10 +152,36 @@ func (r *Reader) ask(ctx context.Context, path string, env []string, q request, 
 		}
 		return nil
 	case ctx.Err() != nil:
-		return fmt.Errorf("%w: %w", silent, ctx.Err())
+		silent.why = ctx.Err()
+	case askErr != nil && !errors.Is(askErr, syscall.EPIPE):
+		silent.why = askErr
 	default:
-		return fmt.Errorf("%w: %w", silent, errors.Join(exitErr, askErr, io.ErrUnexpectedEOF))
+		// It ended before it was asked, or answered, which how it did says more of.
+		silent.why = cmp.Or(exitErr, askErr)
 	}
+	return silent
+}
+
+// unanswered is a codex app-server that gave no answer: what of, errNoAnswer or
+// errNoHello, and why, nil for one that ended well. Its words are one line, to
+// show.
+type unanswered struct{ what, why error }
+
+func (e *unanswered) Error() string {
+	switch {
+	case e.why == nil:
+		return e.what.Error()
+	case errors.Is(e.why, context.DeadlineExceeded):
+		return e.what.Error() + " in time"
+	}
+	return e.what.Error() + ": " + e.why.Error()
+}
+
+func (e *unanswered) Unwrap() []error {
+	if e.why == nil {
+		return []error{e.what}
+	}
+	return []error{e.what, e.why}
 }
 
 // exchange says greeting, then sends asked once that is answered, and returns
@@ -168,12 +200,12 @@ func exchange(in io.WriteCloser, out io.Reader, greeting, asked string) (a *answ
 			// a notification, or a request of its own
 		case a.ID == helloID && a.Error == nil && !sent:
 			_, askErr := io.WriteString(in, asked)
-			sent, err = true, errors.Join(err, askErr)
+			sent, err = true, cmp.Or(err, askErr)
 		case a.ID == helloID && !sent, a.ID == askID && sent:
 			return &a, sent, errors.Join(err, in.Close())
 		}
 	}
-	return nil, sent, errors.Join(err, lines.Err())
+	return nil, sent, cmp.Or(lines.Err(), err)
 }
 
 // answer is a message from codex app-server.

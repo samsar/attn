@@ -65,7 +65,11 @@ var harnessChecks = map[string]harnessCheck{
 		},
 		there: func(l hostLook) []finding { return []finding{l.openCodeFinding()} },
 	},
-	codex.ID: {here: checkCodex},
+	codex.ID: {
+		here:  checkCodex,
+		look:  func(ctx context.Context, h home.Home, in loginShell, l *hostLook) { l.codex = lookAtCodex(ctx, h, in) },
+		there: func(l hostLook) []finding { return []finding{l.codexFinding()} },
+	},
 	// Here alone: attn watches agy on this Mac, and no host's.
 	antigravity.ID: {here: checkAntigravity},
 }
@@ -295,7 +299,7 @@ func (l hostLook) harnessFindings() []finding {
 }
 
 // askedOf are the harnesses config.yaml has attn run that a host's doctor
-// speaks of only when asked: none that attn has on this Mac alone.
+// speaks of only when asked.
 func askedOf(cfg config.Harnesses) []string {
 	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool {
 		return !cfg.Runs(id) || !model.HarnessFactsOf(id).OnHosts() || slices.Contains(hostinstall.Topics, id)

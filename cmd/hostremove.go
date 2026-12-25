@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/safefile"
 	"github.com/samsar/attn/internal/textutil"
@@ -26,11 +28,13 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 		Short: "Take attn off a host, and the host out of config.yaml",
 		Long: `Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, and its plugin in OpenCode, ~/.attn there is
-removed, and the host leaves config.yaml, attn's ssh master for it closed
-and the daemon restarted. Claude's and OpenCode's files there stay, and so
-do the sessions of the agents that leave the board. It refuses while
-attn's tmux there holds a session. It asks first (--yes answers yes).
+settings there come out, as do its plugin in OpenCode and its hooks in
+Codex, ~/.attn there is removed, and the host leaves config.yaml, attn's
+ssh master for it closed and the daemon restarted. Each harness's own
+files there stay, and any agent in a terminal of yours there runs on. It
+refuses while attn's tmux there holds a session, but waits for one of an
+agent that attn is ending, 15 seconds at most. It asks first (--yes
+answers yes).
 --forget takes the host off this Mac alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.`,
@@ -117,9 +121,9 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	if forget {
 		return d.unhold(ctx, h, name, side, lock, "; anything of attn's there stays (~/.attn, its node): attn host add "+name+" ssh "+dest+" puts this Mac back")
 	}
-	probe, err := side.Probe(ctx)
+	probe, err := d.probeEnded(ctx, c, side, name)
 	if err != nil {
-		return fmt.Errorf("%s: looking at the host: %w (attn host remove %s --forget takes it off this Mac alone)", name, err, name)
+		return err
 	}
 	switch {
 	case probe.Sessions > 0:
@@ -128,7 +132,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	case probe.Unlisted:
 		return fmt.Errorf("%w: %s", hostinstall.ErrRefused, hostinstall.UnlistedWords(name))
 	}
-	if err := d.confirm(removeQuestion(ctx, c, name, probe), yes, "attn host remove"); err != nil {
+	if err := d.confirm(removeQuestion(ctx, c, harnessesOf(h), name, probe), yes, "attn host remove"); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(h)
@@ -145,8 +149,82 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	return d.unhold(ctx, h, name, side, lock, removedWords(r))
 }
 
+// probeEnded looks at host name by side, once attn's tmux there holds no session
+// that attn is ending, as of an agent you have just archived: a Codex takes a few
+// seconds to quit. It waits while it holds those alone, for endingWithin at most.
+func (d deps) probeEnded(ctx context.Context, c *client.Client, side hostSide, name string) (hostinstall.Probe, error) {
+	var until time.Time // zero until it waits
+	for {
+		// Asked first: one that ends in between is no session of the look's.
+		ending := endingOn(ctx, c, name)
+		began := d.now()
+		probe, err := side.Probe(ctx)
+		now := d.now()
+		switch {
+		case err != nil:
+			return probe, fmt.Errorf("%s: looking at the host: %w (attn host remove %s --forget takes it off this Mac alone)", name, err, name)
+		case probe.Sessions == 0, len(probe.Runs) < probe.Sessions, slices.ContainsFunc(probe.Runs, func(run string) bool { return !ending[run] }):
+			return probe, nil
+		case until.IsZero():
+			until = now.Add(endingWithin)
+			fmt.Fprintf(d.stdout, "%s: waiting for %s that attn is ending there\n", name, plural(probe.Sessions, "agent", "agents"))
+		case now.Add(endingPace + now.Sub(began)).After(until): // the next look, as long as this one
+			return probe, fmt.Errorf("%w: attn is ending %s in its tmux on %s still: try again in a moment", hostinstall.ErrRefused, plural(probe.Sessions, "agent", "agents"), name)
+		}
+		if err := d.pause(ctx, endingPace); err != nil {
+			return probe, err
+		}
+	}
+}
+
+// endingWithin is how long it waits: a Codex has 5 s to quit before attn hangs it
+// up, and what it leaves is ended in 4 s more. It looks endingPace after each look.
+const (
+	endingWithin = 15 * time.Second
+	endingPace   = 500 * time.Millisecond
+)
+
+// endingOn is the runs on host name that attn is ending, by their ids there; none
+// where the daemon doesn't say.
+func endingOn(ctx context.Context, c *client.Client, name string) map[string]bool {
+	left, err := c.Archived(ctx, "")
+	if err != nil {
+		return nil
+	}
+	ending := map[string]bool{}
+	for _, a := range left.Agents {
+		if a.Host == name && a.Left != nil && a.Left.Ending {
+			ending[strings.TrimPrefix(a.RunID, node.OnHost(name, ""))] = true
+		}
+	}
+	return ending
+}
+
+// outlivedOn is the agents of host name whose process attn ended as you archived
+// them and that hasn't exited in time, by id: attn gone, it runs on. None where
+// systemd keeps the node, as the removal then stops the scope that it runs in.
+func outlivedOn(ctx context.Context, c *client.Client, name string) map[string]bool {
+	held, err := c.Hosts(ctx)
+	if err != nil || slices.ContainsFunc(held.Hosts, func(h model.Host) bool {
+		return h.Name == name && h.Kept != nil && h.Kept.By == model.KeptBySystemd
+	}) {
+		return nil
+	}
+	left, err := c.Archived(ctx, "")
+	if err != nil {
+		return nil
+	}
+	outlived := map[string]bool{}
+	for _, a := range left.Agents {
+		if a.Host == name && a.Left != nil && a.Left.NotExited != nil && a.Left.NotExited.Unsure == "" {
+			outlived[a.ID] = true
+		}
+	}
+	return outlived
+}
+
 // hooksIn is where rec says attn put its hooks on a host: Claude's settings,
-// its plugin's folder in OpenCode.
+// its plugin's folder in OpenCode, Codex's hooks.json.
 func hooksIn(rec *hostinstall.Record) []string {
 	if rec == nil {
 		return nil
@@ -200,8 +278,8 @@ func takeHooksOut(ctx context.Context, d deps, side hostSide, name string, rec h
 }
 
 // removeQuestion names what attn host remove takes off the host and what
-// stays.
-func removeQuestion(ctx context.Context, c *client.Client, name string, probe hostinstall.Probe) string {
+// stays, cfg being the harnesses attn runs here.
+func removeQuestion(ctx context.Context, c *client.Client, cfg config.Harnesses, name string, probe hostinstall.Probe) string {
 	goes := []string{"its node"}
 	if probe.Attn == hostinstall.HomeAttn {
 		goes = append(goes, fmt.Sprintf("~/.attn (%s: the builds, the node's log)", hostinstall.Megabytes(probe.SizeKiB<<10)))
@@ -212,31 +290,58 @@ func removeQuestion(ctx context.Context, c *client.Client, name string, probe ho
 	for _, in := range hooksIn(probe.Record) {
 		goes = append(goes, "attn's hooks in "+in)
 	}
-	agents := "No agent there is on the board."
+	run, archived, ended := 0, 0, 0
 	if list, err := c.Agents(ctx); err == nil {
-		n := 0
+		outlived := outlivedOn(ctx, c, name)
 		for _, a := range list.Agents {
-			if a.Host == name {
-				n++
+			// attn's tmux there holds no session by now (removeHost), so one it
+			// held has ended, though the last look at the host may still show it.
+			// Its process may have outlived it all the same.
+			gone := a.Activity == model.ActivityEnded || a.RunID != "" && !outlived[a.ID]
+			switch {
+			case a.Host != name, gone && a.Left != nil:
+			case gone:
+				ended++
+			case a.Left != nil:
+				archived++
+			default:
+				run++
 			}
-		}
-		switch {
-		case n == 1:
-			agents = "1 agent there leaves the board, its session running on."
-		case n > 1:
-			agents = fmt.Sprintf("%d agents there leave the board, their sessions running on.", n)
 		}
 	}
 	return fmt.Sprintf("attn host remove %s takes off %s: %s. %s files there stay, and the node's lines in the journal. %s Remove %s?",
-		name, name, strings.Join(goes, "; "), whoseFiles(), agents, name)
+		name, name, strings.Join(goes, "; "), whoseFiles(cfg, probe.Record), agentsLeft(run, archived, ended), name)
 }
 
-// whoseFiles names each harness attn runs on hosts, as whose files a removal
-// leaves: Claude's and OpenCode's.
-func whoseFiles() string {
+// agentsLeft says what becomes of the agents of a host attn leaves: run of them on
+// the board and archived off it have sessions that run on, as in a terminal of
+// yours, and ended are on the board with ones that don't.
+func agentsLeft(run, archived, ended int) string {
+	var words []string
+	switch {
+	case run == 0 && archived > 0:
+		words = append(words, plural(archived, "archived agent there runs", "archived agents there run")+" on without attn.")
+	case archived > 0:
+		words = append(words, fmt.Sprintf("%d agents there run on without attn, %d of them archived.", run+archived, archived))
+	case run > 0:
+		words = append(words, plural(run, "agent there runs", "agents there run")+" on without attn.")
+	}
+	switch {
+	case ended > 0:
+		words = append(words, plural(ended, "agent on the board has", "agents on the board have")+" ended there already.")
+	case len(words) == 0:
+		words = append(words, "No agent there is on the board.")
+	}
+	return strings.Join(words, " ")
+}
+
+// whoseFiles names each harness whose files a removal leaves: Claude's and
+// OpenCode's, and those of any other attn has on hosts that cfg turns on, or that
+// rec, nil for none, holds.
+func whoseFiles(cfg config.Harnesses, rec *hostinstall.Record) string {
 	whose := make([]string, 0, len(config.Known))
 	for _, k := range config.Known {
-		if model.HarnessFactsOf(k.ID).OnHosts() {
+		if slices.Contains(hostinstall.OwnFields, k.ID) || cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts() || rec != nil && slices.Contains(rec.Recorded(), k.ID) {
 			whose = append(whose, model.HarnessWord(k.ID)+"'s")
 		}
 	}

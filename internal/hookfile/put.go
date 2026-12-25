@@ -43,23 +43,42 @@ func Take(s harness.Site, want []Hook, attns func(command string) bool) (harness
 
 // PutInPlace is Put for a harness that knows each hook by its place in its
 // event's list, and so forgets what you said of one that moves: attn's go in
-// last, those there as they should be stay, and no other's moves. It is for
-// this Mac alone.
+// last, those there as they should be stay, and no other's moves.
 func PutInPlace(s harness.Site, want []Hook, attns func(command string) bool) (harness.Edit, error) {
+	theirs, ours := false, settles(s, attns)
 	edited, err := Edit(s.In, s.Backups, s.Now, func(doc []byte) ([]byte, error) {
-		doc, err := SettleHooks(doc, want, attns)
+		others, err := Events(doc, func(c string) bool { return attns(c) && !ours(c) })
 		if err != nil {
+			return nil, err
+		}
+		if theirs = len(others) > 0; theirs {
+			return doc, nil
+		}
+		if doc, err = SettleHooks(doc, want, ours); err != nil {
 			return nil, err
 		}
 		return AddHooks(doc, want)
 	})
-	return harness.Edit{Changed: edited.Changed, Backup: edited.Backup}, err
+	return harness.Edit{Changed: edited.Changed, Backup: edited.Backup, Theirs: theirs}, err
 }
 
 // TakeInPlace is Take for such a harness.
 func TakeInPlace(s harness.Site, attns func(command string) bool) (harness.Edit, error) {
-	edited, err := Edit(s.In, s.Backups, s.Now, func(doc []byte) ([]byte, error) { return SettleHooks(doc, nil, attns) })
+	edited, err := Edit(s.In, s.Backups, s.Now, func(doc []byte) ([]byte, error) { return SettleHooks(doc, nil, settles(s, attns)) })
 	return harness.Edit{Changed: edited.Changed, Backup: edited.Backup}, err
+}
+
+// settles tells which commands of attns are s's to put right or take out: every
+// attn's on this Mac, and on a host those that run s.Attn, whichever build of
+// it wrote them.
+func settles(s harness.Site, attns func(command string) bool) func(command string) bool {
+	if !s.OnHost {
+		return attns
+	}
+	return func(command string) bool {
+		event, ok := EventOf(command)
+		return ok && attns(command) && command == Command(s.Attn, event)
+	}
 }
 
 // Runs reports whether doc runs one of want.

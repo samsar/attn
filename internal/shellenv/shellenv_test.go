@@ -220,3 +220,34 @@ func TestShellFromPasswd(t *testing.T) {
 		}
 	}
 }
+
+func TestValue(t *testing.T) {
+	env := []string{"A=1", "AB=2", "A=3=4", "EMPTY="}
+	for name, want := range map[string]string{"A": "3=4", "AB": "2", "EMPTY": "", "B": ""} {
+		if got := Value(env, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// The first executable of a PATH counts: no folder, no file that can't be run,
+// and nothing in a folder named from attn's own.
+func TestFind(t *testing.T) {
+	folder, plain, first, second := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "tool"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]os.FileMode{plain: 0o600, first: 0o700, second: 0o700} {
+		if err := os.WriteFile(filepath.Join(dir, "tool"), nil, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(second)
+	for path, want := range map[string]string{
+		"": "", ".": "", ":.:" + folder + ":" + plain: "", ".:" + folder + ":" + plain + ":" + first + ":" + second: filepath.Join(first, "tool"),
+	} {
+		if got := Find(path, "tool"); got != want {
+			t.Errorf("on %q: %q, want %q", path, got, want)
+		}
+	}
+}

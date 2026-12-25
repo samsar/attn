@@ -221,8 +221,11 @@ func withHost(h node.Host, words string) string {
 
 // notAnswering returns the detail of an agent whose host h is offline: its
 // stream down, or catching up on what its node logged meanwhile.
-func notAnswering(h node.Host) string {
-	d := fmt.Sprintf("unknown: %s offline since %s", h.Name, clock(h.Since))
+func notAnswering(h node.Host) string { return "unknown: " + h.Name + " " + offline(h) }
+
+// offline says since when h hasn't answered, and why.
+func offline(h node.Host) string {
+	d := "offline since " + clock(h.Since)
 	if h.Why != "" {
 		d += " (" + h.Why + ")"
 	}
@@ -234,6 +237,15 @@ func notAnswering(h node.Host) string {
 // too old to stand for the present.
 func notLooked(h node.Host) string {
 	return textutil.Clean("unknown: "+h.Name+"'s node hasn't looked at its sessions lately", 0)
+}
+
+// notSeen is the detail of an agent whose run host h's node (zero for this
+// Mac's) hasn't been able to look for since it began.
+func notSeen(h node.Host) string {
+	if h.Name == "" {
+		return detailNotSeen
+	}
+	return textutil.Clean("unknown: "+h.Name+"'s node hasn't been able to see it since it started", 0)
 }
 
 // sameHost reports whether agent id is on host: a conversation resumed on

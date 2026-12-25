@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/shellenv"
 	"github.com/samsar/attn/internal/terminal/locate"
 )
 
@@ -45,10 +48,10 @@ var (
 	_ harness.Refreshes   = (*Adapter)(nil)
 	_ harness.Homed       = (*Adapter)(nil)
 	_ harness.Arguments   = (*Adapter)(nil)
+	_ harness.InLogin     = (*Adapter)(nil)
 	_ harness.Queues      = (*Adapter)(nil)
 	_ harness.Restarts    = (*Adapter)(nil)
 	_ harness.Quits       = (*Adapter)(nil)
-	_ harness.Shares      = (*Adapter)(nil)
 	_ harness.Ending      = (*Adapter)(nil)
 	_ harness.Moves       = (*Adapter)(nil)
 )
@@ -65,7 +68,12 @@ type Config struct {
 	Env []string
 	// User is whose processes are looked at.
 	User int
-	Log  *slog.Logger
+	// OnHost says a host's node runs it: Codex is then where the login shell
+	// finds it, and is asked things in that shell's environment (Login). UserHome
+	// is the home folder there, and WorkDir a folder of attn's to ask in.
+	OnHost            bool
+	UserHome, WorkDir string
+	Log               *slog.Logger
 
 	LookPath  func(string) (string, error)
 	Processes func() ([]platform.Proc, error)
@@ -80,6 +88,8 @@ type Config struct {
 	// Locate finds a TUI's tty and terminal app.
 	Locate func(int) (locate.Place, error)
 	Now    func() time.Time
+	// Run runs codex login status.
+	Run func(context.Context, procutil.Cmd) ([]byte, error)
 }
 
 // Adapter is Codex behind the harness interface. Take is called as hook events
@@ -89,6 +99,8 @@ type Adapter struct {
 	read  *Reader
 	trust trust
 	meter metering
+	// login is a host's login shell's environment as last read, nil before.
+	login atomic.Pointer[loginEnv]
 	// whole bounds a look at all of Codex, each one at the locks of a process,
 	// about one at the file it runs or its folder, begun one at a process it has
 	// begun, and dirs one at the folder a session or a TUI works in.
@@ -154,6 +166,9 @@ func New(cfg Config) *Adapter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Run == nil {
+		cfg.Run = procutil.Run
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -163,7 +178,7 @@ func New(cfg Config) *Adapter {
 	read := NewReader(cfg.Home, cfg.Log)
 	read.openFiles, read.now = cfg.OpenFiles, cfg.Now
 	return &Adapter{
-		cfg: cfg, read: read, whole: looks.New(cfg.Log, observeLimit, 1), each: looks.New(cfg.Log, lookLimit, maxStuck),
+		cfg: cfg, read: read, trust: trust{onHost: cfg.OnHost}, whole: looks.New(cfg.Log, observeLimit, 1), each: looks.New(cfg.Log, lookLimit, maxStuck),
 		meter: metering{looks: looks.New(cfg.Log, usageLimit, 1)},
 		about: looks.New(cfg.Log, lookLimit, maxStuck), begun: looks.New(cfg.Log, lookLimit, maxStuck), dirs: looks.New(cfg.Log, lookLimit, maxStuck),
 		late: map[string]lateAnswer{},
@@ -198,10 +213,13 @@ func (a *Adapter) HooksInstalled() bool {
 // HooksWaiting is what you do for Codex to run attn's hooks, "" unless they
 // wait for it.
 func (a *Adapter) HooksWaiting() string {
-	if said, _ := a.standing(); said == HooksUntrusted {
-		return Trust
+	switch said, _ := a.standing(); {
+	case said != HooksUntrusted:
+		return ""
+	case a.cfg.OnHost:
+		return TrustThere
 	}
-	return ""
+	return Trust
 }
 
 // HooksUnsure is why nothing tells that Codex runs attn's hooks, which are in
@@ -224,9 +242,10 @@ func (*Adapter) Restarts() {}
 // while another of its sessions is in a turn.
 func (*Adapter) Quits() {}
 
-// Shares: its shared servers are its daemon and what updates that, which on Linux
-// stay children of the TUI that started them, and any other app-server.
-func (*Adapter) Shares(argv []string) bool {
+// Shares reports whether argv is one of Codex's shared servers: its daemon and
+// what updates that, which on Linux stay children of the TUI that started them, or
+// any other app-server.
+func Shares(argv []string) bool {
 	switch ProgramOf(argv) {
 	case ProgramDaemon, ProgramUpdater, ProgramServer:
 		return true
@@ -298,10 +317,16 @@ func (a *Adapter) Work(ctx context.Context, q node.WorkQuery) (model.Work, error
 	return w, nil
 }
 
-// Path is the configured Codex executable, else codex on PATH; "" if none.
+// Path is the configured Codex executable, else, on a host, the first on the
+// login shell's PATH as last read, else codex on attn's own; "" if none.
 func (a *Adapter) Path() string {
 	if a.cfg.Bin != "" {
 		return a.cfg.Bin
+	}
+	if login := a.login.Load(); login != nil {
+		if path := shellenv.Find(login.path, "codex"); path != "" {
+			return path
+		}
 	}
 	path, err := a.cfg.LookPath("codex")
 	if err != nil {

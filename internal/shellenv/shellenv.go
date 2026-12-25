@@ -91,7 +91,7 @@ func Shell(ctx context.Context, run Run, base []string, name string) (string, er
 
 // shellOn is Shell on goos, reading files with readFile.
 func shellOn(ctx context.Context, goos string, run Run, readFile func(string) ([]byte, error), base []string, name string) (string, error) {
-	if shell := lookup(base, "SHELL"); filepath.IsAbs(shell) {
+	if shell := Value(base, "SHELL"); filepath.IsAbs(shell) {
 		return shell, nil
 	}
 	if goos != "darwin" {
@@ -169,12 +169,29 @@ func UserName() string {
 
 // home is HOME from base, where a login shell starts; "" means the
 // caller's directory.
-func home(base []string) string { return lookup(base, "HOME") }
+func home(base []string) string { return Value(base, "HOME") }
 
-func lookup(env []string, name string) string {
+// Value is the value of the last of env's variables called name, "" for none.
+func Value(env []string, name string) string {
 	for _, kv := range slices.Backward(env) {
 		if value, ok := strings.CutPrefix(kv, name+"="); ok {
 			return value
+		}
+	}
+	return ""
+}
+
+// Find is the first executable called name in the folders of path, a PATH, ""
+// for none. A relative folder is passed over: attn's own is no place to look
+// from.
+func Find(path, name string) string {
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return file
 		}
 	}
 	return ""

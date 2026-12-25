@@ -134,6 +134,8 @@ type testCLI struct {
 	// onPause, where set, is what happens meanwhile.
 	paused  []time.Duration
 	onPause func()
+	// elapsed is how long ago the command began, by its clock.
+	elapsed time.Duration
 	// tmux defaults to tmux 3.8 installed with no server running. env is the
 	// environment commands hand on; execs records what attn attach exec'd,
 	// failing with execErr.
@@ -291,7 +293,7 @@ func (c *testCLI) deps() deps {
 			return c.restarted, nil
 		},
 		newClient:  client.New,
-		now:        func() time.Time { return cliNow },
+		now:        func() time.Time { return cliNow.Add(c.elapsed) },
 		stdout:     &c.stdout,
 		stderr:     &c.stderr,
 		isTerminal: func() bool { return c.term },

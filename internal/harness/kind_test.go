@@ -26,7 +26,7 @@ var fakeKinds = Kinds{
 			return []string{"TWO_KEYRING=file"}
 		},
 	}},
-	{ID: "three"},
+	{ID: "three", Shares: func(argv []string) bool { return len(argv) > 0 && argv[0] == "three-server" }},
 }
 
 func TestKinds(t *testing.T) {
@@ -35,6 +35,9 @@ func TestKinds(t *testing.T) {
 	}
 	if _, ok := fakeKinds.Get("four"); ok {
 		t.Error("Get(four) found one")
+	}
+	if !fakeKinds.Shares([]string{"three-server"}) || fakeKinds.Shares([]string{"three"}) || fakeKinds.Shares(nil) {
+		t.Error("Shares: want three's server alone")
 	}
 	if got, want := fakeKinds.Places(), []string{"ONE_HOME", "XDG_CONFIG_HOME", "TWO_HOME"}; !slices.Equal(got, want) {
 		t.Errorf("Places = %q, want %q", got, want)
@@ -114,6 +117,7 @@ func TestWhyUnknown(t *testing.T) {
 	}{
 		{"quotes its answer", fmt.Errorf("login status says %q", account), "it gave no answer attn can read"},
 		{"vouched for", fmt.Errorf("asked: %w", &NoAnswer{Err: errors.New("login status says nothing of it")}), "login status says nothing of it"},
+		{"out of time, vouched for", &NoAnswer{Err: fmt.Errorf("login status: %w after 10s: %w", procutil.ErrTimeout, context.DeadlineExceeded)}, "login status: timed out after 10s"},
 		{"an exit", fmt.Errorf("%s: %w", account, exit), "exit status 3"},
 		{"an exit vouched for", &NoAnswer{Err: fmt.Errorf("login status: %w", exit)}, "exit status 3"},
 		{"out of time", fmt.Errorf("%s: %w", account, procutil.ErrTimeout), "it didn't answer in time"},

@@ -45,10 +45,12 @@ const (
 	takeBackEvery = time.Minute
 	takeBackFor   = 24 * time.Hour
 	// keepReplyEnd is how long a reply that ended is kept, for whoever asked for
-	// it to read how (node.Snapshot's Replies), and forgetEvery how often those
-	// past it are looked for.
-	keepReplyEnd = 10 * time.Minute
-	forgetEvery  = time.Minute
+	// it to read how (node.Snapshot's Replies): long enough for a Mac that slept
+	// or lost the way here meanwhile. keepReplyEnds is the most kept, and
+	// forgetEvery how often those past either are looked for.
+	keepReplyEnd  = 24 * time.Hour
+	keepReplyEnds = 100
+	forgetEvery   = time.Minute
 )
 
 // offQueue is how a reply is known to be off its queue.
@@ -57,6 +59,7 @@ type offQueue string
 const (
 	offTakenBack offQueue = "taken_back" // the node took it off
 	offLeft      offQueue = "left"       // it wasn't there to take
+	offNever     offQueue = "never"      // it was never put there
 )
 
 // queuedReply is a reply the node put on a harness's queue, or was about to; it
@@ -67,10 +70,12 @@ type queuedReply struct {
 	// Run and Key are the id and key of the run it is for.
 	Run string `json:"run"`
 	Key string `json:"key"`
-	// ID names it on the queue, and Hash is its words' (model.PromptHash).
-	ID   string    `json:"id"`
-	Hash string    `json:"hash"`
-	At   time.Time `json:"at"`
+	// Reply is its sender's id for it, and ID its name on the queue. Hash is its
+	// words' (model.PromptHash).
+	Reply string    `json:"reply"`
+	ID    string    `json:"id"`
+	Hash  string    `json:"hash"`
+	At    time.Time `json:"at"`
 	// Off is "" while it may be on the queue.
 	Off offQueue `json:"off,omitempty"`
 	// End is how it ended, at EndedAt; "" while the node waits for that.
@@ -130,23 +135,33 @@ func newReplyQueue(file string, log *slog.Logger) *replyQueue {
 	return q
 }
 
-// past reports whether r ended a while ago.
-func (r *queuedReply) past() bool { return !r.open() && time.Since(r.EndedAt) > keepReplyEnd }
+// kept is the replies less those past keeping, each ended keepReplyEnd ago, or
+// with keepReplyEnds ended ones after it. Callers hold mu.
+func (q *replyQueue) kept() []*queuedReply {
+	kept, ended := slices.Clone(q.replies), 0
+	for i, r := range slices.Backward(q.replies) {
+		if !r.open() {
+			if ended++; ended > keepReplyEnds || time.Since(r.EndedAt) > keepReplyEnd {
+				kept = slices.Delete(kept, i, i+1)
+			}
+		}
+	}
+	return kept
+}
 
-// forget drops the replies that ended a while ago.
+// forget drops the replies past keeping.
 func (q *replyQueue) forget() {
 	q.mu.Lock()
-	past := slices.ContainsFunc(q.replies, (*queuedReply).past)
+	past := len(q.kept()) < len(q.replies)
 	q.mu.Unlock()
 	if past {
 		q.change(func() {})
 	}
 }
 
-// save writes the replies to the file, less those that ended a while ago.
-// Callers hold mu.
+// save writes the replies to the file, less those past keeping. Callers hold mu.
 func (q *replyQueue) save() error {
-	q.replies = slices.DeleteFunc(q.replies, (*queuedReply).past)
+	q.replies = q.kept()
 	if q.file == "" {
 		return nil
 	}
@@ -183,7 +198,7 @@ func (q *replyQueue) add(r *queuedReply) error {
 	return err
 }
 
-// drop forgets r, which is on no queue.
+// drop forgets r, which nobody can say any more of.
 func (q *replyQueue) drop(r *queuedReply) {
 	q.change(func() {
 		q.replies = slices.DeleteFunc(q.replies, func(other *queuedReply) bool { return other == r })
@@ -263,36 +278,42 @@ func (q *replyQueue) ends(out map[string][]node.ReplyEnd) {
 	defer q.mu.Unlock()
 	for _, r := range q.replies {
 		if r.End != "" {
-			out[r.Key] = append(out[r.Key], node.ReplyEnd{Hash: r.Hash, At: r.At, How: r.End, TakenAt: r.TakenAt})
+			out[r.Key] = append(out[r.Key], node.ReplyEnd{ID: r.Reply, How: r.End, TakenAt: r.TakenAt})
 		}
 	}
 }
 
-// enqueue puts text on the queue that h, run's harness, keeps for its
-// conversation, and leaves it to followReplies.
-func (n *Node) enqueue(ctx context.Context, h harness.Queues, run node.Run, text string) error {
+// enqueue puts reply on the queue that h, run's harness, keeps for its
+// conversation, and leaves it to followReplies. One refused is kept as unsent, for
+// a sender the answer doesn't reach.
+func (n *Node) enqueue(ctx context.Context, h harness.Queues, run node.Run, reply node.Reply) error {
 	if run.Conversation.SessionID == "" {
 		return node.ErrNotBegun
 	}
 	r := &queuedReply{
-		Harness: run.Harness, Session: run.Conversation.SessionID, Run: run.RunID, Key: run.Key,
-		ID: "attn-" + rand.Text(), Hash: model.PromptHash(text), At: time.Now(), news: make(chan struct{}, 1),
+		Harness: run.Harness, Session: run.Conversation.SessionID, Run: run.RunID, Key: run.Key, Reply: reply.ID,
+		ID: "attn-" + rand.Text(), Hash: model.PromptHash(reply.Text), At: time.Now(), news: make(chan struct{}, 1),
 	}
 	if err := n.replies.add(r); err != nil {
 		return err
 	}
-	err := h.Enqueue(ctx, r.Session, r.ID, text)
-	if err != nil && !errors.Is(err, node.ErrMaybeTyped) {
-		n.replies.drop(r)
+	err := n.signedOut(ctx, r.Harness)
+	if err == nil {
+		n.inLogin(ctx)
+		err = h.Enqueue(ctx, r.Session, r.ID, reply.Text)
+	}
+	switch {
+	case err == nil:
+		n.log.Info("put a reply on a harness's queue", "run", r.Run, "harness", r.Harness)
+	case errors.Is(err, node.ErrMaybeTyped):
+		n.log.Warn("can't tell whether a reply is on a harness's queue", "run", r.Run, "harness", r.Harness, "err", err)
+	default:
+		n.replies.change(func() { r.Off, r.End, r.EndedAt = offNever, node.ReplyUnsent, time.Now() })
+		signal(n.changed)
 		return err
 	}
 	n.replies.follow(r)
-	if err != nil {
-		n.log.Warn("can't tell whether a reply is on a harness's queue", "run", r.Run, "harness", r.Harness, "err", err)
-		return err
-	}
-	n.log.Info("put a reply on a harness's queue", "run", r.Run, "harness", r.Harness)
-	return nil
+	return err
 }
 
 // followReplies follows each reply on a queue until ctx ends, once the node has
@@ -394,6 +415,7 @@ func (n *Node) dequeue(ctx context.Context, r *queuedReply) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, takeBackIn)
 	defer cancel()
+	n.inLogin(ctx)
 	return h.Dequeue(ctx, r.Session, r.ID)
 }
 

@@ -54,10 +54,10 @@ type fakeSide struct {
 	openCode       bool
 	hooksErr       error
 	diagnosis      hostinstall.Diagnosis
-	// onInstall, onRemove and onHello, where set, are what happens as Install,
-	// Remove and Hello are asked.
-	onInstall, onRemove, onHello func()
-	removeErr                    error
+	// onInstall, onRemove, onHello and onProbe, where set, are what happens as
+	// Install, Remove, Hello and Probe are asked.
+	onInstall, onRemove, onHello, onProbe func()
+	removeErr                             error
 	// probeErr, where set, is the probe's failure. key is vm's host key,
 	// which ssh doesn't know while unknown is set, the probe failing so,
 	// until TrustKey is given its fingerprint; later, where set, is the key
@@ -210,6 +210,9 @@ func (f *fakeSide) Doctor(_ context.Context, with []string) (hostinstall.Diagnos
 
 func (f *fakeSide) Probe(context.Context) (hostinstall.Probe, error) {
 	f.steps = append(f.steps, "probe")
+	if f.onProbe != nil {
+		f.onProbe()
+	}
 	switch {
 	case f.probeErr != nil:
 		return hostinstall.Probe{}, f.probeErr
@@ -888,6 +891,50 @@ func TestHostsAskOfAThirdHarness(t *testing.T) {
 	}
 }
 
+// Codex, on here and there, gets attn's hooks with Claude's, its add saying that
+// you trust them there; one that never ran there has no home for them yet. With
+// Codex off, neither an add nor a removal says anything of it.
+func TestHostsAskOfCodex(t *testing.T) {
+	const settings, hooks, on = "/home/dev/.claude/settings.json", "/home/dev/.codex/hooks.json", "harnesses:\n  codex:\n    enabled: true\n"
+	stand := func(one hostinstall.Hooked) hostinstall.HookedAll {
+		return hostinstall.HookedAll{Changed: true, Path: settings, Hooks: hostinstall.HooksAttn, Harnesses: map[string]hostinstall.Hooked{"codex": one}}
+	}
+	for _, c := range []struct {
+		name string
+		one  hostinstall.Hooked
+		says string
+	}{
+		{"put in", hostinstall.Hooked{Changed: true, Path: hooks, Hooks: hostinstall.HooksAttn},
+			"vm: attn's hooks put in Codex, at " + hooks + "; it runs them once you trust them, which an agent asks as it opens there\n"},
+		{"in already", hostinstall.Hooked{Path: hooks, Hooks: hostinstall.HooksAttn}, ""},
+		{"never ran", hostinstall.Hooked{Path: hooks, Hooks: hostinstall.HooksOff}, "vm: Codex has no home there yet: attn's hooks go in as an agent starts\n"},
+	} {
+		side := newFakeSide()
+		side.hooked = stand(c.one)
+		cli, _ := hostsCLI(t, on, side)
+		code := cli.run("host", "add", "vm", "ssh", "dev@vm.example", "--hooks")
+		out := cli.stdout.String()
+		if code != 0 || !strings.Contains(out, c.says) || c.says == "" && strings.Contains(out, "Codex") || !slices.Equal(side.hooks, []string{"install --claude --with codex"}) || !slices.Equal(side.doctorWith, []string{"codex"}) {
+			t.Errorf("%s: exit %d, asked %q, its doctor of %q\n%s%s", c.name, code, side.hooks, side.doctorWith, out, cli.stderr.String())
+		}
+	}
+
+	for config, whose := range map[string]string{"": "Claude's and OpenCode's files", on: "Claude's, OpenCode's and Codex's files"} {
+		side := newFakeSide()
+		side.probe.Attn = hostinstall.HomeAttn
+		cli, _ := hostsCLI(t, config+"hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+		cli.term, cli.stdin = true, "\n"
+		if code := cli.run("host", "remove", "vm"); code == 0 || !strings.Contains(cli.stdout.String(), whose+" there stay") {
+			t.Errorf("asked to remove, %q on: exit %d\n%s%s", config, code, cli.stdout.String(), cli.stderr.String())
+		}
+	}
+	side := newFakeSide()
+	cli, _ := hostsCLI(t, "", side)
+	if code := cli.run("host", "add", "vm", "ssh", "dev@vm.example", "--hooks"); code != 0 || strings.Contains(cli.stdout.String(), "Codex") || len(side.doctorWith) != 0 {
+		t.Errorf("Codex off: exit %d, its doctor asked of %q\n%s%s", code, side.doctorWith, cli.stdout.String(), cli.stderr.String())
+	}
+}
+
 // A harness the attn there doesn't know, which a newer one put hooks in, keeps
 // no other's in: attn host remove says which came out and what may stay.
 func TestHostRemoveWithAHarnessAttnThereDoesntKnow(t *testing.T) {
@@ -990,7 +1037,7 @@ func TestDoctorOfAHost(t *testing.T) {
 }
 
 // attn host signin becomes ssh -t to the host, running attn node sign-in
-// claude there, or opencode (--harness opencode), in a terminal alone, which
+// claude there, or another harness (--harness), in a terminal alone, which
 // for the board (--board) is stdin: it shows what the sign-in prints itself.
 // An exec host, a host config.yaml doesn't name, or another harness is
 // refused; so is a harness that attn there is too old to know, saying what
@@ -1019,7 +1066,7 @@ func TestHostSignIn(t *testing.T) {
 	if code := c.run("host", "signin", "vm", "--harness", "opencode"); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, append(ssh[:len(ssh)-1:len(ssh)-1], "opencode")) {
 		t.Errorf("OpenCode's: exit %d, ran %+v\n%s", code, c.execs, c.stderr.String())
 	}
-	if code := c.run("host", "signin", "vm", "--harness", "codex"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude or opencode, not "codex"`) {
+	if code := c.run("host", "signin", "vm", "--harness", "pi"); code == 0 || !strings.Contains(c.stderr.String(), `--harness takes claude, opencode or codex, not "pi"`) {
 		t.Errorf("another's: exit %d, %s", code, c.stderr.String())
 	}
 
@@ -1040,8 +1087,30 @@ func TestHostSignIn(t *testing.T) {
 			t.Errorf("%s: exit %d, ran %+v\n%s", name, code, c.execs, c.stderr.String())
 		}
 	}
+	// Only an attn there of this very build is told that a sign-in may not be
+	// needed: any other, or one that doesn't say, signs in as it does without.
+	for _, tt := range []struct {
+		name, version string
+		err           error
+		told          bool
+	}{{"of this build", version.Version, nil, true}, {"of another", "0.1.0", nil, false}, {"a node that doesn't answer", version.Version, errors.New("ssh ended"), false}} {
+		for _, id := range []string{"claude", "opencode", "third"} {
+			side.hello, side.helloErr, c.execs = wire.Hello{Version: tt.version, Commit: version.Commit}, tt.err, nil
+			side.hello.Info.Harnesses = []node.HarnessInfo{{ID: adaptertest.ID}}
+			want := slices.Clone(ssh[:len(ssh)-1])
+			if tt.told {
+				want = append(want, "--if-needed")
+			}
+			want = append(want, id)
+			if code := c.run("host", "signin", "vm", "--if-needed", "--harness", id); code != 0 || len(c.execs) != 1 || !slices.Equal(c.execs[0].argv, want) {
+				t.Errorf("if needed, %s, %s: exit %d, ran %+v, want %q\n%s", tt.name, id, code, c.execs, want, c.stderr.String())
+			}
+		}
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	side.helloErr = nil
 	side.onHello, c.execs = cancel, nil
 	if code := c.runIn(ctx, "host", "signin", "vm", "--harness", "third"); code != exitInterrupted || c.stderr.String() != "" || len(c.execs) != 0 {
 		t.Errorf("left as the node was asked: exit %d, %q, ran %+v", code, c.stderr.String(), c.execs)

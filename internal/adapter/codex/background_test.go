@@ -193,6 +193,25 @@ func TestBackgroundLeavesOutCodexsOwn(t *testing.T) {
 	w.background("hours after another thread's servers began", model.WorkCounts{}, false)
 }
 
+// On Linux a command's process is Codex's own sandbox, whose argv ends in a
+// script that runs it: its thread's name tells whose it is.
+func TestBackgroundInCodexsSandboxOnLinux(t *testing.T) {
+	w := newWorld(t)
+	d := w.run(10, "/opt/codex/codex", "--no-daemon")
+	w.opens(d, threadN(1))
+	w.pass(time.Second)
+	th := w.thread(threadN(1), "/p").turn("one").runs("a", "sleep 600")
+	const sandbox = "/opt/codex/codex-linux-sandbox"
+	w.begins(20, d, sandbox, "--sandbox-policy-cwd", "/p", "--", "/bin/bash", "-c", `unset CODEX_LINUX_SANDBOX_ARGS; exec '/bin/bash' -c 'sleep 600'`).of(threadN(1))
+	w.helper(21, d, "/opt/codex/codex-code-mode-host", "--listen", "grpc+stdio://")
+	th.returned("a").done()
+	w.background("it runs", model.WorkCounts{Shells: 1}, true)
+	delete(w.procs, 20)
+	w.pass(time.Second)
+	th.ended("sleep 600")
+	w.background("ended", model.WorkCounts{}, false)
+}
+
 // A process whose environment names its thread is a command of that one,
 // whatever its argv has become.
 func TestBackgroundByThread(t *testing.T) {

@@ -1347,7 +1347,7 @@ func TestSend(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			rt := &fakeRuntime{sendErr: tt.err}
 			n := newNode(&fakeObserver{}, Options{Runtime: rt, Log: slog.New(slog.DiscardHandler)})
-			err := n.Send(t.Context(), "r-1", "yes")
+			err := n.Send(t.Context(), "r-1", node.Reply{Text: "yes"})
 			if tt.want == nil && err != nil || tt.want != nil && !errors.Is(err, tt.want) {
 				t.Errorf("Send = %v, want %v", err, tt.want)
 			}
@@ -1356,7 +1356,7 @@ func TestSend(t *testing.T) {
 			}
 		})
 	}
-	if err := newNode(&fakeObserver{}, Options{}).Send(t.Context(), "r-1", "yes"); !errors.Is(err, node.ErrNoRun) {
+	if err := newNode(&fakeObserver{}, Options{}).Send(t.Context(), "r-1", node.Reply{Text: "yes"}); !errors.Is(err, node.ErrNoRun) {
 		t.Errorf("no runtime: Send = %v, want ErrNoRun", err)
 	}
 }

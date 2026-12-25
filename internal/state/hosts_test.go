@@ -245,6 +245,33 @@ func TestRestartAndMoveRefusedOnAHost(t *testing.T) {
 	}
 }
 
+// The same of a Codex there on an older one than this Mac's, and no harness's
+// restart of all takes it.
+func TestRestartAndMoveOfAHostsCodexRefused(t *testing.T) {
+	f := codexFixture(t)
+	r := hosted(withSession(boxRun("pid:9:9", model.ActivityNeedsYou, model.BecauseTurnDone), codexThread), "box/r-000000000009")
+	r.Harness, r.Host, r.Version = model.HarnessCodex, "box", "0.180.0"
+	box := answering
+	box.Harnesses, box.Hooked = []string{"claude", model.HarnessCodex}, []string{model.HarnessCodex}
+	snap := onBox(box, r)
+	snap.Health = newerCodex(model.Hooks{Installed: true})
+	f.Apply(snap, t0)
+	id := boxed("pid:9:9")
+	for _, req := range []model.RestartRequest{{}, {NoSave: true}} {
+		if _, _, err := f.BeginRestart(id, req, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) ||
+			err.Error() != "it runs on box: restarting an agent onto a new version on another host comes later" {
+			t.Errorf("a restart, %+v: %v", req, err)
+		}
+		if ops, err := f.RestartAll(req, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || len(ops) != 0 {
+			t.Errorf("a restart of all, %+v: %+v, %v", req, ops, err)
+		}
+	}
+	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) ||
+		err.Error() != "it runs on box: moving an agent into attn's tmux on another host comes later" {
+		t.Errorf("a move: %v", err)
+	}
+}
+
 // Resume brings an agent on another host back on that host, under a run
 // id naming it, while the host answers and runs its harness; while it
 // doesn't, resume is refused, saying how to pick it up there.
@@ -801,5 +828,59 @@ func TestNoReplyWhileAsleep(t *testing.T) {
 	}
 	if _, err := f.BeginReply(a.ID, model.ReplyRequest{Text: "yes", Turn: a.Turn}, "k-1", t0.Add(3*time.Minute)); !errors.Is(err, ErrCantReply) || err.Error() != asleep.Why {
 		t.Errorf("a reply while asleep: %v; want refused, %q", err, asleep.Why)
+	}
+}
+
+// A host's node that began again shows none of the runs its harness can't see
+// yet: their agents are unknown, saying so, with nothing written, through the
+// log's records too and a restart of attn's own, and back as they were once
+// seen. One it no longer names has ended.
+func TestAHostsCodexNotSeenSinceItsNodeStarted(t *testing.T) {
+	f := codexFixture(t)
+	f.hosts = true
+	asks := withHint(boxRun("pid:9:9", model.ActivityNeedsYou, model.BecauseDialog), t0.Add(-time.Minute))
+	thread := boxRun("codex:"+codexThread, model.ActivityRunning, "")
+	asks.Harness, thread.Harness = model.HarnessCodex, model.HarnessCodex
+	asks.HeardAt = t0
+	view := func(seq uint64, unseen []string, runs ...node.Run) node.Snapshot {
+		s := onBoxAt(seq, runs...)
+		s.Hosts[0].Harnesses, s.Hosts[0].Hooked, s.Hosts[0].Unseen = []string{"claude", model.HarnessCodex}, []string{model.HarnessCodex}, unseen
+		return s
+	}
+	f.Apply(view(1, nil, asks, thread), t0)
+	id, other := boxed("pid:9:9"), boxed("codex:"+codexThread)
+	before, _ := f.agentByID(id)
+	events := len(f.rec.eventsOf(id))
+	unknown := func(when string) {
+		t.Helper()
+		a, ok := f.agentByID(id)
+		if !ok || a.State != model.StateUnknown || a.Detail != "unknown: box's node hasn't been able to see it since it started" {
+			t.Errorf("%s: %+v (found %v); want it unknown", when, a, ok)
+		}
+		if got := len(f.rec.eventsOf(id)); got != events {
+			t.Errorf("%s: %d events written", when, got-events)
+		}
+	}
+	both := []string{asks.Key, thread.Key}
+	f.Apply(view(1, both), t0.Add(time.Minute))
+	unknown("not seen yet")
+	rec := boxRecord(2, t0.Add(2*time.Minute), asks)
+	rec.Harnesses, rec.Hooked = []string{"claude", model.HarnessCodex}, []string{model.HarnessCodex}
+	f.take(rec, t0.Add(2*time.Minute))
+	f.Apply(view(2, []string{asks.Key}), t0.Add(2*time.Minute))
+	unknown("after a record of another's end")
+	if n := len(f.rec.eventsOf(other, store.EventRunEnded)); n != 1 {
+		t.Errorf("the one it no longer names: %d run ended events, want 1", n)
+	}
+	f.Apply(view(2, nil, asks), t0.Add(3*time.Minute))
+	if a, _ := f.agentByID(id); a.State != model.StateNeedsYou || a.Because != model.BecauseDialog || !a.Since.Equal(before.Since) || len(f.rec.eventsOf(id)) != events {
+		t.Errorf("seen: %+v, %d events; want it as it was", a, len(f.rec.eventsOf(id))-events)
+	}
+	f.restart()
+	f.Apply(view(2, []string{asks.Key}), t0.Add(4*time.Minute))
+	unknown("attn restarted meanwhile")
+	f.Apply(view(3, nil), t0.Add(5*time.Minute))
+	if n := len(f.rec.eventsOf(id, store.EventRunEnded)); n != 1 {
+		t.Errorf("gone: %d run ended events, want 1", n)
 	}
 }

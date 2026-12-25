@@ -30,7 +30,12 @@ const (
 	// exitDegraded: the command printed what was asked, but attn can't trust
 	// it (the poll is failing, or agents are unknown), or part couldn't be
 	// read.
-	exitDegraded    = 3
+	exitDegraded = 3
+	// exitUnchanged: asked whether a sign-in should replace the one there may
+	// be, you didn't say yes, so none began.
+	exitUnchanged = model.SignInUnchanged
+	// exitNotNeeded: a sign-in asked for only if one is needed wasn't.
+	exitNotNeeded   = model.SignInNotNeeded
 	exitInterrupted = 130 // 128+SIGINT, what a shell reports for ctrl-c
 )
 

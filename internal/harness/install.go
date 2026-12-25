@@ -51,6 +51,10 @@ type Site struct {
 	// out Attn's alone. On this Mac they are an older or a moved attn's: Put
 	// replaces them, and Take takes out every attn's.
 	OnHost bool
+	// MakesHome says the harness is about to run here, which makes the folder it
+	// keeps its things in where that isn't there yet: Put may make it, for hooks
+	// that go in it.
+	MakesHome bool
 	// Bin is the harness's executable here, "" where none is found.
 	Bin string
 	// Backups is the folder a file of the harness's is copied into before it
@@ -67,6 +71,9 @@ type Edit struct {
 	// Theirs: on a host, someone else's hooks are there, or files attn didn't
 	// write, so attn's didn't go in.
 	Theirs bool
+	// NoHome: on a host, the harness has never run, so there is nowhere yet for
+	// its hooks. They go in as an agent starts there.
+	NoHome bool
 	// Did says it in a line, and Next what follows from it, or what you do about
 	// it, each "" for nothing to say.
 	Did, Next string

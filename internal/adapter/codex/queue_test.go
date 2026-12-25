@@ -120,6 +120,32 @@ func (h *testHome) queueing(mode string) (*Adapter, func() []fakeQueued) {
 	}
 }
 
+// On a host, the login shell's Codex is asked, in that shell's environment, and
+// one that isn't there is said to be missing in a host's words.
+func TestQueueOnAHost(t *testing.T) {
+	h := newHome(t)
+	h.rollout(threadN(1), begin(threadN(1), "").turn().prompt("go").done().String())
+	a, queue := h.queueing("refuses") // in the node's own environment
+	login := []string{fakeMode + "=answer", "ATTN_TEST_QUEUE=" + filepath.Join(h.dir, "queue.json"), "HOME=" + h.dir, homeEnv + "=" + h.dir}
+	dir := t.TempDir()
+	if err := os.Symlink(a.cfg.Bin, filepath.Join(dir, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.Bin, a.cfg.OnHost, a.cfg.LookPath = "", true, func(string) (string, error) { return "", errors.New("none") }
+
+	a.Login(append(login, "PATH="+dir))
+	if err := a.Enqueue(t.Context(), threadN(1), "attn-1", "go on"); err != nil || len(queue()) != 1 {
+		t.Fatalf("Enqueue: %v; the queue holds %+v", err, queue())
+	}
+	if on, err := a.Dequeue(t.Context(), threadN(1), "attn-1"); err != nil || !on || len(queue()) != 0 {
+		t.Errorf("Dequeue: %t, %v; the queue holds %+v", on, err, queue())
+	}
+	a.Login(append(login, "PATH=/none"))
+	if err := a.Enqueue(t.Context(), threadN(1), "attn-2", "go on"); err == nil || err.Error() != "there is no codex on the login PATH" {
+		t.Errorf("with none there: %v", err)
+	}
+}
+
 func TestEnqueueAndDequeue(t *testing.T) {
 	h := newHome(t)
 	h.rollout(threadN(1), begin(threadN(1), "").turn().prompt("go").done().String())

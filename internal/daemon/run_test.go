@@ -289,7 +289,7 @@ func (*gatedNode) LeftBehind(context.Context, string, []string) ([]string, error
 	return nil, node.ErrNoProcess
 }
 
-func (*gatedNode) Send(context.Context, string, string) error { return node.ErrNoRun }
+func (*gatedNode) Send(context.Context, string, node.Reply) error { return node.ErrNoRun }
 
 func (*gatedNode) Stop(context.Context, string) error { return nil }
 

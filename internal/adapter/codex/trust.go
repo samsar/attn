@@ -109,6 +109,8 @@ type trust struct {
 	// the hooks has reached attn since they were last changed.
 	why   string
 	heard atomic.Bool
+	// onHost: they are a host's, where config.yaml sets nothing.
+	onHost bool
 }
 
 // standing is how attn's hooks stand, HooksUnknown for none in hooks.json, and
@@ -162,6 +164,8 @@ func (t *trust) stands() (_ Standing, unsure string) {
 		return t.said, ""
 	case t.heard.Load():
 		return HooksTrusted, ""
+	case t.files.path == "" && t.onHost:
+		return HooksUnknown, "there is no codex on the login PATH to ask whether it runs them"
 	case t.files.path == "":
 		return HooksUnknown, "attn finds no codex to ask whether it runs them: set harnesses: codex: path: in config.yaml, then attn daemon restart"
 	case t.failed:
@@ -182,7 +186,7 @@ func (a *Adapter) hookFiles(was hookFiles) hookFiles {
 
 // askHooks takes Codex's answer into a.trust, within askTimeout.
 func (a *Adapter) askHooks(path string) {
-	said, err := a.read.AskHooks(context.Background(), path, a.cfg.Env)
+	said, err := a.read.AskHooks(context.Background(), path, a.env())
 	t := &a.trust
 	t.mu.Lock()
 	defer t.mu.Unlock()

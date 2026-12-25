@@ -18,6 +18,11 @@ type Kind struct {
 	// Hooks puts attn's hooks in the harness.
 	Hooks  Installer
 	SignIn SignIn
+	// Shares reports whether argv is the command line of a server that sessions
+	// of the harness share, whichever of them started it. A node ends none with
+	// the run that it was begun in, whether it runs the harness or not. Nil for
+	// a harness that has none, or whose servers its adapter knows (Served).
+	Shares func(argv []string) bool
 }
 
 // Env is what environment variables mean to a harness.
@@ -58,6 +63,9 @@ type SignIn struct {
 	// no adapter of it runs, q's environment having what Kind.Env adds. Nil for
 	// one that works through accounts.
 	Check func(ctx context.Context, q Asking) (Auth, error)
+	// Cant says why the harness can't run at all in env, a host's login shell's,
+	// and what to do about it there; "" where it can. Nil for one that always can.
+	Cant func(env []string) string
 }
 
 // Asking is how a harness is asked something where no adapter of it runs: the
@@ -116,6 +124,12 @@ func (ks Kinds) Places() []string {
 		}
 	}
 	return names
+}
+
+// Shares reports whether argv is the command line of a server that sessions of
+// any of the harnesses share.
+func (ks Kinds) Shares(argv []string) bool {
+	return slices.ContainsFunc(ks, func(k Kind) bool { return k.Shares != nil && k.Shares(argv) })
 }
 
 // Scrub returns env without the variables that tie a process to a session of

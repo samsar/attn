@@ -837,6 +837,8 @@ type fakeOpener struct {
 	// that ends at once; signIns are its handovers.
 	signs   string
 	signIns []*terminal.Handover
+	// ifNeeded is whether the last was asked for only if one is needed.
+	ifNeeded bool
 	// logs and logIns are Login's, as signs and signIns are SignIn's.
 	logs   string
 	logIns []*terminal.Handover
@@ -908,9 +910,10 @@ func (f *fakeOpener) Handover(ctx context.Context, id string, synced bool) (*ter
 	return h, nil
 }
 
-func (f *fakeOpener) SignIn(ctx context.Context, host, harness string) (*terminal.Handover, error) {
+func (f *fakeOpener) SignIn(ctx context.Context, host, harness string, ifNeeded bool) (*terminal.Handover, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.ifNeeded = ifNeeded
 	opened := "sign in " + host
 	if harness != model.HarnessClaude {
 		opened += " " + harness

@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -34,14 +35,24 @@ const signInStalls = ".connecting"
 // tells that the sign-in ended.
 const signInNodeEnv = "ATTN_E2E_SIGN_IN_NODE"
 
+// signInsAsked names the file by a stand-in's auth that has a line for each
+// sign-in asked of it: ifNeeded, or alone for one that begins whatever Claude
+// says there.
+const (
+	signInsAsked = ".asked"
+	ifNeeded     = "--if-needed"
+	alone        = "alone"
+)
+
 // N in Hosts, on a host whose Claude isn't signed in, hands the board's own
 // terminal to the sign-in there: ctrl+c ends one that is still connecting,
 // nothing typed at it reaching the board; its link and prompt are on the
 // screen, a code that fails brings the board back saying why, and one that works goes
 // on to the folder picker on that host, though the node took a moment to ask
 // Claude again. Enter in the picker signs in first as well, then starts the
-// agent in the folder typed; the palette's row signs in alone. Neither link
-// nor code reaches a log, nor stays in the terminal's scrollback.
+// agent in the folder typed; the palette's row signs in alone. Signed in on the
+// host itself since its node last asked, N begins none, says so and goes on.
+// Neither link nor code reaches a log, nor stays in the terminal's scrollback.
 func TestSignInFromHosts(t *testing.T) {
 	boardOnMacOS(t)
 	r := newRented(t)
@@ -127,6 +138,16 @@ func TestSignInFromHosts(t *testing.T) {
 
 	signOut()
 	b.waitRow(t, "sb1", "connected", "claude not signed in")
+	if err := os.WriteFile(auth, []byte(`{"loggedIn":true,"authMethod":"claude.ai"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, "N")
+	b.waitFor(t, "the picker on sb1, nothing signed in", showsAll("New agent on sb1", "Claude on sb1 says it needs no sign-in now"))
+	b.send(t, "\x1b")
+	b.waitRow(t, "sb1", "connected", "ok")
+
+	signOut()
+	b.waitRow(t, "sb1", "connected", "claude not signed in")
 	b.send(t, ":")
 	b.send(t, "sign in")
 	b.waitFor(t, "the palette's row", showsAll("Sign in Claude on sb1"))
@@ -159,6 +180,10 @@ func TestSignInFromHosts(t *testing.T) {
 	b.waitFor(t, "the board back from opening it", showsAll("Couldn't show “"))
 	if h := hostNamed(t, r.bin, r.env, "sb1", model.HostConnected); !*h.Harnesses[0].SignedIn {
 		t.Error("sb1 says its Claude isn't signed in, after it started one")
+	}
+	asked, err := os.ReadFile(auth + signInsAsked)
+	if want := []string{ifNeeded, ifNeeded, ifNeeded, ifNeeded, alone, ifNeeded}; err != nil || !slices.Equal(strings.Fields(string(asked)), want) {
+		t.Errorf("sign-ins asked for: %q, %v; want %q", strings.Fields(string(asked)), err, want)
 	}
 	b.send(t, "\x03")
 	if err := b.exited(t); err != nil {
@@ -225,20 +250,39 @@ func (r *rented) signInBoard(t *testing.T, auth string, there home.Home) *attach
 	return b
 }
 
-// fakeHostSignIn is attn host signin --board -- sb1: Claude's sign-in on the
-// terminal it is given, which its node hears of as it ends, as attn node
-// sign-in has it.
+// fakeHostSignIn is attn host signin --board -- sb1, with --if-needed or without:
+// Claude's sign-in on the terminal it is given, begun, with the flag, only where
+// auth doesn't say it is signed in, which its node hears of as it ends, as attn
+// node sign-in has it.
 func fakeHostSignIn() int {
-	if want := []string{"host", "signin", "--board", "--", "sb1"}; !slices.Equal(os.Args[1:], want) || !platform.IsTerminal(os.Stdin.Fd()) {
+	args, how := os.Args[1:], alone
+	if i := slices.Index(args, ifNeeded); i >= 0 {
+		args, how = slices.Delete(slices.Clone(args), i, i+1), ifNeeded
+	}
+	if want := []string{"host", "signin", "--board", "--", "sb1"}; !slices.Equal(args, want) || !platform.IsTerminal(os.Stdin.Fd()) {
 		fmt.Fprintf(os.Stderr, "attn: run as %q, its stdin a terminal: %v\n", os.Args[1:], platform.IsTerminal(os.Stdin.Fd()))
 		return 2
 	}
 	auth := os.Getenv(authEnv)
+	f, err := os.OpenFile(auth+signInsAsked, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = fmt.Fprintln(f, how)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "attn:", err)
+		return 2
+	}
 	if _, err := os.Stat(auth + signInStalls); err == nil {
 		fmt.Print("connecting as you")
 		time.Sleep(time.Hour)
 	}
-	code := fakeAuthLogin(auth)
+	code := model.SignInNotNeeded
+	if _, err := os.Stat(auth); how == ifNeeded && err == nil {
+		fmt.Println("Claude is signed in (claude.ai) here.")
+	} else {
+		code = fakeAuthLogin(auth)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := wire.SignedIn(ctx, home.Home{Path: os.Getenv(signInNodeEnv)}.NodeSocket()); err != nil && code == 0 {

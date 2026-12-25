@@ -59,6 +59,10 @@ type Cmd struct {
 	// terminal: an interactive shell run from a terminal would otherwise
 	// try to take it over and stop.
 	NoTerminal bool
+	// Joined has its stderr go where its stdout does, under MaxStdout, for a
+	// command that answers on either. An ExitError's Stderr and Tail are then
+	// empty.
+	Joined bool
 }
 
 // ExitError is a command that exited non-zero. Stderr is the head of its
@@ -115,6 +119,9 @@ func Run(ctx context.Context, c Cmd) ([]byte, error) {
 	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	if c.Joined {
+		cmd.Stderr = stdout
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if c.NoTerminal {
 		// A session's leader leads its process group too, which the kills

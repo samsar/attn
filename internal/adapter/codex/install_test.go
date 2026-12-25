@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,6 +111,60 @@ func TestHooksWithoutAHome(t *testing.T) {
 	}
 	if e, err := Kind.Hooks.Take(site); err != nil || e.Changed {
 		t.Errorf("take: %+v, %v", e, err)
+	}
+}
+
+// On a host, a Codex that never ran has nowhere for attn's hooks, which is no
+// failure: they go in as an agent starts, which is about to make its home. That
+// is ~/.codex alone, in a home folder that is there.
+func TestAHostsHooksWithoutAHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), ".codex")
+	site := harness.Site{In: HooksFile(home), Attn: "/home/dev/.attn/bin/attn", OnHost: true, Backups: t.TempDir(), Now: time.Now()}
+	if e, err := Kind.Hooks.Put(site); err != nil || !e.NoHome || e.Changed || Kind.Hooks.Stand(site).In {
+		t.Errorf("never ran: %+v, %v", e, err)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("made its home: %v", err)
+	}
+	site.MakesHome = true
+	if e, err := Kind.Hooks.Put(site); err != nil || e.NoHome || !e.Changed || !Kind.Hooks.Stand(site).In {
+		t.Errorf("as it starts: %+v, %v", e, err)
+	}
+	if info, err := os.Stat(home); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("its home: %v, %v", info, err)
+	}
+	site.In = HooksFile(filepath.Join(t.TempDir(), "gone", ".codex"))
+	if e, err := Kind.Hooks.Put(site); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no home folder: %+v, %v", e, err)
+	}
+}
+
+// On a host attn puts right and takes out its own hooks alone: another attn's
+// stay, and none go in beside them.
+func TestAHostsHooksBesideAnothers(t *testing.T) {
+	const others = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/true"}]},{"hooks":[{"type":"command","command":"/opt/another/attn hook codex Stop"}]}]}}` + "\n"
+	home := t.TempDir()
+	site := harness.Site{In: HooksFile(home), Attn: "/home/dev/.attn/bin/attn", OnHost: true, Backups: t.TempDir(), Now: time.Now()}
+	if err := os.WriteFile(site.In, []byte(others), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	same := func(when string) {
+		t.Helper()
+		if b, err := os.ReadFile(site.In); err != nil || string(b) != others {
+			t.Errorf("%s:\n%s\n%v", when, b, err)
+		}
+	}
+	if e, err := Kind.Hooks.Put(site); err != nil || !e.Theirs || e.Changed {
+		t.Errorf("put: %+v, %v", e, err)
+	}
+	same("put")
+	if e, err := Kind.Hooks.Take(site); err != nil || e.Changed {
+		t.Errorf("take: %+v, %v", e, err)
+	}
+	same("taken out")
+	site.OnHost = false
+	if e, err := Kind.Hooks.Put(site); err != nil || e.Theirs || !e.Changed {
+		t.Errorf("on this Mac: %+v, %v", e, err)
 	}
 }
 

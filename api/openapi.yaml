@@ -1359,11 +1359,11 @@ paths:
         prompt. A TUI whose version differs from OpenCode's running server
         replaces that server, as any OpenCode TUI does; `replaces` says so.
 
-        For Codex, on this Mac alone yet, the codex the daemon polls, its
-        session in its own process (`--no-daemon`) and its question about an
-        update turned off; its agent shows once it has opened a session,
-        before the first prompt, or, with none 5 s on, as one that needs you
-        (`dialog`), since it asks something first.
+        For Codex, the codex the daemon polls, its session in its own
+        process (`--no-daemon`) and its question about an update turned off;
+        its agent shows once it has opened a session, before the first
+        prompt, or, with none 5 s on, as one that needs you (`dialog`),
+        since it asks something first.
 
         Every request carries an `Idempotency-Key`, from which the run's
         id is made: a request under a key already taken starts nothing
@@ -1405,7 +1405,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs, or that attn starts on no host yet (Codex); a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
+          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs, or that attn starts on no host yet; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
           content:
             application/problem+json:
               schema:
@@ -3697,7 +3697,7 @@ components:
           description: The absolute directory Claude starts in.
         hooks:
           type: boolean
-          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin. Refused for a run on this Mac.
+          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens. Refused for a run on this Mac.
         args:
           type: array
           description: Claude's arguments, after its executable.
@@ -5662,10 +5662,10 @@ components:
       properties:
         id:
           type: string
-          description: The harness's id (`claude`, `opencode`).
+          description: The harness's id (`claude`, `opencode`, `codex`).
         name:
           type: string
-          description: Its name (`Claude Code`, `OpenCode`).
+          description: Its name (`Claude Code`, `OpenCode`, `Codex`).
         missing:
           type: boolean
           description: It isn't on the host's login PATH; absent where it is.
@@ -5679,10 +5679,11 @@ components:
           type: boolean
           description: |
             Whether it says it is signed in there (Claude's `claude auth
-            status`), or, for a harness with `accounts`, has a model to
-            run; absent where the node can't tell. Starting or resuming an
-            agent there is refused while it is false, naming
-            `attn host signin <host>`.
+            status`, Codex's `codex login status`) or needs no sign-in, or,
+            for a harness with `accounts`, has a model to run; absent where
+            the node can't tell. Starting or resuming an agent there is
+            refused while it is false, naming `attn host signin <host>`
+            (with `--harness` for any but Claude).
         accounts:
           type: object
           description: The accounts connected in a harness that works through any it is given (OpenCode); absent for any other, or where the node can't tell. None stops nothing while it has a model of its own.
@@ -5698,13 +5699,16 @@ components:
                 type: string
         method:
           type: string
-          description: How it is signed in, in its own word (`claude.ai`, `console`).
+          description: How it is signed in, in a word (Claude's `claude.ai` or `console`; Codex's `chatgpt`, `api-key`, or `another-provider` for one that needs no sign-in).
         hooks:
           type: boolean
           description: Whether attn's hooks run there.
         hooks_waiting:
           type: string
           description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `hooks` is false until then. Absent for any other.
+        hooks_unsure:
+          type: string
+          description: Why attn can't tell that the harness runs its hooks, which are in it (Codex lists none of them, say); `hooks` is false then too. Absent for any other.
     HostKept:
       type: object
       description: How the node keeps running, as its last handshake said.
@@ -6070,6 +6074,9 @@ components:
         at:
           type: string
           format: date-time
+        ending:
+          type: boolean
+          description: "attn is ending the agent's process as you archived it, and it hasn't exited yet: a Codex is given 5 seconds to quit before attn hangs it up. Only the archived view and an agent's own view have it."
         not_exited:
           $ref: "#/components/schemas/NotExited"
     NotExited:

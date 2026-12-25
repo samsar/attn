@@ -636,3 +636,90 @@ func TestMoveACodexRefused(t *testing.T) {
 		}
 	}
 }
+
+// A Codex of a host's that attn ends is told from any other process of its
+// agent's by the process itself, not by when it began: that is by the host's
+// clock, which may be minutes off this Mac's. So it is waited for though the
+// node there restarted as it quit, which can no longer place it in attn's tmux,
+// and one that you resume in a terminal there meanwhile isn't taken for it.
+func TestAHostsCodexSlowToQuit(t *testing.T) {
+	for _, off := range []time.Duration{-10 * time.Minute, 0, 10 * time.Minute} {
+		f, id, r, look := codexQuitsOnBox(t, off)
+		look(2*time.Second, r)
+		if _, refused := f.said(id, archivedAt.Add(3*time.Second)); !f.Stopping(quits) || refused != stillEnding {
+			t.Errorf("clock %s off, its session gone and it still exiting: stopping %v, u refused %q; want it waited for", off, f.Stopping(quits), refused)
+		}
+		yours := r
+		yours.Key, yours.PID, yours.StartedAt = node.OnHost("box", "pid:950:1"), 950, archivedAt.Add(-5*time.Minute)
+		look(4*time.Second, yours)
+		if f.Stopping(quits) {
+			t.Errorf("clock %s off: one that you began is taken for the one attn ended", off)
+		}
+	}
+}
+
+// A host's clock set as a Codex there quits gives that another start, and so
+// another key, once its node begins again. It is waited for all the same, and is
+// known to have ended as you had it; a process given its pid since isn't it.
+func TestAHostsClockSetAsItsCodexQuits(t *testing.T) {
+	for _, set := range []time.Duration{-3 * time.Second, 3 * time.Second} {
+		f, id, r, look := codexQuitsOnBox(t, 0)
+		at := func(start time.Time) node.Run {
+			now := r
+			now.Key, now.StartedAt = node.OnHost("box", node.ProcessKey(r.PID, start)), start
+			return now
+		}
+		look(2*time.Second, at(r.StartedAt.Add(set)))
+		if _, refused := f.said(id, archivedAt.Add(3*time.Second)); !f.Stopping(quits) || refused != stillEnding {
+			t.Errorf("set by %s, and it still exiting: stopping %v, u refused %q; want it waited for", set, f.Stopping(quits), refused)
+		}
+		look(4*time.Second, at(archivedAt.Add(4*time.Second)))
+		if f.Stopping(quits) {
+			t.Errorf("set by %s: another process, with its pid, is taken for it", set)
+		}
+
+		f, id, r, look = codexQuitsOnBox(t, 0)
+		look(2*time.Second, at(r.StartedAt.Add(set)))
+		look(4 * time.Second)
+		if d, err := f.Agent(id); err != nil || f.Stopping(quits) || d.Agent.LeftWords() != "you marked it done" {
+			t.Errorf("set by %s, and it gone: stopping %v, %q, %v", set, f.Stopping(quits), d.Agent.LeftWords(), err)
+		}
+	}
+}
+
+// quits is the run of codexQuitsOnBox, archivedAt when its agent was archived, and
+// stillEnding why u refuses it while it exits.
+const (
+	quits       = "box/r-000000000001"
+	stillEnding = "attn is ending its Codex, as you archived it: try again in a moment"
+)
+
+var archivedAt = t0.Add(20 * time.Minute)
+
+// codexQuitsOnBox is a Codex that attn hosts on box, that host's clock off by off
+// from this Mac's, and ends as you mark it done. look has box's node, which began
+// again and can't place it in attn's tmux, whose session of it is gone, list runs,
+// in after archivedAt; r is that Codex as it lists it.
+func codexQuitsOnBox(t *testing.T, off time.Duration) (f *fixture, id string, r node.Run, look func(in time.Duration, runs ...node.Run)) {
+	t.Helper()
+	box := answering
+	box.Name, box.Harnesses = "box", []string{model.HarnessCodex}
+	f = codexFixture(t)
+	r = hostedCodex(t, f, quits, model.ActivityNeedsYou)
+	r.StartedAt = t0.Add(time.Minute + off)
+	r.Host, r.Key = "box", node.OnHost("box", node.ProcessKey(r.PID, r.StartedAt))
+	sees := func(at time.Time, listed []string, runs ...node.Run) Judged {
+		f.Apply(node.Snapshot{Runs: runs, Health: codexObserved, Hosts: []node.Host{box}}, at)
+		return f.JudgeOn("box", node.Hosting{Server: server1, Runs: listed}, at)
+	}
+	sees(t0.Add(2*time.Minute), []string{quits}, r)
+	id = AgentID("box", r.Key)
+	if _, err := f.Act(id, model.ActionDone, model.ActionRequest{Process: model.ProcessEnd}, nextKey(), archivedAt); err != nil {
+		t.Fatal(err)
+	}
+	if j := sees(archivedAt.Add(time.Second), []string{quits}, r); !slices.Equal(j.Stop, []string{quits}) {
+		t.Errorf("clock %s off: %+v; want it stopped", off, j)
+	}
+	r.RunID = ""
+	return f, id, r, func(in time.Duration, runs ...node.Run) { sees(archivedAt.Add(in), nil, runs...) }
+}

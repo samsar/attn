@@ -114,6 +114,46 @@ func TestInPlace(t *testing.T) {
 	}
 }
 
+// On a host the hooks that run another attn are someone else's: none go in beside
+// them, and none of them comes out. attn's own are put right as here.
+func TestInPlaceOnAHost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	on := func(attn string, edit func(harness.Site) (harness.Edit, error)) func(harness.Site) (harness.Edit, error) {
+		return func(s harness.Site) (harness.Edit, error) {
+			s.OnHost, s.Attn = true, attn
+			return edit(s)
+		}
+	}
+	theirs := false
+	put := func(s harness.Site) (harness.Edit, error) {
+		e, err := PutInPlace(s, placed(s.Attn), isPlaced)
+		theirs = e.Theirs
+		return e, err
+	}
+	take := func(s harness.Site) (harness.Edit, error) { return TakeInPlace(s, isPlaced) }
+
+	old, err := AddHooks(nil, []Hook{{Event: "Stop", Command: Command("/home/dev/.attn/bin/attn", "x Stop"), Timeout: 9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := edited(t, path, on("/home/dev/.attn/bin/attn", put))
+	if theirs || !Runs(doc, placed("/home/dev/.attn/bin/attn")) || len(placesOf(t, doc)) != 2 {
+		t.Errorf("its own, an older attn's: theirs %v\n%s", theirs, doc)
+	}
+	if _, changed := edited(t, path, on("/opt/attn", put)); changed || !theirs {
+		t.Errorf("beside another attn's: changed %v, theirs %v", changed, theirs)
+	}
+	if _, changed := edited(t, path, on("/opt/attn", take)); changed {
+		t.Error("another attn's came out")
+	}
+	if doc, changed := edited(t, path, on("/home/dev/.attn/bin/attn", take)); !changed || len(placesOf(t, doc)) != 0 {
+		t.Errorf("its own stay:\n%s", doc)
+	}
+}
+
 // One of attn's hooks that an older attn wrote otherwise is replaced.
 func TestInPlaceReplacesAnotherShape(t *testing.T) {
 	want := placed("/opt/attn")

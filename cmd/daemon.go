@@ -327,7 +327,7 @@ func completing(onHost bool) func(id string, env []string) []string {
 // node is this machine's node, logging to log: the daemon's own, or, with
 // on set, a host's as attn node serve serves it.
 func (m machine) node(log *slog.Logger, on *hostNode) node.Node {
-	o := local.Options{Host: m.host, Log: log, Spool: m.h.HookSpool(), Replies: m.h.QueuedReplies(), Hangups: m.h.Hangups(), Complete: completing(on != nil)}
+	o := local.Options{Host: m.host, Log: log, Spool: m.h.HookSpool(), Replies: m.h.QueuedReplies(), Hangups: m.h.Hangups(), Shares: adapter.Kinds.Shares, Complete: completing(on != nil)}
 	t := tmux.Options{Env: os.Environ(), Exec: []string{m.exe.Path, "exec-run"}}
 	var harnesses *harness.Registry
 	if on == nil {

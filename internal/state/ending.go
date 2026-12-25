@@ -149,8 +149,11 @@ func (s *State) stops(a agent) (string, bool) {
 }
 
 // endsAs reports whether a's live process is r's, whose Claude attn ends: by
-// run id or, without one (a later daemon after its session went), a process of
-// a's that began after attn recorded r and before you archived a. For a served
+// run id or, without one (a later daemon, or a host's next node, after its session
+// went), on another host the very process attn ended, and else a process of a's
+// that began after attn recorded r and before you archived a. The latter tells
+// there too of one with that process's pid and another start, which is what the
+// same process has once a node begins after its host's clock was set. For a served
 // harness, a's session going on in its server after attn ended r's TUI is r's
 // by agent alone: its run is the session's, begun when the session was, which
 // for a resumed session is long before r. It is r's even with no turn going
@@ -169,6 +172,16 @@ func (s *State) endsAs(a agent, r store.Hosted) bool {
 		return r.AgentID == a.rec.ID
 	case s.servedOnly(a):
 		return s.goesOn(a.rec.Harness) && r.AgentID == a.rec.ID
+	}
+	if s.hostOfRun(r.RunID) != s.opts.NodeID {
+		// Its start is by that host's clock, and the rest by this Mac's.
+		switch ended := s.endedProcess(r); {
+		case ended == "":
+		case a.process == ended:
+			return true
+		case !s.samePID(a.rec.Host, a.process, ended):
+			return false
+		}
 	}
 	return !a.started.Before(r.CreatedAt) && a.started.Before(a.rec.Intent.At)
 }
@@ -265,6 +278,7 @@ func (s *State) endHosted(b *batch, rec store.Agent, run string, now time.Time) 
 // stop, and the runs are judged, which stops it. Callers hold mu.
 func (s *State) ended(id, run string) {
 	s.stopping[run] = id
+	delete(s.endedAs, run) // it can run another process by now
 	harness := s.hosted[run].Harness
 	s.log.Info("ending the "+model.HarnessWord(harness)+" of an agent you archived", "agent", id, "run", run, "harness", harness)
 	signal(s.judge)

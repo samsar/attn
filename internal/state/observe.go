@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 // detailEnded is the activity detail of an agent whose run is gone.
 const detailEnded = "ended"
 
-// detailNotSeen is that of one whose run, from before the daemon started, its
-// harness hasn't been able to look for since.
+// detailNotSeen is that of one on this Mac whose run, from before the daemon
+// started, its harness hasn't been able to look for since; notSeen words a
+// host's.
 const detailNotSeen = "unknown: attn hasn't been able to see it since it started"
 
 // Apply takes in a node snapshot observed at now and reports whether anything a
@@ -145,11 +147,12 @@ func (s *State) backUpBeforeMerge(now time.Time) error {
 }
 
 // seenAs advances base to next for agents the snapshot observes, keeping base
-// for the rest, so a quiet harness or host changes nothing. Callers hold mu.
+// for the rest, so a quiet harness or host changes nothing, nor does a run its
+// host's node has yet to see. Callers hold mu.
 func (s *State) seenAs(base, next map[string]agent) map[string]agent {
 	out := make(map[string]agent, len(next))
 	for id, a := range base {
-		if !s.observes(a.rec) {
+		if !s.observes(a.rec) || s.neverSeen(a) {
 			out[id] = a
 		}
 	}
@@ -161,11 +164,17 @@ func (s *State) seenAs(base, next map[string]agent) map[string]agent {
 	return out
 }
 
-// neverSeen reports whether a's run is one from before the daemon started that
+// neverSeen reports whether a's run is one from before its node began that
 // hasn't been seen since, while its harness has some it can't see
-// (node.HarnessHealth's Unseen), so that it may be one of them. Callers hold mu.
+// (node.HarnessHealth's Unseen), so that it may be one of them. This Mac's node
+// began with the daemon; a host's, which its log outlives, says which those are
+// (node.Host's Unseen). Callers hold mu.
 func (s *State) neverSeen(a agent) bool {
-	return a.run != "" && a.known == doing{} && a.rec.Host == s.opts.NodeID && s.healthOf(a.rec.Harness).Unseen
+	if a.rec.Host == s.opts.NodeID {
+		return a.run != "" && a.known == doing{} && s.healthOf(a.rec.Harness).Unseen
+	}
+	on := s.reachOf(a.rec.Host, a.rec.Harness)
+	return on.observed && slices.Contains(on.host.Unseen, a.run)
 }
 
 // forgetHeard drops the last hook report times of runs no longer live. Callers
@@ -250,7 +259,7 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 				next[id] = asUnknown(a, notLooked(on.host))
 				continue
 			case s.neverSeen(a) && snap.Exits[a.run] == "":
-				next[id] = asUnknown(a, detailNotSeen)
+				next[id] = asUnknown(a, notSeen(on.host))
 				continue
 			case s.observes(a.rec):
 				ended, err := s.endRun(b, a, snap, now)

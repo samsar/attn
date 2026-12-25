@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -215,15 +216,6 @@ type Ending interface {
 // would end them there, rather than on a hangup alone: quitting, it ends the
 // commands it began, which a hangup leaves running.
 type Quits interface{ Quits() }
-
-// Shares is a harness whose sessions can share a server, which a command line
-// tells. It isn't a capability: it keeps the node from ending such a server with
-// the run, of any harness, that it was begun in.
-type Shares interface {
-	// Shares reports whether argv is the command line of a server that sessions
-	// share, whichever of them started it.
-	Shares(argv []string) bool
-}
 
 // Deletes is a harness that deletes a conversation's transcript once it has
 // gone unused for a while (Claude Code), so attn keeps copies of them
@@ -458,6 +450,10 @@ type Auth struct {
 	Method   string
 }
 
+// NoNeed is the Method of a harness set to a provider that takes no sign-in of
+// the harness's own: it counts as signed in, since it can run, and has none.
+const NoNeed = "another-provider"
+
 // authMethod is the shape of the one word attn keeps of how a harness is
 // signed in, which no address and no name of two words has.
 var authMethod = regexp.MustCompile(`^[a-z0-9._-]{1,32}$`)
@@ -481,12 +477,16 @@ func (e *NoAnswer) Unwrap() error { return e.Err }
 
 // WhyUnknown is err, of a harness asked for its sign-in, as attn shows, logs
 // and sends it: a NoAnswer's words, how a command ended, and otherwise that
-// alone, as any other error may quote what the harness printed.
+// alone, as any other error may quote what the harness printed. A timeout is
+// said once.
 func WhyUnknown(err error) string {
 	if _, ok := errors.AsType[*procutil.ExitError](err); ok {
 		return procutil.ExitCause(err)
 	}
 	if e, ok := errors.AsType[*NoAnswer](err); ok {
+		if errors.Is(e, procutil.ErrTimeout) {
+			return strings.TrimSuffix(e.Error(), ": "+context.DeadlineExceeded.Error())
+		}
 		return e.Error()
 	}
 	for _, known := range []error{procutil.ErrOutputTooLarge, procutil.ErrOutputLeftOpen, node.ErrNotInstalled} {

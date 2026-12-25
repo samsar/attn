@@ -1,6 +1,8 @@
 package fleet
 
 import (
+	"slices"
+
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/textutil"
@@ -38,4 +40,16 @@ func cleanRun(r node.Run) node.Run {
 	r.Pending.Wants = textutil.Clean(r.Pending.Wants, maxRemoteDetail)
 	r.Pane.SessionID = textutil.Clean(r.Pane.SessionID, maxRemoteID)
 	return r
+}
+
+// unhooked is stand, how attn's hooks stand in a host's harnesses that don't run
+// them, for those attn takes from it, in clean words.
+func (f *Fleet) unhooked(stand map[string]model.Hooks) map[string]model.Hooks {
+	out := map[string]model.Hooks{}
+	for id, h := range stand {
+		if slices.Contains(f.takes, id) {
+			out[id] = model.Hooks{Waiting: textutil.Clean(h.Waiting, maxRemoteDetail), Unsure: textutil.Clean(h.Unsure, maxRemoteDetail)}
+		}
+	}
+	return out
 }

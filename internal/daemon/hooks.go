@@ -43,6 +43,8 @@ type HooksOptions struct {
 	// not keep the others' in.
 	Harnesses []string
 
+	// starting: one of Harnesses is about to run here.
+	starting bool
 	lockWait time.Duration
 	goos     string
 	now      func() time.Time
@@ -67,7 +69,8 @@ func (o HooksOptions) withDefaults() HooksOptions {
 // other the login shell's PATH finds. Hooks of attn's there already that attn
 // didn't put there are someone else's: they stay, and none are added beside
 // them; so does a plugin's folder with another attn's plugin, or anyone else's
-// files. It records how each stands in install.json, under the install's lock;
+// files; and a harness that has yet to make its home gets them as an agent
+// starts. It records how each stands in install.json, under the install's lock;
 // one failing leaves the others done.
 func InstallHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll, error) {
 	return editHooks(ctx, o.withDefaults(), true)
@@ -115,7 +118,7 @@ func LookAtHooks(ctx context.Context, o HooksOptions) (hostinstall.HookedAll, er
 func StartHooks(h home.Home) func(ctx context.Context, id string, env []string) error {
 	return func(ctx context.Context, id string, env []string) error {
 		o := HooksOptions{
-			Home: h, Harnesses: []string{id}, lockWait: startHooksWait,
+			Home: h, Harnesses: []string{id}, starting: true, lockWait: startHooksWait,
 			LoginEnv: func(context.Context) ([]string, error) { return env, nil },
 		}
 		put, err := InstallHooks(ctx, o)
@@ -219,8 +222,9 @@ func (e *hooksEdit) look(k harness.Kind) (*hostinstall.Hooked, error) {
 	return &hostinstall.Hooked{Path: k.Hooks.Path(in), Hooks: cmp.Or(rec.Hooks, hostinstall.HooksOff)}, nil
 }
 
-// putIn puts attn's hooks in k, nil where k isn't here, and takes a plugin out
-// of the folder it was in before, if k's config moved.
+// putIn puts attn's hooks in k, nil where k isn't here, and takes them out of
+// where they were before, if k's config moved since: the record names one place,
+// which is all an uninstall looks in.
 func (e *hooksEdit) putIn(k harness.Kind) (*hostinstall.Hooked, error) {
 	if held := model.HooksHeldWords(k.ID); held != "" {
 		return nil, fmt.Errorf("%w: %s", ErrHooksRefused, held)
@@ -229,7 +233,7 @@ func (e *hooksEdit) putIn(k harness.Kind) (*hostinstall.Hooked, error) {
 	if err != nil || !here {
 		return nil, err
 	}
-	if was := e.rec.HooksOf(k.ID); isPlugin(k) && was.Hooks == hostinstall.HooksAttn && was.In != s.In {
+	if was := e.rec.HooksOf(k.ID); !alwaysRun(k.ID) && was.Hooks == hostinstall.HooksAttn && was.In != s.In {
 		if _, err := e.takeOut(k); err != nil {
 			return nil, err
 		}
@@ -239,8 +243,11 @@ func (e *hooksEdit) putIn(k harness.Kind) (*hostinstall.Hooked, error) {
 		return nil, err
 	}
 	stand := hostinstall.HooksAttn
-	if put.Theirs {
+	switch {
+	case put.Theirs:
 		stand = hostinstall.HooksTheirs
+	case put.NoHome:
+		stand = hostinstall.HooksOff
 	}
 	return e.record(k, s.In, stand, put), nil
 }
@@ -296,7 +303,12 @@ func (e *hooksEdit) find(k harness.Kind) (harness.Site, bool, error) {
 	if err != nil {
 		return harness.Site{}, false, fmt.Errorf("find the home directory: %w", err)
 	}
-	s := e.site(k.Hooks.In(harness.Place{Getenv: func(name string) string { return lookupEnv(env, name) }, UserHome: userHome, OnHost: true}))
+	in := func(getenv func(string) string) string {
+		return k.Hooks.In(harness.Place{Getenv: getenv, UserHome: userHome, OnHost: true})
+	}
+	s := e.site(in(func(name string) string { return lookupEnv(env, name) }))
+	// A harness makes its default home alone, never one a variable names.
+	s.MakesHome = e.starting && s.In == in(func(string) string { return "" })
 	if len(found) > 0 {
 		s.Bin = found[0]
 	}

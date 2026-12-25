@@ -89,7 +89,7 @@ type fakeNode struct {
 	restarts []node.RestartSpec
 	// send answers Send, when set (typed otherwise), and sends is what
 	// Send was asked, each run then its text.
-	send  func(ctx context.Context, run, text string) error
+	send  func(ctx context.Context, run string, r node.Reply) error
 	sends []string
 	// hosting is what Hosting answers (no server when unset) and hostingErr its
 	// error; endIdles counts EndIdle calls, and idleEnds says whether one ends
@@ -302,15 +302,15 @@ func (n *fakeNode) Restarts() []node.RestartSpec {
 	return slices.Clone(n.restarts)
 }
 
-func (n *fakeNode) Send(ctx context.Context, run, text string) error {
+func (n *fakeNode) Send(ctx context.Context, run string, r node.Reply) error {
 	n.mu.Lock()
-	n.sends = append(n.sends, run+" "+text)
+	n.sends = append(n.sends, run+" "+r.Text)
 	send := n.send
 	n.mu.Unlock()
 	if send == nil {
 		return nil
 	}
-	return send(ctx, run, text)
+	return send(ctx, run, r)
 }
 
 // Starts is every run Start was asked to start, in order.

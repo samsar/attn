@@ -202,23 +202,23 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 	return started, err
 }
 
-// Send gives text to a hosted run: on its harness's queue where it keeps one
+// Send gives reply to a hosted run: on its harness's queue where it keeps one
 // (enqueue), else typed at its prompt (tmux.Server.Send), mapping the runtime's
 // refusals to the node contract's errors. A run the last observation didn't see
 // is refused where it could be of a harness with a queue: typed there, the text
 // could answer a dialog.
-func (n *Node) Send(ctx context.Context, run, text string) error {
+func (n *Node) Send(ctx context.Context, run string, reply node.Reply) error {
 	if n.runtime == nil {
 		return fmt.Errorf("%w: this node has no runtime", node.ErrNoRun)
 	}
 	if r, ok := n.runOf(run); ok {
 		if h, ok := part[harness.Queues](n, r.Harness); ok {
-			return n.enqueue(ctx, h, r, text)
+			return n.enqueue(ctx, h, r, reply)
 		}
 	} else if n.queues() {
 		return fmt.Errorf("%w: attn didn't see %s at its last look", node.ErrNoRun, run)
 	}
-	err := n.runtime.Send(ctx, run, text)
+	err := n.runtime.Send(ctx, run, reply.Text)
 	switch {
 	case err == nil:
 		return nil

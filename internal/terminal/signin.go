@@ -29,10 +29,11 @@ import (
 var hostName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 // SignIn returns attn host signin --board of harness on host for the board to
-// hand its own terminal to until the sign-in there ends, ending with ctx. It
+// hand its own terminal to until the sign-in there ends, ending with ctx, begun,
+// with ifNeeded, only where the harness there doesn't say it needs none. It
 // returns ErrCantOpen where Handover would. The process inherits the board's
 // environment, ATTN_HOME included.
-func (h *Here) SignIn(ctx context.Context, host, harness string) (*Handover, error) {
+func (h *Here) SignIn(ctx context.Context, host, harness string, ifNeeded bool) (*Handover, error) {
 	if err := h.handsOver(); err != nil {
 		return nil, err
 	}
@@ -42,6 +43,9 @@ func (h *Here) SignIn(ctx context.Context, host, harness string) (*Handover, err
 	argv := []string{h.Attn, "host", "signin", boardFlag}
 	if harness != model.SignInDefault {
 		argv = append(argv, "--harness", harness)
+	}
+	if ifNeeded {
+		argv = append(argv, "--if-needed")
 	}
 	return NewSignIn(ctx, host, harness, append(argv, "--", host)), nil
 }
@@ -105,6 +109,10 @@ func (s *shown) failed(err error) *HandoverError {
 		e.Said = s.sshWhy(plain(s.stderr.last))
 	case own != "":
 		e.Said = own
+	case exitOf(err) == model.SignInUnchanged:
+		e.Left, e.Unchanged = true, true
+	case exitOf(err) == model.SignInNotNeeded:
+		e.NotNeeded = true
 	case failure.MatchString(theirs) && wordsAlone(theirs):
 		e.Said = theirs
 	case failure.MatchString(theirs):

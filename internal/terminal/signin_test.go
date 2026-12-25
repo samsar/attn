@@ -17,16 +17,20 @@ import (
 // anything runs, where Handover would be, and for what is no host's name.
 func TestHereSignIn(t *testing.T) {
 	h := &Here{Attn: attnPath}
-	ho, err := h.SignIn(t.Context(), "sb6", model.HarnessClaude)
+	ho, err := h.SignIn(t.Context(), "sb6", model.HarnessClaude, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{attnPath, "host", "signin", "--board", "--", "sb6"}; !slices.Equal(ho.cmd.Args, want) || ho.cmd.Path != attnPath || ho.cmd.Env != nil {
 		t.Errorf("runs %q in %v, want %q in the board's environment", ho.cmd.Args, ho.cmd.Env, want)
 	}
-	if ho, err = h.SignIn(t.Context(), "sb6", model.HarnessOpenCode); err != nil ||
+	if ho, err = h.SignIn(t.Context(), "sb6", model.HarnessOpenCode, false); err != nil ||
 		!slices.Equal(ho.cmd.Args, []string{attnPath, "host", "signin", "--board", "--harness", "opencode", "--", "sb6"}) {
 		t.Errorf("OpenCode's runs %q, %v", ho.cmd.Args, err)
+	}
+	if ho, err = h.SignIn(t.Context(), "sb6", model.HarnessCodex, true); err != nil ||
+		!slices.Equal(ho.cmd.Args, []string{attnPath, "host", "signin", "--board", "--harness", "codex", "--if-needed", "--", "sb6"}) {
+		t.Errorf("only if it's needed, it runs %q, %v", ho.cmd.Args, err)
 	}
 	for name, tt := range map[string]struct {
 		h       *Here
@@ -38,7 +42,7 @@ func TestHereSignIn(t *testing.T) {
 		"no host's name":      {h, "sb6; rm -rf ~", false},
 		"none":                {h, "", false},
 	} {
-		if _, err := tt.h.SignIn(t.Context(), tt.host, model.HarnessClaude); err == nil || errors.Is(err, ErrCantOpen) != tt.cantRun {
+		if _, err := tt.h.SignIn(t.Context(), tt.host, model.HarnessClaude, false); err == nil || errors.Is(err, ErrCantOpen) != tt.cantRun {
 			t.Errorf("%s: %v, ErrCantOpen %v", name, err, tt.cantRun)
 		}
 	}
@@ -61,6 +65,9 @@ func TestSignInHandover(t *testing.T) {
 		{"signed in", asks + `printf '` + code + `\r\n\r\nLogin successful.\r\n'`, "", false},
 		{"left at the prompt", asks + `exit 1`, "", true},
 		{"left, the code typed", asks + `printf '` + code + `\r\n'; exit 130`, "", true},
+		{"none begun", `printf 'Go on? [y/N] n\r\nNothing changed.\r\n'; exit 4`, "", true},
+		{"none begun, the question naming a failure", `printf "attn can't tell whether Codex is signed in here (codex login status exited with status 1). Go on? [y/N] "; exit 4`, "", true},
+		{"not needed", `printf 'Codex is signed in (chatgpt) here.\r\n'; exit 5`, "", false},
 		{"left by a signal", asks + `kill -INT $$`, "", true},
 		{"ssh's aside, then left", `echo "mux_client_request_session: session request failed" >&2; ` + asks + `exit 1`, "", true},
 		{"a code that failed", asks + `printf '` + code + `\r\n\r\n\033[31mOAuth error: invalid code\033[39m\r\n'; exit 1`, "OAuth error: invalid code", false},
@@ -95,14 +102,15 @@ func TestSignInHandover(t *testing.T) {
 			if !began || !ended || strings.Contains(tt.script, link) && !strings.Contains(shown, link) {
 				t.Errorf("the terminal shows %q", out.String())
 			}
-			if tt.said == "" && !tt.left {
+			notNeeded := tt.name == "not needed"
+			if tt.said == "" && !tt.left && !notNeeded {
 				if err != nil {
 					t.Errorf("Run = %v", err)
 				}
 				return
 			}
 			herr, ok := errors.AsType[*HandoverError](err)
-			if !ok || herr.Said != tt.said || herr.Left != tt.left || !strings.HasPrefix(err.Error(), "attn host signin: ") {
+			if !ok || herr.Said != tt.said || herr.Left != tt.left || herr.Unchanged != strings.HasPrefix(tt.name, "none begun") || herr.NotNeeded != notNeeded || !strings.HasPrefix(err.Error(), "attn host signin: ") {
 				t.Fatalf("Run = %v, want why %q, left %v", err, tt.said, tt.left)
 			}
 			if strings.ContainsAny(herr.Said, "@=?#/") || strings.Contains(herr.Said, code) {

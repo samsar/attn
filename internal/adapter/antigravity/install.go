@@ -23,9 +23,10 @@ import (
 // Kind is Antigravity's CLI as attn knows it whether or not one runs. No
 // variable says where agy keeps its things.
 var Kind = harness.Kind{
-	ID:    ID,
-	Env:   harness.Env{Session: func(name string) bool { return slices.Contains(sessionEnv, name) }},
-	Hooks: pluginFolder{},
+	ID:     ID,
+	Env:    harness.Env{Session: func(name string) bool { return slices.Contains(sessionEnv, name) }},
+	Hooks:  pluginFolder{},
+	Shares: Shares,
 }
 
 // sessionEnv are the variables that tie what a session runs to it, the address

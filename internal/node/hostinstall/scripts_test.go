@@ -640,34 +640,37 @@ func (b *box) tmuxAt(t *testing.T, recorded string) {
 // its server, as tmux/binary records it, not the first on PATH (on an
 // Ubuntu 24.04 VM, /bin/tmux 3.4 beside a 3.8 that started it); without a
 // record, or one gone, with the first on PATH. No server is no session; a
-// server that won't list its sessions to that tmux is unlisted, not idle.
+// server that won't list its sessions to that tmux is unlisted, not idle. The
+// sessions of attn's runs it names, and not one of yours beside them.
 func TestTheProbeCountsWithTheRecordedTmux(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)
 	for _, c := range []struct {
 		name, recorded, path string
 		want                 int
+		runs                 []string
 		unlisted             bool
 	}{
-		{"recorded", "newer", "exit 0", 2, false},
-		{"no record", "", "exit 0", 0, false},
-		{"the record's tmux gone", "/nowhere/tmux", "exit 0", 0, false},
-		{"no server", "", "echo no server running on /home/dev/.attn/tmux/sock >&2; exit 1", 0, false},
-		{"a server that won't list them", "", "echo server exited unexpectedly >&2; exit 1", 0, true},
+		{"recorded", "newer", "exit 0", 3, []string{"r-000000000001", "r-00000000000a"}, false},
+		{"no record", "", "exit 0", 0, nil, false},
+		{"one of yours alone", "", `case "$*" in *list-sessions*) echo r-mine: 1 windows ;; esac`, 1, nil, false},
+		{"the record's tmux gone", "/nowhere/tmux", "exit 0", 0, nil, false},
+		{"no server", "", "echo no server running on /home/dev/.attn/tmux/sock >&2; exit 1", 0, nil, false},
+		{"a server that won't list them", "", "echo server exited unexpectedly >&2; exit 1", 0, nil, true},
 	} {
 		b := newBox(t)
 		if err := (home.Home{Path: b.attn()}).Ensure(slog.New(slog.DiscardHandler)); err != nil {
 			t.Fatal(err)
 		}
 		b.fake(t, "tmux", c.path)
-		newer := b.fake(t, "newer", "echo r-000000000001: 1 windows; echo r-000000000002: 1 windows")
+		newer := b.fake(t, "newer", "echo r-000000000001: 1 windows; echo mine: 2 windows; echo r-00000000000a: 1 windows")
 		recorded := c.recorded
 		if recorded == "newer" {
 			recorded = strings.TrimSuffix(newer, ".calls")
 		}
 		b.tmuxAt(t, recorded)
 		p, err := b.host(t, builds).Probe(t.Context())
-		if err != nil || p.Sessions != c.want || p.Unlisted != c.unlisted {
-			t.Errorf("%s: %d sessions, unlisted %v, %v; want %d, %v", c.name, p.Sessions, p.Unlisted, err, c.want, c.unlisted)
+		if err != nil || p.Sessions != c.want || !slices.Equal(p.Runs, c.runs) || p.Unlisted != c.unlisted {
+			t.Errorf("%s: %d sessions, runs %q, unlisted %v, %v; want %d, %q, %v", c.name, p.Sessions, p.Runs, p.Unlisted, err, c.want, c.runs, c.unlisted)
 		}
 	}
 }

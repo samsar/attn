@@ -18,13 +18,16 @@ import (
 
 // codexStart is what a fake Codex that attn runs records as it starts, in
 // Codex's home (codexStarts): its arguments, its folder, its process, and those
-// of its variables that name a Codex session or that one sets for its commands.
+// of its variables that name a Codex session or that one sets for its commands;
+// and whether it has a host's login shell's environment, or this Mac's.
 type codexStart struct {
 	Args    []string `json:"args"`
 	Cwd     string   `json:"cwd"`
 	PID     int      `json:"pid"`
 	Session []string `json:"session"`
 	TMUX    bool     `json:"tmux"`
+	Login   bool     `json:"login"`
+	Mac     bool     `json:"mac"`
 }
 
 const (
@@ -34,13 +37,13 @@ const (
 	codexAsks = "asks"
 )
 
-// openHosted has tui, this one, open its thread, as Codex does at once: the one
-// it resumes, whose rollout must be there, or a new one, the next of
+// openHosted has this TUI, held its, open its thread, as Codex does at once: the
+// one it resumes, whose rollout must be there, or a new one, the next of
 // codexThread's. In a folder codexAsks is in it opens none, nor does one that
 // shows the shared server's (runsItsOwn). It returns the lines of the FIFO it is
 // driven over, in dir, and where it says it did one.
-func openHosted(dir string, args []string, held map[string]*os.File, tui *codexTUI) (lines *bufio.Scanner, acks string, err error) {
-	start := codexStart{Args: args, PID: os.Getpid(), TMUX: os.Getenv("TMUX") != ""}
+func openHosted(dir string, args []string, held codexHeld) (lines *bufio.Scanner, acks string, err error) {
+	start := codexStart{Args: args, PID: os.Getpid(), TMUX: os.Getenv("TMUX") != "", Login: os.Getenv(loginMark) == "1", Mac: os.Getenv(macOnly) != ""}
 	if start.Cwd, err = os.Getwd(); err != nil {
 		return nil, "", err
 	}
@@ -73,8 +76,10 @@ func openHosted(dir string, args []string, held map[string]*os.File, tui *codexT
 		}
 		thread = codexThread(len(locks) + 1)
 	}
-	tui.shows(thread)
-	held[thread], err = openLock(dir, thread)
+	if held.tui != nil {
+		held.tui.shows(thread)
+	}
+	held.threads[thread], err = openLock(dir, thread)
 	return lines, path + ".acks", err
 }
 

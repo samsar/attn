@@ -1247,6 +1247,7 @@ func (s *State) skipped(r store.Hosted) {
 // began before now. Callers hold mu.
 func (s *State) stopped(run string, now time.Time) {
 	s.exited(run)
+	delete(s.endedAs, run)
 	id, ok := s.stopping[run]
 	if !ok {
 		return

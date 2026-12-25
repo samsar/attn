@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,15 +31,19 @@ type queuer struct {
 	queue []queuedText
 	// added counts what was ever put there. addErr is what Enqueue says, having
 	// put the text there when it wraps node.ErrMaybeTyped, and dequeueErr what
-	// Dequeue does, doing nothing.
+	// Dequeue does, doing nothing. slow has Enqueue answer only as its ctx ends.
 	added              int
 	addErr, dequeueErr error
+	slow               bool
 	asked              int
 }
 
 type queuedText struct{ session, id, text string }
 
-func (q *queuer) Enqueue(_ context.Context, session, id, text string) error {
+func (q *queuer) Enqueue(ctx context.Context, session, id, text string) error {
+	if q.slow {
+		<-ctx.Done()
+	}
 	q.qmu.Lock()
 	defer q.qmu.Unlock()
 	if q.addErr == nil || errors.Is(q.addErr, node.ErrMaybeTyped) {
@@ -77,15 +83,49 @@ func (q *queuer) holds() (now, ever int) {
 	return len(q.queue), q.added
 }
 
+// there is a queuer on a host: where the login shell puts it, which it can't be
+// asked anything before it is told, and signed in as auth says.
+type there struct {
+	*queuer
+	found atomic.Bool
+	auth  func(context.Context) (harness.Auth, error)
+	auths atomic.Int32
+}
+
+func (h *there) Login([]string) { h.found.Store(true) }
+
+func (h *there) Auth(ctx context.Context, _ []string, _ harness.Reason) (harness.Auth, error) {
+	h.auths.Add(1)
+	return h.auth(ctx)
+}
+
+var errNotFound = errors.New("there is no plugin on the login PATH")
+
+func (h *there) Enqueue(ctx context.Context, session, id, text string) error {
+	if !h.found.Load() {
+		return errNotFound
+	}
+	return h.queuer.Enqueue(ctx, session, id, text)
+}
+
+func (h *there) Dequeue(ctx context.Context, session, id string) (bool, error) {
+	if !h.found.Load() {
+		return false, errNotFound
+	}
+	return h.queuer.Dequeue(ctx, session, id)
+}
+
 const (
 	queuedSession = "q1"
 	queuedRunKey  = "pid:4343:1000000"
 )
 
-// queueing is a node over a queuer whose run r-1 is in its runtime.
+// queueing is a node over a queuer whose run r-1 is in its runtime: a host's,
+// over on, where that is set.
 type queueing struct {
 	t     *testing.T
 	h     *queuer
+	on    *there
 	rt    *fakeRuntime
 	logs  *syncBuffer
 	file  string
@@ -96,7 +136,17 @@ type queueing struct {
 
 func newQueueing(t *testing.T) *queueing {
 	t.Helper()
+	return newQueueingOn(t, nil)
+}
+
+// newQueueingOn is newQueueing on a host whose harness auth signs in; nil for
+// this Mac's node.
+func newQueueingOn(t *testing.T, auth func(context.Context) (harness.Auth, error)) *queueing {
+	t.Helper()
 	q := &queueing{t: t, h: &queuer{plugin: &plugin{installed: true}}, logs: &syncBuffer{}}
+	if auth != nil {
+		q.on = &there{queuer: q.h, auth: auth}
+	}
 	dir := t.TempDir()
 	q.file, q.spool = filepath.Join(dir, "replies.json"), filepath.Join(dir, "hooks.jsonl")
 	q.rt = &fakeRuntime{sessions: []tmux.Session{{ID: "r-1", PID: 4343}}}
@@ -112,10 +162,15 @@ func newQueueing(t *testing.T) *queueing {
 // start runs a node, as the next one after one stopped.
 func (q *queueing) start() {
 	q.t.Helper()
-	q.n = New(harness.NewRegistry(q.h), Options{
+	o, hs := Options{
 		Host: "test-mac", Runtime: q.rt, Replies: q.file, Spool: q.spool,
 		Log: slog.New(slog.NewTextHandler(q.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-	})
+	}, harness.NewRegistry(q.h)
+	if q.on != nil {
+		q.on.found.Store(false)
+		o.Served, hs = served(nil), harness.NewRegistry(q.on)
+	}
+	q.n = New(hs, o)
 	ctx, cancel := context.WithCancel(q.t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -126,9 +181,12 @@ func (q *queueing) start() {
 	synctest.Wait()
 }
 
-func (q *queueing) send(text string) error {
+func (q *queueing) send(text string) error { return q.sendAs("o-1", text) }
+
+// sendAs sends text under id, its sender's own for it.
+func (q *queueing) sendAs(id, text string) error {
 	q.t.Helper()
-	return q.n.Send(q.t.Context(), "r-1", text)
+	return q.n.Send(q.t.Context(), "r-1", node.Reply{ID: id, Text: text})
 }
 
 // prompt is the hook event of the run taking text as a prompt, now.
@@ -344,7 +402,7 @@ func TestQueuedReplyIsForgotten(t *testing.T) {
 		taken := time.Now()
 		q.prompted("yes")
 		wait(keepReplyEnd - time.Second)
-		if got := q.n.Snapshot().Replies[queuedRunKey]; len(got) != 1 || got[0].Hash != model.PromptHash("yes") || got[0].How != node.ReplyTaken || !got[0].TakenAt.Equal(taken) {
+		if got := q.n.Snapshot().Replies[queuedRunKey]; len(got) != 1 || got[0].ID != "o-1" || got[0].How != node.ReplyTaken || !got[0].TakenAt.Equal(taken) {
 			t.Errorf("replies %+v, want it taken at %v", got, taken)
 		}
 		wait(forgetEvery + time.Second)
@@ -355,12 +413,29 @@ func TestQueuedReplyIsForgotten(t *testing.T) {
 	})
 }
 
-// Of two on one queue, each prompt takes the first with its words.
+// Of those that ended, the newest keepReplyEnds are kept, and every one that is
+// still followed.
+func TestQueuedRepliesKept(t *testing.T) {
+	q := newReplyQueue("", slog.New(slog.DiscardHandler))
+	waits := &queuedReply{Reply: "waits"}
+	stuck := &queuedReply{Reply: "stuck", End: node.ReplyStuck, EndedAt: time.Now().Add(-2 * keepReplyEnd)}
+	q.replies = append(q.replies, waits, stuck)
+	for i := range keepReplyEnds + 5 {
+		q.replies = append(q.replies, &queuedReply{Reply: strconv.Itoa(i), Off: offLeft, End: node.ReplyTaken, EndedAt: time.Now()})
+	}
+	q.forget()
+	if n := len(q.replies); n != keepReplyEnds+2 || q.replies[0] != waits || q.replies[1] != stuck || q.replies[2].Reply != "5" {
+		t.Errorf("kept %d, from %q", n, q.replies[min(2, n-1)].Reply)
+	}
+}
+
+// Of two on one queue, each prompt takes the first with its words, and each is
+// told of under its own id.
 func TestTwoQueuedReplies(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newQueueing(t)
-		for range 2 {
-			if err := q.send("yes"); err != nil {
+		for _, id := range []string{"o-1", "o-2"} {
+			if err := q.sendAs(id, "yes"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -369,28 +444,32 @@ func TestTwoQueuedReplies(t *testing.T) {
 		q.is("the first taken, the second passed over", "taken", 0)
 		wait(raceIn)
 		q.is("the second", "taken passed", 0)
+		if ends := q.n.Snapshot().Replies[queuedRunKey]; len(ends) != 2 || ends[0].ID != "o-1" || ends[1].ID != "o-2" {
+			t.Errorf("ended %+v", ends)
+		}
 	})
 }
 
 // What the harness refuses, or can't be told, leaves nothing on its queue, and
-// nothing typed in its place.
+// nothing typed in its place; what it refused is told of as never sent.
 func TestQueuedReplyRefused(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		do   func(q *queueing)
 		want error
+		ends string
 	}{
-		{"a turn you interrupted", func(q *queueing) { q.h.fails(node.ErrHeld, nil) }, node.ErrHeld},
-		{"a conversation not begun", func(q *queueing) { q.h.fails(node.ErrNotBegun, nil) }, node.ErrNotBegun},
+		{"a turn you interrupted", func(q *queueing) { q.h.fails(node.ErrHeld, nil) }, node.ErrHeld, "unsent"},
+		{"a conversation not begun", func(q *queueing) { q.h.fails(node.ErrNotBegun, nil) }, node.ErrNotBegun, "unsent"},
 		{"a run with no conversation", func(q *queueing) {
 			q.h.set(node.Run{Key: queuedRunKey, PID: 4343, StartedAt: time.UnixMicro(1000000), Terminal: model.TerminalTmux, Activity: model.ActivityNeedsYou})
 			poll(q.t, q.n)
-		}, node.ErrNotBegun},
+		}, node.ErrNotBegun, ""},
 		{"nowhere to note it", func(q *queueing) {
 			if err := os.Mkdir(q.file, 0o700); err != nil {
 				q.t.Fatal(err)
 			}
-		}, nil},
+		}, nil, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -401,7 +480,7 @@ func TestQueuedReplyRefused(t *testing.T) {
 					t.Errorf("Send = %v, want %v", err, tt.want)
 				}
 				wait(time.Hour)
-				if _, ever := q.h.holds(); ever != 0 || q.h.asked != 0 || len(q.rt.sent) != 0 || q.ended() != "" {
+				if _, ever := q.h.holds(); ever != 0 || q.h.asked != 0 || len(q.rt.sent) != 0 || q.ended() != tt.ends {
 					t.Errorf("queued %d, asked for back %d times, typed %q, ended %q", ever, q.h.asked, q.rt.sent, q.ended())
 				}
 			})
@@ -436,6 +515,110 @@ func TestQueuedReplyUnanswered(t *testing.T) {
 		wait(node.QueueWait + raceIn)
 		q.is("in the end", "not_taken", 0)
 	})
+}
+
+// One refused after its sender stopped waiting for the answer is told of as never
+// sent, at the next node too: unless it may be on the queue, where it is
+// followed as one that is.
+func TestQueuedReplyWhoseSenderLeft(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		err          error
+		first, later string
+		ever         int
+	}{
+		{"never put there", errors.New("the app-server didn't start in time"), "unsent", "unsent", 0},
+		{"maybe put there", fmt.Errorf("%w: no answer", node.ErrMaybeTyped), "", "not_taken", 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			q := newQueueing(t)
+			q.h.slow = true
+			q.h.fails(tt.err, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			if err := q.n.Send(ctx, "r-1", node.Reply{ID: "o-9", Text: "yes"}); !errors.Is(err, tt.err) {
+				t.Errorf("%s: Send = %v", tt.name, err)
+			}
+			synctest.Wait()
+			q.is(tt.name+", at once", tt.first, tt.ever)
+			q.stop()
+			q.start()
+			wait(node.QueueWait + raceIn)
+			q.is(tt.name+", at the next node", tt.later, 0)
+			if ends := q.n.Snapshot().Replies[queuedRunKey]; len(ends) != 1 || ends[0].ID != "o-9" {
+				t.Errorf("%s: ended %+v", tt.name, ends)
+			}
+			if _, ever := q.h.holds(); ever != tt.ever {
+				t.Errorf("%s: put there %d times, want %d", tt.name, ever, tt.ever)
+			}
+		})
+	}
+}
+
+func isIn(context.Context) (harness.Auth, error) {
+	return harness.Auth{SignedIn: true, Method: "chatgpt"}, nil
+}
+
+// A host's node takes a reply back though no Mac has reached it since it began,
+// reading where its harness is first.
+func TestAHostsNextNodeTakesAReplyBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := newQueueingOn(t, isIn)
+		if err := q.send("yes"); err != nil {
+			t.Fatal(err)
+		}
+		wait(time.Second)
+		q.stop()
+		wait(time.Minute)
+		q.start()
+		wait(raceIn)
+		q.is("with nobody there", "not_taken", 0)
+		if n := q.on.auths.Load(); n != 0 {
+			t.Errorf("asked for its sign-in %d times", n)
+		}
+	})
+}
+
+// A reply to a harness that last said it is signed out has it asked again: only
+// one that still is refuses it.
+func TestAQueuedReplyAsksForTheSignIn(t *testing.T) {
+	out := func(context.Context) (harness.Auth, error) { return harness.Auth{}, nil }
+	never := func(ctx context.Context) (harness.Auth, error) { <-ctx.Done(); return harness.Auth{}, ctx.Err() }
+	for _, tt := range []struct {
+		name       string
+		then, now  func(context.Context) (harness.Auth, error)
+		want       error
+		asks, ever int
+		ended      string
+	}{
+		{"signed in", isIn, out, nil, 0, 1, ""},
+		{"signed out still", out, out, node.ErrSignedOut, 1, 0, "unsent"},
+		{"signed in since", out, isIn, nil, 1, 1, ""},
+		{"can't tell now", out, func(context.Context) (harness.Auth, error) { return harness.Auth{}, errors.New("status 3") }, nil, 1, 1, ""},
+		{"doesn't answer", out, never, context.DeadlineExceeded, 1, 0, "unsent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := newQueueingOn(t, tt.then)
+				q.n.SetTakes([]string{pluginID})
+				synctest.Wait()
+				asked := q.on.auths.Load()
+				q.on.auth = tt.now
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				if err := q.n.Send(ctx, "r-1", node.Reply{ID: "o-1", Text: "yes"}); !errors.Is(err, tt.want) || (err == nil) != (tt.want == nil) {
+					t.Errorf("Send = %v, want %v", err, tt.want)
+				}
+				synctest.Wait()
+				if n := int(q.on.auths.Load() - asked); n != tt.asks {
+					t.Errorf("asked again %d times, want %d", n, tt.asks)
+				}
+				if _, ever := q.h.holds(); ever != tt.ever || q.ended() != tt.ended {
+					t.Errorf("put on the queue %d times, ended %q; want %d, %q", ever, q.ended(), tt.ever, tt.ended)
+				}
+			})
+		})
+	}
 }
 
 // A node that stops leaves its replies to the next, which puts none there again:

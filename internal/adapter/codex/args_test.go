@@ -118,7 +118,6 @@ func TestMoves(t *testing.T) {
 
 // Its daemon, what updates that, and any other app-server serve every session.
 func TestShares(t *testing.T) {
-	a := New(Config{Home: t.TempDir()})
 	for argv, want := range map[string]bool{
 		"codex app-server --managed-daemon":              true,
 		"/opt/codex app-server daemon pid-update-loop":   true,
@@ -130,7 +129,7 @@ func TestShares(t *testing.T) {
 		"/bin/zsh -lc make":                              false,
 		"":                                               false,
 	} {
-		if got := a.Shares(strings.Fields(argv)); got != want {
+		if got := Shares(strings.Fields(argv)); got != want {
 			t.Errorf("Shares(%q) = %v", argv, got)
 		}
 	}

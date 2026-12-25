@@ -373,10 +373,11 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode where this Mac's is on: its version, accounts
-connected and attn's plugin. It changes nothing, though on Linux it may
-unpack attn's own tmux into attn's home, and never starts the daemon, a
-tmux server or OpenCode. It exits 1 when something is broken.
+why), with its OpenCode and its Codex where this Mac's are on: the
+version, the accounts connected or the sign-in, and attn's plugin or
+hooks. It changes nothing, though on Linux it may unpack attn's own tmux
+into attn's home, and never starts the daemon, a tmux server or OpenCode.
+It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
 "text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
@@ -387,7 +388,8 @@ daemon runs it so for attn mcp's doctor.
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
-OpenCode with its accounts and attn's plugin).
+OpenCode with its accounts and attn's plugin, and, where this Mac's is on,
+Codex with its sign-in and attn's hooks).
 ```
 
 Flags:
@@ -456,12 +458,13 @@ node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
 It asks to put attn's hooks in Claude's settings there, and attn's plugin
-in OpenCode where that is there and on in config.yaml here, so each
-agent's turn reaches the board at once (--hooks answers yes; with no
-terminal the answer is no); attn host remove takes out exactly what it
-put in. Last, it says what the host has for agents, as attn doctor --host
-does. Nothing of attn's goes outside ~/.attn there but lingering, the
-hooks and the plugin, if you say so. Run again, it puts right what it
+in OpenCode and its hooks in Codex where each is there and on in
+config.yaml here, so each agent's turn reaches the board at once (--hooks
+answers yes; with no terminal the answer is no); attn host remove takes
+out exactly what it put in. Codex runs them once you trust them, which an
+agent asks as it opens there. Last, it says what the host has for agents,
+as attn doctor --host does. Nothing of attn's goes outside ~/.attn there
+but lingering, the hooks and the plugin, if you say so. Run again, it puts right what it
 finds wrong: for a host config.yaml names, its name alone will do (attn
 host add <name> --hooks).
 
@@ -480,7 +483,7 @@ Flags:
 
 ```text
       --force                     move the host onto the machine though ssh: doesn't resolve to it
-      --hooks                     put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
+      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
       --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger                    turn lingering on there without asking
       --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
@@ -680,7 +683,7 @@ names the one to go on with: where it is gone, nothing is made.
 Flags:
 
 ```text
-      --hooks                put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
+      --hooks                put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
       --linger               turn lingering on there without asking
       --machine string       go on with this machine, which attn made for <name> before, and make none
       --option stringArray   a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)
@@ -712,11 +715,13 @@ attn host remove <name> [flags]
 ```text
 Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, and its plugin in OpenCode, ~/.attn there is
-removed, and the host leaves config.yaml, attn's ssh master for it closed
-and the daemon restarted. Claude's and OpenCode's files there stay, and so
-do the sessions of the agents that leave the board. It refuses while
-attn's tmux there holds a session. It asks first (--yes answers yes).
+settings there come out, as do its plugin in OpenCode and its hooks in
+Codex, ~/.attn there is removed, and the host leaves config.yaml, attn's
+ssh master for it closed and the daemon restarted. Each harness's own
+files there stay, and any agent in a terminal of yours there runs on. It
+refuses while attn's tmux there holds a session, but waits for one of an
+agent that attn is ending, 15 seconds at most. It asks first (--yes
+answers yes).
 --forget takes the host off this Mac alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.
@@ -731,7 +736,7 @@ Flags:
 
 ## attn host signin
 
-Sign Claude in on an ssh host, or connect an account in OpenCode there, in this terminal
+Sign Claude or Codex in on an ssh host, or connect an account in OpenCode there, in this terminal
 
 ```text
 attn host signin <name> [flags]
@@ -744,17 +749,23 @@ with there, in your login shell's environment; your browser opens the
 link it prints, and you paste the code back. Once it exits, the host's
 node asks Claude again, so attn host list says signed in at once.
 --harness opencode runs OpenCode's own there instead (opencode auth
-login), which connects an account in it: which one, it asks. attn never
-reads or copies a credential. ctrl+c leaves it. N in the board's Hosts
-does this first for a harness there that isn't signed in, or an OpenCode
-with no model to run.
+login), which connects an account in it: which one, it asks. --harness
+codex runs Codex's (codex login --device-auth): you open its link on any
+machine and type the code it shows, good for 15 minutes. Codex ends the
+sign-in it has as it begins another, so where it is signed in there, or
+attn can't tell, attn asks first. attn never reads or copies a credential.
+ctrl+c leaves it. N in the board's Hosts does this first for a harness
+there that isn't signed in, or an OpenCode with no model to run; signed in
+there meanwhile, Claude and Codex are left as they are, as --if-needed has
+it.
 ```
 
 Flags:
 
 ```text
       --board            run by the board in its own terminal, which it hands over until the sign-in ends
-      --harness string   the harness to sign in: claude or opencode (default "claude")
+      --harness string   the harness to sign in: claude, opencode or codex (default "claude")
+      --if-needed        begin no sign-in where Claude or Codex there says it is signed in, or needs none, and exit with status 5
 ```
 
 ## attn host start
@@ -806,7 +817,7 @@ and --replace-host-key do.
 Flags:
 
 ```text
-      --hooks                     put attn's hooks in Claude's settings there, and its plugin in OpenCode, without asking
+      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
       --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger                    turn lingering on there without asking
       --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
@@ -1010,14 +1021,16 @@ and doesn't ask about an update first; it needs harnesses: codex: enabled:
 true. It takes a prompt and its own options but for those that choose the
 session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
-attn starts none on a host yet.
 
 --host <name> starts it on that host instead, in attn's tmux there, in
 the host's own login shell's environment (nothing of this shell's goes
-along), its claude or opencode the one that shell finds: --dir names the
-folder there, absolute or from ~ (that host's home). OpenCode there needs
-attn's plugin in it: where it isn't, a terminal asks to put it in
-(--hooks answers yes), and attn host remove takes it out.
+along), its claude, opencode or codex the one that shell finds: --dir names
+the folder there, absolute or from ~ (that host's home). OpenCode there
+needs attn's plugin in it: where it isn't, a terminal asks to put it in
+(--hooks answers yes), and attn host remove takes it out. Codex there
+starts without attn's hooks too, its card then slower to change: where they
+aren't in it, a terminal asks to put them in first (--hooks answers yes),
+and Codex asks you to trust them as the agent opens.
 ```
 
 Flags:
@@ -1103,7 +1116,7 @@ Flags:
 
 ## attn node hooks
 
-Put attn's hooks in Claude and OpenCode here, or take them out (attn host add and remove run it)
+Put attn's hooks in the harnesses here, or take them out (attn host add and remove run it)
 
 ```text
 attn node hooks
@@ -1121,9 +1134,10 @@ hasn't rewritten it meanwhile; every other key and hook stays as it was.
 Hooks of attn's there already that attn didn't put there are left alone,
 as someone else's, as is a plugins/attn with files attn didn't write, and
 uninstall takes out only what attn put there. node/install.json records
-which. --with does the same for another harness attn knows, whose part of
-the answer is under its id; uninstall passes over one attn here doesn't
-know. It answers in JSON, and refuses on a Mac and in a daemon's home.
+which. --with does the same for another harness attn knows (codex: attn's
+hooks in its hooks.json, after the others there), whose part of the answer
+is under its id; uninstall passes over one attn here doesn't know. It
+answers in JSON, and refuses on a Mac and in a daemon's home.
 ```
 
 Flags:
@@ -1207,20 +1221,29 @@ its handshake.
 
 ## attn node sign-in
 
-Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)
+Sign a harness in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)
 
 ```text
-attn node sign-in <claude|opencode>
+attn node sign-in <claude|opencode|codex> [flags]
 ```
 
 ```text
-Run a harness's own sign-in here, in this terminal: claude auth login, or
-opencode auth login, which connects an account in OpenCode. It is the one
-your login shell finds, which the node starts agents with, in that
-shell's environment. Once it exits, the node asks the harness again
-whether it is signed in, or which accounts it has connected, so the Mac
-sees it at once. attn host signin runs it over ssh -t. attn never reads
-or copies a credential.
+Run a harness's own sign-in here, in this terminal: claude auth login,
+codex login --device-auth, or opencode auth login, which connects an
+account in OpenCode. It is the one your login shell finds, which the node
+starts agents with, in that shell's environment. Codex ends the sign-in it
+has as it begins another, so where it is signed in, or attn can't tell, attn
+asks first. --if-needed begins none, and asks nothing, where the harness
+says it is signed in, or needs no sign-in, and exits with status 5. Once it
+exits, the node asks the harness again whether it is signed in, or which
+accounts it has connected, so the Mac sees it at once. attn host signin runs
+it over ssh -t. attn never reads or copies a credential.
+```
+
+Flags:
+
+```text
+      --if-needed   begin no sign-in where the harness says it is signed in, or needs none
 ```
 
 ## attn reply
@@ -1246,7 +1269,8 @@ To a Codex agent, attn puts the text on Codex's own queue rather than type
 it, whether or not a terminal shows the agent. Codex looks there every 10 s;
 what it hasn't taken in 30 s, attn takes back. Its queue takes words, not
 commands, and nothing after a turn you interrupted, until you prompt it in
-its session.
+its session. For a Codex on a host, the attn there does this, also while the
+host is out of reach, and says how it ended once the host answers.
 
 attn never sends a reply twice. It exits 0 once the reply was taken, and 1
 otherwise, saying why, or that it still waits, which attn agent events <id>

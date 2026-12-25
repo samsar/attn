@@ -76,6 +76,9 @@ var (
 	// ErrHeld means the harness takes nothing from the conversation's queue until
 	// you prompt it there, as after a turn you interrupted.
 	ErrHeld = errors.New("its queue waits for a prompt of yours")
+	// ErrSignedOut means the run's harness says that it isn't signed in there,
+	// asked just now.
+	ErrSignedOut = errors.New("its harness isn't signed in")
 	// ErrNoEnv means the node can't read a process's starting environment,
 	// so what moving it would leave behind is unknown.
 	ErrNoEnv = errors.New("its environment can't be read")
@@ -285,17 +288,17 @@ type Node interface {
 	// ErrNoProcess once the process has ended; ErrNoEnv when there is no
 	// environment to read, which is never taken as an empty one.
 	LeftBehind(ctx context.Context, run string, env []string) ([]string, error)
-	// Send gives text to a run the runtime hosts (by run id), as a prompt of
+	// Send gives r to a run the runtime hosts (by run id), as a prompt of
 	// yours. It pastes it at the run's prompt and presses Enter, only while no
 	// terminal shows it and its harness takes a paste, or, for a harness that
 	// keeps a queue of messages (harness.Queues), puts it there and waits, on
 	// its own, for the harness to take it, taking it back when it doesn't in
 	// QueueWait: Snapshot.Replies says how that ended. ErrNoRun, ErrAttached,
-	// ErrNotReady, ErrNotBegun and ErrHeld send nothing; an error wrapping
-	// ErrMaybeTyped came after typing began, or left it unknown whether the
-	// queue has it, which Snapshot.Replies then says too; any other error sent
-	// nothing.
-	Send(ctx context.Context, run, text string) error
+	// ErrNotReady, ErrNotBegun, ErrHeld and ErrSignedOut send nothing; an error
+	// wrapping ErrMaybeTyped came after typing began, or left it unknown whether
+	// the queue has it, which Snapshot.Replies then says too; any other error
+	// sent nothing.
+	Send(ctx context.Context, run string, r Reply) error
 	// Stop sends a hangup to a run the runtime hosts (by run id), as a
 	// closing terminal would. One whose harness quits on ctrl+c, ending what it
 	// began (harness.Quits), is had to quit instead, and hung up only if it
@@ -365,6 +368,18 @@ func (i Info) HarnessIDs() []string {
 	return ids
 }
 
+// Queues is the ids of those of the node's harnesses whose replies it puts on a
+// queue.
+func (i Info) Queues() []string {
+	var ids []string
+	for _, h := range i.Harnesses {
+		if slices.Contains(h.Capabilities, model.CapQueue) {
+			ids = append(ids, h.ID)
+		}
+	}
+	return ids
+}
+
 // HarnessInfo is a harness a node runs: its id, its display name ("Claude
 // Code"), and the parts of the harness interface its adapter implements
 // ("hooks", "transcripts", "end", "quit", "arguments", "usage", "versions",
@@ -380,7 +395,8 @@ type HarnessInfo struct {
 type Run struct {
 	// Key names the run for good: pid plus kernel start time (ProcessKey),
 	// or, for a run with no process of its own and PID zero, a harness id
-	// prefixed bg: (a background job) or opencode: (an OpenCode session).
+	// prefixed bg: (a background job), opencode: (an OpenCode session) or
+	// codex: (a thread Codex's server runs).
 	Key string
 	// Harness is the id of the run's harness.
 	Harness   string
@@ -496,20 +512,27 @@ type Prompt struct {
 // takes it back.
 const QueueWait = 30 * time.Second
 
-// ReplyEnd is how a reply the node put on a harness's queue at At ended, Hash
-// being its model.PromptHash.
+// Reply is a reply for a run: its text, and ID, the sender's own for it, by which
+// Snapshot.Replies says how it ended.
+type Reply struct{ ID, Text string }
+
+// ReplyEnd is how the reply that Send was given under ID ended, where the run's
+// harness keeps a queue.
 type ReplyEnd struct {
-	Hash string
-	At   time.Time
-	How  ReplyOutcome
-	// TakenAt is when the harness took it, as its hook says, for ReplyTaken.
+	ID  string
+	How ReplyOutcome
+	// TakenAt is when the harness took it, as its hook says, for ReplyTaken: by
+	// the node's own clock, which on another host may be minutes from this Mac's.
 	TakenAt time.Time
 }
 
-// ReplyOutcome is how a reply put on a harness's queue ended.
+// ReplyOutcome is how a reply for a harness's queue ended.
 type ReplyOutcome string
 
 const (
+	// ReplyUnsent: it was never put there, which its Send says too, with why,
+	// unless the answer was lost.
+	ReplyUnsent ReplyOutcome = "unsent"
 	// ReplyTaken: the harness's hooks said it took it.
 	ReplyTaken ReplyOutcome = "taken"
 	// ReplyNotTaken: it was still on the queue after QueueWait, and is off it.
@@ -655,9 +678,13 @@ type Snapshot struct {
 	// Prompts are each run's recently submitted prompts, by run key, oldest
 	// first; they confirm a reply typed into it.
 	Prompts map[string][]Prompt
-	// Replies are how the replies the node put on a harness's queue ended, by
-	// the key of the run each was for, oldest first, each kept a while.
+	// Replies are how the replies for a harness's queue ended, by the key of the
+	// run each was for, oldest first, each kept for a day, the newest of them.
 	Replies map[string][]ReplyEnd
+	// Unseen is the runs, by key, that a node with a log had before it began and
+	// hasn't seen since, while their harness has some it can't see
+	// (HarnessHealth.Unseen): none is in Runs, and none has ended by that.
+	Unseen []string `json:",omitempty"`
 	// Hosts is what a node holding other hosts says of each; empty for any
 	// other node.
 	Hosts []Host
@@ -674,13 +701,15 @@ type Snapshot struct {
 // fit to judge any of its runs: too old (HarnessHealth.Stale, which reports
 // them as unknown) or none yet, before its first observation; StaleIn lists
 // the harnesses that holds for, one failing beside others that don't.
-// Harnesses lists its
-// node's harness ids from the handshake while it answers; its runs may name
-// only these. Log is the host's log position its runs are at while it
+// Harnesses lists its node's harness ids from the handshake while it answers;
+// its runs may name only these. Queues lists those whose replies the node puts
+// on a queue (harness.Queues), from the handshake too. Hooked lists those that
+// run attn's hooks, as its node last said, while it answers, and Unhooked how
+// the hooks stand in those that they are in and that don't run them
+// (Health.Unhooked). Log is the host's log position its runs are at while it
 // answers, with every earlier record already handed to the control plane
-// (HostLogs); zero for a node without a log. Hooked lists those of its
-// harnesses that run attn's hooks, as its node last said, while it
-// answers. ReadAt is when the Mac read the view its runs come from, by its
+// (HostLogs); zero for a node without a log. Unseen is Snapshot.Unseen of its
+// node. ReadAt is when the Mac read the view its runs come from, by its
 // wall clock, while it answers: a view held with nothing newer read (its
 // machine paused, or the Mac asleep, until the stream drops) keeps it; zero
 // for a view read as the snapshot is taken. Provider is a provider host's
@@ -695,7 +724,10 @@ type Host struct {
 	Stale        bool
 	StaleIn      []string
 	Harnesses    []string
+	Queues       []string
 	Hooked       []string
+	Unhooked     map[string]model.Hooks
+	Unseen       []string
 	Log          Position
 	ReadAt       time.Time
 	Provider     string
@@ -712,6 +744,18 @@ func (h Health) HookedIn() []string {
 		}
 	}
 	return ids
+}
+
+// Unhooked is how attn's hooks stand in each of h's harnesses, by id, that they
+// are in and that doesn't run them: waiting for you, or unsure.
+func (h Health) Unhooked() map[string]model.Hooks {
+	stand := map[string]model.Hooks{}
+	for _, hh := range h.Harnesses {
+		if !hh.Hooks.Installed && (hh.Hooks.Waiting != "" || hh.Hooks.Unsure != "") {
+			stand[hh.Harness] = model.Hooks{Waiting: hh.Hooks.Waiting, Unsure: hh.Hooks.Unsure}
+		}
+	}
+	return stand
 }
 
 // Stale reports whether h gives no view fit to judge any run by: every

@@ -139,7 +139,7 @@ func TestCodexsWords(t *testing.T) {
 		{"why a fresh start exited", w.SeeWhy("/p", "s-1", true), "; to see why, run this in a terminal: cd /p && codex --no-daemon"},
 		{"where its hooks go", w.HooksIn, "Codex's hooks.json"},
 		{"one its server runs", w.OpensUnshown(a).Command, "codex resume s-1"},
-		{"how a sign-in goes on", w.Facts.SignInHow, ""},
+		{"how a sign-in goes on", w.Facts.SignInHow, "Open the link in a browser on any machine and type the code there: it is good for 15 minutes."},
 		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
 		{"what to do of one its daemon runs", w.InDaemon(), "Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux"},
 		{"of its usage samples", strings.Join(w.UsageNotes, " "),

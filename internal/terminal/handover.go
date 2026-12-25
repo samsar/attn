@@ -213,12 +213,15 @@ func (h *Handover) write(seq string) error {
 // the sign-in or login What names: Said, the last thing it said (its own
 // words, tmux's or ssh's), and Err, how it exited. For either, Said is why it
 // failed, in words that are the board's to show, and is never empty but for
-// one you left (Left).
+// one you left (Left), which began no sign-in where Unchanged, and a sign-in
+// begun by neither, as the harness says it needs none (NotNeeded).
 type HandoverError struct {
-	What string
-	Said string
-	Left bool
-	Err  error
+	What      string
+	Said      string
+	Left      bool
+	Unchanged bool
+	NotNeeded bool
+	Err       error
 }
 
 // Why is why attn attach failed, as the board may say it of an agent on

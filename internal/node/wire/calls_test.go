@@ -18,7 +18,7 @@ func TestReadAndWriteCalls(t *testing.T) {
 	}
 	reads := []string{
 		"GET hello", "GET snapshot", "GET watch", "GET process", "GET hosting", "GET server-gone", "GET log",
-		"POST refresh", "POST transcript", "POST work", "POST facts", "POST left-behind", "POST sign-in",
+		"POST refresh", "POST transcript", "POST work", "POST facts", "POST left-behind", "POST sign-in", "POST ask-sign-in",
 	}
 	// A Remote is a node that keeps a log, which is all the server needs.
 	s := NewServer(NewRemote(RemoteOptions{Name: "box"}), Hello{}, slog.New(slog.DiscardHandler))

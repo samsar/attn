@@ -23,6 +23,9 @@ const (
 	replyFollow = 30 * time.Second
 	// operationWait is the longest the daemon waits in one read.
 	operationWait = 20 * time.Second
+	// lastLook is how long the daemon has to say how a reply stands as attn reply
+	// stops following it.
+	lastLook = time.Second
 )
 
 type replyOptions struct {
@@ -49,7 +52,8 @@ To a Codex agent, attn puts the text on Codex's own queue rather than type
 it, whether or not a terminal shows the agent. Codex looks there every 10 s;
 what it hasn't taken in 30 s, attn takes back. Its queue takes words, not
 commands, and nothing after a turn you interrupted, until you prompt it in
-its session.
+its session. For a Codex on a host, the attn there does this, also while the
+host is out of reach, and says how it ended once the host answers.
 
 attn never sends a reply twice. It exits 0 once the reply was taken, and 1
 otherwise, saying why, or that it still waits, which attn agent events <id>
@@ -164,8 +168,9 @@ func readReply(r io.Reader) (string, error) {
 	return string(b), nil
 }
 
-// followReply polls op until it ends or within runs out, returning the
-// last state read.
+// followReply polls op until it ends or within runs out, returning how it
+// stands then: what it waits for may be another than at the last read, which
+// waited for its end alone.
 func followReply(ctx context.Context, c *client.Client, op model.Operation, within time.Duration) (model.Operation, error) {
 	follow, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
@@ -173,13 +178,24 @@ func followReply(ctx context.Context, c *client.Client, op model.Operation, with
 		next, err := c.Operation(follow, op.ID, operationWait)
 		switch {
 		case err != nil && follow.Err() != nil && ctx.Err() == nil:
-			return op, nil
+			return standsAs(ctx, c, op), nil
 		case err != nil:
 			return op, err
 		}
 		op = next
 	}
 	return op, nil
+}
+
+// standsAs is op as the daemon has it now, or as it was where it doesn't say in
+// time.
+func standsAs(ctx context.Context, c *client.Client, op model.Operation) model.Operation {
+	ctx, cancel := context.WithTimeout(ctx, lastLook)
+	defer cancel()
+	if now, err := c.Operation(ctx, op.ID, 0); err == nil {
+		return now
+	}
+	return op
 }
 
 // replyError explains a refused reply. A 404 with no route comes only from
@@ -208,7 +224,11 @@ func printReply(w io.Writer, op model.Operation, h model.HarnessWords) {
 	case model.OperationUnconfirmed:
 		fmt.Fprintf(w, "%s  ✖ not confirmed  %s (%s)\n", op.Agent, op.Detail, op.ID)
 	case model.OperationTyping, model.OperationSent:
-		fmt.Fprintf(w, "%s  … still waiting for %s (%s): attn agent events %s says how it ends\n", op.Agent, word, op.ID, op.Agent)
+		waits := " for " + word
+		if op.Detail != "" { // what it waits for, where that isn't the harness
+			waits = "  " + op.Detail
+		}
+		fmt.Fprintf(w, "%s  … still waiting%s (%s): attn agent events %s says how it ends\n", op.Agent, waits, op.ID, op.Agent)
 	case model.OperationStarting, model.OperationStarted, model.OperationSkipped, model.OperationWaiting, model.OperationSaving,
 		model.OperationEnding:
 		// Resume, restart and move states: a reply never has them.

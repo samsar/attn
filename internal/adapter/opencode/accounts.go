@@ -7,12 +7,12 @@ import (
 	"errors"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/shellenv"
 )
 
 // Which accounts OpenCode has connected is for OpenCode to say: attn never
@@ -122,7 +122,7 @@ func ask(ctx context.Context, run runner, q Asking, maxStdout int64, args ...str
 // off and, where it has no database, one in memory.
 func askEnv(q Asking) []string {
 	env := append(ServerEnv(q.Env), "ATTN_INTERNAL=1")
-	if content, ok := automationsOff(valueIn(env, configContentEnv)); ok {
+	if content, ok := automationsOff(shellenv.Value(env, configContentEnv)); ok {
 		env = append(env, configContentEnv+"="+content)
 	}
 	if q.Database != "" {
@@ -146,16 +146,4 @@ func automationsOff(content string) (string, bool) {
 	settings["automations"] = json.RawMessage("false")
 	out, err := json.Marshal(settings)
 	return string(out), err == nil
-}
-
-// valueIn is the value of the last of env's variables named key, "" for
-// none.
-func valueIn(env []string, key string) string {
-	value := ""
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, key+"="); ok {
-			value = v
-		}
-	}
-	return value
 }

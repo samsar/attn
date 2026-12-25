@@ -21,11 +21,11 @@ import (
 )
 
 // madeByANode matches the run keys a node makes: a process's
-// (node.ProcessKey), a background job's and an OpenCode session's. Any other
-// key from a host is dropped. madeRunID matches the run ids attn makes (state.RunID); a host's
+// (node.ProcessKey), a background job's, an OpenCode session's and that of a
+// thread of Codex's server. Any other key from a host is dropped. madeRunID matches the run ids attn makes (state.RunID); a host's
 // run with any other is shown as one attn doesn't host.
 var (
-	madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64}|opencode:ses_[A-Za-z0-9_]{1,100})$`)
+	madeByANode = regexp.MustCompile(`^(pid:[0-9]+:-?[0-9]+|bg:[A-Za-z0-9_-]{1,64}|opencode:ses_[A-Za-z0-9_]{1,100}|codex:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$`)
 	madeRunID   = regexp.MustCompile(`^r-[0-9a-f]{12}$`)
 )
 
@@ -197,7 +197,9 @@ func (f *Fleet) Snapshot() node.Snapshot {
 func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 	if l, ok := m.(logReader); ok {
 		h, theirs := l.Shown()
-		h.Harnesses, h.Hooked, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Hooked), f.taken(h.StaleIn)
+		h.Harnesses, h.Queues, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Queues), f.taken(h.StaleIn)
+		h.Hooked, h.Unhooked = f.taken(h.Hooked), f.unhooked(h.Unhooked)
+		h.Unseen = f.unseenOn(m.Name(), theirs.Unseen)
 		st := m.Status()
 		h.Provider, h.Machine, h.MachineSince = st.Provider, st.MachineState, st.MachineSince
 		return h, theirs
@@ -210,8 +212,22 @@ func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 	}
 	theirs := m.Snapshot()
 	h.Stale, h.StaleIn = node.Stale(theirs.Health), f.taken(node.StaleIn(theirs.Health))
-	h.Harnesses, h.Hooked = f.taken(m.Info().HarnessIDs()), f.taken(theirs.Health.HookedIn())
+	h.Harnesses, h.Queues = f.taken(m.Info().HarnessIDs()), f.taken(m.Info().Queues())
+	h.Hooked, h.Unhooked = f.taken(theirs.Health.HookedIn()), f.unhooked(theirs.Health.Unhooked())
+	h.Unseen = f.unseenOn(m.Name(), theirs.Unseen)
 	return h, theirs
+}
+
+// unseenOn names keys, of runs host's node hasn't seen since it began, as
+// Snapshot names its runs.
+func (f *Fleet) unseenOn(host string, keys []string) []string {
+	var out []string
+	for _, key := range keys {
+		if f.made(host, key) {
+			out = append(out, node.OnHost(host, key))
+		}
+	}
+	return out
 }
 
 // named rewrites host's runs as Snapshot shows them: keys and run ids
@@ -454,12 +470,12 @@ func (f *Fleet) LeftBehind(ctx context.Context, run string, env []string) ([]str
 	return n.LeftBehind(ctx, key, env)
 }
 
-func (f *Fleet) Send(ctx context.Context, run, text string) error {
+func (f *Fleet) Send(ctx context.Context, run string, r node.Reply) error {
 	n, key, ok := f.route(run)
 	if !ok {
 		return fmt.Errorf("%w: no host holds %s", node.ErrNoRun, run)
 	}
-	return n.Send(ctx, key, text)
+	return n.Send(ctx, key, r)
 }
 
 // Stop of a run on an unknown host is a no-op.

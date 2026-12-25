@@ -58,6 +58,8 @@ func (c codexTest) ends(t *testing.T) []codexEnd {
 type codexTUI struct {
 	home  string
 	modes *term.State
+	// typed, where set, is given each line that you type in it.
+	typed chan<- string
 
 	mu     sync.Mutex
 	thread string                // the one it shows
@@ -72,8 +74,8 @@ type codexWork struct {
 	stopped bool
 }
 
-func newCodexTUI(home string) (*codexTUI, error) {
-	c := &codexTUI{home: home, turns: map[string]*codexWork{}}
+func newCodexTUI(home string, typed chan<- string) (*codexTUI, error) {
+	c := &codexTUI{home: home, typed: typed, turns: map[string]*codexWork{}}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM)
 	go func() {
@@ -90,12 +92,20 @@ func newCodexTUI(home string) (*codexTUI, error) {
 	fmt.Print("\x1b[?2004h")
 	go func() {
 		key := make([]byte, 1)
+		var line []byte
 		for {
 			if _, err := os.Stdin.Read(key); err != nil {
 				return // a signal says why
 			}
-			if key[0] == 0x03 {
+			switch {
+			case key[0] == 0x03:
 				c.interrupt()
+			case c.typed == nil:
+			case key[0] == '\r':
+				c.typed <- string(line)
+				line = line[:0]
+			default:
+				line = append(line, key[0])
 			}
 		}
 	}()

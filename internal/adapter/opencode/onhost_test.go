@@ -15,6 +15,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/shellenv"
 )
 
 // fakeCLI is a fake OpenCode's commands: each answered by its arguments, and
@@ -97,7 +98,7 @@ func TestAHostsOpenCode(t *testing.T) {
 	if got := o.commands(); !slices.Equal(got, []string{"--version"}) {
 		t.Errorf("asked %q, want its version once", got)
 	}
-	home := valueIn(o.ran[0].Env, "HOME")
+	home := shellenv.Value(o.ran[0].Env, "HOME")
 	if _, err := os.Stat(home); home == "" || home == "/home/dev" || !errors.Is(err, fs.ErrNotExist) || o.ran[0].Dir != home || o.ran[0].Timeout != versionTimeout {
 		t.Errorf("asked in %q (%v), %+v", home, err, o.ran[0])
 	}
@@ -291,7 +292,7 @@ func TestAskingLeavesAHostAsItWas(t *testing.T) {
 			"ATTN_INTERNAL": "1", DatabaseEnv: ":memory:", "ANTHROPIC_API_KEY": "yours", "OPENCODE_PASSWORD": "",
 			configContentEnv: `{"automations":false,"provider":{"mine":{}}}`,
 		} {
-			if got := valueIn(cmd.Env, key); got != want {
+			if got := shellenv.Value(cmd.Env, key); got != want {
 				t.Errorf("%q with %s=%s, want %s", cmd.Args, key, got, want)
 			}
 		}
@@ -308,7 +309,7 @@ func TestAskingLeavesAHostAsItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cmd := range o.ran {
-		if valueIn(cmd.Env, DatabaseEnv) != "" || valueIn(cmd.Env, configContentEnv) != "not json" {
+		if shellenv.Value(cmd.Env, DatabaseEnv) != "" || shellenv.Value(cmd.Env, configContentEnv) != "not json" {
 			t.Errorf("over its database, with settings attn can't read: %q", cmd.Env)
 		}
 	}

@@ -405,6 +405,50 @@ func TestPickerSignsClaudeIn(t *testing.T) {
 	}
 }
 
+// A sign-in on the way to an agent is asked for only if it is needed: where the
+// harness there says it isn't, none begins, and the board says so and goes on; the
+// palette's, which goes on to nothing, is asked for whatever it says. A host that
+// goes on saying that it is signed out has no agent asked for again and again.
+func TestSignInNotNeeded(t *testing.T) {
+	ends := &terminal.HandoverError{NotNeeded: true, Err: errors.New("exit status 5")}
+	const says = "Claude on fresh says it needs no sign-in now"
+	m, api, here := signInModel(t, 120, 32)
+	alone := typePalette(t, press(t, m, ":"), "sign in claude")
+	if signsInBy(t, alone, here, "enter"); here.ifNeeded {
+		t.Error("the palette's sign-in is asked for only if it's needed")
+	}
+	picking := signsInBy(t, pickerOnFresh(t, m), here, "enter")
+	if !here.ifNeeded {
+		t.Error("the picker's is asked for whether or not it's needed")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		at, cmd := signedBack(t, picking, signInToStart, ends)
+		const why = "Claude there says it needs no sign-in, but fresh still says it isn't signed in: attn doctor --host fresh says more"
+		if p := at.picker; p == nil || p.signing || p.note != why || cmd != nil || len(at.toasts) != 0 {
+			t.Errorf("the host still says it isn't: picker %+v, toasts %q", at.picker, toastTexts(at))
+		}
+	})
+	here.ifNeeded = false
+	m = signsInBy(t, m, here, "N")
+	if !here.ifNeeded {
+		t.Error("N's is asked for whether or not it's needed")
+	}
+	api.mu.Lock()
+	signed(api, true)
+	api.mu.Unlock()
+	if at, _ := signedBack(t, m, signInToPick, ends); at.picker == nil || at.picker.host != "fresh" || lastToast(at) != says {
+		t.Errorf("N: picker %+v, toasts %q", at.picker, toastTexts(at))
+	}
+	if at, cmd := signedBack(t, picking, signInToStart, ends); at.picker != nil || lastToast(at) != says || at.opening == nil || at.opening.what != "Starting an agent in ~/keep on fresh" {
+		t.Errorf("the picker: %+v, opening %+v, toasts %q", at.picker, at.opening, toastTexts(at))
+	} else if run(t, at, cmd); len(api.starts) != 1 {
+		t.Errorf("started %+v", api.starts)
+	}
+	if at, _ := signedBack(t, m, signInAdded, ends); len(at.toasts) != 1 || !strings.HasPrefix(lastToast(at), "fresh connected, Claude signed in: ") {
+		t.Errorf("after an add: toasts %q", toastTexts(at))
+	}
+}
+
 // The palette signs Claude in on the host selected as it opened, where its
 // Claude says it needs it, tmux or not, and goes on to nothing; elsewhere it
 // has no such row. Once the selection moves, or Claude is signed in, the row

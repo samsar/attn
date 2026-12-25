@@ -60,6 +60,9 @@ func readCodexHooks(dir string) (hooks codexHooks, trusted bool, err error) {
 // helper that runs scripts, which stays.
 func fakeCodex(args []string) int {
 	dir := os.Getenv("CODEX_HOME")
+	if dir == "" {
+		return codexOnAHost(args)
+	}
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "fake codex:", err)
 		return 1
@@ -70,59 +73,81 @@ func fakeCodex(args []string) int {
 		}
 		return 0
 	}
-	held, commands := map[string]*os.File{}, map[string]io.Closer{}
+	held := codexHeld{dir: dir, threads: map[string]*os.File{}, commands: map[string]io.Closer{}}
 	acks := os.Getenv(acksEnv)
 	var lines *bufio.Scanner
-	var tui *codexTUI
 	var err error
 	if path := os.Getenv(hooksEnv); path != "" {
 		lines, err = linesOf(path)
-	} else if tui, err = newCodexTUI(dir); err == nil {
-		lines, acks, err = openHosted(dir, args, held, tui)
+	} else if held.tui, err = newCodexTUI(dir, nil); err == nil {
+		lines, acks, err = openHosted(dir, args, held)
 	}
 	if err != nil {
 		return fail(err)
 	}
 	time.AfterFunc(10*time.Minute, func() { panic("fake codex: no test ended it") })
 	for lines.Scan() {
-		verb, rest, _ := strings.Cut(lines.Text(), " ")
-		var out []byte
-		switch verb {
-		case "open":
-			held[rest], err = openLock(dir, rest)
-			if tui != nil {
-				tui.shows(rest)
-			}
-		case "close":
-			err = held[rest].Close()
-			delete(held, rest)
-		case "hook":
-			out, err = runCodexHook(dir, rest)
-		case "begin":
-			thread, text, _ := strings.Cut(rest, " ")
-			commands[rest], err = beginProcess("CODEX_THREAD_ID="+thread, "/bin/sh", "-c", text)
-			if err == nil && commands[scriptHost] == nil {
-				commands[scriptHost], err = beginProcess("", scriptHost)
-			}
-		case "end":
-			err = commands[rest].Close()
-			delete(commands, rest)
-		case "take":
-			out, err = takeQueued(dir, rest)
-		case "work":
-			err = tui.work(rest)
+		out, err := held.do(lines.Text())
+		if err := ackTo(acks, lines.Text(), out, err); err != nil {
+			return fail(err)
 		}
-		ack, openErr := os.OpenFile(acks, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if openErr != nil {
-			return fail(openErr)
-		}
-		fmt.Fprintf(ack, "%s exit=%v output=%q\n", verb, err, out)
-		ack.Close()
-		if verb == "quit" {
+		if lines.Text() == "quit" {
 			return 0
 		}
 	}
 	return fail(lines.Err())
+}
+
+// ackTo writes to acks what a fake Codex's doing line gave.
+func ackTo(acks, line string, out []byte, did error) error {
+	ack, err := os.OpenFile(acks, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	verb, _, _ := strings.Cut(line, " ")
+	_, err = fmt.Fprintf(ack, "%s exit=%v output=%q\n", verb, did, out)
+	return errors.Join(err, ack.Close())
+}
+
+// codexHeld is what a fake Codex holds: the lock file of each thread it has
+// open, each command it runs, and its TUI, where it is one that ends as Codex's
+// does.
+type codexHeld struct {
+	dir      string
+	threads  map[string]*os.File
+	commands map[string]io.Closer
+	tui      *codexTUI
+}
+
+// do does what line says (fakeCodex), returning what the hooks it ran said.
+func (h codexHeld) do(line string) (out []byte, err error) {
+	verb, rest, _ := strings.Cut(line, " ")
+	switch verb {
+	case "open":
+		h.threads[rest], err = openLock(h.dir, rest)
+		if h.tui != nil {
+			h.tui.shows(rest)
+		}
+	case "close":
+		err = h.threads[rest].Close()
+		delete(h.threads, rest)
+	case "hook":
+		out, err = runCodexHook(h.dir, rest)
+	case "begin":
+		thread, text, _ := strings.Cut(rest, " ")
+		h.commands[rest], err = beginProcess("CODEX_THREAD_ID="+thread, "/bin/sh", "-c", text)
+		if err == nil && h.commands[scriptHost] == nil {
+			h.commands[scriptHost], err = beginProcess("", scriptHost)
+		}
+	case "end":
+		err = h.commands[rest].Close()
+		delete(h.commands, rest)
+	case "take":
+		out, err = takeQueued(h.dir, rest)
+	case "work":
+		err = h.tui.work(rest)
+	}
+	return out, err
 }
 
 // scriptHost is the helper of Codex's that runs its scripts.
@@ -212,6 +237,8 @@ func answerAppServer(dir string) error {
 				}
 			}
 			result = map[string]any{"data": []any{map[string]any{"cwd": dir, "hooks": list}}}
+		case "account/read":
+			result = map[string]any{"account": map[string]any{"type": "chatgpt", "email": accountEmail}, "requiresOpenaiAuth": true}
 		case "account/rateLimits/read":
 			var err error
 			if result, err = codexLimits(dir); err != nil {
@@ -329,22 +356,25 @@ func (c codexTest) rollout(n int) string {
 // <json>".
 func (c codexTest) write(t *testing.T, n int, lines ...string) {
 	t.Helper()
-	path := c.rollout(n)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := writeRollout(c.rollout(n), lines...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func writeRollout(path string, lines ...string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
 	}
 	b, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+		return err
 	}
 	ordinal := strings.Count(string(b), "\n")
 	for i, line := range lines {
 		kind, payload, _ := strings.Cut(line, " ")
 		b = fmt.Appendf(b, `{"timestamp":%q,"ordinal":%d,"type":%q,"payload":%s}`+"\n", time.Now().UTC().Format(time.RFC3339Nano), ordinal+i, kind, payload)
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	return os.WriteFile(path, b, 0o600)
 }
 
 // codexBegin is the first line of thread n's rollout, in dir; parent is a

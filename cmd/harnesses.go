@@ -54,20 +54,30 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 	return harness.NewRegistry(hs...)
 }
 
-// hostHarnesses is the harnesses a host's node runs: Claude's and
-// OpenCode's, each where the login shell finds it. Whether to take OpenCode's
-// is the Mac's config.yaml's to say, so no host needs one. The plugin of an
-// OpenCode agent there runs the home's bin/attn, which outlives this build:
-// where attn didn't put itself, as on a host reached by a command of yours,
-// there is none for it to run, and Claude's agents alone.
+// hostHarnesses is the harnesses a host's node runs: Claude's, OpenCode's and
+// Codex's, each where the login shell finds it. Whether to take the latter two is
+// the Mac's config.yaml's to say, so no host needs one. attn's hooks in either
+// there run the home's bin/attn, which outlives this build: where attn didn't
+// put itself, as on a host reached by a command of yours, there is none for them
+// to run, and Claude's agents alone.
 func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, on *hostNode, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, true, log)}
 	if on.installed {
 		cc := openCodeHere(cfg, getenv, userHome, true, log)
 		cc.OnHost, cc.UserHome, cc.Attn, cc.WorkDir, cc.Scope = true, userHome, h.Bin(), h.Path, on.openCode
-		hs = append(hs, opencode.New(cc))
+		hs = append(hs, opencode.New(cc), codexThere(getenv, h, userHome, log))
 	}
 	return harness.NewRegistry(hs...)
+}
+
+// codexThere configures Codex's adapter for a host, its home where its hooks go
+// there (codex.Kind).
+func codexThere(getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *codex.Adapter {
+	hooks := codex.Kind.Hooks.In(harness.Place{Getenv: getenv, UserHome: userHome, OnHost: true})
+	return codex.New(codex.Config{
+		Home: filepath.Dir(hooks), User: os.Getuid(), Env: completing(true)(codex.ID, adapter.Kinds.Scrub(os.Environ())),
+		OnHost: true, UserHome: userHome, WorkDir: h.Path, Log: log,
+	})
 }
 
 // openCodeHere configures OpenCode's adapter for this machine: the opencode

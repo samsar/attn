@@ -140,6 +140,11 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 	if s, ok := n.(interface{ LookAtSignIn() }); ok {
 		srv.SetSignedIn(s.LookAtSignIn)
 	}
+	if s, ok := n.(interface {
+		AskSignIn(ctx context.Context, harness string) error
+	}); ok {
+		srv.SetAsksSignIn(s.AskSignIn)
+	}
 	if s, ok := n.(interface{ SetTakes(ids []string) }); ok {
 		srv.SetTakes(s.SetTakes)
 	}

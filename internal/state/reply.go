@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,16 @@ const (
 	// ended: past the longest the node takes, so that only a node that lost it
 	// says nothing by then.
 	queuedWait = 6 * node.QueueWait
+	// awayWait is how long, from its sending, one on a queue of a host that
+	// stopped answering waits for it to answer, as long as its node keeps how a
+	// reply ended. queuedWait begins once it does.
+	awayWait = 24 * time.Hour
+	// unreadWait is how long before the end of its wait, at most, its host must
+	// last have been read for one on a queue there to end untold. A host that
+	// answers is read every 15 seconds or so; one lost while this Mac slept still
+	// reads as answering until its dead stream is noticed, 30 seconds at most
+	// after it wakes.
+	unreadWait = 30 * time.Second
 )
 
 // Kinds of reply refusal besides Act's, each wrapped in a *Refusal.
@@ -65,12 +76,17 @@ const (
 const (
 	whyNotBegun = "its conversation hasn't begun, and %s's queue takes nothing until it has: give it its first prompt in its session"
 	whyHeld     = "you interrupted its last turn, and %s takes nothing from its queue after that until you prompt it in its session"
+	whyUnsent   = "attn couldn't put it on %s's queue, so it was never sent: send it again"
 	whyNotTaken = "%s didn't take it within 30s, so attn took it back"
 	whyPassed   = "%s took another prompt first, so attn took it back"
 	whyUntold   = "it isn't on %[1]s's queue, but attn's hooks didn't say that %[1]s took it: look in its session before you send it again"
 	whyStuck    = "%s hasn't taken it, and attn couldn't take it back: it may still take it, so look in its session before you send it again"
 	whyUnheard  = "attn can't tell whether %s took it: look in its session before you send it again"
 )
+
+// waitsHost is why a reply on a queue waits longer: its host, %[1]s, doesn't
+// answer.
+const waitsHost = "%[1]s stopped answering: its attn takes the reply back if %[2]s doesn't take it in 30s, and says which once %[1]s answers"
 
 // Begun is a reply BeginReply took: its operation and, when new, the text to
 // type with line breaks as \n. A request already taken under its key returns
@@ -177,6 +193,8 @@ func (s *State) cantReply(a agent) string {
 		// Shown as it was while its host sleeps, but out of reach: the host's
 		// own words say why.
 		return cmp.Or(s.reachOf(a.rec.Host, a.rec.Harness).host.Why, a.rec.Host+" isn't answering")
+	case s.remote(a) && s.cantQueueThere(a) != "":
+		return s.cantQueueThere(a)
 	case !s.hooked(a.rec) && s.remote(a):
 		return "attn's hooks aren't in " + harness.HooksIn + " on " + a.rec.Host + ", and they are how " + harness.Word + " says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
 	case !s.hooked(a.rec):
@@ -188,6 +206,29 @@ func (s *State) cantReply(a agent) string {
 		return ""
 	}
 	return atPrompt(a)
+}
+
+// cantQueueThere says why a's host can't put a reply to it on its harness's queue
+// now, or take note that the harness took it; "" when it can, when attn's hooks
+// aren't in the harness there at all, and for a harness that keeps no queue.
+// Callers hold mu.
+func (s *State) cantQueueThere(a agent) string {
+	id, h := a.rec.Harness, s.reachOf(a.rec.Host, a.rec.Harness).host
+	word, stand := model.HarnessWord(id), h.Unhooked[id]
+	const how = " (they are how %s says it took a reply)"
+	switch {
+	case !s.queues(id):
+		return ""
+	case !h.Answering:
+		return fmt.Sprintf("%s isn't answering, so attn can't reach its %s: reply once it does (%s)", a.rec.Host, word, offline(h))
+	case !slices.Contains(h.Queues, id):
+		return fmt.Sprintf("the attn on %[1]s is older than this Mac's, and doesn't know %[2]s's queue: attn host add %[1]s again upgrades it", a.rec.Host, word)
+	case stand.Waiting != "":
+		return fmt.Sprintf("on %s, %s"+how, a.rec.Host, model.HooksWaitingWords(id, stand.Waiting), word)
+	case stand.Unsure != "":
+		return fmt.Sprintf("on %s, attn's hooks are in it, but %s"+how, a.rec.Host, stand.Unsure, word)
+	}
+	return ""
 }
 
 // unhooked says why attn's hooks don't tell it that harness, on this Mac, took
@@ -283,7 +324,7 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 		endReply(&op, model.OperationUnconfirmed, whyMaybeTyped, now)
 		s.log.Warn("typing a reply failed partway", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
 	default:
-		endReply(&op, model.OperationFailed, s.whyFailed(harness, err), now)
+		endReply(&op, model.OperationFailed, s.whyFailed(op.AgentID, err), now)
 		s.log.Info("a reply wasn't sent", "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "err", err)
 	}
 	if err := s.writeReply(b, op, store.SourceYou, now); err != nil {
@@ -293,11 +334,19 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 	return opView(op), nil
 }
 
-// whyFailed says why sending a reply to an agent of harness was refused, with
-// nothing sent. Callers hold mu.
-func (s *State) whyFailed(harness string, err error) string {
-	word := model.HarnessWord(harness)
+// whyFailed says why sending a reply to agent id was refused, with nothing sent.
+// Callers hold mu.
+func (s *State) whyFailed(id string, err error) string {
+	rec := s.recordOf(id)
+	word, there := model.HarnessWord(rec.Harness), ""
+	if rec.Host != s.opts.NodeID {
+		there = " on " + rec.Host
+	}
 	switch {
+	case errors.Is(err, node.ErrSignedOut):
+		return fmt.Sprintf("%s%s isn't signed in: %s signs it in, then send it again", word, there, model.SignInCommand(rec.Host, rec.Harness))
+	case errors.Is(err, node.ErrNotAnswering) && s.queues(rec.Harness):
+		return "nothing was sent: " + firstLine(err.Error())
 	case errors.Is(err, node.ErrNotBegun):
 		return fmt.Sprintf(whyNotBegun, word)
 	case errors.Is(err, node.ErrHeld):
@@ -308,8 +357,8 @@ func (s *State) whyFailed(harness string, err error) string {
 		return whyNotReady
 	case errors.Is(err, node.ErrNoRun):
 		return whyNoRun
-	case s.queues(harness):
-		return "attn couldn't put it on " + word + "'s queue: " + firstLine(err.Error())
+	case s.queues(rec.Harness):
+		return "attn couldn't put it on " + word + "'s queue" + there + ": " + firstLine(err.Error())
 	}
 	return "attn's tmux failed: " + firstLine(err.Error())
 }
@@ -364,12 +413,16 @@ var replyEvents = map[model.OperationState]string{
 
 // harnessOf returns agent id's harness as the state or attn.db has it; "" for
 // an agent neither knows, which no harness the node runs has. Callers hold mu.
-func (s *State) harnessOf(id string) string {
+func (s *State) harnessOf(id string) string { return s.recordOf(id).Harness }
+
+// recordOf is agentRecord, zero for an agent neither the state nor attn.db knows.
+// Callers hold mu.
+func (s *State) recordOf(id string) store.Agent {
 	rec, err := s.agentRecord(id)
 	if err != nil {
-		s.log.Error("read an agent's harness", "agent", id, "err", err)
+		s.log.Error("read an agent's row", "agent", id, "err", err)
 	}
-	return rec.Harness
+	return rec
 }
 
 // wordOf names agent id's harness in a sentence. Callers hold mu.
@@ -399,7 +452,12 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 		op := s.replies[id]
 		source := store.SourceHook
 		if s.queues(s.harnessOf(op.AgentID)) {
-			if end, ok := howEnded(snap.Replies[op.RunKey], op); ok {
+			switch end, ok := howEnded(snap.Replies[op.RunKey], op); {
+			case !ok:
+				s.awaitsHost(op, now)
+			case end.How == node.ReplyUnsent && op.State == model.OperationTyping:
+				// Its Send is about to say so too, with why.
+			default:
 				s.queuedEnded(op, end, now)
 				changed = true
 			}
@@ -429,28 +487,62 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 	return changed
 }
 
-// howEnded returns how op, on a queue, ended, once ends has it: its run's first
-// with its words since op was made.
+// howEnded returns how op, on a queue, ended, once ends, its run's, has it: by its
+// id, since nothing a host's node dates can be held against this Mac's clock.
 func howEnded(ends []node.ReplyEnd, op store.Operation) (node.ReplyEnd, bool) {
 	for _, e := range ends {
-		if e.Hash == op.PromptHash && !e.At.Before(op.CreatedAt) {
+		if e.ID == op.ID {
 			return e, true
 		}
 	}
 	return node.ReplyEnd{}, false
 }
 
+// awaitsHost reports whether op, sent and on a harness's queue, waits on its host,
+// whose node goes on without this Mac: it takes op back unless its harness takes
+// it first, and says which once it is read again. So op waits on while the host
+// doesn't answer, saying so, and past its deadline while nothing was read of the
+// host since; for awayWait at most. One typed waits for no host: nothing takes it
+// back. Callers hold mu.
+func (s *State) awaitsHost(op store.Operation, now time.Time) bool {
+	if op.State != model.OperationSent || !s.queues(s.harnessOf(op.AgentID)) {
+		return false
+	}
+	rec, why, until := s.recordOf(op.AgentID), "", time.Time{}
+	at := s.reachOf(rec.Host, rec.Harness)
+	read := at.host.ReadAt
+	switch {
+	case now.Sub(op.CreatedAt) >= awayWait:
+	case !at.answers:
+		until, why = now.Add(queuedWait), fmt.Sprintf(waitsHost, rec.Host, model.HarnessWord(rec.Harness))
+	case !op.Deadline.After(now) && !read.IsZero() && read.Before(op.Deadline.Add(-unreadWait)):
+		until = now.Add(unreadWait)
+	}
+	waits := !until.IsZero()
+	if waits {
+		op.Deadline = until
+	}
+	if waits || op.Detail != why {
+		op.Detail = why
+		s.replies[op.ID] = op
+	}
+	return waits
+}
+
 // queuedEnded records that op, on its harness's queue, ended as end says: one
-// taken, when it was, which a restart goes by (saveEnded). Callers hold mu.
+// taken on this Mac, when it was, which a restart goes by (saveEnded). Callers
+// hold mu.
 func (s *State) queuedEnded(op store.Operation, end node.ReplyEnd, now time.Time) {
 	source := store.SourcePoll
 	switch end.How {
 	case node.ReplyTaken:
 		source = store.SourceHook
-		op.State, op.EndedAt = model.OperationDelivered, now
-		if !end.TakenAt.IsZero() {
+		op.State, op.Detail, op.EndedAt = model.OperationDelivered, "", now
+		if s.recordOf(op.AgentID).Host == s.opts.NodeID && !end.TakenAt.IsZero() {
 			op.EndedAt = stamp(end.TakenAt)
 		}
+	case node.ReplyUnsent:
+		endReply(&op, model.OperationFailed, s.whyReply(whyUnsent, op), now)
 	case node.ReplyNotTaken:
 		endReply(&op, model.OperationFailed, s.whyReply(whyNotTaken, op), now)
 	case node.ReplyPassed:
@@ -501,7 +593,7 @@ func (s *State) expireReplies(now time.Time) bool {
 	changed := false
 	for _, id := range sortedKeys(s.replies) {
 		op := s.replies[id]
-		if op.State != model.OperationSent || op.Deadline.After(now) {
+		if op.State != model.OperationSent || op.Deadline.After(now) || s.awaitsHost(op, now) {
 			continue
 		}
 		why := whyTimedOut
@@ -605,7 +697,8 @@ func (s *State) WaitOperation(ctx context.Context, id string) (model.Operation, 
 		}
 		select {
 		case <-ctx.Done():
-			return op, nil
+			// Read again: what it waits for may be another by now (awaitsHost).
+			return s.Operation(id)
 		case <-changed:
 		}
 	}

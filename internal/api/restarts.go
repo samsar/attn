@@ -202,7 +202,7 @@ func (s *Server) sendSave(ctx context.Context, step state.RestartStep) {
 	}
 	typing, cancel := context.WithTimeout(ctx, typeTimeout)
 	defer cancel()
-	err := s.opts.Node.Send(typing, step.Save.Op.Run, step.Save.Text)
+	err := s.opts.Node.Send(typing, step.Save.Op.Run, node.Reply{ID: step.Save.Op.ID, Text: step.Save.Text})
 	s.opts.State.SaveTyped(step.Op.ID, err, s.opts.Now())
 	s.Sync()
 }

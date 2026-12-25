@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +92,12 @@ func TestReplyThroughAQueue(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("%s: printed %q, want %q", ended, out.String(), want)
 		}
+	}
+	// On a host that stopped answering, it says that instead.
+	var out strings.Builder
+	printReply(&out, model.Operation{ID: "o-1", Agent: "a-1", State: model.OperationSent, Detail: "box stopped answering: why"}, model.HarnessWordsOf(model.HarnessCodex))
+	if want := "a-1  … still waiting  box stopped answering: why (o-1): attn agent events a-1 says how it ends\n"; out.String() != want {
+		t.Errorf("a host out of reach: printed %q, want %q", out.String(), want)
 	}
 }
 
@@ -181,7 +188,15 @@ func TestReplyStillWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	var says atomic.Pointer[model.Operation] // asked as it stands; no answer while nil
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if op := says.Load(); op != nil && r.URL.Query().Get("wait") == "" {
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(op); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		<-r.Context().Done() // the operation never ends in time
 	})}
 	go srv.Serve(ln)
@@ -196,6 +211,16 @@ func TestReplyStillWaiting(t *testing.T) {
 	printReply(&out, op, model.HarnessWordsOf(model.HarnessClaude))
 	if want := "a-000000000001  … still waiting for Claude (o-0123456789ab): attn agent events a-000000000001 says how it ends\n"; out.String() != want {
 		t.Errorf("printed %q, want %q", out.String(), want)
+	}
+
+	// What it waits for is said as of now, not of the last read that waited.
+	back, away := sent, sent
+	away.Detail = "box stopped answering"
+	for _, tt := range []struct{ read, now model.Operation }{{away, back}, {back, away}} {
+		says.Store(&tt.now)
+		if op, err := followReply(t.Context(), client.New(sock), tt.read, 50*time.Millisecond); err != nil || op.Detail != tt.now.Detail {
+			t.Errorf("followReply = %+v, %v; want it to wait, saying %q", op, err, tt.now.Detail)
+		}
 	}
 
 	// The caller giving up is an error, not a reply still waiting.

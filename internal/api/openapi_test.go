@@ -323,7 +323,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	// terminal refused (failed), and the refusals.
 	const replyPath = "/v1/agents/{id}/replies"
 	f.node.mu.Lock()
-	f.node.send = func(_ context.Context, run, _ string) error {
+	f.node.send = func(_ context.Context, run string, _ node.Reply) error {
 		if run == "r-00000000000a" {
 			return fmt.Errorf("%w: run r-00000000000a", node.ErrAttached)
 		}
@@ -792,11 +792,12 @@ func (specHosts) Hosts() []model.Host {
 			Node: &model.HostNode{ID: "n-0123456789ab", Machine: "box", OS: "linux", Arch: "amd64", Version: "test", Commit: "abc1234", SkewMS: -1200},
 			Gap:  &model.HostGap{From: testStart, To: testNow, Records: 37, Why: "the node's log passed its 16 MiB cap with no attn acknowledging it"}},
 		{Name: "vm", Kind: model.HostKindSSH, State: model.HostUpgrading, Since: testNow, Why: "upgrading attn there", SSH: "dev@vm.example",
-			Node:      &model.HostNode{ID: "n-ba9876543210", Machine: "vm", OS: "linux", Arch: "amd64", Version: "old", Commit: "fed4321", Hash: "6abdffedcd664c1b"},
-			Kept:      &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
-			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
-			Harnesses: []model.HostHarness{{ID: "opencode", Name: "OpenCode", Missing: true}, {ID: "third", Name: "Third", HooksWaiting: "approve attn's hooks in third"}},
-			Upgrade:   &model.HostUpgrade{To: "test (abc1234)", Step: "pushing the build", Since: testNow, Failed: "the host took no byte for 1m0s"}},
+			Node: &model.HostNode{ID: "n-ba9876543210", Machine: "vm", OS: "linux", Arch: "amd64", Version: "old", Commit: "fed4321", Hash: "6abdffedcd664c1b"},
+			Kept: &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
+			Tmux: &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
+			Harnesses: []model.HostHarness{{ID: "opencode", Name: "OpenCode", Missing: true}, {ID: "third", Name: "Third", HooksWaiting: "approve attn's hooks in third"},
+				{ID: "codex", Name: "Codex", HooksUnsure: "Codex lists none of them"}},
+			Upgrade: &model.HostUpgrade{To: "test (abc1234)", Step: "pushing the build", Since: testNow, Failed: "the host took no byte for 1m0s"}},
 		{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, Since: testNow, SSH: "dev@lab.example", Home: "/home/dev",
 			Node: &model.HostNode{ID: "n-0123456789cd", Machine: "lab", OS: "linux", Arch: "arm64", Version: "test", Commit: "abc1234", Hash: "0123abcd"},
 			Tmux: &model.HostTmux{Version: "3.8a", Starts: true, Own: "the system's 3.4 is too old"},

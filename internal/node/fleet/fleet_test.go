@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -124,7 +125,7 @@ func (f *fakeNode) LeftBehind(_ context.Context, run string, _ []string) ([]stri
 	return nil, nil
 }
 
-func (f *fakeNode) Send(_ context.Context, run, _ string) error {
+func (f *fakeNode) Send(_ context.Context, run string, _ node.Reply) error {
 	f.called("send " + run)
 	return nil
 }
@@ -184,7 +185,7 @@ func boxRun() node.Run {
 
 func sameHost(a, b node.Host) bool {
 	return a.Name == b.Name && a.Answering == b.Answering && a.Since.Equal(b.Since) && a.Why == b.Why && a.Stale == b.Stale &&
-		slices.Equal(a.StaleIn, b.StaleIn) && slices.Equal(a.Hooked, b.Hooked) && slices.Equal(a.Harnesses, b.Harnesses) && a.ReadAt.Equal(b.ReadAt) && a.Provider == b.Provider && a.Machine == b.Machine &&
+		slices.Equal(a.StaleIn, b.StaleIn) && slices.Equal(a.Hooked, b.Hooked) && slices.Equal(a.Harnesses, b.Harnesses) && slices.Equal(a.Queues, b.Queues) && maps.Equal(a.Unhooked, b.Unhooked) && a.ReadAt.Equal(b.ReadAt) && a.Provider == b.Provider && a.Machine == b.Machine &&
 		a.MachineSince.Equal(b.MachineSince)
 }
 
@@ -204,7 +205,7 @@ func TestSnapshot(t *testing.T) {
 		Health:  node.Health{Interval: 15 * time.Second, Harnesses: []node.HarnessHealth{{Harness: "claude", Stale: true}}},
 		Exits:   map[string]model.Exit{"pid:42:1791858000000000": model.ExitClosed, "../etc": model.ExitClosed},
 		Prompts: map[string][]node.Prompt{"pid:42:1791858000000000": {{Hash: "h1"}}},
-		Replies: map[string][]node.ReplyEnd{"pid:42:1791858000000000": {{Hash: "h1", How: node.ReplyTaken}}, "../etc": {{How: node.ReplyTaken}}},
+		Replies: map[string][]node.ReplyEnd{"pid:42:1791858000000000": {{ID: "o-1", How: node.ReplyTaken}}, "../etc": {{How: node.ReplyTaken}}},
 	})
 	box.harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "opencode"}}
 	f := fleet.New(local, self, discard)
@@ -230,7 +231,7 @@ func TestSnapshot(t *testing.T) {
 	if p := snap.Prompts["box/pid:42:1791858000000000"]; len(snap.Prompts) != 1 || len(p) != 1 || p[0].Hash != "h1" {
 		t.Errorf("prompts %v", snap.Prompts)
 	}
-	if r := snap.Replies["box/pid:42:1791858000000000"]; len(snap.Replies) != 1 || len(r) != 1 || r[0].How != node.ReplyTaken {
+	if r := snap.Replies["box/pid:42:1791858000000000"]; len(snap.Replies) != 1 || len(r) != 1 || r[0] != (node.ReplyEnd{ID: "o-1", How: node.ReplyTaken}) {
 		t.Errorf("replies %v", snap.Replies)
 	}
 	if snap.Health.Interval != 2*time.Second || len(snap.Usage) != 1 {
@@ -308,6 +309,33 @@ func TestAHostsHarnesses(t *testing.T) {
 	}
 }
 
+// Which of a host's harnesses keep a queue, and how attn's hooks stand in those
+// that don't run them, are its own, in clean words, for the harnesses attn takes
+// from it: with a log reader, and without one.
+func TestAHostsQueues(t *testing.T) {
+	health := node.Health{Harnesses: []node.HarnessHealth{
+		{Harness: "claude", Hooks: model.Hooks{Installed: true}},
+		{Harness: "codex", Hooks: model.Hooks{Waiting: "trust\x1b[31m them"}},
+		{Harness: "opencode", Hooks: model.Hooks{Unsure: "why"}},
+	}}
+	theirs := []node.HarnessInfo{{ID: "claude"}, {ID: "codex", Capabilities: []string{model.CapQueue}}, {ID: "opencode", Capabilities: []string{model.CapQueue}}}
+	both := &logging{fakeNode: newFake("box", node.Snapshot{Health: health})}
+	both.shownAs = node.Host{Name: "box", Answering: true, Harnesses: []string{"claude", "codex", "opencode"}, Queues: []string{"codex", "opencode"}, Hooked: []string{"claude"}, Unhooked: health.Unhooked()}
+	both.shownSnap = both.snap
+	plain := newFake("box", both.snap)
+	for name, box := range map[string]fleet.Member{"with a log reader": both, "without": plain} {
+		both.harnesses, plain.harnesses = theirs, theirs
+		local := newFake(model.HostLocal, node.Snapshot{})
+		local.harnesses = theirs[:2] // OpenCode is off here
+		f := fleet.New(local, self, discard)
+		f.Hold(box)
+		got := f.Snapshot().Hosts[0]
+		if !slices.Equal(got.Queues, []string{"codex"}) || len(got.Unhooked) != 1 || got.Unhooked["codex"].Waiting == "" || strings.Contains(got.Unhooked["codex"].Waiting, "\x1b") {
+			t.Errorf("%s: queues %q, unhooked %+v", name, got.Queues, got.Unhooked)
+		}
+	}
+}
+
 // A host that doesn't answer adds no runs; the snapshot says since when
 // and why.
 func TestAHostNotAnswering(t *testing.T) {
@@ -365,10 +393,10 @@ func TestRouting(t *testing.T) {
 	_, _ = f.Process(ctx, "box/pid:1:2")
 	_ = f.End(ctx, "box/pid:1:2")
 	_, _ = f.LeftBehind(ctx, "box/pid:1:2", nil)
-	_ = f.Send(ctx, "box/r-1", "hi")
+	_ = f.Send(ctx, "box/r-1", node.Reply{Text: "hi"})
 	_ = f.Stop(ctx, "box/r-1")
 	_, _ = f.Process(ctx, "pid:3:4")
-	_ = f.Send(ctx, "r-2", "hi")
+	_ = f.Send(ctx, "r-2", node.Reply{Text: "hi"})
 	_, _ = f.Transcript(ctx, node.TranscriptQuery{SessionID: "s"})
 	_, _ = f.Work(ctx, node.WorkQuery{SessionID: "s"})
 	_, _ = f.Facts(ctx, node.FactsQuery{SessionID: "s"})
@@ -392,7 +420,7 @@ func TestRouting(t *testing.T) {
 		"Process":    func() error { _, err := f.Process(ctx, "gone/pid:1:2"); return err }(),
 		"End":        f.End(ctx, "gone/pid:1:2"),
 		"LeftBehind": func() error { _, err := f.LeftBehind(ctx, "gone/pid:1:2", nil); return err }(),
-		"Send":       f.Send(ctx, "gone/r-1", "hi"),
+		"Send":       f.Send(ctx, "gone/r-1", node.Reply{Text: "hi"}),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "no host holds gone/") {
 			t.Errorf("%s on a host the fleet doesn't hold: %v", call, err)
@@ -710,5 +738,43 @@ func TestAHostsLog(t *testing.T) {
 	snap := f.Snapshot()
 	if len(snap.Runs) != 1 || snap.Runs[0].Key != "box/pid:42:1791858000000000" || snap.Hosts[0].Log != at || !snap.Hosts[0].Answering {
 		t.Errorf("caught up: %+v", snap)
+	}
+}
+
+// A thread that Codex's server runs on a host is taken by its key wherever one
+// is named: its runs, their exits and prompts, its log's records, and the runs
+// its node hasn't seen since it began. A key of any other shape is taken
+// nowhere.
+func TestAHostsCodexThreads(t *testing.T) {
+	const good = "codex:019a0000-0000-7000-8000-000000000001"
+	looked := time.Unix(1791858000, 0)
+	snap := node.Snapshot{
+		Exits: map[string]model.Exit{good: model.ExitClosed}, Prompts: map[string][]node.Prompt{good: {{Hash: "h1"}}}, Unseen: []string{good},
+		Runs:   []node.Run{{Key: good, Harness: "codex"}},
+		Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "codex", LastSuccess: looked}}},
+	}
+	for _, odd := range []string{"codex:", "codex:../etc/passwd", good + "0", "codex:019A0000-0000-7000-8000-000000000001", "codex:019a0000-0000-7000-8000-00000000000\n"} {
+		snap.Runs = append(snap.Runs, node.Run{Key: odd, Harness: "codex"})
+		snap.Exits[odd], snap.Prompts[odd], snap.Unseen = model.ExitClosed, []node.Prompt{{Hash: "h2"}}, append(snap.Unseen, odd)
+	}
+	its := []node.HarnessInfo{{ID: "codex"}}
+	local := newFake(model.HostLocal, node.Snapshot{})
+	local.harnesses = its
+	plain := newFake("box", snap)
+	plain.harnesses = its
+	logs := &logging{fakeNode: plain, shownAs: node.Host{Name: "box", Answering: true, Harnesses: []string{"codex"}}, shownSnap: snap,
+		held: []node.HostRecord{{Runs: snap.Runs, Exits: snap.Exits}}}
+	const want = "box/" + good
+	for name, m := range map[string]fleet.Member{"without a log": plain, "with one": logs} {
+		f := fleet.New(local, self, discard)
+		f.Hold(m)
+		got := f.Snapshot()
+		if len(got.Runs) != 1 || got.Runs[0].Key != want || len(got.Exits) != 1 || got.Exits[want] != model.ExitClosed || len(got.Prompts) != 1 || len(got.Prompts[want]) != 1 ||
+			!slices.Equal(got.Hosts[0].Unseen, []string{want}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if recs := f.Pending(); len(recs) == 1 && (len(recs[0].Runs) != 1 || recs[0].Runs[0].Key != want || len(recs[0].Exits) != 1) {
+			t.Errorf("%s, its record: %+v", name, recs[0])
+		}
 	}
 }

@@ -28,8 +28,12 @@ const (
 
 // Request and answer bodies for calls whose bodies aren't contract types.
 type (
-	runRequest        struct{ Run string }
-	sendRequest       struct{ Run, Text string }
+	runRequest  struct{ Run string }
+	sendRequest struct {
+		Run   string
+		Reply node.Reply
+	}
+	askSignInRequest  struct{ Harness string }
 	leftBehindRequest struct {
 		Run string
 		Env []string
@@ -59,12 +63,13 @@ type Server struct {
 	logged node.Logged
 	// installer names the attn that installed the node, survey what its
 	// runtime makes of the tmux there, signedIn asks the node to look at its
-	// sign-in again, and takes tells it which harnesses the Mac takes; each
-	// asked per call, nil for none.
-	installer func() string
-	survey    func(ctx context.Context) model.HostTmux
-	signedIn  func()
-	takes     func(ids []string)
+	// sign-in again, asksSignIn has it ask one harness and waits, and takes
+	// tells it which harnesses the Mac takes; each asked per call, nil for none.
+	installer  func() string
+	survey     func(ctx context.Context) model.HostTmux
+	signedIn   func()
+	asksSignIn func(ctx context.Context, harness string) error
+	takes      func(ids []string)
 
 	mu       sync.Mutex
 	watchers map[chan struct{}]bool // each open watch, and whether it watches
@@ -100,10 +105,11 @@ func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 			return leftBehindAnswer{Names: names}, err
 		})},
 		{"POST sign-in", false, s.signIn},
+		{"POST ask-sign-in", false, done(s, s.askSignIn)},
 		{"POST start", true, starting(s, func(spec node.RunSpec) node.RunSpec { return spec }, n.Start)},
 		{"POST restart", true, starting(s, func(spec node.RestartSpec) node.RunSpec { return spec.RunSpec }, n.Restart)},
 		{"POST end", true, done(s, func(ctx context.Context, r runRequest) error { return n.End(ctx, r.Run) })},
-		{"POST send", true, done(s, func(ctx context.Context, r sendRequest) error { return n.Send(ctx, r.Run, r.Text) })},
+		{"POST send", true, done(s, func(ctx context.Context, r sendRequest) error { return n.Send(ctx, r.Run, r.Reply) })},
 		{"POST interrupt", true, answer(s, func(ctx context.Context, spec node.InterruptSpec) (interruptAnswer, error) {
 			ok, err := n.Interrupt(ctx, spec)
 			return interruptAnswer{Interrupted: ok}, err
@@ -305,6 +311,13 @@ func (s *Server) SetSurvey(survey func(ctx context.Context) model.HostTmux) { s.
 // Serve; without it the call does nothing.
 func (s *Server) SetSignedIn(look func()) { s.signedIn = look }
 
+// SetAsksSignIn has POST ask-sign-in ask the node's harness, by id, whether it is
+// signed in, and answer once it has. Call it before Serve; without it the call
+// does nothing.
+func (s *Server) SetAsksSignIn(ask func(ctx context.Context, harness string) error) {
+	s.asksSignIn = ask
+}
+
 // SetTakes has each watch tell the node which harnesses, by id, the Mac that
 // opened it takes from the node, which hold until the next. Call it before
 // Serve.
@@ -360,6 +373,15 @@ func (s *Server) signIn(w http.ResponseWriter, _ *http.Request) {
 		s.signedIn()
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// askSignIn has the node ask a harness for its sign-in, whose answer its next
+// snapshot has.
+func (s *Server) askSignIn(ctx context.Context, r askSignInRequest) error {
+	if s.asksSignIn == nil {
+		return nil
+	}
+	return s.asksSignIn(ctx, r.Harness)
 }
 
 // readLog answers a page of the node's log. Query: epoch, after (a seq),

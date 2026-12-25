@@ -32,11 +32,8 @@ func TestKindsAreThoseConfigKnows(t *testing.T) {
 // one sign-in. One attn signs in on no host yet isn't among them, and says
 // nothing of how that goes.
 func TestKindsSignIn(t *testing.T) {
-	if got, want := Kinds.SignIns().IDs(), []string{model.HarnessClaude, model.HarnessOpenCode}; !slices.Equal(got, want) {
+	if got, want := Kinds.SignIns().IDs(), []string{model.HarnessClaude, model.HarnessOpenCode, model.HarnessCodex}; !slices.Equal(got, want) {
 		t.Errorf("attn signs in %q, want %q", got, want)
-	}
-	if facts := model.HarnessFactsOf(model.HarnessCodex); facts.SignIn != "codex login" || facts.SignInHow != "" || facts.Accounts {
-		t.Errorf("Codex: %+v", facts)
 	}
 	for _, k := range Kinds.SignIns() {
 		known, _ := config.HarnessOf(k.ID)
@@ -81,8 +78,7 @@ func TestReplyFactsAreTheAdapters(t *testing.T) {
 	}
 }
 
-// attn ends by ctrl+c, and moves, no more than the harnesses made for it: it only
-// watches Antigravity, whose adapter has a part that Codex's has for its ending.
+// attn ends by ctrl+c, and moves, no more than the harnesses made for it.
 func TestWhichAreQuitAndMoved(t *testing.T) {
 	for _, tt := range []struct {
 		harness     harness.Harness
@@ -95,6 +91,24 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 	}
 	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "usage", "versions"}; !slices.Equal(caps, want) {
 		t.Errorf("Antigravity's capabilities are %q, want %q", caps, want)
+	}
+}
+
+// The servers that sessions share are told by their command lines on every
+// machine, a host too, whose node runs no Antigravity.
+func TestKindsShareServers(t *testing.T) {
+	for argv, want := range map[string]bool{
+		"codex app-server --managed-daemon": true,
+		"/home/dev/.local/bin/agy server":   true,
+		"codex --no-daemon":                 false,
+		"agy":                               false,
+		"claude":                            false,
+		"opencode":                          false,
+		"":                                  false,
+	} {
+		if got := Kinds.Shares(strings.Fields(argv)); got != want {
+			t.Errorf("Shares(%q) = %v, want %v", argv, got, want)
+		}
 	}
 }
 

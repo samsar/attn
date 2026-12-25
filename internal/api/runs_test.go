@@ -206,27 +206,30 @@ func TestStartRunOfAWatchedHarness(t *testing.T) {
 	}
 }
 
-// Codex starts on this Mac, by the arguments attn starts one with, and on no
-// host, whether or not it answers, with nothing recorded or made there.
+// A harness attn has on this Mac alone starts here, and on no host, whether or not
+// that answers, with nothing recorded or made there.
 func TestStartRunOfAHarnessOfThisMacAlone(t *testing.T) {
+	known := model.Harnesses
+	t.Cleanup(func() { model.Harnesses = known })
+	model.Harnesses = append(slices.Clip(known), model.HarnessWords{ID: "third", Word: "Third", Facts: model.HarnessFacts{LocalOnly: true}})
 	db := sqlitetest.Open(t)
 	box := newFakeNode()
-	at := &model.Host{Name: "box", Kind: model.HostKindSSH}
+	at := &model.Host{Name: "box", Kind: model.HostKindSSH, Harnesses: []model.HostHarness{{ID: "third", Name: "Third"}}}
 	f := newFixture(t, func(o *Options) {
 		o.State = newTestState(t, db)
 		o.Hosts = boxHosts{local: o.Node, box: box, status: at}
 	})
-	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"arguments", "hosts_alone"}})
+	f.node.harnesses = append(slices.Clone(testHarnesses), node.HarnessInfo{ID: "third", Name: "Third", Capabilities: []string{"hosts_alone"}})
 	dir := filepath.Join(t.TempDir(), "new")
 	for _, answers := range []model.HostState{model.HostConnected, model.HostOffline} {
 		at.State = answers
-		rec := f.startRun(t, "k-"+string(answers), runBody(t, model.RunRequest{Host: "box", Harness: "codex", Dir: dir, Create: true}))
+		rec := f.startRun(t, "k-"+string(answers), runBody(t, model.RunRequest{Host: "box", Harness: "third", Dir: dir, Create: true}))
 		p := decode[model.Problem](t, rec, "application/problem+json")
 		live, err := db.LiveHosted(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Code != http.StatusConflict || p.Type != problemNoHarness || p.Detail != "attn doesn't start Codex on a host yet" ||
+		if rec.Code != http.StatusConflict || p.Type != problemNoHarness || p.Detail != "attn doesn't start Third on a host yet" ||
 			len(f.node.starts)+len(box.starts) != 0 || len(live) != 0 {
 			t.Errorf("on a host that is %s: %d %s %q, recorded %+v", answers, rec.Code, p.Type, p.Detail, live)
 		}
@@ -234,10 +237,33 @@ func TestStartRunOfAHarnessOfThisMacAlone(t *testing.T) {
 			t.Errorf("the folder was made: %v", err)
 		}
 	}
-	rec := f.startRun(t, "k-here", runBody(t, model.RunRequest{Harness: "codex", Dir: dir, Create: true, Args: []string{"-s", "read-only"}}))
+}
+
+// Codex starts on this Mac and on a host alike, by the arguments attn starts one
+// with, attn's hooks put in it first where asked; one signed out there starts
+// nothing, saying what signs it in.
+func TestStartRunOfCodex(t *testing.T) {
+	codex := node.HarnessInfo{ID: "codex", Name: "Codex", Capabilities: []string{"arguments", "hosts_alone"}}
+	at := &model.Host{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected, Harnesses: []model.HostHarness{{ID: "codex", Name: "Codex", SignedIn: new(true)}}}
+	f := newFixture(t, func(o *Options) { o.Hosts = boxHosts{local: o.Node, box: o.Node, status: at} })
+	f.node.harnesses = append(slices.Clone(testHarnesses), codex)
+	args := []string{"-s", "read-only"}
+
+	rec := f.startRun(t, "k-box", runBody(t, model.RunRequest{Host: "box", Harness: "codex", Dir: "/srv/code", Hooks: true, Args: args}))
+	if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != "codex" || len(f.node.starts) != 1 ||
+		!strings.HasPrefix(f.node.starts[0].ID, "box/") || !f.node.starts[0].Hooks || !slices.Equal(f.node.starts[0].Args, args) {
+		t.Errorf("on box: %d %+v, asked %+v", rec.Code, res, f.node.starts)
+	}
+	at.Harnesses[0].SignedIn = new(false)
+	rec = f.startRun(t, "k-out", runBody(t, model.RunRequest{Host: "box", Harness: "codex", Dir: "/srv/code"}))
+	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusConflict || p.Type != problemSignedOut ||
+		!strings.Contains(p.Detail, "attn host signin box --harness codex") || len(f.node.starts) != 1 {
+		t.Errorf("signed out: %d %s %q, asked %+v", rec.Code, p.Type, p.Detail, f.node.starts)
+	}
+	rec = f.startRun(t, "k-here", runBody(t, model.RunRequest{Harness: "codex", Dir: t.TempDir(), Args: args}))
 	if res := decode[model.RunResult](t, rec, "application/json"); rec.Code != http.StatusCreated || res.Harness != "codex" ||
-		len(f.node.starts) != 1 || !slices.Equal(f.node.starts[0].Args, []string{"-s", "read-only"}) {
-		t.Errorf("here: %d %+v, node asked %+v", rec.Code, res, f.node.starts)
+		len(f.node.starts) != 2 || strings.Contains(f.node.starts[1].ID, "/") || !slices.Equal(f.node.starts[1].Args, args) {
+		t.Errorf("here: %d %+v, asked %+v", rec.Code, res, f.node.starts)
 	}
 }
 

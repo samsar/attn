@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -33,7 +34,7 @@ type fakeNode struct {
 	snapshot   func() node.Snapshot
 	start      func(ctx context.Context, id string) (node.Started, error) // for Start and Restart
 	end        func(ctx context.Context, run string) error
-	send       func(ctx context.Context, run, text string) error
+	send       func(ctx context.Context, run string, r node.Reply) error
 	transcript func(ctx context.Context) error
 	interrupt  func(ctx context.Context, spec node.InterruptSpec) (bool, error)
 	also       []node.HarnessInfo // the harnesses it runs beside Claude
@@ -121,11 +122,11 @@ func (*fakeNode) LeftBehind(context.Context, string, []string) ([]string, error)
 	return nil, node.ErrNoProcess
 }
 
-func (f *fakeNode) Send(ctx context.Context, run, text string) error {
+func (f *fakeNode) Send(ctx context.Context, run string, r node.Reply) error {
 	if f.send == nil {
 		return nil
 	}
-	return f.send(ctx, run, text)
+	return f.send(ctx, run, r)
 }
 func (*fakeNode) Stop(context.Context, string) error { return nil }
 func (f *fakeNode) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
@@ -184,6 +185,7 @@ type linkOptions struct {
 	positions      wire.Positions
 	takes          []string // the Mac's harnesses
 	told           func(ids []string)
+	asks           func(ctx context.Context, harness string) error // POST ask-sign-in
 }
 
 func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
@@ -197,6 +199,7 @@ func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
 	l.remote = wire.NewRemote(opts)
 	srv := wire.NewServer(n, h, cmp.Or(o.log, discard))
 	srv.SetTakes(o.told)
+	srv.SetAsksSignIn(o.asks)
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	if o.wrap == nil {
@@ -327,7 +330,7 @@ func TestALostReplyMayHaveBeenTyped(t *testing.T) {
 			l     *link
 			typed atomic.Int32
 		)
-		n.send = func(ctx context.Context, run, _ string) error {
+		n.send = func(ctx context.Context, run string, _ node.Reply) error {
 			if run == "r-refused" {
 				return fmt.Errorf("refused: %w", node.ErrAttached)
 			}
@@ -338,10 +341,10 @@ func TestALostReplyMayHaveBeenTyped(t *testing.T) {
 		}
 		l = serve(t, n, hello(n))
 		awaitState(t, l.remote, model.HostConnected)
-		if err := l.remote.Send(t.Context(), "r-refused", "hi"); !errors.Is(err, node.ErrAttached) || errors.Is(err, node.ErrMaybeTyped) {
+		if err := l.remote.Send(t.Context(), "r-refused", node.Reply{Text: "hi"}); !errors.Is(err, node.ErrAttached) || errors.Is(err, node.ErrMaybeTyped) {
 			t.Errorf("a refused reply: %v", err)
 		}
-		if err := l.remote.Send(t.Context(), "r-1", "hi"); !errors.Is(err, node.ErrMaybeTyped) {
+		if err := l.remote.Send(t.Context(), "r-1", node.Reply{Text: "hi"}); !errors.Is(err, node.ErrMaybeTyped) {
 			t.Errorf("a reply whose answer was lost: %v, want maybe typed", err)
 		}
 		awaitState(t, l.remote, model.HostOffline)
@@ -353,7 +356,7 @@ func TestALostReplyMayHaveBeenTyped(t *testing.T) {
 		l.failDials(errors.New("no route to box"))
 		l.drop()
 		awaitState(t, l.remote, model.HostOffline)
-		err := l.remote.Send(t.Context(), "r-1", "hi")
+		err := l.remote.Send(t.Context(), "r-1", node.Reply{Text: "hi"})
 		if !errors.Is(err, node.ErrNotAnswering) || errors.Is(err, node.ErrMaybeTyped) || !strings.HasPrefix(err.Error(), "box offline since") {
 			t.Errorf("a reply to a host that doesn't answer: %v", err)
 		}
@@ -841,6 +844,67 @@ func TestAHostsHarnessesAndHome(t *testing.T) {
 	})
 }
 
+// What a reply needs to know of a host comes with its view: which harnesses keep
+// a queue, from the handshake, and how attn's hooks stand in those that don't run
+// them. While it doesn't answer, neither is there.
+func TestAHostsQueuesCross(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{
+				{Harness: "claude", Hooks: model.Hooks{Installed: true}}, {Harness: "codex", Hooks: model.Hooks{Waiting: "trust them"}},
+			}}}
+		}
+		h := hello(n)
+		h.Info.Harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "codex", Capabilities: []string{model.CapQueue}}}
+		l := serve(t, n, h)
+		awaitState(t, l.remote, model.HostConnected)
+		got, _ := l.remote.Shown()
+		if !got.Answering || !slices.Equal(got.Queues, []string{"codex"}) || !maps.Equal(got.Unhooked, map[string]model.Hooks{"codex": {Waiting: "trust them"}}) || !slices.Equal(got.Hooked, []string{"claude"}) {
+			t.Errorf("shown %+v", got)
+		}
+		l.failDials(errors.New("no route to box"))
+		l.drop()
+		awaitState(t, l.remote, model.HostOffline)
+		if got, _ := l.remote.Shown(); got.Answering || got.Queues != nil || got.Unhooked != nil {
+			t.Errorf("offline, shown %+v", got)
+		}
+	})
+}
+
+// A harness is asked for its sign-in now by its host's node, whose answer the
+// host's status has as the call returns, read again though nothing of the node's
+// runs changed. What the node can't ask is its own error.
+func TestAHostIsAskedForASignIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var in atomic.Bool
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot {
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", SignedIn: new(in.Load())}}}}
+		}
+		l := serveWith(t, n, hello(n), linkOptions{asks: func(_ context.Context, harness string) error {
+			if harness != "claude" {
+				return fmt.Errorf("%w: %q", node.ErrNoHarness, harness)
+			}
+			in.Store(true)
+			return nil
+		}})
+		awaitState(t, l.remote, model.HostConnected)
+		if h := l.remote.Status(); !h.SignedOut("claude") {
+			t.Fatalf("before: %+v", h.Harnesses)
+		}
+		if err := l.remote.AskSignIn(t.Context(), "claude"); err != nil {
+			t.Fatal(err)
+		}
+		if h := l.remote.Status(); !h.SignedIn("claude") {
+			t.Errorf("as it was answered: %+v", h.Harnesses)
+		}
+		if err := l.remote.AskSignIn(t.Context(), "nosuch"); !errors.Is(err, node.ErrNoHarness) {
+			t.Errorf("no such harness: %v", err)
+		}
+	})
+}
+
 // What a node says of OpenCode comes over whole, its words cleaned: its
 // version and its running server's, whether it is there at all, and how many
 // accounts it has connected, to what. A node of an earlier build names Claude
@@ -855,9 +919,10 @@ func TestAHostsOpenCode(t *testing.T) {
 			Accounts: &model.HostAccounts{Count: 2, To: []string{"anthropic", "open\x1bai", "\x07"}}, Hooks: model.Hooks{Installed: true},
 		}
 		third := node.HarnessHealth{Harness: "third", LastSuccess: at, Path: "/usr/local/bin/third", Hooks: model.Hooks{Waiting: "approve attn's\x1b hooks"}}
-		n.also = append(n.also, node.HarnessInfo{ID: "third", Name: "Third"})
+		fourth := node.HarnessHealth{Harness: "fourth", LastSuccess: at, Path: "/usr/local/bin/fourth", Hooks: model.Hooks{Unsure: "it didn't\x1b say"}}
+		n.also = append(n.also, node.HarnessInfo{ID: "third", Name: "Third"}, node.HarnessInfo{ID: "fourth", Name: "Fourth"})
 		n.snapshot = func() node.Snapshot {
-			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, said, third}}}
+			return node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{{Harness: "claude", LastSuccess: at, Path: "/usr/local/bin/claude"}, said, third, fourth}}}
 		}
 		l := serve(t, n, hello(n))
 		awaitState(t, l.remote, model.HostConnected)
@@ -869,6 +934,9 @@ func TestAHostsOpenCode(t *testing.T) {
 		}
 		if got, _ := l.remote.Status().Harness("third"); got != (model.HostHarness{ID: "third", Name: "Third", HooksWaiting: "approve attn's hooks"}) {
 			t.Errorf("a harness whose hooks wait for you: %+v", got)
+		}
+		if got, _ := l.remote.Status().Harness("fourth"); got != (model.HostHarness{ID: "fourth", Name: "Fourth", HooksUnsure: "it didn't say"}) {
+			t.Errorf("a harness whose hooks may not run: %+v", got)
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {
@@ -1078,4 +1146,32 @@ func TestTheSurveyAtEachHandshake(t *testing.T) {
 	if code, _ := post(t, client, "sign-in", ""); code != http.StatusNoContent || looked.Load() != 1 {
 		t.Errorf("sign-in: %d, looked %d times", code, looked.Load())
 	}
+}
+
+// What an ending would cut short on a host is as its node's last look had it, once
+// attn asks that to look, as before it ends an agent there: the work that goes on
+// in the run's process, a command left running once its turn is done, and that the
+// look couldn't see it all. None of it is news of its own, which the node's log
+// would tell of.
+func TestAHostsWorkIsAskedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		quiet := node.Run{Key: "pid:1:1", Harness: "codex", RunID: "r-000000000001", Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone}
+		busy := quiet
+		busy.Work, busy.ShellLeft, busy.Unsure = model.WorkCounts{Shells: 1, Sessions: 2}, true, true
+		var now atomic.Pointer[node.Run]
+		now.Store(&quiet)
+		n := newFakeNode()
+		n.snapshot = func() node.Snapshot { return node.Snapshot{Runs: []node.Run{*now.Load()}} }
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+		for _, want := range []node.Run{busy, quiet} {
+			now.Store(&want)
+			if err := l.remote.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := l.remote.Snapshot().Runs; len(got) != 1 || got[0].Work != want.Work || got[0].ShellLeft != want.ShellLeft || got[0].Unsure != want.Unsure {
+				t.Errorf("%+v\nwant %+v", got, want)
+			}
+		}
+	})
 }

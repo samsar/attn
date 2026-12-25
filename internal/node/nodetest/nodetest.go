@@ -616,9 +616,9 @@ func send(t *testing.T, wrap Wrap) {
 	for run, want := range map[string]error{
 		"r-gone": node.ErrNoRun, "r-shown": node.ErrAttached, "r-working": node.ErrNotReady, "r-half": node.ErrMaybeTyped,
 	} {
-		wantErr(t, "Send to "+run, fx.n.Send(t.Context(), run, "hello"), want)
+		wantErr(t, "Send to "+run, fx.n.Send(t.Context(), run, node.Reply{ID: "o-1", Text: "hello"}), want)
 	}
-	if err := fx.n.Send(t.Context(), "r-ready", "carry on"); err != nil {
+	if err := fx.n.Send(t.Context(), "r-ready", node.Reply{ID: "o-2", Text: "carry on"}); err != nil {
 		t.Errorf("Send: %v", err)
 	}
 	fx.rt.mu.Lock()
@@ -642,10 +642,10 @@ func sendOntoAQueue(t *testing.T, wrap Wrap) {
 	}
 	for _, want := range []error{node.ErrNotBegun, node.ErrHeld} {
 		fx.queued.refuse(want)
-		wantErr(t, "Send of what the harness refuses", fx.n.Send(t.Context(), run.ID, "hello"), want)
+		wantErr(t, "Send of what the harness refuses", fx.n.Send(t.Context(), run.ID, node.Reply{ID: "o-1", Text: "hello"}), want)
 	}
 	fx.queued.refuse(nil)
-	if err := fx.n.Send(t.Context(), run.ID, "carry on"); err != nil {
+	if err := fx.n.Send(t.Context(), run.ID, node.Reply{ID: "o-2", Text: "carry on"}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	if got := fx.queued.on(); !slices.Equal(got, []string{session + " carry on"}) || len(fx.rt.sent) != 0 {
@@ -657,8 +657,9 @@ func sendOntoAQueue(t *testing.T, wrap Wrap) {
 	}
 	synctest.Wait()
 	ends := fx.n.Snapshot().Replies[run.Key]
-	if len(ends) != 1 || ends[0].Hash != model.PromptHash("carry on") || ends[0].How != node.ReplyNotTaken || ends[0].At.IsZero() {
-		t.Errorf("replies %+v, want it not taken", ends)
+	unsent := node.ReplyEnd{ID: "o-1", How: node.ReplyUnsent}
+	if !slices.Equal(ends, []node.ReplyEnd{unsent, unsent, {ID: "o-2", How: node.ReplyNotTaken}}) {
+		t.Errorf("replies %+v, want two unsent, then one not taken", ends)
 	}
 	if got := fx.queued.on(); len(got) != 0 {
 		t.Errorf("left on the queue: %q", got)

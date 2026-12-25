@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -64,7 +65,7 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 	// finds it under its key.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), typeTimeout)
 	defer cancel()
-	op, err := s.opts.State.ReplyTyped(begun.Op.ID, s.opts.Node.Send(ctx, begun.Op.Run, begun.Text), s.opts.Now())
+	op, err := s.opts.State.ReplyTyped(begun.Op.ID, s.opts.Node.Send(ctx, begun.Op.Run, node.Reply{ID: begun.Op.ID, Text: begun.Text}), s.opts.Now())
 	if err != nil {
 		s.serverError(w, r, fmt.Errorf("record typing reply %s: %w", begun.Op.ID, err))
 		return

@@ -9,11 +9,12 @@ package hostinstall
 
 // probeScript says what the host is and what ~/.attn holds. Its arguments
 // are pairs of a build's directory name and SHA-256: has=<name> says that
-// build is there and hashes right. It counts the sessions of attn's tmux
-// with the tmux recorded as starting its server, else the first on PATH:
-// a host's PATH here may find an older tmux than the one attn runs. A
-// server that runs but won't list its sessions to that tmux (a client of
-// another version) is unlisted=1, not a count.
+// build is there and hashes right. It counts the sessions of attn's tmux, and
+// says run=<id> for each that is one of attn's runs. It asks with the tmux
+// recorded as starting its server, else the first on PATH: a host's PATH here
+// may find an older tmux than the one attn runs. A server that runs but won't
+// list its sessions to that tmux (a client of another version) is unlisted=1,
+// not a count.
 const probeScript = `h=$HOME/.attn
 echo "os=$(uname -s)"
 echo "arch=$(uname -m)"
@@ -45,7 +46,9 @@ if [ -f "$h/.attn-home" ] && [ ! -L "$h" ]; then
 		esac
 		if [ -z "$t" ]; then t=$(command -v tmux 2>/dev/null); fi
 		if [ -n "$t" ]; then
-			if l=$("$t" -S "$h/tmux/sock" list-sessions 2>&1); then echo "sessions=$(echo "$l" | grep -c .)"
+			if l=$("$t" -S "$h/tmux/sock" list-sessions 2>&1); then
+				echo "sessions=$(echo "$l" | grep -c .)"
+				echo "$l" | cut -d : -f 1 | grep -E "^r-[0-9a-f]{12}$" | sed "s/^/run=/"
 			else
 				case $l in
 				"no server running on "*) ;;

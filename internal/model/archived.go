@@ -36,12 +36,13 @@ func (h LeftHow) Words() string {
 	return "its process ended"
 }
 
-// Left is how and when an agent left the board. NotExited, which the Archived
-// view and an agent's own view alone carry, says that attn ended its process
-// and it hasn't exited.
+// Left is how and when an agent left the board. The Archived view and an agent's
+// own view alone carry what became of a process that attn ends: Ending, that attn
+// is at it still, and NotExited, that it hasn't exited in time.
 type Left struct {
 	How       LeftHow    `json:"how"`
 	At        time.Time  `json:"at"`
+	Ending    bool       `json:"ending,omitempty"`
 	NotExited *NotExited `json:"not_exited,omitempty"`
 }
 

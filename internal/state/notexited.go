@@ -65,27 +65,48 @@ func (s *State) ownProcess(a agent, run string) string {
 // "" where none does. The node that placed it knows it by its pane no longer
 // once it starts again. Callers hold mu.
 func (s *State) endedProcess(r store.Hosted) string {
+	if key, asked := s.endedAs[r.RunID]; asked {
+		return key
+	}
+	key, err := s.readEndedProcess(r)
+	if err != nil {
+		s.log.Warn("can't read which process attn ended", "agent", r.AgentID, "run", r.RunID, "err", err)
+		return ""
+	}
+	s.endedAs[r.RunID] = key
+	return key
+}
+
+// readEndedProcess is endedProcess, from attn.db.
+func (s *State) readEndedProcess(r store.Hosted) (string, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
 	events, err := s.store.Events(ctx, r.AgentID, 0, endedEvents)
 	if err != nil {
-		s.log.Warn("can't read which process attn ended", "agent", r.AgentID, "run", r.RunID, "err", err)
-		return ""
+		return "", err
 	}
 	for _, e := range events {
 		var p intentPayload
 		if e.Type != store.EventIntent || e.At.Before(r.CreatedAt) || json.Unmarshal(e.Payload, &p) != nil || p.Process == "" {
 			continue
 		}
-		return p.Process
+		return p.Process, nil
 	}
-	return ""
+	return "", nil
 }
 
 // processKey parses key, a process of host's as the state names it. Callers
 // hold mu.
 func (s *State) processKey(host, key string) (pid int, start time.Time, ok bool) {
 	return node.ParseProcessKey(strings.TrimPrefix(key, s.keyOn(host, "")))
+}
+
+// samePID reports whether keys, of two processes of host's, are of one pid.
+// Callers hold mu.
+func (s *State) samePID(host, one, other string) bool {
+	a, _, ok := s.processKey(host, one)
+	b, _, known := s.processKey(host, other)
+	return ok && known && a == b
 }
 
 // loseExits leaves the time from the last look at host's runs to the next out of
@@ -149,13 +170,16 @@ func (s *State) NotExited(id string) string {
 	return s.view(a).NotExitedRefusal(*n)
 }
 
-// leftView is a's view, with what notExited says of its process where it has
-// left the board. Only it carries that: an answer kept to be given again
-// (ActionResult) mustn't name a process. Callers hold mu.
+// leftView is a's view, with whether attn is ending its process, and what
+// notExited says of that, where it has left the board. Only it carries those: an
+// answer kept to be given again (ActionResult) mustn't name a process. Callers hold
+// mu.
 func (s *State) leftView(a agent) model.Agent {
 	v := s.view(a)
 	if v.Left != nil {
 		v.Left.NotExited = s.notExited(a)
+		_, stopping := s.stopping[a.runID]
+		v.Left.Ending = stopping && s.hosted[a.runID].Ending && v.Left.NotExited == nil
 	}
 	return v
 }

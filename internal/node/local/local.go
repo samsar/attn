@@ -63,6 +63,10 @@ type Options struct {
 	// Hangups is the file that notes what the runs being hung up have begun
 	// (leftover.go); empty notes it in memory alone.
 	Hangups string
+	// Shares reports whether argv is the command line of a server that sessions
+	// share, of any harness attn knows, which the node ends with no run that it was
+	// begun in (harness.Kind's); nil for none.
+	Shares func(argv []string) bool
 	// Processes reads the machine's processes; nil for this machine's.
 	Processes Processes
 	// Runtime hosts the runs the node starts (attn new); nil starts none.
@@ -136,6 +140,10 @@ type Node struct {
 	runtime  Runtime
 	served   *Served                                     // Options.Served
 	complete func(harness string, env []string) []string // Options.Complete
+	shares   func(argv []string) bool                    // Options.Shares
+	// loginRead says a served node has read the login shell's environment, and
+	// told the harnesses.
+	loginRead atomic.Bool
 	// Only the observation loop touches the fields below (host.go).
 	// hosted maps run key to the runtime's run id, "" for runs it doesn't
 	// host; shown maps run id to where a terminal showed it at the last
@@ -171,11 +179,13 @@ type watch struct {
 	// signIn asks a served node to read the harness's sign-in again, and
 	// taken says the Mac following it takes the harness (SetTakes).
 	// signInEnded says one there ended since it was last read, and cutCheck
-	// cuts the reading under way short (LookAtSignIn).
+	// cuts the reading under way short (LookAtSignIn). signInAsks, under the
+	// node's mu, are closed as a reading begun after them ends (AskSignIn).
 	signIn      chan struct{}
 	taken       atomic.Bool
 	signInEnded atomic.Bool
 	cutCheck    atomic.Pointer[context.CancelFunc]
+	signInAsks  []chan struct{}
 
 	// health excludes staleness and hook health, which Snapshot judges.
 	health node.HarnessHealth
@@ -295,6 +305,7 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		runtime:    opts.Runtime,
 		served:     opts.Served,
 		complete:   opts.Complete,
+		shares:     opts.Shares,
 		hosted:     map[string]string{},
 		args:       map[string]runArgs{},
 	}

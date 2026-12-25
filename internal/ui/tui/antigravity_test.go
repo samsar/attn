@@ -29,3 +29,20 @@ func TestNothingOffersToStartAntigravity(t *testing.T) {
 		}
 	}
 }
+
+// N offers a harness that attn has on this Mac alone here, and on no host, also one
+// whose node says it runs it.
+func TestAHarnessOfThisMacAloneOfferedHere(t *testing.T) {
+	known := model.Harnesses
+	t.Cleanup(func() { model.Harnesses = known })
+	model.Harnesses = append(slices.Clip(known), model.HarnessWords{ID: "third", Word: "Third", Facts: model.HarnessFacts{LocalOnly: true}})
+	f := cardFixture(t)
+	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{ID: "third", Name: "Third"})
+	m := boardModel(t, f, 120, 32)
+	m.hosts = []model.Host{{Name: "box", Kind: model.HostKindSSH, State: model.HostConnected,
+		Harnesses: []model.HostHarness{{ID: model.HarnessClaude, Name: "Claude Code"}, {ID: "third", Name: "Third"}}}}
+	here, onBox := m.startHarnesses(model.HostLocal), m.startHarnesses("box")
+	if !slices.Contains(here, "third") || !slices.Equal(onBox, []string{model.HarnessClaude}) {
+		t.Errorf("the picker offers %q here and %q on box", here, onBox)
+	}
+}

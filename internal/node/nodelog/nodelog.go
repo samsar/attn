@@ -10,7 +10,9 @@
 // Mac derives events or intents from (Changed); other changes wait for the
 // next record or the snapshot. Only non-stale views are logged, each
 // harness's alone (node.StaleIn), so a stale spell writes nothing and the
-// change across it is logged once.
+// change across it is logged once. A run from before the node began that its
+// harness may only not have been able to see since (node.Snapshot's Unseen)
+// isn't logged as gone.
 //
 // The daemon's own node keeps no log: it has no stream to drop.
 package nodelog
@@ -96,6 +98,9 @@ type Log struct {
 	// acknowledged seq.
 	view  node.View
 	acked uint64
+	// unshown is the runs of view, by key, from before the log was opened that
+	// the node hasn't shown since.
+	unshown map[string]bool
 	// failing is set while writes fail: when the first failed, and why.
 	failing *failure
 }
@@ -143,6 +148,10 @@ func Open(n node.Node, opts Options) (*Log, error) {
 	l.view = s.base.View
 	for _, e := range s.entries {
 		l.view = l.view.Fold(e.rec)
+	}
+	l.unshown = make(map[string]bool, len(l.view.Runs))
+	for _, r := range l.view.Runs {
+		l.unshown[r.Key] = true
 	}
 	if err := l.openSegment(); err != nil {
 		return nil, err
@@ -237,6 +246,7 @@ func (l *Log) Snapshot() node.Snapshot {
 	defer l.mu.Unlock()
 	snap := l.Node.Snapshot()
 	l.take(snap)
+	snap.Unseen = l.unseen(snap)
 	snap.Log = node.Position{Node: l.opts.Node, Epoch: l.meta.Epoch, Seq: l.view.Seq, At: l.view.At}
 	return snap
 }
@@ -247,10 +257,13 @@ func (l *Log) Snapshot() node.Snapshot {
 // retried at the next change while the node keeps serving; the record that
 // finally lands carries the gap. Callers hold mu.
 func (l *Log) take(snap node.Snapshot) {
+	for _, r := range snap.Runs {
+		delete(l.unshown, r.Key)
+	}
 	if node.Stale(snap.Health) {
 		return
 	}
-	rec, changed := diff(l.view, snap, node.StaleIn(snap.Health))
+	rec, changed := diff(l.view, snap, node.StaleIn(snap.Health), l.unseen(snap))
 	if !changed {
 		return
 	}
@@ -276,13 +289,35 @@ func (l *Log) take(snap node.Snapshot) {
 	l.retain()
 }
 
+// unseen is the runs, by key, that snap lacks and that haven't ended by that
+// (node.Snapshot's Unseen): the node has yet to show them, their harness has
+// some it can't see, no exit is known of them, and none goes on as another run.
+// Callers hold mu.
+func (l *Log) unseen(snap node.Snapshot) []string {
+	var keys []string
+	for _, r := range l.view.Runs {
+		if l.unshown[r.Key] && snap.Health.Harness(r.Harness).Unseen && cmp.Or(snap.Exits[r.Key], l.view.Exits[r.Key]) == "" &&
+			!slices.ContainsFunc(snap.Runs, func(now node.Run) bool { return goesOnAs(r, now) }) {
+			keys = append(keys, r.Key)
+		}
+	}
+	return keys
+}
+
+// goesOnAs reports whether was goes on as now: its conversation, or its place
+// in attn's tmux, is now's.
+func goesOnAs(was, now node.Run) bool {
+	session, id := was.Conversation.SessionID, was.RunID
+	return session != "" && session == now.Conversation.SessionID || id != "" && id == now.RunID
+}
+
 // diff is the record that takes view to snap's: each run that appeared,
 // changed (Changed) or gained an exit, whole but without its permission
 // request (lessWants); each run that went; and their exits. The runs of the
 // harnesses in stale neither changed nor went, and one stale ever since the
-// log began is unseen, until a record says it no longer is. changed is false
-// when there is nothing to record.
-func diff(view node.View, snap node.Snapshot, stale []string) (rec node.Record, changed bool) {
+// log began is unseen, until a record says it no longer is; nor did the runs in
+// held (Log.unseen) go. changed is false when there is nothing to record.
+func diff(view node.View, snap node.Snapshot, stale, held []string) (rec node.Record, changed bool) {
 	was := make(map[string]node.Run, len(view.Runs))
 	for _, r := range view.Runs {
 		was[r.Key] = r
@@ -306,7 +341,7 @@ func diff(view node.View, snap node.Snapshot, stale []string) (rec node.Record, 
 		}
 	}
 	for _, r := range view.Runs {
-		if live[r.Key] || slices.Contains(stale, r.Harness) {
+		if live[r.Key] || slices.Contains(stale, r.Harness) || slices.Contains(held, r.Key) {
 			continue
 		}
 		rec.Gone = append(rec.Gone, r.Key)

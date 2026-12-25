@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,7 +186,7 @@ func newNodeHooksCmd(d deps) *cobra.Command {
 	var with []string
 	cmd := &cobra.Command{
 		Use:   "hooks",
-		Short: "Put attn's hooks in Claude and OpenCode here, or take them out (attn host add and remove run it)",
+		Short: "Put attn's hooks in the harnesses here, or take them out (attn host add and remove run it)",
 		Long: `Put attn's hooks in the settings of the Claude your login shell runs here
 (settings.json, in its CLAUDE_CONFIG_DIR or ~/.claude), and attn's plugin
 in the OpenCode it runs, where it runs one (plugins/attn in OpenCode's
@@ -197,9 +198,10 @@ hasn't rewritten it meanwhile; every other key and hook stays as it was.
 Hooks of attn's there already that attn didn't put there are left alone,
 as someone else's, as is a plugins/attn with files attn didn't write, and
 uninstall takes out only what attn put there. node/install.json records
-which. --with does the same for another harness attn knows, whose part of
-the answer is under its id; uninstall passes over one attn here doesn't
-know. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
+which. --with does the same for another harness attn knows (codex: attn's
+hooks in its hooks.json, after the others there), whose part of the answer
+is under its id; uninstall passes over one attn here doesn't know. It
+answers in JSON, and refuses on a Mac and in a daemon's home.`,
 		Args: cobra.NoArgs,
 	}
 	cmd.PersistentFlags().BoolVar(&claudeAlone, "claude", false, "Claude's hooks alone, not OpenCode's plugin")
@@ -243,16 +245,20 @@ know. It answers in JSON, and refuses on a Mac and in a daemon's home.`,
 const signedInWait = 2 * time.Second
 
 func newNodeSignInCmd(d deps) *cobra.Command {
-	return &cobra.Command{
+	var ifNeeded bool
+	cmd := &cobra.Command{
 		Use:   "sign-in <" + strings.Join(adapter.Kinds.SignIns().IDs(), "|") + ">",
-		Short: "Sign Claude in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
-		Long: `Run a harness's own sign-in here, in this terminal: claude auth login, or
-opencode auth login, which connects an account in OpenCode. It is the one
-your login shell finds, which the node starts agents with, in that
-shell's environment. Once it exits, the node asks the harness again
-whether it is signed in, or which accounts it has connected, so the Mac
-sees it at once. attn host signin runs it over ssh -t. attn never reads
-or copies a credential.`,
+		Short: "Sign a harness in here, or connect an account in OpenCode, in this terminal (attn host signin runs it over ssh -t)",
+		Long: `Run a harness's own sign-in here, in this terminal: claude auth login,
+codex login --device-auth, or opencode auth login, which connects an
+account in OpenCode. It is the one your login shell finds, which the node
+starts agents with, in that shell's environment. Codex ends the sign-in it
+has as it begins another, so where it is signed in, or attn can't tell, attn
+asks first. --if-needed begins none, and asks nothing, where the harness
+says it is signed in, or needs no sign-in, and exits with status 5. Once it
+exits, the node asks the harness again whether it is signed in, or which
+accounts it has connected, so the Mac sees it at once. attn host signin runs
+it over ssh -t. attn never reads or copies a credential.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			k, ok := adapter.Kinds.SignIns().Get(args[0])
@@ -266,10 +272,16 @@ or copies a credential.`,
 			if err != nil {
 				return err
 			}
-			return signInHere(cmd.Context(), d, h, k)
+			return signInHere(cmd.Context(), d, h, k, ifNeeded)
 		},
 	}
+	cmd.Flags().BoolVar(&ifNeeded, ifNeededFlag, false, "begin no sign-in where the harness says it is signed in, or needs none")
+	return cmd
 }
+
+// ifNeededFlag has a sign-in begin only where the harness doesn't say that it
+// needs none, for one that is a step on the way to something else.
+const ifNeededFlag = "if-needed"
 
 // anyOf lists ids as what one of may be given: claude or opencode.
 func anyOf(ids []string) string {
@@ -280,10 +292,11 @@ func anyOf(ids []string) string {
 	return strings.Join(ids[:last], ", ") + " or " + ids[last]
 }
 
-// signInHere runs k's own sign-in in this terminal, then has h's node ask k
-// again, however it ended, and exits as it did.
-func signInHere(ctx context.Context, d deps, h home.Home, k harness.Kind) error {
-	code, err := runSignIn(ctx, d, h, k)
+// signInHere runs k's own sign-in in this terminal, or, with ifNeeded, only where
+// k doesn't say that it needs none, then has h's node ask k again, however it
+// ended, and exits as it did.
+func signInHere(ctx context.Context, d deps, h home.Home, k harness.Kind, ifNeeded bool) error {
+	code, err := runSignIn(ctx, d, h, k, ifNeeded)
 	if err != nil {
 		return err
 	}
@@ -307,9 +320,10 @@ func tellSignedIn(ctx context.Context, d deps, h home.Home, code int) {
 
 // runSignIn runs the k on the login PATH to sign in, in this terminal and the
 // environment k's own part gives it of the login shell's, and returns its exit
-// code. A ctrl+c reaches the harness, which ends its sign-in; attn waits for
-// it.
-func runSignIn(ctx context.Context, d deps, h home.Home, k harness.Kind) (int, error) {
+// code; you are asked first where that would end a sign-in it may have, and, with
+// ifNeeded, told instead where k says it needs none. A ctrl+c reaches the harness,
+// which ends its sign-in; attn waits for it.
+func runSignIn(ctx context.Context, d deps, h home.Home, k harness.Kind, ifNeeded bool) (int, error) {
 	env, err := daemon.HostLoginEnv(ctx)
 	if err != nil {
 		return 0, err
@@ -318,6 +332,22 @@ func runSignIn(ctx context.Context, d deps, h home.Home, k harness.Kind) (int, e
 	found := tmux.OnPath(lookupEnvIn(env, "PATH"), known.Command)
 	if len(found) == 0 {
 		return 0, fmt.Errorf("%s isn't on the login PATH here: %s", known.Command, model.InstallWords(k.ID))
+	}
+	if k.SignIn.Cant != nil {
+		if why := k.SignIn.Cant(env); why != "" {
+			return 0, errors.New(why)
+		}
+	}
+	if ends := model.HarnessFactsOf(k.ID).SignInEnds; k.SignIn.Check != nil && (ends || ifNeeded) {
+		auth, err := k.SignIn.Check(ctx, harness.Asking{Run: procutil.Run, Path: found[0], Env: k.Env.Complete(env, true), Dir: h.Path})
+		switch {
+		case ifNeeded && err == nil && auth.SignedIn:
+			fmt.Fprintln(d.stdout, standsWords(k.ID, auth)+".")
+			return exitNotNeeded, nil
+		case ends && !signsInAgain(ctx, d, k.ID, auth, err):
+			fmt.Fprintln(d.stdout, "Nothing changed.")
+			return exitUnchanged, nil
+		}
 	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
@@ -336,4 +366,48 @@ func runSignIn(ctx context.Context, d deps, h home.Home, k harness.Kind) (int, e
 		return 0, fmt.Errorf("run %s %s: %w", found[0], strings.Join(k.SignIn.Args, " "), err)
 	}
 	return 0, nil
+}
+
+// standsWords says that harness id, signed in as auth says, needs no sign-in here.
+func standsWords(id string, auth harness.Auth) string {
+	if auth.Method == harness.NoNeed {
+		return model.HarnessWord(id) + " uses another provider here, and needs no sign-in"
+	}
+	return model.HarnessWord(id) + " is " + signedInWords(auth) + " here"
+}
+
+// signsInAgain reports whether to go on with a sign-in of harness id that ends the
+// one it has: where id says it is signed in (auth), or needs no sign-in, or
+// doesn't say (err), only once you say so.
+func signsInAgain(ctx context.Context, d deps, id string, auth harness.Auth, err error) bool {
+	const ends = " as it begins, even if you then leave it. Go on?"
+	question := ""
+	switch {
+	case ctx.Err() != nil:
+		return false
+	case err != nil:
+		question = fmt.Sprintf("attn can't tell whether %s is signed in here (%s), and a new sign-in ends any it has", model.HarnessWord(id), harness.WhyUnknown(err)) + ends
+	case !auth.SignedIn:
+		return true
+	case auth.Method == harness.NoNeed:
+		question = standsWords(id, auth) + ". Sign in all the same?"
+	default:
+		question = standsWords(id, auth) + ", and a new sign-in ends that one" + ends
+	}
+	fmt.Fprint(d.stdout, question+" [y/N] ")
+	answer := make(chan string, 1)
+	go func() {
+		said, err := bufio.NewReader(d.stdin).ReadString('\n')
+		if err != nil {
+			said = "" // no answer is a no
+		}
+		answer <- strings.ToLower(strings.TrimSpace(said))
+	}()
+	select {
+	case said := <-answer:
+		return said == "y" || said == "yes"
+	case <-ctx.Done():
+		fmt.Fprintln(d.stdout)
+		return false
+	}
 }

@@ -82,6 +82,9 @@ type HarnessFacts struct {
 	// Plugin: attn's hooks in it are a plugin, a folder of attn's alone, rather
 	// than lines in a file others write too.
 	Plugin bool
+	// HooksTrusted: it runs attn's hooks only once you trust them, in it. So on a
+	// host they go in as an agent starts there, which is where it asks you.
+	HooksTrusted bool
 	// Watched: attn shows those of its sessions that you start on this Mac, and
 	// starts none itself yet, here or on a host.
 	Watched bool
@@ -96,8 +99,12 @@ type HarnessFacts struct {
 	Queues bool
 	// Accounts: it works through whatever accounts you connect to it, and may
 	// have a model to run with none. Any other has one sign-in, and runs nothing
-	// signed out, which a doctor calls a failure.
+	// signed out, which a doctor calls a failure (but see SignInEnds).
 	Accounts bool
+	// SignInEnds: beginning its sign-in ends the one it has. So attn begins none
+	// that you didn't ask for, and asks first where it may have one; and signed
+	// out it is a harness you may not use there, not one to fix.
+	SignInEnds bool
 	// SignIn is its own command that signs it in, or connects an account in it,
 	// and SignInHow how that goes on, which the board says over it.
 	SignIn, SignInHow string

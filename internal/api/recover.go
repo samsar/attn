@@ -497,7 +497,11 @@ func (s *Server) resumeFailure(err error, res state.Resume, spec node.RunSpec, a
 // and a request already taken under its key is answered from its operation.
 func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string) bool {
 	id := r.PathValue("id")
-	if host, err := s.opts.State.HostOf(id); err == nil && host != model.HostLocal && !s.resumesOn(w, r, id, host) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resumeWait)
+	defer cancel()
+	stopWatching := context.AfterFunc(s.stopping, cancel)
+	defer stopWatching()
+	if host, err := s.opts.State.HostOf(id); err == nil && host != model.HostLocal && !s.resumesOn(ctx, w, r, id, host) {
 		return true
 	}
 	res, ok, err := s.opts.State.BeginResume(id, key, s.opts.Now())
@@ -521,10 +525,6 @@ func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string
 	case !ok:
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resumeWait)
-	defer cancel()
-	stopWatching := context.AfterFunc(s.stopping, cancel)
-	defer stopWatching()
 	op := res.Op
 	if res.New {
 		var env []string
@@ -556,9 +556,9 @@ func (s *Server) resumeHosted(w http.ResponseWriter, r *http.Request, key string
 
 // resumesOn reports whether agent id's host, another than this Mac, can
 // resume it now, answering why not when it can't: the host isn't
-// answering, or its harness there says it isn't signed in. An agent whose
+// answering, or its harness there still says it isn't signed in. An agent whose
 // process lives is resumed as any other is (Act).
-func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host string) bool {
+func (s *Server) resumesOn(ctx context.Context, w http.ResponseWriter, r *http.Request, id, host string) bool {
 	d, err := s.opts.State.Agent(id)
 	if err != nil || d.Agent.Activity != model.ActivityEnded {
 		return true
@@ -567,7 +567,7 @@ func (s *Server) resumesOn(w http.ResponseWriter, r *http.Request, id, host stri
 	case !found || on.State != model.HostConnected:
 		on.Name = host
 		s.notAnswering(w, r, fmt.Errorf("%w: %s", node.ErrNotAnswering, offlineWords(on)))
-	case on.SignedOut(d.Agent.Harness):
+	case s.signedOutStill(ctx, on, d.Agent.Harness):
 		writeProblem(w, r, http.StatusConflict, problemSignedOut, s.signedOutWords(on.Name, d.Agent.Harness))
 	default:
 		return true

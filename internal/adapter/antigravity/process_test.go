@@ -67,7 +67,7 @@ func TestShares(t *testing.T) {
 		"opencode server":  false,
 		"":                 false,
 	} {
-		if got := New(Config{}).Shares(strings.Fields(argv)); got != want {
+		if got := Shares(strings.Fields(argv)); got != want {
 			t.Errorf("Shares(%q) = %v, want %v", argv, got, want)
 		}
 	}

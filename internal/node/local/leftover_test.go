@@ -31,17 +31,9 @@ const servedBy = "s-served"
 
 func (quitter) Quits() {}
 
-func (quitter) Shares(argv []string) bool { return slices.Contains(argv, "--shared") }
-
 func (q quitter) Server(session string) (int, time.Time, bool) {
 	return q.server.pid, q.server.start, session == servedBy && q.server.pid != 0
 }
-
-// watched is another harness, one that attn only watches, whose sessions can share
-// a server.
-type watched struct{ bare }
-
-func (watched) Shares(argv []string) bool { return slices.Contains(argv, "--watched") }
 
 // hungRun is a node that hosts one run, r-1, whose program takes no ctrl+c and,
 // once hung up, exits a moment later, leaving what it began to process 1.
@@ -73,8 +65,9 @@ func startHungRun(t *testing.T, file string, procs *fakeProcesses, runs ...node.
 	}
 	obs := &fakeObserver{runs: append(runs, inTmux(node.ProcessKey(hungProgram, hungBegan), hungProgram))}
 	// Codex's own reading of its server's start is a little off the node's.
-	f.n = New(harness.NewRegistry(quitter{obs, tree{pid: 64, start: hungBegan.Add(10 * time.Millisecond)}}, watched{bare{id: "watched", obs: &fakeObserver{}}}),
-		Options{Runtime: f.rt, Processes: procs, Hangups: file, Log: slog.New(slog.NewJSONHandler(f.logs, nil))})
+	f.n = New(harness.NewRegistry(quitter{obs, tree{pid: 64, start: hungBegan.Add(10 * time.Millisecond)}}),
+		Options{Runtime: f.rt, Processes: procs, Hangups: file, Shares: func(argv []string) bool { return slices.Contains(argv, "--shared") },
+			Log: slog.New(slog.NewJSONHandler(f.logs, nil))})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -148,13 +141,13 @@ func TestAHangupLeavesNothingRunning(t *testing.T) {
 					{PID: 63, PPID: hungProgram, Start: hungBegan}, // whose command line can't be read
 					{PID: 64, PPID: 50, Start: hungBegan},          // runs another run's session
 					{PID: 65, PPID: 64, Start: hungBegan},
-					{PID: 66, PPID: 50, Start: hungBegan}, // another harness's shared server
+					{PID: 66, PPID: 50, Start: hungBegan}, // a shared server too, whichever its harness
 					{PID: 67, PPID: 66, Start: hungBegan},
 					{PID: os.Getpid(), PPID: 50, Start: hungBegan},
 					{PID: 70, PPID: 1, Start: hungBegan},
 					{PID: 71, PPID: fakeServer.PID, Start: hungBegan},
 				},
-				args:     map[int][]string{60: {"server", "--shared"}, 66: {"server", "--watched"}},
+				args:     map[int][]string{60: {"server", "--shared"}, 66: {"other-server", "--shared"}},
 				lingers:  map[int]bool{52: true},
 				readErrs: map[int]error{51: platform.ErrArgsOverwritten, 63: platform.ErrNotPermitted},
 			}, node.Run{Key: "claude:" + servedBy, Harness: "claude", Conversation: node.Conversation{SessionID: servedBy}})

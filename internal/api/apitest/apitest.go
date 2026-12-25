@@ -6,6 +6,7 @@
 package apitest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,8 @@ type Options struct {
 	// Hosts makes the node start runs: resume on an agent whose process has
 	// ended resumes it in the node's runtime.
 	Hosts bool
+	// Default is the harness runs start on when none is asked for; "" is Claude.
+	Default string
 	// Chief builds the chief of staff's desk the API serves, in the home it is
 	// given; none when nil.
 	Chief func(attnhome.Home) *chief.Desk
@@ -117,7 +120,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 		ClaudeConfigDir: "/Users/test/.claude",
 		Hosts:           opts.Hosts,
 		Harnesses:       n.Info().Harnesses,
-		DefaultHarness:  state.HarnessClaude,
+		DefaultHarness:  cmp.Or(opts.Default, state.HarnessClaude),
 		ChiefHome:       chiefHome(desk),
 		Scrub:           chief.Scrub,
 		Store:           db,
@@ -627,15 +630,15 @@ func (n *Node) SetSend(send func(ctx context.Context, run, text string) error) {
 }
 
 // Send answers through what SetSend set; without it, the text is typed.
-func (n *Node) Send(ctx context.Context, run, text string) error {
+func (n *Node) Send(ctx context.Context, run string, r node.Reply) error {
 	n.mu.Lock()
-	n.sent = append(n.sent, Sent{Run: run, Text: text})
+	n.sent = append(n.sent, Sent{Run: run, Text: r.Text})
 	send := n.send
 	n.mu.Unlock()
 	if send == nil {
 		return nil
 	}
-	return send(ctx, run, text)
+	return send(ctx, run, r.Text)
 }
 
 // Sends is every text Send was asked to type, in order.

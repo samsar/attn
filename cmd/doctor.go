@@ -77,10 +77,11 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode where this Mac's is on: its version, accounts
-connected and attn's plugin. It changes nothing, though on Linux it may
-unpack attn's own tmux into attn's home, and never starts the daemon, a
-tmux server or OpenCode. It exits 1 when something is broken.
+why), with its OpenCode and its Codex where this Mac's are on: the
+version, the accounts connected or the sign-in, and attn's plugin or
+hooks. It changes nothing, though on Linux it may unpack attn's own tmux
+into attn's home, and never starts the daemon, a tmux server or OpenCode.
+It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
 "text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
@@ -91,7 +92,8 @@ daemon runs it so for attn mcp's doctor.
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
-OpenCode with its accounts and attn's plugin).`,
+OpenCode with its accounts and attn's plugin, and, where this Mac's is on,
+Codex with its sign-in and attn's hooks).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON && host != "" {
