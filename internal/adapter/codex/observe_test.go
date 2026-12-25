@@ -921,6 +921,67 @@ func TestObserveAProcessThatReadsAsGone(t *testing.T) {
 	w.shows("nor again")
 }
 
+// A command line that reads as empty, as Linux gives that of a process that is ending
+// or whose first thread has ended, is one that couldn't be read: not a copy of its
+// parent's, which has none that attn read where it is a shell. A known Codex goes on
+// by the one read before, and one that attn never saw is counted for as long as it
+// lives. The others are seen as ever.
+func TestObserveAnEmptyCommandLine(t *testing.T) {
+	const known = "p100 t1: turn done in ttys100"
+	for _, tt := range []struct {
+		name   string
+		parent int // 50 is a shell, 100 the Codex known before
+	}{{"under a shell", 50}, {"under a Codex", 100}} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			empty, argv := map[int]bool{}, w.a.cfg.ProcArgs
+			w.a.cfg.ProcArgs = func(pid int) ([]string, error) {
+				if empty[pid] {
+					return nil, nil
+				}
+				return argv(pid)
+			}
+			w.run(50, "zsh")
+			private := w.run(60, "ssh-agent") // yours too, and nobody's business
+			private.fails, private.exeFails = platform.ErrNotPermitted, platform.ErrNotPermitted
+			p := w.run(100, "codex", "--no-daemon")
+			p.parent = 50
+			w.opens(p, threadN(1))
+			if obs := w.shows("before", known); obs.Skipped != 0 || obs.Unseen || private.asked != 0 {
+				t.Errorf("before: skipped %d, unseen %t, asked about ssh's agent %d times", obs.Skipped, obs.Unseen, private.asked)
+			}
+
+			other := w.run(200, "codex", "--no-daemon")
+			other.parent, other.fails, empty[200] = tt.parent, platform.ErrNoProcess, true
+			for range 3 {
+				w.pass(time.Minute)
+				if obs := w.shows("beside one never seen", known); obs.Skipped != 1 || !obs.Unseen || len(obs.Exits) != 0 {
+					t.Errorf("beside one never seen: skipped %d, unseen %t, exits %v", obs.Skipped, obs.Unseen, obs.Exits)
+				}
+			}
+			other.dead = true
+			if obs := w.shows("once that is dead", known); obs.Skipped != 0 || obs.Unseen {
+				t.Errorf("once that is dead: skipped %d, unseen %t", obs.Skipped, obs.Unseen)
+			}
+
+			p.fails, empty[100] = platform.ErrNoProcess, true
+			w.pass(time.Second)
+			w.shows("its own is empty, one look", known)
+			for range 3 {
+				w.pass(time.Minute)
+				if obs := w.shows("its own is empty", "p100 t1: "+detailUnseen+" in ttys100"); len(obs.Exits) != 0 {
+					t.Errorf("its own is empty: exits %v", obs.Exits)
+				}
+			}
+			p.dead = true
+			w.pass(time.Second)
+			w.shows("dead, one look", "p100 t1: "+detailUnseen+" in ttys100")
+			w.pass(time.Second)
+			w.shows("dead, two")
+		})
+	}
+}
+
 // What attn can't tell of a process since it started, it says, as a run from
 // before may be that one's.
 func TestObserveUnseenSinceTheStart(t *testing.T) {

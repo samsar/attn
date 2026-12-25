@@ -614,13 +614,13 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 // a sign-in and has none fails, or warns where attn leaves its sign-in to you
 // (SignInEnds) and another harness there can run; hooks that wait for you, or
 // may not run, warn, as none does where attn puts them in only at attn host
-// add; a harness that isn't there, has no account or gets its hooks as an agent
-// starts is nothing to fix.
+// add; a harness that isn't there, has no account, gets its hooks as an agent
+// starts or none from attn yet (HooksHeld) is nothing to fix.
 func (h Host) HarnessFinding(hh HostHarness) Finding {
 	text, verdict, facts := hh.Words(h.Name), VerdictPass, HarnessFactsOf(hh.ID)
 	if !hh.Missing {
 		text += " · " + h.HooksWords(hh)
-		if atAdd := facts.Polled && !facts.HooksTrusted; !hh.Hooks && (atAdd || hh.HooksWaiting != "" || hh.HooksUnsure != "") {
+		if atAdd := facts.Polled && !facts.HooksTrusted && facts.HooksHeld == ""; !hh.Hooks && (atAdd || hh.HooksWaiting != "" || hh.HooksUnsure != "") {
 			verdict = VerdictWarn
 		}
 	}

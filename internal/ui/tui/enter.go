@@ -356,12 +356,14 @@ func enters(a model.Agent) bool {
 }
 
 // remoteNoTab says why a, an agent on another host, doesn't open: it has
-// ended (u resumes it there), its host's machine isn't running, its host
+// ended (u, if offered, resumes it), its host's machine isn't running, its host
 // isn't answering, or it runs in a terminal there, which attn can't enter.
 func remoteNoTab(a model.Agent) string {
 	switch {
-	case !live(a):
+	case !live(a) && slices.Contains(a.Actions, model.ActionResume):
 		return quote(a.Title) + " on " + a.Host + " has ended: u resumes it there"
+	case !live(a):
+		return quote(a.Title) + " on " + a.Host + " has ended"
 	case a.Machine != "":
 		// A machine state this board doesn't know has no words of its own.
 		return quote(a.Title) + " is " + cmp.Or(machineText(a), "with "+a.Host+", which isn't answering")

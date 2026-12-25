@@ -55,9 +55,8 @@ func TestEnterOnAnAgentOnAnotherHost(t *testing.T) {
 }
 
 // What Enter, o and b can't open on another host only toast why: an agent
-// that ended there (u resumes it there), one its host can't show now, one
-// in a terminal there. s names the ssh that opens a shell there; restart
-// and a move into attn say why not.
+// its host can't show now, one in a terminal there. s names the ssh that
+// opens a shell there; restart and a move into attn say why not.
 func TestAnAgentOnAnotherHostThatDoesntOpen(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -65,8 +64,6 @@ func TestAnAgentOnAnotherHostThatDoesntOpen(t *testing.T) {
 		keys []string
 		want string
 	}{
-		{"ended", func(a *model.Agent) { a.Activity, a.State = model.ActivityEnded, model.StateEnded }, []string{"enter", "o", "b"},
-			"“token refresh, safely” on box has ended: u resumes it there"},
 		{"its host offline", func(a *model.Agent) { a.Activity, a.Detail = model.ActivityUnknown, "unknown: box offline since 14:02" }, []string{"enter", "o", "b"},
 			"“token refresh, safely” is unknown: box offline since 14:02"},
 		{"in a terminal there", func(a *model.Agent) { a.Runtime, a.RunID = "", "" }, []string{"enter", "o", "b"},
@@ -122,5 +119,35 @@ func TestPickUpOnAnotherHost(t *testing.T) {
 	race.Activity = model.ActivityEnded
 	if got, want := pickUpText(race, "Claude", testNow), "Its process has ended. attn can't start Claude on box: run this in a terminal on box, and the same agent goes on"; !strings.HasPrefix(got, want) {
 		t.Errorf("the panel says %q, want %q", got, want)
+	}
+}
+
+// The toast on an agent that ended on another host promises u where the daemon offers
+// it, and nowhere else, whether or not the agent has a conversation.
+func TestAnAgentThatEndedOnAnotherHost(t *testing.T) {
+	const ended = "“token refresh, safely” on box has ended"
+	for _, c := range []struct {
+		name, session string
+		offered       bool
+		want          string
+	}{
+		{"offered", "session-7", true, ended + ": u resumes it there"},
+		{"offered, no conversation named", "", true, ended + ": u resumes it there"},
+		{"not offered", "session-7", false, ended},
+		{"not offered, no conversation", "", false, ended},
+	} {
+		for _, key := range []string{"enter", "o", "b"} {
+			m, api, here, race := remoteModel(t)
+			race = resumable(race)
+			race.State, race.SessionID = model.StateEnded, c.session
+			if !c.offered {
+				race.Actions = slices.DeleteFunc(slices.Clone(race.Actions), func(s string) bool { return s == model.ActionResume })
+			}
+			m.board.Columns[0].Rows[1] = race
+			m, cmd := pressCmd(t, m, key)
+			if cmd != nil || len(here.opened) != 0 || len(api.acts) != 0 || len(m.toasts) != 1 || m.toasts[0].text != c.want {
+				t.Errorf("%s, %s: cmd %v, opened %q, toasts %+v; want %q", c.name, key, cmd != nil, here.opened, m.toasts, c.want)
+			}
+		}
 	}
 }

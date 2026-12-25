@@ -271,6 +271,10 @@ func (a *Adapter) look(ctx context.Context, was view, heard told) (view, error) 
 	return now, nil
 }
 
+// errNoArgs is that of a process that lives, on Linux, though its first thread has
+// ended, or that is only starting or ending.
+var errNoArgs = errors.New("its command line reads as empty")
+
 // processes finds into now the user's TUIs and daemons in this home, and the
 // threads each runs. One met before keeps what doesn't change, and what it held
 // where that can't be seen.
@@ -290,6 +294,9 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 			return true
 		}
 		argv, err := a.cfg.ProcArgs(found.PID)
+		if err == nil && len(argv) == 0 {
+			err = errNoArgs
+		}
 		ending[found.PID] = errors.Is(err, platform.ErrNoProcess)
 		if p, known := was.process(found); err != nil && known {
 			argv, err = p.argv, nil

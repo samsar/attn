@@ -2,11 +2,14 @@ package antigravity
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/node"
@@ -124,20 +127,78 @@ func TestLaunchAnOldAgy(t *testing.T) {
 	}
 }
 
-// A start waits no longer for a folder that hangs than a look does.
-func TestLaunchWhereAFolderHangs(t *testing.T) {
-	inWorld(t, func(t *testing.T, w *world) {
-		w.statHang = make(chan struct{})
-		defer close(w.statHang)
-		began := time.Now()
-		_, err := w.a.Launch(node.RunSpec{})
-		if !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), "doesn't answer in time") {
-			t.Errorf("err = %v", err)
-		}
-		if took := time.Since(began); took > time.Second {
-			t.Errorf("it took %v", took)
-		}
-	})
+// Starts at the same moment, as resumes are after a restart, look at the same folders:
+// one that asks while another's look is out goes by the answer to that. None waits
+// longer for a folder that hangs than a look does, however many there are, and once it
+// answers they start again.
+func TestLaunchesAtTheSameMoment(t *testing.T) {
+	bin, yours := standIn(t)
+	link := filepath.Join(t.TempDir(), "link")
+	info, err := os.Stat(bin)
+	if err := errors.Join(err, os.Symlink(yours, link)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, hangs, refused string }{
+		{"agy's folder", bin, "the folder of " + bin + " doesn't answer in time: try again in a moment"},
+		{"a home reached by a link", filepath.Join(link, homeName), "attn's daemon reads Antigravity's home"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var held atomic.Pointer[chan struct{}]
+				a := New(Config{Bin: bin, Home: filepath.Join(yours, homeName), Stat: func(path string) (fs.FileInfo, error) {
+					if hang := held.Load(); hang != nil && path == tt.hangs {
+						<-*hang
+					}
+					return os.Stat(path)
+				}})
+				a.versions.last = versionRead{file: info, version: OldestVersion, at: time.Now(), wait: time.Hour}
+				launch := func() <-chan error {
+					said := make(chan error, 1)
+					go func() {
+						_, err := a.Launch(node.RunSpec{Env: []string{"HOME=" + link}})
+						said <- err
+					}()
+					synctest.Wait() // it looks, or has its answer
+					return said
+				}
+
+				hang := make(chan struct{})
+				held.Store(&hang)
+				first, second := launch(), launch()
+				held.Store(nil)
+				close(hang)
+				for i, said := range []<-chan error{first, second} {
+					if err := <-said; err != nil {
+						t.Errorf("start %d of two at once: %v", i+1, err)
+					}
+				}
+
+				hang = make(chan struct{})
+				held.Store(&hang)
+				began := time.Now()
+				for range 2 {
+					starts := make([]<-chan error, maxStuck+1)
+					for i := range starts {
+						starts[i] = launch()
+					}
+					for _, said := range starts {
+						if err := <-said; !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), tt.refused) {
+							t.Errorf("while it hangs: %v, want %q", err, tt.refused)
+						}
+					}
+				}
+				if took := time.Since(began); took > lookLimit {
+					t.Errorf("they took %v", took)
+				}
+				held.Store(nil)
+				close(hang)
+				synctest.Wait()
+				if err := <-launch(); err != nil {
+					t.Errorf("once it answers: %v", err)
+				}
+			})
+		})
+	}
 }
 
 // Which model a resume names: the one its conversation's last reply came from, whatever

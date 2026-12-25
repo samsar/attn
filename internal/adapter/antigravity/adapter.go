@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/looks"
 	"github.com/samsar/attn/internal/platform"
@@ -109,6 +111,7 @@ type Adapter struct {
 	// starts bounds what a start looks at, apart from the looks, and recalls the
 	// reads of what a lost agy left.
 	starts, recalls *looks.Looks
+	starting        singleflight.Group // has a start wait for the answer to another's look
 	readying        readying
 
 	// node is the context of the node that looks at agys through this adapter, whose

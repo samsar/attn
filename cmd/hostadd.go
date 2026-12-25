@@ -708,7 +708,7 @@ var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.Ve
 // else's, which an add again puts right without asking. A yes to Claude's alone,
 // before another harness was there, is none to that one's: its first start there
 // asks. The answer is recorded there; a failure leaves the add going on without
-// them, saying so.
+// them, saying so. One whose hooks attn holds back (HooksHeld) is left out.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
 	var rec hostinstall.Record
 	if probe.Record != nil {
@@ -723,7 +723,7 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 		case known.Always:
 			always = append(always, k)
 			install = install || stand == hostinstall.HooksAttn || stand == hostinstall.HooksTheirs
-		case cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts():
+		case cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts() && model.HooksHeldWords(k.ID) == "":
 			on = append(on, k)
 			if p.hooks || stand == hostinstall.HooksAttn {
 				others = append(others, k)

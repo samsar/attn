@@ -33,6 +33,7 @@ const readyPace = 100 * time.Millisecond
 // started again. With the 3 s that reading its models can take before (readLimit), it
 // ends within the 6 s a run has to be got ready in, or the words would be lost. That
 // holds for two at a time: a third, which waits its turn behind them, can run out of it.
+// It asks as long of an agy whose command line reads as empty, as while it starts or exits.
 const readyWithin = 2 * time.Second
 
 // readying is what a look before a resume goes by. It keeps nothing of what the looks
@@ -121,7 +122,7 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 		switch {
 		case has == nil && miss == nil:
 			return nil
-		case has == nil && ctx.Err() == nil && (!failed || looks.Unanswered(miss.err) && time.Now().Before(until)):
+		case has == nil && ctx.Err() == nil && (!failed || (looks.Unanswered(miss.err) || errors.Is(miss.err, errNoArgs)) && time.Now().Before(until)):
 			failed = true
 		case has == nil:
 			a.cfg.Log.Warn("not resuming an Antigravity conversation: attn can't tell whether another agy has it", "run", spec.ID, "pid", miss.pid, "err", whyNot(miss.err))
@@ -256,6 +257,9 @@ func (a *Adapter) occupantOf(ctx context.Context, proc platform.Proc, id string)
 		return nil, nil //nolint:nilnil // one that doesn't have it is no error
 	}
 	argv, err := a.cfg.ProcArgs(proc.PID)
+	if err == nil && len(argv) == 0 {
+		err = errNoArgs
+	}
 	if err != nil {
 		return nil, a.unlessEnded(proc, err)
 	}

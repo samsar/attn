@@ -64,7 +64,9 @@ func (a *Adapter) cantRun(path string) string {
 	if path == "" {
 		return "attn can't find agy: " + howToFind
 	}
-	_, err := looks.Do(context.Background(), a.starts, path, func() (fs.FileInfo, error) { return a.cfg.Stat(path) })
+	_, err, _ := a.starting.Do(path, func() (any, error) {
+		return looks.Do(context.Background(), a.starts, path, func() (fs.FileInfo, error) { return a.cfg.Stat(path) })
+	})
 	switch {
 	case looks.Unanswered(err):
 		return "the folder of " + path + " doesn't answer in time: try again in a moment"
@@ -88,20 +90,21 @@ func homeOf(env []string) string {
 }
 
 // sameFolder reports whether one and other are one folder. Two that can't be looked
-// at go by their names.
+// at go by their names. other is attn's home in every call, so one alone names the look.
 func (a *Adapter) sameFolder(one, other string) bool {
 	if filepath.Clean(one) == filepath.Clean(other) {
 		return true
 	}
-	same, err := looks.Do(context.Background(), a.starts, one, func() (bool, error) {
+	look := func() (bool, error) {
 		its, err := a.cfg.Stat(one)
 		if err != nil {
 			return false, err
 		}
 		ours, err := a.cfg.Stat(other)
 		return err == nil && os.SameFile(its, ours), err
-	})
-	return err == nil && same
+	}
+	same, err, _ := a.starting.Do(one, func() (any, error) { return looks.Do(context.Background(), a.starts, one, look) })
+	return err == nil && same == any(true)
 }
 
 // modelOn is the model to resume conversation id on, for an agent started with args, ""

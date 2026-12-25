@@ -44,9 +44,10 @@ func Process(pid int, proc func(int) (platform.Proc, error)) (Place, error) {
 		}
 		p, err = proc(p.PPID)
 		switch {
-		case errors.Is(err, platform.ErrNoProcess):
+		case errors.Is(err, platform.ErrNoProcess), errors.Is(err, platform.ErrNotPermitted):
 			// The parent exited while we looked, so the process now belongs to
-			// launchd, with no app above it.
+			// launchd, with no app above it. Or this user may not see it, as
+			// sshd on a Linux that hides others' processes (hidepid=1).
 			return place, nil
 		case err != nil:
 			return Place{}, err

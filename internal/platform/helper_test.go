@@ -31,7 +31,7 @@ type helper struct {
 func startHelper(t *testing.T, program, how string) helper {
 	t.Helper()
 	cmd := exec.Command(program, "-test.run=^TestHelperProcess$")
-	cmd.Env = append(os.Environ(), "ATTN_TEST_HELPER="+how)
+	cmd.Env = []string{"ATTN_TEST_HELPER=" + how}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

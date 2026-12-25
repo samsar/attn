@@ -79,6 +79,26 @@ func TestProcessEdges(t *testing.T) {
 	if _, err := Process(7, procs{}.read); !errors.Is(err, platform.ErrNoProcess) {
 		t.Errorf("process gone: %v", err)
 	}
+	private := func(readable procs) func(int) (platform.Proc, error) {
+		return func(pid int) (platform.Proc, error) {
+			p, err := readable.read(pid)
+			if errors.Is(err, platform.ErrNoProcess) {
+				err = platform.ErrNotPermitted
+			}
+			return p, err
+		}
+	}
+	if got, err := Process(100, private(orphaned)); err != nil || got != (Place{TTY: "/dev/ttys004"}) {
+		t.Errorf("another user's parent, kept private: %+v, %v", got, err)
+	}
+	below := chain("/dev/pts/3", "agy", "bash", "tmux: server", "sshd")
+	delete(below, 103)
+	if got, err := Process(100, private(below)); err != nil || got != (Place{TTY: "/dev/pts/3", App: model.TerminalTmux}) {
+		t.Errorf("tmux below such a parent: %+v, %v", got, err)
+	}
+	if _, err := Process(100, private(procs{})); !errors.Is(err, platform.ErrNotPermitted) {
+		t.Errorf("the process itself kept private: %v", err)
+	}
 	broken := errors.New("sysctl failed")
 	failing := func(pid int) (platform.Proc, error) {
 		if pid == 100 {

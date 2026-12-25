@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -314,6 +315,106 @@ func TestAnEmptyCommandLine(t *testing.T) {
 		for range 2 {
 			wantSaying(t, w, "its conversation named", map[int]string{100: saysUnheld})
 			p.argv = nil
+		}
+	})
+}
+
+// An agy that has ended and that its parent hasn't collected keeps its name and its
+// terminal. One attn never saw is no run, nor the shared server for want of a terminal,
+// which would leave unknown what each other agy does. One it knew goes on, unknown,
+// until it is collected.
+func TestADeadAgy(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args error // what its command line, which is gone, reads as
+	}{{"on Linux", nil}, {"on macOS", platform.ErrNoProcess}} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				dies := func(p *proc) {
+					p.Dead, p.argv, p.argsErr, p.openErr, p.exeErr = true, nil, tt.args, platform.ErrNoProcess, platform.ErrNoProcess
+				}
+				dies(w.agy(100))
+				dies(w.agy(101))
+				w.procs[101].TTY = ""
+				w.agy(200)
+				for range 3 {
+					wantSaying(t, w, "beside two that attn never saw alive", map[int]string{200: saysDone})
+					if obs := w.look(); obs.Ignored != 0 || obs.Skipped != 0 {
+						t.Errorf("%d ignored and %d skipped, want none", obs.Ignored, obs.Skipped)
+					}
+				}
+				dies(w.procs[200])
+				w.look()
+				gone := "unknown | " + unknownFiles + " (last seen at " + w.now.Local().Format(time.TimeOnly) + ")"
+				for range 3 {
+					wantSaying(t, w, "dead itself", map[int]string{200: gone})
+				}
+				w.end(200)
+				w.look()
+				if n := len(w.look().Runs); n != 0 {
+					t.Errorf("%d runs once it is collected, want none", n)
+				}
+			})
+		})
+	}
+}
+
+// An agy that attn never saw, whose command line reads as empty, as Linux gives that of
+// one that is ending or whose first thread has ended, is one that couldn't be read. It
+// is counted, and no second agy for the others, nor the shared server for want of a
+// terminal: what they do is known as before.
+func TestAnEmptyCommandLineOfOneNeverSeen(t *testing.T) {
+	for _, tty := range []string{"/dev/ttys300", ""} {
+		t.Run("in "+cmp.Or(tty, "no terminal"), func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w, at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+				w.agy(200)
+				others := map[int]string{100: saysApproval, 200: saysDone}
+				wantSaying(t, w, "alone", others)
+				p := w.agy(300)
+				p.TTY, p.argv, p.openErr, p.exeErr = tty, nil, platform.ErrNoProcess, platform.ErrNoProcess
+				for range 3 {
+					w.pass(opensWithin)
+					wantSaying(t, w, "beside it", others)
+					if obs := w.look(); obs.Skipped != 1 || obs.Ignored != 0 {
+						t.Errorf("%d skipped and %d ignored, want 1 and 0", obs.Skipped, obs.Ignored)
+					}
+				}
+				w.end(300)
+				w.look()
+				if wantSaying(t, w, "once it has gone", others); w.look().Skipped != 0 {
+					t.Error("it is counted still")
+				}
+			})
+		})
+	}
+}
+
+// A process of yours that keeps itself private, as ssh-agent does, is asked a few times
+// for its program, and is in no count and nobody's way.
+func TestAPrivateProcess(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		asked := 0
+		w.cfg.ProcExe = func(pid int) (string, error) {
+			if pid == 300 {
+				asked++
+			}
+			return w.exeOf(pid)
+		}
+		w.restart()
+		onTurn(w, at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+		w.agy(200)
+		p := w.agy(300)
+		p.Comm, p.argv, p.openErr, p.exeErr = "ssh-agent", []string{"ssh-agent"}, platform.ErrNotPermitted, platform.ErrNotPermitted
+		for range 2 * programLooks {
+			w.pass(opensWithin)
+			wantSaying(t, w, "beside it", map[int]string{100: saysApproval, 200: saysDone})
+			if obs := w.look(); obs.Skipped != 0 || obs.Ignored != 0 {
+				t.Errorf("%d skipped and %d ignored, want none", obs.Skipped, obs.Ignored)
+			}
+		}
+		if asked != programLooks {
+			t.Errorf("asked %d times which program it is, want %d", asked, programLooks)
 		}
 	})
 }

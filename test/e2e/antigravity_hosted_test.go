@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
@@ -87,6 +88,20 @@ func (a agyTest) now(t *testing.T, id string) model.Agent {
 		}
 	}
 	return model.Agent{}
+}
+
+// resumesLogged is the last lines of h's daemon's log that say how a resume went, or a
+// run that didn't start.
+func resumesLogged(t *testing.T, h home.Home) string {
+	t.Helper()
+	b, err := os.ReadFile(h.DaemonLog())
+	if err != nil {
+		t.Error(err)
+	}
+	lines := slices.DeleteFunc(slices.Collect(strings.Lines(string(b))), func(l string) bool {
+		return !strings.Contains(l, "resum") && !strings.Contains(l, "a run didn't start")
+	})
+	return strings.Join(lines[max(len(lines)-20, 0):], "")
 }
 
 // folder makes a folder of the user's, called name.
@@ -229,7 +244,14 @@ func TestAntigravityHosted(t *testing.T) {
 	// to say says, and returns it with the agy that runs it.
 	back := func(what, id, run, says string) (model.Agent, agyStart) {
 		t.Helper()
+		came := false
+		defer func() {
+			if !came {
+				t.Logf("%s: its card is %+v\nand the daemon's log of resumes ends\n%s", what, now(id), resumesLogged(t, h))
+			}
+		}()
 		waitUntil(t, what, func() bool { r := now(id); return r.RunID != "" && r.RunID != run && r.PID != 0 })
+		came = true
 		for range 50 {
 			if says == "" || now(id).Detail == says {
 				break

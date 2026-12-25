@@ -437,11 +437,11 @@ const lostOnHostPrefix = "lost with attn's tmux on "
 
 // lostOnHost writes to b that lost, a run on host other than this Mac, was
 // lost with attn's tmux there. Its agent isn't resumed by itself: unless
-// you archived it, its card says so and that u resumes it there. Callers
+// you archived it, its card says so and what you can do (whyLostOn). Callers
 // hold mu.
 func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Time) {
 	// First, so the log says how the host lost a run whatever its agent.
-	lostOn := s.whyLostOn(host)
+	lostOn := s.whyLostOn(host, lost.AgentID)
 	if lost.AgentID == "" {
 		s.log.Info("a run attn's tmux lost on a host had no agent: "+model.HarnessWord(lost.Harness)+" never listed it", "host", host, "run", lost.RunID)
 		return
@@ -458,10 +458,14 @@ func (s *State) lostOnHost(b *batch, lost store.Hosted, host string, now time.Ti
 	s.failResume(b, a.rec, store.Operation{Kind: model.OperationResume, RunID: lost.RunID}, lostOn, now)
 }
 
-// whyLostOn is why an agent of host's needs you whose run was lost with attn's tmux
-// there. Callers hold mu.
-func (s *State) whyLostOn(host string) Reason {
-	return Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + s.lostHow(host) + ": u resumes it there"}
+// whyLostOn is why agent id of host's needs you, its run lost with attn's tmux there:
+// with no conversation, u is refused (BeginResume), so it isn't promised. Callers hold mu.
+func (s *State) whyLostOn(host, id string) Reason {
+	todo := ": u resumes it there"
+	if rec, err := s.agentRecord(id); err == nil && rec.SessionID == "" {
+		todo = ", with no conversation attn can resume: N starts another there"
+	}
+	return Reason{Cause: CauseLost, Text: lostOnHostPrefix + host + s.lostHow(host) + todo}
 }
 
 // sleep is a host's machine as last seen stopped or asleep while the host
@@ -1524,14 +1528,14 @@ func (s *State) Starting(opID string) (model.Operation, bool) {
 
 // loseResume writes to b that resume op failed, its run lost with attn's tmux
 // before Claude listed it, so the caller judges its agent again, or, on another
-// host, you resume it there. Callers hold mu.
+// host, its card says what you can do (whyLostOn). Callers hold mu.
 func (s *State) loseResume(b *batch, op store.Operation, now time.Time) {
 	why := Reason{Cause: CauseLost, Text: whyLost}
 	if op.Fresh {
 		why.Text = whyLostAfresh
 	}
 	if host := s.hostOfRun(op.RunID); host != s.opts.NodeID {
-		why = s.whyLostOn(host)
+		why = s.whyLostOn(host, op.AgentID)
 	}
 	op.State, op.Detail, op.EndedAt = model.OperationFailed, why.Text, now
 	delete(s.resuming, op.AgentID)

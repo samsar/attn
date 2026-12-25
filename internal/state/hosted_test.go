@@ -1646,6 +1646,101 @@ func TestAResumeLostOnItsHost(t *testing.T) {
 	}
 }
 
+// The card of an agent whose run a host lost promises u only where u brings it back. One
+// whose harness gives a conversation its id only with a first prompt, or an answer, can
+// have none: its card says so and what you can do instead, as u's refusal does. Claude's
+// has an id from its start, and one that never began is started again under it.
+func TestLostOnItsHostWithNoConversation(t *testing.T) {
+	const (
+		promised = "lost with attn's tmux on box: u resumes it there"
+		none     = "lost with attn's tmux on box, with no conversation attn can resume: N starts another there"
+	)
+	opening := boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseDialog)
+	opening.Harness, opening.Opening, opening.Conversation = model.HarnessCodex, true, node.Conversation{}
+	unprompted := boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)
+	unprompted.Harness, unprompted.Conversation = model.HarnessAntigravity, node.Conversation{}
+	claude := unprompted
+	claude.Harness, claude.Conversation = model.HarnessClaude, node.Conversation{SessionID: "session-7"}
+	for _, tt := range []struct {
+		name string
+		run  node.Run
+		want string
+	}{
+		{"Codex at its opening question", opening, none},
+		{"Antigravity before its first prompt", unprompted, none},
+		{"Claude before its first prompt", claude, promised},
+	} {
+		for _, during := range []string{"its run", "a resume of it"} {
+			t.Run(tt.name+", "+during, func(t *testing.T) {
+				box, id := answering, boxed("pid:7:7")
+				box.Harnesses = []string{tt.run.Harness}
+				f := newFixture(t)
+				f.hosts = true
+				f.restart()
+				judge := func(minutes int, server string, runs ...node.Run) {
+					t.Helper()
+					at, ids := t0.Add(time.Duration(minutes)*time.Minute), make([]string, 0, len(runs))
+					for _, r := range runs {
+						ids = append(ids, r.RunID)
+					}
+					f.Apply(onBox(box, runs...), at)
+					if j := f.JudgeOn("box", node.Hosting{Server: server, Runs: ids}, at); len(j.Resumes) != 0 {
+						t.Errorf("%d minutes in: resumes %+v, want none by itself", minutes, j.Resumes)
+					}
+				}
+				first := tt.run
+				if during == "its run" {
+					first.RunID = "box/r-000000000007"
+				}
+				judge(0, sleptServer, first)
+				if during != "its run" {
+					// attn begins none there of an agent with no conversation: its words are to
+					// hold all the same.
+					judge(1, sleptServer)
+					f.resumesOnBox(id, tt.run.Harness, t0.Add(2*time.Minute))
+				}
+				judge(3, "30@3")
+
+				a, _ := f.agentByID(id)
+				failed := f.rec.eventsOf(id, store.EventResumeFailed)
+				if a.State != model.StateNeedsYou || a.Detail != tt.want || len(failed) != 1 || !strings.Contains(string(failed[0].Payload), `"why":"`+tt.want+`"`) {
+					t.Errorf("its card: %s, %q; events %+v; want %q", a.State, a.Detail, failed, tt.want)
+				}
+				res, started, err := f.BeginResume(id, nextKey(), t0.Add(4*time.Minute))
+				if offered := slices.Contains(a.Actions, model.ActionResume); offered != (tt.want == promised) || started != offered {
+					t.Errorf("u offered %v, and taken %v (%v); its card says %q", offered, started, err, a.Detail)
+				}
+				if tt.want == promised && (res.Host != "box" || res.Session != "session-7" || res.Begun) {
+					t.Errorf("u: %+v, want it started again on box", res)
+				}
+				if tt.want == none && (!errors.Is(err, ErrEnded) || !strings.Contains(err.Error(), "it has no session attn can resume")) {
+					t.Errorf("u: %v, want it refused for want of a session", err)
+				}
+			})
+		}
+	}
+}
+
+// resumesOnBox has a resume of agent id under way on box since at, started and noted on
+// attn's tmux there, whether or not attn would have begun it.
+func (f *fixture) resumesOnBox(id, harness string, at time.Time) {
+	f.t.Helper()
+	const run = "box/r-00000000beef"
+	f.mu.Lock()
+	b := newBatch()
+	op := takeResume(b, id, nextKey(), run, store.Hosted{Harness: harness, Dir: "/home/dev/keep"}, "", true, false, at)
+	err := f.commit(b, at)
+	f.takeResumed(op)
+	f.followResumed(id, at)
+	f.settle(true, at)
+	f.mu.Unlock()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ResumeStarted(op.ID, at)
+	f.JudgeOn("box", node.Hosting{Server: sleptServer, Runs: []string{run}}, at)
+}
+
 // What became of an agent before its resume on a host was lost stands: one you archived
 // meanwhile stays archived, its resume skipped, and one that you started there by hand
 // is shown running, and leaves the board as you end it.

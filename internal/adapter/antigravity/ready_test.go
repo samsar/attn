@@ -183,6 +183,13 @@ func TestReadyWhereItCantLook(t *testing.T) {
 		{"agy's folder", func(w *world, _ *proc) { w.statErr = failed }, false, maybeIn + "attn couldn't look at what Antigravity keeps of it"},
 		{"one, and another has it", func(w *world, p *proc) { p.openErr = failed; w.agy(200).holds(convA) }, false, inUse + "in Ghostty (ttys200), in /work"},
 		{"a command of agy's", func(_ *world, p *proc) { p.argv, p.openErr = []string{"agy", "acp"}, failed }, false, ""},
+		{"one whose first thread has ended, on Linux", func(_ *world, p *proc) {
+			p.argv, p.openErr, p.exeErr = nil, platform.ErrNoProcess, platform.ErrNoProcess
+		}, false, cant},
+		{"another program, which keeps itself private", func(_ *world, p *proc) {
+			p.Comm, p.argv, p.openErr, p.exeErr = "ssh-agent", []string{"ssh-agent"}, platform.ErrNotPermitted, platform.ErrNotPermitted
+		}, false, ""},
+		{"its command line, which reads as empty", func(_ *world, p *proc) { p.argv = nil }, false, cant},
 		{"one that ends as it looks", func(w *world, _ *proc) { w.onListed = func() { w.end(100) } }, false, ""},
 		{"one whose pid is another's as it looks", func(w *world, p *proc) {
 			w.onListed = func() { p.openErr, p.Start = failed, p.Start.Add(time.Hour) }
@@ -206,7 +213,7 @@ func TestReadyWhereItCantLook(t *testing.T) {
 			}
 			took, err := w.ready(t.Context())
 			most := 2 * readyPace
-			if p.hang != nil {
+			if p.hang != nil || p.argv == nil {
 				most += readyWithin + lookLimit
 			}
 			if got := words(err); got != tt.want || took > most {
@@ -219,6 +226,89 @@ func TestReadyWhereItCantLook(t *testing.T) {
 				t.Errorf("%s: the log names a file:\n%s", tt.name, w.log.String())
 			}
 			time.Sleep(time.Hour) // so that no call is left out
+		})
+	}
+}
+
+// On Linux the command line of an agy that is only starting reads as empty for a moment,
+// before it has opened anything. The look is made again, and tells then which
+// conversation that one was told to open. One whose is empty as it has ended is none,
+// and needs no other look.
+func TestReadyBesideAnEmptyCommandLine(t *testing.T) {
+	for _, tt := range []struct {
+		name, opens string
+		ended       bool
+		looks       int
+		want        string
+	}{
+		{"one that starts on this conversation", convA, false, 2, inUse + "in Ghostty (ttys100), in /work"},
+		{"one that starts on another", convB, false, 2, ""},
+		{"one that has ended since it was listed", convA, true, 1, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.kept(convA, convB)
+				p := w.agy(100, "--conversation", tt.opens)
+				looks, argv := 0, p.argv
+				p.argv = nil
+				w.onListed = func() { p.Dead = tt.ended }
+				w.cfg.Processes = func() ([]platform.Proc, error) {
+					if looks++; looks == 2 {
+						p.argv = argv
+					}
+					return w.processes()
+				}
+				w.restart()
+				if took, err := w.ready(t.Context()); words(err) != tt.want || looks != tt.looks {
+					t.Errorf("%q after %s and %d looks, want %q after %d", words(err), took, looks, tt.want, tt.looks)
+				}
+			})
+		})
+	}
+}
+
+// An empty command line that passes costs a resume time, and nothing else, however slowly
+// an agy starts or ends, and though another's is empty by then. One that stays empty
+// refuses it.
+func TestReadyWaitsForACommandLine(t *testing.T) {
+	const cant = maybeIn + "attn couldn't look at the agy in Ghostty (ttys100), which you can end if this goes on"
+	for _, tt := range []struct {
+		name  string
+		opens string
+		until []time.Duration // when each agy in turn has one, the next empty from then on
+		want  string
+	}{
+		{"for 0.7 s", convB, []time.Duration{700 * time.Millisecond}, ""},
+		{"for 1.7 s", convB, []time.Duration{1700 * time.Millisecond}, ""},
+		{"one after another", convB, []time.Duration{600 * time.Millisecond, 1200 * time.Millisecond, 1800 * time.Millisecond}, ""},
+		{"for 1.7 s, on this conversation", convA, []time.Duration{1700 * time.Millisecond}, inUse + "in Ghostty (ttys100), in /work"},
+		{"for good", convB, []time.Duration{time.Hour}, cant},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.kept(convA, convB)
+				began, agys, argv := time.Now(), make([]*proc, len(tt.until)), []string(nil)
+				for i := range agys {
+					agys[i] = w.agy(100+i, "--conversation", tt.opens)
+					argv = agys[i].argv
+				}
+				w.cfg.Processes = func() ([]platform.Proc, error) {
+					from := time.Duration(0)
+					for i, until := range tt.until {
+						agys[i].argv = argv
+						if now := time.Since(began); now >= from && now < until {
+							agys[i].argv = nil
+						}
+						from = until
+					}
+					return w.processes()
+				}
+				w.restart()
+				last := min(tt.until[len(tt.until)-1], readyWithin)
+				if took, err := w.ready(t.Context()); words(err) != tt.want || took < last || took > last+2*readyPace {
+					t.Errorf("%q after %s, want %q after %s", words(err), took, tt.want, last)
+				}
+			})
 		})
 	}
 }

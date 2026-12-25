@@ -274,6 +274,10 @@ func (a *Adapter) share(ctx context.Context) (context.Context, context.CancelFun
 	return context.WithTimeout(ctx, a.cfg.observeLimit/4)
 }
 
+// errNoArgs is that of a process that lives, on Linux, though its first thread has
+// ended, or that is only starting or ending.
+var errNoArgs = errors.New("its command line reads as empty")
+
 // follow takes in listed, every process there is: it adds the user's agys that
 // weren't there, and drops and returns those that have ended. unread counts the
 // agys whose command line or terminal couldn't be read.
@@ -282,7 +286,7 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 	defer cancel()
 	byPID := make(map[int]platform.Proc, len(listed))
 	for _, proc := range listed {
-		if proc.UID == a.cfg.UID {
+		if proc.UID == a.cfg.UID && !proc.Dead {
 			byPID[proc.PID] = proc
 		}
 	}
@@ -314,6 +318,9 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 			continue
 		}
 		argv, err := a.cfg.ProcArgs(pid)
+		if err == nil && len(argv) == 0 {
+			err = errNoArgs
+		}
 		if err == nil && saysVersion(argv) {
 			continue
 		}

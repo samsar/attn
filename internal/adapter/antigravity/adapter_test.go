@@ -309,19 +309,23 @@ const holdsEnv = "ATTN_TEST_HOLDS"
 // TestMain has this program hold files open as an agy does, for
 // TestARealProcess, until its stdin ends.
 func TestMain(m *testing.M) {
-	holds := os.Getenv(holdsEnv)
-	if holds == "" {
-		os.Exit(m.Run())
+	if holds := os.Getenv(holdsEnv); holds != "" {
+		os.Exit(hold(holds))
 	}
-	for path := range strings.SplitSeq(holds, "\n") {
+	os.Exit(m.Run())
+}
+
+// hold is what this program does as an agy that holds paths open, one a line.
+func hold(paths string) int {
+	for path := range strings.SplitSeq(paths, "\n") {
 		if _, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
 	}
 	fmt.Print(".")
 	if _, err := os.Stdin.Read(make([]byte, 1)); err == nil {
-		os.Exit(1)
+		return 1
 	}
-	os.Exit(0)
+	return 0
 }

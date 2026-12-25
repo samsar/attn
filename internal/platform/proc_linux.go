@@ -80,16 +80,17 @@ func ProcUsage(pid int) (Usage, error) {
 	return Usage{CPU: ticksToDuration(s.CPU, userHZ), Memory: mem}, nil
 }
 
-// readProcStat reads /proc/<pid>/stat and the file's owner, the user the
-// process runs as (its effective user, or root for an unreadable one such
-// as a setuid program).
+// readProcStat reads /proc/<pid>/stat and whose that folder is: the user's the
+// process runs as (its effective user). The files in it are root's for one that
+// keeps itself private, as ssh-agent does, and for one whose first thread has
+// ended.
 func readProcStat(pid int) (procStat, int, error) {
 	f, err := os.Open(procPath(pid, "stat"))
 	if err != nil {
 		return procStat{}, 0, procErr(pid, err)
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	info, err := os.Stat(procPath(pid, "")) // of the process f is of, else the read fails
 	if err != nil {
 		return procStat{}, 0, procErr(pid, err)
 	}
