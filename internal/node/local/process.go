@@ -56,6 +56,19 @@ func (machine) Env(pid int) ([]string, error)            { return platform.ProcE
 func (machine) Signal(pid int, sig syscall.Signal) error { return platform.Signal(pid, sig) }
 func (machine) ClockMoved() (time.Duration, error)       { return platform.ClockMoved() }
 
+var errNoArgs = errors.New("its command line reads as empty")
+
+// argv is pid's command line. One that reads as empty says nothing of what it runs
+// (errNoArgs): Linux has that of a process that is starting or ending, and for good of
+// one whose first thread has ended while others run.
+func (n *Node) argv(pid int) ([]string, error) {
+	argv, err := n.procs.Args(pid)
+	if err == nil && len(argv) == 0 {
+		err = errNoArgs
+	}
+	return argv, err
+}
+
 // watchClock logs, once per move, when the wall clock has moved more than
 // platform.StartSlack from the boot time process starts are counted from
 // (Linux only; set by hand, or stepped as a VM resumes). Until the daemon

@@ -224,10 +224,14 @@ func (s *State) admit(id, action string, req model.ActionRequest, key string) (a
 // how to resume its session yourself; without a session it names only the
 // folder, since a fresh start there would be another agent.
 func endedRefusal(v model.Agent) string {
-	if v.SessionID == "" {
-		return "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal: " + strings.Join(v.PickUp(), " && ")
+	here, on, there := "here", "", ""
+	if v.Remote() {
+		here, on, there = "on "+v.Host, " on "+v.Host, " there"
 	}
-	return "its process has ended, and attn can't start " + model.HarnessWordsOf(v.Harness).Word + " here" + v.PickUpWords("")
+	if v.SessionID == "" {
+		return "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal" + on + ": " + strings.Join(v.PickUp(), " && ")
+	}
+	return "its process has ended, and attn can't start " + model.HarnessWordsOf(v.Harness).Word + " " + here + v.PickUpWords(there)
 }
 
 // replay returns the answer to a request already taken under key, if any.

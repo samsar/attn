@@ -153,7 +153,7 @@ type Node struct {
 	hosted map[string]string
 	shown  map[string]model.Place
 	// args holds what a resume carries of each unhosted interactive run's
-	// arguments, by run key, read when first seen (move.go).
+	// arguments, by run key, read when first seen or soon after (move.go).
 	args      map[string]runArgs
 	listAfter time.Time
 	goneTmux  string

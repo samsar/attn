@@ -16,8 +16,8 @@ import (
 )
 
 // Moving a session you started into attn's tmux. The node reads each
-// unhosted interactive run's arguments when it first sees it, since an
-// ended process can't be read; ends a run by signalling its verified
+// unhosted interactive run's arguments when it first sees it (readArgs), since
+// an ended process can't be read; ends a run by signalling its verified
 // process; and reports which environment variables a resume here would
 // lack. The resume itself is an ordinary Start.
 
@@ -39,11 +39,12 @@ var perShell = map[string]bool{
 type runArgs struct {
 	args     []string
 	read     bool
+	again    bool // to be read at the next look, as errNoArgs may pass
 	cantMove string
 }
 
 // readArgs sets each unhosted interactive run's carried arguments, read
-// once per process when first seen and kept while it lives; a prompt among
+// when it is first seen, and again only while they read as empty, then kept; a prompt among
 // them is left out. Only the observation loop calls it.
 func (n *Node) readArgs(runs []node.Run) {
 	live := make(map[string]bool, len(runs))
@@ -61,7 +62,7 @@ func (n *Node) readArgs(runs []node.Run) {
 			continue
 		}
 		a, read := n.args[r.Key]
-		if !read {
+		if !read || a.again {
 			a = n.argsOf(*r)
 			n.args[r.Key] = a
 		}
@@ -84,7 +85,7 @@ func (n *Node) argsOf(r node.Run) runArgs {
 	err := n.same(pid, start)
 	var argv []string
 	if err == nil {
-		argv, err = n.procs.Args(pid)
+		argv, err = n.argv(pid)
 	}
 	if err == nil {
 		err = n.same(pid, start)
@@ -96,7 +97,7 @@ func (n *Node) argsOf(r node.Run) runArgs {
 		argv = nil
 	case err != nil:
 		n.log.Debug("can't read the arguments a session was started with", "pid", pid, "err", err)
-		argv = nil
+		argv, a.again = nil, errors.Is(err, errNoArgs)
 	default:
 		a = runArgs{args: arguments.Carried(argv), read: true}
 	}

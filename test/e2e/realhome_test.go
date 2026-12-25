@@ -25,6 +25,7 @@ import (
 // anything, naming the folder, and notes it for goBuild, or for TestMain. That
 // home is a stand-in here.
 func TestATestThatForgetsAHarnesssHome(t *testing.T) {
+	ownRefusals(t)
 	bin := buildAttn(t)
 	yours := t.TempDir()
 	base := slices.DeleteFunc(os.Environ(), func(kv string) bool {
@@ -32,7 +33,7 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 		return name == "HOME" || slices.Contains(adapter.Kinds.Places(), name)
 	})
 	base = append(base, "ATTN_HOME="+shortHome(t).Path, realhome.YoursEnv+"="+realhome.Yours(realhome.InHome(yours)))
-	if out, code := attn(t, bin, slices.Concat(base, []string{"HOME=" + t.TempDir()}), "uninstall", "hooks"); code != 0 || refusal(t, bin) != "" {
+	if out, code := attn(t, bin, slices.Concat(base, []string{"HOME=" + t.TempDir()}), "uninstall", "hooks"); code != 0 || refusal(t, refusedNote(bin)) != "" {
 		t.Fatalf("in a home of its own: exit %d\n%s", code, out)
 	}
 	link := filepath.Join(t.TempDir(), "link")
@@ -52,7 +53,7 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 			in := k.Hooks.In(harness.Place{Getenv: func(string) string { return "" }, UserHome: home})
 			for _, verb := range []string{"install", "uninstall"} {
 				out, code := attn(t, bin, env, verb, "hooks")
-				if noted := refusal(t, bin); code != 97 || !strings.Contains(out, model.HarnessWord(k.ID)+": "+in+" is your own") || noted != out {
+				if noted := refusal(t, refusedNote(bin)); code != 97 || !strings.Contains(out, model.HarnessWord(k.ID)+": "+in+" is your own") || noted != out {
 					t.Errorf("%s hooks with %s's folder in %s: exit %d, noted %q\n%s", verb, k.ID, home, code, noted, out)
 				}
 				for _, other := range adapter.Kinds {
@@ -78,7 +79,7 @@ func TestATestThatForgetsAHarnesssHome(t *testing.T) {
 		if left := refusedSince(); code != 97 || left != out {
 			t.Errorf("started as %s: exit %d, noted %q\n%s", started, code, left, out)
 		}
-		if noted := refusal(t, bin); noted != out || refusedSince() != "" {
+		if noted := refusal(t, refusedNote(bin)); noted != out || refusedSince() != "" {
 			t.Errorf("started as %s, its test fails by %q, want %q, and nothing left of it", started, noted, out)
 		}
 	}

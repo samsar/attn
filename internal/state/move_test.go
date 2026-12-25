@@ -850,6 +850,20 @@ func TestArchiveCallsTheMoveOff(t *testing.T) {
 	}
 }
 
+// What a daemon read your Claude's arguments to be stays on record where a later one
+// can't read them: a move goes by that.
+func TestMoveGoesByTheArgumentsOnRecord(t *testing.T) {
+	f := moveFixture(t)
+	f.restart()
+	unread := yours(model.ActivityNeedsYou, model.BecauseTurnDone)
+	unread.Args, unread.ArgsRead = nil, false
+	f.Apply(snapshot(unread), t0.Add(time.Minute))
+	f.beginMove(t0.Add(2 * time.Minute))
+	if step := f.moveStep(); !slices.Equal(step.Resume.Args, yoursArgs) {
+		t.Errorf("resumed with %q, want %q", step.Resume.Args, yoursArgs)
+	}
+}
+
 // A session you started that ended keeps what it was started with, so u resumes
 // its conversation in attn's tmux with the arguments its last run carried:
 // yours, or those of the run attn hosted after it.

@@ -1215,6 +1215,32 @@ func TestOpenResumesThatThenFail(t *testing.T) {
 	}
 }
 
+// One whose agent couldn't be read until now, and whose conversation another agent has
+// gone over to by then, as with Claude's /resume, is skipped: starting it would put a
+// second process on it.
+func TestOpenResumesOfOneThatRunsAsAnother(t *testing.T) {
+	f, res := lostAndJudged(t)
+	id := AgentID("local", "pid:42:1")
+	f.rec.failReads(id, errors.New("disk I/O error"))
+	f.restart()
+	other := run("pid:88:1", model.ActivityNeedsYou, model.BecauseTurnDone)
+	f.Apply(snapshot(other), t0.Add(3*time.Minute))
+	f.Apply(snapshot(withSession(other, res.Session)), t0.Add(4*time.Minute))
+	if open := f.OpenResumes(t0.Add(4 * time.Minute)); len(open) != 0 {
+		t.Fatalf("open %+v before it can be read", open)
+	}
+	if a := f.agent("pid:88:1"); a.PID != other.PID {
+		t.Fatalf("the other: %+v, want it running", a)
+	}
+	f.rec.find(id)
+	if open := f.OpenResumes(t0.Add(5 * time.Minute)); len(open) != 0 {
+		t.Errorf("open %+v, want none: its conversation runs", open)
+	}
+	if op, err := f.Operation(res.Op.ID); err != nil || op.State != model.OperationSkipped || op.Detail != "its conversation runs already" {
+		t.Errorf("operation %+v, %v; want it skipped", op, err)
+	}
+}
+
 // One of an agent you had archived, which u was bringing back as the daemon stopped,
 // is handed out and stays off the board until its run shows, as with one daemon.
 func TestOpenResumesOfAnArchivedAgent(t *testing.T) {

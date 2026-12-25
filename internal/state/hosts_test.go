@@ -225,6 +225,31 @@ func TestAConversationOnAnotherHost(t *testing.T) {
 	}
 }
 
+// Resuming an agent whose process ended, by an action that needs it, is refused with
+// where to pick it up: of one on another host that names the host, once, and never says
+// that it is here.
+func TestEndedRefusalNamesTheHost(t *testing.T) {
+	const cd, there = "cd /Users/test/projects/pid:7:7", "cd /Users/test/projects/box/pid:7:7"
+	for _, tt := range []struct{ host, session, want string }{
+		{"local", "s-1", "its process has ended, and attn can't start Claude here; to pick it up, run this in a terminal: " + cd + " && claude --resume s-1"},
+		{"box", "s-1", "its process has ended, and attn can't start Claude on box; to pick it up, run this in a terminal there: " + there + " && claude --resume s-1"},
+		{"local", "", "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal: " + cd},
+		{"box", "", "its process has ended, and it has no session attn can resume; to go to its folder, run this in a terminal on box: " + there},
+	} {
+		f := newFixture(t)
+		id, r := AgentID("local", "pid:7:7"), run("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)
+		if tt.host == "box" {
+			id, r = boxed("pid:7:7"), boxRun("pid:7:7", model.ActivityNeedsYou, model.BecauseTurnDone)
+		}
+		f.Apply(onBox(answering, withSession(r, tt.session)), t0)
+		f.Apply(onBox(answering), t0.Add(time.Minute))
+		_, err := f.Act(id, model.ActionResume, model.ActionRequest{}, nextKey(), t0.Add(2*time.Minute))
+		if !errors.Is(err, ErrEnded) || err.Error() != tt.want {
+			t.Errorf("on %s, session %q: %v\nwant %s", tt.host, tt.session, err, tt.want)
+		}
+	}
+}
+
 // A move into attn's tmux and a restart onto a new version are refused for
 // an agent on another host, saying where it runs.
 func TestRestartAndMoveRefusedOnAHost(t *testing.T) {

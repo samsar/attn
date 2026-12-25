@@ -648,8 +648,9 @@ func goBuild(t *testing.T, path, tags, ldflags string) {
 	if err := runsOurs(path); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(noteEnv, noteOf(t.Name()))
 	t.Cleanup(func() {
-		for _, note := range []string{path, notOurs} {
+		for _, note := range []string{refusedNote(path), noteOf(t.Name())} {
 			if why := refusal(t, note); why != "" {
 				t.Error(why)
 			}
@@ -731,15 +732,16 @@ func refusedNote(path string) string {
 	return filepath.Join(refusals, fmt.Sprintf("%x", sha256.Sum256([]byte(path))))
 }
 
-// refusal is why the attn that goBuild built at path last refused to run, "" where
-// it hasn't since this was asked. A note left empty is a refusal too.
-func refusal(t *testing.T, path string) string {
+// refusal is what note says, and drops it: why the attn that goBuild built last refused
+// to run (refusedNote), or what a test asked of one that isn't its own (noteOf). "" where
+// there is none since this was asked; one left empty is a refusal too.
+func refusal(t *testing.T, note string) string {
 	t.Helper()
-	why, err := os.ReadFile(refusedNote(path))
+	why, err := os.ReadFile(note)
 	if errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
-	if err := errors.Join(err, os.Remove(refusedNote(path))); err != nil {
+	if err := errors.Join(err, os.Remove(note)); err != nil {
 		t.Fatal(err)
 	}
 	return cmp.Or(string(why), emptyNote)
@@ -765,50 +767,99 @@ func refusedSince() string {
 	return out.String()
 }
 
-// notOurs names the note (refusal) of the attns that no test built.
-const notOurs = "not ours"
+// noteEnv has the stand-in for an attn that no test built (hideYourAttn) note what it was
+// asked under the test that asked, though that is over by then, as with a late hook: the
+// next test isn't failed for it, but the whole run is (TestMain). So it is for what is
+// asked without the variable.
+const noteEnv = "ATTN_E2E_NOTE"
+
+func noteOf(test string) string {
+	return filepath.Join(refusals, strings.ReplaceAll(test, "/", "_"))
+}
+
+// ownRefusals gives a test that reads the notes, or makes some, a folder of its own for
+// them, so that it reads and drops no other test's.
+func ownRefusals(t *testing.T) {
+	t.Helper()
+	all := refusals
+	refusals = t.TempDir()
+	t.Cleanup(func() { refusals = all })
+}
 
 // hideYourAttn has PATH find no attn but one that a test puts there first. A folder that
 // holds one, as Homebrew's may, gives way to one in dir of links to all else in it, with
 // a stand-in for that attn, which runs nothing and notes what it was asked: by that the
-// test fails that asked (goBuild), or the whole run (TestMain).
+// test fails that asked (goBuild), or the whole run (TestMain). Where none is installed,
+// a stand-in comes last, so that a test that would run yours fails there too.
 func hideYourAttn(dir string) error {
-	folders := filepath.SplitList(os.Getenv("PATH"))
+	folders, hidden := filepath.SplitList(os.Getenv("PATH")), false
 	for i, from := range folders {
 		yours, to := filepath.Join(from, "attn"), filepath.Join(dir, strconv.Itoa(i))
 		if _, err := os.Stat(yours); err != nil {
 			continue
 		}
 		entries, err := os.ReadDir(from)
-		err = errors.Join(err, os.MkdirAll(to, 0o700))
+		err = errors.Join(err, standIn(to, yours))
 		for _, e := range entries {
 			if !strings.EqualFold(e.Name(), "attn") {
 				err = errors.Join(err, os.Symlink(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())))
 			}
 		}
-		why := "a test would have run " + yours + ", not its own: put its attn's folder first on its PATH"
-		script := fmt.Sprintf("#!/bin/sh\necho \"attn $*:\" %s >> %s\nexit 97\n", shellQuote(why), shellQuote(refusedNote(notOurs)))
-		if err := errors.Join(err, os.WriteFile(filepath.Join(to, "attn"), []byte(script), 0o700)); err != nil {
+		if err != nil {
 			return err
 		}
-		folders[i] = to
+		folders[i], hidden = to, true
+	}
+	if !hidden {
+		last := filepath.Join(dir, "last")
+		if err := standIn(last, "the attn on your PATH, had you one"); err != nil {
+			return err
+		}
+		folders = append(folders, last)
 	}
 	return os.Setenv("PATH", strings.Join(folders, string(filepath.ListSeparator)))
 }
 
-// The attn that you have installed is run by no test. With none, PATH stays.
+// standIn puts a stand-in for yours, an attn that no test built, in dir, a new folder.
+func standIn(dir, yours string) error {
+	why := "a test would have run " + yours + ", not its own: put its attn's folder first on its PATH"
+	script := fmt.Sprintf("#!/bin/sh\nnote=${%s:-%s}\necho \"${note##*/}: attn $*:\" %s >> \"$note\"\nexit 97\n", noteEnv, shellQuote(noteOf("some test")), shellQuote(why))
+	return errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "attn"), []byte(script), 0o700))
+}
+
+// The attn that you have installed is run by no test, and one that would have run it is
+// noted under its own name, on a machine with none too. A test's own, first on its PATH,
+// is run as ever.
 func TestNoTestRunsYourAttn(t *testing.T) {
+	ownRefusals(t)
 	with := t.TempDir()
 	if err := os.WriteFile(filepath.Join(with, "attn"), []byte("#!/bin/sh\necho yours ran\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/usr/bin:/bin", with + ":/usr/bin:/bin"} {
-		t.Setenv("PATH", path)
+	const system = "/usr/bin:/bin"
+	for _, tt := range []struct{ name, path, first, asker, out, noted string }{
+		{name: "yours", path: with + ":" + system, asker: "TestOne", noted: "TestOne: attn status: a test would have run " + with + "/attn, not its own"},
+		{name: "none", path: system, asker: "TestOne", noted: "TestOne: attn status: a test would have run the attn on your PATH, had you one, not its own"},
+		{name: "none, by a test unknown", path: system, noted: "some test: attn status: a test would have run"},
+		{name: "yours, after the test's own", path: with + ":" + system, first: with + ":", asker: "TestOne", out: "yours ran\n"},
+		{name: "none, after the test's own", path: system, first: with + ":", asker: "TestOne", out: "yours ran\n"},
+	} {
+		t.Setenv("PATH", tt.path)
 		err := hideYourAttn(t.TempDir())
-		out, _ := exec.Command("/bin/sh", "-c", "attn status 2>/dev/null").Output()
-		why := refusal(t, notOurs)
-		if hidden := os.Getenv("PATH") != path; err != nil || len(out) != 0 || hidden != strings.HasPrefix(path, with) || hidden != strings.HasPrefix(why, "attn status: a test would have run "+with) {
-			t.Errorf("on %s: %v, PATH %s, printed %q, noted %q", path, err, os.Getenv("PATH"), out, why)
+		cmd := exec.Command("/bin/sh", "-c", "attn status 2>/dev/null")
+		cmd.Env = []string{"PATH=" + tt.first + os.Getenv("PATH")}
+		note := noteOf("some test")
+		if tt.asker != "" {
+			note = noteOf(tt.asker)
+			cmd.Env = append(cmd.Env, noteEnv+"="+note)
+		}
+		out, _ := cmd.Output()
+		why := refusal(t, note)
+		if err != nil || string(out) != tt.out || !strings.HasPrefix(why, tt.noted) || (why == "") != (tt.noted == "") {
+			t.Errorf("%s: %v, printed %q, noted %q; want %q and %q", tt.name, err, out, why, tt.out, tt.noted)
+		}
+		if left := refusedSince(); left != "" {
+			t.Errorf("%s: noted elsewhere too: %q", tt.name, left)
 		}
 	}
 }

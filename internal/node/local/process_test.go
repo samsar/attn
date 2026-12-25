@@ -36,6 +36,8 @@ type fakeProcesses struct {
 	// exists; blinds hides a pid's start once signalled, until it exits.
 	readErrs map[int]error
 	blinds   map[int]bool
+	// empties is how many more times a pid's args read as empty, -1 for always.
+	empties map[int]int
 	// read is the pids whose args or env were read, in order.
 	read []int
 	// moved and clockErr are what ClockMoved returns.
@@ -57,8 +59,21 @@ type signalled struct {
 	sig syscall.Signal
 }
 
+// Args are those that args gives pid, or some program's.
 func (f *fakeProcesses) Args(pid int) ([]string, error) {
-	return f.started(pid, f.args)
+	argv, err := f.started(pid, f.args)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch left := f.empties[pid]; {
+	case err != nil:
+		return nil, err
+	case left != 0:
+		f.empties[pid] = max(left-1, -1)
+		return nil, nil
+	case argv == nil:
+		return []string{"a-program"}, nil
+	}
+	return argv, nil
 }
 
 func (f *fakeProcesses) Env(pid int) ([]string, error) {

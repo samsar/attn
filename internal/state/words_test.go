@@ -641,11 +641,15 @@ func TestLostWithNoConversationInItsOwnWords(t *testing.T) {
 func TestPickingUpAHarnessAttnDoesntKnow(t *testing.T) {
 	v := model.Agent{Harness: pi, SessionID: "s-1", Cwd: "/Users/test/projects/x", Host: "box"}
 	const want = "; to go to its folder, run this in a terminal"
-	if got := endedRefusal(v); got != "its process has ended, and attn can't start pi here"+want+": cd /Users/test/projects/x" {
-		t.Errorf("here: %q", got)
+	if got := endedRefusal(v); got != "its process has ended, and attn can't start pi on box"+want+" there: cd /Users/test/projects/x" {
+		t.Errorf("where a host can't start it: %q", got)
 	}
 	if got := remoteResume(agent{rec: store.Agent{Host: "box"}}, v); got != "it ran on box, which isn't answering now"+want+" on box: cd /Users/test/projects/x" {
 		t.Errorf("on a host: %q", got)
+	}
+	v.Host = model.HostLocal
+	if got := endedRefusal(v); got != "its process has ended, and attn can't start pi here"+want+": cd /Users/test/projects/x" {
+		t.Errorf("here: %q", got)
 	}
 }
 

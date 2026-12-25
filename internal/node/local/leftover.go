@@ -129,7 +129,7 @@ func (n *Node) endsWithRun(p platform.Proc, servers []tree) (bool, error) {
 	if p.Dead || p.PID == os.Getpid() || slices.ContainsFunc(servers, func(t tree) bool { return t.near(p) }) {
 		return false, nil
 	}
-	argv, err := n.procs.Args(p.PID)
+	argv, err := n.argv(p.PID)
 	switch {
 	case errors.Is(err, platform.ErrNoProcess):
 		return false, nil

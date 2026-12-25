@@ -507,8 +507,9 @@ type Run struct {
 	Version string
 	// Args is the subset of the process's start arguments a resume of its
 	// conversation carries, read when the node first saw an interactive run
-	// it doesn't host. ArgsRead says they were read (Args may be empty). A
-	// prompt among them is dropped, never kept.
+	// it doesn't host, or later where they read as empty then. ArgsRead says
+	// they were read (Args may be empty). A prompt among them is dropped,
+	// never kept.
 	Args     []string
 	ArgsRead bool
 	// CantMove is why the node can't move the run into its runtime, by those

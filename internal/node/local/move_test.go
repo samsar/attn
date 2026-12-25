@@ -98,6 +98,39 @@ func TestReadArgs(t *testing.T) {
 	})
 }
 
+// A session whose command line reads as empty, as on Linux one that is starting or
+// ending does, isn't one started with no options: they count as unread, and are asked for
+// again at each look until they can be read, and then no more.
+func TestReadArgsAsksAgainForEmptyOnes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.UnixMicro(1_700_000_000_000_000)
+		mine := yours(4242, began)
+		procs := &fakeProcesses{
+			procs:   []platform.Proc{{PID: 4242, Start: began}},
+			args:    map[int][]string{4242: {"claude", "--model", "opus"}},
+			empties: map[int]int{4242: 2},
+		}
+		n := startWith(t, &fakeObserver{runs: []node.Run{mine}}, Options{Processes: procs})
+		for look := 1; look <= 2; look++ {
+			if args, read := runArgsOf(t, n, mine.Key); read || args != nil {
+				t.Errorf("look %d, which found none: %q, read %t; want nothing read", look, args, read)
+			}
+			time.Sleep(idleInterval)
+			synctest.Wait()
+		}
+		for look := 3; look <= 4; look++ {
+			if args, read := runArgsOf(t, n, mine.Key); !read || !slices.Equal(args, []string{"--model", "opus"}) {
+				t.Errorf("look %d: %q, read %t; want its options", look, args, read)
+			}
+			time.Sleep(idleInterval)
+			synctest.Wait()
+		}
+		if got := procs.readPIDs(); len(got) != 3 {
+			t.Errorf("read %d times, want 3", len(got))
+		}
+	})
+}
+
 // picky is a harness that says why each of its sessions can't be moved.
 type picky struct{ *fakeObserver }
 

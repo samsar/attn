@@ -196,6 +196,40 @@ func TestAHangupLeavesNothingRunning(t *testing.T) {
 	}
 }
 
+// On Linux a process that is starting or ending reads as one with no command line, and
+// so does one whose first thread has ended while others run, for good. That is no reason
+// to end it: it can be a server that sessions share. One that is starting is read again,
+// and one that stays so is left alone, with what it began, and named in the log, unless
+// it was read before as the run's.
+func TestAHangupLeavesAloneWhatReadsAsEmpty(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := startHungRun(t, "", &fakeProcesses{
+			procs: []platform.Proc{ // with pids that no process has: this one's own is passed over
+				{PID: 9000050, PPID: hungProgram, Start: hungBegan},
+				{PID: 9000051, PPID: hungProgram, Start: hungBegan},
+				{PID: 9000060, PPID: hungProgram, Start: hungBegan},
+				{PID: 9000061, PPID: 9000060, Start: hungBegan},
+				{PID: 9000070, PPID: hungProgram, Start: hungBegan},
+				{PID: 9000071, PPID: 9000070, Start: hungBegan},
+			},
+			args:    map[int][]string{9000060: {"server", "--shared"}},
+			empties: map[int]int{9000050: 1, 9000060: 1, 9000070: -1},
+		})
+		hungUp := f.rt.hungUp
+		f.rt.hungUp = func() {
+			f.procs.mu.Lock()
+			f.procs.empties[9000051] = -1
+			f.procs.mu.Unlock()
+			hungUp()
+		}
+		f.stop(t)
+		f.signalled(t, map[int][]syscall.Signal{9000050: {syscall.SIGTERM}, 9000051: {syscall.SIGTERM}})
+		if out := f.logs.String(); !strings.Contains(out, `which may go on","run":"r-1","pids":[9000070]}`) {
+			t.Errorf("the log:\n%s", out)
+		}
+	})
+}
+
 // A harness that wants to know of what attn ends is told of all that before it is, though
 // the run is another's: of the program and what that began before the hangup, and of what
 // it has begun since before that gets a signal. One that hangs as it is told keeps none
