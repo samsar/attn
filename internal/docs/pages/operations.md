@@ -111,6 +111,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
 | `chief/` | The chief of staff's home: `prompt.md` (attn's, rewritten at each start) and `prompt.local.md` (yours, never written by attn) |
 | `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with memory's view), `mcp.json`, `settings.json`, the errands' prompts. Rewritten at each start |
+| `agy/` | With Antigravity enabled, on a Mac: a home for `agy` of attn's own, which attn asks for your limits in, about 1 MB. Safe to delete while the daemon is stopped |
 | `transcripts/` | attn's copies of transcripts Claude is about to delete, or has: `<session>.jsonl.gz` each (see Transcripts Claude deletes), and `open/`, those being read, expanded |
 | `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
 | `id` | This attn's id, which a host's node follows |
@@ -176,7 +177,7 @@ hosts:
 | `harnesses: codex: enabled:` | `true`, `false` | `false` | Shows the Codex sessions you start on the board (see Codex) |
 | `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
 | `harnesses: antigravity: enabled:` | `true`, `false` | `false` | Shows the Antigravity sessions you start on the board (see Antigravity) |
-| `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn asks for its version, and runs for nothing else. `ATTN_AGY_BIN` wins |
+| `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn asks for its version and, on a Mac, for what is used of your limits. `ATTN_AGY_BIN` wins |
 | `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
@@ -483,7 +484,7 @@ attn shows the Codex sessions you start (0.180 or later) on the board: what each
 
 ## Antigravity
 
-attn shows the sessions of Antigravity's CLI, `agy`, that you start on the board: what each is doing and when it needs you. It doesn't start, resume, end or reply to them yet, or show their transcript, tokens or limits, and it shows none on a host.
+attn shows the sessions of Antigravity's CLI, `agy`, that you start on the board: what each is doing and when it needs you. It doesn't start, resume, end or reply to them yet, or show their transcript or tokens, and it shows none on a host. On a Mac, your Antigravity limits are beside Claude's at the top of the board and in `attn usage`.
 
 1. Add `harnesses: antigravity: enabled: true` to `config.yaml`.
 2. Run `attn daemon restart`.
@@ -497,11 +498,13 @@ To turn it off, mark its agents done first, or they stay on the board as `unknow
 - **attn can still get two agys on one conversation wrong:** it can miss that the first one waits for you, or show an approval on the wrong one, once attn has restarted (an upgrade does), or if the second came and went between two of its looks, was there more than an hour before attn learned of it, or keeps a log attn can't read whole. Where it can't read the second one's log, a short visit can also go unnoticed for good, and a second agy that waits for you could read as done. One agy window per conversation is never affected. Antigravity stays off by default until this is fixed.
 - **A subagent that agy never says is over** keeps its agent at work, so the board never says that the agent's turn is done; an approval or a question still shows. Ending or resuming that agy clears it.
 - **Picking one up:** `u` on an ended one shows the command that resumes it, `agy --conversation <id>`; the same agent goes on.
-- **What attn writes:** nothing of its own in `~/.gemini`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
-- **What attn reads of `~/.gemini`:** the conversations' databases, read-only, the names of the lock files, the version, and which conversations each running agy's log names. It reads a step whole, and keeps its kind, status, times and tool's name. Never your sign-in.
+- **Your limits,** on a Mac: what `agy usage --json` says is used of them, asked every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts. agy asks Google, and no model. The top shows the Gemini models' limits; `attn usage` has the other models' too. They are those of the account agy is signed in to through the Keychain. attn doesn't ask on Linux yet, nor where agy keeps its sign-in in a file, nor an agy before 1.6.4, and `attn usage` says so.
+- **When attn stops asking for your limits:** macOS may ask you to let agy read the Keychain. attn can't see that: agy only fails, or takes long. So that it doesn't come back every 10 minutes, attn then asks nothing more by itself for 6 hours. The numbers it had stay, with their age, and `attn usage` says why. `attn usage --refresh` asks at once, and gives you 45 s to answer macOS, or less, but 15 s at the least, where agy was slow to say its version first. Half a minute after that, run it once more: only an answer in under 7 s ends the 6 hours early.
+- **What attn writes:** nothing of its own in `~/.gemini`. An agy that starts tidies the list of conversations in its home, so attn asks for your limits in one of its own, `~/.attn/agy`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
+- **What attn reads of `~/.gemini`:** the conversations' databases, read-only, the names of the lock files, the version, and which conversations each running agy's log names. It reads a step whole, and keeps its kind, status, times and tool's name. Of your sign-in, only whether it is kept in a file, never what is in it.
 - **When agy updates itself** to a version that keeps its records another way, its agents show as `unknown`, and `attn doctor` says what differs.
-- **What attn runs:** `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, and by the daemon once for each `agy` file, or every 10 minutes while one doesn't say.
-- **Under launchd,** the daemon may not find `agy` on its PATH: set `harnesses: antigravity: path:`, or attn can't tell which version is installed.
+- **What attn runs:** `agy --version`, in a throwaway home with agy's updates off: at each `attn doctor`, for 3 s at most, and by the daemon once for each `agy` file, for 20 s at most, or again while one doesn't say: every 10 minutes, and sooner at first where it only took too long. An agy that is asked as the daemon stops ends with it, but that home stays: a small folder `attn-agy-…` in your temp directory (`$TMPDIR`), with nothing of yours in it, which you can delete. On a Mac, `agy usage --json` too, for your limits, in `~/.attn/agy` and with updates off.
+- **Under launchd,** the daemon may not find `agy` on its PATH: set `harnesses: antigravity: path:`, or attn can't tell which version is installed, nor ask for your limits.
 
 ## The chief of staff
 
@@ -656,7 +659,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `codex app-server`,** with Codex enabled, to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most. That starts no session and no daemon.
 
-**It runs `agy --version`,** with Antigravity enabled, and nothing else of agy's (see Antigravity).
+**It runs `agy --version`,** with Antigravity enabled, and, on a Mac, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
 
 **Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
@@ -673,7 +676,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 | `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | unset | Claude's own. When your login shell sets it, a restart waits that long for the old Claude to exit, plus 10 s |
 | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | `~/.local/share/opencode/opencode.db`, `~/.config/opencode` | OpenCode's own: where attn reads its database and writes its plugin |
 | `CODEX_HOME` | `~/.codex` | Codex's own: where attn reads its sessions and puts its hooks |
-| `ATTN_AGY_BIN` | `harnesses: antigravity: path:`, else `agy` on PATH | The Antigravity CLI attn asks for its version, and runs for nothing else |
+| `ATTN_AGY_BIN` | `harnesses: antigravity: path:`, else `agy` on PATH | The Antigravity CLI attn asks for its version and, on a Mac, for your limits |
 | `ATTN_INTERNAL` | unset | Set to `1` in sessions attn starts for its own work, whose hooks then send nothing |
 | `ATTN_SSH_CONFIG` | unset | A config file attn's ssh reads in place of `~/.ssh/config` |
 
@@ -755,7 +758,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | No errand ran for an agent | Errands are off by default: set `chief: {errands: on}` (or `cards`). With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day (120 while memory's are on). The chief's view says which |
 | The desk never changes shift | Memory's errands are off by default: set `chief: {errands: [memory]}` (or `on`). The chief's view's `shift change` row says what it waits for |
 | A note is refused: `you noted 3 lines this turn` | The chief's cap: 3 a desk turn, 30 a day. `memory holds 100,000 notes`: forget some first |
-| `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account |
+| `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account. `attn usage --refresh` has the harnesses fetch them now |
 | `as of 1h ago` at the top | Nothing refreshed the usage while no board was open. Open the board |
 | `ctx –` on a card | No response yet, a compaction since the last one, or a model attn can't size |
 | `ctx 100%` on a `sonnet[1m]` session | Claude records a 1M window nowhere attn reads, so attn sizes it at 200k |
@@ -801,6 +804,12 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `unknown: it may be waiting for you in its window; …` | Another agy has, or had, its conversation open. Look in its window; attn can tell again from its next reply |
 | `unknown: its steps are written in a way attn doesn't know`, or `unknown: agy keeps it in a way attn doesn't know: …` | A newer agy than this attn knows: `attn doctor` says what differs. Upgrade attn |
 | `attn doesn't start Antigravity yet` | Run `agy` in a terminal: it is on the board |
+| No `antigravity` at the top, `Antigravity has no account with usage limits signed in` in `attn usage` | Sign in with `agy login`, then `attn usage --refresh` |
+| `… so attn stopped asking until …` in `attn usage` | macOS may be waiting for you to let agy read the Keychain: run `attn usage --refresh`, answer it, and run that once more half a minute later, since attn stays stopped after a slow answer. If it still fails, `agy usage` says why in its own words |
+| `attn asks agy 1.6.4 or later for it …` in `attn usage` | Run `agy update` |
+| `Antigravity has reported no usage yet` in `attn usage`, with no reason, or numbers that stay old after an agy update | Open the board, and run `agy` once if it has never run on this Mac. On a busy Mac a new agy can take long to say its version, and attn asks for your limits only once it knows that: it goes on trying by itself. `attn usage --refresh` asks at once, and says why where it can't |
+| `attn can't tell which version …` in `attn usage` | `agy --version` failed, kept taking over 20 s, or gave none that attn reads. Run `attn usage --refresh`, which asks it again. If it says the same, run `agy --version` yourself |
+| `attn's last refresh … failed` for Antigravity in `attn usage`, otherwise | `attn finds no agy …`: set `harnesses: antigravity: path:`, then `attn daemon restart`. `agy can't reach Google`: attn asks again after 10 minutes |
 
 ### Trouble with OpenCode
 
@@ -828,7 +837,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 |---|---|
 | `attn` | attn isn't on your PATH, or another attn comes first there, and Claude's hooks run the one on PATH: link this one there (doctor gives the command) |
 | `hooks` | `✗`: `settings.json` can't be read, or turns every hook off (`disableAllHooks`). `!`: not installed, or some events missing: `attn install hooks` |
-| `harnesses` | The daemon runs other harnesses than `config.yaml` says: `attn daemon restart` (`attn daemon install` under launchd) |
+| `harnesses` | The daemon runs other harnesses than `config.yaml` says: `attn daemon restart` (`attn daemon install` under launchd). `its version unknown` beside Antigravity, still a `✓`: `agy --version` took over 3 s, as on a busy Mac just after an update, or failed. Run `attn doctor` again, and if it still says so, `agy --version` yourself |
 | `claude` | `✗`: claude isn't on your PATH: set `harnesses: claude: path:` or `ATTN_CLAUDE_BIN`. `!`: the path set isn't there, isn't a file or isn't executable: fix it where the line says |
 | `signin` | `✗`: Claude isn't signed in: `claude auth login`. `!`: `claude auth status` failed, didn't answer within 5 s, or said nothing attn reads: run it in a terminal. attn reads only whether Claude is signed in and how |
 | `opencode` | Where OpenCode is on: it isn't on your PATH, isn't OpenCode 2, or has no database of OpenCode 2's yet: upgrade it, or run it once |

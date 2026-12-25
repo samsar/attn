@@ -66,6 +66,9 @@ type agy struct {
 	proc  platform.Proc
 	args  start
 	place locate.Place
+	// away says that it runs in another home (elsewhere) and has held nothing of
+	// this one's.
+	away bool
 
 	// held is what it held open at the last look that worked, begun at heldAt,
 	// zero for none yet; failed counts those since that didn't, and files tells
@@ -146,10 +149,13 @@ func (p *agy) on() []string {
 // session reports whether p is a session of its own in a terminal: a run.
 func (p *agy) session() bool { return p.args.use == useSession && p.place.TTY != "" }
 
-// serves reports whether p is agy's shared server: one with no terminal that
+// serves reports whether p is this home's shared server: one with no terminal that
 // isn't there for one prompt, or that was started as the server and holds
 // conversations.
 func (p *agy) serves() bool {
+	if p.away {
+		return false
+	}
 	switch p.args.use {
 	case useServer:
 		return p.place.TTY == "" || len(p.held.locks) > 0
@@ -176,8 +182,11 @@ const programLooks = 3
 
 // Observe reports the user's agys in terminals as runs. Print sessions and
 // others with no terminal are counted as ignored, but an agy of any kind makes
-// a conversation it opens one that two are on.
+// a conversation it opens one that two are on. ctx is the node's own, and must outlive
+// the look: agy may be asked its version until ctx ends, over many looks.
 func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
+	nodes := ctx // which outlives this look, as its own below doesn't
+	a.node.Store(&nodes)
 	a.observing.Lock()
 	defer a.observing.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, a.cfg.observeLimit)
@@ -193,13 +202,13 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	ended, unread := a.follow(ctx, listed)
 	obs.Skipped = unread
 	a.lookAtAll(ctx)
-	a.meet(unread == 0 && len(a.passing) == 0)
+	a.meet(unread == 0 && !slices.Contains(slices.Collect(maps.Values(a.passing)), true))
 	told := a.readAll(ctx)
 	for _, key := range slices.Sorted(maps.Keys(a.agys)) {
 		p := a.agys[key]
 		switch {
 		case !p.session():
-			if !p.serves() {
+			if !p.serves() && !p.away {
 				obs.Ignored++
 			}
 			continue
@@ -255,19 +264,24 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 			continue
 		}
 		argv, err := a.cfg.ProcArgs(pid)
+		if err == nil && saysVersion(argv) {
+			continue
+		}
+		args := readArgs(argv)
+		away := err == nil && a.elsewhere(ctx, args.home)
 		if err == nil && a.isPassing(ctx, proc, argv, byPID) {
-			passing[key] = true
-			if !a.passing[key] {
+			passing[key] = !away
+			if _, was := a.passing[key]; !was {
 				continue
 			}
 		}
-		p := &agy{key: key, proc: proc, args: readArgs(argv), listed: true}
+		p := &agy{key: key, proc: proc, args: args, away: away, listed: true}
 		if err == nil {
 			p.place, err = a.cfg.Locate(pid)
 		}
 		switch {
 		case errors.Is(err, platform.ErrNoProcess):
-		case err != nil:
+		case err != nil && (!away || args.use == useSession):
 			unread++
 			why, which = err, pid
 		default:
@@ -311,9 +325,43 @@ func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platfo
 	}
 	// It can start itself anew, with other arguments.
 	if argv, err := a.cfg.ProcArgs(p.proc.PID); err == nil && len(argv) > 0 {
+		was := p.args.home
 		p.args = readArgs(argv)
+		p.away = p.away && p.args.home == was
 	}
 	return false
+}
+
+// elsewhere reports whether home, which an agy's command line names, is another
+// than the one attn follows, and shares none of its folders. Such an agy is on
+// no conversation of this one, as attn's own, which it asks for your usage, is on
+// none, unless it is seen to hold one (lookAt). One that can't be told apart isn't
+// another: it, or what agy keeps in it, can be a link to this one.
+func (a *Adapter) elsewhere(ctx context.Context, home string) bool {
+	if home == "" {
+		return false
+	}
+	other, err := looks.Do(ctx, a.reads, "home "+home, func() (bool, error) {
+		for _, dir := range []string{"", stateDir, filepath.Join(stateDir, locksDir), filepath.Join(stateDir, stepsDir)} {
+			its, err := a.cfg.Stat(filepath.Join(home, dir))
+			if dir != "" && errors.Is(err, fs.ErrNotExist) {
+				continue // agy hasn't made it yet, though it can have made the next
+			}
+			if err != nil {
+				return false, err
+			}
+			ours, err := a.cfg.Stat(filepath.Join(a.cfg.Home, dir))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return false, err
+			case os.SameFile(its, ours):
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+	return err == nil && other
 }
 
 // runsAgy reports whether proc is known to run agy: by its name, else by the
@@ -390,7 +438,9 @@ func (a *Adapter) lookAtAll(ctx context.Context) {
 func (a *Adapter) lookAt(ctx context.Context, p *agy) {
 	began, last, was := a.cfg.Now(), p.heldAt, p.held
 	got, err := looks.Do(ctx, a.files, p.key, func() (files, error) { return a.filesOf(p.proc.PID, was.log) })
-	p.files.note(a.cfg.Log, "what an agy holds open", err, "pid", p.proc.PID)
+	if !p.away || p.args.use == useSession { // attn's own can end meanwhile
+		p.files.note(a.cfg.Log, "what an agy holds open", err, "pid", p.proc.PID)
+	}
 	if err != nil {
 		p.failed, p.bare = p.failed+1, false
 		return
@@ -402,6 +452,7 @@ func (a *Adapter) lookAt(ctx context.Context, p *agy) {
 		got.locks, got.open = was.locks, sorted(append(got.open, was.open...))
 	}
 	p.held, p.locked = got, p.locked || len(got.locks) > 0
+	p.away = p.away && len(got.locks) == 0 && len(got.open) == 0
 	switch {
 	case len(got.locks) > 0:
 		p.opened = ""

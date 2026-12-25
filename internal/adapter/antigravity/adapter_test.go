@@ -169,7 +169,7 @@ func TestInstalledVersion(t *testing.T) {
 	if c.Path != path || strings.Join(c.Args, " ") != "--version" || !strings.Contains(env, "AGY_CLI_DISABLE_AUTO_UPDATE=1") || !strings.Contains(env, "HOME="+c.Dir) || c.Dir == "" {
 		t.Errorf("asked by %q %q in %q with\n%s", c.Path, c.Args, c.Dir, env)
 	}
-	if c.Timeout <= 0 || c.WaitDelay <= 0 || c.Timeout+c.WaitDelay > 3*time.Second || c.MaxStdout == 0 {
+	if c.Timeout <= 0 || c.WaitDelay <= 0 || c.Timeout+c.WaitDelay > 21*time.Second || c.MaxStdout == 0 {
 		t.Errorf("asked with no bounds: %v and %v, %d bytes", c.Timeout, c.WaitDelay, c.MaxStdout)
 	}
 	if _, err := os.Stat(c.Dir); !errors.Is(err, os.ErrNotExist) {

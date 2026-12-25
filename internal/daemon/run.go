@@ -227,6 +227,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		Memory:      db,
 		UserHome:    opts.UserHome,
 		Doctor:      api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
+		Usage:       refresherOf(local),
 		Log:         log,
 	})
 
@@ -430,6 +431,15 @@ func harnessesOf(n node.Node) func(id string) (harness.Harness, bool) {
 func terminalsOf(n node.Node) node.Terminals {
 	if t, ok := n.(node.Terminals); ok {
 		return t
+	}
+	return nil
+}
+
+// refresherOf is the local node n as what has its harnesses fetch their usage;
+// nil if n can't.
+func refresherOf(n node.Node) api.UsageRefresher {
+	if r, ok := n.(api.UsageRefresher); ok {
+		return r
 	}
 	return nil
 }

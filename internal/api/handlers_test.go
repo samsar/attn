@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/config"
@@ -940,4 +941,43 @@ func TestUsageServesTheLatest(t *testing.T) {
 	if got := strings.TrimSpace(usage()); got != want {
 		t.Errorf("usage\n%s\nwant\n%s", got, want)
 	}
+}
+
+// refresher answers a refresh of the usage with what fetch says.
+type refresher func(ctx context.Context) []model.UsageFetch
+
+func (r refresher) RefreshUsage(ctx context.Context) []model.UsageFetch { return r(ctx) }
+
+// What came of a refresh is answered as the node has it, once it has; a daemon
+// that stops meanwhile doesn't wait for it.
+func TestRefreshUsage(t *testing.T) {
+	const path = "/v1/usage/refresh"
+	fetches := []model.UsageFetch{{Harness: "claude", Fetched: true}, {Harness: "fake", Error: "no answer"}}
+	f := newFixture(t, func(o *Options) { o.Usage = refresher(func(context.Context) []model.UsageFetch { return fetches }) })
+	if got := decode[model.UsageRefresh](t, f.send(t, http.MethodPost, path, nil, ""), "application/json"); !reflect.DeepEqual(got.Harnesses, fetches) {
+		t.Errorf("answered %+v", got)
+	}
+	f = newFixture(t, nil)
+	if got := f.send(t, http.MethodPost, path, nil, "").Body.String(); strings.TrimSpace(got) != `{"harnesses":[]}` {
+		t.Errorf("with none to refresh: %s", got)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, func(o *Options) {
+			o.Usage = refresher(func(ctx context.Context) []model.UsageFetch {
+				<-ctx.Done()
+				return []model.UsageFetch{{Harness: "claude", Error: ctx.Err().Error()}}
+			})
+		})
+		answered := make(chan model.UsageRefresh, 1)
+		go func() {
+			answered <- decode[model.UsageRefresh](t, f.send(t, http.MethodPost, path, nil, ""), "application/json")
+		}()
+		synctest.Wait()
+		if err := f.srv.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+		if got := <-answered; got.Harnesses[0].Error != "context canceled" {
+			t.Errorf("as the daemon stops: %+v", got)
+		}
+	})
 }

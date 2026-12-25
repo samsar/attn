@@ -340,6 +340,35 @@ type Refreshes interface {
 	RefetchesAfter() time.Duration
 }
 
+// RefreshesNow is a Refreshes harness that spaces its fetches by itself.
+type RefreshesNow interface {
+	// RefreshUsageNow is RefreshUsage at the user's own word: it fetches whatever
+	// came of the last time. One asked for right after that is a TooSoonError.
+	RefreshUsageNow(ctx context.Context) error
+}
+
+// TooSoonError means that a harness wasn't asked to fetch its usage at the user's
+// word, having been asked a moment ago: Err is what came of that, nil for an
+// answer.
+type TooSoonError struct{ Err error }
+
+func (e TooSoonError) Error() string {
+	if e.Err == nil {
+		return "it was asked a moment ago"
+	}
+	return e.Err.Error()
+}
+
+func (e TooSoonError) Unwrap() error { return e.Err }
+
+// UnaskedError is why a harness wasn't asked to fetch its usage, where that is
+// for the user to know: attn shows it as it does a fetch that failed. One that is
+// ErrNotFetched as well is shown only to a user who asked for the fetch.
+type UnaskedError struct{ Why error }
+
+func (e UnaskedError) Error() string { return e.Why.Error() }
+func (e UnaskedError) Unwrap() error { return e.Why }
+
 // ErrNotFetched means that no fetch of a harness's usage was tried: it is too
 // soon after the last, or there is nothing to ask before a sign-in. That is
 // neither a refresh nor a failure of one.

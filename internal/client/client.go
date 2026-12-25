@@ -66,6 +66,9 @@ const (
 	// doctorTimeout bounds Doctor: the daemon runs attn doctor for 12s at
 	// most before it answers.
 	doctorTimeout = 15 * time.Second
+	// usageTimeout bounds RefreshUsage: a harness's fetch has 65s, and one that
+	// already ran as long before it.
+	usageTimeout = 140 * time.Second
 	// responseHeaderTimeout bounds the wait for an answer to begin, including
 	// the watch stream, which has no overall timeout. A starting daemon holds
 	// requests until its first poll (6s at most), so longer silence means a
@@ -462,6 +465,14 @@ func (c *Client) Usage(ctx context.Context) (model.Usage, error) {
 		}
 	}
 	return u, nil
+}
+
+// RefreshUsage has the harnesses fetch their usage now, and says what came of
+// each once all have; the daemon holds it meanwhile.
+func (c *Client) RefreshUsage(ctx context.Context) (model.UsageRefresh, error) {
+	var r model.UsageRefresh
+	err := c.call(ctx, c.held, usageTimeout, http.MethodPost, "/v1/usage/refresh", nil, nil, &r)
+	return r, err
 }
 
 // limitOfWindows is the limit a's FiveHour and SevenDay are windows of, one

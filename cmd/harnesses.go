@@ -46,7 +46,10 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 	}
 	if cfg.Runs(antigravity.ID) {
 		inst := cfg.Install(antigravity.ID, getenv, userHome)
-		hs = append(hs, antigravity.New(antigravity.Config{Bin: inst.Path, Home: inst.Home, UID: os.Getuid(), Log: log}))
+		hs = append(hs, antigravity.New(antigravity.Config{
+			Bin: inst.Path, Home: inst.Home, UID: os.Getuid(),
+			Env: completing(false)(antigravity.ID, adapter.Kinds.Scrub(os.Environ())), UsageHome: h.Agy(), Log: log,
+		}))
 	}
 	return harness.NewRegistry(hs...)
 }

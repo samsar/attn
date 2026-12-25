@@ -420,8 +420,8 @@ func TestEverythingHangs(t *testing.T) {
 	})
 }
 
-// An agy that never says its version is asked once, however long that takes
-// it, and not again at each look.
+// An agy that never says its version holds one look up, for a moment, and none
+// after that, however often it is asked: soon at first, and then ever more seldom.
 func TestAVersionThatHangs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agy")
 	if err := os.WriteFile(path, nil, 0o700); err != nil {
@@ -430,10 +430,13 @@ func TestAVersionThatHangs(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		takes time.Duration
+		// How often it is asked in the first ten minutes, and in three hours after
+		// that at least, when a try begins no sooner than the last has ended.
+		soon, later int64
 	}{
-		{"past its own limit", versionTimeout + versionDrain},
-		{"past the look's", 5 * time.Minute},
-		{"past the time to ask again", versionRetry + 5*time.Minute},
+		{"past its own limit", versionTimeout + versionDrain, 5, 17},
+		{"past the look's", 5 * time.Minute, 2, 12},
+		{"past the time to ask again", versionRetry + 5*time.Minute, 1, 7},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			var asked atomic.Int64
@@ -442,27 +445,29 @@ func TestAVersionThatHangs(t *testing.T) {
 				time.Sleep(tt.takes)
 				return nil, procutil.ErrTimeout
 			}})
-			for began := time.Now(); time.Since(began) < versionRetry-time.Minute; {
-				asks := time.Now()
-				if got := a.InstalledVersion(path); got != "" {
-					t.Errorf("%s: %q", tt.name, got)
+			ctx := t.Context()
+			a.node.Store(&ctx)
+			var held time.Duration
+			looks := func(lasts time.Duration) {
+				for began := time.Now(); time.Since(began) < lasts; time.Sleep(2 * time.Second) {
+					asks := time.Now()
+					if got := a.InstalledVersion(path); got != "" {
+						t.Errorf("%s: %q", tt.name, got)
+					}
+					held += time.Since(asks)
 				}
-				if took := time.Since(asks); took > versionTimeout+versionDrain+lookLimit {
-					t.Errorf("%s: it took %v", tt.name, took)
-				}
-				time.Sleep(2 * time.Second)
 			}
-			if n := asked.Load(); n != 1 {
-				t.Errorf("%s: asked %d times, want once", tt.name, n)
+			looks(10 * time.Minute)
+			soon := asked.Load()
+			if soon != tt.soon {
+				t.Errorf("%s: asked %d times in ten minutes, want %d", tt.name, soon, tt.soon)
 			}
-			time.Sleep(2 * time.Minute)
-			a.InstalledVersion(path)
-			want := int64(2)
-			if tt.takes > versionRetry {
-				want = 1 // the first is still out
+			looks(3 * time.Hour)
+			if n := asked.Load() - soon; n < tt.later || n > int64(3*time.Hour/versionRetry) {
+				t.Errorf("%s: asked %d times in the three hours after, want %d at least", tt.name, n, tt.later)
 			}
-			if n := asked.Load(); n != want {
-				t.Errorf("%s: later asked %d times, want %d", tt.name, n, want)
+			if held != versionWait {
+				t.Errorf("%s: it held the looks up for %v, want %v", tt.name, held, versionWait)
 			}
 			time.Sleep(time.Hour)
 		})
@@ -476,7 +481,7 @@ func TestAnAgyWhoseFileHangs(t *testing.T) {
 		path := filepath.Join(w.home, "agy")
 		w.write(path, "one")
 		w.cfg.Run = func(context.Context, procutil.Cmd) ([]byte, error) {
-			time.Sleep(versionTimeout - time.Millisecond)
+			time.Sleep(commandWait - time.Millisecond)
 			return []byte("1.6.4"), nil
 		}
 		w.restart()

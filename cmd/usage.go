@@ -2,18 +2,22 @@ package cmd
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
 )
 
 func newUsageCmd(d deps) *cobra.Command {
-	var asJSON bool
+	var asJSON, refresh bool
 	cmd := &cobra.Command{
 		Use:   "usage",
 		Short: "Show your usage limits, such as Claude's 5-hour and 7-day windows",
@@ -28,6 +32,16 @@ open, attn has Claude fetch them every 10 minutes (claude -p /usage).
 Codex's come with a ChatGPT plan: those it writes down as its agents work,
 and those it asks OpenAI for when attn has it do so, every 10 minutes at most
 while a board is open (codex app-server).
+Antigravity's are those agy asks Google for, on a Mac: attn has it do so every
+10 minutes at most while a board is open, counted anew once the daemon starts
+(agy usage --json), in a folder of attn's own. Where that fails or is slow,
+macOS may be asking you to let agy read the Keychain, so attn may then ask no
+more for 6 hours. On Linux it doesn't ask for them yet.
+--refresh has the harnesses fetch their limits first, board or none, also
+one attn has stopped asking after a failure. Codex is still asked every 10
+minutes at most. It waits for them, a minute or two at most, says on stderr
+which failed and why, and then exits with status 1. That goes for one attn
+can't ask too, such as Antigravity on Linux.
 --json prints them as the API serves them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -36,22 +50,66 @@ while a board is open (codex app-server).
 			if err != nil {
 				return err
 			}
-			u, err := c.Usage(ctx)
-			if err != nil {
+			var fetched model.UsageRefresh
+			if refresh {
+				if fetched, err = c.RefreshUsage(ctx); err != nil {
+					return refreshError(err)
+				}
+			}
+			if err := showUsage(ctx, c, d, asJSON); err != nil {
 				return err
 			}
-			if asJSON {
-				return printJSON(d.stdout, u)
-			}
-			st, err := c.Status(ctx)
-			if err != nil {
-				return err
-			}
-			return printUsage(d.stdout, u, st, d.now())
+			return unfetched(d.stderr, fetched)
 		},
 	}
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "have the harnesses fetch their limits first")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the usage as JSON")
 	return cmd
+}
+
+// showUsage prints the usage as the daemon has it.
+func showUsage(ctx context.Context, c *client.Client, d deps, asJSON bool) error {
+	u, err := c.Usage(ctx)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(d.stdout, u)
+	}
+	st, err := c.Status(ctx)
+	if err != nil {
+		return err
+	}
+	return printUsage(d.stdout, u, st, d.now())
+}
+
+// unfetched says on w which harnesses fetched no limits, and why; it is an
+// error where one failed to.
+func unfetched(w io.Writer, r model.UsageRefresh) error {
+	var err error
+	for _, f := range r.Harnesses {
+		name := model.HarnessWord(f.Harness)
+		if f.TooSoon {
+			fmt.Fprintf(w, "attn: %s was asked for its limits a moment ago, and isn't again within %.0f s: this is what came of that\n", name, model.UsageAgainAfter.Seconds())
+		}
+		switch {
+		case f.Error != "":
+			fmt.Fprintf(w, "attn: %s's limits weren't fetched: %s\n", name, f.Error)
+			err = exitCode(exitFailure)
+		case f.TooSoon:
+		case !f.Fetched:
+			fmt.Fprintf(w, "attn: %s wasn't asked for its limits: it has none to fetch, or was asked in the last 10 minutes\n", name)
+		}
+	}
+	return err
+}
+
+// refreshError explains a refused refresh; an older daemon has no route for it.
+func refreshError(err error) error {
+	if apiErr, ok := errors.AsType[*client.APIError](err); ok && strings.HasPrefix(apiErr.Problem.Detail, "no route") {
+		return errors.New("the running attn daemon is older than this attn and can't refresh the usage: restart it with attn daemon restart")
+	}
+	return err
 }
 
 // printUsage prints each account's limits: their windows, their age, and why
@@ -143,7 +201,10 @@ func whyNone(name string, src model.UsageSource, now time.Time) string {
 	case model.UsageOtherAccount:
 		why = "the usage " + name + " holds is another account's"
 	case model.UsageNoAccount:
-		return name + " has no account with usage limits signed in"
+		why = name + " has no account with usage limits signed in"
+		if src.FetchedAt.IsZero() {
+			return why // a file says so, whatever came of a refresh before
+		}
 	default:
 		why = "the daemon hasn't read " + name + "'s usage yet"
 		if src.Error != "" {

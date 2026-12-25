@@ -22,7 +22,7 @@ attn is a local tool. Its security boundary is your user account, and it does no
 
 attn has no account, no telemetry and no server. It can send data elsewhere only through:
 
-- the agent CLIs themselves, as they would without attn;
+- the agent CLIs themselves, as they would without attn, and when attn has one ask its own provider how much of your usage limits is used;
 - the chief of staff's errands, card errands and memory's (its compactor and the desk's handoff), which run only when `chief: errands:` turns them on (`on`, `cards`, `memory`, or both; `chief: off` disables the desk and them); and
 - a `hosts:` command you configure.
 

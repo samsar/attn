@@ -2292,6 +2292,26 @@ paths:
                 $ref: "#/components/schemas/Usage"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/usage/refresh:
+    post:
+      operationId: refreshUsage
+      summary: Have your harnesses fetch your usage limits now
+      description: |
+        Has each harness on this Mac that can fetch its limits do so,
+        whether or not a board is open, and answers once all have, up to
+        two minutes later; then `/v1/usage` has what they brought. One that
+        is fetching already isn't asked twice: this waits for it. One attn
+        had stopped asking after a failure is asked again; Codex isn't
+        within 10 minutes of the last time.
+      responses:
+        "200":
+          description: What came of each.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageRefresh"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/hosts:
     get:
       operationId: hosts
@@ -5303,6 +5323,31 @@ components:
           type: string
           format: date-time
           description: When the harness fetched this number, which is how old it is.
+    UsageRefresh:
+      type: object
+      required: [harnesses]
+      properties:
+        harnesses:
+          type: array
+          description: Each harness that can fetch its limits, in the order the daemon runs them.
+          items:
+            $ref: "#/components/schemas/UsageFetch"
+    UsageFetch:
+      type: object
+      required: [harness, fetched]
+      properties:
+        harness:
+          type: string
+          description: The harness's id (`claude`).
+        fetched:
+          type: boolean
+          description: Whether it fetched its limits. Without an `error` or `too_soon`, one that didn't had none to fetch, or spaces its fetches by itself (Codex, every 10 minutes at most).
+        too_soon:
+          type: boolean
+          description: It was asked a moment ago, and isn't asked again so soon; `/v1/usage` has what that brought, or `error` is why it failed.
+        error:
+          type: string
+          description: Why it couldn't, in attn's words.
     AccountUsage:
       type: object
       required: [harness, config_dir, limits]
@@ -6585,7 +6630,7 @@ components:
         fetched_at:
           type: string
           format: date-time
-          description: When the harness fetched the usage it holds, whether or not its windows have reset since; absent unless cached.
+          description: When the harness fetched the usage it holds, whether or not its windows have reset since, or answered that no account is signed in; absent unless `cache` is `cached`, or `no_account` by such an answer.
         error:
           type: string
           description: Why the last read failed; absent once one works. cache and fetched_at are the read's before.

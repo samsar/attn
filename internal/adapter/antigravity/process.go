@@ -39,10 +39,12 @@ const (
 
 // start is what an agy's command line says of how it began: what for, the
 // conversation it was told to open, whether to go on with the last one
-// (goesOn), and whether on the shared server.
+// (goesOn), and whether on the shared server. home is the one it names, "" where
+// it names none plainly.
 type start struct {
 	use          use
 	conversation string
+	home         string
 	goesOn       bool
 	onServer     bool
 }
@@ -69,6 +71,8 @@ var conversationID = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z-]{0,127}$`)
 // readArgs reads argv, an agy's command line, as agy does.
 func readArgs(argv []string) start {
 	var s start
+	homes := 0
+	lacks := false // the option before has no value, which this one may be
 	for i := 1; i < len(argv); i++ {
 		a := argv[i]
 		if a == "--" {
@@ -85,9 +89,14 @@ func readArgs(argv []string) start {
 			break
 		}
 		name, value, inline := strings.Cut(a, "=")
-		if !inline && slices.Contains(valued, name) && i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
-			i++
-			value = argv[i]
+		lacked := lacks
+		if lacks = false; !inline && slices.Contains(valued, name) {
+			if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
+				i++
+				value = argv[i]
+			} else {
+				lacks = true
+			}
 		}
 		switch name {
 		case "-p", "--print", "--prompt":
@@ -100,12 +109,24 @@ func readArgs(argv []string) start {
 			s.goesOn = true
 		case "--server":
 			s.onServer = true
+		case "--gemini_dir":
+			homes++
+			if !lacked {
+				s.home = value
+			}
 		case "--help", "-h", "--version":
 			s.use = useOther // not -v, which agy's help doesn't have: it may be another option's
 		}
 	}
+	if homes != 1 || !filepath.IsAbs(s.home) {
+		s.home = ""
+	}
 	return s
 }
+
+// saysVersion reports whether argv is an agy that only says its version, as attn has
+// it do. It is on no conversation, so no other agy is in doubt once it has gone.
+func saysVersion(argv []string) bool { return len(argv) == 2 && argv[1] == "--version" }
 
 // Matches reports whether argv is an agy with a session of its own in a
 // terminal: not a subcommand, a print session or the shared server. An agy

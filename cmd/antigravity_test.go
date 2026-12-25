@@ -3,15 +3,19 @@ package cmd
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/antigravity"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/hook"
@@ -66,6 +70,57 @@ func TestNoPluginForAntigravityYet(t *testing.T) {
 	}
 	if !slices.Equal(there, []string{agyHome, filepath.Join(agyHome, "antigravity-cli")}) {
 		t.Errorf("agy's home holds %q", there)
+	}
+}
+
+// The daemon has agy asked for your limits in a home of attn's own, in the daemon's
+// environment without what ties a process to a session: a daemon can be started by
+// hand in an agy.
+func TestHowAgyIsAskedForYourLimits(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("attn asks on a Mac alone")
+	}
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "planted")
+	t.Setenv("OF_YOURS", "kept")
+	dir, userHome := t.TempDir(), t.TempDir()
+	h := home.Home{Path: filepath.Join(dir, "attn")}
+	agy, asked := filepath.Join(dir, "agy"), filepath.Join(dir, "asked")
+	ran := filepath.Join(userHome, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	if err := os.MkdirAll(filepath.Dir(ran), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		ran: "",
+		agy: "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.6.4 && exit\n{ echo \"$*\"; env; } > '" + asked + `'
+echo '{"status":"SUCCESS","command":{"data":{"groups":[]}}}'
+`,
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Harnesses{Set: map[string]config.HarnessSetting{antigravity.ID: {Enabled: true, Path: agy}}}
+	a, ok := daemonHarnesses(cfg, func(string) string { return "" }, h, userHome, slog.New(slog.DiscardHandler)).Get(antigravity.ID)
+	if !ok {
+		t.Fatal("no antigravity")
+	}
+	if err := a.(harness.Refreshes).RefreshUsage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, env, _ := strings.Cut(string(b), "\n")
+	if want := "--gemini_dir=" + h.Agy() + " --log-file=/dev/null usage --json"; args != want {
+		t.Errorf("asked with %s, want %s", args, want)
+	}
+	// It isn't shown: it is that of whoever runs the test.
+	if !strings.Contains(env, "OF_YOURS=kept\n") {
+		t.Error("asked without the daemon's environment")
+	}
+	if strings.Contains(env, "planted") {
+		t.Error("asked with a session's token")
 	}
 }
 
@@ -268,6 +323,48 @@ func TestDoctorOnAntigravity(t *testing.T) {
 			}
 			if want := []string{"antigravity " + tt.agy, "antigravity-hooks " + tt.hooks}; !slices.Equal(got, want) {
 				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}
+
+// Doctor says so where agy is there but doesn't say its version, asking it once, and
+// nothing of a version where there is no agy to ask.
+func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
+	const unknown = "antigravity (Antigravity, its version unknown: agy --version took too long or failed)"
+	for _, tt := range []struct {
+		name, agy string // agy is what the one on PATH does, "" where there is none
+		asked     int
+		want      string
+	}{
+		{"it fails", "exit 1", 1, unknown},
+		{"it says something else", "echo hello", 1, unknown},
+		{"none", "", 0, "antigravity (Antigravity)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, agyHome := agyCLI(t, "1.6.4")
+			ran := filepath.Join(agyHome, "ran")
+			if err := os.WriteFile(c.onPath["agy"], []byte("#!/bin/sh\necho x >> '"+ran+"'\n"+tt.agy+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tt.agy == "" {
+				delete(c.onPath, "agy")
+			}
+			c.run("doctor")
+			b, err := os.ReadFile(ran)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(b), "x"); n != tt.asked {
+				t.Errorf("doctor ran agy %d times, want %d", n, tt.asked)
+			}
+			for line := range strings.Lines(c.stdout.String()) {
+				if strings.Contains(line, " harnesses ") && (!strings.HasPrefix(line, "✓") || !strings.HasSuffix(line, "; "+tt.want+"\n")) {
+					t.Errorf("it says %q, want it to end in %q", line, tt.want)
+				}
+			}
+			if !strings.Contains(c.stdout.String(), tt.want) {
+				t.Errorf("it says\n%s", c.stdout.String())
 			}
 		})
 	}

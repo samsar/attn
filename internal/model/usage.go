@@ -111,9 +111,29 @@ type UsageWindow struct {
 // a board is open.
 const UsageRefreshEvery = 10 * time.Minute
 
+// UsageAgainAfter is the least time between a harness's last fetch and one at the
+// user's word, for a harness that says TooSoon.
+const UsageAgainAfter = 30 * time.Second
+
 // Usage is GET /v1/usage.
 type Usage struct {
 	Accounts []AccountUsage `json:"accounts"`
+}
+
+// UsageRefresh is POST /v1/usage/refresh: what came of having each harness that
+// can fetch its usage do so.
+type UsageRefresh struct {
+	Harnesses []UsageFetch `json:"harnesses"`
+}
+
+// UsageFetch is one harness's part in a UsageRefresh. One that neither fetched
+// nor failed had nothing to fetch, or spaces its fetches by itself. TooSoon says
+// that it was asked a moment ago, and not again: Error is what came of that.
+type UsageFetch struct {
+	Harness string `json:"harness"`
+	Fetched bool   `json:"fetched"`
+	TooSoon bool   `json:"too_soon,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // AccountUsage is one account's usage limits (an account being a harness's
@@ -188,7 +208,8 @@ type UsageSource struct {
 	// Cache is what the harness held at the last successful read.
 	Cache UsageCacheState `json:"cache,omitempty"`
 	// FetchedAt is when the harness fetched the usage held, even if its
-	// windows have reset since; absent unless Cache is cached.
+	// windows have reset since, or was told that no account is signed in; absent
+	// unless Cache is cached, or no_account by such an answer.
 	FetchedAt time.Time `json:"fetched_at,omitzero"`
 	// Error is why the last read failed; Cache and FetchedAt are then from
 	// the read before.

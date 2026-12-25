@@ -78,8 +78,9 @@ func (f *fetcher) RefetchesAfter() time.Duration { return f.refetches }
 func (f *fetcher) RefreshUsage(ctx context.Context) error {
 	f.usageMu.Lock()
 	f.fetches = append(f.fetches, time.Now())
+	fetch := f.fetch
 	f.usageMu.Unlock()
-	return f.fetch(ctx)
+	return fetch(ctx)
 }
 
 func (f *fetcher) count() int {
@@ -502,10 +503,13 @@ func TestRefreshDueByReset(t *testing.T) {
 		{"reset, the harness still answering from its record", now, time.Time{}, false, 4 * time.Minute, false},
 		{"reset, the harness past that", now, time.Time{}, false, 3 * time.Minute, true},
 	} {
-		m := &meter{refreshes: &fetcher{refetches: tt.refetches}, source: model.UsageSource{File: "usage.json"}, refreshStarted: tt.started, refreshing: tt.running, usage: harness.Usage{
+		m := &meter{refreshes: &fetcher{refetches: tt.refetches}, source: model.UsageSource{File: "usage.json"}, refreshStarted: tt.started, usage: harness.Usage{
 			State: model.UsageCached, FetchedAt: now.Add(-3 * time.Minute),
 			Limits: []model.UsageLimit{{Windows: []model.LimitWindow{{Slot: "a"}}}, {Windows: []model.LimitWindow{{Slot: "b", Minutes: 300, ResetsAt: tt.resets}}}},
 		}}
+		if tt.running {
+			m.refreshing = &refresh{}
+		}
 		if got := m.refreshDue(now); got != tt.due {
 			t.Errorf("%s: due %v, want %v", tt.name, got, tt.due)
 		}

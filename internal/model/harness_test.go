@@ -168,6 +168,9 @@ func TestAntigravitysWords(t *testing.T) {
 		{"what opens one no terminal shows", w.OpensUnshown(a).Command, ""},
 		{"why it can't be replied to", w.WhyNoReply("Antigravity"), "attn doesn't reply to Antigravity agents yet: reply in its own window"},
 		{"what to install", model.InstallWords(model.HarnessAntigravity), "install Antigravity's CLI (https://antigravity.google/cli)"},
+		{"of its usage samples", strings.Join(w.UsageNotes, " "),
+			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked. " +
+				"One account: the Antigravity home attn follows, whoever is signed in there."},
 		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
 	} {
 		if tt.got != tt.want {

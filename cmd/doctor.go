@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/client"
@@ -550,7 +551,12 @@ func checkHarnesses(ctx context.Context, d deps, h home.Home, userHome string, c
 		if !ok {
 			continue
 		}
-		part := inst.ID + " (" + strings.TrimSpace(hh.Name()+" "+installedVersion(d, hh, inst)) + ")"
+		version, found := installedVersion(d, hh, inst)
+		name := strings.TrimSpace(hh.Name() + " " + version)
+		if inst.ID == antigravity.ID && found && version == "" {
+			name += ", its version unknown: agy --version took too long or failed"
+		}
+		part := inst.ID + " (" + name + ")"
 		if inst.ID == cfg.TheDefault() {
 			part += ", the default (" + from + ")"
 		}
@@ -572,21 +578,21 @@ func checkHarnesses(ctx context.Context, d deps, h home.Home, userHome string, c
 }
 
 // installedVersion is the version of harness h's install at inst, "" when
-// it can't tell or finds none.
-func installedVersion(d deps, h harness.Harness, inst config.Install) string {
+// it can't tell or finds none, and whether there was one to ask.
+func installedVersion(d deps, h harness.Harness, inst config.Install) (version string, found bool) {
 	v, ok := h.(harness.Versioned)
 	if !ok {
-		return ""
+		return "", false
 	}
 	path := inst.Path
 	if path == "" {
-		found, err := d.lookPath(inst.Command)
+		onPath, err := d.lookPath(inst.Command)
 		if err != nil {
-			return ""
+			return "", false
 		}
-		path = found
+		path = onPath
 	}
-	return v.InstalledVersion(path)
+	return v.InstalledVersion(path), cantRun(path) == ""
 }
 
 // daemonDiffers lists how the running harnesses differ from config.yaml,

@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -366,8 +368,8 @@ func filesIn(t *testing.T, root string) []string {
 
 // Only enabled: true turns Antigravity on. Without it nothing attn says speaks of
 // agy, though one waits for you and ATTN_AGY_BIN names it: not the board, status,
-// doctor or the log. attn runs no agy, and changes nothing in its home; nor does
-// attn install hooks.
+// doctor, usage or the log. attn runs no agy, also not for your limits, and changes
+// nothing in its home; nor does attn install hooks.
 func TestAntigravityOff(t *testing.T) {
 	a := agySetup(t)
 	dir := t.TempDir()
@@ -402,7 +404,7 @@ func TestAntigravityOff(t *testing.T) {
 		restart(t, a.bin, a.env)
 		watching(t, client.New(a.attnHome.Socket()))
 		time.Sleep(5 * time.Second) // two looks with a board open
-		for _, args := range [][]string{{"install", "hooks"}, {"agents", "--plain"}, {"status"}, {"status", "--json"}, {"doctor"}} {
+		for _, args := range [][]string{{"install", "hooks"}, {"agents", "--plain"}, {"status"}, {"status", "--json"}, {"doctor"}, {"usage", "--refresh"}, {"usage", "--json"}} {
 			out, _ := attn(t, a.bin, a.env, args...)
 			silent(fmt.Sprintf("with %q, attn %s", file, strings.Join(args, " ")), out)
 		}
@@ -419,6 +421,430 @@ func TestAntigravityOff(t *testing.T) {
 	if runs, err := os.ReadFile(asked); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("attn ran agy: %q (%v)", runs, err)
 	}
+	if _, err := os.Stat(a.attnHome.Agy()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("attn made a home of its own for agy: %v", err)
+	}
+}
+
+// asked is each time an agy was asked for the usage.
+func (a agyTest) asked(t *testing.T) (all []agyQuestion) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(a.home, agyAsked))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(b)) {
+		if !strings.HasSuffix(line, "\n") {
+			break // it is being written
+		}
+		var q agyQuestion
+		if err := json.Unmarshal([]byte(line), &q); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, q)
+	}
+	return all
+}
+
+// While attn's own agy is asked, there is one agy more on this Mac, which is nobody's
+// agent: the board, attn status, attn doctor and the log know of yours alone, and
+// count none that they left out or couldn't see.
+func TestAntigravityUsageWhileItIsAsked(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("attn asks on a Mac alone")
+	}
+	a := agySetup(t)
+	one, send := a.start(t, "one", nil)
+	send("prompt e2e task")
+	holds := filepath.Join(a.home, agyHolds)
+	if err := os.WriteFile(holds, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.turnOn(t)
+	waitUntil(t, "agy to be asked", func() bool { return len(a.asked(t)) == 1 })
+	q, began := a.asked(t)[0], time.Now()
+	waitUntil(t, "two looks meanwhile", func() bool { return a.status(t).Poll.LastSuccessAt.After(began.Add(2 * time.Second)) })
+
+	var board model.Board
+	out, code := attn(t, a.bin, a.env, "agents", "--json")
+	if err := json.Unmarshal([]byte(out), &board); err != nil || code != 0 {
+		t.Fatalf("attn agents --json: exit %d, %v\n%s", code, err, out)
+	}
+	var pids []int
+	for _, col := range board.Columns {
+		for _, r := range col.Rows {
+			pids = append(pids, r.PID)
+		}
+	}
+	if !slices.Equal(pids, []int{one.Process.Pid}) {
+		t.Errorf("attn agents --json has the agents of %d, want %d alone; attn's own is %d", pids, one.Process.Pid, q.PID)
+	}
+	var st model.Status
+	out, code = attn(t, a.bin, a.env, "status", "--json")
+	if err := json.Unmarshal([]byte(out), &st); err != nil || code != 0 {
+		t.Fatalf("attn status --json: exit %d, %v\n%s", code, err, out)
+	}
+	i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == model.HarnessAntigravity })
+	if i < 0 {
+		t.Fatalf("attn status --json knows no Antigravity:\n%s", out)
+	}
+	if p := st.Harnesses[i].Poll; p.IgnoredEntries != 0 || p.SkippedEntries != 0 || p.LastError != "" {
+		t.Errorf("attn status --json: %d ignored, %d skipped, %q", p.IgnoredEntries, p.SkippedEntries, p.LastError)
+	}
+	out, _ = attn(t, a.bin, a.env, "doctor")
+	if !regexp.MustCompile(`(?m)^✓ antigravity +` + regexp.QuoteMeta(a.agy) + ` \(ATTN_AGY_BIN\); attn reads its conversations in ` + regexp.QuoteMeta(a.gemini())).MatchString(out) {
+		t.Errorf("attn doctor:\n%s", out)
+	}
+	if err := syscall.Kill(q.PID, 0); err != nil {
+		t.Fatalf("attn's own agy was gone before all that was looked at: %v", err)
+	}
+	if err := os.Remove(holds); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "its answer", func() bool { return a.status(t).Usage != nil && a.status(t).Usage.Cache == model.UsageCached })
+
+	stopDaemon(t, a.bin, a.env, a.attnHome, daemonPID(t, a.attnHome))
+	log, err := os.ReadFile(a.attnHome.DaemonLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named := regexp.MustCompile(fmt.Sprintf(`.*("pid":%d\b|can't look at).*`, q.PID)).FindString(string(log)); named != "" {
+		t.Errorf("the log names attn's own agy, %d: %s", q.PID, named)
+	}
+	checkLog(t, a.attnHome, []string{"planted"})
+}
+
+// An agy that takes its time to say its version the first time it runs, as after an
+// update on a busy Mac, is known for what it is a moment later all the same: attn
+// shows its version, and asks it for your limits, by itself or at your word.
+func TestAntigravityVersionThatIsSlow(t *testing.T) {
+	const numbers = `(?s)Gemini Models\n5h\s+50% used .+Claude and GPT models\n`
+	for _, yours := range []bool{false, true} {
+		t.Run(fmt.Sprintf("at your word %t", yours), func(t *testing.T) {
+			a := agySetup(t)
+			a.env = append(a.env, refreshesEnv+"="+filepath.Join(t.TempDir(), "refreshes"))
+			slow := filepath.Join(filepath.Dir(a.agy), agySlow)
+			if err := os.WriteFile(slow, []byte("3s"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			one, send := a.start(t, "one", nil)
+			send("prompt e2e task")
+			a.turnOn(t)
+			if yours && runtime.GOOS == "darwin" {
+				if out, code := attn(t, a.bin, a.env, "usage", "--refresh"); code != 0 || !regexp.MustCompile(numbers).MatchString(out) {
+					t.Errorf("attn usage --refresh: exit %d\n%s", code, out)
+				}
+			}
+			waitUntil(t, "its version", func() bool { return a.status(t).Version == agyVersion })
+			if _, err := os.Stat(slow); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("it wasn't slow: %v", err)
+			}
+			a.await(t, "its first turn", one, isRunning)
+			if runtime.GOOS == "darwin" {
+				waitUntil(t, "its limits", func() bool {
+					out, _ := attn(t, a.bin, a.env, "usage")
+					return regexp.MustCompile(numbers).MatchString(out)
+				})
+				if n := len(a.asked(t)); n != 1 {
+					t.Errorf("asked for them %d times, want once", n)
+				}
+			}
+		})
+	}
+}
+
+// running is the pid that a fake wrote to file as it began, 0 where there is none or it
+// has ended.
+func running(t *testing.T, file string) int {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		return 0 // not written yet
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		return pid
+	}
+	if err := os.Remove(file); err != nil { // the pid may be another's from now on
+		t.Fatal(err)
+	}
+	return 0
+}
+
+// end kills what running finds.
+func end(t *testing.T, file string) {
+	t.Helper()
+	if pid := running(t, file); pid != 0 {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Error(err)
+		}
+	}
+}
+
+// slowly has the agy that is asked its version next take as long as takes says, or until
+// the test ends, and returns what says of that one whether it runs yet, or still, and
+// whether the folder it was asked in is there.
+func (a agyTest) slowly(t *testing.T, temp, takes string) func() (runs, folder bool) {
+	t.Helper()
+	dir := filepath.Dir(a.agy)
+	pid := filepath.Join(dir, agySlowPID)
+	end(t, pid) // the one before
+	t.Cleanup(func() { end(t, pid) })
+	if err := errors.Join(os.RemoveAll(pid), os.WriteFile(filepath.Join(dir, agySlow), []byte(takes), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return func() (runs, folder bool) {
+		homes, err := filepath.Glob(filepath.Join(temp, "attn-agy-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return running(t, pid) != 0, len(homes) > 0
+	}
+}
+
+// An agy that is asked its version as the daemon stops ends with it, though it would
+// have hung for good.
+func TestAntigravityVersionAsTheDaemonStops(t *testing.T) {
+	a := agySetup(t)
+	temp := t.TempDir()
+	a.env = append(a.env, "TMPDIR="+temp)
+	a.turnOn(t)
+	for i := range 3 {
+		if out, code := attn(t, a.bin, a.env, "daemon", "stop"); code != 0 {
+			t.Fatalf("attn daemon stop: exit %d\n%s", code, out)
+		}
+		asked := a.slowly(t, temp, "1h")
+		if out, code := attn(t, a.bin, a.env, "agents", "--plain"); code != 0 {
+			t.Fatalf("attn agents --plain: exit %d\n%s", code, out)
+		}
+		waitUntil(t, "agy to be asked its version", func() bool {
+			runs, _ := asked()
+			return runs
+		})
+		if out, code := attn(t, a.bin, a.env, "daemon", "stop"); code != 0 {
+			t.Fatalf("attn daemon stop: exit %d\n%s", code, out)
+		}
+		// The daemon doesn't wait for the agy it kills, so that one may take a moment.
+		waitUntil(t, fmt.Sprintf("agy to be gone after stop %d", i+1), func() bool {
+			runs, _ := asked()
+			return !runs
+		})
+	}
+}
+
+// An agy that hangs as attn doctor asks its version costs that alone: every finding is
+// there within the 9 s that --json has, and no agy nor folder is left. Without --json
+// it is the same, and where Claude's sign-in hangs too, that costs its own finding alone.
+func TestDoctorAntigravityHangs(t *testing.T) {
+	a := agySetup(t)
+	temp := t.TempDir()
+	a.env = append(a.env, "TMPDIR="+temp)
+	a.turnOn(t)
+	waitUntil(t, "the daemon to know its version", func() bool { return a.status(t).Version == agyVersion })
+	const signIn = "pass signin"
+	topics := func(out string) (all []string, harnesses string) {
+		t.Helper()
+		var d struct{ Findings []model.Finding }
+		if err := json.Unmarshal([]byte(out), &d); err != nil {
+			t.Fatalf("attn doctor --json: %v\n%s", err, out)
+		}
+		for _, f := range d.Findings {
+			all = append(all, f.Verdict+" "+f.Topic)
+			if f.Topic == "harnesses" {
+				harnesses = f.Text
+			}
+		}
+		return all, harnesses
+	}
+	out, _ := attn(t, a.bin, a.env, "doctor", "--json")
+	want, says := topics(out)
+	if len(want) < 10 || !slices.Contains(want, signIn) || !strings.Contains(says, "antigravity (Antigravity "+agyVersion+")") {
+		t.Fatalf("with an agy that answers: %q, %q", want, says)
+	}
+	claude := filepath.Join(t.TempDir(), "claude.pid")
+	t.Cleanup(func() { end(t, claude) })
+	for _, tt := range []struct {
+		name        string
+		args        []string
+		claudeToo   bool
+		least, most time.Duration
+	}{
+		// The daemon gives --json 12 s.
+		{"--json", []string{"doctor", "--json"}, false, 3 * time.Second, 12 * time.Second},
+		{"--json, and claude hangs", []string{"doctor", "--json"}, true, 8 * time.Second, 12 * time.Second},
+		{"in a terminal", []string{"doctor"}, false, 3 * time.Second, 15 * time.Second},
+	} {
+		env, want := a.env, slices.Clone(want)
+		const unknown = "antigravity (Antigravity, its version unknown: agy --version took too long or failed)"
+		if tt.claudeToo {
+			env = append(slices.Clone(env), authHangsEnv+"="+claude)
+			want[slices.Index(want, signIn)] = "warn signin"
+		}
+		asked := a.slowly(t, temp, "1h")
+		began := time.Now()
+		out, _ := attn(t, a.bin, env, tt.args...)
+		took := time.Since(began)
+		t.Logf("%s: %s", tt.name, took)
+		if took < tt.least || took > tt.most {
+			t.Errorf("%s: it took %s", tt.name, took)
+		}
+		if runs, folder := asked(); runs || folder {
+			t.Errorf("%s: agy still runs: %t; its folder is still there: %t", tt.name, runs, folder)
+		}
+		if running(t, claude) != 0 {
+			t.Errorf("%s: claude still runs", tt.name)
+		}
+		if !strings.Contains(out, unknown) {
+			t.Errorf("%s: it doesn't say that agy was slow:\n%s", tt.name, out)
+		}
+		if len(tt.args) == 1 {
+			continue
+		}
+		got, _ := topics(out)
+		if tt.claudeToo && took > 8500*time.Millisecond {
+			// On a slow machine nothing may be left of the 9 s for the hosts, the last.
+			hosts := func(f string) bool { return strings.HasSuffix(f, " hosts") }
+			got, want = slices.DeleteFunc(got, hosts), slices.DeleteFunc(want, hosts)
+			t.Logf("%s: hosts isn't compared", tt.name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: it finds %q, want %q", tt.name, got, want)
+		}
+	}
+}
+
+// Your limits as agy says them, once one has run here: with a board open attn has
+// it ask, once, in a home of attn's own, which leaves yours as it was. After a
+// question that failed attn asks nothing by itself, also once it starts anew, until
+// attn usage --refresh has a good answer. Where agy keeps its sign-in in a file, the
+// numbers go. On Linux attn asks nothing, and says so. Nothing it says repeats
+// agy's words.
+func TestAntigravityUsage(t *testing.T) {
+	a := agySetup(t)
+	a.env = append(a.env, refreshesEnv+"="+filepath.Join(t.TempDir(), "refreshes"), "ANTIGRAVITY_CSRF_TOKEN=planted-token")
+	own := a.attnHome.Agy()
+	usage := func(what, want string) {
+		t.Helper()
+		waitForOutputWithin(t, what, 30*time.Second, func() (string, bool) {
+			out, _ := attn(t, a.bin, a.env, "usage")
+			_, ofAgy, _ := strings.Cut(out, "\nantigravity ")
+			return out, regexp.MustCompile(`^\s*` + regexp.QuoteMeta(a.gemini()) + `\n` + want + `$`).MatchString(ofAgy)
+		})
+	}
+	refresh := func(code int, want string) {
+		t.Helper()
+		out, got := attn(t, a.bin, a.env, "usage", "--refresh")
+		if got != code || !strings.Contains(out, want) || strings.Contains(out, "planted") {
+			t.Fatalf("attn usage --refresh: exit %d, want %d and %q, and no words of agy's:\n%s", got, code, want, out)
+		}
+	}
+	asked := func(times int) []agyQuestion {
+		t.Helper()
+		all := a.asked(t)
+		if len(all) != times {
+			t.Fatalf("agy was asked %d times, want %d: %+v", len(all), times, all)
+		}
+		return all
+	}
+	// But for what tells SQLite's readers of each other, attn's among them.
+	yours := func() []string {
+		t.Helper()
+		return slices.DeleteFunc(filesIn(t, a.gemini()), func(file string) bool { return strings.Contains(file, ".db-shm ") })
+	}
+	const (
+		none    = `limit\s+–\nAntigravity has reported no usage yet`
+		failed  = none + `; attn's last refresh, \d+s ago, failed: `
+		numbers = `Gemini Models\n5h\s+50% used · resets .+\n7d\s+25% used · resets .+\nas of\s+\d+s ago\n` +
+			`Claude and GPT models\n5h\s+0% used\n7d\s+0% used\nas of\s+\d+s ago\n`
+		stopped = "agy usage --json exited with status 3, so attn stopped asking until "
+	)
+
+	a.turnOn(t)
+	refresh(0, "attn: Antigravity wasn't asked for its limits: ")
+	usage("no agy has run", none+`\n`)
+	asked(0)
+
+	one, send := a.start(t, "one", nil)
+	send("prompt e2e task")
+	a.await(t, "its first turn", one, isRunning)
+	if runtime.GOOS != "darwin" {
+		const onlyMac = "attn asks Antigravity for it on a Mac alone so far"
+		usage("why it isn't asked", failed+onlyMac+`\n`)
+		refresh(1, "attn: Antigravity's limits weren't fetched: "+onlyMac+"\n")
+		asked(0)
+		if _, err := os.Stat(own); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("attn made a home of its own for agy: %v", err)
+		}
+		return
+	}
+	usage("agy's numbers", numbers)
+	q := asked(1)[0]
+	if want := []string{"--gemini_dir=" + own, "--log-file=/dev/null", "usage", "--json"}; !slices.Equal(q.Args, want) {
+		t.Errorf("asked with %q, want %q", q.Args, want)
+	}
+	if want := []string{"AGY_CLI_DISABLE_AUTO_UPDATE=1", "ATTN_INTERNAL=1"}; !slices.Equal(q.Env, want) {
+		t.Errorf("asked with %q of agy's and attn's variables, want %q", q.Env, want)
+	}
+	if dir, err := filepath.EvalSymlinks(own); err != nil || q.Dir != dir {
+		t.Errorf("asked in %q, want %q (%v)", q.Dir, dir, err)
+	}
+	if info, err := os.Stat(own); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("attn's own home for agy: %v (%v)", info, err)
+	}
+	before := yours()
+	if _, err := os.Stat(filepath.Join(a.gemini(), "antigravity-cli", "cache")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the question wrote in agy's home: %v", err)
+	}
+	if out, code := attn(t, a.bin, a.env, "status"); code != 0 || !regexp.MustCompile(`antigravity .* · usage from \d+s ago · refreshed \d+s ago\n`).MatchString(out) {
+		t.Errorf("attn status: exit %d\n%s", code, out)
+	}
+	refresh(0, "attn: Antigravity was asked for its limits a moment ago, and isn't again within 30 s")
+	asked(1)
+
+	fails, note := filepath.Join(a.home, agyFails), filepath.Join(own, "attn-asked")
+	if err := os.WriteFile(fails, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, a.bin, a.env) // which hasn't asked, so --refresh does at once
+	refresh(1, "attn: Antigravity's limits weren't fetched: "+stopped)
+	asked(2)
+	if err := os.Remove(fails); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, a.bin, a.env)
+	watching(t, client.New(a.attnHome.Socket()))
+	usage("why it isn't asked again", failed+stopped+`\w+ \d+ \d\d:\d\d: attn usage --refresh asks now\n`)
+	asked(2)
+	if _, err := os.Stat(note); err != nil {
+		t.Errorf("the note of a question in doubt: %v", err)
+	}
+
+	refresh(0, "50% used")
+	usage("agy's numbers again", numbers)
+	asked(3)
+	if _, err := os.Stat(note); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a good answer leaves the note of a question in doubt: %v", err)
+	}
+	restart(t, a.bin, a.env)
+	watching(t, client.New(a.attnHome.Socket()))
+	usage("the numbers of a question of attn's own", numbers)
+	asked(4)
+	if after := yours(); !slices.Equal(after, before) {
+		t.Errorf("agy's home holds %q, was %q", after, before)
+	}
+
+	if err := os.WriteFile(filepath.Join(a.gemini(), "antigravity-cli", "antigravity-oauth-token-unified"), []byte("planted-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const inFile = "agy here keeps its sign-in in a file, and attn asks for the Keychain's account alone, which can be another"
+	refresh(1, "attn: Antigravity's limits weren't fetched: "+inFile+"\n")
+	usage("no numbers of what can be another account", failed+inFile+`\n`)
+	asked(4)
+	stopDaemon(t, a.bin, a.env, a.attnHome, daemonPID(t, a.attnHome))
+	checkLog(t, a.attnHome, []string{"planted"})
 }
 
 // With attn's plugin in agy, which attn install hooks doesn't put there yet, a

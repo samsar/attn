@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 )
@@ -63,6 +64,20 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	s.Sync()
 	s.writeJSON(w, r, s.opts.State.Usage())
+}
+
+// refreshUsage has the harnesses here fetch their usage, and answers once they
+// have, each bounded by the node, or as the daemon stops.
+func (s *Server) refreshUsage(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatching := context.AfterFunc(s.stopping, cancel)
+	defer stopWatching()
+	res := model.UsageRefresh{Harnesses: []model.UsageFetch{}}
+	if s.opts.Usage != nil {
+		res.Harnesses = s.opts.Usage.RefreshUsage(ctx)
+	}
+	s.writeJSON(w, r, res)
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request) {

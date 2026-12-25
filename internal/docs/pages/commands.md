@@ -1341,11 +1341,22 @@ open, attn has Claude fetch them every 10 minutes (claude -p /usage).
 Codex's come with a ChatGPT plan: those it writes down as its agents work,
 and those it asks OpenAI for when attn has it do so, every 10 minutes at most
 while a board is open (codex app-server).
+Antigravity's are those agy asks Google for, on a Mac: attn has it do so every
+10 minutes at most while a board is open, counted anew once the daemon starts
+(agy usage --json), in a folder of attn's own. Where that fails or is slow,
+macOS may be asking you to let agy read the Keychain, so attn may then ask no
+more for 6 hours. On Linux it doesn't ask for them yet.
+--refresh has the harnesses fetch their limits first, board or none, also
+one attn has stopped asking after a failure. Codex is still asked every 10
+minutes at most. It waits for them, a minute or two at most, says on stderr
+which failed and why, and then exits with status 1. That goes for one attn
+can't ask too, such as Antigravity on Linux.
 --json prints them as the API serves them.
 ```
 
 Flags:
 
 ```text
-      --json   print the usage as JSON
+      --json      print the usage as JSON
+      --refresh   have the harnesses fetch their limits first
 ```

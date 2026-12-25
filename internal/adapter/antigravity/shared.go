@@ -145,12 +145,14 @@ const visitsFor = time.Hour
 
 // meet takes in where each agy is, and notes of each whether another has been on its
 // conversation, or on one of its subagents', since it came there. One that had left by
-// then is none. all says that follow took in every agy there is.
+// then is none, nor is one in another home. all says that follow took in every other
+// agy there is.
 func (a *Adapter) meet(all bool) {
 	now := a.cfg.Now()
 	maps.DeleteFunc(a.visits, func(_ visit, was visited) bool { return now.Sub(was.at) > visitsFor })
 	for _, q := range a.agys {
 		switch {
+		case q.away:
 		case q.heldAt.IsZero() && !q.listed:
 			// It has gone, and no look has said that it wasn't there.
 			a.visit(q.args.conversation, q, q.proc.Start, now)
@@ -180,7 +182,7 @@ func (a *Adapter) meets(p *agy, now time.Time, all bool) {
 	on, came := p.on(), p.stay(id).by
 	p.other, p.past.alone = "", all && p.failed == 0
 	for _, q := range a.agys {
-		if q == p || q.failed == 0 && !q.gone {
+		if q == p || q.away || q.failed == 0 && !q.gone {
 			continue
 		}
 		p.past.alone = false

@@ -114,7 +114,7 @@ The node is what runs on a host: it observes the harnesses' sessions, takes in t
 
 **Codex** (`internal/adapter/codex`), turned on with `harnesses: codex: enabled: true`. attn watches the Codex sessions you start, and starts none yet. Which there are comes from Codex's processes and the lock files they hold open, a TUI's own session or a thread of Codex's shared daemon; what each is doing comes from the end of its transcript, and from attn's hooks in Codex's `hooks.json` once you trust them there. A subagent's or a reviewer's transcript names the conversation it works for in its first line, and a command left running counts while Codex has a process for it. Each look is bounded, and none ends an agent by itself. Codex doesn't say which terminal shows a thread of its daemon, so attn names one only where it can be no other. attn asks Codex whether it runs the hooks with a one-shot `codex app-server`, which starts no daemon. Your account's limits come from what Codex writes in its transcripts as models answer, and, while a board is open or the chief's errands are due, from OpenAI through another such `codex app-server`, every 10 minutes at most; the newer holds, limit by limit. Neither says which account it is of, and attn doesn't open Codex's sign-in, so once that file changes, what was read before counts for nothing.
 
-**Antigravity** (`internal/adapter/antigravity`), turned on with `harnesses: antigravity: enabled: true`. attn watches the `agy` sessions you start, and starts none yet. Which there are comes from the processes and the lock files they hold open; what each is doing comes from the databases agy keeps, opened read-only, one short transaction a file. Two agys can have one conversation open, and its records don't say whose a step is, so attn then calls both `unknown` rather than guess. attn puts nothing in agy, whose sessions show at attn's next look. Each look is bounded, and none ends an agent by itself.
+**Antigravity** (`internal/adapter/antigravity`), turned on with `harnesses: antigravity: enabled: true`. attn watches the `agy` sessions you start, and starts none yet. Which there are comes from the processes and the lock files they hold open; what each is doing comes from the databases agy keeps, opened read-only, one short transaction a file. Two agys can have one conversation open, and its records don't say whose a step is, so attn then calls both `unknown` rather than guess. attn puts nothing in agy, whose sessions show at attn's next look. Each look is bounded, and none ends an agent by itself. On a Mac your account's limits come from Google through `agy usage --json`, every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts. That agy runs in a home of attn's own, `~/.attn/agy`, since an agy that starts tidies the list of conversations in its home. A question that takes long or fails may have had macOS ask you about the Keychain, so attn then asks nothing more by itself for 6 hours; not after one that failed since Google couldn't be reached.
 
 ## How attn observes sessions
 
@@ -176,6 +176,7 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | `GET /v1/watch` | server-sent change notices; clients refetch, and an old `since` gets `reset` |
 | `GET /v1/changes` | what changed on every agent since an event or a time |
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
+| `POST /v1/usage/refresh` | has the harnesses fetch your usage limits now, and says what came of each |
 | `POST /v1/hosts/{name}/dial` | the daemon dials a host now, where it waits to |
 | `GET`, `PATCH /v1/keys` | key bindings and settings from `config.yaml` |
 | `POST /v1/asks/star` | records that attn asked once for a star, which the board's `ask_star` says when to do |
@@ -265,7 +266,7 @@ internal/version                 the build's identity, set by the Makefile
 - Accounts beyond the default Claude config directory, read from `claude auth status`.
 - Typing into, restarting or moving OpenCode sessions.
 - Starting Codex sessions, resuming or ending them, and Codex on a host.
-- The same for Antigravity, and its hooks, transcripts, tokens and limits.
+- The same for Antigravity, and its hooks, transcripts and tokens, and its limits on Linux.
 - Entering an adopted agent on a remote host.
 - systemd units for Linux nodes.
 - Rollover: a handoff written to the card, then a fresh conversation in the same agent.

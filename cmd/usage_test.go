@@ -1,12 +1,17 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/samsar/attn/internal/api"
+	"github.com/samsar/attn/internal/api/apitest"
+	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
@@ -129,6 +134,10 @@ func TestUsageOfAnyHarness(t *testing.T) {
 			"other  /o\nlimit  –\nother has reported no usage yet; attn's last refresh, 1m ago, failed: offline\n"},
 		{"another account's", nil, model.UsageSource{Cache: model.UsageOtherAccount}, "other  /o\nlimit  –\nthe usage other holds is another account's\n"},
 		{"no account", nil, model.UsageSource{Cache: model.UsageNoAccount}, "other  /o\nlimit  –\nother has no account with usage limits signed in\n"},
+		{"no account, a refresh from before having failed", nil, model.UsageSource{Cache: model.UsageNoAccount, RefreshedAt: cliNow.Add(-time.Minute), RefreshError: "no answer"},
+			"other  /o\nlimit  –\nother has no account with usage limits signed in\n"},
+		{"no account, as it answered", nil, model.UsageSource{Cache: model.UsageNoAccount, FetchedAt: cliNow.Add(-time.Minute), RefreshedAt: cliNow.Add(-time.Minute), RefreshError: "nobody is signed in, so attn stopped asking until noon"},
+			"other  /o\nlimit  –\nother has no account with usage limits signed in; attn's last refresh, 1m ago, failed: nobody is signed in, so attn stopped asking until noon\n"},
 		{"unreadable", nil, model.UsageSource{Error: "permission denied"}, "other  /o\nlimit  –\ncan't read other's usage: permission denied\n"},
 		{"not read yet", nil, model.UsageSource{}, "other  /o\nlimit  –\nthe daemon hasn't read other's usage yet\n"},
 	}
@@ -258,5 +267,67 @@ func TestUsageLine(t *testing.T) {
 		if got := usageLine(tt.src, cliNow); got != tt.want {
 			t.Errorf("usageLine(%+v) = %q, want %q", tt.src, got, tt.want)
 		}
+	}
+}
+
+// usageRefresher is a node whose refresh of the usage came to these.
+type usageRefresher struct {
+	asked   int
+	fetches []model.UsageFetch
+}
+
+func (r *usageRefresher) RefreshUsage(context.Context) []model.UsageFetch {
+	r.asked++
+	return r.fetches
+}
+
+// attn usage has nothing fetched but with --refresh, which shows the usage as
+// ever, and on stderr what wasn't fetched and why; a failure is its exit status.
+func TestUsageRefresh(t *testing.T) {
+	const shown = "claude  /Users/test/.claude\n5h      61% used · resets 14:00\n7d      34% used · resets Oct 8 12:00\nas of   2m ago\n"
+	r := &usageRefresher{}
+	n := apitest.NewNode(node.Snapshot{Health: healthy, Usage: []model.AccountUsage{claudeUsage(new(61.4), new(34.0))}})
+	s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) { o.Usage = r }})
+	t.Setenv("ATTN_HOME", s.Home)
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		fetches []model.UsageFetch
+		code    int
+		stderr  string
+	}{
+		{"not asked to", []string{"usage"}, []model.UsageFetch{{Harness: "claude", Error: "no answer"}}, 0, ""},
+		{"fetched", []string{"usage", "--refresh"}, []model.UsageFetch{{Harness: "claude", Fetched: true}}, 0, ""},
+		{"some not", []string{"usage", "--refresh"}, []model.UsageFetch{{Harness: "claude", Error: "no answer"}, {Harness: "codex"}, {Harness: "opencode", Fetched: true}}, exitFailure,
+			"attn: Claude's limits weren't fetched: no answer\n" +
+				"attn: Codex wasn't asked for its limits: it has none to fetch, or was asked in the last 10 minutes\n"},
+		{"asked a moment ago", []string{"usage", "--refresh"}, []model.UsageFetch{{Harness: "claude", TooSoon: true}}, 0,
+			"attn: Claude was asked for its limits a moment ago, and isn't again within 30 s: this is what came of that\n"},
+		{"asked in vain a moment ago", []string{"usage", "--refresh"}, []model.UsageFetch{{Harness: "claude", TooSoon: true, Error: "no answer"}}, exitFailure,
+			"attn: Claude was asked for its limits a moment ago, and isn't again within 30 s: this is what came of that\n" +
+				"attn: Claude's limits weren't fetched: no answer\n"},
+	} {
+		r.fetches = tt.fetches
+		c := &testCLI{t: t}
+		if code := c.run(tt.args...); code != tt.code || c.stdout.String() != shown || c.stderr.String() != tt.stderr {
+			t.Errorf("%s: exit %d, stderr %q, stdout\n%s", tt.name, code, c.stderr.String(), c.stdout.String())
+		}
+		c = &testCLI{t: t}
+		if code := c.run(append(tt.args, "--json")...); code != tt.code || !json.Valid(c.stdout.Bytes()) || c.stderr.String() != tt.stderr {
+			t.Errorf("%s, as JSON: exit %d, stderr %q", tt.name, code, c.stderr.String())
+		}
+	}
+	if r.asked != 8 {
+		t.Errorf("asked %d times", r.asked)
+	}
+}
+
+func TestUsageRefreshOfAnOlderDaemon(t *testing.T) {
+	old := &client.APIError{Status: 404, Problem: model.Problem{Detail: "no route for /v1/usage/refresh"}}
+	if got := refreshError(old).Error(); !strings.Contains(got, "attn daemon restart") {
+		t.Errorf("it says %q", got)
+	}
+	if other := errors.New("no answer"); !errors.Is(refreshError(other), other) {
+		t.Error("another error is lost")
 	}
 }

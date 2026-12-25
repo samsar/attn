@@ -24,7 +24,9 @@ import (
 // board is open the node has each one that can refresh usage older than
 // refreshEvery, and at once one whose window has reset since its last
 // refresh. One that keeps it in no one file is refreshed every refreshEvery,
-// however new its numbers: they may be of one of its limits alone.
+// however new its numbers: they may be of one of its limits alone. RefreshUsage
+// has them all fetch at your word, board or none; no harness is ever asked twice
+// at a time.
 
 const (
 	// refreshEvery is how old a harness's usage may grow while a board is
@@ -61,11 +63,20 @@ type meter struct {
 
 	usage  harness.Usage
 	source model.UsageSource
-	// refreshing says a refresh runs, begun at refreshStarted;
-	// refreshFailing that the last one didn't renew the usage.
-	refreshing     bool
-	refreshStarted time.Time
-	refreshFailing bool
+	// refreshing is the refresh that runs, nil for none, begun at
+	// refreshStarted; refreshFailing says the last one didn't renew the usage.
+	// wanted is one you asked for, which the next look begins.
+	refreshing, wanted *refresh
+	refreshStarted     time.Time
+	refreshFailing     bool
+}
+
+// refresh is one refresh of a harness's usage. err is what came of it, once done
+// is closed.
+type refresh struct {
+	yours bool
+	done  chan struct{}
+	err   error
 }
 
 // newMeter returns h's meter, or nil for a harness that meters nothing.
@@ -163,21 +174,78 @@ func tidyTime(t time.Time) time.Time {
 	return t
 }
 
+// RefreshUsage has each harness that can fetch its usage do so now, whether or
+// not a board is open, and waits for them. One already fetching isn't asked
+// again. ctx's end ends the wait, not the fetches.
+func (n *Node) RefreshUsage(ctx context.Context) []model.UsageFetch {
+	fetching := slices.DeleteFunc(n.meters(), func(m *meter) bool { return m.refreshes == nil })
+	out := make([]model.UsageFetch, len(fetching))
+	var wg sync.WaitGroup
+	for i, m := range fetching {
+		wg.Go(func() {
+			err := n.refreshNow(ctx, m)
+			out[i] = model.UsageFetch{Harness: m.harness, Fetched: err == nil}
+			if soon, ok := errors.AsType[harness.TooSoonError](err); ok {
+				out[i].TooSoon, err = true, soon.Err
+			}
+			if _, says := errors.AsType[harness.UnaskedError](err); err != nil && (says || !errors.Is(err, harness.ErrNotFetched)) {
+				out[i].Error = firstLine(err.Error())
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// refreshNow has m's harness fetch its usage, or waits for the refresh that
+// runs; one of the node's own that turns out not to have asked doesn't count.
+func (n *Node) refreshNow(ctx context.Context, m *meter) error {
+	for {
+		n.mu.Lock()
+		r := m.refreshing
+		if r == nil {
+			if m.wanted == nil {
+				m.wanted = &refresh{yours: true, done: make(chan struct{})}
+			}
+			r = m.wanted
+		}
+		n.mu.Unlock()
+		signal(n.kick)
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, unasked := errors.AsType[harness.UnaskedError](r.err)
+		if r.yours || !unasked && !errors.Is(r.err, harness.ErrNotFetched) {
+			return r.err
+		}
+	}
+}
+
 // refreshUsageIfDue starts a refresh of each harness's usage that is due
-// one, without waiting for any. Callers don't hold mu.
+// one, or that you asked for, without waiting for any. Callers don't hold mu.
 func (n *Node) refreshUsageIfDue(ctx context.Context) {
 	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !n.watched || n.served != nil {
-		return
-	}
 	for _, m := range n.meters() {
-		if m.refreshDue(now) {
-			before := m.refreshStarted
-			m.refreshing, m.refreshStarted = true, now
-			n.refreshes.Go(func() { n.refreshUsage(ctx, m, before, now) })
+		r := m.wanted
+		if r == nil && n.watched && n.served == nil && m.refreshDue(now) {
+			r = &refresh{done: make(chan struct{})}
 		}
+		if r == nil {
+			continue
+		}
+		before := m.refreshStarted
+		m.refreshing, m.wanted, m.refreshStarted = r, nil, now
+		n.refreshes.Go(func() {
+			r.err = n.refreshUsage(ctx, m, r.yours, before, now)
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			m.refreshing = nil
+			close(r.done)
+		})
 	}
 }
 
@@ -190,7 +258,7 @@ func (n *Node) refreshUsageIfDue(ctx context.Context) {
 // that tells it of a sign-in, or of a limit its newest numbers aren't of.
 // Callers hold the node's mu.
 func (m *meter) refreshDue(now time.Time) bool {
-	if m.refreshes == nil || m.refreshing {
+	if m.refreshes == nil || m.refreshing != nil {
 		return false
 	}
 	if m.usage.State == model.UsageCached && m.resetSinceRefresh(now) {
@@ -238,16 +306,20 @@ func (m *meter) resetSinceRefresh(now time.Time) bool {
 // before, within RefetchesAfter, or found no account signed in. A refresh cut
 // short by shutdown records nothing. One that tried no fetch is none: the last
 // one's start, before, holds again, so the next look tries anew.
-func (n *Node) refreshUsage(ctx context.Context, m *meter, before, started time.Time) {
-	err := fetchUsage(ctx, m.refreshes)
-	if ctx.Err() != nil {
-		return
+func (n *Node) refreshUsage(ctx context.Context, m *meter, yours bool, before, started time.Time) error {
+	fetch := m.refreshes.RefreshUsage
+	if now, ok := m.refreshes.(harness.RefreshesNow); ok && yours {
+		fetch = now.RefreshUsageNow
 	}
-	if errors.Is(err, harness.ErrNotFetched) {
+	err := fetchUsage(ctx, fetch)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, soon := errors.AsType[harness.TooSoonError](err); soon || errors.Is(err, harness.ErrNotFetched) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		m.refreshing, m.refreshStarted = false, before
-		return
+		m.refreshStarted = before
+		return err
 	}
 	n.readUsage(m)
 	n.mu.Lock()
@@ -260,7 +332,7 @@ func (n *Node) refreshUsage(ctx context.Context, m *meter, before, started time.
 		m.source.RefreshError = firstLine(err.Error())
 	}
 	failing := m.refreshFailing
-	m.refreshing, m.refreshFailing = false, err != nil
+	m.refreshFailing = err != nil
 	n.mu.Unlock()
 	switch {
 	case err != nil && !failing:
@@ -269,19 +341,20 @@ func (n *Node) refreshUsage(ctx context.Context, m *meter, before, started time.
 		n.log.Info("refreshing a harness's usage works again", "harness", m.harness)
 	}
 	signal(n.changed)
+	return err
 }
 
 // errNotRenewed means a harness fetched its usage and holds none newer.
 var errNotRenewed = errors.New("the fetch brought no newer usage")
 
-// fetchUsage has r fetch, within refreshTimeout. A fetch that goes on even
+// fetchUsage runs fetch, a harness's, within refreshTimeout. A fetch that goes on even
 // once canceled is left behind, so it holds up neither the harness's next
 // refresh nor the daemon's shutdown.
-func fetchUsage(ctx context.Context, r harness.Refreshes) error {
+func fetchUsage(ctx context.Context, fetch func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- r.RefreshUsage(ctx) }()
+	go func() { done <- fetch(ctx) }()
 	select {
 	case err := <-done:
 		return err

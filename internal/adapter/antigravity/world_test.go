@@ -58,6 +58,8 @@ type world struct {
 	statements                map[string]bool
 	onRead                    func() // once, as the next look begins to read
 	onListed                  func() // once, as the next look has listed the processes
+	onStat                    func(path string) error
+	installed                 string // the file /opt/agy is, "" for none
 	// changed is locked for a moment by a test that has changed the world, and
 	// by a look on a node's own goroutine before it reads it: a bubble puts the
 	// two in order, but tells the race detector nothing of it.
@@ -98,7 +100,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.makeDB(summaries, "summaries-1.6.4.sql")
 	w.cfg = Config{
-		Bin: "/opt/agy", Home: home, UID: testUID,
+		Bin: "/opt/agy", Home: home, UID: testUID, OS: "darwin", UsageHome: filepath.Join(t.TempDir(), "attn", "agy"),
 		Processes: w.processes, ProcInfo: w.info, ProcArgs: w.args, ProcExe: w.exeOf, ProcDir: w.dirOf, OpenFiles: w.openFiles, Stat: w.stat,
 		Locate: w.locate,
 		Now:    func() time.Time { return w.now },
@@ -218,6 +220,14 @@ func (w *world) stat(path string) (fs.FileInfo, error) {
 	}
 	if w.statErr != nil {
 		return nil, w.statErr
+	}
+	if w.onStat != nil {
+		if err := w.onStat(path); err != nil {
+			return nil, err
+		}
+	}
+	if path == "/opt/agy" && w.installed != "" {
+		path = w.installed
 	}
 	return os.Stat(path)
 }

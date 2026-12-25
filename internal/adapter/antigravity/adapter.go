@@ -4,11 +4,12 @@
 // the files it holds open (observe.go), what that conversation is doing from
 // agy's own databases, read-only (db.go, step.go, status.go), and its hooks
 // (hooks.go) say the start and the end of a turn at once. It starts no agy but
-// to ask for its version (version.go), and never opens a file that holds a
-// sign-in or a token.
+// to ask for its version (version.go) and for the usage of your limits
+// (usage.go), and never opens a file that holds a sign-in or a token.
 package antigravity
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +18,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
@@ -51,6 +54,12 @@ type Config struct {
 	Home string
 	// UID is the user whose agys are looked at.
 	UID int
+	// Env is the environment agy is asked for its usage in, and UsageHome the
+	// home, one of attn's own.
+	Env       []string
+	UsageHome string
+	// OS is the system attn runs on, as runtime.GOOS has it.
+	OS string
 
 	LookPath  func(string) (string, error)
 	Processes func() ([]platform.Proc, error)
@@ -91,13 +100,17 @@ type Adapter struct {
 	path                   kept[string]
 	hooks                  kept[bool]
 
+	// node is the context of the node that looks at agys through this adapter, whose
+	// news of every harness's agents waits for each look; nil in a command.
+	node atomic.Pointer[context.Context]
 	// observing guards what one observation leaves the next.
 	observing sync.Mutex
 	// agys are agy's processes at the last look, by key. ran is what the user's
 	// other processes were found to run, by pid.
 	agys map[string]*agy
 	ran  map[int]program
-	// passing are the agys the last look left out as another's own (isPassing).
+	// passing are the agys the last look left out as another's own (isPassing),
+	// true for one that can be on a conversation here (elsewhere).
 	passing map[string]bool
 	// visits is when each agy was last on a conversation (meet), and began when this
 	// adapter was made.
@@ -106,6 +119,8 @@ type Adapter struct {
 	// list tells of the looks at agy's list of conversations, and unread of the
 	// agys whose command line or terminal couldn't be read.
 	list, unread trouble
+
+	meter metering
 }
 
 // kept is an answer asked for each time, and the last one there was for when
@@ -164,6 +179,7 @@ func New(cfg Config) *Adapter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	cfg.OS = cmp.Or(cfg.OS, runtime.GOOS)
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -219,8 +235,16 @@ func (a *Adapter) found(ctx context.Context) string {
 	})
 }
 
-// InstalledVersion is the version of the agy at path, as it says itself.
-func (a *Adapter) InstalledVersion(path string) string { return a.versions.of(path) }
+// InstalledVersion is the version of the agy at path, as it says itself, "" where it
+// takes too long: a node that observes waits only a moment, and has it later.
+func (a *Adapter) InstalledVersion(path string) string {
+	if ctx := a.node.Load(); ctx != nil {
+		return a.versions.of(*ctx, path)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandWait)
+	defer cancel()
+	return a.versions.await(ctx, path, ifDue)
+}
 
 // HooksInstalled reports whether attn's plugin folder in agy runs attn's hook
 // for each event it takes.

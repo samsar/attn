@@ -82,6 +82,10 @@ func (h Home) Tmux() string { return filepath.Join(h.Path, "tmux") }
 func (h Home) Chief() string       { return filepath.Join(h.Path, "chief") }
 func (h Home) ChiefConfig() string { return filepath.Join(h.Path, "chief-config") }
 
+// Agy is a home for Antigravity's CLI, agy, of attn's own: attn asks it for your
+// usage there, so that the question writes nothing in yours.
+func (h Home) Agy() string { return filepath.Join(h.Path, "agy") }
+
 // Stats is the folder of the attn.db copy that attn mcp's sql reads. The
 // daemon removes it at startup.
 func (h Home) Stats() string { return filepath.Join(h.Path, "stats") }

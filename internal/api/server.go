@@ -96,12 +96,20 @@ type Options struct {
 	UserHome string
 	// Doctor runs attn doctor for /v1/doctor; its zero value runs none.
 	Doctor Doctor
+	// Usage has the harnesses here fetch their usage at your word; nil has none.
+	Usage UsageRefresher
 
 	// Limits; zero takes the default.
 	MaxWatchers    int           // concurrent watch streams (64)
 	PingInterval   time.Duration // between watch keepalives (15s)
 	WriteTimeout   time.Duration // for each watch write (5s)
 	RefreshTimeout time.Duration // a read waits this long for a fresh poll (2s)
+}
+
+// UsageRefresher has each harness that can fetch its usage do so, and waits for
+// them (local.Node).
+type UsageRefresher interface {
+	RefreshUsage(ctx context.Context) []model.UsageFetch
 }
 
 // Server serves the API. Construct it with New, keep it in step with the

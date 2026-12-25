@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -60,15 +61,34 @@ func fakeAgy(argv []string) int {
 
 const agyVersion = "1.6.4"
 
+// agySlow, beside the program, has the agy that is asked its version next take as long
+// as it says, once: macOS checks a program that is new as it first starts, one after
+// another. That agy writes its pid to agySlowPID, beside it too.
+const (
+	agySlow    = "agy-slow"
+	agySlowPID = "agy-slow.pid"
+)
+
 // agyAccount is what login --status names, which attn must never repeat.
 const agyAccount = "planted-account@fake.example"
 
 // answers is what agy prints and exits with for a command that shows no session;
 // ok is false for any other. A test sets what it says by a file in its home:
-// signed-out, by being there, and usage.json, by what it holds.
+// signed-out, by being there, and usage.json, by what it holds; and by agyFails
+// and agyHolds.
 func answers(home string, argv []string, args agyArgs) (out string, code int, ok bool) {
 	switch {
 	case slices.Contains(argv, "--version"):
+		if self, err := os.Executable(); err == nil {
+			slow := filepath.Join(filepath.Dir(self), agySlow)
+			if b, err := os.ReadFile(slow); err == nil && os.Remove(slow) == nil {
+				takes, err := time.ParseDuration(string(b))
+				if err = errors.Join(err, os.WriteFile(filepath.Join(filepath.Dir(self), agySlowPID), []byte(strconv.Itoa(os.Getpid())), 0o600)); err != nil {
+					return err.Error() + "\n", 97, true
+				}
+				time.Sleep(takes)
+			}
+		}
 		return agyVersion + "\n", 0, true
 	case args.command == "login" && slices.Contains(argv, "--status"):
 		if _, err := os.Stat(filepath.Join(home, "signed-out")); err == nil {
@@ -76,12 +96,79 @@ func answers(home string, argv []string, args agyArgs) (out string, code int, ok
 		}
 		return "signed in as " + agyAccount + "\n", 0, true
 	case args.command == "usage" && slices.Contains(argv, "--json"):
+		if err := agyIsAsked(home, argv, args); err != nil {
+			fmt.Fprintln(os.Stderr, "fake agy:", err)
+			return "", 97, true
+		}
+		for end := time.Now().Add(14 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) { // attn gives it 15
+			if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), agyHolds)); err != nil {
+				break
+			}
+		}
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), agyFails)); err == nil {
+			fmt.Fprintln(os.Stderr, "planted words of", agyAccount)
+			return "", 3, true
+		}
 		if b, err := os.ReadFile(filepath.Join(home, "usage.json")); err == nil {
 			return string(b), 0, true
 		}
 		return agyUsage, 0, true
 	}
 	return "", 0, false
+}
+
+// In the user's home, beside agy's: agyAsked has an agyQuestion a line for each time
+// an agy was asked for the usage. By being there, agyFails has it fail, and agyHolds
+// has it wait with its answer.
+const (
+	agyAsked = "agy-asked"
+	agyFails = "agy-fails"
+	agyHolds = "agy-holds"
+)
+
+// agyQuestion is how an agy was asked for the usage. Env is what it was given of
+// agy's own variables, and whether as attn's own work.
+type agyQuestion struct {
+	PID  int
+	Args []string
+	Dir  string
+	Env  []string
+}
+
+// agyIsAsked notes the question, and leaves a file in the home agy was given, as the
+// real one does wherever it starts: ~/.gemini, home, where it was given none.
+func agyIsAsked(home string, argv []string, args agyArgs) error {
+	q := agyQuestion{PID: os.Getpid(), Args: argv}
+	for _, v := range os.Environ() {
+		if strings.HasPrefix(v, "ANTIGRAVITY_") || strings.HasPrefix(v, "AGY_CLI_") || strings.HasPrefix(v, "ATTN_INTERNAL=") {
+			q.Env = append(q.Env, v)
+		}
+	}
+	slices.Sort(q.Env)
+	var err error
+	if q.Dir, err = os.Getwd(); err != nil {
+		return err
+	}
+	line, err := json.Marshal(q)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), agyAsked), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if dir, ok := args.one("--gemini_dir"); ok {
+		home = dir
+	}
+	if err := realhome.CheckPath(model.HarnessAntigravity, home); err != nil {
+		return err
+	}
+	cache := filepath.Join(home, "antigravity-cli", "cache")
+	return errors.Join(os.MkdirAll(cache, 0o700), os.WriteFile(filepath.Join(cache, "onboarding.json"), []byte("{}"), 0o600))
 }
 
 const agyUsage = `{"conversation_id":"","status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[

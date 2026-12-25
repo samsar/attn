@@ -734,6 +734,13 @@ func TestHeldRequestsOutlastTheHeaderTimeout(t *testing.T) {
 				}
 				return err
 			}},
+		{"usage fetched", "/v1/usage/refresh", `{"harnesses":[{"harness":"claude","fetched":true}]}`, func(ctx context.Context, c *client.Client) error {
+			r, err := c.RefreshUsage(ctx)
+			if err == nil && (len(r.Harnesses) != 1 || !r.Harnesses[0].Fetched) {
+				err = fmt.Errorf("the fetches %+v", r)
+			}
+			return err
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			arrived, release := make(chan struct{}), make(chan struct{})
