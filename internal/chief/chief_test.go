@@ -368,3 +368,12 @@ func TestWriteMemoryWhereTheHarnessCantHost(t *testing.T) {
 		})
 	}
 }
+
+// The prompt names every harness whose agents the chief is to know of.
+func TestThePromptNamesEveryHarness(t *testing.T) {
+	for _, h := range model.Harnesses {
+		if !strings.Contains(prompt, h.Word) {
+			t.Errorf("the prompt doesn't name %s", h.Word)
+		}
+	}
+}

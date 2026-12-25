@@ -86,8 +86,7 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	case errors.Is(err, node.ErrBusy):
-		w.Header().Set("Retry-After", strconv.Itoa(busyRetrySeconds))
-		writeProblem(w, r, http.StatusServiceUnavailable, problemTooManyWaiting, err.Error())
+		s.busy(w, r, err)
 		return
 	case errors.Is(err, node.ErrLocked):
 		s.locked(w, r, err)
@@ -192,6 +191,9 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 	case err != nil && r.Context().Err() != nil:
 		s.log.Debug("work read abandoned", "request_id", requestID(r.Context()), "err", err)
 		return
+	case errors.Is(err, node.ErrBusy):
+		s.busy(w, r, err)
+		return
 	case errors.Is(err, node.ErrNoHarness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.agentsHarness(id, q.Harness))
 		return
@@ -206,6 +208,14 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, r, s.opts.State.SettleWork(id, work, live))
+}
+
+// busy answers a read that the node had no room for, or whose files didn't answer
+// in time: not attn's failure either, and to be tried again.
+func (s *Server) busy(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.Debug("a read was refused for now", "request_id", requestID(r.Context()), "path", r.URL.Path, "err", err)
+	w.Header().Set("Retry-After", strconv.Itoa(busyRetrySeconds))
+	writeProblem(w, r, http.StatusServiceUnavailable, problemTooManyWaiting, err.Error())
 }
 
 // locked answers a read of an agent's sessions that its harness held locked

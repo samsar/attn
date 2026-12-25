@@ -71,13 +71,14 @@ func agySetup(t *testing.T) agyTest {
 // gemini is agy's home.
 func (a agyTest) gemini() string { return filepath.Join(a.home, ".gemini") }
 
-// turnOn has the daemon run Antigravity, looking every 2 s.
-func (a agyTest) turnOn(t *testing.T) {
+// turnOn has the daemon run Antigravity, looking every 2 s, with more in its
+// config.yaml.
+func (a agyTest) turnOn(t *testing.T, more ...string) {
 	t.Helper()
 	if out, code := attn(t, a.bin, a.env, "agents", "--plain"); code != 0 {
 		t.Fatalf("attn agents --plain: exit %d\n%s", code, out)
 	}
-	if err := os.WriteFile(a.attnHome.Config(), []byte("harnesses:\n  antigravity:\n    enabled: true\n"+fullView), 0o600); err != nil {
+	if err := os.WriteFile(a.attnHome.Config(), []byte("harnesses:\n  antigravity:\n    enabled: true\n"+fullView+strings.Join(more, "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restart(t, a.bin, a.env)
@@ -297,7 +298,7 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 }
 
 // refusals checks what attn says to starting an Antigravity agent, and to doing
-// with id, a live one, what it can't yet, by its commands and by attn mcp.
+// with id, a live one, what it can't yet.
 func (a agyTest) refusals(t *testing.T, folder, id string) {
 	t.Helper()
 	for _, tt := range []struct {
@@ -312,29 +313,6 @@ func (a agyTest) refusals(t *testing.T, folder, id string) {
 	} {
 		if out, code := attn(t, a.bin, a.env, tt.args...); code == 0 || !strings.Contains(out, tt.says) {
 			t.Errorf("attn %s: exit %d, want %q\n%s", strings.Join(tt.args, " "), code, tt.says, out)
-		}
-	}
-
-	const unread = "attn doesn't read Antigravity's sessions"
-	for _, command := range []string{"log", "work", "show"} {
-		if out, code := attn(t, a.bin, a.env, "agent", command, id); code != 0 || !strings.Contains(out, unread) {
-			t.Errorf("attn agent %s: exit %d, want %q\n%s", command, code, unread, out)
-		}
-	}
-	cmd := exec.CommandContext(t.Context(), a.bin, "mcp")
-	cmd.Env = a.env
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-	for _, tool := range []string{"agent_text", "agent_work"} {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if b, err := json.Marshal(res.Content); err != nil || !strings.Contains(string(b), unread) {
-			t.Errorf("attn mcp's %s: %s (%v)", tool, b, err)
 		}
 	}
 }
@@ -924,4 +902,217 @@ func TestAntigravityHooks(t *testing.T) {
 		t.Errorf("attn uninstall hooks left %q, want %q", after, before)
 	}
 	checkLog(t, a.attnHome, []string{"e2e task", "e2e aside", "go on", "unheard", "planted", itsTab, anotherTab})
+}
+
+// What an agy's agent says and does shows as it goes: a call before its result, one
+// you said no to, a subagent with its own transcript, a command it left running with
+// its output, and after a rewind what came in place of what you took back. attn's
+// commands and attn mcp read it, the card has the model and the tokens, and the
+// stats count each reply once, over a restart too. attn changes nothing of agy's,
+// and logs none of it.
+func TestAntigravityView(t *testing.T) {
+	a := agySetup(t)
+	a.turnOn(t)
+	cmd, send := a.start(t, "one", nil)
+	id := a.await(t, "an agy with no prompt yet", cmd, isTurnDone).ID
+	for _, command := range []string{"log", "work"} {
+		if out, code := attn(t, a.bin, a.env, "agent", command, id); code == 0 || !strings.Contains(out, id+" has no conversation yet") {
+			t.Errorf("before a prompt, attn agent %s: exit %d\n%s", command, code, out)
+		}
+	}
+	c := client.New(a.attnHome.Socket())
+	reads := func(when string, q model.TranscriptQuery, want ...string) model.Transcript {
+		t.Helper()
+		tr, err := c.Transcript(t.Context(), id, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := shownLines(tr.Records); !slices.Equal(got, want) {
+			t.Errorf("%s, it reads\n%s\nwant\n%s", when, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		return tr
+	}
+	works := func(when, want string) []model.WorkItem {
+		t.Helper()
+		w, err := c.Work(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := fmt.Appendf(nil, "%d and %d", w.Running.Subagents, w.Running.Shells)
+		for _, it := range w.Items {
+			got = fmt.Appendf(got, ", %s %s %s", it.Kind, it.Label, it.Status)
+		}
+		if string(got) != want {
+			t.Fatalf("%s, its work is %s; want %s", when, got, want)
+		}
+		return w.Items
+	}
+
+	send("prompt e2e own task")
+	send("waits run_command make e2e-never")
+	a.await(t, "an approval", cmd, asksFor("run_command"))
+	reads("with a call you have yet to approve", model.TranscriptQuery{}, "prompt: e2e own task", "run_command(make e2e-never)")
+	send("answer yes")
+	send("agent prompt e2e look")
+	a.await(t, "it to go on", cmd, isRunning)
+	child := works("with a subagent", "1 and 0, subagent e2e look running")[0].ID
+	send("agent waits run_command e2e-under")
+	reads("its subagent", model.TranscriptQuery{Item: child}, "prompt: e2e look", "run_command(e2e-under)")
+	send("agent answer yes")
+	send("agent stop")
+	send("stop left")
+	a.await(t, "its turn's end, a command left", cmd, func(r model.Agent) bool { return isTurnDone(r) && strings.Contains(r.Detail, "shell") })
+	shell := works("with a command left", "0 and 1, shell planted command running, subagent e2e look finished")[0].ID
+	reads("its command", model.TranscriptQuery{Item: shell}, "output: planted output")
+	send("wakes")
+	send("stop")
+	a.await(t, "its end, nothing left", cmd, func(r model.Agent) bool { return isTurnDone(r) && r.Detail == "turn done" })
+	works("once all ended", "0 and 0, shell planted command finished, subagent e2e look finished")
+	first := []string{
+		"prompt: e2e own task", "run_command(make e2e-never) = planted output", "invoke_subagent(e2e look) = started, and will say when it is done",
+		"run_command(planted command) = running in the background as task-6", "text: planted reply",
+		"notice: task-6 finished with result:\nDuration: 1s\nCommand exited with code 0.\n\nplanted output", "text: planted reply",
+	}
+	at := reads("its first turn", model.TranscriptQuery{}, first...)
+
+	// agy writes nothing of a rewind until the next prompt.
+	send("prompt e2e wrong way")
+	send("waits run_command e2e-refused")
+	send("answer no")
+	send("rewind")
+	at = reads("after a rewind", model.TranscriptQuery{After: at.End}, "prompt: e2e wrong way", "run_command(e2e-refused) = refused by you")
+	send("prompt e2e other way")
+	send("stop")
+	all := append(slices.Clone(first), "prompt: e2e other way", "text: planted reply")
+	if tr := reads("after the next prompt", model.TranscriptQuery{After: at.End}, all...); !tr.Reset {
+		t.Error("whoever had read what you took back isn't told to begin again")
+	}
+
+	brain := filepath.Join(a.gemini(), "antigravity-cli", "brain")
+	kept := filesIn(t, brain)
+	// Seven replies of its own, that of the prompt taken back among them, and two of
+	// its subagent.
+	r := a.await(t, "its tokens", cmd, func(r model.Agent) bool { return isTurnDone(r) && r.Spent != nil && r.Spent.Output == 27 })
+	if r.Model != "gemini-4-hydrogen-low" || *r.Spent != (model.Spent{Input: 90, Output: 27, CacheRead: 180}) || r.Context != nil {
+		t.Errorf("its card: model %q, spent %+v, context %+v", r.Model, r.Spent, r.Context)
+	}
+	for command, says := range map[string][]string{
+		"log":  {"> e2e own task\n", "run_command(make e2e-never)", "> e2e other way\n"},
+		"work": {"e2e look", "planted command"},
+		"show": {"your prompt      e2e other way", "its last words   planted reply", "tool calls       3", "gemini-4-hydrogen-low · ctx –", "spent            297 tokens"},
+	} {
+		out, code := attn(t, a.bin, a.env, "agent", command, id)
+		for _, want := range says {
+			if code != 0 || !strings.Contains(out, want) {
+				t.Errorf("attn agent %s: exit %d, want %q\n%s", command, code, want, out)
+			}
+		}
+	}
+	a.asksMCP(t, id, map[string]string{
+		"agent_text": "[user] e2e own task\n[tool] run_command: make e2e-never\n",
+		"agent_work": "subagent " + child + " “e2e look” · finished",
+	})
+	for _, when := range []string{"at first", "once attn restarted"} {
+		restart(t, a.bin, a.env)
+		waitForOutputWithin(t, "the tokens, "+when, 30*time.Second, func() (string, bool) {
+			var stats model.TokenStats
+			if err := json.Unmarshal(get(t, a.attnHome, "/v1/stats/tokens?by=model"), &stats); err != nil {
+				t.Fatal(err)
+			}
+			return fmt.Sprintf("%+v", stats.Rows), len(stats.Rows) == 1 && stats.Rows[0].Model == "gemini-4-hydrogen-low" &&
+				stats.Rows[0].Responses == 9 && stats.Rows[0].SubResponses == 2 && stats.Rows[0].Input == 90 && stats.Rows[0].CacheRead == 180 && stats.Rows[0].Output == 27
+		})
+	}
+	if after := filesIn(t, brain); !slices.Equal(after, kept) {
+		t.Errorf("attn left agy's transcripts as %q, they were %q", after, kept)
+	}
+	stopDaemon(t, a.bin, a.env, a.attnHome, daemonPID(t, a.attnHome))
+	checkLog(t, a.attnHome, []string{"planted", "Planted", "e2e own", "e2e look", "e2e-never", "e2e-under", "e2e-refused", "e2e wrong", "e2e other", "projects/one"})
+}
+
+// shownLines are records, each in a line: its kind and text, or a call and what came
+// of it.
+func shownLines(records []model.Record) []string {
+	lines := make([]string, 0, len(records))
+	for _, r := range records {
+		switch {
+		case r.Tool != nil && r.Tool.Result != nil:
+			lines = append(lines, fmt.Sprintf("%s(%s) = %s", r.Tool.Name, r.Tool.Input, strings.Join(r.Tool.Result.Head, "|")))
+		case r.Tool != nil:
+			lines = append(lines, r.Tool.Name+"("+r.Tool.Input+")")
+		default:
+			lines = append(lines, string(r.Kind)+": "+r.Text)
+		}
+	}
+	return lines
+}
+
+// asksMCP asks attn mcp of agent id by each tool named, and checks what it answers.
+func (a agyTest) asksMCP(t *testing.T, id string, says map[string]string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), a.bin, "mcp")
+	cmd.Env = a.env
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	for tool, want := range says {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, ok := res.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(text.Text, want) {
+			t.Errorf("attn mcp's %s: %+v, want %q", tool, res.Content[0], want)
+		}
+	}
+}
+
+// A chief's errand reads an agy's agent as it does any other's: its prompts, its
+// words and its calls, and no output of a tool.
+func TestAntigravityErrand(t *testing.T) {
+	a := agySetup(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes, claudeDir := t.TempDir(), t.TempDir()
+	installVersion(t, self, claudeDir, "2.1.304")
+	a.env = append(a.env, errandsEnv+"="+notes, "ATTN_CLAUDE_BIN="+filepath.Join(claudeDir, "claude"))
+	a.turnOn(t, "chief:\n  errands: on\n")
+	cmd, send := a.start(t, "one", nil)
+	send("prompt errand-write")
+	send("waits run_command make e2e-never")
+	send("answer yes")
+	send("stop")
+	r := a.await(t, "its turn's end", cmd, isTurnDone)
+	c := client.New(a.attnHome.Socket())
+	if _, err := c.Act(t.Context(), r.ID, model.ActionSeen, model.ActionRequest{}, client.NewIdempotencyKey()); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutputWithin(t, "the errand to have written its card", 30*time.Second, func() (string, bool) {
+		all, err := c.ChiefErrands(t.Context(), "", 0)
+		return fmt.Sprintf("%+v, %v", all, err), err == nil && len(all.Errands) == 1 && all.Errands[0].State == model.ErrandDone
+	})
+	files, err := filepath.Glob(filepath.Join(notes, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%d errand runs noted, %v; want 1", len(files), err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run errandNote
+	if err := json.Unmarshal(b, &run); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"errand-write", "make e2e-never", "planted reply"} {
+		if !strings.Contains(run.Stdin, want) {
+			t.Errorf("the packet has no %q:\n%s", want, run.Stdin)
+		}
+	}
+	if strings.Contains(run.Stdin, "planted output") {
+		t.Errorf("the packet has a tool's output:\n%s", run.Stdin)
+	}
 }

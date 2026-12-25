@@ -165,6 +165,9 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request) {
 		// The client left before the read was done: nothing failed.
 		s.log.Debug("facts read abandoned", "request_id", requestID(r.Context()), "err", err)
 		return
+	case errors.Is(err, node.ErrBusy):
+		s.busy(w, r, err)
+		return
 	case errors.Is(err, node.ErrNoHarness):
 		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.agentsHarness(id, q.Harness))
 		return

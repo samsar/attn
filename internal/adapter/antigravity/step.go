@@ -73,6 +73,13 @@ func (s step) known() bool {
 	return s.unfinished()
 }
 
+// failed reports whether s says that the model gave no answer: a reply that went
+// wrong, as one its filter blocked, or the error step that agy writes some
+// milliseconds after it.
+func (s step) failed() bool {
+	return s.kind == stepError || s.kind == stepReply && s.status == statusError
+}
+
 // marked reports whether s was marked canceled by an agy that opened the
 // conversation, not by the one whose step it is: that agy sets the status and
 // leaves the history as it was, where a cancel, or a no, is added to it. The

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -35,14 +37,19 @@ type fakeFile struct {
 
 // fakeTokens is a harness whose files a test sets, all responses on one
 // day. It notes each conversation's listings and each path's reads; err,
-// when set, fails every listing.
+// when set, fails every listing, and readErr every read of a file.
 type fakeTokens struct {
 	mu    sync.Mutex
 	files map[string]fakeFile
 	lists map[string]int
 	reads map[string]int
 	err   map[string]error
+	// readErr is by path. errSlow stands for a read that took too long to come
+	// further, and is no failure.
+	readErr map[string]error
 }
+
+var errSlow = errors.New("too slow")
 
 func (f *fakeTokens) TokenFiles(sessionID, _ string) ([]harness.TokenFile, error) {
 	f.mu.Lock()
@@ -66,6 +73,13 @@ func (f *fakeTokens) ReadTokens(_ string, tf harness.TokenFile, from harness.Tok
 	defer f.mu.Unlock()
 	f.reads[tf.Path]++
 	file := f.files[tf.Path]
+	switch err := f.readErr[tf.Path]; {
+	case errors.Is(err, errSlow):
+		from.Device, from.Inode = tf.Device, tf.Inode
+		return harness.TokenRead{Place: from}, nil
+	case err != nil:
+		return harness.TokenRead{}, err
+	}
 	if from != (harness.TokenPlace{}) && (from.Inode != file.inode || from.Offset > file.responses*unit) {
 		return harness.TokenRead{}, harness.ErrPlaceNotOfFile
 	}
@@ -150,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 		"/t/s-1/subagents/agent-x.jsonl": {session: "s-1", subagents: true, inode: 12, responses: 2},
 		"/t/s-2.jsonl":                   {session: "s-2", inode: 21, responses: 5},
 		"/t/s-3.jsonl":                   {session: "s-3", inode: 31, responses: 5},
-	}, lists: map[string]int{}, reads: map[string]int{}, err: map[string]error{}}
+	}, lists: map[string]int{}, reads: map[string]int{}, err: map[string]error{}, readErr: map[string]error{}}
 	f := &fixture{db: db, h: h, now: time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC), log: &bytes.Buffer{}}
 	f.reader = f.newReader(0)
 	return f
@@ -299,6 +313,109 @@ func TestPassMissingAndFailing(t *testing.T) {
 	f.reader.Pass(t.Context())
 	if n := strings.Count(f.log.String(), "level=WARN"); n != 2 {
 		t.Errorf("%d warnings logged, want the error's return logged again:\n%s", n, f.log.String())
+	}
+}
+
+// A failure names the conversation it is of. One that says it is another's, or none's,
+// names that one and is logged once, however many conversations meet it, and again
+// when it is back after a pass without it. Any other is of the conversation that was
+// read.
+func TestPassNamesWhatFailed(t *testing.T) {
+	denied := errors.New("read a transcript: permission denied")
+	for _, tt := range []struct {
+		name    string
+		err     error
+		session string
+		logged  []string
+	}{
+		{"its own", denied, "s-1b", []string{"s-1", "s-1b"}},
+		{"another's", &harness.TokensError{SessionID: "s-9", Err: denied}, "s-9", []string{"s-9"}},
+		{"none's", fmt.Errorf("wrapped: %w", &harness.TokensError{Err: denied}), "", []string{`""`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			pass := func(err error) {
+				f.h.fail("s-1", err)
+				f.h.fail("s-1b", err)
+				f.now = f.now.Add(lookAgain + time.Second)
+				f.reader.Pass(t.Context())
+			}
+			logged := func(times int) {
+				t.Helper()
+				var want strings.Builder
+				for range times {
+					for _, s := range tt.logged {
+						fmt.Fprintf(&want, "level=WARN msg=\"the token reader couldn't read a conversation's files\" session=%s err=%q\n", s, tt.err)
+					}
+				}
+				if got := regexp.MustCompile(`(?m)^time=\S+ `).ReplaceAllString(f.log.String(), ""); got != want.String() {
+					t.Errorf("logged\n%swant\n%s", got, want.String())
+				}
+			}
+			pass(tt.err)
+			pass(tt.err)
+			if st := f.reader.Status(); st.LastError != tt.err.Error() || st.ErrorSession != tt.session {
+				t.Errorf("status %+v", st)
+			}
+			logged(1)
+			pass(nil)
+			if st := f.reader.Status(); st.LastError != "" || st.ErrorSession != "" {
+				t.Errorf("after a pass without it, status %+v", st)
+			}
+			pass(tt.err)
+			logged(2)
+		})
+	}
+}
+
+// A failure is logged once however often a pass doesn't get to it, for lack of budget
+// or of time, and again when it is back after a pass that got to everything.
+func TestPassRemembersWhatItLeftOut(t *testing.T) {
+	denied := errors.New("read a transcript: permission denied")
+	const failing, large = "/t/s-1b.jsonl", "/t/s-1.jsonl"
+	for name, err := range map[string]error{
+		"its own":   denied,
+		"another's": &harness.TokensError{SessionID: "s-9", Err: denied},
+		"none's":    &harness.TokensError{Err: denied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.reader = f.newReader(unit)
+			f.h.set(failing, fakeFile{session: "s-1b", inode: 13, responses: 1})
+			size := int64(3)
+			round := func(err error) {
+				t.Helper()
+				size += 3
+				f.h.set(large, fakeFile{session: "s-1", inode: 11, responses: size})
+				before := f.h.readsOf(failing)
+				f.h.readErr[failing] = err
+				f.reader.Pass(t.Context())
+				if f.h.readsOf(failing) != before {
+					t.Fatal("the budget was enough for both")
+				}
+				for range 10 {
+					f.reader.Pass(t.Context())
+				}
+				if f.h.readsOf(failing) == before {
+					t.Fatal("no pass got to it")
+				}
+			}
+			logged := func(want int) {
+				t.Helper()
+				if n := strings.Count(f.log.String(), "level=WARN"); n != want {
+					t.Errorf("%d warnings logged, want %d:\n%s", n, want, f.log.String())
+				}
+			}
+			round(err)
+			round(err)
+			round(errSlow)
+			round(err)
+			logged(1)
+			round(nil)
+			f.h.set(failing, fakeFile{session: "s-1b", inode: 13, responses: 2})
+			round(err)
+			logged(2)
+		})
 	}
 }
 

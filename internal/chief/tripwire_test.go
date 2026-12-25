@@ -208,3 +208,33 @@ func TestTripwires(t *testing.T) {
 		})
 	}
 }
+
+// A harness whose edit tools aren't known trips nothing for changing no file,
+// and what doesn't take knowing them still trips.
+func TestTripwiresWithoutKnownEdits(t *testing.T) {
+	for _, tt := range []struct{ harness, shell string }{{model.HarnessAntigravity, "run_command"}, {"another", "shell"}} {
+		t.Run(tt.harness, func(t *testing.T) {
+			its := toolsOf(tt.harness)
+			if len(its.edits)+len(its.patches) > 0 {
+				t.Fatalf("its edit tools are known: %+v", its)
+			}
+			long := turn{tools: its, start: turnStart, now: turnStart.Add(40 * time.Minute), grown: 120_000, records: []model.Record{call(1, "write_file", "a.go", false)}}
+			if trips := tripwires(long); len(trips) > 0 {
+				t.Errorf("a long turn trips %+v", trips)
+			}
+			edits := turn{tools: its, records: append(repeat(call(1, "edit_file", "a.go", false), 6), repeat(call(2, tt.shell, "go test ./sync", true), 2)...)}
+			if trips := tripwires(edits); len(trips) > 0 {
+				t.Errorf("edits it isn't known to make trip %+v", trips)
+			}
+			failing := turn{tools: its, records: repeat(call(1, tt.shell, "go test ./sync", true), 3)}
+			if trips := tripwires(failing); len(trips) != 1 || trips[0].Rule != model.TripRepeatedFailure {
+				t.Errorf("a command failing 3 times trips %+v", trips)
+			}
+		})
+	}
+	// Its shell is known, for the commits and the tests a turn ran.
+	committed := turn{tools: toolsOf(model.HarnessAntigravity), records: []model.Record{call(1, "run_command", "git commit -m fix", false)}}
+	if !committed.committed() {
+		t.Error("a commit isn't seen as one")
+	}
+}

@@ -357,8 +357,8 @@ type SQLBlob struct {
 }
 
 // TokensStatus is the token reader's progress: files known, files and
-// bytes not yet read, its last pass, lines skipped as too long, and the
-// last pass's error with the conversation it was in.
+// bytes not yet read, its last pass, lines skipped as too long or not understood,
+// and the last pass's error with the conversation it was in.
 type TokensStatus struct {
 	Files        int       `json:"files"`
 	FilesBehind  int       `json:"files_behind"`

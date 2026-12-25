@@ -133,6 +133,7 @@ var Harnesses = []HarnessWords{
 	{
 		ID: HarnessAntigravity, Word: "Antigravity", Command: "agy", Site: "https://antigravity.google/cli",
 		Resume: "--conversation", Next: "/clear, a resume or a fork",
+		Cuts: "the transcript was cut short (a /rewind?)",
 		UsageNotes: []string{
 			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked.",
 			"One account: the Antigravity home attn follows, whoever is signed in there.",

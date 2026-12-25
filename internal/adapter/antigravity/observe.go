@@ -66,9 +66,13 @@ type agy struct {
 	proc  platform.Proc
 	args  start
 	place locate.Place
-	// away says that it runs in another home (elsewhere) and has held nothing of
-	// this one's.
-	away bool
+	// foreign says that the home its command line names isn't known to be this one,
+	// and away that it is another (elsewhere) and that it has held nothing of this one's.
+	foreign, away bool
+	// untold is why the last look, one of asked, couldn't tell that home, nil once one
+	// could or attn asks no more.
+	untold error
+	asked  int
 
 	// held is what it held open at the last look that worked, begun at heldAt,
 	// zero for none yet; failed counts those since that didn't, and files tells
@@ -86,9 +90,11 @@ type agy struct {
 	past   past
 	other  string
 	// locked says it has held a conversation's lock, and opened is the one it
-	// last had open without: agy closes a database it leaves alone.
+	// last had open without: agy closes a database it leaves alone. had is those
+	// it held or had open at the last look that found any.
 	locked bool
 	opened string
+	had    []string
 	// gone says the last look found no such process, and listed that it found it.
 	gone, listed bool
 	// run is what the last observation said of it; nil for one that is none.
@@ -112,15 +118,19 @@ type files struct {
 
 // conversation is the one it is on, as far as it is known: the one it holds the
 // lock of; else, for an agy without one, what its log says it shows, the
-// database it has or had open, or what its command line names.
+// database it has or had open, or what its command line names. Its log and its
+// command line don't say in which home that is, and another can have the same id:
+// where its own isn't known to be this one, its log counts for one it had here alone.
 func (p *agy) conversation() string {
 	switch {
 	case len(p.held.locks) > 0:
 		return p.held.locks[0]
-	case p.held.log.shows != "":
+	case p.held.log.shows != "" && (!p.foreign || slices.Contains(p.had, p.held.log.shows)):
 		return p.held.log.shows
 	case p.opened != "":
 		return p.opened
+	case p.foreign:
+		return ""
 	}
 	return p.args.conversation
 }
@@ -148,6 +158,14 @@ func (p *agy) on() []string {
 
 // session reports whether p is a session of its own in a terminal: a run.
 func (p *agy) session() bool { return p.args.use == useSession && p.place.TTY != "" }
+
+// heldBack reports whether p is a run that attn can't show yet, as it can't tell its
+// home, nor sees it on a conversation here. With no id it would be an agent of its own
+// at once, with the one its command line names another's. It can be a second agy on
+// one all the same (meet).
+func (p *agy) heldBack() bool {
+	return p.untold != nil && p.run == nil && p.session() && p.conversation() == ""
+}
 
 // serves reports whether p is this home's shared server: one with no terminal that
 // isn't there for one prompt, or that was started as the server and holds
@@ -179,6 +197,10 @@ type program struct {
 // programLooks is how many looks at a process's program may fail before attn
 // asks no more: one can fail only because the process was starting another.
 const programLooks = 3
+
+// homeLooks is how many looks may not tell an agy's home, whatever keeps them from it,
+// before attn asks no more: its run is held back until then, and has to be seen.
+const homeLooks = 5
 
 // Observe reports the user's agys in terminals as runs. Print sessions and
 // others with no terminal are counted as ignored, but an agy of any kind makes
@@ -212,6 +234,12 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 				obs.Ignored++
 			}
 			continue
+		case p.heldBack():
+			obs.Skipped++
+			// It may have been on the board before attn started, which tells that by
+			// another clock than its own.
+			obs.Unseen = obs.Unseen || !p.proc.Start.After(a.began.Add(platform.StartSlack))
+			continue
 		case !p.gone || p.run == nil:
 			run := a.runOf(p, told)
 			p.run = &run
@@ -226,6 +254,8 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 			obs.Exits[p.key] = exit
 		}
 	}
+	// Last, as how an agy ended is asked but once, and this again at every look.
+	a.use(ctx, obs.Runs)
 	return obs, nil
 }
 
@@ -248,9 +278,16 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 	}
 	maps.DeleteFunc(a.ran, func(pid int, _ program) bool { _, there := byPID[pid]; return !there })
 	for key, p := range a.agys {
-		if a.hasEnded(ctx, p, byPID) {
+		home := p.args.home
+		switch {
+		case a.hasEnded(ctx, p, byPID):
 			delete(a.agys, key)
 			ended = append(ended, p)
+		case p.args.home != home:
+			p.asked = 0
+			a.lookHome(ctx, p)
+		case p.untold != nil:
+			a.lookHome(ctx, p)
 		}
 	}
 	passing := map[string]bool{}
@@ -267,21 +304,22 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		if err == nil && saysVersion(argv) {
 			continue
 		}
-		args := readArgs(argv)
-		away := err == nil && a.elsewhere(ctx, args.home)
+		p := &agy{key: key, proc: proc, args: readArgs(argv), listed: true}
+		if err == nil {
+			a.lookHome(ctx, p)
+		}
 		if err == nil && a.isPassing(ctx, proc, argv, byPID) {
-			passing[key] = !away
+			passing[key] = !p.away
 			if _, was := a.passing[key]; !was {
 				continue
 			}
 		}
-		p := &agy{key: key, proc: proc, args: args, away: away, listed: true}
 		if err == nil {
 			p.place, err = a.cfg.Locate(pid)
 		}
 		switch {
 		case errors.Is(err, platform.ErrNoProcess):
-		case err != nil && (!away || args.use == useSession):
+		case err != nil && (!p.away || p.args.use == useSession):
 			unread++
 			why, which = err, pid
 		default:
@@ -289,6 +327,11 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		}
 	}
 	a.passing = passing
+	for _, p := range a.agys {
+		if why == nil && p.heldBack() {
+			why, which = p.untold, p.proc.PID
+		}
+	}
 	if why == nil {
 		a.unread.note(a.cfg.Log, "every agy that runs", nil)
 	} else {
@@ -325,23 +368,38 @@ func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platfo
 	}
 	// It can start itself anew, with other arguments.
 	if argv, err := a.cfg.ProcArgs(p.proc.PID); err == nil && len(argv) > 0 {
-		was := p.args.home
 		p.args = readArgs(argv)
-		p.away = p.away && p.args.home == was
 	}
 	return false
 }
 
-// elsewhere reports whether home, which an agy's command line names, is another
-// than the one attn follows, and shares none of its folders. Such an agy is on
-// no conversation of this one, as attn's own, which it asks for your usage, is on
-// none, unless it is seen to hold one (lookAt). One that can't be told apart isn't
-// another: it, or what agy keeps in it, can be a link to this one.
-func (a *Adapter) elsewhere(ctx context.Context, home string) bool {
-	if home == "" {
-		return false
+// lookHome tells p's home from the one attn follows. While it can't, p is foreign, so
+// that it gets no conversation it isn't seen on, but not away, so that it can still be
+// a second agy on one.
+func (a *Adapter) lookHome(ctx context.Context, p *agy) {
+	if p.asked++; p.asked > homeLooks {
+		p.untold = nil
+		return
 	}
-	other, err := looks.Do(ctx, a.reads, "home "+home, func() (bool, error) {
+	other, err := a.elsewhere(ctx, p.args.home)
+	p.foreign = other || err != nil
+	p.away = other && !p.locked && p.opened == "" && len(p.held.open) == 0
+	if p.untold = err; errors.Is(err, fs.ErrNotExist) {
+		p.untold = nil
+	}
+}
+
+// elsewhere reports whether home, which an agy's command line names, is another
+// than the one attn follows, sharing neither agy's folder with it nor those of the
+// locks and the databases in that: each can be a link to this one's. Such an agy is
+// on no conversation of this one, as attn's own, which it asks for your usage, is on
+// none, unless it is seen to hold one (lookAt). "" is none, or one not named by its
+// full path, and passes for this one.
+func (a *Adapter) elsewhere(ctx context.Context, home string) (bool, error) {
+	if home == "" {
+		return false, nil
+	}
+	return looks.Do(ctx, a.homes, "home "+home, func() (bool, error) {
 		for _, dir := range []string{"", stateDir, filepath.Join(stateDir, locksDir), filepath.Join(stateDir, stepsDir)} {
 			its, err := a.cfg.Stat(filepath.Join(home, dir))
 			if dir != "" && errors.Is(err, fs.ErrNotExist) {
@@ -361,7 +419,6 @@ func (a *Adapter) elsewhere(ctx context.Context, home string) bool {
 		}
 		return true, nil
 	})
-	return err == nil && other
 }
 
 // runsAgy reports whether proc is known to run agy: by its name, else by the
@@ -452,6 +509,9 @@ func (a *Adapter) lookAt(ctx context.Context, p *agy) {
 		got.locks, got.open = was.locks, sorted(append(got.open, was.open...))
 	}
 	p.held, p.locked = got, p.locked || len(got.locks) > 0
+	if here := slices.Concat(got.locks, got.open); len(here) > 0 {
+		p.had = here
+	}
 	p.away = p.away && len(got.locks) == 0 && len(got.open) == 0
 	switch {
 	case len(got.locks) > 0:
@@ -661,6 +721,8 @@ func (a *Adapter) blind(p *agy) string {
 		return lastSeen(unknownFiles, p.heldAt)
 	case len(p.held.locks) > 1:
 		return unknownMany
+	case p.foreign && id == "":
+		return unknownLog
 	case len(p.held.locks) == 0 && (p.args.onServer || a.serving()):
 		return unknownServer
 	case p.other != "":

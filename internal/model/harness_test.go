@@ -169,6 +169,7 @@ func TestAntigravitysWords(t *testing.T) {
 		{"what attn's hooks in it are called", w.Facts.HooksWord(), "plugin"},
 		{"what opens one no terminal shows", w.OpensUnshown(a).Command, ""},
 		{"why it can't be replied to", w.WhyNoReply("Antigravity"), "attn doesn't reply to Antigravity agents yet: reply in its own window"},
+		{"its transcript cut short", w.Cuts, "the transcript was cut short (a /rewind?)"},
 		{"what to install", model.InstallWords(model.HarnessAntigravity), "install Antigravity's CLI (https://antigravity.google/cli)"},
 		{"of its usage samples", strings.Join(w.UsageNotes, " "),
 			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked. " +

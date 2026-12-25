@@ -53,6 +53,7 @@ const (
 	unknownUnlisted = "unknown: agy's list of conversations doesn't have this one, and it says whether a turn runs"
 	unknownAgents   = "unknown: it has more subagents at work than attn reads"
 	unknownAgent    = "unknown: attn can't tell what one of its subagents is doing"
+	unknownRetry    = "unknown: it may be waiting for you in its window; its last reply failed, and agy has written nothing since"
 	unknownLog      = "unknown: attn can't read its log, which says whether it has a conversation yet, as when it keeps its files in a folder of its own"
 	// unknownOpening is an agy told to go on with its last conversation (-c).
 	unknownOpening = "unknown: it is opening its last conversation"
@@ -63,8 +64,13 @@ const (
 	// summaryLag is how long after a step the summaries may not show it yet.
 	// They took a second at most.
 	summaryLag = 3 * time.Second
-	maxDetail  = 200
-	maxTitle   = 200
+	// retryLag is how long after a failed reply agy may be about to try again. It
+	// writes nothing before the model answers. That rests on two examples: a blocked
+	// reply, where it took 2.4 s at most, and a model that failed 9 times in some
+	// 140 s, so that no wait was longer than that.
+	retryLag  = 3 * time.Minute
+	maxDetail = 200
+	maxTitle  = 200
 )
 
 // doing is what a conversation, or a run, is doing, timed by agy's own clock:
@@ -176,13 +182,13 @@ func waiting(id string, s step) doing {
 func between(c conversation, came stay, now time.Time) doing {
 	last := *c.steps.last
 	over := doing{activity: model.ActivityNeedsYou, because: model.BecauseTurnDone, detail: detailTurnDone, since: last.at}
-	goesOn := false
+	goesOn, failed := false, last.failed()
 	switch {
 	case !last.known():
 		return unknownStatus(last)
 	case last.status == statusCanceled, last.status == statusInterrupted:
 		over.detail = detailInterrupted
-	case last.kind == stepError:
+	case failed:
 		over.because, over.detail = model.BecauseError, detailError
 		if last.final {
 			return over
@@ -193,7 +199,7 @@ func between(c conversation, came stay, now time.Time) doing {
 	}
 	if came.before(last.at) {
 		// This agy has begun nothing yet.
-		if goesOn && last.kind != stepError {
+		if goesOn && !failed {
 			over.detail = detailInterrupted
 		}
 		return over
@@ -216,6 +222,8 @@ func between(c conversation, came stay, now time.Time) doing {
 		return over
 	case came.maybeBefore(last.at):
 		return unknown(unknownWhose)
+	case failed && now.Sub(last.at) > retryLag:
+		return unknown(unknownRetry)
 	}
 	return doing{activity: model.ActivityRunning, detail: detailBusy, since: since(c.steps, came)}
 }

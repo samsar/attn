@@ -507,6 +507,19 @@ func TestSubagents(t *testing.T) {
 			w.steps(convB, at(w.now, 1, stepTool, statusError, 1, 2, 9, 2, 7).calls("run_command"))
 			w.summary(convB, row{parent: convA, status: summaryRunning})
 		}, "running | " + detailBackground, 1, false},
+		{"one waits beside its agent's own failed reply", func(w *world) {
+			w.steps(convA, at(w.now, 0, stepPrompt, statusDone), blocked(w.now, 1))
+			w.steps(convB, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusWaiting).calls("run_command"))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, saysApproval, 0, false},
+		{"one's own reply was blocked just now", func(w *world) {
+			w.steps(convB, at(w.now, 0, stepSystem, statusDone), blocked(w.now, 1))
+			w.summary(convB, row{parent: convA, status: summaryRunning})
+		}, "running | " + detailBackground, 1, false},
+		{"the same, and no more came", func(w *world) {
+			w.steps(convB, at(w.now.Add(-5*time.Second), 0, stepSystem, statusDone), blocked(w.now.Add(-5*time.Second), 1))
+			w.summary(convB, row{parent: convA, status: summaryIdle})
+		}, saysDone, 0, false},
 		{"one's own subagent asks", func(w *world) {
 			w.steps(convB, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusDone))
 			w.summary(convB, row{parent: convA, status: summaryRunning})

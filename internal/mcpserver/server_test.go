@@ -767,6 +767,7 @@ func TestErrors(t *testing.T) {
 		{"an unknown agent", nil, "agent", map[string]any{"id": "a-00000000ffff"}, "no agent a-00000000ffff"},
 		{"an unknown agent's text", nil, "agent_text", map[string]any{"id": "a-00000000ffff"}, "no agent a-00000000ffff"},
 		{"no daemon", fmt.Errorf("get /v1/views/board: %w", client.ErrDaemonUnreachable), "board", nil, "the attn daemon isn't answering"},
+		{"files that don't answer", &client.APIError{Status: http.StatusServiceUnavailable, Problem: model.Problem{Title: "too many reads waiting", Detail: "its files don't answer in time"}}, "agent_work", map[string]any{"id": "a-0000000000a1"}, "its files don't answer in time"},
 		{"no answer in time", fmt.Errorf("get /v1/status: %w", context.DeadlineExceeded), "status", nil, "the attn daemon didn't answer in time"},
 		{"a budget past its most", nil, "agent_text", map[string]any{"id": "a-0000000000a1", "budget": maxBudget + 1}, "budget"},
 		{"a seq below 1", nil, "agent_events", map[string]any{"id": "a-0000000000a1", "before": -5}, "before"},

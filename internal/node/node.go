@@ -23,8 +23,9 @@ var (
 	ErrNoProcess = errors.New("no live process")
 	// ErrBadCursor means the node didn't make the transcript cursor.
 	ErrBadCursor = errors.New("not a transcript cursor")
-	// ErrBusy means too many transcript reads are already waiting; a
-	// retry a little later may work.
+	// ErrBusy means too many transcript reads are already waiting, or the
+	// files don't answer in time, which the error says then; a retry a little
+	// later may work.
 	ErrBusy = errors.New("too many transcript reads are waiting")
 	// ErrLocked means the harness's session store (OpenCode's database)
 	// stayed locked past the node's wait; a retry may work.
@@ -238,8 +239,7 @@ type Node interface {
 	// Transcript is a window of a conversation's records: its end, the
 	// records before a cursor, or those after one, waiting up to q.Wait or
 	// until ctx ends. No transcript found is Missing, not an error. Errors:
-	// ErrBadCursor, ErrBusy (too many reads waiting), ErrLocked (as for Work
-	// and Facts).
+	// ErrBadCursor, ErrBusy and ErrLocked (as for Work and Facts).
 	Transcript(ctx context.Context, q TranscriptQuery) (model.Transcript, error)
 	// Work is a conversation's background work, from its transcript and
 	// what its harness keeps beside it. Unfinished work started since

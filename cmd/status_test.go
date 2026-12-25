@@ -138,7 +138,7 @@ func TestTokensLine(t *testing.T) {
 		{
 			model.TokensStatus{Files: 1300, FilesBehind: 120, BytesBehind: 3 << 30, LastPassAt: cliNow.Add(-5 * time.Second), LastPassMS: 2300, SkippedLines: 2,
 				LastError: "read a transcript: permission denied", ErrorSession: "00000000-0000-4000-8000-0000000000e1"},
-			"1300 files · 120 behind (3.0 GiB left) · last pass 5s ago, took 2.3s · 2 lines skipped as too long · " +
+			"1300 files · 120 behind (3.0 GiB left) · last pass 5s ago, took 2.3s · 2 lines skipped (too long, or not understood) · " +
 				"last error (conversation 00000000-0000-4000-8000-0000000000e1): read a transcript: permission denied",
 		},
 		{

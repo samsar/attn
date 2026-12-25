@@ -31,15 +31,17 @@ import (
 
 // fakeAgy is Google's agy (1.6.4), as copies of this binary called agy run it. It
 // keeps in ~/.gemini what the real one does and attn reads: a log each agy holds
-// open, the lock of the conversation it shows, a database for each conversation
-// and a list of them; and it runs the hooks of the plugins there, by sh -c. It
-// takes agy's own options: --conversation, --no-server, -i and -p among them.
+// open, the lock of the conversation it shows, a database and a transcript for each
+// conversation and a list of them; and it runs the hooks of the plugins there, by
+// sh -c. It takes agy's own options: --conversation, --no-server, -i and -p among
+// them.
 //
 // A test drives one by lines on hooksEnv's FIFO (startFIFOHelper), each a verb of
 // agyRun.do. Without that FIFO it waits until it is ended.
 //
 // To have it do more: what a line has it do is a case of do, a step written goes
-// through set, and what it answers without a session is in answers.
+// through set and, once it ends, through writes, and what it answers without a
+// session is in answers.
 func fakeAgy(argv []string) int {
 	args := readAgyArgs(argv)
 	home := filepath.Join(os.Getenv("HOME"), ".gemini")
@@ -51,7 +53,7 @@ func fakeAgy(argv []string) int {
 		fmt.Print(out)
 		return code
 	}
-	a := &agyRun{args: args, home: home, dbs: map[string]*sql.DB{}}
+	a := &agyRun{args: args, home: home, dbs: map[string]*sql.DB{}, newest: map[string]agyStep{}}
 	if err := a.serve(); err != nil {
 		fmt.Fprintln(os.Stderr, "fake agy:", err)
 		return 1
@@ -227,12 +229,20 @@ type agyRun struct {
 	shows, child string
 	lock         *os.File
 	dbs          map[string]*sql.DB // the conversations it has open
+	newest       map[string]agyStep // the step each is at, by conversation
 	invocations  int
+}
+
+// agyStep is a step as it began.
+type agyStep struct {
+	idx  int
+	tool string
+	at   time.Time
 }
 
 // The steps' types and statuses, as agy numbers them.
 const (
-	agyPrompt, agyReply, agyTool                                         = 14, 15, 132
+	agyPrompt, agyReply, agySystem, agyTool                              = 14, 15, 101, 132
 	agyRunning, agyDone, agyCanceled, agyFailed, agyWriting, agyAwaiting = 2, 3, 6, 7, 8, 9
 )
 
@@ -285,11 +295,12 @@ func (a *agyRun) serve() error {
 // do does what a line says, and returns what a hook printed other than {}:
 //
 //	prompt <text>    begins a turn, in a new conversation if it is on none
-//	waits <tool>     has the turn wait on you, to approve tool or, for ask_question, to answer
+//	waits <tool> [command]  has the turn wait on you, to approve tool or, for ask_question, to answer
 //	answer <yes|no>  ends that wait: the turn goes on, or is over
 //	stop [left]      ends the turn; with left, a command it began runs on, its step before the reply
 //	wakes            ends that command, and has the agent go on by itself, as agy does
-//	agent <line>     does line in a subagent, begun by the first
+//	rewind           takes back your last prompt and what came of it, between turns
+//	agent <line>     does line in a subagent, begun by the first prompt
 //	clear            goes to a new conversation, which has no prompt yet
 //	hook <event> <conversation>  runs event's hooks for a conversation, and does nothing else
 //	run <args>       runs an agy below this one, and waits for it
@@ -299,10 +310,12 @@ func (a *agyRun) do(verb, rest string) (string, error) {
 		return a.prompt(a.shows, rest)
 	case "waits", "answer", "stop", "wakes":
 		return a.goOn(a.shows, verb, rest)
+	case "rewind":
+		return "", a.rewinds(a.shows)
 	case "agent":
 		verb, rest, _ := strings.Cut(rest, " ")
 		if verb == "prompt" {
-			return a.prompt(a.child, rest)
+			return a.tells(rest)
 		}
 		return a.goOn(a.child, verb, rest)
 	case "clear":
@@ -404,19 +417,12 @@ func (a *agyRun) leave() error {
 	return errors.Join(errs...)
 }
 
-// prompt begins a turn in conversation id, or in a new one for "": yours, or, once
-// yours is there, a subagent's.
+// prompt begins a turn in conversation id, or in a new one for "": with your
+// prompt or, in a subagent, with the message its agent sends.
 func (a *agyRun) prompt(id, text string) (string, error) {
 	if id == "" {
 		id = newAgyID()
-		var err error
-		if a.shows == "" {
-			err = a.open(id, true)
-		} else {
-			a.child = id
-			err = errors.Join(a.openSteps(id), a.lists(id, a.shows, "", false, "IDLE"))
-		}
-		if err != nil {
+		if err := a.open(id, true); err != nil {
 			return "", err
 		}
 	}
@@ -425,13 +431,55 @@ func (a *agyRun) prompt(id, text string) (string, error) {
 		title = strings.Join(words[:4], " ")
 	}
 	at, err := a.last(id)
-	if err == nil {
-		err = errors.Join(a.set(id, at+1, agyPrompt, agyDone, ""), a.names(id, title), a.now(id, true, "RUNNING"))
-	}
 	if err != nil {
 		return "", err
 	}
+	if id == a.child {
+		err = a.hears(id, at+1, a.shows, text)
+	} else {
+		err = errors.Join(a.set(id, at+1, agyPrompt, agyDone, ""), a.writes(id, agyLine{
+			Source: "USER_EXPLICIT", Type: "USER_INPUT", Status: "DONE",
+			Content: "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: " + time.Now().Format(time.RFC3339) + ".\n</ADDITIONAL_METADATA>",
+		}))
+	}
+	if err = errors.Join(err, a.names(id, title), a.now(id, true, "RUNNING")); err != nil {
+		return "", err
+	}
 	return a.calls(id, text)
+}
+
+// tells has the agent begin a subagent with text or, once it has one, give that
+// one more to do.
+func (a *agyRun) tells(text string) (string, error) {
+	call, result := agyCall{"send_message", map[string]any{"Message": text, "Recipient": a.child}}, fmt.Sprintf("Message sent to %q.", a.child)
+	if a.child == "" {
+		a.child = newAgyID()
+		if err := errors.Join(a.openSteps(a.child), a.lists(a.child, a.shows, "", false, "IDLE")); err != nil {
+			return "", err
+		}
+		call = agyCall{"invoke_subagent", map[string]any{"Prompt": text, "Role": "Planted Role", "TypeName": "self"}}
+		result = fmt.Sprintf("Created the following subagent:\n{\n  \"conversationId\":  %q\n}\nThe subagent will send you a message when it has completed its task or requires guidance.", a.child)
+	}
+	at, err := a.last(a.shows)
+	if err = errors.Join(err, a.replies(a.shows, at, "", call), a.set(a.shows, at+1, agyTool, agyRunning, call.Name), a.returns(a.shows, at+1, agyDone, "DONE", result)); err != nil {
+		return "", err
+	}
+	goesOn, err := a.calls(a.shows, "")
+	begins, childErr := a.prompt(a.child, text)
+	return goesOn + begins, errors.Join(err, childErr)
+}
+
+// rewinds takes back conversation id's last prompt and what came of it. Its
+// transcript shows that only by the next prompt, which has the number of the one
+// taken back.
+func (a *agyRun) rewinds(id string) error {
+	db := a.dbs[id]
+	if db == nil {
+		return errors.New("a rewind in no conversation")
+	}
+	_, err := db.Exec("DELETE FROM steps WHERE idx >= (SELECT max(idx) FROM steps WHERE step_type = ?)", agyPrompt)
+	delete(a.newest, id)
+	return errors.Join(err, a.now(id, false, "IDLE"))
 }
 
 // calls has the agent of conversation id call its model, and write its reply.
@@ -450,26 +498,36 @@ func (a *agyRun) goOn(id, verb, rest string) (string, error) {
 	}
 	switch verb + " " + rest {
 	case "answer yes":
-		if err := a.set(id, at, agyTool, agyDone, ""); err != nil {
+		result := agyRan
+		if a.newest[id].tool == "ask_question" {
+			result = "Duration: 1s\nA1: yes"
+		}
+		if err := a.returns(id, at, agyDone, "DONE", result); err != nil {
 			return "", err
 		}
 		return a.calls(id, "")
 	case "answer no":
-		return "", errors.Join(a.set(id, at, agyTool, agyCanceled, ""), a.now(id, false, "IDLE"))
+		// agy's two records differ: canceled in its database, an error in its transcript.
+		return "", errors.Join(a.returns(id, at, agyCanceled, "ERROR", agyRefused), a.now(id, false, "IDLE"))
 	case "wakes ":
-		if err := errors.Join(a.set(id, at-1, agyTool, agyDone, "run_command"), a.now(id, true, "RUNNING")); err != nil {
+		task := fmt.Sprintf("%s/task-%d", id, at-1)
+		if err := errors.Join(
+			a.set(id, at-1, agyTool, agyDone, "run_command"),
+			a.hears(id, at+1, task, fmt.Sprintf("Task id %q finished with result:\nDuration: 1s\n%s", task, agyRan)),
+			a.now(id, true, "RUNNING"),
+		); err != nil {
 			return "", err
 		}
 		return a.calls(id, "")
 	case "stop ", "stop left":
 		left := rest == "left"
 		if left {
-			if err := errors.Join(a.set(id, at, agyReply, agyDone, ""), a.set(id, at+1, agyTool, agyRunning, "run_command")); err != nil {
+			if err := a.leaves(id, at); err != nil {
 				return "", err
 			}
 			at += 2
 		}
-		if err := errors.Join(a.set(id, at, agyReply, agyDone, ""), a.now(id, left, "IDLE")); err != nil {
+		if err := errors.Join(a.replies(id, at, "planted reply"), a.now(id, left, "IDLE")); err != nil {
 			return "", err
 		}
 		return a.hook("Stop", id, a.shows, "", map[string]any{"fullyIdle": !left, "terminationReason": "NO_TOOL_CALL", "error": ""})
@@ -477,7 +535,110 @@ func (a *agyRun) goOn(id, verb, rest string) (string, error) {
 	if verb != "waits" {
 		return "", fmt.Errorf("no such verb: %s %s", verb, rest)
 	}
-	return "", errors.Join(a.set(id, at, agyReply, agyDone, ""), a.set(id, at+1, agyTool, agyAwaiting, rest))
+	tool, command, _ := strings.Cut(rest, " ")
+	call := agyCall{tool, map[string]any{"CommandLine": command}}
+	if tool == "ask_question" {
+		call.Args = map[string]any{"questions": []map[string]any{{"question": "planted question", "options": []string{"yes", "no"}, "is_multi_select": false}}}
+	}
+	return "", errors.Join(a.replies(id, at, "", call), a.set(id, at+1, agyTool, agyAwaiting, tool))
+}
+
+// leaves has the agent of conversation id, whose reply is step at, begin a command
+// that runs on behind its turn. Its line says so, and none says of it that it
+// ended: agy sends a message then.
+func (a *agyRun) leaves(id string, at int) error {
+	const command = "planted command"
+	task := fmt.Sprintf("task-%d", at+1)
+	log := a.path("brain", id, ".system_generated", "tasks", task+".log")
+	return errors.Join(
+		a.replies(id, at, "", agyCall{"run_command", map[string]any{"CommandLine": command, "WaitMsBeforeAsync": 500}}),
+		a.set(id, at+1, agyTool, agyRunning, "run_command"),
+		a.writes(id, agyLine{
+			Source: "MODEL", Type: "GENERIC", Status: "RUNNING",
+			Content: "Created At: " + time.Now().Format(time.RFC3339) + "\nTool is running as a background task with task id: " + id + "/" + task +
+				"\nTask Description: " + command + "\nTask logs are available at: file://" + log,
+		}),
+		os.MkdirAll(filepath.Dir(log), 0o700),
+		os.WriteFile(log, []byte("planted output\n"), 0o600),
+	)
+}
+
+// agyRan is what a command that ran returned, and agyRefused why one you said no to
+// didn't run.
+const (
+	agyRan     = "Command exited with code 0.\n\nplanted output"
+	agyRefused = "permission check failed for unsandboxed \"planted command\": user denied permission to run command:\nplanted command\n" +
+		"Do not attempt to circumvent this denial by rephrasing the command. Proceed without performing this action."
+)
+
+// replies ends step at of conversation id, the model's reply, with text and calls.
+func (a *agyRun) replies(id string, at int, text string, calls ...agyCall) error {
+	return errors.Join(a.set(id, at, agyReply, agyDone, ""), a.writes(id, agyLine{
+		Source: "MODEL", Type: "PLANNER_RESPONSE", Status: "DONE", Content: text, Calls: calls,
+		Model: "gemini-4-hydrogen-low", Input: 10, CacheRead: 20, Output: 3, Response: newAgyID(),
+	}))
+}
+
+// returns ends step at of conversation id, a call, with its result or, where word is
+// ERROR, with why it failed: status in agy's database, word in its transcript.
+func (a *agyRun) returns(id string, at, status int, word, result string) error {
+	l := agyLine{Source: "MODEL", Type: "GENERIC", Status: word}
+	if word == "ERROR" {
+		l.Error, result = result, "Encountered error in step execution: "+result
+	}
+	l.Content = "Created At: " + a.newest[id].at.Format(time.RFC3339) + "\nCompleted At: " + time.Now().Format(time.RFC3339) + "\n" + result
+	return errors.Join(a.set(id, at, agyTool, status, ""), a.writes(id, l))
+}
+
+// hears has step at of conversation id be a message from another: an agent, or a
+// command left running.
+func (a *agyRun) hears(id string, at int, sender, text string) error {
+	return errors.Join(a.set(id, at, agySystem, agyDone, ""), a.writes(id, agyLine{
+		Source: "SYSTEM", Type: "SYSTEM_MESSAGE", Status: "DONE",
+		Content: "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n" +
+			"[Message] timestamp=" + time.Now().UTC().Format(time.RFC3339) + " sender=" + sender + " priority=MESSAGE_PRIORITY_HIGH content=" + text + "\n</SYSTEM_MESSAGE>",
+	}))
+}
+
+// agyLine is a line of a transcript: a step, once it ended.
+type agyLine struct {
+	Step      int       `json:"step_index"`
+	Source    string    `json:"source"`
+	Type      string    `json:"type"`
+	Status    string    `json:"status"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt string    `json:"created_at"`
+	Model     string    `json:"model,omitempty"`
+	Input     int       `json:"input_tokens,omitempty"`
+	CacheRead int       `json:"cache_read_tokens,omitempty"`
+	Output    int       `json:"output_tokens,omitempty"`
+	Response  string    `json:"response_id,omitempty"`
+	Calls     []agyCall `json:"tool_calls,omitempty"`
+	Content   string    `json:"content,omitempty"`
+}
+
+type agyCall struct {
+	Name string         `json:"name"`
+	Args map[string]any `json:"args"`
+}
+
+// writes adds l to conversation id's transcript, as the step it is at.
+func (a *agyRun) writes(id string, l agyLine) error {
+	l.Step, l.CreatedAt = a.newest[id].idx, a.newest[id].at.UTC().Format(time.RFC3339)
+	b, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	path := a.path("brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	return errors.Join(err, f.Close())
 }
 
 // set writes step idx of conversation id: its row, and the payload, whose history
@@ -488,6 +649,9 @@ func (a *agyRun) set(id string, idx, kind, status int, tool string) error {
 		return fmt.Errorf("conversation %s isn't open", id)
 	}
 	now := time.Now()
+	if a.newest[id].idx != idx || a.newest[id].at.IsZero() {
+		a.newest[id] = agyStep{idx: idx, tool: tool, at: now}
+	}
 	meta := agyTime(1, now)
 	if tool != "" {
 		meta = append(meta, agyMessage(4, agyMessage(1, []byte("call_1")), agyMessage(2, []byte(tool)), agyMessage(3, []byte(`{"CommandLine":"planted arguments"}`)))...)
@@ -498,13 +662,13 @@ func (a *agyRun) set(id string, idx, kind, status int, tool string) error {
 	return err
 }
 
-// last is the number of conversation id's newest step, 0 before any.
+// last is the number of conversation id's newest step, -1 before any.
 func (a *agyRun) last(id string) (idx int, err error) {
 	db := a.dbs[id]
 	if db == nil {
 		return 0, fmt.Errorf("conversation %q isn't open", id)
 	}
-	err = db.QueryRow("SELECT coalesce(max(idx), 0) FROM steps").Scan(&idx)
+	err = db.QueryRow("SELECT coalesce(max(idx), -1) FROM steps").Scan(&idx)
 	return idx, err
 }
 

@@ -3,9 +3,11 @@
 // session itself, so a run is a process. The conversation it is on comes from
 // the files it holds open (observe.go), what that conversation is doing from
 // agy's own databases, read-only (db.go, step.go, status.go), and its hooks
-// (hooks.go) say the start and the end of a turn at once. It starts no agy but
-// to ask for its version (version.go) and for the usage of your limits
-// (usage.go), and never opens a file that holds a sign-in or a token.
+// (hooks.go) say the start and the end of a turn at once. What was said, what runs
+// behind it and what it spent come from its transcripts (transcript.go, work.go,
+// tokens.go), which never say what it is doing. It starts no agy but to ask for its
+// version (version.go) and for the usage of your limits (usage.go), and never opens
+// a file that holds a sign-in or a token.
 package antigravity
 
 import (
@@ -38,9 +40,11 @@ const ID = "antigravity"
 const Name = "Antigravity"
 
 var (
-	_ harness.Harness   = (*Adapter)(nil)
-	_ harness.Hooked    = (*Adapter)(nil)
-	_ harness.Versioned = (*Adapter)(nil)
+	_ harness.Harness     = (*Adapter)(nil)
+	_ harness.Hooked      = (*Adapter)(nil)
+	_ harness.Versioned   = (*Adapter)(nil)
+	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Tokens      = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New
@@ -93,12 +97,15 @@ type Adapter struct {
 	db       reader
 	versions *versions
 	plugin   plugin
+	// transcripts reads what its conversations said, within bounds of its own.
+	transcripts *transcripts
 	// programs, files and reads bound the calls that can hang, apart, so that
 	// one kind stuck doesn't stop the others: which file a process runs, what
-	// it holds open, and what agy keeps on disk. path and hooks have their own.
-	programs, files, reads *looks.Looks
-	path                   kept[string]
-	hooks                  kept[bool]
+	// it holds open, what agy keeps on disk, and which home it was told to keep it
+	// in. path and hooks have their own.
+	programs, files, reads, homes *looks.Looks
+	path                          kept[string]
+	hooks                         kept[bool]
 
 	// node is the context of the node that looks at agys through this adapter, whose
 	// news of every harness's agents waits for each look; nil in a command.
@@ -117,7 +124,7 @@ type Adapter struct {
 	visits map[visit]visited
 	began  time.Time
 	// list tells of the looks at agy's list of conversations, and unread of the
-	// agys whose command line or terminal couldn't be read.
+	// agys whose command line, home or terminal couldn't be read.
 	list, unread trouble
 
 	meter metering
@@ -197,6 +204,7 @@ func New(cfg Config) *Adapter {
 		programs: looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		files:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		reads:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		homes:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		path:     kept[string]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
 		hooks:    kept[bool]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
 		agys:     map[string]*agy{},
@@ -204,6 +212,8 @@ func New(cfg Config) *Adapter {
 		passing:  map[string]bool{},
 		visits:   map[visit]visited{},
 		began:    cfg.Now(),
+
+		transcripts: newTranscripts(cfg),
 	}
 }
 

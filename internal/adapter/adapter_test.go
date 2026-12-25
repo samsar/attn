@@ -89,7 +89,7 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 			t.Errorf("%s quits %t, moves %t; want %t, %t", tt.harness.ID(), quit, moved, tt.quit, tt.moved)
 		}
 	}
-	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "usage", "versions"}; !slices.Equal(caps, want) {
+	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "transcripts", "usage", "versions", "tokens"}; !slices.Equal(caps, want) {
 		t.Errorf("Antigravity's capabilities are %q, want %q", caps, want)
 	}
 }

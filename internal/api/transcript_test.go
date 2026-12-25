@@ -165,40 +165,43 @@ func TestTranscriptHandlerBusy(t *testing.T) {
 	}
 }
 
-// lockedReads reads nothing of sessions their harness holds locked, as
-// OpenCode's adapter answers while OpenCode writes its database.
-type lockedReads struct{}
+// refusedReads reads nothing, and says err.
+type refusedReads struct{ err error }
 
-var errLocked = fmt.Errorf("%w: read opencode.db: database is locked (5) (SQLITE_BUSY)", node.ErrLocked)
-
-func (lockedReads) Read(context.Context, node.TranscriptQuery) (model.Transcript, error) {
-	return model.Transcript{}, errLocked
+func (r refusedReads) Read(context.Context, node.TranscriptQuery) (model.Transcript, error) {
+	return model.Transcript{}, r.err
 }
-func (lockedReads) Work(context.Context, node.WorkQuery) (model.Work, error) {
-	return model.Work{}, errLocked
+func (r refusedReads) Work(context.Context, node.WorkQuery) (model.Work, error) {
+	return model.Work{}, r.err
 }
-func (lockedReads) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
-	return model.Facts{}, errLocked
+func (r refusedReads) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
+	return model.Facts{}, r.err
 }
 
-// A read of sessions their harness holds locked is a 503 saying when to
-// retry, in the node's words: not a daemon failure, which the node logs only
-// now and then, since each open view retries.
-func TestReadsOfLockedSessions(t *testing.T) {
-	f, path, _ := transcriptFixture(t)
-	f.node.mu.Lock()
-	f.node.transcripts, f.node.works, f.node.facts = lockedReads{}, lockedReads{}, lockedReads{}
-	f.node.mu.Unlock()
-	of := strings.TrimSuffix(path, "/transcript")
-	for _, tab := range []string{"/transcript", "/transcript?after=c.1&wait=1", "/work", "/facts"} {
-		rec := f.do(t, http.MethodGet, of+tab, nil)
-		p := decode[model.Problem](t, rec, "application/problem+json")
-		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "2" || p.Type != problemLocked || p.Detail != errLocked.Error() {
-			t.Errorf("%s: %d, Retry-After %q, %+v", tab, rec.Code, rec.Header().Get("Retry-After"), p)
+// A read of sessions their harness holds locked, as OpenCode's are while it writes
+// its database, or of files that don't answer, is a 503 saying when to retry, in the
+// node's words: not a daemon failure, which the node logs only now and then, since
+// each open view retries.
+func TestReadsRefusedForNow(t *testing.T) {
+	for problem, err := range map[string]error{
+		problemLocked:         fmt.Errorf("%w: read opencode.db: database is locked (5) (SQLITE_BUSY)", node.ErrLocked),
+		problemTooManyWaiting: fmt.Errorf("its files don't answer in time: %w", node.ErrBusy),
+	} {
+		f, path, _ := transcriptFixture(t)
+		f.node.mu.Lock()
+		f.node.transcripts, f.node.works, f.node.facts = refusedReads{err}, refusedReads{err}, refusedReads{err}
+		f.node.mu.Unlock()
+		of := strings.TrimSuffix(path, "/transcript")
+		for _, tab := range []string{"/transcript", "/transcript?after=c.1&wait=1", "/work", "/facts"} {
+			rec := f.do(t, http.MethodGet, of+tab, nil)
+			p := decode[model.Problem](t, rec, "application/problem+json")
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "2" || p.Type != problem || p.Detail != err.Error() {
+				t.Errorf("%s: %d, Retry-After %q, %+v", tab, rec.Code, rec.Header().Get("Retry-After"), p)
+			}
 		}
-	}
-	if logs := f.log.String(); strings.Contains(logs, "request failed") {
-		t.Errorf("a locked read was logged as failed:\n%s", logs)
+		if logs := f.log.String(); strings.Contains(logs, "level=ERROR") || strings.Contains(logs, "request failed") {
+			t.Errorf("%v was logged as a failure:\n%s", err, logs)
+		}
 	}
 }
 

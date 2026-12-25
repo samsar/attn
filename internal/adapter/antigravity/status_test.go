@@ -61,12 +61,27 @@ func TestWhatStepsSay(t *testing.T) {
 			{"a model that failed for good", []written{prompt, final(at(now, 1, stepError, statusDone))}, summaryRunning, failed, now},
 			{"a model that failed, tried again", []written{prompt, at(ago, 1, stepError, statusDone)}, summaryRunning, saysBusy, began},
 			{"a model that failed once, and no more came", []written{prompt, at(ago, 1, stepError, statusDone)}, summaryIdle, failed, time.Time{}},
+			{"a reply that was blocked", []written{prompt, blocked(now, 1)}, summaryRunning, saysBusy, began},
+			{"the same, the summaries at idle at once", []written{prompt, blocked(now, 1)}, summaryIdle, saysBusy, began},
+			{"the same, a slow second try", []written{prompt, blocked(ago, 1)}, summaryRunning, saysBusy, began},
+			{"the same, and no more came", []written{prompt, blocked(ago, 1)}, summaryIdle, failed, time.Time{}},
+			{"the same, after a tool", []written{prompt, at(ago, 1, stepTool, statusDone, 1, 2, 3), blocked(now, 2)}, summaryRunning, saysBusy, began},
+			{"a blocked reply and its error step", []written{prompt, blocked(now, 1), at(now, 2, stepError, statusDone)}, summaryRunning, saysBusy, began},
+			{"the same, the summaries at idle at once", []written{prompt, blocked(now, 1), at(now, 2, stepError, statusDone)}, summaryIdle, saysBusy, began},
+			{"the same, the reply's own status to come", []written{prompt, at(now, 1, stepReply, statusGenerating), at(now, 2, stepError, statusDone)}, summaryRunning, saysBusy, began},
+			{"the same, and no more came", []written{prompt, blocked(ago, 1), at(ago, 2, stepError, statusDone)}, summaryIdle, failed, time.Time{}},
+			{"the same, for good", []written{prompt, blocked(now, 1), final(at(now, 2, stepError, statusDone))}, summaryRunning, failed, now},
+			{"a blocked reply, tried again", []written{prompt, blocked(ago, 1), at(ago, 2, stepError, statusDone), at(now, 3, stepReply, statusGenerating)}, summaryRunning, saysBusy, began},
+			{"the same, blocked again", []written{prompt, blocked(ago, 1), at(ago, 2, stepError, statusDone), blocked(now, 3)}, summaryRunning, saysBusy, began},
+			{"the same, answered", []written{prompt, blocked(ago, 1), at(ago, 2, stepError, statusDone), at(now, 3, stepReply, statusDone)}, summaryIdle, saysDone, now},
+			{"a blocked reply, and a prompt you had typed", []written{prompt, blocked(ago, 1), at(now, 2, stepPrompt, statusDone)}, summaryIdle, saysBusy, now},
 			{"an error past, and a turn since", []written{final(at(ago, 0, stepError, statusDone)), at(now, 1, stepPrompt, statusDone)}, summaryIdle, saysBusy, now},
 
 			{"a killed agy's approval, resumed", []written{at(before, 0, stepPrompt, statusDone), at(before, 1, stepTool, statusWaiting).calls("run_command")}, summaryRunning, "unknown | " + unknownOlder, time.Time{}},
 			{"the same, canceled as it was resumed", []written{at(before, 0, stepPrompt, statusDone), at(before, 1, stepTool, statusCanceled, 1, 2, 9)}, summaryIdle, interrupted, before},
 			{"a killed agy's approval, and a turn since", []written{at(before, 0, stepTool, statusWaiting).calls("run_command"), at(ago, 1, stepPrompt, statusDone), at(now, 2, stepReply, statusDone)}, summaryIdle, saysDone, now},
 			{"a finished conversation, resumed", []written{at(before, 0, stepPrompt, statusDone), at(before, 1, stepReply, statusDone)}, summaryIdle, saysDone, before},
+			{"one that ended on a blocked reply, resumed", []written{at(before, 0, stepPrompt, statusDone), blocked(before, 1)}, summaryIdle, failed, before},
 			{"one that died between two steps, resumed", []written{at(before, 0, stepPrompt, statusDone), at(before, 1, stepTool, statusDone)}, summaryRunning, interrupted, before},
 
 			{"an approval another agy marked canceled", []written{prompt, at(ago, 1, stepTool, statusCanceled, 1, 2, 9).calls("run_command")}, summaryIdle, "unknown | " + unknownLeft, time.Time{}},
@@ -104,6 +119,51 @@ func TestWhatStepsSay(t *testing.T) {
 func final(s written) written {
 	s.final = true
 	return s
+}
+
+// blocked is a reply that the model's filter blocked at t.
+func blocked(t time.Time, idx int) written { return at(t, idx, stepReply, statusError, 8, 7) }
+
+// A failed reply that nothing follows is agy's to try again for a time, by its own
+// clock, whenever attn began to look. Past that attn can't tell, unless agy says that
+// the turn is over. The next try begins anew, and goes on for as long as it takes.
+func TestAFailedReplyThatNothingFollows(t *testing.T) {
+	const failed = "needs_you | error | error"
+	for name, rows := range map[string]int{"the reply": 2, "its error step": 3} {
+		for _, restarted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, attn started again %t", name, restarted), func(t *testing.T) {
+				inWorld(t, func(t *testing.T, w *world) {
+					w.agy(100).holds(convA)
+					w.pass(time.Minute)
+					all := []written{at(w.now, 0, stepPrompt, statusDone), blocked(w.now, 1), at(w.now, 2, stepError, statusDone)}
+					w.steps(convA, all[:rows]...)
+					want := func(when, summary, want string) {
+						t.Helper()
+						if restarted {
+							w.restart()
+						}
+						w.summary(convA, row{status: summary})
+						if got := said(w.look().Runs[0]); got != want {
+							t.Errorf("%s: %q, want %q", when, got, want)
+						}
+					}
+					want("at once", summaryRunning, saysBusy)
+					w.pass(retryLag - time.Second)
+					want("while a try may be about to begin", summaryRunning, saysBusy)
+					w.pass(time.Second)
+					want("past that", summaryRunning, "unknown | "+unknownRetry)
+					want("once the summaries are at idle", summaryIdle, failed)
+
+					again := at(w.now, 3, stepReply, statusGenerating)
+					w.steps(convA, append(all, again)...)
+					w.pass(10 * retryLag)
+					want("a next try that takes long", summaryRunning, saysBusy)
+					w.steps(convA, append(all, blocked(w.now, 3))...)
+					want("one that fails too", summaryRunning, saysBusy)
+				})
+			})
+		}
+	}
 }
 
 // The payloads agy 1.6.3 and 1.6.4 wrote, their words and ids replaced.

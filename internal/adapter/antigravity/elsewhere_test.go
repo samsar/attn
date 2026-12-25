@@ -1,15 +1,25 @@
 package antigravity
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // question has an agy, as attn starts one to ask for the usage, run in home.
@@ -153,8 +163,8 @@ func TestAnAgyWhoseHomeCantBeTold(t *testing.T) {
 	inWorld(t, func(t *testing.T, w *world) {
 		hang := make(chan struct{})
 		w.statHang = hang
-		if w.a.elsewhere(t.Context(), t.TempDir()) {
-			t.Error("a home that hangs is another")
+		if away, err := w.a.elsewhere(t.Context(), t.TempDir()); away || err == nil {
+			t.Errorf("a home that hangs is another: %t, %v", away, err)
 		}
 		close(hang)
 	})
@@ -237,6 +247,442 @@ func TestASessionInAnotherHome(t *testing.T) {
 		if got := w.saying()[100]; got != saysDone {
 			t.Errorf("once the first has replied, as the other ends: %q", got)
 		}
+	})
+}
+
+// The conversation such a session names is that home's, though this one has one of
+// the same id, as after a copy: its card has nothing of this one's until it is seen
+// to hold it, even where it writes its log here.
+func TestASessionThatNamesAConversationOfAnotherHome(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		set  func(w *world, p *proc, home string)
+	}{
+		{"its files are there", func(_ *world, p *proc, home string) { p.inHome(home) }},
+		{"its log is here", func(*world, *proc, string) {}},
+		{"its log here names one", func(_ *world, p *proc, _ string) { p.shows(convA) }},
+		{"beside this one's shared server", func(w *world, p *proc, home string) {
+			p.inHome(home)
+			w.agy(200, "server", "run").TTY = ""
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.steps(convA, at(w.now, 1, stepReply, statusDone))
+				w.summary(convA, row{title: "Fix the tests"})
+				w.transcript(convA, reply(1, "m1", 10))
+				home := otherHome(t)
+				p := w.agy(300, "--gemini_dir", home, "--conversation", convA)
+				tt.set(w, p, home)
+				has := func() string {
+					r := w.look().Runs[0]
+					return fmt.Sprintf("%q, %q, %s", r.Conversation.SessionID, r.Conversation.Title, uses(r))
+				}
+				wantSaying(t, w, "in the other home", map[int]string{300: "unknown | " + unknownLog})
+				if got, want := has(), `"", "", , 0 of 0, spent not known`; got != want {
+					t.Errorf("in the other home it has %s, want %s", got, want)
+				}
+				p.holds(convA)
+				if got, want := has(), fmt.Sprintf("%q, %q, %s", convA, "Fix the tests", "m1, 10 of 0, spent 11"); got != want {
+					t.Errorf("once it holds this one's it has %s, want %s", got, want)
+				}
+			})
+		})
+	}
+}
+
+// It is so for as long as it runs: once it has let go of a conversation of this one's,
+// and where it starts itself anew, its home in other words.
+func TestWhatAnAgyOfAnotherHomeNamesStaysThere(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		home := otherHome(t)
+		p := w.agy(300, "--gemini_dir", home, "--conversation", convA).inHome(home)
+		want := func(when, id string, away bool) {
+			t.Helper()
+			w.look()
+			if got := w.look().Runs[0].Conversation.SessionID; got != id {
+				t.Errorf("%s it is on %q, want %q", when, got, id)
+			}
+			if got := w.a.agys[node.ProcessKey(300, p.Start)].away; got != away {
+				t.Errorf("%s that it can be on none here is %t", when, got)
+			}
+		}
+		want("at first", "", true)
+		p.argv = []string{"agy", "--gemini_dir", home + "/", "--conversation", convA}
+		want("started anew", "", true)
+		p.holds(convB)
+		want("holding one", convB, false)
+		p.inHome(home)
+		want("once it has let go", "", false)
+		p.argv[2] = home
+		want("started anew after that", "", false)
+	})
+}
+
+// While a session's home can't be told from this one, its run is held back, as one
+// whose command line can't be read is: it would be an agent of its own, or another's.
+func TestAnAgyWhoseHomeCantBeToldYet(t *testing.T) {
+	here, other := linkedHome, func(t *testing.T, _ *world) string { return otherHome(t) }
+	fails := func(chan struct{}) error { return errors.New("not yours") }
+	hangs := func(hang chan struct{}) error { <-hang; return nil }
+	slow := func(chan struct{}) error { time.Sleep(lookLimit * 3 / 2); return nil }
+	for _, tt := range []struct {
+		name string
+		home func(t *testing.T, w *world) string
+		stat func(hang chan struct{}) error
+		// looks is how many go wrong, held in how many of them it is held back, and
+		// asked how often its home is asked about meanwhile; id is the one it has after.
+		looks, held, asked int
+		id                 string
+	}{
+		{"another, that fails at first", other, fails, 2, 2, 2, ""},
+		{"another, that hangs at first", other, hangs, homeLooks - 1, homeLooks - 1, 1, ""},
+		{"another, that hangs", other, hangs, 8, homeLooks, 1, ""},
+		{"another, that is slow at first", other, slow, 2, 2, 2, ""},
+		{"another, that fails", other, fails, 8, homeLooks, homeLooks, ""},
+		{"this one, that fails at first", here, fails, 2, 2, 2, convB},
+		{"this one, that hangs at first", here, hangs, homeLooks - 1, homeLooks - 1, 1, convB},
+		{"this one, that hangs", here, hangs, 8, homeLooks, 1, ""},
+		{"this one, that is slow", here, slow, 8, homeLooks, homeLooks, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+				w.look()
+				home, asked, hang := tt.home(t, w), 0, make(chan struct{})
+				w.onStat = func(path string) error {
+					if path != home {
+						return nil
+					}
+					asked++
+					return tt.stat(hang)
+				}
+				p := w.agy(300, "--gemini_dir", home, "--conversation", convB)
+				for look := range tt.looks {
+					want := 1
+					if look < tt.held {
+						want = 0
+					}
+					obs := w.look()
+					if got := idsOf(obs); len(got)-1 != want || got[300] != "" || obs.Skipped != 1-want {
+						t.Errorf("look %d: on %v, %d skipped", look, got, obs.Skipped)
+					}
+					for _, r := range obs.Runs {
+						if got := said(r); r.PID == 100 && got != saysBusy || r.PID == 300 && !strings.HasPrefix(got, "unknown | ") {
+							t.Errorf("look %d: %d says %q", look, r.PID, got)
+						}
+					}
+					time.Sleep(2 * lookLimit)
+				}
+				if asked != tt.asked {
+					t.Errorf("its home was asked about %d times, want %d", asked, tt.asked)
+				}
+				close(hang)
+				synctest.Wait()
+				w.onStat = nil
+				obs := w.look()
+				if got, there := idsOf(obs)[300]; !there || got != tt.id || obs.Skipped != 0 {
+					t.Errorf("after that it is there: %t, on %q, want %q; %d skipped", there, got, tt.id, obs.Skipped)
+				}
+				p.holds(convB)
+				if got := idsOf(w.look())[300]; got != convB {
+					t.Errorf("holding one here it is on %q", got)
+				}
+			})
+		})
+	}
+}
+
+// A run that is on the board, or seen on a conversation here, isn't held back.
+func TestAnAgyThatIsNotHeldBack(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.onStat = func(path string) error {
+			if strings.HasPrefix(path, w.home) {
+				return nil
+			}
+			return errors.New("not yours")
+		}
+		w.agy(300, "--gemini_dir", otherHome(t)).holds(convB)
+		p := w.agy(400)
+		if got := idsOf(w.look()); len(got) != 2 || got[300] != convB {
+			t.Errorf("at first: %v", got)
+		}
+		p.argv = []string{"agy", "--gemini_dir", otherHome(t), "--conversation", convA}
+		if got := idsOf(w.look()); len(got) != 2 || got[400] != "" {
+			t.Errorf("one that started itself anew: %v", got)
+		}
+	})
+}
+
+// daemon is a node over a world, and the state that goes by it.
+type daemon struct {
+	n    *local.Node
+	s    *state.State
+	stop func()
+}
+
+// daemonOn starts one on db over w, its adapter without memory.
+func (w *world) daemonOn(db store.Store) *daemon {
+	w.t.Helper()
+	w.restart()
+	d := &daemon{n: local.New(harness.NewRegistry(w.a), local.Options{Host: "test-mac", Log: slog.New(slog.DiscardHandler)})}
+	var err error
+	if d.s, err = state.New(state.Options{Start: time.Now(), NodeID: "local", Harnesses: d.n.Info().Harnesses, Store: db, Log: slog.New(slog.DiscardHandler)}); err != nil {
+		w.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(w.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.n.Run(ctx)
+	}()
+	d.stop = func() { cancel(); <-done }
+	return d
+}
+
+// look waits for d's next look to end, and returns the agents on the board by pid,
+// which ids has by agent.
+func (d *daemon) look(w *world, ids map[string]int) map[int]model.Agent {
+	w.t.Helper()
+	last := func() time.Time { return d.n.Snapshot().Health.Harness(ID).LastAttempt }
+	for was, waited := last(), 0; last().Equal(was); waited++ {
+		if w.wait(100 * time.Millisecond); waited > 600 {
+			w.t.Fatal("it looks no more")
+		}
+	}
+	d.s.Apply(d.n.Snapshot(), time.Now())
+	agents := map[int]model.Agent{}
+	for _, a := range d.s.Agents().Agents {
+		agents[ids[a.ID]] = a
+	}
+	return agents
+}
+
+// An agent whose run is held back as attn starts again was on the board, and hasn't
+// ended by that: its card stays, also that of one that waited on you. So does that of
+// any other agy no look has found since, which may be over, until the home is told or
+// given up on.
+func TestAnAgyHeldBackAsAttnStartsAgain(t *testing.T) {
+	const seen, waits, over = 100, 300, 400
+	for _, answers := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its home answers in the end %t", answers), func(t *testing.T) {
+			inNodesWorld(t, func(t *testing.T, w *world) {
+				home, hang, db := linkedHome(t, w), make(chan struct{}), sqlitetest.Open(t)
+				w.agy(seen).holds(convA)
+				w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusGenerating))
+				w.summary(convA, row{status: summaryRunning, busy: true})
+				first := w.agy(waits, "--gemini_dir", home).holds(convB)
+				w.steps(convB, at(w.now, 0, stepPrompt, statusDone), approval(w.now, false))
+				w.summary(convB, row{status: summaryRunning, busy: true, title: "Fix the tests"})
+				w.agy(over)
+				ids := map[string]int{}
+				for pid, p := range w.procs {
+					ids[state.AgentID("local", node.ProcessKey(pid, p.Start))] = pid
+				}
+
+				d := w.daemonOn(db)
+				if _, err := d.s.Act(d.look(w, ids)[waits].ID, model.ActionSeen, model.ActionRequest{}, "seen", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				before := d.look(w, ids)
+				was := before[waits]
+				if len(before) != 3 || was.Because != model.BecauseApproval || was.SessionID != convB || was.Unread {
+					t.Fatalf("before: %+v", before)
+				}
+				d.stop()
+
+				w.end(over)
+				first.hang = hang
+				w.onStat = func(path string) error {
+					if path == home {
+						<-hang
+					}
+					return nil
+				}
+				d = w.daemonOn(db)
+				defer func() { d.stop() }()
+				held := homeLooks
+				if answers {
+					held = 3
+				}
+				for look := range held {
+					agents := d.look(w, ids)
+					a, there := agents[waits]
+					if !there || a.State != model.StateUnknown || a.SessionID != convB || a.Title != was.Title || a.Unread || !a.CreatedAt.Equal(was.CreatedAt) {
+						t.Errorf("look %d: on the board %t, %+v", look, there, a)
+					}
+					if a, there := agents[over]; !there || a.State != model.StateUnknown {
+						t.Errorf("look %d: one that is over, not known yet: on the board %t, %s", look, there, a.State)
+					}
+					if a := agents[seen]; look == 0 && a.Activity != model.ActivityRunning || look == 2 && a.Activity != model.ActivityEnded {
+						t.Errorf("look %d: one seen since, that was killed after the first look: %s", look, a.Detail)
+					}
+					if look == 0 {
+						w.end(seen)
+					}
+					// Others that are held back were never on the board, and keep none there.
+					w.wait(2 * platform.StartSlack)
+					w.agy(500+look, "--gemini_dir", home)
+				}
+				if answers {
+					close(hang)
+					w.wait(0)
+				}
+				agents := d.look(w, ids)
+				if _, there := agents[over]; there {
+					t.Error("one that is over stays after that")
+				}
+				a := agents[waits]
+				if answers && (a.Because != model.BecauseApproval || a.SessionID != convB || !a.Since.Equal(was.Since)) {
+					t.Errorf("once its home is told: %+v, was %+v", a, was)
+				}
+				if !answers {
+					if a.State != model.StateUnknown || a.Unread {
+						t.Errorf("given up on: %+v", a)
+					}
+					close(hang)
+					w.wait(0)
+				}
+			})
+		})
+	}
+}
+
+// Only an agy that may have run before attn started can be one that was on the board.
+func TestARunHeldBackThatMayBeFromBefore(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		start  func(began time.Time) time.Time
+		unseen bool
+	}{
+		{"before", func(began time.Time) time.Time { return began.Add(-time.Hour) }, true},
+		{"at once", func(began time.Time) time.Time { return began }, true},
+		{"at once, by the slack of two clocks", func(began time.Time) time.Time { return began.Add(platform.StartSlack) }, true},
+		{"nobody knows when", func(time.Time) time.Time { return time.Time{} }, true},
+		{"since", func(began time.Time) time.Time { return began.Add(platform.StartSlack + time.Millisecond) }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				home := otherHome(t)
+				w.onStat = func(path string) error {
+					if path == home {
+						return errors.New("not yours")
+					}
+					return nil
+				}
+				w.agy(300, "--gemini_dir", home).Start = tt.start(w.a.began)
+				w.pass(time.Minute)
+				for look := range homeLooks + 1 {
+					obs, held := w.look(), look < homeLooks
+					if obs.Unseen != (held && tt.unseen) || (len(obs.Runs) == 0) != held {
+						t.Errorf("look %d: unseen %t, %d runs", look, obs.Unseen, len(obs.Runs))
+					}
+				}
+			})
+		})
+	}
+}
+
+// idsOf is the conversation of each run, by pid.
+func idsOf(obs harness.Observation) map[int]string {
+	ids := map[int]string{}
+	for _, r := range obs.Runs {
+		ids[r.PID] = r.Conversation.SessionID
+	}
+	return ids
+}
+
+// One whose home can't be told can be a second agy on a conversation here. It goes back
+// past the first's approval, which leaves no mark of it, and replies: that never passes
+// for the first's turn being done.
+func TestAnUntoldAgyGoesBackPastAnApproval(t *testing.T) {
+	for _, hangs := range []bool{true, false} {
+		for _, named := range []bool{true, false} {
+			t.Run(fmt.Sprintf("its home hangs %t, told which %t", hangs, named), func(t *testing.T) {
+				inWorld(t, func(t *testing.T, w *world) {
+					home, hang := otherHome(t), make(chan struct{})
+					w.shareSteps(home)
+					w.onStat = func(path string) error {
+						if path != home {
+							return nil
+						}
+						if hangs {
+							<-hang
+						}
+						return errors.New("not yours")
+					}
+					onTurn(w, approval(w.now.Add(time.Minute), false))
+					wantSaying(t, w, "alone", map[int]string{100: saysApproval})
+					args := []string{"--gemini_dir", home}
+					if named {
+						args = append(args, "--conversation", convA)
+					}
+					second := w.agy(200, args...).inHome(home)
+					wantSaying(t, w, "with the second there", map[int]string{100: saysApproval})
+					second.opens(convA)
+					w.look()
+					w.pass(2 * time.Second)
+					w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now.Add(time.Second), 1, stepReply, statusDone))
+					w.summary(convA, row{status: summaryIdle})
+					for look := range 2 * homeLooks {
+						w.pass(2 * time.Second)
+						if got := w.saying()[100]; !strings.HasPrefix(got, "unknown | ") {
+							t.Errorf("look %d after it replied, the first says %q", look, got)
+						}
+					}
+					close(hang)
+					synctest.Wait()
+				})
+			})
+		}
+	}
+}
+
+// linkedHome is a link to the home attn follows.
+func linkedHome(t *testing.T, w *world) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(w.home, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// However many homes hang, what this one's agents do is still read, and the others are
+// shown in the end, also one that was never asked about.
+func TestHomesThatHangHoldUpNoOther(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		onTurn(w, at(w.now, 1, stepReply, statusGenerating))
+		hung, hang := map[string]bool{}, make(chan struct{})
+		for i := range maxStuck + 1 {
+			home := t.TempDir()
+			hung[home] = true
+			w.agy(300+i, "--gemini_dir", home)
+		}
+		w.onStat = func(path string) error {
+			if hung[path] {
+				<-hang
+			}
+			return nil
+		}
+		for look := range 2 * homeLooks {
+			got, want := w.saying(), 1
+			if look >= homeLooks {
+				want += len(hung)
+			}
+			if len(got) != want || got[100] != saysBusy {
+				t.Errorf("look %d: %v", look, got)
+			}
+			delete(got, 100)
+			for pid, says := range got {
+				if !strings.HasPrefix(says, "unknown | ") {
+					t.Errorf("look %d: %d says %q", look, pid, says)
+				}
+			}
+			time.Sleep(2 * lookLimit)
+		}
+		close(hang)
+		synctest.Wait()
 	})
 }
 

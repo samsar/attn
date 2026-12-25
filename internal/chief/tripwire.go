@@ -46,7 +46,8 @@ const (
 // tools maps a harness's tool names to what the tripwires need: tools
 // that change the files named in their input (edits), more than one with
 // fileSep between them, tools that change files their input doesn't name
-// (patches), and tools whose input is a command line (shells).
+// (patches), and tools whose input is a command line (shells). With neither
+// edits nor patches, nothing is known of the files a turn changed.
 type tools struct {
 	edits, patches, shells []string
 	fileSep                string
@@ -71,6 +72,8 @@ var harnessTools = map[string]tools{
 	model.HarnessClaude:   {edits: []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}, shells: []string{"Bash"}},
 	model.HarnessOpenCode: {edits: []string{"edit", "write"}, patches: []string{"patch"}, shells: []string{"shell", "bash"}},
 	model.HarnessCodex:    {edits: []string{"apply_patch"}, shells: []string{"Bash"}, fileSep: ", "},
+	// Which argument of its edit tools names the file isn't known yet.
+	model.HarnessAntigravity: {shells: []string{"run_command"}},
 }
 
 // toolsOf returns harness id's tools (Claude Code's for an empty id), or
@@ -188,7 +191,7 @@ func mostEdited(edits map[string]int) (string, int) {
 // longRunning trips when a turn runs longTurn without changing a file.
 func longRunning(t turn) (Trip, bool) {
 	ran := t.now.Sub(t.start)
-	if t.start.IsZero() || ran < longTurn || t.changedFiles() {
+	if t.start.IsZero() || ran < longTurn || t.mayHaveChangedFiles() {
 		return Trip{}, false
 	}
 	return Trip{Rule: model.TripLongTurn, Says: "a turn has run long with no file changed",
@@ -217,7 +220,7 @@ func contextFull(t turn) (Trip, bool) {
 // tokensSpent trips when a turn's context grew past tokenMark with no file
 // changed, no commit and no message to the user.
 func tokensSpent(t turn) (Trip, bool) {
-	if t.grown < tokenMark || t.changedFiles() || t.committed() ||
+	if t.grown < tokenMark || t.mayHaveChangedFiles() || t.committed() ||
 		slices.ContainsFunc(t.records, func(r model.Record) bool { return r.Kind == model.RecordText }) {
 		return Trip{}, false
 	}
@@ -235,10 +238,10 @@ func failedCall(r model.Record) (string, bool) {
 	return line.Text, ok
 }
 
-// changedFiles reports whether t's records include a call that changed a
-// file.
-func (t turn) changedFiles() bool {
-	return slices.ContainsFunc(t.records, func(r model.Record) bool {
+// mayHaveChangedFiles reports whether t's records include a call that changed
+// a file, or could without attn knowing it.
+func (t turn) mayHaveChangedFiles() bool {
+	return len(t.tools.edits)+len(t.tools.patches) == 0 || slices.ContainsFunc(t.records, func(r model.Record) bool {
 		return r.Kind == model.RecordTool && r.Tool != nil && t.tools.changes(r.Tool.Name)
 	})
 }

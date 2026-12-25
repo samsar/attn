@@ -659,6 +659,16 @@ type Tokens interface {
 	ReadTokens(sessionID string, f TokenFile, from TokenPlace, loc *time.Location, maxBytes int64) (TokenRead, error)
 }
 
+// TokensError is a failure of Tokens that isn't, or may not be, of the conversation
+// asked about: SessionID is the one whose file failed, "" where it is none's.
+type TokensError struct {
+	SessionID string
+	Err       error
+}
+
+func (e *TokensError) Error() string { return e.Err.Error() }
+func (e *TokensError) Unwrap() error { return e.Err }
+
 // ErrPlaceNotOfFile means the file was replaced, so its conversation is
 // read again from the start.
 var ErrPlaceNotOfFile = errors.New("the place to read on from isn't in this file as it is now")
@@ -677,7 +687,7 @@ type TokenFile struct {
 // TokenPlace is where a read stopped: the file (device and inode), the start
 // of the first unread line, the last response counted and its output so far
 // (a response's records can straddle two reads), and lines skipped as too
-// long.
+// long or not understood.
 type TokenPlace struct {
 	Device       uint64
 	Inode        uint64
@@ -687,9 +697,10 @@ type TokenPlace struct {
 	Skipped      int64
 }
 
-// TokenRead is what a read found. Unfinished means what remains is a last
-// line with no newline yet (still being written, or cut off), and the read
-// stopped at its start.
+// TokenRead is what a read found. Unfinished means nothing more can be read until
+// the file grows: what remains is a last line with no newline yet (still being
+// written, or cut off), or lines the harness doesn't understand, and the read
+// stopped at their start.
 type TokenRead struct {
 	Days       []TokenDay
 	Totals     []TokenTotal

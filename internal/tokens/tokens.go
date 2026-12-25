@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -54,7 +55,8 @@ type Reader struct {
 	// with no transcript, by session; unfinished holds each file whose last
 	// line had no newline at the last read, by path, so it isn't reread until
 	// it changes; warned holds the last error logged per session ("" for the
-	// pass itself), so each is logged once until it changes or clears.
+	// pass itself, or for what is no one conversation's), so each is logged once
+	// until it changes, or a pass that leaves nothing behind doesn't meet it.
 	looks      map[string]look
 	unfinished map[string]harness.TokenFile
 	warned     map[string]string
@@ -112,12 +114,13 @@ func (r *Reader) Run(ctx context.Context) {
 // Files are read with no write transaction open.
 func (r *Reader) Pass(ctx context.Context) bool {
 	start := r.o.Now()
-	p := pass{reader: r, ctx: ctx, budget: r.o.PassBytes}
+	p := pass{reader: r, ctx: ctx, budget: r.o.PassBytes, failed: map[string]bool{}}
 	switch err := p.run(); {
-	case err == nil:
-		delete(r.warned, "")
-	case ctx.Err() == nil:
+	case err != nil && ctx.Err() == nil:
 		p.fail("", err)
+	case err == nil && p.behind == 0:
+		// What a pass left behind could have failed again.
+		maps.DeleteFunc(r.warned, func(session, _ string) bool { return !p.failed[session] })
 	}
 	took := r.o.Now().Sub(start)
 	r.mu.Lock()
@@ -132,7 +135,7 @@ func (r *Reader) Pass(ctx context.Context) bool {
 
 // pass is one pass under way: its remaining byte budget, the read position
 // in each file by path, the conversations whose tokens attn keeps (kept)
-// and has a position for (placed), and what it found.
+// and has a position for (placed), those whose files failed, and what it found.
 type pass struct {
 	reader *Reader
 	ctx    context.Context
@@ -140,6 +143,7 @@ type pass struct {
 	places map[string]store.TranscriptRead
 	kept   map[string]bool
 	placed map[string]bool
+	failed map[string]bool
 
 	files, behind, unfinished int
 	bytesBehind               int64
@@ -179,9 +183,11 @@ func (p *pass) run() error {
 			continue
 		}
 		if err := p.conversation(h, c); err != nil {
-			p.fail(c.SessionID, err)
-		} else {
-			delete(p.reader.warned, c.SessionID)
+			session := c.SessionID
+			if of, ok := errors.AsType[*harness.TokensError](err); ok {
+				session = of.SessionID
+			}
+			p.fail(session, err)
 		}
 	}
 	return nil
@@ -363,11 +369,13 @@ func (p *pass) keep(session string, f harness.TokenFile, read harness.TokenRead,
 	})
 }
 
-// fail records err for session's files ("" for the pass as a whole) as the
-// status's error, logging it once until it changes or clears.
+// fail records err for session's files ("" for the pass as a whole, or what is no
+// one conversation's) as the status's error, logging it once until it changes or
+// clears. One of the listing, or of a first file, hides those of what comes after it,
+// which can be logged again then.
 func (p *pass) fail(session string, err error) {
 	words := err.Error()
-	p.err, p.errSession = words, session
+	p.err, p.errSession, p.failed[session] = words, session, true
 	r := p.reader
 	if r.warned[session] == words {
 		return

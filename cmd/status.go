@@ -340,8 +340,8 @@ func cacheWords(src model.UsageSource, now time.Time) string {
 }
 
 // tokensLine reports the token reader's progress: files known, files not
-// yet read to the end and what is left, its last pass, lines skipped as
-// too long, and the pass's error.
+// yet read to the end and what is left, its last pass, lines skipped, and the
+// pass's error.
 func tokensLine(t model.TokensStatus, now time.Time) string {
 	if t.LastPassAt.IsZero() {
 		return "no pass yet"
@@ -355,7 +355,7 @@ func tokensLine(t model.TokensStatus, now time.Time) string {
 	parts = append(parts, fmt.Sprintf("last pass %s ago, took %s", model.FormatSince(now.Sub(t.LastPassAt)),
 		(time.Duration(t.LastPassMS)*time.Millisecond).String()))
 	if t.SkippedLines > 0 {
-		parts = append(parts, count(int(t.SkippedLines), "line")+" skipped as too long")
+		parts = append(parts, count(int(t.SkippedLines), "line")+" skipped (too long, or not understood)")
 	}
 	switch {
 	case t.LastError != "" && t.ErrorSession != "":

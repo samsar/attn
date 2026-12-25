@@ -273,6 +273,12 @@ func (l *link) gaps() []time.Duration {
 	return gaps
 }
 
+// ownWords is the error it holds in words of its own.
+type ownWords struct{ error }
+
+func (ownWords) Error() string   { return "its files don't answer in time" }
+func (w ownWords) Unwrap() error { return w.error }
+
 // Each contract error crosses the wire as its own problem and comes back
 // matching errors.Is, with the node's text cleaned and cut; any other
 // error comes back as text alone.
@@ -294,6 +300,11 @@ func TestErrorsCrossTheWire(t *testing.T) {
 			if !errors.Is(err, want) || err.Error() != answer.Error() {
 				t.Errorf("%v came back as %v", answer, err)
 			}
+		}
+		// One in words of its own, which don't name the contract's, keeps them.
+		answer = ownWords{node.ErrBusy}
+		if err := l.remote.End(t.Context(), "pid:1:1"); !errors.Is(err, node.ErrBusy) || err.Error() != answer.Error() {
+			t.Errorf("%v came back as %v", answer, err)
 		}
 		// A node reporting that its own host isn't answering is not a drop
 		// of this stream, so the call isn't retried.

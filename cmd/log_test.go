@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -222,10 +223,13 @@ func TestSnapshotTab(t *testing.T) {
 }
 
 // cliWork serves made-up background work: a running subagent, a workflow
-// with one of its agents, and a failed command, the read partial.
-type cliWork struct{}
+// with one of its agents, and a failed command, the read partial; or only err.
+type cliWork struct{ err error }
 
-func (cliWork) Work(_ context.Context, q node.WorkQuery) (model.Work, error) {
+func (w cliWork) Work(_ context.Context, q node.WorkQuery) (model.Work, error) {
+	if w.err != nil {
+		return model.Work{}, w.err
+	}
 	return model.Work{SessionID: q.SessionID, Partial: true, Items: []model.WorkItem{
 		{ID: "a0b1c2d3e4f500001", Kind: model.WorkSubagent, Type: "Explore", Label: "Survey the parser tests", Status: model.WorkRunning, StartedAt: cliNow.Add(-4 * time.Minute), Readable: true},
 		{ID: "wtk000001", Kind: model.WorkWorkflow, Label: "review-loop", Status: model.WorkRunning, StartedAt: cliNow.Add(-time.Hour)},
@@ -282,6 +286,10 @@ func TestAgentWork(t *testing.T) {
 	}
 	if code := c.run("agent", "work", "a-ffffffffffff"); code != exitFailure || !strings.Contains(c.stderr.String(), "no agent") {
 		t.Errorf("an unknown agent: exit %d, %q", code, c.stderr.String())
+	}
+	s.Node.SetWork(cliWork{err: fmt.Errorf("its files don't answer in time: %w", node.ErrBusy)})
+	if code := c.run("agent", "work", id); code != exitFailure || !strings.Contains(c.stderr.String(), "its files don't answer in time") {
+		t.Errorf("files that don't answer: exit %d, %q", code, c.stderr.String())
 	}
 }
 
