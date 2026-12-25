@@ -60,6 +60,7 @@ type fakeNode struct {
 	refreshes int
 	block     bool
 	sees      []node.Run // what a Look finds, when set, unless lookErr fails it
+	looked    func()     // called with mu held as a Look ends, when set
 	watched   []bool
 	ingested  []model.HookEvent
 	processes map[string]model.Process // by run key
@@ -177,6 +178,9 @@ func (n *fakeNode) Look(context.Context, string) error {
 	n.mu.Lock()
 	n.looks++
 	err, sees := n.lookErr, n.sees
+	if n.looked != nil {
+		n.looked()
+	}
 	n.mu.Unlock()
 	if err == nil && sees != nil {
 		n.set(sees...)

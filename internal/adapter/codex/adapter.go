@@ -55,6 +55,7 @@ var (
 	_ harness.Quits       = (*Adapter)(nil)
 	_ harness.Ending      = (*Adapter)(nil)
 	_ harness.Moves       = (*Adapter)(nil)
+	_ harness.Relists     = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New fills
@@ -124,12 +125,14 @@ type told struct {
 	closed, asked map[string]time.Time
 	// prompted is when you last prompted a thread, or steered it.
 	prompted map[string]time.Time
-	// began: a thread was prompted, so one may have a rollout that had none.
-	began bool
+	// list is when there was last reason to list the rollouts anew: a thread was
+	// prompted, so one may have a rollout that had none, or a session may be ended
+	// by what the next look says.
+	list time.Time
 }
 
 func (t told) clone() told {
-	return told{closed: maps.Clone(t.closed), asked: maps.Clone(t.asked), prompted: maps.Clone(t.prompted), began: t.began}
+	return told{closed: maps.Clone(t.closed), asked: maps.Clone(t.asked), prompted: maps.Clone(t.prompted), list: t.list}
 }
 
 // New returns an adapter for cfg.
@@ -346,7 +349,7 @@ func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
 	case e.Event == HookSessionEnd:
 		a.told.closed[e.SessionID] = e.At
 	case e.Event == HookSessionStart, e.Event == HookUserPromptSubmit:
-		a.told.began = true
+		a.told.list = a.cfg.Now()
 		if e.Event == HookUserPromptSubmit && !e.Subagent {
 			a.told.prompted[e.SessionID] = latest(a.told.prompted[e.SessionID], e.At)
 		}
@@ -395,7 +398,6 @@ func (a *Adapter) Server(session string) (int, time.Time, bool) {
 func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	a.mu.Lock()
 	was, heard := a.seen, a.told.clone()
-	a.told.began = false
 	a.mu.Unlock()
 	now, err := looks.Do(ctx, a.whole, "codex", func() (view, error) {
 		ctx, cancel := context.WithTimeout(ctx, observeLimit)
@@ -410,6 +412,13 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	a.seen = now
 	a.forget(now)
 	return now.observation(), nil
+}
+
+// Relist has the next look list the rollouts anew (harness.Relists).
+func (a *Adapter) Relist() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.told.list = a.cfg.Now()
 }
 
 // forget drops what the hooks said that now has settled. Callers hold mu.

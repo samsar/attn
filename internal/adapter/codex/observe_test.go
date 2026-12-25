@@ -1473,6 +1473,52 @@ func TestObserveANewThreadInATUI(t *testing.T) {
 	}
 }
 
+// A prompt's hook has the next look find the thread's new rollout, also where the look
+// that comes first fails.
+func TestObserveAFirstPromptsHook(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	w.shows("before its first prompt", "p100 t1: turn done in ttys100")
+	w.pass(time.Second)
+	w.thread(threadN(1), p.dir).turn("one")
+	w.hook(HookUserPromptSubmit, threadN(1), "")
+	sessions := filepath.Join(w.dir, "sessions")
+	if err := os.Chmod(sessions, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.a.Observe(t.Context()); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("looked without the rollouts: %v", err)
+	}
+	if err := os.Chmod(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(time.Second)
+	w.shows("in its first turn", "p100 t1: busy in ttys100")
+}
+
+// The threads of Codex's reviewers have no rollout until they are asked something. That is
+// no reason to list the rollouts at every look, which takes a while in a home with many.
+func TestObserveListsNoneForAReviewer(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(100, "codex", "--no-daemon")
+	w.opens(p, threadN(1))
+	w.thread(threadN(1), p.dir).turn("one").done()
+	w.pass(time.Second)
+	w.opens(p, threadN(11))
+	w.shows("met, and the rollouts listed", "p100 t1: turn done in ttys100")
+	sessions := filepath.Join(w.dir, "sessions")
+	if err := os.Chmod(sessions, 0); err != nil { // which listing them would find
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sessions, 0o700) })
+	for w.pass(time.Second); w.now.Before(at(1001).Add(walkEvery)); w.pass(time.Second) {
+		if _, err := w.a.look(t.Context(), w.a.seen, w.a.told); errors.Is(err, fs.ErrPermission) {
+			t.Errorf("listed at %v: %v", w.now, err)
+		}
+	}
+}
+
 // A thread resumed goes on as it was, whatever ran it before.
 func TestObserveAThreadOpenedAgain(t *testing.T) {
 	w := newWorld(t)

@@ -380,12 +380,19 @@ func (n *Node) Look(ctx context.Context, id string) error {
 	if w == nil {
 		return fmt.Errorf("%w: %q", node.ErrNoHarness, id)
 	}
+	h, relists := w.h.(harness.Relists)
+	if relists {
+		h.Relist()
+	}
 	n.mu.Lock()
 	done, inFlight := n.done, n.inFlight
 	n.mu.Unlock()
 	if inFlight {
 		if err := closed(ctx, done); err != nil {
 			return err
+		}
+		if relists {
+			h.Relist() // for the next: this one may have been told before it came to the harness
 		}
 		n.mu.Lock()
 		done = n.done

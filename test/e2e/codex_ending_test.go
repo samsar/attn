@@ -337,8 +337,9 @@ func TestCodexEnds(t *testing.T) {
 // doesn't reach: one that asks whether to quit, another of its threads being in
 // a turn, which done won't end unasked; one whose command takes no SIGTERM
 // either, the daemon killed right after the hangup; and one that a restart ends,
-// which first waits for a turn begun just before it was asked. A command of
-// another Codex's, and one of yours, that run the same run on.
+// which first waits for a turn begun just before it was asked, as does one that
+// takes ctrl+c, in its first turn. A command of another Codex's, and one of
+// yours, that run the same run on.
 func TestCodexLeavesNothingRunning(t *testing.T) {
 	c, _, _ := codexHosting(t)
 	h := c.attnHome
@@ -442,11 +443,30 @@ func TestCodexLeavesNothingRunning(t *testing.T) {
 		t.Errorf("restarted: %+v, the old one alive %v", next, alive(old.PID))
 	}
 
+	// The same as its first turn begins, in a thread that a look met with no rollout.
+	dir, first := start("e2e-first")
+	unprompted := func() model.Agent { return hostedAgent(t, c.bin, c.env, first.ID) }
+	waitUntil(t, "its thread on its card", func() bool { return unprompted().SessionID == codexThread(6) })
+	c.installCodex(t, "0.182.0")
+	waitUntil(t, "attn to see the newer Codex", func() bool { _, st := c.status(t); return st.Version == "0.182.0" })
+	c.write(t, 6, codexBegin(6, 0, dir), codexTurn, codexPrompt("e2e newest task"))
+	if out, code := attn(t, c.bin, c.env, "agent", "restart", first.ID, "--no-save"); code != 0 {
+		t.Fatalf("attn agent restart: exit %d\n%s", code, out)
+	}
+	for range 3 {
+		c.looked(t)
+		if a := unprompted(); !alive(first.PID) || a.Restart == nil || a.Restart.Waits != "its turn to end" {
+			t.Fatalf("its first turn begun right before the restart: %+v, its Codex alive %v; want the restart to wait for it", a.Restart, alive(first.PID))
+		}
+	}
+	c.write(t, 6, codexDone)
+	awaitRestart(t, c.bin, c.env, first.ID, "the newer Codex", func(a model.Agent) bool { return a.PID != 0 && a.PID != first.PID && a.Version == "0.182.0" })
+
 	if !alive(other.PID) || !alive(theirs) || !alive(yours.Process.Pid) {
 		t.Errorf("alive: another run's Codex %v, its command %v, one of yours %v; want each", alive(other.PID), alive(theirs), alive(yours.Process.Pid))
 	}
 	by := syscall.SIGHUP.String()
-	if ends, want := c.ends(t), []codexEnd{{asks.PID, by}, {stubborn.PID, by}, {old.PID, by}}; !slices.Equal(ends, want) {
+	if ends, want := c.ends(t), []codexEnd{{asks.PID, by}, {stubborn.PID, by}, {old.PID, by}, {first.PID, "quit"}}; !slices.Equal(ends, want) {
 		t.Errorf("they ended as %+v\nwant %+v", ends, want)
 	}
 
@@ -463,7 +483,7 @@ func TestCodexLeavesNothingRunning(t *testing.T) {
 	if b, err := os.ReadFile(h.Hangups()); err != nil || strings.TrimSpace(string(b)) != "[]" {
 		t.Errorf("%s, nothing being hung up: %q, %v", h.Hangups(), b, err)
 	}
-	checkLog(t, h, []string{codexThread(1), codexThread(2), codexThread(3), codexThread(5), "e2e task", "e2e second task", "e2e first task", "e2e next task", "e2e-by", "e2e-new", "e2e-stubborn", "e2e-restart"})
+	checkLog(t, h, []string{codexThread(1), codexThread(2), codexThread(3), codexThread(5), codexThread(6), "e2e task", "e2e second task", "e2e first task", "e2e next task", "e2e newest task", "e2e-by", "e2e-new", "e2e-stubborn", "e2e-restart", "e2e-first"})
 }
 
 // deaf starts a Codex in a folder named name, which takes no ctrl+c there, on
@@ -695,10 +715,10 @@ func (c codexTest) looked(t *testing.T) {
 // TestCodexMoves moves Codexes that you started, in panes of a tmux of yours,
 // into attn's: one that runs its own thread, ended by a signal, which leaves its
 // terminal's modes on, and resumed as attn resumes one, the same agent; one whose
-// turn began just before, once that is done; one with another of its threads in a
-// turn, once that is done too. One that shows the shared server's thread, one
-// started with --worktree and one that runs codex agents are refused, and nothing
-// of theirs ends.
+// turn began just before, also its first one, in the thread it opened or in that of
+// a /new, once that is done; one with another of its threads in a turn, once that is
+// done too. One that shows the shared server's thread, one started with --worktree
+// and one that runs codex agents are refused, and nothing of theirs ends.
 func TestCodexMoves(t *testing.T) {
 	c, _, installed := codexHosting(t)
 	h := c.attnHome
@@ -796,19 +816,43 @@ func TestCodexMoves(t *testing.T) {
 		t.Errorf("moved once both turns were done: %+v, your Codex alive: %v", a, alive(several))
 	}
 
+	// Its first turn begun right before it, in a thread that a look met with no rollout:
+	// nothing but the rollout, there since, tells of the turn.
+	dir, first := open("e2e-first", "--no-daemon")
+	unprompted := on(5)
+	c.write(t, 5, codexBegin(5, 0, dir), codexTurn, codexPrompt("e2e first task"))
+	waits(unprompted.ID, first, "its turn to end")
+	c.write(t, 5, codexDone)
+	if a := hosted(unprompted.ID); a.SessionID != codexThread(5) || alive(first) {
+		t.Errorf("moved once its first turn was done: %+v, your Codex alive: %v", a, alive(first))
+	}
+
+	// The same in the thread of a /new, the one it showed until then done.
+	dir, next := open("e2e-next", "--no-daemon")
+	c.write(t, 6, codexBegin(6, 0, dir), codexTurn, codexPrompt("e2e old task"), codexDone)
+	old := on(6)
+	c.tell(t, next, "open "+codexThread(7))
+	c.looked(t)
+	c.write(t, 7, codexBegin(7, 0, dir), codexTurn, codexPrompt("e2e new task"))
+	waits(old.ID, next, "its turn to end")
+	c.write(t, 7, codexDone)
+	if a := hosted(old.ID); a.SessionID != codexThread(7) || alive(next) {
+		t.Errorf("moved once the new thread's turn was done: %+v, your Codex alive: %v", a, alive(next))
+	}
+
 	// What attn refuses to move, and leaves alone.
 	server, send := c.startServer(t)
-	send("open " + codexThread(5))
-	c.write(t, 5, codexBegin(5, 0, c.folder(t, "e2e-shared")), codexTurn, codexPrompt("e2e shared task"), codexDone)
+	send("open " + codexThread(8))
+	c.write(t, 8, codexBegin(8, 0, c.folder(t, "e2e-shared")), codexTurn, codexPrompt("e2e shared task"), codexDone)
 	_, shows := open("e2e-shared")
 	dir, tree := open("e2e-tree", "--no-daemon", "--worktree")
-	c.write(t, 6, codexBegin(6, 0, dir), codexTurn, codexPrompt("e2e tree task"), codexDone)
+	c.write(t, 9, codexBegin(9, 0, dir), codexTurn, codexPrompt("e2e tree task"), codexDone)
 	dir, overview := open("e2e-agents", "agents", "--no-daemon")
-	c.write(t, 7, codexBegin(7, 0, dir), codexTurn, codexPrompt("e2e agents task"), codexDone)
+	c.write(t, 10, codexBegin(10, 0, dir), codexTurn, codexPrompt("e2e agents task"), codexDone)
 	for thread, says := range map[int]string{
-		5: "Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux",
-		6: "it was started with --worktree, which attn starts no Codex with, so moving it would lose that",
-		7: "it runs codex agents, where several sessions can be at work",
+		8:  "Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux",
+		9:  "it was started with --worktree, which attn starts no Codex with, so moving it would lose that",
+		10: "it runs codex agents, where several sessions can be at work",
 	} {
 		id := on(thread).ID
 		if out, code := attn(t, c.bin, c.env, "agent", "move", id); code == 0 || !strings.Contains(out, says) {
@@ -820,10 +864,10 @@ func TestCodexMoves(t *testing.T) {
 			alive(server.Process.Pid), alive(shows), alive(tree), alive(overview))
 	}
 	by := syscall.SIGTERM.String()
-	if ends := c.ends(t); len(ends) != 3 || ends[0].How != by || ends[1] != (codexEnd{pid, by}) || ends[2] != (codexEnd{several, by}) {
-		t.Errorf("they ended as %+v, want the three moved alone, by %s", ends, by)
+	if ends := c.ends(t); len(ends) != 5 || ends[0].How != by || ends[1] != (codexEnd{pid, by}) || ends[2] != (codexEnd{several, by}) || ends[3] != (codexEnd{first, by}) || ends[4] != (codexEnd{next, by}) {
+		t.Errorf("they ended as %+v, want the five moved alone, by %s", ends, by)
 	}
 
 	stopDaemon(t, c.bin, c.env, h, daemonPID(t, h))
-	checkLog(t, h, []string{codexThread(1), codexThread(2), codexThread(3), codexThread(4), "e2e my prompt", "e2e busy task", "e2e left task", "e2e-mine", "e2e-several", venvValue})
+	checkLog(t, h, []string{codexThread(1), codexThread(2), codexThread(3), codexThread(4), "e2e my prompt", "e2e busy task", "e2e left task", "e2e first task", "e2e new task", "e2e-mine", "e2e-several", venvValue})
 }

@@ -501,7 +501,7 @@ func (a *Adapter) readCards(ctx context.Context, now *view, was view, heard told
 		now.walked = now.at
 		return err
 	}
-	if fresh || heard.began || now.at.Sub(was.walked) >= walkEvery {
+	if fresh || !heard.list.Before(was.walked) || now.at.Sub(was.walked) >= walkEvery {
 		if err := walk(); err != nil {
 			return err
 		}

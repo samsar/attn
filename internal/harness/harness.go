@@ -306,6 +306,11 @@ type Recalls interface {
 	Recall(ctx context.Context, run node.LostRun) (node.Recalled, error)
 }
 
+// Relists is a harness whose looks keep a list that takes long to make, as of its
+// sessions' files, so that they can miss one just written. It is told before each look
+// that attn may end a session by, which then makes the list anew.
+type Relists interface{ Relist() }
+
 // Restarts is a harness whose hosted runs the node restarts in their own
 // pane onto the version installed, ending the process first (node.Node's
 // Restart).

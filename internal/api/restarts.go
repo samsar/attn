@@ -217,8 +217,9 @@ func (s *Server) sendSave(ctx context.Context, step state.RestartStep) {
 // ended (no environment, folder gone, no transcript); otherwise the agent
 // needs you, as after a failed resume. It is put off while attn can't look at
 // the session anew. Cut short by the daemon stopping, it
-// is left for the next daemon: waiting for its safe point again if Claude
-// wasn't ended yet, else for the poll to settle.
+// is left for the next daemon: waiting for its safe point again if the state
+// hadn't begun it yet, else for the poll to settle, which fails it where the
+// Claude it was to end runs on.
 func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env []string, envErr error) {
 	res := *step.Start
 	switch {
@@ -250,6 +251,18 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		return
 	}
 	s.hub.publish(s.opts.State.Seq())
+	if res.Session != step.Start.Session || res.Begun != step.Start.Begun {
+		// The look found another conversation, or that this one has begun: check
+		// that it can start, as nothing was ended yet.
+		afresh, why = s.resumeCheck(ctx, res)
+		switch {
+		case cutShort(ctx):
+			return
+		case why.Text != "":
+			s.opts.State.RestartFailed(step.Op.ID, why, s.opts.Now())
+			return
+		}
+	}
 	spec := node.RestartSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session, Replace: replace}
 	if afresh {
 		spec.Resume, spec.Begin = "", res.Session
