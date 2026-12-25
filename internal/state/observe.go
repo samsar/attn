@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -171,7 +172,7 @@ func (s *State) seenAs(base, next map[string]agent) map[string]agent {
 // (node.Host's Unseen). Callers hold mu.
 func (s *State) neverSeen(a agent) bool {
 	if a.rec.Host == s.opts.NodeID {
-		return a.run != "" && a.known == doing{} && s.healthOf(a.rec.Harness).Unseen
+		return a.run != "" && a.unshown && s.healthOf(a.rec.Harness).Unseen
 	}
 	on := s.reachOf(a.rec.Host, a.rec.Harness)
 	return on.observed && slices.Contains(on.host.Unseen, a.run)
@@ -206,7 +207,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
 		a.unsure = n.unsure
-		a.since, a.known, a.pending, a.startedBy, a.started = n.since, n.known, n.pending, n.startedBy, n.started
+		a.since, a.known, a.unshown, a.pending, a.startedBy, a.started = n.since, n.known, n.unshown, n.pending, n.startedBy, n.started
 		a.lastLive, a.machine, a.machineSince = n.lastLive, n.machine, n.machineSince
 		out[id] = a
 	}
@@ -524,12 +525,20 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 		a.changed = hint
 	}
 
+	newRun := prev.run != r.Key
+	// Of a run that goes on, a look that can't tell what it does may not name its
+	// conversation, title or folder either: each is as on record then.
+	cantTell := !newRun && r.Activity == model.ActivityUnknown
 	session := r.Conversation.SessionID
-	if r.Opening {
+	if r.Opening || cantTell && session == "" {
 		// One attn resumes keeps the conversation it is to go on with.
 		session = rec.SessionID
 	}
-	newRun := prev.run != r.Key
+	if cantTell {
+		r.Cwd = cmp.Or(r.Cwd, rec.Cwd)
+	}
+	// Another conversation doesn't go by the last one's title.
+	untitled := cantTell && session == rec.SessionID && r.Conversation.Title == "" && r.Name == ""
 	// A run of the agent's own that had ended is live again under its key: a
 	// session keyed by itself rather than by a process (OpenCode's) that a TUI
 	// shows again.
@@ -537,7 +546,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	newConversation := !isNew && !newRun && session != "" && session != rec.SessionID
 	a.rec.Kind, a.rec.Cwd, a.rec.SessionID = r.Kind, r.Cwd, session
 	a.rec.Begun = session != "" && ((rec.Begun && session == rec.SessionID) || (observed && begun(r)))
-	if !r.Opening || rec.Title == "" {
+	if rec.Title == "" || !r.Opening && !untitled {
 		a.rec.Title, a.rec.TitleSource = s.title(r)
 	}
 	// A live run in sight: whatever came due, ended or failed to resume

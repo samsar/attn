@@ -294,6 +294,9 @@ type agent struct {
 	// are judged from, so a poll that couldn't tell is never mistaken for a
 	// move.
 	known doing
+	// unshown says that its run is as the last daemon left it: no look of this
+	// one's has shown it, not even as unknown.
+	unshown bool
 	// While its host doesn't answer: lastLive is how it was last shown while
 	// the host did, and machine and machineSince the host's machine while it
 	// isn't running (hosts.go, away). All three are zero otherwise.
@@ -385,7 +388,7 @@ func New(opts Options) (*State, error) {
 	}
 	start := stamp(opts.Start)
 	for _, f := range followed {
-		a := agent{rec: f.Agent, run: f.RunKey, activity: model.ActivityUnknown, detail: "unknown: not polled yet", since: start}
+		a := agent{rec: f.Agent, run: f.RunKey, unshown: true, activity: model.ActivityUnknown, detail: "unknown: not polled yet", since: start}
 		if f.RunKey == "" {
 			a.activity, a.detail = model.ActivityEnded, detailEnded
 		}

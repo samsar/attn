@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -113,6 +114,197 @@ func TestAShortLossOfSight(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A run that this daemon's looks have shown is seen, though none could tell what it
+// does and its harness has some it can't see: it is unknown since the first look,
+// attn.db writable or not, and ends once it is gone. One that no look has shown goes
+// on as the last daemon knew it.
+func TestARunSeenAsUnknownAlone(t *testing.T) {
+	for _, h := range []struct {
+		name    string
+		fixture func(*testing.T) *fixture
+		run     node.Run
+		health  node.Health
+	}{
+		{"Codex", codexFixture, inHarness(model.HarnessCodex), codexObserved},
+		{"Antigravity", antigravityFixture, inHarness(model.HarnessAntigravity), antigravityObserved},
+	} {
+		for _, broken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, attn.db failing %v", h.name, broken), func(t *testing.T) {
+				f, shown, unshown := h.fixture(t), h.run, h.run
+				shown.Activity, unshown.Activity = model.ActivityRunning, model.ActivityRunning
+				unshown.Key, unshown.PID, unshown.Conversation.SessionID = shown.Key+"9", shown.PID+1, shown.Conversation.SessionID+"-b"
+				f.Apply(node.Snapshot{Runs: []node.Run{shown, unshown}, Health: h.health}, t0)
+				id, kept := f.agent(shown.Key).ID, f.agent(unshown.Key).ID
+				f.restartAt(t0.Add(10 * time.Second))
+
+				unseen := h.health
+				unseen.Harnesses = slices.Clone(unseen.Harnesses)
+				unseen.Harnesses[1].Unseen = true
+				if broken {
+					f.rec.fail(errors.New("disk full"))
+				}
+				first := t0.Add(15 * time.Second)
+				for i := range 3 {
+					r := cantTell(shown)
+					r.Conversation.Title = fmt.Sprintf("look %d", i+1) // which attn.db is to take
+					f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: unseen}, first.Add(time.Duration(i)*15*time.Second))
+					if a := f.byID(id); a.State != model.StateUnknown || !a.Since.Equal(first) {
+						t.Errorf("look %d: %s since %s; want it unknown since the first, %s", i+1, a.State, a.Since, first)
+					}
+				}
+				f.rec.fail(nil)
+				f.Apply(node.Snapshot{Health: unseen}, first.Add(time.Minute))
+				if _, live := f.find(shown.Key); live || len(f.rec.eventsOf(id, store.EventRunEnded)) != 1 {
+					t.Errorf("gone, it is on the board: %v, with %d ends in the log; want it ended", live, len(f.rec.eventsOf(id, store.EventRunEnded)))
+				}
+				if a := f.byID(kept); a.Activity != model.ActivityUnknown || a.Detail != detailNotSeen || len(f.rec.eventsOf(kept, store.EventRunEnded)) != 0 {
+					t.Errorf("one no look has shown: %s, %q; want it unknown still", a.Activity, a.Detail)
+				}
+			})
+		}
+	}
+}
+
+// A look that can't tell what a run does may name nothing of it either, as a daemon's
+// first at an agy whose files it can't read. The agent goes on as on record: the next
+// look that can tell has it as that says, and one whose run ends first is resumed
+// from its card, on its conversation and in its folder.
+func TestALookThatNamesNothing(t *testing.T) {
+	for _, harness := range []string{model.HarnessClaude, model.HarnessCodex} {
+		for _, restart := range []bool{false, true} {
+			for _, named := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, restarted %v, its conversation named %v", harness, restart, named), func(t *testing.T) {
+					f, r := codexFixture(t), recorded(harness)
+					look := func(r node.Run, at time.Duration) {
+						f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: codexObserved}, t0.Add(at))
+					}
+					look(r, 0)
+					id := f.agent(r.Key).ID
+					if restart {
+						f.restartAt(t0.Add(10 * time.Second))
+					}
+					blank := namesNothing(r)
+					if named {
+						blank.Conversation.SessionID = r.Conversation.SessionID
+					}
+					for i := range 2 {
+						look(blank, time.Duration(15+15*i)*time.Second)
+						if a := f.byID(id); a.State != model.StateUnknown || a.SessionID != r.Conversation.SessionID || a.Title != r.Conversation.Title || a.Cwd != r.Cwd {
+							t.Errorf("look %d: %s, conversation %q, %q in %q; want it unknown, and as on record", i+1, a.State, a.SessionID, a.Title, a.Cwd)
+						}
+					}
+
+					told := r
+					told.Cwd, told.Conversation = "/Users/test/projects/y", node.Conversation{SessionID: "s-next", Title: "another"}
+					look(told, 45*time.Second)
+					if a := f.byID(id); a.State != model.StateRunning || a.SessionID != "s-next" || a.Title != "another" || a.Cwd != told.Cwd {
+						t.Errorf("told again: %s, conversation %q, %q in %q; want it as the look says", a.State, a.SessionID, a.Title, a.Cwd)
+					}
+
+					look(r, time.Minute)
+					look(blank, 75*time.Second)
+					f.Apply(node.Snapshot{Exits: map[string]model.Exit{r.Key: model.ExitClosed}, Health: codexObserved}, t0.Add(90*time.Second))
+					res, started, err := f.BeginResume(id, nextKey(), t0.Add(100*time.Second))
+					if err != nil || !started || res.Session != r.Conversation.SessionID || res.Dir != r.Cwd || !res.Begun {
+						t.Fatalf("resumed on %q in %q, begun %v: %v, %v; want its conversation in its folder", res.Session, res.Dir, res.Begun, started, err)
+					}
+
+					// The run attn starts for it is another: it keeps nothing by that.
+					f.ResumeStarted(res.Op.ID, t0.Add(101*time.Second))
+					next := namesNothing(r)
+					next.Key, next.PID, next.RunID = "pid:8:1", 8, res.Op.Run
+					look(next, 105*time.Second)
+					if rec := f.agents[id].rec; f.agents[id].run != next.Key || rec.SessionID != "" || rec.Begun || rec.Cwd != "" || rec.Title != "?" {
+						t.Errorf("in a new run: conversation %q, begun %v, %q in %q; want none of it kept", rec.SessionID, rec.Begun, rec.Title, rec.Cwd)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Of what a look names, each has its own: the conversation, the title, which another
+// conversation doesn't take over, and the folder. A look that can tell what the run
+// does is taken at its word, also for what it doesn't name. A daemon's first look is no
+// other. An agy is listed without all three, or its folder alone, while its open
+// files can't be read; without conversation and title once another serves this home
+// and it holds no lock; and without its title while agy's own list can't be read.
+func TestWhatAnUnknownLookNames(t *testing.T) {
+	const own, other = "s-own", "s-other"
+	type names struct {
+		session, title, name, cwd string
+	}
+	type record struct {
+		session string
+		begun   bool
+		title   string
+		source  model.TitleSource
+		cwd     string
+	}
+	const x, y = "/Users/test/projects/x", "/Users/test/projects/y"
+	was := record{own, true, "a title", model.TitleFromAITitle, x}
+	for _, tt := range []struct {
+		name  string
+		look  names
+		tells bool
+		want  record
+	}{
+		{"nothing", names{}, false, was},
+		{"all but its folder", names{session: own, title: was.title}, false, was},
+		{"its folder alone", names{cwd: x}, false, was},
+		{"all but its title", names{session: own, cwd: x}, false, was},
+		{"its conversation alone", names{session: own}, false, was},
+		{"another folder", names{session: own, cwd: y}, false, record{own, true, "a title", model.TitleFromAITitle, y}},
+		{"a title alone", names{title: "new"}, false, record{own, true, "new", model.TitleFromAITitle, x}},
+		{"a name alone", names{name: "called"}, false, record{own, true, "called", model.TitleFromName, x}},
+		{"another conversation", names{session: other}, false, record{other, false, "x", model.TitleFromFolder, x}},
+		{"another conversation and folder", names{session: other, cwd: y}, false, record{other, false, "y", model.TitleFromFolder, y}},
+		{"nothing, and can tell", names{}, true, record{title: "?", source: model.TitleFromFolder}},
+		{"its folder, and can tell", names{cwd: x}, true, record{title: "x", source: model.TitleFromFolder, cwd: x}},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restarted %v", tt.name, restart), func(t *testing.T) {
+				f, r := antigravityFixture(t), recorded(model.HarnessAntigravity)
+				r.Conversation = node.Conversation{SessionID: own, Title: was.title}
+				f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: antigravityObserved}, t0)
+				id := f.agent(r.Key).ID
+				if restart {
+					f.restartAt(t0.Add(10 * time.Second))
+				}
+				look := namesNothing(r)
+				if tt.tells {
+					look.Activity, look.Because, look.Detail = model.ActivityNeedsYou, model.BecauseTurnDone, "turn done"
+				}
+				look.Conversation, look.Name, look.Cwd = node.Conversation{SessionID: tt.look.session, Title: tt.look.title}, tt.look.name, tt.look.cwd
+				f.Apply(node.Snapshot{Runs: []node.Run{look}, Health: antigravityObserved}, t0.Add(15*time.Second))
+				rec, err := f.rec.Agent(t.Context(), id) // as attn.db has it
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := (record{rec.SessionID, rec.Begun, rec.Title, rec.TitleSource, rec.Cwd}); got != tt.want {
+					t.Errorf("on record %+v, want %+v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+// recorded is a run of harness at work, all of which it names.
+func recorded(harness string) node.Run {
+	r := inHarness(harness)
+	r.Activity, r.Cwd = model.ActivityRunning, "/Users/test/projects/x"
+	r.Conversation = node.Conversation{SessionID: "01a19caf-0000-7000-8000-000000000001", Title: "a title"}
+	return r
+}
+
+// namesNothing is r as a harness lists it that can't tell what it does, nor what it
+// runs or where.
+func namesNothing(r node.Run) node.Run {
+	r = cantTell(r)
+	r.Name, r.Cwd, r.Conversation = "", "", node.Conversation{}
+	return r
 }
 
 // An agent that waits on you is in one of the board's two counts at every moment,
