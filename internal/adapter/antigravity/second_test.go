@@ -134,7 +134,7 @@ func TestASecondAgyWhileTheFirstWaits(t *testing.T) {
 
 // shown is the conversation p's log says it shows.
 func (p *proc) shown() string {
-	r, err := logRead{}.on(p.log)
+	r, err := logRead{}.on(p.log, time.Time{}, always)
 	if err != nil {
 		p.w.t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestACommandLeftRunning(t *testing.T) {
 	}
 	for _, theirs := range []int{0, 1} { // turns finished while both are there
 		for then, want := range map[string]string{
-			"it ends": saysLeft, "a turn": saysDone, "a turn that waits": saysLeft,
+			"it ends": saysLeft, "a turn": saysDone, "a turn that waits": saysApproval,
 			"a restart": saysLeft, "a restart and a turn": saysDone, "another agy in its place": saysDone,
 		} {
 			t.Run(fmt.Sprintf("%d turns since, then %s", theirs, then), func(t *testing.T) {
@@ -503,6 +503,68 @@ func TestAnAgyThatMarksItsOwnCommand(t *testing.T) {
 	})
 }
 
+// The agent's reply counts by its own date: one written down late is still from after
+// the other had gone, and one from a clock set back only once that is past the visit.
+func TestAReplyByItsDate(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		back        time.Duration // by how much the clock is set back before it replies
+		first, next string
+	}{
+		{"written down late", 0, saysDone, saysDone},
+		{"the clock set back", 10 * time.Second, saysLeft, saysLeft},
+	} {
+		inWorld(t, func(t *testing.T, w *world) {
+			turn := func(when time.Time, idx int) []written {
+				return []written{at(when, idx, stepPrompt, statusDone), at(when, idx+1, stepReply, statusDone)}
+			}
+			onTurn(w, at(w.now, 1, stepReply, statusDone))
+			w.pass(time.Hour)
+			w.summary(convA, row{})
+			w.look()
+			w.agy(200, "--conversation", convA).opens(convA).shows(convA)
+			w.look()
+			old := turn(w.now.Add(-time.Hour), 0)
+			w.steps(convA, append(slices.Clone(old), turn(w.now, 2)...)...)
+			w.pass(time.Second)
+			w.end(200)
+			for range 3 {
+				w.look()
+				w.pass(2 * time.Second)
+			}
+			w.pass(-tt.back)
+			// In the place of the other's, which it went back over.
+			w.steps(convA, append(slices.Clone(old), turn(w.now.Add(-2*time.Second-time.Millisecond), 2)...)...)
+			wantSaying(t, w, tt.name+": after the first reply", map[int]string{100: tt.first})
+			w.pass(2 * time.Second)
+			w.steps(convA, append(slices.Clone(old), turn(w.now, 2)...)...)
+			w.pass(time.Second)
+			wantSaying(t, w, tt.name+": after the next", map[int]string{100: tt.next})
+			w.pass(time.Minute)
+			w.steps(convA, append(slices.Clone(old), turn(w.now, 2)...)...)
+			w.pass(time.Second)
+			wantSaying(t, w, tt.name+": after one from past the visit", map[int]string{100: saysDone})
+		})
+	}
+}
+
+// A clock set back, as after a wrong one is put right, hides no visit.
+func TestAVisitOnceTheClockIsSetBack(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := onTurn(w, approval(w.now.Add(time.Minute), false))
+		wantSaying(t, w, "before", map[int]string{100: saysApproval})
+		w.pass(-24 * time.Hour)
+		w.agy(200, "--conversation", convA).opens(convA).shows(convA)
+		w.look()
+		if got, want := w.saying()[p.PID], "unknown | "+unknownShared; got != want {
+			t.Errorf("says %q, want %q", got, want)
+		}
+		w.end(200)
+		w.look()
+		wantSaying(t, w, "once it has gone", map[int]string{100: saysLeft})
+	})
+}
+
 // Once agy goes back in a conversation, new steps take the places of old ones: one
 // that waits there isn't over by a reply from before.
 func TestAConversationGoneBackIn(t *testing.T) {
@@ -526,11 +588,10 @@ func TestAConversationGoneBackIn(t *testing.T) {
 	})
 }
 
-// In doubt, a reply after a step that waits can be of an agy that came and went
-// between two looks, or during one: the step may still hold this one up. So that
-// reply's turn must have been there for two looks.
+// A reply from after the other has gone is the agent's own, as the logs tell of no other,
+// however few looks found its turn: so it no longer waits at the step before.
 func TestAReplyAfterAStepInDoubt(t *testing.T) {
-	for turns, want := range []bool{true, true, false} { // looks that found the turn before its reply
+	for turns := range 3 { // looks that found the turn before its reply
 		inWorld(t, func(t *testing.T, w *world) {
 			waits := approval(w.now.Add(time.Minute), true)
 			onTurn(w, waits)
@@ -550,9 +611,7 @@ func TestAReplyAfterAStepInDoubt(t *testing.T) {
 			w.steps(convA, at(waits.at, 0, stepPrompt, statusDone), waits, prompt, at(w.now, 3, stepReply, statusDone))
 			w.summary(convA, row{})
 			for range 3 {
-				if got := w.saying()[100] == saysLeft; got != want {
-					t.Errorf("after %d looks at its turn: unknown: %v, want %v", turns, got, want)
-				}
+				wantSaying(t, w, fmt.Sprintf("after %d looks at its turn", turns), map[int]string{100: saysDone})
 			}
 		})
 	}
@@ -605,7 +664,7 @@ func TestAVisitDuringALook(t *testing.T) {
 			w.pass(time.Second)
 			theirs := []written{at(waits.at, 0, stepPrompt, statusDone), waits, at(w.now, 2, stepPrompt, statusDone), at(w.now, 3, stepReply, statusDone)}
 			w.onRead = func() {
-				w.agy(200, "--conversation", convA).opens(convA)
+				w.agy(200, "--conversation", convA).opens(convA).shows(convA)
 				w.steps(convA, theirs[:3]...)
 			}
 			w.look()
@@ -641,30 +700,15 @@ func TestManyCanceledSteps(t *testing.T) {
 				}
 				w.steps(convA, steps...)
 				w.summary(convA, row{})
-				want := saysLeft
 				for range 3 {
 					w.pass(time.Minute)
-					wantSaying(t, w, fmt.Sprintf("%d canceled since, looked at before: %v", n, looked), map[int]string{100: want})
+					wantSaying(t, w, fmt.Sprintf("%d canceled since, looked at before: %v", n, looked), map[int]string{100: saysLeft})
 				}
-				// The one marked can still hold it up, unless a turn is seen to go on.
-				for _, looks := range []int{0, 2} {
-					w.pass(time.Minute)
-					prompt := at(w.now, len(steps), stepPrompt, statusDone)
-					steps = append(steps, prompt)
-					w.steps(convA, steps...)
-					for range looks {
-						w.look()
-					}
-					w.pass(time.Second)
-					steps = append(steps, at(w.now, prompt.idx+1, stepReply, statusDone))
-					w.steps(convA, steps...)
-					w.pass(time.Minute)
-					if looks > 0 {
-						want = saysDone
-					}
-					for range 3 {
-						wantSaying(t, w, fmt.Sprintf("after a turn seen %d times", looks), map[int]string{100: want})
-					}
+				prompt := at(w.now, len(steps), stepPrompt, statusDone)
+				w.steps(convA, append(steps, prompt, at(w.now, prompt.idx+1, stepReply, statusDone))...)
+				w.pass(time.Minute)
+				for range 3 {
+					wantSaying(t, w, "after a turn", map[int]string{100: saysDone})
 				}
 			})
 		}
@@ -796,14 +840,14 @@ func TestTheWordsForTwoAgys(t *testing.T) {
 	inWorld(t, func(t *testing.T, w *world) {
 		onTurn(w, at(w.now, 1, stepReply, statusDone))
 		w.look()
-		w.agy(200, "--conversation", convA).opens(convA)
+		w.agy(200, "--conversation", convA).opens(convA).shows(convA)
 		wantSaying(t, w, "both there", map[int]string{
-			100: "unknown | unknown: it may be waiting for you in its window; another agy has this conversation open too",
-			200: "unknown | unknown: it may be waiting for you in its window; another agy has this conversation open too",
+			100: "unknown | unknown: it may be waiting for you in its window; another agy has this conversation, or a subagent's, open too",
+			200: "unknown | unknown: it may be waiting for you in its window; another agy has this conversation, or a subagent's, open too",
 		})
 		w.end(200)
 		w.look()
-		wantSaying(t, w, "once it has gone", map[int]string{100: "unknown | unknown: it may be waiting for you in its window; another agy used this conversation"})
+		wantSaying(t, w, "once it has gone", map[int]string{100: "unknown | unknown: it may be waiting for you in its window; another agy used this conversation, or a subagent's"})
 
 		// Of one that no look at worked attn knows only what it was started with.
 		w.steps(convA, at(w.now, 2, stepPrompt, statusDone), at(w.now, 3, stepReply, statusDone))
@@ -811,12 +855,12 @@ func TestTheWordsForTwoAgys(t *testing.T) {
 		wantSaying(t, w, "after a reply", map[int]string{100: saysDone})
 		third := w.agy(300, "--conversation", convA)
 		third.openErr = errors.New("no such luck")
-		if got := w.saying()[100]; got != "unknown | unknown: it may be waiting for you in its window; another agy may have this conversation open too, and attn can't look at it" {
+		if got := w.saying()[100]; got != "unknown | unknown: it may be waiting for you in its window; another agy may have this conversation, or a subagent's, open too, and attn can't tell" {
 			t.Errorf("with one that can't be looked at: %q", got)
 		}
 		w.end(300)
 		w.look()
-		wantSaying(t, w, "once that has gone", map[int]string{100: "unknown | unknown: it may be waiting for you in its window; another agy may have used this conversation"})
+		wantSaying(t, w, "once that has gone", map[int]string{100: "unknown | unknown: it may be waiting for you in its window; another agy may have used this conversation, or a subagent's"})
 
 		// Until attn does know.
 		w.agy(400, "--conversation", convA).opens(convA)
@@ -952,13 +996,259 @@ func TestASubagentAtWorkAfterAVisit(t *testing.T) {
 	})
 }
 
+// The second's turn took more steps than the first's next ones, so its last step stays in the
+// last place. Once the first has replied since, what the first does is told by its own newest.
+func TestTheOthersLongerTurn(t *testing.T) {
+	const failed = "needs_you | error | error"
+	theirs := map[string]func(time.Time, int) written{
+		"reply": func(at time.Time, idx int) written {
+			return written{idx: idx, kind: stepReply, status: statusDone, at: at}
+		},
+		"error": func(at time.Time, idx int) written {
+			return final(written{idx: idx, kind: stepError, status: statusDone, at: at})
+		},
+		"reply that failed": blocked,
+		"approval":          func(at time.Time, idx int) written { s := approval(at, false); s.idx = idx; return s },
+	}
+	working := row{status: summaryRunning, busy: true}
+	for _, tt := range []struct {
+		name string
+		// does is the first's next turn after its reply, from place 4 at now.
+		does func(now time.Time) []written
+		list row
+		// want is what it says a minute later, and late what it says after 3 more.
+		want, late string
+	}{
+		{"nothing more", nil, row{}, saysDone, saysDone},
+		{"it replies again", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), at(now, 5, stepReply, statusDone)}
+		}, row{}, saysDone, saysDone},
+		{"its reply fails, and is to be tried again", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), blocked(now, 5), at(now, 6, stepError, statusDone)}
+		}, working, saysBusy, "unknown | " + unknownRetry},
+		{"its reply fails, and agy gives up", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), blocked(now, 5), at(now, 6, stepError, statusDone)}
+		}, row{}, failed, failed},
+		{"it waits", func(now time.Time) []written {
+			s := approval(now, false)
+			s.idx = 5
+			return []written{at(now, 4, stepPrompt, statusDone), s}
+		}, working, saysApproval, saysApproval},
+		{"its command runs", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), at(now, 5, stepTool, statusRunning, 1, 2)}
+		}, working, saysBusy, saysBusy},
+		{"it left a command, and runs the next one", func(now time.Time) []written {
+			return []written{at(now, 4, stepTool, statusRunning, 1, 2), at(now.Add(5*time.Second), 5, stepReply, statusDone), at(now.Add(6*time.Second), 6, stepTool, statusRunning, 1, 2)}
+		}, working, saysBusy, saysBusy},
+		{"it left a command, and writes its reply", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), at(now, 5, stepTool, statusRunning, 1, 2), at(now.Add(5*time.Second), 6, stepReply, statusGenerating)}
+		}, working, saysBusy, saysBusy},
+		{"a command it left ends after its reply", func(now time.Time) []written {
+			return []written{at(now, 4, stepPrompt, statusDone), at(now.Add(5*time.Second), 5, stepTool, statusDone, 1, 2, 3), at(now, 6, stepReply, statusDone)}
+		}, row{}, saysDone, saysDone},
+	} {
+		for ends, last := range theirs {
+			t.Run("the other's ends in: "+ends+". "+tt.name, func(t *testing.T) {
+				inWorld(t, func(t *testing.T, w *world) {
+					w.agy(100).holds(convA)
+					w.pass(time.Minute)
+					rows := []written{at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone)}
+					w.steps(convA, rows...)
+					w.summary(convA, row{})
+					w.look()
+					w.agy(200, "--conversation", convA).opens(convA).shows(convA)
+					w.pass(time.Second)
+					w.look()
+					rows = append(rows, at(w.now, 2, stepPrompt, statusDone))
+					for idx := 3; idx < 9; idx++ {
+						rows = append(rows, at(w.now, idx, stepTool, statusDone, 1, 2, 3))
+					}
+					rows = append(rows, last(w.now, 9))
+					w.steps(convA, rows...)
+					w.pass(time.Second)
+					w.end(200)
+					for range 3 {
+						w.look()
+						w.pass(2 * time.Second)
+					}
+					wantSaying(t, w, "once the other has gone", map[int]string{100: saysLeft})
+					w.pass(time.Minute)
+					rows[2], rows[3] = at(w.now, 2, stepPrompt, statusDone), at(w.now, 3, stepReply, statusDone)
+					w.steps(convA, rows...)
+					w.pass(time.Second)
+					wantSaying(t, w, "once it has replied", map[int]string{100: saysDone})
+					w.pass(time.Minute)
+					if tt.does != nil {
+						more := tt.does(w.now)
+						copy(rows[4:], more)
+					}
+					w.steps(convA, rows...)
+					w.summary(convA, tt.list)
+					w.pass(time.Minute)
+					wantSaying(t, w, "a minute later", map[int]string{100: tt.want})
+					w.pass(retryLag)
+					wantSaying(t, w, "3 more minutes later", map[int]string{100: tt.late})
+				})
+			})
+		}
+	}
+}
+
+// What the first left unfinished before its reply is judged by that reply too, though the
+// last one by place is the second's: a command is over the turn that began it, and its card
+// says that one was left, for as many turns as it runs on. What waits for you still shows,
+// and a status attn doesn't know is still told as that.
+func TestWhatTheFirstLeftBeforeItsReply(t *testing.T) {
+	type left struct {
+		step     written
+		subagent bool
+		turns    int
+		want     string
+		shell    bool
+	}
+	for name, tt := range map[string]left{
+		"a command":                       {written{kind: stepTool, status: statusRunning, hist: []int{1, 2}}, false, 5, saysDone, true},
+		"a command, and a subagent":       {written{kind: stepTool, status: statusRunning, hist: []int{1, 2}}, true, 5, "running | " + detailBackground, false},
+		"a question":                      {approval(time.Time{}, false), false, 1, saysApproval, false},
+		"a status that attn doesn't know": {written{kind: stepTool, status: 42, hist: []int{42}}, false, 1, "unknown | " + mayWait + "a step with status 42, which attn doesn't know", false},
+	} {
+		for _, theirs := range []int{5, 13} {
+			t.Run(fmt.Sprintf("%s, and the other's turn took %d steps", name, theirs), func(t *testing.T) {
+				inWorld(t, func(t *testing.T, w *world) {
+					w.agy(100).holds(convA)
+					rows := []written{at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone)}
+					next := len(rows)
+					w.steps(convA, rows...)
+					w.summary(convA, row{})
+					w.look()
+					w.agy(200, "--conversation", convA).opens(convA).shows(convA)
+					w.pass(time.Second)
+					rows = append(rows, at(w.now, 2, stepPrompt, statusDone))
+					for range theirs - 2 {
+						rows = append(rows, at(w.now, len(rows), stepTool, statusDone, 1, 2, 3))
+					}
+					rows = append(rows, at(w.now, len(rows), stepReply, statusDone))
+					w.steps(convA, rows...)
+					w.pass(time.Second)
+					w.look()
+					w.end(200)
+					for range 3 {
+						w.pass(2 * time.Second)
+						w.look()
+					}
+					// does writes the first's next step, over the other's while there is one there.
+					does := func(s written) {
+						s.idx, s.at = next, w.now
+						rows = append(rows[:next], append([]written{s}, rows[min(next+1, len(rows)):]...)...)
+						next++
+						w.steps(convA, rows...)
+						w.summary(convA, row{busy: true})
+					}
+					w.pass(time.Minute)
+					does(at(w.now, 0, stepPrompt, statusDone))
+					does(tt.step)
+					if tt.subagent {
+						w.steps(convB, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepTool, statusRunning, 1, 2))
+						w.summary(convB, row{parent: convA, status: summaryRunning, busy: true})
+					}
+					for turn := range tt.turns {
+						if turn > 0 {
+							w.pass(time.Minute)
+							does(at(w.now, 0, stepPrompt, statusDone))
+						}
+						w.pass(3 * time.Second)
+						does(at(w.now, 0, stepReply, statusDone))
+						w.pass(5 * time.Second)
+						if r := w.look().Runs[0]; said(r) != tt.want || r.ShellLeft != tt.shell {
+							t.Errorf("after turn %d it says %q, a command left: %t; want %q and %t", turn+1, said(r), r.ShellLeft, tt.want, tt.shell)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// Which step says what the agent does, by its place and by its time.
+func TestTheAgentsLatestStep(t *testing.T) {
+	over := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	dated := func(after time.Duration) *step { return &step{at: over.Add(after)} }
+	for name, tt := range map[string]struct {
+		last, newest *step
+		newer        bool
+	}{
+		"the last is the other's, and the agent did more":   {dated(-time.Second), dated(time.Second), true},
+		"the last is of the moment the other left":          {dated(0), dated(time.Second), true},
+		"the last is the agent's own":                       {dated(time.Second), dated(2 * time.Second), false},
+		"none is from after the other left":                 {dated(-2 * time.Second), dated(-time.Second), false},
+		"the newest is dated ahead, as the clock went back": {dated(-time.Second), dated(2 * time.Minute), false},
+		"there is no newest":                                {dated(-time.Second), nil, false},
+		"there is none at all":                              {nil, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := tt.last
+			if tt.newer {
+				want = tt.newest
+			}
+			h := past{until: over, over: over}
+			if got := h.latest(conversation{steps: steps{last: tt.last, newest: tt.newest}}, over.Add(time.Minute)).steps.last; got != want {
+				t.Errorf("takes the one of %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Which open steps are over with the agent's last reply, where that is told by its time.
+func TestWhatTheAgentsLatestReplyEnds(t *testing.T) {
+	over := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	spoke := over.Add(time.Minute)
+	for name, tt := range map[string]struct {
+		o    step
+		ends bool
+	}{
+		"it runs from before the reply":     {step{status: statusRunning, at: spoke.Add(-time.Second)}, true},
+		"it runs since that moment":         {step{status: statusRunning, at: spoke}, false},
+		"it began after the reply":          {step{status: statusRunning, at: spoke.Add(time.Second)}, false},
+		"its time can't be read":            {step{status: statusRunning}, false},
+		"it waits for you":                  {step{status: statusWaiting, at: spoke.Add(-time.Second)}, false},
+		"it has a status attn doesn't know": {step{status: 42, at: spoke.Add(-time.Second)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := past{until: over, over: over}
+			read := conversation{steps: steps{open: []step{tt.o}, last: &step{at: over}, newest: &step{at: spoke}, spoke: spoke}}
+			got := h.latest(read, spoke.Add(time.Minute)).steps.open
+			if ends := len(got) == 0; ends != tt.ends {
+				t.Errorf("it is over: %t, want %t", ends, tt.ends)
+			}
+			if read.steps.open[0].status != tt.o.status {
+				t.Error("it changed the steps as they were read")
+			}
+		})
+	}
+}
+
+// With no other agy ever there the last step is the last by place, whatever its time.
+func TestTheLastStepOfOneAgy(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		p := w.agy(100).holds(convA)
+		w.pass(time.Minute)
+		w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now.Add(30*time.Second), 1, stepReply, statusDone), blocked(w.now, 2))
+		w.summary(convA, row{})
+		w.pass(time.Minute)
+		wantSaying(t, w, "its reply failed", map[int]string{100: "needs_you | error | error"})
+		if got := w.a.agys[node.ProcessKey(100, p.Start)].past; !got.over.IsZero() || got.unsettled() {
+			t.Errorf("another was there by %v, and it was over by %v", got.until, got.over)
+		}
+	})
+}
+
 // A reply that was being written when the second went is the first's once it is
 // finished, and then the first is past all before it.
 func TestAReplyBeingWrittenAsTheOtherGoes(t *testing.T) {
 	inWorld(t, func(t *testing.T, w *world) {
 		onTurn(w, at(w.now, 1, stepReply, statusDone))
 		w.look()
-		w.agy(200, "--conversation", convA).opens(convA)
+		w.agy(200, "--conversation", convA).opens(convA).shows(convA)
 		w.look()
 		w.pass(time.Second)
 		command := at(w.now, 3, stepTool, statusRunning, 1, 2)
@@ -1095,6 +1385,66 @@ func TestTheSecondAgyAlone(t *testing.T) {
 		w.summary(convB, row{})
 		wantSaying(t, w, "after a /clear", map[int]string{200: saysDone})
 	})
+}
+
+// The first has just gone to a conversation of its own when a look at it fails, which finds a
+// second there. What attn knows of that one holds once a look at the first works again, but
+// until then the first's card stays with the conversation it was on.
+func TestASecondFoundAsALookAtTheFirstFails(t *testing.T) {
+	for name, log := range map[string]func(w *world, p *proc){
+		"the second's log tells where it is": func(_ *world, p *proc) { p.shows(convB) },
+		"its log is in other words":          func(w *world, p *proc) { w.newLog(p.log, "1.7.0") },
+		"its log is elsewhere":               func(_ *world, p *proc) { p.hasNoLog() },
+	} {
+		for fails := range 3 {
+			for _, takes := range []bool{true, false} { // the step the first waits at
+				t.Run(fmt.Sprintf("%s, %d looks fail, takes it away %t", name, fails, takes), func(t *testing.T) {
+					inWorld(t, func(t *testing.T, w *world) {
+						p := w.agy(100).holds(convA)
+						w.pass(time.Minute)
+						rows := []written{at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone)}
+						for _, id := range []string{convA, convB} {
+							w.steps(id, rows...)
+							w.summary(id, row{})
+						}
+						w.pass(time.Minute)
+						w.look()
+						p.holds(convB)
+						w.pass(time.Second)
+						waits := approval(w.now, false)
+						waits.idx = 3
+						w.steps(convB, slices.Concat(rows, []written{at(w.now, 2, stepPrompt, statusDone), waits})...)
+						w.pass(time.Second)
+						log(w, w.agy(200, "--conversation", convB).opens(convB))
+						if takes {
+							w.steps(convB, rows...)
+						}
+						look := func(when, on string) {
+							t.Helper()
+							w.pass(2 * time.Second)
+							for _, r := range w.look().Runs {
+								if r.PID == p.PID && (r.Conversation.SessionID != on || r.Activity != model.ActivityUnknown) {
+									t.Errorf("%s: on %s, says %q; want it on %s, and unknown", when, r.Conversation.SessionID, said(r), on)
+								}
+							}
+						}
+						p.openErr = errors.New("made up")
+						for range fails {
+							look("while no look at it works", convA)
+						}
+						p.openErr = nil
+						if fails == 0 {
+							look("while the second is there", convB)
+						}
+						w.end(200)
+						for range 3 {
+							look("once the second has gone", convB)
+						}
+					})
+				})
+			}
+		}
+	}
 }
 
 // Either agy moving to another conversation leaves the other alone on theirs.

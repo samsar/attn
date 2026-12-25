@@ -52,6 +52,8 @@ type step struct {
 	// falls back to when the step was made.
 	said int
 	at   time.Time
+	// waited is when it began to wait for you, each time.
+	waited []time.Time
 	// final marks an error step as the last of its turn: agy writes one for
 	// each time it tries a model again, and goes on.
 	final bool
@@ -117,9 +119,9 @@ const (
 )
 
 // readPayload fills in s from payload, which may be cut short. Of two agys on a
-// conversation one writes its step over the other's, but for the row's type (seen on
-// 1.6.4). A payload of any other type than those is one attn misreads, so nothing of
-// it is used.
+// conversation one that changes its step writes it over the other's in that place, but
+// for the row's type (seen on 1.6.4). A payload of any other type than those is one
+// attn misreads, so nothing of it is used.
 func (s *step) readPayload(payload []byte) {
 	var made, at time.Time
 	read := *s
@@ -140,8 +142,11 @@ func (s *step) readPayload(payload []byte) {
 					})
 				case metaHistory:
 					fields(f.bytes, func(f field) {
-						if f.number == historyItem && !f.cut {
-							read.said, at = historyEntry(f.bytes)
+						if f.number != historyItem || f.cut {
+							return
+						}
+						if read.said, at = historyEntry(f.bytes); read.said == statusWaiting {
+							read.waited = append(read.waited, at)
 						}
 					})
 				}

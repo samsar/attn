@@ -38,12 +38,13 @@ const (
 )
 
 // start is what an agy's command line says of how it began: what for, the
-// conversation it was told to open, whether to go on with the last one
-// (goesOn), and whether on the shared server. home is the one it names, "" where
-// it names none plainly.
+// conversation it was told to open, how many times it was told one, whether to
+// go on with the last one (goesOn), and whether on the shared server. home is the
+// one it names, "" where it names none plainly.
 type start struct {
 	use          use
 	conversation string
+	names        int
 	home         string
 	goesOn       bool
 	onServer     bool
@@ -102,6 +103,7 @@ func readArgs(argv []string) start {
 		case "-p", "--print", "--prompt":
 			s.use = usePrint
 		case "--conversation", "--resume", "-r":
+			s.names++
 			if conversationID.MatchString(value) {
 				s.conversation = value
 			}

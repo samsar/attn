@@ -171,7 +171,7 @@ func TestReadsUnderAWriter(t *testing.T) {
 		}
 	}
 	for range 300 {
-		got, err := w.a.db.steps(t.Context(), path, stay{})
+		got, err := w.a.db.steps(t.Context(), path, wanted{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestAnEmptyDatabaseKeepsItsWAL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := (reader{}).steps(t.Context(), path, stay{}); !errors.Is(err, errNoDatabase) {
+	if _, err := (reader{}).steps(t.Context(), path, wanted{}); !errors.Is(err, errNoDatabase) {
 		t.Errorf("read as %v", err)
 	}
 	if b, err := os.ReadFile(path + "-wal"); err != nil || string(b) != "agy's own" {
@@ -252,8 +252,8 @@ func TestCanceledStepsAreReadBack(t *testing.T) {
 	for _, tt := range []struct {
 		came stay
 		want int
-	}{{stay{came, came}, 4 * canceledAtOnce}, {stay{came.Add(24 * time.Hour), came.Add(24 * time.Hour)}, canceledAtOnce}, {stay{}, 4 * canceledAtOnce}} {
-		if got, err := w.a.db.steps(t.Context(), w.path(stepsName(convA)), tt.came); err != nil || len(got.canceled) != tt.want {
+	}{{stay{after: came, by: came}, 4 * canceledAtOnce}, {stay{after: came.Add(24 * time.Hour), by: came.Add(24 * time.Hour)}, canceledAtOnce}, {stay{}, 4 * canceledAtOnce}} {
+		if got, err := w.a.db.steps(t.Context(), w.path(stepsName(convA)), wanted{came: tt.came}); err != nil || len(got.canceled) != tt.want {
 			t.Errorf("for an agy that came at %v: %d canceled steps, %v; want %d", tt.came.after, len(got.canceled), err, tt.want)
 		}
 	}
@@ -268,7 +268,7 @@ func TestARowWithAnothersPayload(t *testing.T) {
 		at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone),
 		inPlaceOf(stepPrompt, at(w.now, 2, stepTool, statusWaiting).calls("run_command")),
 		inPlaceOf(stepReply, at(w.now, 3, stepTool, statusRunning).calls("run_command")))
-	got, err := w.a.db.steps(t.Context(), w.path(stepsName(convA)), stay{})
+	got, err := w.a.db.steps(t.Context(), w.path(stepsName(convA)), wanted{})
 	if err != nil || got.turn == nil || got.reply == nil || got.turn.idx != 0 || got.reply.idx != 1 || got.last.kind != stepTool || len(got.open) != 2 {
 		t.Errorf("%+v, %v", got, err)
 	}
@@ -299,7 +299,7 @@ func TestAReadAsAgyOpensTheDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}}
-	got, err := r.steps(t.Context(), path, stay{})
+	got, err := r.steps(t.Context(), path, wanted{})
 	if err != nil || reads != 2 || len(got.open) != 1 {
 		t.Errorf("%d reads, %d open steps, %v; want a second read that sees the write", reads, len(got.open), err)
 	}
@@ -311,7 +311,7 @@ func TestAPathWithOptions(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not empty"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (reader{}).steps(t.Context(), path, stay{}); err == nil || strings.Contains(err.Error(), path) {
+	if _, err := (reader{}).steps(t.Context(), path, wanted{}); err == nil || strings.Contains(err.Error(), path) {
 		t.Errorf("%v, want it refused, unnamed", err)
 	}
 }

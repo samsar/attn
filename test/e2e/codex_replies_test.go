@@ -248,7 +248,11 @@ func TestCodexReplies(t *testing.T) {
 	})
 	c.tell(t, codex, "take "+codexThread(1))
 	c.write(t, 1, codexTurn, codexPrompt("e2e save"), codexDone)
-	waitUntil(t, "the new Codex", func() bool { a := agent(); return a.PID != 0 && a.PID != codex && a.Version == "0.181.0" })
+	// It can be there for a look before attn knows that it is in this run.
+	waitUntil(t, "the new Codex", func() bool {
+		a := agent()
+		return a.PID != 0 && a.PID != codex && a.Version == "0.181.0" && a.RunID == run && a.Restart == nil
+	})
 	starts = c.starts(t)
 	last := starts[len(starts)-1]
 	if a := agent(); a.RunID != run || a.PID != last.PID || a.SessionID != codexThread(1) || a.Detail != "restarted on Codex 0.181.0" {

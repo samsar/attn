@@ -50,7 +50,7 @@ func CheckHome(ctx context.Context, home string) (Check, error) {
 	}
 	now := time.Now()
 	for _, name := range names[:min(len(names), newestRead)] {
-		got, err := r.steps(ctx, filepath.Join(c.Dir, stepsDir, name), stay{after: now, by: now})
+		got, err := r.steps(ctx, filepath.Join(c.Dir, stepsDir, name), wanted{came: stay{after: now, by: now}})
 		if err == nil {
 			err = got.unknown()
 		}

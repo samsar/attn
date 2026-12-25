@@ -19,7 +19,7 @@ import (
 // open since before that, can go on with the conversation (/resume), and has
 // left nothing unfinished there itself.
 func TestAKilledAgysConversationInAnother(t *testing.T) {
-	const older, whose = "unknown | " + unknownOlder, "unknown | " + unknownWhose
+	const older = "unknown | " + unknownOlder
 	command := func(status int, hist ...int) func(t time.Time) written {
 		return func(t time.Time) written { return at(t, 1, stepTool, status, hist...).calls("run_command") }
 	}
@@ -42,12 +42,13 @@ func TestAKilledAgysConversationInAnother(t *testing.T) {
 		{"an approval, marked as it was opened", marked, true, nil, "needs_you | turn_done | turn done · interrupted"},
 		{"a command, marked as it was opened", markedRunning, true, nil, "needs_you | turn_done | turn done · interrupted"},
 		{"an approval, the log in other words", waits, false, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, older},
-		{"the same, the daemon restarted", waits, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, whose},
-		{"a command, the same", runs, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, whose},
-		{"a mark, the same", marked, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, whose},
-		{"an approval, the log's times not to be told", waits, true, func(w *world, p *proc) {
+		// By the logs the one before can have been there after this one came.
+		{"the same, the daemon restarted", waits, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, saysLeft},
+		{"a command, the same", runs, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, saysLeft},
+		{"a mark, the same", marked, true, func(w *world, p *proc) { w.newLog(p.log, "1.6.4") }, saysLeft},
+		{"an approval, the log's last lines with no time", waits, true, func(w *world, p *proc) {
 			w.write(p.log, strings.Repeat("words\n", clockWithin))
-		}, whose},
+		}, older},
 		{"an approval, opened there before too", waits, true, func(w *world, p *proc) {
 			w.newLog(p.log, "1.6.4")
 			now := w.now
@@ -55,12 +56,12 @@ func TestAKilledAgysConversationInAnother(t *testing.T) {
 			p.shows(convA)
 			w.now = now
 			p.shows(convA)
-		}, whose},
+		}, saysLeft},
 		{"an approval, its log gone", waits, true, func(w *world, p *proc) {
 			if err := os.Remove(p.log); err != nil {
 				w.t.Fatal(err)
 			}
-		}, "unknown | " + unknownFiles},
+		}, saysLeft},
 	} {
 		for _, subagents := range []bool{false, true} {
 			name := tt.name
@@ -108,11 +109,8 @@ func TestAKilledAgysConversationInAnother(t *testing.T) {
 					}
 					// What a subagent left there says nothing of this agy.
 					want := tt.want
-					if subagents && want != whose && want != "unknown | "+unknownFiles {
+					if subagents && want != saysLeft {
 						want = saysDone
-					}
-					if subagents && want == whose && tt.name != "a mark, the same" {
-						want = "unknown | " + unknownAgent
 					}
 					for i := range 3 {
 						if got := w.saying()[200]; !strings.HasPrefix(got, want) || strings.HasPrefix(got, saysApproval) {
@@ -301,7 +299,6 @@ func TestAnAgyWhoseLogIsInOtherWords(t *testing.T) {
 		w.pass(5 * time.Second)
 		p.reopens(convA)
 		w.newLog(p.log, "1.6.4") // one that never named B either
-		w.a.agys[node.ProcessKey(100, p.Start)].held.log = logRead{}
 		for i := range 2 {
 			if got := w.says(); got != "unknown | "+unknownWhose {
 				t.Errorf("look %d: %q", i, got)
@@ -368,7 +365,9 @@ func TestALogReadInPart(t *testing.T) {
 		w.pass(time.Minute)
 		p.holds(convA)
 		w.pass(time.Minute)
-		for i, want := range []string{unknownWhose, unknownOlder, unknownOlder} {
+		w.cfg.searchLimit = -1 // one read a look
+		w.restart()
+		for i, want := range []string{unknownMaybe, unknownOlder, unknownOlder} {
 			if got := w.says(); got != "unknown | "+want {
 				t.Errorf("look %d: %q", i, got)
 			}

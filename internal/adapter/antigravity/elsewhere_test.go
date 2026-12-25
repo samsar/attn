@@ -102,11 +102,18 @@ func TestAnAgyOfAnotherHomeIsNoSecondOne(t *testing.T) {
 				}
 				w.end(300)
 				w.steps(convA, at(w.now, 1, stepReply, statusDone, 8, 3))
+				wantSaying(t, w, "once the first has replied", map[int]string{100: saysDone})
+
+				// A window that shows nothing of where it is.
+				w.agy(400, "--gemini_dir="+home).open = nil
+				w.pass(opensWithin)
 				want := saysDone
-				if !tt.other {
-					want = saysLeft
+				if _, err := os.Stat(home); filepath.IsAbs(home) && err != nil {
+					want = "unknown | " + unknownHome
+				} else if !tt.other {
+					want = "unknown | " + unknownWindow
 				}
-				wantSaying(t, w, "once the first has replied", map[int]string{100: want})
+				wantSaying(t, w, "beside a window there", map[int]string{100: want, 400: "unknown | " + unknownLog})
 			})
 		})
 	}
@@ -243,6 +250,7 @@ func TestASessionInAnotherHome(t *testing.T) {
 		w.look()
 		w.look()
 		w.end(300)
+		w.pass(time.Second)
 		w.steps(convA, at(w.now, 1, stepReply, statusDone, 8, 3))
 		if got := w.saying()[100]; got != saysDone {
 			t.Errorf("once the first has replied, as the other ends: %q", got)
@@ -618,7 +626,13 @@ func TestAnUntoldAgyGoesBackPastAnApproval(t *testing.T) {
 						args = append(args, "--conversation", convA)
 					}
 					second := w.agy(200, args...).inHome(home)
-					wantSaying(t, w, "with the second there", map[int]string{100: saysApproval})
+					// Told to open it, the second may be past the approval already, which nobody
+					// can tell: the first is unknown from attn's first look at that one.
+					says := saysApproval
+					if named {
+						says = "unknown | " + unknownSecond
+					}
+					wantSaying(t, w, "with the second there", map[int]string{100: says})
 					second.opens(convA)
 					w.look()
 					w.pass(2 * time.Second)
@@ -636,6 +650,256 @@ func TestAnUntoldAgyGoesBackPastAnApproval(t *testing.T) {
 			})
 		}
 	}
+}
+
+// An agy whose home isn't told yet counts for the others from attn's first look at it:
+// only its card waits. Told to be on the first's conversation, or seen there, it puts
+// that one in doubt, also where it goes back past what that waits on you for.
+func TestAnUntoldAgyCountsFromItsFirstLook(t *testing.T) {
+	const second = "unknown | " + unknownSecond
+	for _, tt := range []struct {
+		name  string
+		named bool // told to open the first's conversation
+		opens bool // and seen there, once it has gone back and replied
+		says  string
+	}{
+		{"seen there", false, true, saysShared},
+		{"told to go there, and seen", true, true, saysShared},
+		{"told to go there", true, false, second},
+		{"in no conversation yet", false, false, saysApproval},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				home := otherHome(t)
+				w.shareSteps(home)
+				onTurn(w, approval(w.now.Add(time.Minute), false))
+				wantSaying(t, w, "alone", map[int]string{100: saysApproval})
+				w.onStat = func(path string) error {
+					if path == home {
+						return errors.New("made up")
+					}
+					return nil
+				}
+				args := []string{"--gemini_dir", home}
+				if tt.named {
+					args = append(args, "--conversation", convA)
+				}
+				p := w.agy(200, args...).inHome(home)
+				if tt.opens {
+					p.opens(convA)
+					w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+					w.summary(convA, row{status: summaryIdle})
+				}
+				for look := range homeLooks - 1 {
+					obs := w.look()
+					if tt.opens { // seen on a conversation here, it is on a card at once
+						wantSaying(t, w, fmt.Sprintf("look %d", look), map[int]string{100: tt.says, 200: saysShared})
+						break
+					}
+					if len(obs.Runs) != 1 || said(obs.Runs[0]) != tt.says || obs.Skipped != 1 {
+						t.Errorf("look %d: %d runs, the first says %q, %d skipped", look, len(obs.Runs), said(obs.Runs[0]), obs.Skipped)
+					}
+				}
+			})
+		})
+	}
+}
+
+// An agent can be visited while attn can't tell its own home yet. The other goes back past
+// its approval and leaves, and its log doesn't tell where it was: that still counts once the
+// home is told to be this one.
+func TestAVisitBeforeTheHomeIsTold(t *testing.T) {
+	for name, before := range map[string]func(p *proc){
+		"known by its log alone": func(*proc) {},
+		"come from another that it had open": func(p *proc) {
+			p.opens(convB).shows(convB)
+			p.w.look()
+			p.closes(convB)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				link, fails := linkedHome(t, w), true
+				w.onStat = func(path string) error {
+					if path == link && fails {
+						return errors.New("made up")
+					}
+					return nil
+				}
+				second := w.agy(200)
+				second.rewords(true, true, true)
+				second.holds(convA)
+				w.look()
+				first := w.agy(100, "--gemini_dir", link)
+				before(first)
+				first.shows(convA)
+				w.steps(convA, at(w.now, 0, stepPrompt, statusDone), approval(w.now.Add(time.Minute), false))
+				w.summary(convA, row{status: summaryRunning, busy: true})
+				w.look()
+				w.pass(2 * time.Second)
+				w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+				w.summary(convA, row{status: summaryIdle})
+				w.look()
+				w.end(200)
+				w.look()
+				fails = false
+				first.holds(convA)
+				for range 3 {
+					w.pass(2 * time.Second)
+					wantSaying(t, w, "once its home is told", map[int]string{100: saysLeft})
+				}
+			})
+		})
+	}
+}
+
+// agy makes the home it is told to keep its files in, where there is none, so attn can
+// look a moment too soon. It asks again, so that the window leaves the others alone,
+// but no more often than about any other home, also where none ever comes.
+func TestAHomeThatIsNotThereYet(t *testing.T) {
+	const window = "unknown | " + unknownHome
+	for _, tt := range []struct {
+		name  string
+		made  int // the look before which it is there, 0 for never
+		asked int
+	}{
+		{"there at the second look", 2, 2},
+		{"there at the last look that asks", homeLooks, homeLooks},
+		{"there after that", homeLooks + 1, homeLooks},
+		{"never there", 0, homeLooks},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				home, asked := filepath.Join(t.TempDir(), "new"), 0
+				w.onStat = func(path string) error {
+					if path == home {
+						asked++
+					}
+					return nil
+				}
+				onTurn(w, approval(w.now.Add(time.Minute), false))
+				w.agy(200, "--gemini_dir", home).inHome(home)
+				for look := 1; look <= 4*homeLooks; look++ {
+					if look == tt.made {
+						if err := os.MkdirAll(filepath.Join(home, stateDir, logDir), 0o700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					says := saysApproval
+					if told := tt.asked == tt.made && look >= tt.made; !told && w.now.Sub(w.procs[200].Start) >= opensWithin {
+						says = window
+					}
+					// Its own card doesn't wait for its home.
+					wantSaying(t, w, fmt.Sprintf("look %d", look), map[int]string{100: says, 200: "unknown | " + unknownLog})
+					w.pass(2 * time.Second)
+				}
+				if asked != tt.asked {
+					t.Errorf("its home was asked about %d times, want %d", asked, tt.asked)
+				}
+			})
+		})
+	}
+}
+
+// What a window opens in a home of its own attn doesn't see, so its first prompt tells
+// nothing: the card says only to close it. It says both where a prompt helps, or can:
+// beside a window of this home, or where attn can't tell which home it names.
+func TestWhatToDoAboutAWindowOfAnotherHome(t *testing.T) {
+	const window, home = "unknown | " + unknownWindow, "unknown | " + unknownHome
+	for _, tt := range []struct {
+		name   string
+		fails  bool // attn can't look at its home
+		shares bool // which keeps this one's conversations
+		vague  bool // named by a path that doesn't say where it is
+		ours   bool // a window of this home is there too, its log unreadable
+
+		says, oursPrompted, prompted string
+	}{
+		{"it can't be looked at", true, false, false, false, home, "", home},
+		{"it can't be looked at, beside one of this home", true, false, false, true, window, home, home},
+		{"it keeps this one's conversations", false, true, false, false, window, "", saysApproval},
+		{"it keeps this one's conversations, beside one of this home", false, true, false, true, window, window, saysApproval},
+		{"its path says too little", false, false, true, false, window, "", window},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				dir := otherHome(t)
+				if tt.shares {
+					w.shareSteps(dir)
+				}
+				if tt.fails {
+					w.onStat = func(path string) error {
+						if path == dir {
+							return errors.New("not yours")
+						}
+						return nil
+					}
+				}
+				want := func(when, says string) {
+					t.Helper()
+					for look := range 40 { // the order it goes through them changes, most often a little
+						w.pass(2 * time.Second)
+						if got := w.saying()[100]; got != says {
+							t.Errorf("%s, look %d: %q, want %q", when, look, got, says)
+						}
+					}
+				}
+				onTurn(w, approval(w.now.Add(time.Hour), false))
+				w.look()
+				named := dir
+				if tt.vague {
+					named = "own"
+				}
+				other, ours := w.agy(200, "--gemini_dir", named).inHome(dir), (*proc)(nil)
+				if tt.ours {
+					ours = w.agy(300)
+					ours.rewords(true, true, true)
+				}
+				w.pass(opensWithin)
+				want("with no conversation yet", tt.says)
+				if tt.ours {
+					ours.holds(convB)
+					want("once the one of this home has its first prompt", tt.oursPrompted)
+				}
+				if tt.shares {
+					w.steps(convC, at(w.now, 0, stepPrompt, statusDone))
+					other.opens(convC)
+				} else {
+					other.open = append(other.open, platform.OpenFile{Path: filepath.Join(dir, stateDir, stepsDir, convC+stepsEnd), Write: true})
+				}
+				want("once it has its own", tt.prompted)
+				w.end(200)
+				w.look()
+				want("once it has ended", saysApproval)
+			})
+		})
+	}
+}
+
+// So it is beside one whose home shares a single conversation's file with this one, once it
+// has moved on from that conversation.
+func TestWhatToDoAboutOneThatMovedOn(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		home := otherHome(t)
+		onTurn(w, approval(w.now.Add(time.Hour), false))
+		w.steps(convB, at(w.now, 0, stepPrompt, statusDone))
+		other := w.agy(200, "--gemini_dir", home).inHome(home).opens(convB)
+		w.pass(opensWithin)
+		w.look()
+		wantSaying(t, w, "while it is on that one", map[int]string{100: saysApproval, 200: "unknown | " + unknownUnheld})
+		other.closes(convB)
+		other.open = append(other.open, platform.OpenFile{Path: filepath.Join(home, stateDir, stepsDir, convC+stepsEnd), Write: true})
+		for range 3 {
+			w.pass(time.Minute)
+			w.look()
+			if got, want := w.saying()[100], "unknown | "+unknownHome; got != want {
+				t.Errorf("once it has moved on: %q, want %q", got, want)
+			}
+		}
+		w.end(200)
+		w.look()
+		wantSaying(t, w, "once it has ended", map[int]string{100: saysApproval})
+	})
 }
 
 // linkedHome is a link to the home attn follows.
@@ -694,6 +958,37 @@ func TestAServerInAnotherHome(t *testing.T) {
 		w.agy(300, "--gemini_dir", t.TempDir()).TTY = ""
 		wantSaying(t, w, "both", map[int]string{100: saysDone})
 	})
+}
+
+// Nor once its home is there, where it wasn't at attn's first look. Until then, and for
+// as long as attn can't tell, it can be this one's.
+func TestAServerOfAHomeThatIsNotThereYet(t *testing.T) {
+	for made, asked := range map[int]int{2: 2, homeLooks: homeLooks, homeLooks + 1: homeLooks} {
+		t.Run(fmt.Sprintf("it is there at look %d", made), func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				home := filepath.Join(t.TempDir(), "new")
+				w.agy(100)
+				wantSaying(t, w, "alone", map[int]string{100: saysDone})
+				w.agy(200, "--gemini_dir", home, "server", "run").TTY = ""
+				for look := 1; look <= 2*homeLooks; look++ {
+					if look == made {
+						if err := os.Mkdir(home, 0o700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					says := "unknown | " + unknownServer
+					if asked == made && look >= made {
+						says = saysDone
+					}
+					wantSaying(t, w, fmt.Sprintf("look %d", look), map[int]string{100: says})
+					w.pass(2 * time.Second)
+				}
+				w.end(200)
+				w.look()
+				wantSaying(t, w, "once it has gone", map[int]string{100: saysDone})
+			})
+		})
+	}
 }
 
 // One in another home is on no conversation of this one, though it names the same,

@@ -29,35 +29,47 @@ const (
 	detailBackground = "working in the background"
 )
 
-// The reasons a status is unknown, each a run's detail.
+// The reasons a status is unknown, each a run's detail. One that can hide an answer
+// the agent, or a subagent of its, waits for says so.
 const (
-	unknownServer = "unknown: it may run in agy's shared server, where attn can't tell which terminal shows it"
-	unknownShared = "unknown: it may be waiting for you in its window; another agy has this conversation open too"
-	unknownSecond = "unknown: it may be waiting for you in its window; another agy may have this conversation open too, and attn can't look at it"
-	// unknownUnheld is an agy without the lock of the conversation it was
-	// started with, which agy gives only the first to open it.
-	unknownUnheld   = "unknown: it doesn't hold the conversation it was started with, as when another agy has it open, so attn can't tell what it is doing"
-	unknownLeft     = "unknown: it may be waiting for you in its window; another agy used this conversation"
-	unknownMaybe    = "unknown: it may be waiting for you in its window; another agy may have used this conversation"
-	unknownMarked   = "unknown: its last step is canceled, and attn can't tell whether another agy did that"
-	unknownOlder    = "unknown: its last step was left unfinished before this agy came to the conversation"
-	unknownWhose    = "unknown: attn can't tell whether this agy left its last step unfinished, or one that had the conversation before it"
-	unknownShape    = "unknown: its steps are written in a way attn doesn't know"
-	unknownMany     = "unknown: it holds more than one conversation"
-	unknownLock     = "unknown: attn no longer finds the conversation it held"
-	unknownFiles    = "unknown: attn can't look at the files it holds open, which say which conversation it is on"
-	unknownMaking   = "unknown: agy hasn't written this conversation yet, or it is gone"
-	unknownLocked   = "unknown: agy's database is locked"
-	unknownRead     = "unknown: agy's database can't be read"
-	unknownList     = "unknown: agy's list of conversations can't be read, and it says whether a turn or a subagent runs"
-	unknownUnlisted = "unknown: agy's list of conversations doesn't have this one, and it says whether a turn runs"
-	unknownAgents   = "unknown: it has more subagents at work than attn reads"
-	unknownAgent    = "unknown: attn can't tell what one of its subagents is doing"
-	unknownRetry    = "unknown: it may be waiting for you in its window; its last reply failed, and agy has written nothing since"
-	unknownLog      = "unknown: attn can't read its log, which says whether it has a conversation yet, as when it keeps its files in a folder of its own"
+	mayWait         = "unknown: it may be waiting for you in its window; "
+	subagentMayWait = "unknown: one of its subagents may be waiting for you in its window; "
+
+	unknownServer = mayWait + "it may run in agy's shared server, where attn can't tell which terminal shows it"
+	unknownShared = mayWait + "another agy has this conversation, or a subagent's, open too"
+	unknownSecond = mayWait + "another agy may have this conversation, or a subagent's, open too, and attn can't tell"
+	// unknownWindow is unknownSecond where that other shows no conversation, and isn't just starting.
+	unknownWindow = mayWait + "another agy may be on this conversation: give any window that has none yet its first prompt, or close it"
+	// unknownHome is unknownWindow where each such window is in a home that isn't known to
+	// be this one: attn doesn't see what a first prompt opens there.
+	unknownHome = mayWait + "another agy may be on this conversation, one with a home of its own (--gemini_dir): close it"
+	// unknownUnheld is an agy without the lock of its conversation, which agy gives
+	// only the first to open it.
+	unknownUnheld = mayWait + "it doesn't hold its conversation, as when another agy has it open"
+	unknownLeft   = mayWait + "another agy used this conversation, or a subagent's"
+	unknownMaybe  = mayWait + "another agy may have used this conversation, or a subagent's"
+	unknownMarked = mayWait + "its last step is canceled, and attn can't tell whether another agy did that"
+	unknownOlder  = mayWait + "a step was left unfinished before this agy came to the conversation"
+	unknownWhose  = mayWait + "attn can't tell whether this agy left a turn unfinished, or one that had the conversation before it"
+	unknownRetry  = mayWait + "its last reply failed, and agy has written nothing since"
+	unknownShape  = mayWait + "its steps are written in a way attn doesn't know"
+	unknownMany   = mayWait + "it holds more than one conversation"
+	unknownLock   = mayWait + "attn no longer finds the conversation it held"
+	unknownFiles  = mayWait + "attn can't look at the files it holds open, which say which conversation it is on"
+	unknownMaking = mayWait + "agy hasn't written this conversation yet, or it is gone"
+	unknownLocked = mayWait + "agy's database is locked"
+	unknownRead   = mayWait + "agy's database can't be read"
+	unknownLog    = mayWait + "attn can't read its log, which says whether it has a conversation yet, as when it keeps its files in a folder of its own"
 	// unknownOpening is an agy told to go on with its last conversation (-c).
-	unknownOpening = "unknown: it is opening its last conversation"
-	unknownWord    = "unknown: agy says something of this conversation that attn doesn't know"
+	unknownOpening  = mayWait + "it is opening its last conversation"
+	unknownList     = subagentMayWait + "agy's list of conversations can't be read, and it says whether a turn or a subagent runs"
+	unknownUnlisted = subagentMayWait + "agy's list of conversations doesn't have this one, and it says whether a turn runs"
+	unknownAgents   = subagentMayWait + "it has more of them at work than attn reads"
+	unknownAgent    = subagentMayWait + "attn can't tell what that one is doing"
+
+	// No wait is behind this one: the steps of the agent and its subagents were read, and
+	// none is unfinished.
+	unknownWord = "unknown: agy says something of this conversation that attn doesn't know"
 )
 
 const (
@@ -86,7 +98,7 @@ type doing struct {
 func unknown(detail string) doing { return doing{activity: model.ActivityUnknown, detail: detail} }
 
 func unknownStatus(s step) doing {
-	return unknown(fmt.Sprintf("unknown: a step with status %d, which attn doesn't know", s.status))
+	return unknown(mayWait + fmt.Sprintf("a step with status %d, which attn doesn't know", s.status))
 }
 
 // waits reports whether d waits on you for an answer.
@@ -174,6 +186,13 @@ func waiting(id string, s step) doing {
 	return d
 }
 
+// longAgo reports whether at is more than lag before now. One well ahead of now is from
+// before the clock was set back, and nobody knows how long ago that was.
+func longAgo(at, now time.Time, lag time.Duration) bool {
+	ago := now.Sub(at)
+	return ago > lag || ago < -summaryLag
+}
+
 // between is what a conversation with no unfinished step is doing: its turn is
 // over, or agy is about to write its next step. The last step says which, but
 // for a reply that calls a tool, whose step follows it by some milliseconds.
@@ -204,7 +223,7 @@ func between(c conversation, came stay, now time.Time) doing {
 		}
 		return over
 	}
-	switch late := now.Sub(last.at) > summaryLag; {
+	switch late := longAgo(last.at, now, summaryLag); {
 	case c.row == nil:
 		if late {
 			return unknown(unknownUnlisted)
@@ -222,7 +241,7 @@ func between(c conversation, came stay, now time.Time) doing {
 		return over
 	case came.maybeBefore(last.at):
 		return unknown(unknownWhose)
-	case failed && now.Sub(last.at) > retryLag:
+	case failed && longAgo(last.at, now, retryLag):
 		return unknown(unknownRetry)
 	}
 	return doing{activity: model.ActivityRunning, detail: detailBusy, since: since(c.steps, came)}
@@ -287,7 +306,7 @@ func unread(err error) string {
 	case errors.Is(err, node.ErrLocked):
 		return unknownLocked
 	case errors.Is(err, errFormat):
-		return textutil.Clean("unknown: "+err.Error(), maxDetail)
+		return textutil.Clean(mayWait+err.Error(), maxDetail)
 	}
 	return unknownRead
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal/locate"
 )
 
 // two is a conversation with two agys on it, each doing as agy does: ours, that
@@ -17,25 +18,27 @@ import (
 type two struct {
 	now   time.Time
 	steps []step
-	// came is when ours came, spoke when it last replied, and left a command of its
-	// that runs on after its reply, -1 for none.
-	came, spoke time.Time
-	ours, its   spot
-	left        int
-	// there says the other is, asked that its prompt is there, and no more, and
-	// marked when it last marked a step of ours.
+	// came is when ours came, and left a command of its that runs on after its reply,
+	// -1 for none.
+	came      time.Time
+	ours, its spot
+	left      int
+	// there says the other is, and asked that its prompt is there, and no more.
 	there, asked bool
-	marked       time.Time
+	// other is what the other's log says, and was when it last did something there.
+	other logRead
+	was   time.Time
+	// gone are the logs of those that came before that, and before when was was as a
+	// look began that it came during.
+	gone   []logRead
+	before time.Time
 
-	p agy // ours, as attn knows it
-	// seen says that attn has seen the other there, or its mark, and unseen that it
-	// did something since a look last saw it, all since ours last replied alone, and
-	// unread that no look has read that reply, which was then the case.
-	seen, unseen, unread bool
-	// alone counts the looks on end that found nothing of the other, and turn those
-	// at the turn ours is in. sure says that attn has to know what ours does.
-	alone, turn int
-	sure        bool
+	// p is ours and q the other as attn knows them, looks counts its looks, and read is
+	// the newest reply it has read.
+	p     agy
+	q     *agy
+	looks int
+	read  time.Time
 }
 
 // spot is the step an agy is at, and its status, 0 for none. The step is -1 once
@@ -45,17 +48,19 @@ type spot struct{ step, status int }
 var twoMoves = []string{
 	"look", "look, as it comes", "attn starts anew",
 	"we ask", "we run", "we reply", "we leave a command", "we ask past it", "we are answered", "we go on", "we go back", "we are resumed",
-	"it comes", "it asks", "it runs", "it replies", "it goes on", "it goes back", "it cancels many", "it goes",
+	"it comes", "it asks", "it runs", "it replies", "it goes on", "it goes back", "it cancels many", "it goes", "it is killed",
 }
 
 // play has move happen, and reports whether it can.
 func (g *two) play(move string) bool {
-	g.now = g.now.Add(time.Minute)
+	g.now = g.now.Add(lastSteps + time.Second)
 	if strings.HasPrefix(move, "it ") {
 		if g.there == (move == "it comes") {
 			return false
 		}
-		g.unseen = g.unseen || move != "it comes" && move != "it goes"
+		if move != "it is killed" { // which it does nothing at
+			g.was, g.other.written = g.now, g.now
+		}
 	}
 	switch move {
 	case "look":
@@ -63,13 +68,16 @@ func (g *two) play(move string) bool {
 		if g.there {
 			return false
 		}
+		g.before = g.was
 		g.comes()
 		g.add(stepPrompt, statusDone)
-		g.asked, g.unseen = true, true
+		g.asked, g.was = true, g.now
 	case "attn starts anew":
-		g.unseen = g.unseen || g.seen || g.there
-		g.p, g.seen, g.alone, g.turn = agy{}, false, 0, 0
-		g.sure = g.sure && g.marked.IsZero()
+		g.p, g.looks, g.read, g.was = agy{}, 0, time.Time{}, g.other.written
+		g.other.anew()
+		for i := range g.gone {
+			g.gone[i].anew()
+		}
 	case "we ask":
 		return g.begin(&g.ours, statusWaiting)
 	case "we run":
@@ -81,7 +89,7 @@ func (g *two) play(move string) bool {
 			return false
 		}
 		g.left, g.ours = g.ours.step, spot{}
-		g.replies(&g.ours)
+		g.add(stepReply, statusDone)
 	case "we ask past it":
 		if g.left >= 0 || g.ours.status != statusRunning {
 			return false
@@ -95,18 +103,21 @@ func (g *two) play(move string) bool {
 	case "we go on":
 		return g.goOn(&g.ours)
 	case "we go back":
-		g.unseen = g.unseen || g.unread
 		return g.goBack(&g.ours, &g.its)
 	case "we are resumed": // by an agy of its own, ours having been killed
 		if g.there || len(g.steps) == 0 {
 			return false
 		}
 		g.mark()
-		*g = two{now: g.now, came: g.now, steps: g.steps, left: -1, sure: true}
+		g.p, g.ours, g.its, g.came, g.left, g.read = agy{}, spot{}, spot{}, g.now, -1, time.Time{}
 	case "it comes":
 		g.comes()
-	case "it goes":
+	case "it goes", "it is killed":
 		g.there, g.asked, g.its = false, false, spot{}
+		if n := g.other.named[convA]; move == "it goes" {
+			n.left, n.after, g.other.quits = g.now, g.other.look, true
+			g.other.named = map[string]naming{convA: n}
+		}
 	case "it asks":
 		return g.begin(&g.its, statusWaiting)
 	case "it runs":
@@ -128,39 +139,39 @@ func (g *two) play(move string) bool {
 	return true
 }
 
-func (g *two) comes() {
-	g.there, g.alone, g.turn, g.sure = true, 0, 0, false
-	if g.mark() {
-		g.marked = g.now
+// anew has r be as another attn reads it.
+func (r *logRead) anew() {
+	r.look, r.ended = 0, time.Time{}
+	if n, ok := r.named[convA]; ok {
+		n.after = 0
+		r.named = map[string]naming{convA: n}
 	}
 }
 
-// mark is what an agy does as it opens a conversation, and reports whether a step
-// from since ours came was unfinished.
-func (g *two) mark() (ours bool) {
+func (g *two) comes() {
+	g.there = true
+	g.mark()
+	if g.other.name != "" {
+		g.gone = append(g.gone, g.other)
+	}
+	g.other = logRead{
+		name: fmt.Sprintf("cli-%d.log", 2+len(g.gone)), whole: true, version: "1.6.4", look: g.looks, written: g.now, shows: convA,
+		named: map[string]naming{convA: {first: g.now, last: g.now, after: g.looks}},
+	}
+}
+
+// mark is what an agy does as it opens a conversation.
+func (g *two) mark() {
 	for i := range g.steps {
 		if g.steps[i].unfinished() {
-			g.steps[i].status, ours = statusCanceled, ours || !g.steps[i].at.Before(g.came)
+			g.steps[i].status = statusCanceled
 		}
 	}
-	return ours
 }
 
 func (g *two) add(kind, status int) int {
 	g.steps = append(g.steps, step{idx: int64(len(g.steps)), kind: kind, status: status, said: status, tool: "run_command", at: g.now})
 	return len(g.steps) - 1
-}
-
-// replies has the one that is at who reply. A look at ours alone knows that one of
-// ours is, if it knew the turn, or no step waited.
-func (g *two) replies(who *spot) {
-	g.add(stepReply, statusDone)
-	if who != &g.ours || g.there {
-		return
-	}
-	waits := slices.ContainsFunc(g.steps, func(o step) bool { return o.waits() && !o.at.Before(g.came) })
-	g.sure = g.sure || g.seen && !g.unseen && g.alone > 0 && (g.turn > 1 || !waits)
-	g.spoke, g.seen, g.unseen, g.unread = g.now, false, false, g.unseen
 }
 
 func (g *two) write(who *spot, status int) {
@@ -177,15 +188,12 @@ func (g *two) begin(who *spot, status int) bool {
 	if who.status != 0 {
 		return false
 	}
-	if who == &g.ours {
-		g.turn = 0
-	}
 	if who != &g.its || !g.asked {
 		g.add(stepPrompt, statusDone)
 	}
 	g.asked = g.asked && who != &g.its
 	if status == statusDone {
-		g.replies(who)
+		g.add(stepReply, statusDone)
 	} else {
 		*who = spot{g.add(stepTool, status), status}
 	}
@@ -199,7 +207,7 @@ func (g *two) goOn(who *spot) bool {
 	}
 	g.write(who, statusDone)
 	*who = spot{}
-	g.replies(who)
+	g.add(stepReply, statusDone)
 	return true
 }
 
@@ -226,11 +234,41 @@ func (g *two) goBack(who, other *spot) bool {
 // look is attn's next, and what it says of ours that is wrong, "" for nothing.
 func (g *two) look(comes bool) string {
 	log := slog.New(slog.DiscardHandler)
-	if g.there && !comes { // attn finds the other there, and reads nothing
-		g.seen, g.unseen = true, false
-		g.p.doubts(log, unknownLeft, "")
+	g.looks++
+	p := &g.p
+	a := &Adapter{
+		cfg: Config{Now: func() time.Time { return g.now }, Log: log}, agys: map[string]*agy{"1": p},
+		look: g.looks, listed: g.looks, searched: g.now, logs: map[string]logRead{}, words: map[string]bool{"1.6.4": true},
+	}
+	p.args, p.place, p.heldAt = start{use: useSession}, locate.Place{TTY: "ttys001"}, g.now
+	p.held = files{locks: []string{convA}, log: logRead{
+		name: "cli-1.log", whole: true, version: "1.6.4", shows: convA, named: map[string]naming{convA: {first: g.came, last: g.came}},
+	}}
+	if p.seen == nil {
+		p.seen = map[string]stay{convA: {after: g.came, by: g.came, look: g.looks}}
+	}
+	for i := range g.gone {
+		if g.gone[i].look = g.looks; g.gone[i].ended.IsZero() {
+			g.gone[i].ended = g.now
+		}
+		a.logs[g.gone[i].name] = g.gone[i]
+	}
+	if g.other.name != "" && !comes {
+		if g.other.look = g.looks; !g.there && g.other.ended.IsZero() {
+			g.other.ended = g.now
+		}
+		a.logs[g.other.name] = g.other
+	}
+	if g.there && !comes { // and so it reads nothing
+		*g.q = agy{args: start{use: useSession}, place: locate.Place{TTY: "ttys002"}, heldAt: g.now, held: files{log: g.other}}
+		a.agys["2"], g.was = g.q, g.now
+		if a.meet(true); p.other != unknownShared {
+			return fmt.Sprintf("%q, with the other there", p.other)
+		}
 		return ""
 	}
+	a.meet(true)
+
 	c := conversation{id: convA, row: &summary{id: convA, status: summaryIdle}}
 	for _, o := range slices.Backward(g.steps) {
 		switch {
@@ -240,7 +278,7 @@ func (g *two) look(comes bool) string {
 			c.steps.canceled = append(c.steps.canceled, o)
 		}
 		if o.kind == stepReply && c.steps.reply == nil {
-			c.steps.reply = &o
+			c.steps.reply, c.steps.spoke = &o, o.at
 		}
 		if o.kind == stepPrompt && c.steps.turn == nil {
 			c.steps.turn = &o
@@ -249,18 +287,10 @@ func (g *two) look(comes bool) string {
 			c.steps.last = &o
 		}
 	}
-	came := stay{g.came, g.came}
-	g.p.seen, g.p.past.alone = map[string]stay{convA: came}, true
-	g.p.takeIn(convA, told{steps: map[string]conversation{convA: c}}, log)
-	says := judge(g.p.past.live(c), came, g.now)
-	if g.p.past.doubt != "" {
-		says = unknown(g.p.past.doubt)
-	}
-	marks := slices.ContainsFunc(c.steps.canceled, func(o step) bool { return o.marked() && !o.at.Before(g.came) })
-	if marks && g.marked.After(g.spoke) && !g.seen {
-		g.seen, g.alone, g.turn = true, 0, 0
-	} else if !comes {
-		g.alone, g.turn, g.unread = g.alone+1, g.turn+1, false
+	a.takeIn(p, convA, told{steps: map[string]conversation{convA: c}})
+	says := judge(p.past.live(c), p.stay(convA), g.now)
+	if p.past.doubt != "" {
+		says = unknown(p.past.doubt)
 	}
 
 	is := doing{activity: model.ActivityNeedsYou, because: model.BecauseTurnDone}
@@ -273,21 +303,29 @@ func (g *two) look(comes bool) string {
 			is.since = g.steps[g.ours.step].at
 		}
 	}
+	if c.steps.spoke.After(g.read) {
+		g.read = c.steps.spoke
+	}
+	was := g.was
+	if comes {
+		was = g.before
+	}
+	known := !was.After(g.came) || g.read.After(was)
+	isUnknown := says.activity == model.ActivityUnknown
 	same := says.activity == is.activity && says.because == is.because && (is.since.IsZero() || says.since.Equal(is.since))
-	switch isUnknown := says.activity == model.ActivityUnknown; {
-	case g.sure && same, !g.sure && isUnknown:
+	switch {
+	case known && same, !known && isUnknown:
 		return ""
-	case g.sure:
-	case g.unseen && (!g.seen || !is.waits() || g.ours.step < 0), !g.seen && same:
+	case comes && known && (isUnknown || !is.waits()): // attn can't know yet that it has come
 		return ""
 	}
-	return fmt.Sprintf("%s %s, where it is %s %s, and it was seen: %v", says.activity, says.because, is.activity, is.because, g.seen)
+	return fmt.Sprintf("%s %s, where it is %s %s, and that is known: %v", says.activity, says.because, is.activity, is.because, known)
 }
 
 // In whatever order two agys come, ask, run a command, reply and go, and wherever
-// attn's looks and its restarts fall, attn says nothing of an agent once it has seen
-// that another was there, until that agent has replied alone. Then it knows, as it
-// always does of an agy that has had no other there.
+// attn's looks and its restarts fall, attn says nothing of an agent that another was
+// with, until it has read a reply of that agent's from after the other went. Then it
+// knows, as it always does of an agy that has had no other there.
 func TestTwoAgysInAnyOrder(t *testing.T) {
 	const moves = 6
 	looks := 0
@@ -299,7 +337,7 @@ func TestTwoAgysInAnyOrder(t *testing.T) {
 				continue
 			}
 			next := g
-			next.steps, next.p.past.signs = slices.Clone(g.steps), maps.Clone(g.p.past.signs)
+			next.steps, next.gone, next.p.past.signs = slices.Clone(g.steps), slices.Clone(g.gone), maps.Clone(g.p.past.signs)
 			if !next.play(move) {
 				continue
 			}
@@ -318,7 +356,7 @@ func TestTwoAgysInAnyOrder(t *testing.T) {
 			}
 		}
 	}
-	none := two{now: time.Now(), left: -1, sure: true}
+	none := two{now: time.Now(), left: -1, q: &agy{}}
 	play(none, nil)
 	for _, order := range [][]string{ // longer ones that took a rule of their own
 		{"look, as it comes", "it runs", "it goes", "look", "we reply", "look", "we go back", "look"},

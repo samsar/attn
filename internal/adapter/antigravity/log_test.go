@@ -40,10 +40,14 @@ func TestReadingALog(t *testing.T) {
 	}
 	shows := func(id string) string { return showsLine(now.Add(time.Second), id) }
 	var r logRead
+	once := func() func() bool {
+		reads := 0
+		return func() bool { reads++; return reads == 1 }
+	}
 	want := func(when, version, id string, whole bool) {
 		t.Helper()
 		var err error
-		if r, err = r.on(path); err != nil {
+		if r, err = r.on(path, time.Time{}, once()); err != nil {
 			t.Fatal(err)
 		}
 		if r.version != version || r.shows != id || r.whole != whole {
@@ -79,16 +83,79 @@ func TestReadingALog(t *testing.T) {
 		t.Errorf("a read changed what the one before it said: %+v", was.named)
 	}
 
-	// Another log is another agy's.
-	other := filepath.Join(filepath.Dir(path), "cli-20261224_2.log")
-	grow(t, other, logText(now, "1.6.3"), now)
-	if got, err := r.on(other); err != nil || got.version != "1.6.3" || got.shows != "" || len(got.named) != 0 || !got.whole {
-		t.Errorf("another log: %+v, %v", got, err)
+	add(logLine(now, "server.go:6959", "Language server shutting down"))
+	want("at its end", "1.6.4", convA, true)
+	if n := r.named[convA]; !r.quits || !n.left.Equal(now.Add(-time.Second)) {
+		t.Errorf("ends in order: %v, having left %+v", r.quits, n)
 	}
-	if _, err := r.on(other + ".gone"); err == nil {
+	add(shows(convB))
+	want("gone on after all", "1.6.4", convB, true)
+	if r.quits || !r.named[convB].left.IsZero() {
+		t.Errorf("gone on after all: ended %v, %+v", r.quits, r.named)
+	}
+	if _, err := r.on(path+".gone", time.Time{}, once()); err == nil {
 		t.Error("a log that isn't there says nothing")
 	}
 }
+
+// Where a log has no line attn knows that names a conversation, one of a redraw names it, or
+// says that there is none: only the whole line, as agy writes it, and only for that moment.
+func TestWhatARedrawSays(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
+	line := func(text string) string { return logLine(now, "manager.go:1634", text) }
+	of := func(id string) string {
+		return line("Full redraw completed (RerenderAll) for conversation " + id + " (epoch 0, items 1) in 0s")
+	}
+	idle := of("")
+	for _, tt := range []struct {
+		name, log string
+		none      bool
+		shows     string
+		named     int
+	}{
+		{"none is open", idle, true, "", 0},
+		{"none is open, drawn in some time", line("Full redraw completed (RerenderAll) for conversation  (epoch 12, items 340) in 1.5ms"), true, "", 0},
+		{"no redraw", "", false, "", 0},
+		{"cut before the conversation", line("Full redraw completed (RerenderAll) for conversation "), false, "", 0},
+		{"cut after it", line("Full redraw completed (RerenderAll) for conversation  (epoch 0, ite"), false, "", 0},
+		{"with no line's end yet", strings.TrimSuffix(idle, "\n"), false, "", 0},
+		{"something else where the conversation would be", of("none"), false, "", 0},
+		{"part of one", of(convA[:20]), false, "", 0},
+		{"more after it", line("Full redraw completed (RerenderAll) for conversation  (epoch 0, items 1) in 0s, of 2"), false, "", 0},
+		{"the words within a line of another's", "a prompt: " + idle, false, "", 0},
+		{"one that can't be read after it", idle + of("?"), false, "", 0},
+		{"a cut one after it", idle + line("Full redraw completed (RerenderAll) for conversation "), false, "", 0},
+		{"one opened after it", idle + of(convA), false, convA, 1},
+		{"one opened, and then none", idle + of(convA) + idle, true, convA, 1},
+		{"one opened after another", of(convA) + of(convB), false, convB, 2},
+		{"the line that names one, after it", idle + showsLine(now, convA), true, convA, 1},
+		{"the line that names one, and then none", showsLine(now, convA) + idle, false, convA, 1},
+		{"the line that names one counts alone", showsLine(now, convA) + of(convB), false, convA, 1},
+		{"the line that names one, in a way attn can't read", idle + showsLine(now, "?") + idle, false, "", 0},
+	} {
+		// At once, and line by line.
+		for _, parts := range [][]string{{tt.log}, strings.SplitAfter(tt.log, "\n")} {
+			path := filepath.Join(t.TempDir(), "cli-20261224_1.log")
+			grow(t, path, logText(now, "1.7.0"), now)
+			var r logRead
+			for _, part := range parts {
+				grow(t, path, part, now)
+				var err error
+				if r, err = r.on(path, time.Time{}, always); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if none := r.none && !r.streams; r.shows != tt.shows || len(r.named) != tt.named || tt.shows == "" && none != tt.none {
+				t.Errorf("%s, in %d reads: none open: %v, shows %q of %d; want %v, %q of %d", tt.name, len(parts), none, r.shows, len(r.named), tt.none, tt.shows, tt.named)
+			}
+			if n := r.named[tt.shows]; tt.shows != "" && !n.left.IsZero() {
+				t.Errorf("%s, in %d reads: it has left the one it shows: %+v", tt.name, len(parts), n)
+			}
+		}
+	}
+}
+
+func always() bool { return true }
 
 // A log's lines name neither a year nor a time zone. When it was written says
 // both, as its last line is from that very moment.
@@ -128,7 +195,7 @@ func TestTheTimesInALog(t *testing.T) {
 		grow(t, path, logText(tt.opened, "1.6.4")+showsLine(tt.opened, convA)+logLine(tt.written.Add(-tt.lag), "x.go:1", "the last")+tt.more, tt.written)
 		was := time.Local
 		time.Local = tt.local
-		r, err := logRead{}.on(path)
+		r, err := logRead{}.on(path, time.Time{}, always)
 		time.Local = was
 		if err != nil || r.shows != convA {
 			t.Errorf("%s: shows %q, %v", tt.name, r.shows, err)
@@ -139,15 +206,51 @@ func TestTheTimesInALog(t *testing.T) {
 	}
 }
 
+// Where a log's last line has no time, and that before it is too old to say the zone,
+// it is the one the log had, or that of its first line, from when its agy began.
+func TestTheZoneOfALogThatEndsInOtherWords(t *testing.T) {
+	kathmandu := time.FixedZone("", 5*3600+45*60)
+	began := time.Date(2026, 12, 24, 9, 0, 0, 0, kathmandu)
+	for _, tt := range []struct {
+		name          string
+		began         time.Time
+		before, known bool // it was read before that line too
+	}{
+		{"read before", time.Time{}, true, true},
+		{"its agy's start known", began, false, true},
+		{"neither", time.Time{}, false, false},
+	} {
+		path := filepath.Join(t.TempDir(), "cli-20261224_1.log")
+		grow(t, path, logText(began.Add(time.Second), "1.6.4")+showsLine(began.Add(time.Minute), convA), began.Add(time.Minute))
+		var r logRead
+		var err error
+		if tt.before {
+			if r, err = r.on(path, tt.began, always); err != nil {
+				t.Fatal(err)
+			}
+		}
+		came := began.Add(time.Hour)
+		grow(t, path, showsLine(came, convB)+"words with no time\n", came.Add(time.Minute))
+		if r, err = r.on(path, tt.began, always); err != nil {
+			t.Fatal(err)
+		}
+		was, is := r.named[convA], r.named[convB]
+		if tt.known && (!is.first.Equal(came) || !was.left.Equal(came) || was.rough) ||
+			!tt.known && (!is.first.IsZero() || !was.left.Equal(came.Add(time.Minute)) || !was.rough) {
+			t.Errorf("%s: %+v, then %+v", tt.name, was, is)
+		}
+	}
+}
+
 // Each line is looked at once, however often it has the words looked for.
 func TestALogThatRepeatsTheWords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cli-20261224_1.log")
-	now := time.Now()
-	grow(t, path, strings.Repeat("] Language server shutting down", endWithin/32)+"\n", now)
+	const line = "] Language server shutting down"
+	grow(t, path, strings.Repeat(line, maxLogRead/2/len(line))+"\n", time.Now())
 	began := time.Now()
-	ended, err := endedInOrder(path)
-	if err != nil || ended {
-		t.Errorf("ended in order: %v, %v", ended, err)
+	r, err := logRead{}.on(path, time.Time{}, always)
+	if err != nil || r.quits || !r.whole {
+		t.Errorf("ended in order: %v, read whole: %v, %v", r.quits, r.whole, err)
 	}
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("it took %v", took)

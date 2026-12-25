@@ -19,6 +19,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
 )
 
 // agy keeps each conversation, a subagent's too, in a SQLite database of its
@@ -47,6 +48,13 @@ const (
 	// few. canceledAtOnce is how many canceled ones one statement reads.
 	maxOpen        = 64
 	canceledAtOnce = 64
+	// repliesWithin is among how many of the last steps an agent's reply is looked
+	// for, where another agy can have written some in later places than its own, and
+	// maxReply the largest payload read for that.
+	repliesWithin = 256
+	maxReply      = 256 << 10
+	settled       = 10 * time.Second // more than a write takes to show, or a disk's clock counts in
+	lateFor       = 20 * time.Second // more than between two looks
 	// maxDepth bounds the walk from a conversation down to its subagents'
 	// subagents, and maxChildren how many of them are read.
 	maxDepth    = 16
@@ -76,11 +84,11 @@ const (
 	queryOpen = `SELECT ` + stepColumns + ` FROM steps
 		WHERE status < 3 OR status IN (4, 5) OR status BETWEEN 8 AND 11 OR status > 12 ORDER BY +idx DESC LIMIT ?`
 	queryCanceled = `SELECT ` + stepColumns + ` FROM steps WHERE status = 6 AND idx < ? ORDER BY idx DESC LIMIT ?`
-	queryLast     = `SELECT ` + stepColumns + ` FROM steps WHERE idx < ? ORDER BY idx DESC LIMIT 1`
+	queryLast     = `SELECT ` + stepColumns + ` FROM steps WHERE idx < ? ORDER BY idx DESC LIMIT ?`
 	// queryReply is where the agent last spoke.
-	queryReply = `SELECT ` + stepColumns + ` FROM steps WHERE step_type = 15 AND idx < ? ORDER BY idx DESC LIMIT 1`
+	queryReply = `SELECT ` + stepColumns + ` FROM steps WHERE step_type = 15 AND idx < ? ORDER BY idx DESC LIMIT ?`
 	// queryTurn is the step the current turn began with.
-	queryTurn = `SELECT ` + stepColumns + ` FROM steps WHERE step_type IN (14, 101) AND idx < ? ORDER BY idx DESC LIMIT 1`
+	queryTurn = `SELECT ` + stepColumns + ` FROM steps WHERE step_type IN (14, 101) AND idx < ? ORDER BY idx DESC LIMIT ?`
 
 	summaryColumns = `conversation_id, parent_conversation_id, title, status, not_fully_idle, workspace_uris, last_modified_time`
 	querySummaries = `SELECT ` + summaryColumns + ` FROM conversation_summaries WHERE conversation_id IN (SELECT value FROM json_each(?))`
@@ -106,9 +114,30 @@ type steps struct {
 	// canceled the canceled ones, back to when the agy came at least; both newest
 	// first.
 	open, canceled []step
-	// last is its newest step, turn the one its current turn began with, and
-	// reply the agent's newest; each nil where there is none.
+	// last is its last step by place, turn the one its current turn began with, and
+	// reply the agent's last; each nil where there is none. spoke is
+	// when the agent last replied, wherever that is.
 	last, turn, reply *step
+	spoke             time.Time
+	// newest is the one with the latest time, whatever its place, nil unless wanted.
+	newest *step
+	files  string    // the database onDisk just before those two were read of all late steps
+	seen   time.Time // when that was
+	// lost says that the step asked for isn't there any more, or is another.
+	lost bool
+}
+
+// wanted is what to read of a conversation: for an agy that came at came, with every
+// place its last reply can be in, and whether step waits, one that waited, is there. over
+// is when another was there last, zero for none: with no later step last, the newest is
+// wanted. was is what the last look read of that, for while agy writes nothing.
+type wanted struct {
+	came    stay
+	replies bool
+	waits   *step
+	over    time.Time
+	was     steps
+	now     time.Time
 }
 
 // summary is what attn reads of a conversation's row in the summaries. busy
@@ -141,10 +170,10 @@ type reader struct {
 	log  func(query string)
 }
 
-// steps reads the steps of the conversation whose database is at path, for an agy
-// that came at came.
-func (r reader) steps(ctx context.Context, path string, came stay) (steps, error) {
+// steps reads of the conversation whose database is at path what of asks.
+func (r reader) steps(ctx context.Context, path string, of wanted) (steps, error) {
 	var got steps
+	files := onDisk(path, of.now)
 	err := r.within(ctx, path, func(tx *sql.Tx) error {
 		got = steps{}
 		if err := r.check(ctx, tx, stepsVersion, "steps", "idx", "step_type", "status", "step_payload"); err != nil {
@@ -154,7 +183,7 @@ func (r reader) steps(ctx context.Context, path string, came stay) (steps, error
 		if got.open, err = r.readSteps(ctx, tx, queryOpen, maxPayload, maxOpen); err != nil {
 			return err
 		}
-		if got.canceled, err = r.canceled(ctx, tx, came); err != nil {
+		if got.canceled, err = r.canceled(ctx, tx, of.came); err != nil {
 			return err
 		}
 		if got.last, err = r.readStep(ctx, tx, queryLast); err != nil {
@@ -163,7 +192,37 @@ func (r reader) steps(ctx context.Context, path string, came stay) (steps, error
 		if got.turn, err = r.readStep(ctx, tx, queryTurn, stepPrompt, stepSystem); err != nil {
 			return err
 		}
-		got.reply, err = r.readStep(ctx, tx, queryReply, stepReply)
+		if got.reply, err = r.readStep(ctx, tx, queryReply, stepReply); err != nil {
+			return err
+		}
+		if got.reply != nil {
+			got.spoke = got.reply.at
+		}
+		switch {
+		case !of.replies && (of.over.IsZero() || got.last == nil || got.last.at.After(of.over)):
+		case files != "" && files == of.was.files && !of.now.Before(of.was.seen) && of.now.Sub(of.was.seen) < lateFor:
+			got.newest, got.spoke, got.files = of.was.newest, of.was.spoke, files
+		default:
+			late, err := r.readSteps(ctx, tx, queryLast, maxReply, math.MaxInt64, repliesWithin)
+			if err != nil {
+				return err
+			}
+			got.files = files
+			for _, s := range late {
+				if got.newest == nil || s.at.After(got.newest.at) {
+					got.newest = &s // alone, not with all of late
+				}
+				if s.kind == stepReply && s.at.After(got.spoke) {
+					got.spoke = s.at
+				}
+			}
+		}
+		if of.waits == nil {
+			return nil
+		}
+		is, err := r.readSteps(ctx, tx, queryLast, maxPayload, of.waits.idx+1, 1)
+		got.lost = len(is) == 0 || is[0].idx != of.waits.idx ||
+			!is[0].at.IsZero() && !slices.ContainsFunc(is[0].waited, of.waits.at.Equal)
 		return err
 	})
 	return got, err
@@ -187,7 +246,7 @@ func (r reader) canceled(ctx context.Context, tx *sql.Tx, came stay) ([]step, er
 // none: a row of theirs can have another step's payload (step.readPayload).
 func (r reader) readStep(ctx context.Context, tx *sql.Tx, query string, kinds ...int) (*step, error) {
 	for below := int64(math.MaxInt64); ; {
-		rows, err := r.readSteps(ctx, tx, query, maxPayload, below)
+		rows, err := r.readSteps(ctx, tx, query, maxPayload, below, 1)
 		if err != nil || len(rows) == 0 {
 			return nil, err
 		}
@@ -383,6 +442,22 @@ func (r reader) dsn(path string, mayBeImmutable bool) (_ string, immutable bool,
 		q.Set("immutable", "1")
 	}
 	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode(), immutable, nil
+}
+
+// onDisk is how the disk lists the database at path and its WAL, which is written anew from
+// its start in the size it had: "" where one was last written to within settled of now.
+func onDisk(path string, now time.Time) (as string) {
+	for _, file := range []string{path, path + "-wal"} {
+		switch info, err := os.Stat(file); {
+		case file != path && errors.Is(err, fs.ErrNotExist):
+		case err != nil, now.Sub(info.ModTime()) < settled:
+			return ""
+		default:
+			device, inode, _ := platform.FileID(info)
+			as += fmt.Sprintln(device, inode, info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return as
 }
 
 // closed reports whether no agy has the database at path open: its WAL, which

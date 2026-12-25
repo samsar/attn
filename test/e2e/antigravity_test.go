@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/daemon"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 )
@@ -295,6 +296,73 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 	waitUntil(t, "the one that quit to be gone", func() bool { return len(a.board(t)) == 2 })
 
 	checkLog(t, a.attnHome, []string{"planted", "e2e second", "look around", "look further", "run the tests", agyAccount, "projects/one"})
+}
+
+func says(word string) func(model.Agent) bool {
+	return func(a model.Agent) bool {
+		return a.Activity == model.ActivityUnknown && strings.Contains(a.Detail, word)
+	}
+}
+
+// Two agys on one conversation, and a third that came and went while attn was down.
+// Neither is shown as what the steps say, which the other can have changed, and the
+// one that stayed is known again with its own next reply, not with a restart of attn.
+func TestAntigravityTwoOnOneConversation(t *testing.T) {
+	const (
+		both = "another agy has this conversation, or a subagent's, open too"
+		left = "another agy used this conversation, or a subagent's"
+	)
+	a := agySetup(t)
+	a.turnOn(t)
+	one, send := a.start(t, "one", nil)
+	send("prompt e2e planted words")
+	send("waits run_command")
+	first := a.await(t, "an approval", one, asksFor("run_command"))
+	alone, _ := a.start(t, "alone", nil, "-i", "e2e elsewhere")
+	a.await(t, "one on a conversation of its own", alone, isRunning)
+
+	two, sendTwo := a.start(t, "two", nil, "--conversation", first.SessionID)
+	a.await(t, "the first, with a second there", one, says(both))
+	if r := a.await(t, "the second there", two, says(both)); r.ID == first.ID || r.SessionID != first.SessionID {
+		t.Errorf("the second: %+v, the first is %s", r, first.ID)
+	}
+	sendTwo("clear")
+	if r := a.await(t, "the first, once the second has gone on", one, says(left)); r.ID != first.ID || r.Pending != nil {
+		t.Errorf("once the second has gone on: %+v, was %s", r, first.ID)
+	}
+	a.await(t, "the second on a conversation of its own", two, isTurnDone)
+
+	restart(t, a.bin, a.env)
+	watching(t, client.New(a.attnHome.Socket()))
+	a.await(t, "the first, after a restart of attn", one, says(left))
+	send("answer yes")
+	a.await(t, "it to go on", one, isRunning)
+	send("waits write_file")
+	a.await(t, "its next approval", one, asksFor("write_file"))
+
+	// attn never sees the third: it reads of its visit.
+	_, pid, err := daemon.ProbeLock(a.attnHome.PIDFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopDaemon(t, a.bin, a.env, a.attnHome, pid)
+	three, sendThree := a.start(t, "three", nil, "--conversation", first.SessionID)
+	sendThree("clear") // answered once it has been there
+	if err := three.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	three.Wait()
+	restart(t, a.bin, a.env)
+	watching(t, client.New(a.attnHome.Socket()))
+	a.await(t, "the first, after a visit attn didn't see", one, says(left))
+	send("answer yes")
+	send("stop")
+	if r := a.await(t, "its turn's end", one, isTurnDone); r.ID != first.ID {
+		t.Errorf("at its end: %+v, was %s", r, first.ID)
+	}
+	a.await(t, "the one nobody visited", alone, isRunning)
+
+	checkLog(t, a.attnHome, []string{"planted", "e2e elsewhere", first.SessionID})
 }
 
 // refusals checks what attn says to starting an Antigravity agent, and to doing

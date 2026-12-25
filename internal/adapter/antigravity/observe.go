@@ -26,7 +26,7 @@ import (
 // first agy to open a conversation holds its lock for as long as it is on it;
 // a second one never gets it, not even once the first is gone, and marks the
 // first's unfinished steps canceled as it opens it. So the steps say what the
-// agy with the lock is doing, and only while no other has the conversation.
+// agy with the lock is doing, and only while no other has been there (shared.go).
 //
 // What a look says is gone is believed at the second look in a row that says
 // so: a process no longer there, a lock no longer held. A look that failed says
@@ -48,14 +48,14 @@ const (
 	maxStuck = 4
 	// observeLimit is how long one observation may take: the node looks at its
 	// harnesses in turn, and past some 4 s the agents of the others would read
-	// as not looked at. Each kind of call has a third of it, so that one that
+	// as not looked at. Each kind of call has a quarter of it, so that one that
 	// is slow doesn't take the others' time.
 	observeLimit = 3 * time.Second
 )
 
 const (
-	// opensWithin is how long after it starts an agy told to go on with its
-	// last conversation may not have opened it: it took 0.1 s.
+	// opensWithin is how long after it starts an agy told to go on with a
+	// conversation may not have opened it: it took 0.1 s.
 	opensWithin = 5 * time.Second
 	maxCwd      = 4096
 )
@@ -84,19 +84,20 @@ type agy struct {
 	bare   bool
 	// seen is when it came to each conversation it is on, as the looks show it.
 	seen map[string]stay
-	// past is whether another agy has been on conversation pastOf, and other why
-	// one keeps attn from telling what this one does now, "" for none.
+	// past is what attn knows of other agys on conversation pastOf, and other why one
+	// keeps it from telling what this one does now, "" for none.
 	pastOf string
 	past   past
 	other  string
 	// locked says it has held a conversation's lock, and opened is the one it
 	// last had open without: agy closes a database it leaves alone. had is those
-	// it held or had open at the last look that found any.
-	locked bool
-	opened string
-	had    []string
-	// gone says the last look found no such process, and listed that it found it.
-	gone, listed bool
+	// it held or had open at the last look that found any, and unnamed says it has
+	// held one, either way, that its log didn't name.
+	locked, unnamed bool
+	opened          string
+	had             []string
+	// gone says the last look found no such process.
+	gone bool
 	// run is what the last observation said of it; nil for one that is none.
 	// unread counts the looks at its conversation in a row that brought no
 	// answer, since the one at readAt; steps tells of those that failed.
@@ -214,17 +215,20 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.cfg.observeLimit)
 	defer cancel()
 	obs := harness.Observation{Path: a.found(ctx), Exits: map[string]model.Exit{}}
+	a.look++
 	listed, err := a.cfg.Processes()
 	if err != nil {
+		a.late = nil
 		for _, p := range a.agys {
 			p.gone, p.bare = false, false
+			p.past.holds(a.cfg.Now())
 		}
 		return obs, fmt.Errorf("list the processes: %w", err)
 	}
 	ended, unread := a.follow(ctx, listed)
 	obs.Skipped = unread
-	a.lookAtAll(ctx)
-	a.meet(unread == 0 && !slices.Contains(slices.Collect(maps.Values(a.passing)), true))
+	a.lookAtAll(ctx, ended)
+	a.meet(unread == 0)
 	told := a.readAll(ctx)
 	for _, key := range slices.Sorted(maps.Keys(a.agys)) {
 		p := a.agys[key]
@@ -261,7 +265,7 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 
 // share is ctx for one kind of call in an observation.
 func (a *Adapter) share(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, a.cfg.observeLimit/3)
+	return context.WithTimeout(ctx, a.cfg.observeLimit/4)
 }
 
 // follow takes in listed, every process there is: it adds the user's agys that
@@ -284,9 +288,12 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 			delete(a.agys, key)
 			ended = append(ended, p)
 		case p.args.home != home:
+			if p.away { // what a look found of it was in that other home
+				p.heldAt = time.Time{}
+			}
 			p.asked = 0
 			a.lookHome(ctx, p)
-		case p.untold != nil:
+		case p.untold != nil, p.foreign && !p.away: // agy makes a home that isn't there itself
 			a.lookHome(ctx, p)
 		}
 	}
@@ -304,13 +311,13 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		if err == nil && saysVersion(argv) {
 			continue
 		}
-		p := &agy{key: key, proc: proc, args: readArgs(argv), listed: true}
+		p := &agy{key: key, proc: proc, args: readArgs(argv)}
 		if err == nil {
 			a.lookHome(ctx, p)
 		}
 		if err == nil && a.isPassing(ctx, proc, argv, byPID) {
-			passing[key] = !p.away
-			if _, was := a.passing[key]; !was {
+			passing[key] = true
+			if !a.passing[key] {
 				continue
 			}
 		}
@@ -345,7 +352,6 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 // program that finds no process never does.
 func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platform.Proc) bool {
 	proc, there := processes[p.proc.PID]
-	p.listed = false
 	if !there {
 		// The list leaves out one it couldn't read, so p is asked about.
 		var err error
@@ -359,7 +365,7 @@ func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platfo
 			return false
 		}
 	}
-	p.gone, p.listed = false, true
+	p.gone = false
 	if proc.Start.Sub(p.proc.Start).Abs() > platform.StartSlack {
 		return true // another process has its pid
 	}
@@ -479,32 +485,60 @@ func (a *Adapter) isPassing(ctx context.Context, proc platform.Proc, argv []stri
 	return err == nil && slices.Equal(its, argv)
 }
 
-// lookAtAll looks at what each agy holds open, in another order each time, as
-// follow does.
-func (a *Adapter) lookAtAll(ctx context.Context) {
-	ctx, cancel := a.share(ctx)
+// lookAtAll takes in what each agy holds open now, looked at in another order each
+// time, as in follow, and what the logs say, those of the ones that have ended too.
+func (a *Adapter) lookAtAll(ctx context.Context, ended []*agy) {
+	found, began, locked := map[*agy]files{}, map[*agy]time.Time{}, map[string]bool{}
+	in, cancel := a.share(ctx)
 	defer cancel()
 	for _, p := range a.agys {
-		if !p.gone {
-			a.lookAt(ctx, p)
+		if p.gone {
+			continue
 		}
+		began[p] = a.cfg.Now()
+		got, err := looks.Do(in, a.files, p.key, func() (files, error) { return a.filesOf(p.proc.PID) })
+		if !p.away || p.args.use == useSession { // attn's own can end meanwhile
+			p.files.note(a.cfg.Log, "what an agy holds open", err, "pid", p.proc.PID)
+		}
+		if err != nil {
+			p.failed, p.bare = p.failed+1, false
+			continue
+		}
+		found[p] = got
+		for _, id := range got.locks {
+			locked[id] = true
+		}
+	}
+	a.readLogs(ctx, found, ended)
+	for _, p := range a.agys {
+		got, ok := found[p]
+		if !ok {
+			p.held.log = a.logOf(p.held.log)
+			continue
+		}
+		got.log = a.logOf(got.log)
+		a.takes(p, got, began[p], locked)
 	}
 }
 
-// lookAt takes in what p holds open now.
-func (a *Adapter) lookAt(ctx context.Context, p *agy) {
-	began, last, was := a.cfg.Now(), p.heldAt, p.held
-	got, err := looks.Do(ctx, a.files, p.key, func() (files, error) { return a.filesOf(p.proc.PID, was.log) })
-	if !p.away || p.args.use == useSession { // attn's own can end meanwhile
-		p.files.note(a.cfg.Log, "what an agy holds open", err, "pid", p.proc.PID)
+// logOf is what the logs say now of the one that was is of.
+func (a *Adapter) logOf(was logRead) logRead {
+	if now, ok := a.logs[was.name]; ok {
+		return now
 	}
-	if err != nil {
-		p.failed, p.bare = p.failed+1, false
-		return
-	}
+	return was
+}
+
+// takes takes in got, what p was found to hold open by a look begun at began. locked
+// says which conversations' locks any agy held.
+func (a *Adapter) takes(p *agy, got files, began time.Time, locked map[string]bool) {
+	last, was := p.heldAt, p.held
 	p.failed, p.heldAt = 0, began
 	got.dir = cmp.Or(got.dir, was.dir)
-	p.bare = !p.bare && len(was.locks) > 0 && len(got.locks) == 0 && !got.showsOther(was.locks[0])
+	p.unnamed = p.unnamed || got.log.shows == "" && len(got.locks)+len(got.open) > 0
+	// Where its log doesn't tell, one it has newly open can be where it is now.
+	moved := a.mute(got.log) && slices.ContainsFunc(got.open, func(id string) bool { return !slices.Contains(was.open, id) })
+	p.bare = !p.bare && len(was.locks) > 0 && len(got.locks) == 0 && !got.showsOther(was.locks[0]) && !locked[was.locks[0]] && !moved
 	if p.bare {
 		got.locks, got.open = was.locks, sorted(append(got.open, was.open...))
 	}
@@ -519,14 +553,7 @@ func (a *Adapter) lookAt(ctx context.Context, p *agy) {
 	case len(got.open) == 1:
 		p.opened = got.open[0]
 	}
-	p.see(last, a.cfg.Now())
-	for id, n := range got.log.named {
-		// Of a visit from before this attn was there, the steps don't say any more
-		// whether the agent has replied since.
-		if n.left.After(a.began) {
-			a.visit(id, p, n.left, a.cfg.Now())
-		}
-	}
+	p.see(last, a.cfg.Now(), a.look)
 }
 
 // showsOther reports whether f's log says that its agy shows another
@@ -545,9 +572,9 @@ const (
 	summaries = "conversation_summaries.db"
 )
 
-// filesOf looks at what pid holds open, and reads on in its log from was. It
-// asks the volumes that hold the files, so it can hang (looks).
-func (a *Adapter) filesOf(pid int, was logRead) (files, error) {
+// filesOf looks at what pid holds open, its log only by name. It asks the volumes that
+// hold the files, so it can hang (looks).
+func (a *Adapter) filesOf(pid int) (files, error) {
 	open, err := a.cfg.OpenFiles(pid)
 	if err != nil {
 		return files{}, err
@@ -557,7 +584,6 @@ func (a *Adapter) filesOf(pid int, was logRead) (files, error) {
 		return files{}, err
 	}
 	var got files
-	log := ""
 	for _, f := range open {
 		dir, name := filepath.Split(f.Path)
 		id, isLock := strings.CutSuffix(name, lockEnd)
@@ -570,15 +596,10 @@ func (a *Adapter) filesOf(pid int, was logRead) (files, error) {
 		case strings.HasSuffix(name, stepsEnd) && conversationID.MatchString(id) && in(dir, stepsDir):
 			got.open = append(got.open, id)
 		case f.Write && logFile.MatchString(name) && in(dir, logDir):
-			log = f.Path
+			got.log.name = name
 		}
 	}
 	got.locks, got.open = sorted(got.locks), sorted(got.open)
-	if log != "" {
-		if got.log, err = was.on(log); err != nil {
-			return files{}, err
-		}
-	}
 	if dir, err := a.cfg.ProcDir(pid); err == nil {
 		got.dir = dir
 	}
@@ -630,9 +651,10 @@ type told struct {
 func (a *Adapter) readAll(ctx context.Context) told {
 	ctx, cancel := a.share(ctx)
 	defer cancel()
-	got := told{steps: map[string]conversation{}}
+	got, was := told{steps: map[string]conversation{}}, a.late
+	a.late = map[string]steps{}
 	var ids, open, judged []string
-	came := map[string]stay{}
+	asks := map[string]wanted{}
 	for _, p := range a.agys {
 		id := p.conversation()
 		if !p.session() || p.gone || id == "" {
@@ -640,7 +662,7 @@ func (a *Adapter) readAll(ctx context.Context) told {
 		}
 		ids, open = append(ids, id), append(open, p.held.open...)
 		if a.blind(p) == "" {
-			judged, came[id] = append(judged, id), p.stay(id)
+			judged, asks[id] = append(judged, id), wanted{p.stay(id), p.past.unsettled(), p.past.asks, p.past.over, was[id], a.cfg.Now()}
 		}
 	}
 	if len(ids) == 0 {
@@ -653,11 +675,13 @@ func (a *Adapter) readAll(ctx context.Context) told {
 	// In the order of a.agys, another each time, as follow's.
 	for _, id := range judged {
 		if _, done := got.steps[id]; !done {
-			got.steps[id] = a.read(ctx, id, came[id], got.family)
+			got.steps[id] = a.read(ctx, id, asks[id], got.family)
+			s := got.steps[id].steps
+			a.late[id] = steps{newest: s.newest, spoke: s.spoke, files: s.files, seen: asks[id].now}
 		}
 		for _, child := range got.family.under(id) {
 			if _, done := got.steps[child.id]; !done {
-				got.steps[child.id] = a.read(ctx, child.id, came[id], got.family)
+				got.steps[child.id] = a.read(ctx, child.id, wanted{came: asks[id].came}, got.family)
 			}
 		}
 	}
@@ -674,15 +698,14 @@ func (t told) failed(id string) error {
 	return err
 }
 
-// read reads conversation id's steps, for an agy that came to it, or to its
-// agent's, at came.
-func (a *Adapter) read(ctx context.Context, id string, came stay, in family) conversation {
+// read reads of conversation id's steps what of asks.
+func (a *Adapter) read(ctx context.Context, id string, of wanted, in family) conversation {
 	c := conversation{id: id}
 	if row, ok := in.rows[id]; ok {
 		c.row = &row
 	}
 	c.steps, c.err = looks.Do(ctx, a.reads, id, func() (steps, error) {
-		return a.db.steps(ctx, a.stepsFile(id), came)
+		return a.db.steps(ctx, a.stepsFile(id), of)
 	})
 	return c
 }
@@ -719,6 +742,8 @@ func (a *Adapter) blind(p *agy) string {
 		return unknownFiles
 	case p.failed > 1:
 		return lastSeen(unknownFiles, p.heldAt)
+	case p.failed > 0 && len(p.held.locks) > 0 && p.held.showsOther(p.held.locks[0]):
+		return lastSeen(unknownFiles, p.heldAt) // it has gone elsewhere since
 	case len(p.held.locks) > 1:
 		return unknownMany
 	case p.foreign && id == "":
@@ -727,7 +752,7 @@ func (a *Adapter) blind(p *agy) string {
 		return unknownServer
 	case p.other != "":
 		return p.other
-	case len(p.held.locks) == 0 && id != "":
+	case len(p.held.locks) == 0 && (id != "" || len(p.held.open) > 0):
 		return unknownUnheld
 	case len(p.held.locks) > 0:
 	case p.locked:
@@ -801,10 +826,11 @@ func (a *Adapter) runOf(p *agy, got told) node.Run {
 // that conversation's steps and its subagents'. It sets run's background work.
 func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 	now, came := a.cfg.Now(), p.stay(id)
-	if p.takeIn(id, got, a.cfg.Log); p.past.doubt != "" {
+	if a.takeIn(p, id, got); p.past.doubt != "" {
 		return unknown(p.past.doubt)
 	}
-	d := judge(p.past.live(got.steps[id]), came, now)
+	c := p.past.latest(p.past.live(got.steps[id]), now)
+	d := judge(c, came, now)
 	switch {
 	case d.waits():
 		return d
@@ -834,7 +860,9 @@ func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 	switch {
 	case asks != nil:
 		return *asks
-	case unsure != "" && d.because != model.BecauseError: // which needs you whatever they do
+	case unsure != "" && (d.because != model.BecauseError || !c.steps.last.at.After(p.past.over)):
+		// An error of its own needs you whatever they do. One from before another was gone
+		// can be the other's.
 		run.Work = model.WorkCounts{}
 		return unknown(unsure)
 	case d.because != model.BecauseTurnDone:
@@ -853,35 +881,25 @@ func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 // enough alone: attn's own read can leave a WAL, and a later agy may word its
 // end in another way.
 func (a *Adapter) exitOf(ctx context.Context, p *agy) model.Exit {
-	if len(p.held.locks) == 0 {
+	id, log := p.conversation(), a.logs[p.held.log.name]
+	switch {
+	case len(p.held.locks) == 0, !log.whole:
 		return ""
+	case log.quits:
+		return model.ExitClosed
 	}
-	id, log := p.conversation(), p.held.log.path
-	others := false
 	for _, q := range a.agys {
-		others = others || slices.Contains(q.on(), id)
-	}
-	exit, err := looks.Do(ctx, a.reads, "the end of "+id, func() (model.Exit, error) {
-		switch ended, err := endedInOrder(log); {
-		case err != nil:
-			return "", err
-		case ended:
-			return model.ExitClosed, nil
-		case others:
-			return model.ExitVanished, nil
+		if slices.Contains(q.on(), id) {
+			return model.ExitVanished
 		}
-		_, err := a.cfg.Stat(a.stepsFile(id) + "-wal")
-		switch {
-		case err == nil:
-			return model.ExitVanished, nil
-		case errors.Is(err, fs.ErrNotExist):
-			return model.ExitClosed, nil
-		}
-		return "", err
-	})
-	if err != nil {
-		a.cfg.Log.Debug("can't tell how an agy ended", "pid", p.proc.PID, "err", cause(err))
-		return ""
 	}
-	return exit
+	_, err := looks.Do(ctx, a.reads, "the end of "+id, func() (fs.FileInfo, error) { return a.cfg.Stat(a.stepsFile(id) + "-wal") })
+	switch {
+	case err == nil:
+		return model.ExitVanished
+	case errors.Is(err, fs.ErrNotExist):
+		return model.ExitClosed
+	}
+	a.cfg.Log.Debug("can't tell how an agy ended", "pid", p.proc.PID, "err", cause(err))
+	return ""
 }

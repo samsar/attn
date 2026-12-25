@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,11 @@ func TestARealProcess(t *testing.T) {
 
 	a := New(Config{
 		Bin: agy, Home: w.home, UID: os.Getuid(), lookLimit: time.Minute, observeLimit: 5 * time.Minute,
+		// Another agy that runs on this machine has its files in another home, and so could be anywhere here.
+		Processes: func() ([]platform.Proc, error) {
+			procs, err := platform.Processes()
+			return slices.DeleteFunc(procs, func(p platform.Proc) bool { return p.PID != cmd.Process.Pid }), err
+		},
 		Locate: func(int) (locate.Place, error) { return locate.Place{TTY: "/dev/ttys001"}, nil },
 	})
 	find := func() *node.Run {

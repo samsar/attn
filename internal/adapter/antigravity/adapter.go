@@ -85,9 +85,9 @@ type Config struct {
 	// Statements, for tests, sees each database statement run.
 	Statements func(query string)
 
-	// lookLimit and observeLimit bound the calls that can hang (observe.go);
-	// zero means the constants there.
-	lookLimit, observeLimit time.Duration
+	// lookLimit and observeLimit bound the calls that can hang (observe.go), and
+	// searchLimit the reading of agy's logs (log.go); zero means the constants there.
+	lookLimit, observeLimit, searchLimit time.Duration
 }
 
 // Adapter is agy behind the harness interface. Observe is called at each
@@ -99,13 +99,13 @@ type Adapter struct {
 	plugin   plugin
 	// transcripts reads what its conversations said, within bounds of its own.
 	transcripts *transcripts
-	// programs, files and reads bound the calls that can hang, apart, so that
-	// one kind stuck doesn't stop the others: which file a process runs, what
-	// it holds open, what agy keeps on disk, and which home it was told to keep it
-	// in. path and hooks have their own.
-	programs, files, reads, homes *looks.Looks
-	path                          kept[string]
-	hooks                         kept[bool]
+	// programs, files, searches, reads and homes bound the calls that can hang, apart,
+	// so that one kind stuck doesn't stop the others: which file a process runs, what it
+	// holds open, agy's logs, its databases, and which home it was told to keep them in.
+	// path and hooks have their own.
+	programs, files, searches, reads, homes *looks.Looks
+	path                                    kept[string]
+	hooks                                   kept[bool]
 
 	// node is the context of the node that looks at agys through this adapter, whose
 	// news of every harness's agents waits for each look; nil in a command.
@@ -116,16 +116,27 @@ type Adapter struct {
 	// other processes were found to run, by pid.
 	agys map[string]*agy
 	ran  map[int]program
-	// passing are the agys the last look left out as another's own (isPassing),
-	// true for one that can be on a conversation here (elsewhere).
+	// passing are the agys the last look left out as another's own (isPassing).
 	passing map[string]bool
-	// visits is when each agy was last on a conversation (meet), and began when this
-	// adapter was made.
-	visits map[visit]visited
-	began  time.Time
-	// list tells of the looks at agy's list of conversations, and unread of the
-	// agys whose command line, home or terminal couldn't be read.
-	list, unread trouble
+	// look counts the looks, and began is when this adapter was made.
+	look  int
+	began time.Time
+	// logs is what agy's logs say, by name, nil before the first look at them that
+	// worked. listed is the last that did, searched when the last began that read them
+	// all, and unsearched counts those since. words are the versions of agy that attn
+	// has seen name a conversation in a log.
+	logs       map[string]logRead
+	listed     int
+	searched   time.Time
+	unsearched int
+	words      map[string]bool
+	// company says that at the last look there was an agy that attn can't tell the
+	// conversation of from its log (mute).
+	company bool
+	late    map[string]steps // what the last look read of the late steps where an agy is
+	// list and folder tell of the looks at agy's list of conversations and its logs, and
+	// unread of the agys whose command line, home or terminal couldn't be read.
+	list, folder, unread trouble
 
 	meter metering
 }
@@ -196,6 +207,9 @@ func New(cfg Config) *Adapter {
 	if cfg.observeLimit == 0 {
 		cfg.observeLimit = observeLimit
 	}
+	if cfg.searchLimit == 0 {
+		cfg.searchLimit = searchLimit
+	}
 	return &Adapter{
 		cfg:      cfg,
 		db:       reader{log: cfg.Statements},
@@ -203,6 +217,7 @@ func New(cfg Config) *Adapter {
 		plugin:   plugin{dir: filepath.Join(cfg.Home, "config", "plugins", pluginName)},
 		programs: looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		files:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		searches: looks.New(cfg.Log, cfg.lookLimit, 1),
 		reads:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		homes:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		path:     kept[string]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
@@ -210,7 +225,7 @@ func New(cfg Config) *Adapter {
 		agys:     map[string]*agy{},
 		ran:      map[int]program{},
 		passing:  map[string]bool{},
-		visits:   map[visit]visited{},
+		words:    map[string]bool{},
 		began:    cfg.Now(),
 
 		transcripts: newTranscripts(cfg),

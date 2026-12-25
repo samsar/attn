@@ -78,13 +78,13 @@ func TestReadArgs(t *testing.T) {
 		argv []string
 		want start
 	}{
-		{[]string{"agy", "--conversation", convA}, start{conversation: convA}},
-		{[]string{"agy", "--conversation=" + convA, "--model", "m"}, start{conversation: convA}},
-		{[]string{"agy", "-r", convA}, start{conversation: convA}},
-		{[]string{"agy", "--resume"}, start{}},
-		{[]string{"agy", "--resume", "--sandbox"}, start{}},
-		{[]string{"agy", "--conversation", "../../etc"}, start{}},
-		{[]string{"agy", "-p", "hi", "--conversation", convA}, start{use: usePrint, conversation: convA}},
+		{[]string{"agy", "--conversation", convA}, start{conversation: convA, names: 1}},
+		{[]string{"agy", "--conversation=" + convA, "--model", "m"}, start{conversation: convA, names: 1}},
+		{[]string{"agy", "-r", convA}, start{conversation: convA, names: 1}},
+		{[]string{"agy", "--resume"}, start{names: 1}},
+		{[]string{"agy", "--resume", "--sandbox"}, start{names: 1}},
+		{[]string{"agy", "--conversation", "../../etc"}, start{names: 1}},
+		{[]string{"agy", "-p", "hi", "--conversation", convA}, start{use: usePrint, conversation: convA, names: 1}},
 		{[]string{"agy", "--continue"}, start{goesOn: true}},
 		{[]string{"agy", "--server"}, start{onServer: true}},
 		{[]string{"agy", "--no-server"}, start{}},
@@ -101,7 +101,7 @@ func TestReadArgs(t *testing.T) {
 		{[]string{"agy", "usage", "--gemini_dir=/h"}, start{use: useOther}},
 		{[]string{"agy", "--", "--gemini_dir=/h"}, start{}},
 		{[]string{"agy", "--version"}, start{use: useOther}},
-		{[]string{"agy", "--conversation", convA, "-h"}, start{use: useOther, conversation: convA}},
+		{[]string{"agy", "--conversation", convA, "-h"}, start{use: useOther, conversation: convA, names: 1}},
 	} {
 		if got := readArgs(tt.argv); got != tt.want {
 			t.Errorf("readArgs(%q) = %+v, want %+v", tt.argv, got, tt.want)

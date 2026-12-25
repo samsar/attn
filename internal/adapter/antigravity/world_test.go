@@ -58,6 +58,8 @@ type world struct {
 	statements                map[string]bool
 	onRead                    func() // once, as the next look begins to read
 	onListed                  func() // once, as the next look has listed the processes
+	back                      time.Duration
+	disk                      time.Duration // how far its disk's clock is ahead
 	onStat                    func(path string) error
 	installed                 string // the file /opt/agy is, "" for none
 	// changed is locked for a moment by a test that has changed the world, and
@@ -78,8 +80,21 @@ type proc struct {
 	openErr, exeErr, argsErr, placeErr error
 	hang                               chan struct{}
 	asked                              atomic.Int64
-	log                                string
+	// log is the path of its log, "" for one elsewhere, last written to at wrote.
+	log      string
+	wrote    time.Time
+	reworded bool
+	// other says which of its log's lines alone are in other words: the one that names
+	// each conversation, that of a redraw, and that of one with no conversation open.
+	other struct{ names, redraws, idles bool }
+	// news is when its log last changed, by the real clock.
+	news time.Time
+	// unwritten is what it has to write in the log at path to, which isn't there yet.
+	to, unwritten string
 }
+
+// begins is when it is in a new world.
+var begins = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 func inWorld(t *testing.T, test func(t *testing.T, w *world)) {
 	t.Helper()
@@ -92,7 +107,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, home: home, now: time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC), procs: map[int]*proc{}, dbs: map[string]*sql.DB{}, statements: map[string]bool{}}
+	w := &world{t: t, home: home, now: begins, procs: map[int]*proc{}, dbs: map[string]*sql.DB{}, statements: map[string]bool{}}
 	for _, dir := range []string{locksDir, stepsDir, logDir} {
 		if err := os.MkdirAll(filepath.Join(home, stateDir, dir), 0o700); err != nil {
 			t.Fatal(err)
@@ -115,6 +130,32 @@ func newWorld(t *testing.T) *world {
 	}
 	w.a = New(w.cfg)
 	return w
+}
+
+// clear empties the world for another test, but for its databases, which stay open:
+// making one anew writes more than most tests do.
+func (w *world) clear() {
+	w.t.Helper()
+	for _, dir := range []string{locksDir, logDir} {
+		if err := os.RemoveAll(w.path(dir)); err != nil {
+			w.t.Fatal(err)
+		}
+		if err := os.Mkdir(w.path(dir), 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	for name := range w.dbs {
+		table := "steps"
+		if name == summaries {
+			table = "conversation_summaries"
+		}
+		w.exec(name, "DELETE FROM "+table)
+	}
+	clear(w.procs)
+	w.log.Reset()
+	w.now, w.back, w.logs = begins, 0, nil
+	w.listErr, w.infoErr, w.statErr, w.onRead, w.onListed = nil, nil, nil, nil, nil
+	w.restart()
 }
 
 // restart is a new daemon over the same world.
@@ -247,14 +288,72 @@ func logText(t time.Time, version string) string {
 	return logLine(t, "main.go:10", "Starting language server process with pid 7") + logLine(t, "main.go:11", "Language server version: "+version)
 }
 
+// noLogs has agy's log folder not be readable until the returned func is called.
+func (w *world) noLogs() (back func()) {
+	dir := w.path(logDir)
+	if err := os.Chmod(dir, 0); err != nil {
+		w.t.Fatal(err)
+	}
+	return func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
 // logs has p write text in its log now, by its own clock, from a file of agy's.
 func (p *proc) logs(from, text string) *proc {
-	p.w.write(p.log, logLine(p.w.now.Local(), from, text))
+	line := logLine(p.w.now.Local(), from, text)
+	switch p.wrote, p.news = p.w.now, p.w.real(); {
+	case p.log != "":
+		p.w.write(p.log, line)
+	case p.to != "":
+		p.unwritten += line
+	}
 	return p
 }
 
+// saysNothing has p's log not tell attn where it is: it is elsewhere, or that of a
+// version that says it in other words.
+func (p *proc) saysNothing(elsewhere bool) {
+	p.reworded = true
+	if !elsewhere {
+		p.w.newLog(p.log, "1.7.0")
+		return
+	}
+	p.hasNoLog()
+}
+
+func (p *proc) hasNoLog() {
+	p.w.t.Helper()
+	if err := os.Remove(p.log); err != nil {
+		p.w.t.Fatal(err)
+	}
+	p.closes("/" + logDir + "/")
+	p.log = ""
+}
+
+// logsLate has p, which has only just begun, keep what it logs until logComes.
+func (p *proc) logsLate() {
+	p.to, p.unwritten = p.log, logText(p.w.now.Local(), "1.6.4")
+	p.hasNoLog()
+}
+
+func (p *proc) logComes() {
+	p.log, p.to, p.news = p.to, "", p.w.real()
+	p.w.write(p.log, p.unwritten)
+	p.open = append(p.open, platform.OpenFile{Path: p.log, Write: true})
+}
+
 // ends has p say in its log that it ends in order.
-func (p *proc) ends() *proc { return p.logs("server.go:6959", "Language server shutting down") }
+func (p *proc) ends() *proc { return p.says("server.go:6959", "Language server shutting down") }
+
+func (p *proc) says(from, text string) *proc {
+	if p.reworded {
+		text = "in other words"
+	}
+	return p.logs(from, text)
+}
 
 // newLog writes the log at path anew, as an agy of version starts.
 func (w *world) newLog(path, version string) {
@@ -300,7 +399,25 @@ func (w *world) write(path, text string) {
 
 // shows has p say in its log that it shows conversation id.
 func (p *proc) shows(id string) *proc {
-	return p.logs("conversation_manager.go:2297", "Streaming conversation "+id)
+	if p.other.names {
+		return p.logs("x.go:1", "in other words")
+	}
+	return p.says("conversation_manager.go:2297", "Streaming conversation "+id)
+}
+
+// redraws has p say in its log that it drew conversation id anew, "" for none, as agy does
+// where it opens one that was there before, and at its start screen.
+func (p *proc) redraws(id string) *proc {
+	if p.other.idles && id == "" || p.other.redraws && id != "" {
+		return p.logs("x.go:1", "in other words")
+	}
+	return p.says("manager.go:1634", "Full redraw completed (RerenderAll) for conversation "+id+" (epoch 0, items 1) in 0s")
+}
+
+// rewords has p be of a version whose log says some of it in other words.
+func (p *proc) rewords(names, redraws, idles bool) {
+	p.other.names, p.other.redraws, p.other.idles = names, redraws, idles
+	p.w.newLog(p.log, fmt.Sprintf("1.8.%d", len(p.w.logs)))
 }
 
 // holds has p hold the locks of ids open, their databases, and its log.
@@ -314,7 +431,7 @@ func (p *proc) holds(ids ...string) *proc {
 
 // reopens is holds with no word of it in p's log: a look didn't see them.
 func (p *proc) reopens(ids ...string) {
-	p.open = p.open[:2]
+	p.open = slices.DeleteFunc(slices.Clone(p.open), func(f platform.OpenFile) bool { return f.Path != "/dev/null" && f.Path != p.log })
 	for _, id := range ids {
 		lock := p.w.path(locksDir, id+lockEnd)
 		p.w.write(lock, "")
@@ -341,46 +458,85 @@ func (w *world) end(pid int) { delete(w.procs, pid) }
 
 func (w *world) pass(d time.Duration) { w.now = w.now.Add(d) }
 
+// setBack sets the clock back by d, and real is what it would say if it had never been.
+func (w *world) setBack(d time.Duration) { w.now, w.back = w.now.Add(-d), w.back+d }
+func (w *world) real() time.Time         { return w.now.Add(w.back) }
+
+// made is a database as agy makes it of each schema, before anything is in it: every
+// world has a copy, as making one writes far more than it holds.
+var made sync.Map
+
 // makeDB makes the database called name in agy's folder from schema, and
 // keeps it open as agy does, so that its WAL stays, and with agy's own wait for
-// a lock.
+// a lock. Its pages are small, as a change writes each that it touches whole.
 func (w *world) makeDB(name, schema string) *sql.DB {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", w.path(name)+"?_pragma=journal_mode(wal)&_pragma=synchronous(off)&_pragma=busy_timeout(5000)")
+	blank, ok := made.Load(schema)
+	if !ok {
+		b, err := os.ReadFile(filepath.Join("testdata", schema))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		path := filepath.Join(w.t.TempDir(), schema)
+		db := w.openDB(path)
+		if _, err := db.Exec("BEGIN; " + string(b) + "; COMMIT"); err != nil {
+			w.t.Fatal(err)
+		}
+		if err := db.Close(); err != nil { // which writes it all to the one file
+			w.t.Fatal(err)
+		}
+		if blank, err = os.ReadFile(path); err != nil {
+			w.t.Fatal(err)
+		}
+		made.Store(schema, blank)
+	}
+	if err := os.WriteFile(w.path(name), blank.([]byte), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	w.dates(w.path(name))
+	db := w.openDB(w.path(name))
+	w.t.Cleanup(func() { _ = db.Close() })
+	w.dbs[name] = db
+	w.exec(name, "PRAGMA user_version") // SQLite makes the WAL as it first reads
+	return db
+}
+
+func (w *world) openDB(path string) *sql.DB {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", path+"?_pragma=page_size(512)&_pragma=journal_mode(wal)&_pragma=synchronous(off)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	w.t.Cleanup(func() { _ = db.Close() })
-	b, err := os.ReadFile(filepath.Join("testdata", schema))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.dbs[name] = db
-	w.exec(name, string(b))
 	return db
 }
 
 func (w *world) exec(name, query string, args ...any) {
 	w.t.Helper()
-	if _, err := w.dbs[name].Exec(query, args...); err != nil {
-		w.t.Fatal(err)
-	}
+	w.writing(name, func() {
+		if _, err := w.dbs[name].Exec(query, args...); err != nil {
+			w.t.Fatal(err)
+		}
+	})
 }
 
 func stepsName(id string) string { return filepath.Join(stepsDir, id+stepsEnd) }
 
-// steps writes ss, and nothing else, as conversation id's steps.
+// steps writes ss, and nothing else, as conversation id's steps, all at once.
 func (w *world) steps(id string, ss ...written) {
 	w.t.Helper()
 	name := stepsName(id)
 	if w.dbs[name] == nil {
 		w.makeDB(name, "conversation-1.6.4.sql")
 	}
-	w.exec(name, "DELETE FROM steps")
-	for _, s := range ss {
-		w.exec(name, "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)", s.idx, s.kind, s.status, s.payload())
+	query, args := "BEGIN; DELETE FROM steps; ", make([]any, 0, 4*len(ss))
+	if len(ss) > 0 {
+		query += "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)" + strings.Repeat(", (?, ?, ?, ?)", len(ss)-1) + "; "
 	}
+	for _, s := range ss {
+		args = append(args, s.idx, s.kind, s.status, s.payload())
+	}
+	w.exec(name, query+"COMMIT", args...)
 }
 
 // row is what a test says of a conversation's row in the summaries.
@@ -444,6 +600,7 @@ const (
 	saysDone     = "needs_you | turn_done | turn done"
 	saysApproval = "needs_you | approval | approve run_command"
 	saysQuestion = "needs_you | question | question"
+	saysFailed   = "needs_you | error | error"
 	saysShared   = "unknown | " + unknownShared
 )
 
@@ -456,6 +613,8 @@ type written struct {
 	at                time.Time
 	final             bool
 	raw               []byte
+	// waited is when it began to wait for you before that, zero for never.
+	waited time.Time
 }
 
 // at is a step that got its status at t: hist, or one entry of that status.
@@ -481,6 +640,9 @@ func (s written) payload() []byte {
 		meta = append(meta, message(metaCall, message(1, []byte("call_1")), message(callTool, []byte(s.tool)), message(3, []byte(`{"CommandLine":"PLANTED-arguments"}`)))...)
 	}
 	var hist []byte
+	if !s.waited.IsZero() {
+		hist = message(historyItem, number(itemStatus, statusWaiting), stampField(itemAt, s.waited))
+	}
 	for _, st := range s.hist {
 		hist = append(hist, message(historyItem, number(itemStatus, st), stampField(itemAt, s.at))...)
 	}
@@ -519,9 +681,11 @@ func describe(r node.Run) string { return fmt.Sprintf("%+v", r) }
 func (w *world) closeDB(id string) {
 	w.t.Helper()
 	name := stepsName(id)
-	if err := w.dbs[name].Close(); err != nil {
-		w.t.Fatal(err)
-	}
+	w.writing(name, func() {
+		if err := w.dbs[name].Close(); err != nil {
+			w.t.Fatal(err)
+		}
+	})
 	delete(w.dbs, name)
 	if !closed(w.path(name)) {
 		w.t.Fatal("a closed database kept its WAL")

@@ -2,10 +2,15 @@ package antigravity
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,8 +96,8 @@ func TestWhatStepsSay(t *testing.T) {
 			{"a step marked canceled, and a later turn", []written{prompt, at(ago, 1, stepTool, statusCanceled, 1, 2), at(ago, 2, stepPrompt, statusDone), at(now, 3, stepReply, statusDone)}, summaryIdle, "unknown | " + unknownLeft, time.Time{}},
 			{"a canceled step with no history", []written{prompt, {idx: 1, kind: stepTool, status: statusCanceled, at: ago}}, summaryIdle, "unknown | " + unknownMarked, time.Time{}},
 
-			{"a status attn doesn't know", []written{prompt, at(now, 1, stepTool, 42)}, summaryRunning, "unknown | unknown: a step with status 42, which attn doesn't know", time.Time{}},
-			{"one it can name but has never seen", []written{prompt, at(now, 1, stepTool, 4)}, summaryRunning, "unknown | unknown: a step with status 4, which attn doesn't know", time.Time{}},
+			{"a status attn doesn't know", []written{prompt, at(now, 1, stepTool, 42)}, summaryRunning, "unknown | " + mayWait + "a step with status 42, which attn doesn't know", time.Time{}},
+			{"one it can name but has never seen", []written{prompt, at(now, 1, stepTool, 4)}, summaryRunning, "unknown | " + mayWait + "a step with status 4, which attn doesn't know", time.Time{}},
 			{"a payload attn can't read", []written{prompt, {idx: 1, kind: stepTool, status: statusWaiting, raw: []byte{0xff, 0xff}}}, summaryRunning, "unknown | " + unknownShape, time.Time{}},
 			{"the same of its last step, done", []written{prompt, {idx: 1, kind: stepReply, status: statusDone, raw: []byte{0xff, 0xff}}}, summaryIdle, "unknown | " + unknownShape, time.Time{}},
 			{"a payload of a type attn doesn't know, in another's place", []written{prompt, {idx: 1, kind: stepTool, status: statusWaiting, raw: at(now, 1, 23, statusWaiting).payload()}}, summaryRunning, "unknown | " + unknownShape, time.Time{}},
@@ -101,6 +106,8 @@ func TestWhatStepsSay(t *testing.T) {
 			{"a word in the summaries attn doesn't know", []written{prompt, at(ago, 1, stepReply, statusDone)}, "CASCADE_RUN_STATUS_PAUSED", "unknown | " + unknownWord, time.Time{}},
 			{"a conversation missing in the summaries", []written{prompt, at(ago, 1, stepReply, statusDone)}, "", "unknown | " + unknownUnlisted, time.Time{}},
 			{"the same, just begun", []written{prompt, at(now, 1, stepReply, statusGenerating)}, "", saysBusy, began},
+			{"an approval, and a word attn doesn't know", []written{prompt, at(ago, 1, stepTool, statusWaiting).calls("run_command")}, "CASCADE_RUN_STATUS_PAUSED", saysApproval, ago},
+			{"an approval, the conversation missing", []written{prompt, at(ago, 1, stepTool, statusWaiting).calls("run_command")}, "", saysApproval, ago},
 		} {
 			w.steps(convA, tt.steps...)
 			w.exec(summaries, "DELETE FROM conversation_summaries")
@@ -114,6 +121,47 @@ func TestWhatStepsSay(t *testing.T) {
 			}
 		}
 	})
+}
+
+// An unknown that doesn't say that the agent, or a subagent of its, may be waiting for
+// you hides no wait. So each text that begins one is here: a new one has to be one of
+// those that say so, or be shown to hide none.
+func TestAnUnknownSaysWhatItCanHide(t *testing.T) {
+	begins := map[string]bool{mayWait: false, subagentMayWait: false, unknownWord: false}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, known := begins[text]; known {
+				begins[text] = true
+			} else if strings.HasPrefix(text, "unknown") {
+				t.Errorf("%s: %q begins an unknown of its own", file, text)
+			}
+			return true
+		})
+	}
+	for text, found := range begins {
+		if !found {
+			t.Errorf("nothing says %q", text)
+		}
+	}
 }
 
 func final(s written) written {
@@ -166,6 +214,56 @@ func TestAFailedReplyThatNothingFollows(t *testing.T) {
 	}
 }
 
+// A step from before the clock was set back is dated ahead of now for as long as it was set
+// back by. What the agent did stays as it was meanwhile, and a failed reply doesn't read as
+// if agy were about to try again.
+func TestAStepFromBeforeTheClockWasSetBack(t *testing.T) {
+	const failed, given = "needs_you | error | error", "unknown | " + unknownRetry
+	tool := func(at time.Time, idx int) written {
+		return written{idx: idx, kind: stepTool, status: statusDone, hist: []int{1, 2, 3}, at: at}
+	}
+	for _, tt := range []struct {
+		name         string
+		last         func(at time.Time, idx int) written
+		list         string
+		ago, back    time.Duration
+		before, want string
+	}{
+		{"a reply that failed", blocked, summaryRunning, 0, 10 * time.Minute, saysBusy, given},
+		{"the same, given up", blocked, summaryRunning, retryLag + time.Second, 10 * time.Minute, given, given},
+		{"the same, and agy's list is at idle", blocked, summaryIdle, 5 * time.Second, 10 * time.Minute, failed, failed},
+		{"a turn that ended after a tool", tool, summaryIdle, 5 * time.Second, 10 * time.Minute, saysDone, saysDone},
+		{"a slow model after a tool", tool, summaryRunning, 5 * time.Second, 10 * time.Minute, saysBusy, saysBusy},
+		{"a clock put right by a second", tool, summaryIdle, 0, time.Second, saysBusy, saysBusy},
+		{"the same after a reply that failed", blocked, summaryRunning, 0, time.Second, saysBusy, saysBusy},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inWorld(t, func(t *testing.T, w *world) {
+				w.agy(100).holds(convA)
+				w.pass(time.Hour)
+				w.steps(convA, at(w.now, 0, stepPrompt, statusDone), tt.last(w.now, 1))
+				w.summary(convA, row{status: tt.list})
+				w.pass(tt.ago)
+				if got := w.says(); got != tt.before {
+					t.Errorf("before it: %q, want %q", got, tt.before)
+				}
+				w.setBack(tt.back)
+				for range 3 {
+					if got := w.says(); got != tt.want {
+						t.Errorf("%v after it was set back: %q, want %q", w.real().Sub(begins)-time.Hour-tt.ago, got, tt.want)
+					}
+					w.pass(500 * time.Millisecond)
+				}
+				w.steps(convA, at(w.now, 2, stepPrompt, statusDone), at(w.now, 3, stepReply, statusGenerating))
+				w.summary(convA, row{status: summaryRunning})
+				if got := w.says(); got != saysBusy {
+					t.Errorf("with a turn since: %q, want %q", got, saysBusy)
+				}
+			})
+		})
+	}
+}
+
 // The payloads agy 1.6.3 and 1.6.4 wrote, their words and ids replaced.
 func TestPayloadsOfAgys(t *testing.T) {
 	for _, tt := range []struct {
@@ -205,8 +303,11 @@ func TestPayloadsOfAgys(t *testing.T) {
 		if day := got.at.UTC().Format(time.DateOnly); day != "2026-12-24" {
 			t.Errorf("%s: at %s", tt.file, got.at)
 		}
-		tt.want.kind, tt.want.status, tt.want.at = tt.kind, tt.status, got.at
-		if got != tt.want || got.marked() != tt.marked {
+		if slices.ContainsFunc(got.waited, got.at.Equal) != got.waits() {
+			t.Errorf("%s: at %s, having waited since %v", tt.file, got.at, got.waited)
+		}
+		tt.want.kind, tt.want.status, tt.want.at, tt.want.waited = tt.kind, tt.status, got.at, got.waited
+		if !reflect.DeepEqual(got, tt.want) || got.marked() != tt.marked {
 			t.Errorf("%s: %+v, marked: %v; want %+v", tt.file, got, got.marked(), tt.want)
 		}
 		// Cut anywhere, it says less, never something else.
