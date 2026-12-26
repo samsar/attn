@@ -979,6 +979,14 @@ func (r *Remote) Transcript(ctx context.Context, q node.TranscriptQuery) (model.
 	return conn.Transcript(ctx, q)
 }
 
+func (r *Remote) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	conn, err := r.current()
+	if err != nil {
+		return model.Matches{}, err
+	}
+	return conn.Search(ctx, q)
+}
+
 func (r *Remote) Work(ctx context.Context, q node.WorkQuery) (model.Work, error) {
 	conn, err := r.current()
 	if err != nil {

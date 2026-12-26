@@ -233,7 +233,7 @@ func TestKeysSearch(t *testing.T) {
 		{name: "a key as typed", words: "backspace", want: []string{keys.Reset}, shows: []string{"IN THE KEYS VIEW", "⌫ back to default"}},
 		{name: "its words, in any case", words: "PAGE Down", want: []string{keys.PageDown, keys.PageDown},
 			shows: []string{"IN THE ARCHIVED VIEW", "IN THE AGENT VIEW"}, not: []string{"page up", "move down"}},
-		{name: "its section's title", words: "outside", want: []string{keys.ViewBoard, keys.ViewAgents, keys.ViewHosts, keys.ViewChief, keys.ViewMemory},
+		{name: "its section's title", words: "outside", want: []string{keys.ViewBoard, keys.ViewAgents, keys.ViewHosts, keys.ViewChief, keys.ViewMemory, keys.ViewSearch},
 			shows: []string{"OUTSIDE AN AGENT'S VIEW", "1 the board"}, not: []string{"ON THE BOARD", "column left"}},
 		{name: "words and the section", words: "archived view details", want: []string{keys.Details}, shows: []string{"IN THE ARCHIVED VIEW"},
 			not: []string{"ON THE BOARD", "IN HOSTS"}},

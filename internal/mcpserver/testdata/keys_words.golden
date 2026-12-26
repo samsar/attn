@@ -1,5 +1,5 @@
-view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts
-view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts
+view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts, search
+view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts, search
 chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
 new_chief (New chief desk): n; default n; in chief
 accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
@@ -32,7 +32,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "archived",
         "chief",
         "memory",
-        "hosts"
+        "hosts",
+        "search"
       ]
     },
     {
@@ -50,7 +51,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "archived",
         "chief",
         "memory",
-        "hosts"
+        "hosts",
+        "search"
       ]
     },
     {

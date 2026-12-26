@@ -50,7 +50,7 @@ func TestDoctorJSON(t *testing.T) {
 			t.Errorf("a finding: %+v", f)
 		}
 	}
-	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "transcripts", "transcripts", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
+	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "transcripts", "transcripts", "search", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
 		t.Errorf("topics %q, want %q: no chief, errands or hosts with no daemon", topics, want)
 	}
 	if i := slices.Index(topics, "signin"); d.Findings[i].Verdict != model.VerdictFail {
@@ -82,8 +82,8 @@ func TestDoctorJSONInTime(t *testing.T) {
 		topics = append(topics, f.Topic)
 	}
 	want := model.Finding{Verdict: model.VerdictWarn, Topic: "signin", Text: "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
-	if !slices.Contains(d.Findings, want) || len(topics) != 11 {
-		t.Errorf("findings %+v, want the 11 with %+v", d.Findings, want)
+	if !slices.Contains(d.Findings, want) || len(topics) != 12 {
+		t.Errorf("findings %+v, want the 12 with %+v", d.Findings, want)
 	}
 	if left := c.tmux.findLeft; left <= 0 || left > jsonTimeout {
 		t.Errorf("tmux found with %s left, want at most %s", left, jsonTimeout)

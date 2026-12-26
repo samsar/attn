@@ -89,6 +89,8 @@ type Options struct {
 	// Transcripts keeps copies of the transcripts Claude deletes, which a
 	// resume puts back; nil keeps none.
 	Transcripts Transcripts
+	// Search finds conversations by what was said in them; nil finds none.
+	Search Search
 	// Memory keeps the chief's memory and desks; nil keeps none.
 	Memory store.Memory
 	// UserHome is the person's home folder, which attn mcp's tools write as
@@ -288,8 +290,8 @@ func (s *Server) takeRecords(logs node.HostLogs) bool {
 }
 
 // Notify tells the watch streams of a change outside the agents: your keys
-// or config.yaml reloaded (which the chief's errands also watch), or an
-// errand begun or ended.
+// or config.yaml reloaded (which the chief's errands also watch), an errand
+// begun or ended, or the index of what was said ready or not.
 func (s *Server) Notify() {
 	s.hub.publish(s.opts.State.Touch())
 	if s.errands != nil {

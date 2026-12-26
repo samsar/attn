@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -280,7 +281,7 @@ func (m Model) workCrumb() string {
 	if label == "" {
 		label = it.ID
 	}
-	return it.Kind.Words() + " " + ansi.Truncate(label, workCrumbRunes, "…")
+	return cmp.Or(it.Kind.Words(), "work") + " " + ansi.Truncate(label, workCrumbRunes, "…")
 }
 
 func cleanWork(w model.Work) model.Work {

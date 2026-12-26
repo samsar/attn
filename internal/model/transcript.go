@@ -85,36 +85,43 @@ func (r ToolResult) Summary() string {
 // Transcript is GET /v1/agents/{id}/transcript: a window of a
 // conversation, oldest first. Page back with before=Start ("" at the
 // beginning) and follow with after=End. When following, Updates are
-// earlier records that changed (a tool call that got its result). Reset
-// means the transcript was replaced or truncated, so Records replace what
-// was shown. Item is a piece of background work read instead: a subagent
+// earlier records that changed (a tool call that got its result). More means
+// others follow End already. Reset means the transcript was replaced or
+// truncated, or no longer has the record asked for, so Records, those at its
+// end, replace what was shown. Item is a piece of background work read instead: a subagent
 // or workflow agent's transcript, or a command's output. KeptAt means
 // Claude deleted the transcript, found so at DeletedAt, and this is attn's
-// copy, made at KeptAt.
+// copy, made at KeptAt. Indexed means neither is left, and Records are the
+// prompts and replies the search index kept (IndexWords, IndexReport). Agent is "" for a
+// conversation of no agent's.
 type Transcript struct {
-	Agent     string   `json:"agent"`
+	Agent     string   `json:"agent,omitempty"`
 	SessionID string   `json:"session_id"`
 	Item      string   `json:"item,omitempty"`
 	Records   []Record `json:"records"`
 	Updates   []Record `json:"updates,omitempty"`
 	Start     string   `json:"start,omitempty"`
 	End       string   `json:"end,omitempty"`
+	More      bool     `json:"more,omitempty"`
 	Reset     bool     `json:"reset,omitempty"`
 	Missing   bool     `json:"missing,omitempty"`
 
 	KeptAt    time.Time `json:"kept_at,omitzero"`
 	DeletedAt time.Time `json:"deleted_at,omitzero"`
+	Indexed   bool      `json:"indexed,omitempty"`
 }
 
-// TranscriptQuery asks for a window before a cursor (or the end), or after
-// one, waiting up to Wait for something new. An empty Session means the
-// current conversation; Item is a WorkItem's ID to read instead; Limit 0
-// means the daemon's default.
+// TranscriptQuery asks for a window before a cursor (or the end), around a
+// record by its ID (At), or after a cursor, waiting up to Wait for something
+// new. An empty Session means the current conversation; Item is a WorkItem's
+// ID to read instead, of that conversation; Limit 0 means the daemon's
+// default.
 type TranscriptQuery struct {
 	Session string
 	Item    string
 	Before  string
 	After   string
+	At      string
 	Limit   int
 	Wait    time.Duration
 }

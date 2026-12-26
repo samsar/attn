@@ -17,7 +17,9 @@ import (
 // table is: each agent's title, how it left (its glyph in its state's
 // color, and whether its session is still open), its folder, then the
 // card's goal and done-when, each only while some row has one, and how long
-// ago it left. The columns are sized by every agent the view holds without
+// ago it left. While a search finds some row only by what was said in its
+// conversations, the line found, its words marked, takes the place of the goal
+// and done-when. The columns are sized by every agent the view holds without
 // a search, so they stay put as you type one. How it left stays whole while
 // any other column can go: on a narrow screen the done-when goes first,
 // then the goal, how long ago and the folder; the title is cut to fit.
@@ -36,6 +38,9 @@ const (
 	// command that ends a process, minTitleByCommand.
 	minArchivedTitle  = 20
 	minTitleByCommand = 8
+	// minArchivedSaid is the narrowest a line said is cut to: what the other
+	// columns at their widest leave of 120, enough for the words found.
+	minArchivedSaid = 14
 )
 
 // Labels of Archived's columns; no column is narrower than its label.
@@ -43,6 +48,7 @@ const (
 	titleLabel  = "TITLE"
 	howLabel    = "HOW IT LEFT"
 	folderLabel = "FOLDER"
+	saidLabel   = "SAID"
 	goalLabel   = "GOAL"
 	doneLabel   = "DONE WHEN"
 	leftLabel   = "LEFT"
@@ -64,10 +70,11 @@ func (m Model) archivedBody(w, h int) string {
 
 // archivedTable is the agents the last fetch for the search shown holds,
 // as a table: TITLE, HOW IT LEFT, FOLDER, GOAL and DONE WHEN (each while
-// some agent the view holds has one) and LEFT, in every view; its count
+// some agent the view holds has one), or SAID in their place while the search
+// found some agent by that alone, and LEFT, in every view; its count
 // the daemon's (how many off the board, or match its search); under the
-// rows, the most recent shown where the daemon serves fewer than match, and
-// why a refresh failed.
+// rows, the most recent shown where the daemon serves fewer than match, what
+// the search couldn't read, and why a refresh failed.
 func (m Model) archivedTable() table[model.Agent] {
 	v := m.archived.list
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
@@ -96,8 +103,15 @@ func (m Model) archivedTable() table[model.Agent] {
 			}})
 		}
 	}
-	card(goalLabel, 2, func(a model.Agent) string { return a.Goal })
-	card(doneLabel, 1, func(a model.Agent) string { return a.DoneWhen })
+	if len(v.Said) > 0 {
+		cols = append(cols, column[model.Agent]{header: saidLabel, width: flexFrom(minArchivedSaid), zen: true, drop: 2,
+			cell:   func(a model.Agent) string { return m.saidText(v.Said[a.ID]) },
+			within: func(a model.Agent, w int) string { return m.saidText(saidWithin(v.Said[a.ID], w)) },
+		})
+	} else {
+		card(goalLabel, 2, func(a model.Agent) string { return a.Goal })
+		card(doneLabel, 1, func(a model.Agent) string { return a.DoneWhen })
+	}
 	cols = append(cols, column[model.Agent]{header: leftLabel, width: fitUpTo(0), right: true, zen: true, drop: 3, cell: func(a model.Agent) string {
 		return subtle.Render(leftAgo(a, m.now))
 	}})
@@ -111,8 +125,12 @@ func (m Model) archivedTable() table[model.Agent] {
 		t.counted = fmt.Sprintf("(%d of %d)", v.Matching, v.Total)
 		t.empty = "nothing archived matches “" + m.archived.search.words() + "”"
 	}
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	if len(v.Agents) < v.Matching {
-		t.foot = append(t.foot, wrapped(lipgloss.NewStyle().Foreground(m.pal.faint), fmt.Sprintf("the %d most recent shown: / searches them all", len(v.Agents)), w)...)
+		t.foot = append(t.foot, wrapped(faint, fmt.Sprintf("the %d most recent shown: / searches them all", len(v.Agents)), w)...)
+	}
+	if v.Note != "" {
+		t.foot = append(t.foot, wrapped(faint, v.Note, w)...)
 	}
 	if m.archived.err != "" {
 		t.foot = append(t.foot, wrapped(lipgloss.NewStyle().Foreground(m.pal.stuck), "attn couldn't refresh the archived agents: "+m.archived.err+"; they show as last read", w)...)

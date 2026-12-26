@@ -103,6 +103,7 @@ func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 		{"GET server-gone", false, s.serverGone},
 		{"POST refresh", false, s.refresh},
 		{"POST transcript", false, answer(s, n.Transcript)},
+		{"POST search", false, answer(s, n.Search)},
 		{"POST work", false, answer(s, n.Work)},
 		{"POST facts", false, answer(s, n.Facts)},
 		{"POST left-behind", false, answer(s, func(ctx context.Context, r leftBehindRequest) (leftBehindAnswer, error) {

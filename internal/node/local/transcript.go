@@ -18,10 +18,20 @@ func (n *Node) harnessOf(id string) (harness.Harness, error) {
 	return h, nil
 }
 
+// readable is harnessOf for a read of what the harness keeps, which one that is
+// off (a host's node has them all) is never asked for: node.ErrNoHarness.
+func (n *Node) readable(id string) (harness.Harness, error) {
+	h, err := n.harnessOf(id)
+	if err == nil && n.off(n.watchOf(id)) {
+		return nil, fmt.Errorf("%w: %q, which is off", node.ErrNoHarness, id)
+	}
+	return h, err
+}
+
 // transcriptsOf returns the transcript reader of harness id; a harness
 // without transcripts reports every conversation missing.
 func (n *Node) transcriptsOf(id string) (harness.Transcripts, error) {
-	h, err := n.harnessOf(id)
+	h, err := n.readable(id)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +70,28 @@ func (n *Node) Transcript(ctx context.Context, q node.TranscriptQuery) (model.Tr
 		return model.Transcript{}, err
 	}
 	return t.Read(ctx, q)
+}
+
+// maxSearches caps the searches under way: each reads a transcript whole, which
+// is a core's work for as long as it takes. Past it one is refused
+// (node.ErrBusy), to be asked again.
+const maxSearches = 4
+
+// Search searches a conversation's transcript through its harness.
+func (n *Node) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	h, err := n.readable(q.Harness)
+	if err != nil {
+		return model.Matches{}, err
+	}
+	t, ok := h.(harness.Finds)
+	if !ok {
+		return model.Matches{}, fmt.Errorf("%w: %s", node.ErrNotSearched, h.Name())
+	}
+	defer n.searches.Add(-1)
+	if n.searches.Add(1) > maxSearches {
+		return model.Matches{}, node.ErrBusy
+	}
+	return t.Search(ctx, q)
 }
 
 // Facts reads what a conversation said since q.Since through its harness.

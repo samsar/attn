@@ -648,17 +648,17 @@ func ruleWords(m Model) string {
 
 // boardRule is the rule's words on the board in full: every top-level view's
 // name after its key, the board's lit.
-const boardRule = "1 board 2 agents 3 hosts 4 chief 5 memory"
+const boardRule = "1 board 2 agents 3 hosts 4 chief 5 memory 6 search"
 
 // narrowRule is the rule's words on the board in full, w wide: the views
-// after their keys; under 53 cells, where they don't fit, their names
-// alone; under 43, the board's alone.
+// after their keys; under 63 cells, where they don't fit, their names
+// alone; under 51, the board's alone.
 func narrowRule(w int) string {
 	switch {
-	case w < 43:
+	case w < 51:
 		return "board"
-	case w < 53:
-		return "board agents hosts chief memory"
+	case w < 63:
+		return "board agents hosts chief memory search"
 	}
 	return boardRule
 }

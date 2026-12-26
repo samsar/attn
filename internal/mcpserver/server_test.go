@@ -218,7 +218,10 @@ func fixture() *fakeReader {
 				column(model.ColumnWaiting, "Waiting"), column(model.ColumnPaused, "Parked"),
 			},
 		},
-		archived: model.Archived{Total: 1, Matching: 1, Agents: []model.Agent{done}},
+		archived: model.Archived{
+			Total: 1, Matching: 1, Agents: []model.Agent{done}, Note: "not every conversation is searched yet: attn is still reading them",
+			Said: map[string]model.SaidLine{done.ID: {Session: done.SessionID, Record: "0.0", Kind: model.RecordPrompt, Line: "let it go on", Marks: [][2]int{{7, 9}}}},
+		},
 		agents: map[string]model.AgentDetail{
 			approval.ID: {Agent: approval, Conversations: 2, Conversation: 2, HostName: "test-mac"},
 			done.ID:     {Agent: done, Conversations: 1, HostName: "test-mac"},
@@ -846,7 +849,9 @@ func TestAgentsTextIsStripped(t *testing.T) {
 	}
 	for i := range r.archived.Agents {
 		poison(&r.archived.Agents[i])
+		r.archived.Said[r.archived.Agents[i].ID] = model.SaidLine{Line: evil}
 	}
+	r.archived.Note = evil
 	for id, d := range r.agents {
 		poison(&d.Agent)
 		d.HostName = evil

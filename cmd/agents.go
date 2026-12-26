@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,10 +36,13 @@ id, activity, reason (- for none), since, folder, title, detail.
 --archived lists the agents off the board instead, the most recent to
 leave first: those you marked done or dropped, and those whose process
 ended. --search narrows them to those whose title, folder, goal or
-done-when holds each of its words. --plain prints one tab-separated line
-each: state, glyph, id, how it left, how long ago, its process (live or
-ended), its session (- for none), its folder in full, title. --json prints
-the view as the API serves it, goals and done-whens included.
+done-when holds each of its words, or a message of one of whose
+conversations does (see attn search), its line below the agent found by it
+alone. --plain prints one tab-separated line each: state, glyph, id, how it
+left, how long ago, its process (live or ended), its session (- for none),
+its folder in full, title. --json prints the view as the API serves it,
+goals, done-whens and those lines included. Where conversations can't be
+searched, or not all yet, it says why, --plain and --json on stderr.
 
 When attn can't trust what it lists, it still lists it, then exits 3;
 --plain and --json also say why on stderr.`,
@@ -73,7 +77,7 @@ When attn can't trust what it lists, it still lists it, then exits 3;
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the board, or the archived agents, as JSON")
 	cmd.Flags().BoolVar(&plain, "plain", false, "print one tab-separated line per agent")
 	cmd.Flags().BoolVar(&archived, "archived", false, "list the agents off the board: done, dropped, or ended")
-	cmd.Flags().StringVar(&search, "search", "", "with --archived: only those whose title, folder, goal or done-when holds each of these words")
+	cmd.Flags().StringVar(&search, "search", "", "with --archived: only those whose title, folder, goal, done-when or conversations hold each of these words")
 	cmd.MarkFlagsMutuallyExclusive("json", "plain")
 	return cmd
 }
@@ -109,13 +113,16 @@ func listArchived(ctx context.Context, d deps, c *client.Client, search string, 
 	if err != nil {
 		return model.Status{}, err
 	}
+	if v.Note != "" && (asJSON || plain) {
+		fmt.Fprintf(d.stderr, "attn: %s\n", v.Note)
+	}
 	switch {
 	case asJSON:
 		err = printJSON(d.stdout, v)
 	case plain:
 		printArchivedPlain(d.stdout, v, d.now())
 	default:
-		err = printArchived(d.stdout, v, status, d.now())
+		err = printArchived(d.stdout, v, status, d.now(), d.toTerminal())
 	}
 	return status, err
 }
@@ -174,17 +181,38 @@ func printPlain(w io.Writer, b model.Board, now time.Time) {
 	}
 }
 
-func printArchived(w io.Writer, v model.Archived, s model.Status, now time.Time) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "ARCHIVED  %s\n", archivedCount(v))
+// printArchived prints the archived agents, under each found only by what was
+// said, the line said, its words in bold on a terminal.
+func printArchived(w io.Writer, v model.Archived, s model.Status, now time.Time, bold bool) error {
+	fmt.Fprintf(w, "ARCHIVED  %s\n", archivedCount(v))
 	if len(v.Agents) == 0 {
-		fmt.Fprintln(tw, "  (none)")
+		fmt.Fprintln(w, "  (none)")
 	}
+	// The rows are laid out before the lines said go between them: a line with
+	// no columns ends those above it.
+	var rows bytes.Buffer
+	tw := tabwriter.NewWriter(&rows, 0, 0, 2, ' ', 0)
 	for _, a := range v.Agents {
 		fmt.Fprintf(tw, "  %s ago\t%s\t%s\t%s\t%s\n", leftSince(a, now), a.Display.Glyph, ansi.Truncate(a.Title, maxTitleCells, "…"), a.Folder, a.LeftWords())
 	}
-	fmt.Fprintf(tw, "\n%s %s\n", trustGlyph(s.Trust.Level), s.Trust.Summary)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	for _, a := range v.Agents {
+		row, err := rows.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(w, row)
+		if said, ok := v.Said[a.ID]; ok {
+			fmt.Fprintf(w, "    %s: %s\n", said.Who(), markWords(said, bold))
+		}
+	}
+	if v.Note != "" {
+		fmt.Fprintf(w, "\n%s\n", v.Note)
+	}
+	_, err := fmt.Fprintf(w, "\n%s %s\n", trustGlyph(s.Trust.Level), s.Trust.Summary)
+	return err
 }
 
 func archivedCount(v model.Archived) string {

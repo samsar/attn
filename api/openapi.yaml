@@ -70,10 +70,14 @@ paths:
         A search narrows either to the agents whose title, Claude's title
         for them, or folder (the cwd in full) holds each of its words,
         whatever the case; Archived's also reads each agent's `goal` and
-        `done_when`. On the board, each column then holds only those, its
+        `done_when`, and finds one of whose conversations a message holds
+        them all (GET /v1/search), those it was in before its current one
+        too. On the board, each column then holds only those, its
         `matching` counting them and its `count` all of its agents; the
         board's `counts` stay the whole board's. Archived holds the 200
-        most recent that match, and `matching` counts them all.
+        most recent that match, and `matching` counts them all. Where
+        conversations can't be searched, or not all yet, Archived answers
+        with what it found without them, `note` saying why.
 
         If the last poll is older than 2s the daemon polls first, waiting up
         to 2s, and then answers with whatever it has.
@@ -205,12 +209,16 @@ paths:
         them; thinking, and the records Claude Code keeps for itself, are
         left out. Read from the agent's node as it is asked for, and never
         whole: without a cursor, the transcript's end; with `before`, the
-        records before it (paging back); with `after`, what was written
+        records before it (paging back); with `at`, those on both sides of
+        a record, such as one a search found; with `after`, what was written
         since (following), waiting up to `wait` seconds for something new.
+        `more` says that records after the window are there already.
         A tool call whose result came after the cursor followed from is in
         `updates`. A cursor of a transcript since replaced or cut short is
-        answered with its end, `reset`. A conversation without a
-        transcript attn can find is `missing`. A read that waits while the
+        answered with its end, `reset`, as is `at` where it has no such
+        record. A conversation without a transcript attn can find is
+        `missing`; asked for `at` a message the search index still has, it
+        is answered with the prompts and replies kept there, `indexed`. A read that waits while the
         daemon stops is answered at once, with nothing new. With `item`, a
         piece of the agent's background work (GET /v1/agents/{id}/work) is
         read in its conversation's place, the same way: a subagent's or a
@@ -232,7 +240,7 @@ paths:
             type: string
         - name: item
           in: query
-          description: A piece of the current conversation's background work, by its id (a work item's `id`), to read in the conversation's place. Not with `session`.
+          description: A piece of the conversation's background work, by its id (a work item's `id`), to read in the conversation's place. With `session`, only a subagent or workflow agent of that conversation's.
           schema:
             type: string
             pattern: "^[A-Za-z0-9_-]{1,64}$"
@@ -246,6 +254,12 @@ paths:
           description: "A cursor (a window's `end`): the records after it. Not with `before`."
           schema:
             type: string
+        - name: at
+          in: query
+          description: "A record's `id`: the records on both sides of it, and it. Not with `before` or `after`."
+          schema:
+            type: string
+            pattern: "^[0-9]{1,18}\\.[0-9]{1,6}$"
         - name: limit
           in: query
           description: The most records to answer, 1 to 500; 100 when absent. A page holds fewer when its records' text passes 1 MiB.
@@ -268,7 +282,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Transcript"
         "400":
-          description: A cursor attn didn't make, `before` with `after`, `item` with `session` or not an id, or a limit or wait out of range.
+          description: A cursor attn didn't make, more than one of `before`, `after` and `at`, an `item` or `at` that is no id, or a limit or wait out of range.
           content:
             application/problem+json:
               schema:
@@ -294,6 +308,255 @@ paths:
             database), or the agent's host isn't answering
             (`urn:attn:problem:host-not-answering`), the detail saying
             since when and why. Ask again after the given seconds.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/agents/{id}/transcript/matches:
+    get:
+      operationId: transcriptMatches
+      summary: Where one of an agent's conversations holds the words searched for
+      description: |
+        The transcript's records that hold every word of `q`, each by its
+        start, whatever the case and accents, as GET /v1/search matches a
+        message: a prompt, what Claude said, a notice, or a tool call with
+        all it was given and gave back. The agent's node goes through the
+        transcript itself as it is asked, so it needs no index.
+
+        A record shows the beginning of a long text. Where the words are
+        past that, `past` has the lines around them.
+
+        Ask again with `after` for what was written since. An answer that
+        ran out of time is `more`: what it found is of the transcript up to
+        `end`, and the rest is asked for with `after` too. The words
+        searched for are never logged.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The agent's id.
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: true
+          description: The words, separated by spaces; the first 16, of the first 200 characters.
+          schema:
+            type: string
+        - name: session
+          in: query
+          description: The conversation, one of the agent's; its current one when absent.
+          schema:
+            type: string
+        - name: item
+          in: query
+          description: A piece of the conversation's background work, by its id, to search in the conversation's place, as GET /v1/agents/{id}/transcript reads it.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: after
+          in: query
+          description: "A cursor (an answer's `end`): what was written since."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What was found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Matches"
+        "400":
+          description: A `q` without a letter or a digit, a cursor attn didn't make, or an `item` that is no id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such agent, one without a conversation, or a conversation not its.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: The agent is of a harness the daemon doesn't run (`no-harness`), or on a host whose attn is older and can't search a transcript (`urn:attn:problem:host-older`), or of a harness whose transcripts attn can't search yet (`urn:attn:problem:not-searched`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: |
+            As many searches as the agent's node runs at once are running
+            (`urn:attn:problem:too-many-waiting`), its harness holds its
+            sessions locked (`urn:attn:problem:locked`), the agent's host
+            isn't answering (`urn:attn:problem:host-not-answering`), or the
+            daemon is stopping (`urn:attn:problem:shutting-down`). Ask again
+            after the given seconds.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/conversations/{session}/transcript:
+    get:
+      operationId: conversationTranscript
+      summary: A window of a conversation on this Mac, as records
+      description: |
+        A conversation the search index holds (GET /v1/search), whether or
+        not attn knows an agent it is of, read as
+        GET /v1/agents/{id}/transcript reads an agent's: from Claude's
+        transcript, attn's copy of one Claude deleted, or, asked for `at` a
+        message with neither left, what the index kept.
+      parameters:
+        - name: session
+          in: path
+          required: true
+          description: The conversation's session id.
+          schema:
+            type: string
+        - name: item
+          in: query
+          description: A subagent or workflow agent the conversation ran, by its id, to read in its place.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: before
+          in: query
+          description: "A cursor (a window's `start`): the records before it."
+          schema:
+            type: string
+        - name: after
+          in: query
+          description: "A cursor (a window's `end`): the records after it. Not with `before`."
+          schema:
+            type: string
+        - name: at
+          in: query
+          description: "A record's `id`: the records on both sides of it, and it. Not with `before` or `after`."
+          schema:
+            type: string
+            pattern: "^[0-9]{1,18}\\.[0-9]{1,6}$"
+        - name: limit
+          in: query
+          description: The most records to answer, 1 to 500; 100 when absent.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: wait
+          in: query
+          description: With `after`, how many seconds to wait for something new, at most 5.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5
+      responses:
+        "200":
+          description: The window, with no `agent`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transcript"
+        "400":
+          description: As for an agent's.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The index holds no such conversation.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`): there is no index."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: There is no index to ask now (`urn:attn:problem:no-index`), or as for an agent's.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/conversations/{session}/transcript/matches:
+    get:
+      operationId: conversationMatches
+      summary: Where a conversation on this Mac holds the words searched for
+      description: |
+        A conversation the search index holds, searched as
+        GET /v1/agents/{id}/transcript/matches searches an agent's.
+      parameters:
+        - name: session
+          in: path
+          required: true
+          description: The conversation's session id.
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: true
+          description: The words, separated by spaces; the first 16, of the first 200 characters.
+          schema:
+            type: string
+        - name: item
+          in: query
+          description: A subagent or workflow agent the conversation ran, by its id, to search in its place.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: after
+          in: query
+          description: "A cursor (an answer's `end`): what was written since."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What was found, with no `agent`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Matches"
+        "400":
+          description: A `q` without a letter or a digit, a cursor attn didn't make, or an `item` that is no id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The index holds no such conversation.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`): there is no index."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: |
+            There is no index to ask now (`urn:attn:problem:no-index`), or as for an agent's.
           headers:
             Retry-After:
               schema:
@@ -2114,6 +2377,101 @@ paths:
                 $ref: "#/components/schemas/Ask"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/search:
+    get:
+      operationId: search
+      summary: The conversations where something was said
+      description: |
+        Every conversation Claude Code keeps on this Mac, and those it
+        deleted that attn has a copy of or had read, is searched by what was
+        said in it: your prompts, Claude's replies, and the report of each
+        subagent it ran. Tool calls and what they gave back, thinking and
+        attachments aren't, nor are `claude -p` conversations and the chief
+        of staff's.
+
+        A conversation is found where one message holds every word, each by
+        its start, whatever the case and accents. The conversations last
+        spoken in come first, each with up to three of its messages, the
+        best first. A new message is found within seconds. The words
+        searched for are never logged.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: The words, separated by spaces; the first 16, of the first 200 characters. Without a letter or a digit among them, nothing is found.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: The most conversations to answer, 1 to 50; 50 when absent.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: What was found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Found"
+        "400":
+          description: A limit out of range.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`): there is no index."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: There is no index to search now, or the search took too long (`urn:attn:problem:no-index`); the detail says why.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/search/rebuild:
+    post:
+      operationId: rebuildSearch
+      summary: Build the search index again
+      description: |
+        Deletes the index and begins it again from the transcripts there
+        are, in the background. The text of conversations with neither a
+        transcript nor a copy left (`alone` in the status) is lost with it.
+      responses:
+        "200":
+          description: How the index stands, building.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchStatus"
+        "409":
+          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: attn has no index to build, or can't read `search:` in config.yaml (`urn:attn:problem:no-index`).
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/actions:
     get:
       operationId: actions
@@ -3169,6 +3527,8 @@ components:
             - urn:attn:problem:chief-home
             - urn:attn:problem:cant-start-chief
             - urn:attn:problem:host-not-answering
+            - urn:attn:problem:host-older
+            - urn:attn:problem:not-searched
             - urn:attn:problem:signed-out
             - urn:attn:problem:no-hooks
             - urn:attn:problem:bad-stats
@@ -3191,6 +3551,8 @@ components:
             - urn:attn:problem:no-reach
             - urn:attn:problem:not-a-machine
             - urn:attn:problem:not-missing
+            - urn:attn:problem:search-off
+            - urn:attn:problem:no-index
             - urn:attn:problem:internal
         title:
           type: string
@@ -4652,10 +5014,11 @@ components:
     Transcript:
       type: object
       description: A window of a conversation's transcript, oldest first, or of a piece of its background work's transcript or output.
-      required: [agent, session_id, records]
+      required: [session_id, records]
       properties:
         agent:
           type: string
+          description: The agent asked for; absent for a conversation asked for by itself.
         session_id:
           type: string
           description: The conversation's Claude session id; for a job, the job's own conversation's.
@@ -4678,9 +5041,12 @@ components:
         end:
           type: string
           description: The cursor to follow from (`after`); absent on a page back, where the end shown stays the one to follow.
+        more:
+          type: boolean
+          description: Records after `end` are there already, to read on with `after`; absent for none.
         reset:
           type: boolean
-          description: The cursor asked from was of a transcript since replaced or cut short; the records are its end, to show in place of what was shown.
+          description: The cursor asked from was of a transcript since replaced or cut short, or it has no record `at` asks for; the records are its end, to show in place of what was shown.
         missing:
           type: boolean
           description: The conversation has no transcript attn can find (none before its first message, or one removed), nor has attn a copy.
@@ -4692,6 +5058,82 @@ components:
           type: string
           format: date-time
           description: When attn found that Claude had deleted the transcript; absent for one read from Claude's own.
+        indexed:
+          type: boolean
+          description: The transcript is gone and attn has no copy; the records are the prompts and replies the search index kept, all there is, and the conversation can't be resumed.
+    Matches:
+      type: object
+      description: The records of a conversation, or of a piece of its background work, that hold every word searched for.
+      required: [session_id, matches, total]
+      properties:
+        agent:
+          type: string
+          description: The agent asked for; absent for a conversation asked for by itself.
+        session_id:
+          type: string
+        item:
+          type: string
+          description: The piece of background work searched in the conversation's place, as asked.
+        matches:
+          type: array
+          description: The matches, oldest first; the last 10,000, or fewer where there is too much text in their `past`. Empty, never absent, when there are none.
+          items:
+            $ref: "#/components/schemas/Match"
+        total:
+          type: integer
+          description: How many match, those not in `matches` too.
+        in_tools:
+          type: integer
+          description: How many of `total` are tool calls; absent for none.
+        end:
+          type: string
+          description: The cursor to search on from (`after`). It stays at a tool call that has no result yet, so that call, and what follows it, is among the matches again.
+        more:
+          type: boolean
+          description: The search ran out of time at `end`; absent for one that went through all of it.
+        too_long:
+          type: integer
+          description: How many of the transcript's lines are too long to search, so not searched or searched in part; absent for none.
+        reset:
+          type: boolean
+          description: "`after` was of a transcript since replaced or cut short; the matches are of the whole of what is there."
+        missing:
+          type: boolean
+          description: There is no transcript attn can find, as GET /v1/agents/{id}/transcript says.
+        indexed:
+          type: boolean
+          description: The transcript is gone and attn has no copy; the prompts and replies the search index kept were searched.
+    Match:
+      type: object
+      required: [record]
+      properties:
+        record:
+          type: string
+          description: The record's `id`.
+        tool:
+          type: boolean
+          description: It is a tool call; absent for others.
+        past:
+          $ref: "#/components/schemas/Passage"
+    Passage:
+      type: object
+      description: The lines around the words where they are past what the record shows; absent where it shows them. One place a record, the first that holds the most of the words.
+      required: [line, of, lines]
+      properties:
+        input:
+          type: boolean
+          description: The lines are of what a tool was given; absent for its output's and a message's.
+        line:
+          type: integer
+          description: The first of the lines, counted from 1.
+        of:
+          type: integer
+          description: How many lines the text has.
+        lines:
+          type: array
+          description: The lines, a long one cut around the words.
+          items:
+            type: string
     Record:
       type: object
       required: [id, kind]
@@ -6069,6 +6511,145 @@ components:
           description: The most recent of those that match, up to 200.
           items:
             $ref: "#/components/schemas/Agent"
+        said:
+          type: object
+          description: By agent id, the best line said by those of `agents` that the search found only by what was said; absent for none.
+          additionalProperties:
+            $ref: "#/components/schemas/SaidLine"
+        note:
+          type: string
+          description: Why the search may have missed what was said in some conversations, or in all; absent without a search, and once all are searched.
+    SaidLine:
+      type: object
+      description: A message a search found, by the line of it around the words.
+      required: [session_id, record, kind, line, marks]
+      properties:
+        session_id:
+          type: string
+          description: The conversation it is in.
+        item:
+          type: string
+          description: The subagent or workflow agent whose report it is, by its id; absent for a message of the conversation's own.
+        record:
+          type: string
+          description: The message, by its record's `id` in that transcript, to open it `at`.
+        kind:
+          type: string
+          enum: [prompt, text]
+        at:
+          type: string
+          format: date-time
+        line:
+          type: string
+          description: The message around the words, on one line, `…` where it is cut.
+        marks:
+          type: array
+          description: Where the words are in `line`, each from one character up to another, counted in Unicode code points.
+          items:
+            type: array
+            items:
+              type: integer
+            minItems: 2
+            maxItems: 2
+    Found:
+      type: object
+      required: [search, matching, conversations, state]
+      properties:
+        search:
+          type: string
+          description: The search, as the daemon read it.
+        matching:
+          type: integer
+          description: How many conversations it matches, those past the limit too.
+        conversations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FoundConversation"
+        state:
+          $ref: "#/components/schemas/SearchState"
+        note:
+          type: string
+          description: Why the search may have missed some conversations; absent once all are searched.
+    FoundConversation:
+      type: object
+      required: [harness, session_id, title, folder, cwd, source, matches, said]
+      properties:
+        harness:
+          type: string
+        session_id:
+          type: string
+        title:
+          type: string
+          description: Yours, else Claude's; empty for one with neither.
+        folder:
+          type: string
+          description: "What to call the folder in `cwd`: its last element, `~` for the home directory, `?` where it isn't known."
+        cwd:
+          type: string
+          description: Where it began, or moved to; empty where its transcript doesn't say.
+        last_at:
+          type: string
+          format: date-time
+          description: When it was last spoken in.
+        source:
+          type: string
+          enum: [transcript, copy, index]
+          description: "Where it can be read: Claude's `transcript`; attn's `copy`, Claude having deleted it; or the `index` alone, which has only its prompts and replies: it can't be resumed."
+        agent:
+          type: string
+          description: The agent it is of; absent for one attn never knew.
+        agent_title:
+          type: string
+        on_board:
+          type: boolean
+          description: That agent is on the board; absent for one in Archived.
+        current:
+          type: boolean
+          description: It is the conversation that agent is in; absent for one before it.
+        matches:
+          type: integer
+          description: How many of its messages match.
+        said:
+          type: array
+          description: The best of them, up to three.
+          items:
+            $ref: "#/components/schemas/SaidLine"
+        resume:
+          type: array
+          description: The commands that go on with one attn never knew, for you to run; attn runs neither. Absent for an agent's, and where nothing is left to resume.
+          items:
+            type: string
+    SearchState:
+      type: string
+      enum: [ready, building, "off", failed]
+      description: "How the index of what was said stands: `ready`, every conversation searched; `building`, not every one yet; `off`, by config.yaml's `search:`; or `failed`, with none to search."
+    SearchStatus:
+      type: object
+      description: The index of what was said in every conversation (search.db).
+      required: [state, conversations, alone, messages, bytes]
+      properties:
+        state:
+          $ref: "#/components/schemas/SearchState"
+        why:
+          type: string
+          description: Why it is `failed`, or takes in nothing new; absent otherwise.
+        conversations:
+          type: integer
+        alone:
+          type: integer
+          description: Those among them whose text the index alone still has, which a rebuild loses.
+        messages:
+          type: integer
+        bytes:
+          type: integer
+          description: Its size on disk.
+        updated_at:
+          type: string
+          format: date-time
+          description: When it last took in what was written; absent before it first did since the daemon started.
+        unread:
+          type: integer
+          description: The transcripts it couldn't read, which it tries again; absent for none.
     Left:
       type: object
       description: How and when an agent left the board; present while it is off it.
@@ -6193,8 +6774,8 @@ components:
             $ref: "#/components/schemas/Action"
     KeyView:
       type: string
-      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too; `agents`, `chief`, `memory` and `hosts` are every agent's table (a host's agents in Hosts too), the chief's view, its memory and Hosts, top-level views beside the board.
-      enum: [board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts]
+      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too; `agents`, `chief`, `memory`, `hosts` and `search` are every agent's table (a host's agents in Hosts too), the chief's view, its memory, Hosts and the search of conversations, top-level views beside the board.
+      enum: [board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search]
     Binding:
       type: object
       required: [name, label, keys, defaults, views, yours]
@@ -6523,6 +7104,8 @@ components:
           $ref: "#/components/schemas/TokensStatus"
         transcripts:
           $ref: "#/components/schemas/TranscriptsStatus"
+        search:
+          $ref: "#/components/schemas/SearchStatus"
         clients:
           type: array
           description: The clients the daemon heard from on a build not its own within the hour, the last to ask first from `X-Attn-Build`, 64 at most, the chief's (`actor` chief) only while the desk runs another build than the daemon's; absent for none.

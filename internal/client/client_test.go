@@ -424,6 +424,11 @@ func (fixedTranscripts) Read(_ context.Context, q node.TranscriptQuery) (model.T
 	return model.Transcript{SessionID: q.SessionID, Records: []model.Record{{ID: "1.0", Kind: model.RecordText, Text: "hi"}}, End: q.After + "+"}, nil
 }
 
+// Search finds one record, whatever it is asked for, echoing its cursor.
+func (fixedTranscripts) Search(_ context.Context, q node.SearchQuery) (model.Matches, error) {
+	return model.Matches{SessionID: q.SessionID, Matches: []model.Match{{Record: "1.0"}}, Total: 1, End: q.After + q.Search}, nil
+}
+
 // fixedWork answers every read with one shell command running.
 type fixedWork struct{}
 
@@ -467,6 +472,10 @@ func TestTabReads(t *testing.T) {
 	}
 	if got := n.TranscriptQueries(); got[len(got)-1].Item != "bsh000001" {
 		t.Errorf("the node was asked %+v for an item", got[len(got)-1])
+	}
+	m, err := s.Client.Matches(ctx, id, model.MatchQuery{Search: "a b&c", After: "7."})
+	if err != nil || m.Agent != id || m.SessionID != r.Conversation.SessionID || len(m.Matches) != 1 || m.Total != 1 || m.End != "7.a b&c" {
+		t.Errorf("matches = %+v, %v", m, err)
 	}
 	n.SetWork(fixedWork{})
 	w, err := s.Client.Work(ctx, id)

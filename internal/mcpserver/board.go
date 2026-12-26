@@ -12,7 +12,7 @@ import (
 
 // searchIn is a view's optional search.
 type searchIn struct {
-	Search string `json:"search,omitempty" jsonschema:"only the agents whose title or folder (and, off the board, goal or done-when) holds every one of these words"`
+	Search string `json:"search,omitempty" jsonschema:"only the agents whose title or folder (and, off the board, goal, done-when, or a message of one of its conversations) holds every one of these words"`
 }
 
 type boardOut struct {
@@ -196,6 +196,7 @@ type archivedOut struct {
 	// and Agents lists the most recent of those.
 	Total    int           `json:"total" jsonschema:"the agents off the board"`
 	Matching int           `json:"matching" jsonschema:"those the search matches: all of them without one"`
+	Note     string        `json:"note,omitempty" jsonschema:"why the search may have missed what was said in some conversations"`
 	Agents   []archivedRow `json:"agents" jsonschema:"the 50 most recent of them to leave the board, the most recent first"`
 }
 
@@ -209,6 +210,7 @@ type archivedRow struct {
 	LeftAt   time.Time `json:"left_at,omitzero"`
 	Ago      string    `json:"ago,omitempty" jsonschema:"how long ago it left: 45s, 12m, 3h, 2d"`
 	Folder   string    `json:"folder" jsonschema:"its working directory"`
+	Said     string    `json:"said,omitempty" jsonschema:"for one found only by what was said in its conversations, the line said, and by whom"`
 }
 
 func (t tools) archived(ctx context.Context, in searchIn) (string, archivedOut, error) {
@@ -216,7 +218,7 @@ func (t tools) archived(ctx context.Context, in searchIn) (string, archivedOut, 
 	if err != nil {
 		return "", archivedOut{}, err
 	}
-	out := archivedOut{Search: clean(v.Search), Total: v.Total, Matching: v.Matching, Agents: []archivedRow{}}
+	out := archivedOut{Search: clean(v.Search), Total: v.Total, Matching: v.Matching, Note: clean(v.Note), Agents: []archivedRow{}}
 	for _, a := range v.Agents[:min(len(v.Agents), archivedShown)] {
 		row := archivedRow{
 			ID: a.ID, Title: clean(a.Title), Goal: clean(a.Goal), DoneWhen: clean(a.DoneWhen),
@@ -224,6 +226,9 @@ func (t tools) archived(ctx context.Context, in searchIn) (string, archivedOut, 
 		}
 		if a.Left != nil {
 			row.LeftAt, row.Ago = a.Left.At, t.since(a.Left.At)
+		}
+		if said, ok := v.Said[a.ID]; ok {
+			row.Said = said.Who() + ": " + clean(said.Line)
 		}
 		out.Agents = append(out.Agents, row)
 	}
@@ -254,6 +259,12 @@ func archivedText(v archivedOut) string {
 		if a.DoneWhen != "" {
 			fmt.Fprintf(&s, "  done when: “%s”\n", a.DoneWhen)
 		}
+		if a.Said != "" {
+			fmt.Fprintf(&s, "  said: “%s”\n", a.Said)
+		}
+	}
+	if v.Note != "" {
+		s.WriteString(v.Note + "\n")
 	}
 	return s.String()
 }

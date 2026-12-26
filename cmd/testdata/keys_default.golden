@@ -14,6 +14,7 @@ ON THE BOARD
   3         view_hosts      Hosts
   4         view_chief      Chief's view
   5         view_memory     Chief's memory
+  6         view_search     Search conversations
   /         search          Search
   enter     go_to_tab       Open it
   o         open_tab        Open it in a tab
@@ -48,6 +49,7 @@ IN AGENTS
   3              view_hosts    Hosts
   4              view_chief    Chief's view
   5              view_memory   Chief's memory
+  6              view_search   Search conversations
   /              search        Search
   enter          go_to_tab     Open it
   o              open_tab      Open it in a tab
@@ -88,6 +90,7 @@ IN ARCHIVED
   3              view_hosts   Hosts
   4              view_chief   Chief's view
   5              view_memory  Chief's memory
+  6              view_search  Search conversations
   /              search       Search
   enter          go_to_tab    Open it
   o              open_tab     Open it in a tab
@@ -146,6 +149,9 @@ ON A TRANSCRIPT
   G end          last               Last
   ctrl+f pgdown  page_down          Page down
   ctrl+b pgup    page_up            Page up
+  /              search             Search
+  n              next_match         Next match
+  N              previous_match     Previous match
   [              previous_agent     Previous agent
   ]              next_agent         Next agent
   tab            next_tab           Next tab
@@ -299,6 +305,7 @@ IN THE CHIEF'S VIEW
   3              view_hosts         Hosts
   4              view_chief         Chief's view
   5              view_memory        Chief's memory
+  6              view_search        Search conversations
   ~ `            chief              Chief of staff
   enter          open_errand_agent  Open the errand's agent, or resume the desk
   n              new_chief          New chief desk
@@ -323,14 +330,15 @@ IN THE CHIEF'S MEMORY
   3              view_hosts   Hosts
   4              view_chief   Chief's view
   5              view_memory  Chief's memory
+  6              view_search  Search conversations
   /              search       Search
   x              forget_note  Forget the note
   q              back         Back
   ?              help         Keys
   : ctrl+k       palette      Command palette
   ctrl+z         zen          Show more or less
-  ctrl+c                      Quit               always
-  esc                         Back               always
+  ctrl+c                      Quit                  always
+  esc                         Back                  always
 
 IN HOSTS
   j down         move_down     Move down
@@ -345,6 +353,7 @@ IN HOSTS
   3              view_hosts    Hosts
   4              view_chief    Chief's view
   5              view_memory   Chief's memory
+  6              view_search   Search conversations
   N              new           New agent
   enter          host_agents   The host's agents
   A              add_host      Add a host
@@ -355,8 +364,30 @@ IN HOSTS
   ?              help          Keys
   : ctrl+k       palette       Command palette
   ctrl+z         zen           Show more or less
-  ctrl+c                       Quit               always
-  esc                          Back               always
+  ctrl+c                       Quit                  always
+  esc                          Back                  always
+
+IN SEARCH
+  j down         move_down          Move down
+  k up           move_up            Move up
+  g home         first              First
+  G end          last               Last
+  ctrl+f pgdown  page_down          Page down
+  ctrl+b pgup    page_up            Page up
+  1              view_board         Board
+  2              view_agents        Agents
+  3              view_hosts         Hosts
+  4              view_chief         Chief's view
+  5              view_memory        Chief's memory
+  6              view_search        Search conversations
+  /              search             Search
+  enter          open_conversation  Open the conversation
+  q              back               Back
+  ?              help               Keys
+  : ctrl+k       palette            Command palette
+  ctrl+z         zen                Show more or less
+  ctrl+c                            Quit                   always
+  esc                               Back                   always
 
 mouse: wheel
 theme: auto

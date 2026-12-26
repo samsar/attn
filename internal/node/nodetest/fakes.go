@@ -189,6 +189,34 @@ func (h *fakeHarness) Read(ctx context.Context, q node.TranscriptQuery) (model.T
 	}
 }
 
+// slowWord is a search the fake harness goes on with until it is given up on.
+const slowWord = "slow"
+
+// Search searches a session's transcript as an adapter does.
+func (h *fakeHarness) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	after, err := cursor(q.After)
+	if err != nil {
+		return model.Matches{}, err
+	}
+	if q.Search == slowWord {
+		<-ctx.Done()
+		return model.Matches{}, ctx.Err()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	records, known := h.records[q.SessionID]
+	out := model.Matches{SessionID: q.SessionID, Item: q.Item, Matches: []model.Match{}, Missing: !known, End: mark(len(records))}
+	if !known {
+		return out, nil
+	}
+	m := harness.NewMatcher(q.Search, harness.SearchTime)
+	for _, r := range records[min(max(after, 0), len(records)):] {
+		m.Look(r)
+	}
+	m.Into(&out)
+	return out, nil
+}
+
 // cursor parses a fake cursor, -1 for none; anything else is ErrBadCursor.
 func cursor(c string) (int, error) {
 	if c == "" {

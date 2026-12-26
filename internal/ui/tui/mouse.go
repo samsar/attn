@@ -48,6 +48,13 @@ func (m Model) onClick(at tea.Mouse) (tea.Model, tea.Cmd) {
 		return m.clickAgent(x, y)
 	case m.agentsView.open, m.hostView.open:
 		return m.clickTable(y)
+	case m.said.reading():
+		if y >= tabRows {
+			m.clickTranscript(&m.said.read, y-tabRows)
+		}
+		return m, m.pageCmd()
+	case m.said.open:
+		return m.clickSaid(y)
 	case m.chiefOpen:
 		return m, nil
 	case m.archived.open:
@@ -82,6 +89,11 @@ func (m Model) onWheel(at tea.Mouse) (tea.Model, tea.Cmd) {
 		return m.wheelAgent(name)
 	case m.agentsView.open, m.hostView.open:
 		return m.wheelTable(name)
+	case m.said.reading():
+		return m, m.wheelTranscript(&m.said.read, name)
+	case m.said.open:
+		m.moveSaid(name)
+		return m, nil
 	case m.chiefOpen:
 		return m, nil
 	case m.archived.open:
@@ -100,16 +112,23 @@ func (m Model) onWheel(at tea.Mouse) (tea.Model, tea.Cmd) {
 // wheelAgent moves in the agent view as the wheel turns.
 func (m Model) wheelAgent(name string) (tea.Model, tea.Cmd) {
 	if tv := m.shownTranscript(); tv != nil {
-		for range wheelLines {
-			m.scrollTranscript(tv, step(name))
-		}
-		return m, m.pageBackCmd()
+		return m, m.wheelTranscript(tv, name)
 	}
 	if m.open.tab == tabOverview {
 		m.open.scroll = max(min(m.open.scroll+step(name)*wheelLines, m.maxScroll()), 0)
 		return m, nil
 	}
 	return m.moveInTab(name)
+}
+
+// wheelTranscript scrolls tv as the wheel turns, reading more of it near an
+// end.
+func (m *Model) wheelTranscript(tv *transcriptView, name string) tea.Cmd {
+	tv.find.moved()
+	for range wheelLines {
+		m.scrollTranscript(tv, step(name))
+	}
+	return m.pageCmd()
 }
 
 // step is the direction binding name moves: 1 down, -1 up.
@@ -211,7 +230,7 @@ func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
 	y -= tabRows
 	if tv := m.shownTranscript(); tv != nil {
 		m.clickTranscript(tv, y)
-		return m, m.pageBackCmd()
+		return m, m.pageCmd()
 	}
 	_, h := m.tabContentSize()
 	switch m.open.tab {
@@ -248,6 +267,7 @@ func (m Model) clickAgent(x, y int) (tea.Model, tea.Cmd) {
 // clickTranscript selects the record at row y, or, on the selected one, shows
 // its whole output or folds it.
 func (m *Model) clickTranscript(tv *transcriptView, y int) {
+	tv.find.moved()
 	w, _ := m.transcriptArea(tv)
 	i, top, ok := m.recordAt(tv, y-len(m.copyLines(*tv, w)), w)
 	switch {

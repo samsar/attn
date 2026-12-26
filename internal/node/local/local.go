@@ -130,6 +130,8 @@ type Node struct {
 	samplesMu sync.Mutex
 	samples   map[string]sample
 	reads     singleflight.Group
+	// searches counts the searches of transcripts under way.
+	searches atomic.Int32
 
 	replies *replyQueue // those on a harness's queue (queue.go)
 	quits   *quits      // the hosted runs quitting (quit.go)

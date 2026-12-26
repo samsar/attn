@@ -66,6 +66,7 @@ func (h Home) StartLockFile() string { return filepath.Join(h.Path, "daemon.star
 func (h Home) LogsDir() string       { return filepath.Join(h.Path, "logs") }
 func (h Home) DaemonLog() string     { return filepath.Join(h.LogsDir(), "daemon.log") }
 func (h Home) DB() string            { return filepath.Join(h.Path, "attn.db") }
+func (h Home) SearchDB() string      { return filepath.Join(h.Path, "search.db") }
 func (h Home) Config() string        { return filepath.Join(h.Path, "config.yaml") }
 func (h Home) BackupsDir() string    { return filepath.Join(h.Path, "backups") }
 func (h Home) SpoolDir() string      { return filepath.Join(h.Path, "spool") }

@@ -11,8 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
+	"github.com/samsar/attn/internal/words"
 )
 
 const (
@@ -55,33 +57,63 @@ func (c call) arguments() arguments {
 	return a
 }
 
-// input is c's arguments on one line; cwd is the folder paths are shown from.
-func (c call) input(cwd string) string {
+// shows is the text that c's line shows, whole, a path from cwd where it is in
+// it, and the fields of c's arguments that it is from. known is false where attn
+// doesn't know the tool's arguments, and the line names the field.
+func (c call) shows(cwd string) (text string, fields []string, known bool) {
 	a := c.arguments()
 	switch {
 	case a.CommandLine != "":
-		return oneLine(a.CommandLine)
+		return a.CommandLine, []string{"CommandLine"}, true
 	case len(a.Questions) > 0:
 		asked := make([]string, len(a.Questions))
 		for i, q := range a.Questions {
-			asked[i] = q.Question
+			asked[i], fields = q.Question, append(fields, fmt.Sprintf("questions/%d/question", i))
 		}
-		return oneLine(strings.Join(asked, "\n"))
+		return strings.Join(asked, "\n"), fields, true
 	case a.Prompt != "":
-		return oneLine(a.Prompt)
+		return a.Prompt, []string{"Prompt"}, true
 	case a.Message != "":
-		return oneLine(a.Message)
+		return a.Message, []string{"Message"}, true
 	case a.Path != "":
-		return oneLine(relative(a.Path, cwd))
+		return relative(a.Path, cwd), []string{"Path"}, true
 	}
-	return firstArgument(c.Args)
+	name, text := firstArgument(c.Args)
+	return text, []string{name}, false
+}
+
+// input is c's arguments on one line; cwd is the folder paths are shown from.
+func (c call) input(cwd string) string {
+	text, fields, known := c.shows(cwd)
+	switch {
+	case known:
+		return oneLine(text)
+	case text == "":
+		return ""
+	}
+	// Cut within the quotes, so they always close.
+	return fmt.Sprintf("%s=%q", fields[0], textutil.Clean(text, inputRunes/2))
+}
+
+// given is all that c was given, for a search.
+func (c call) given(cwd string) words.Part {
+	text, fields, known := c.shows(cwd)
+	shown := c.input(cwd)
+	if !known {
+		shown = harness.Unquoted(fields[0], shown)
+	}
+	return harness.InputPart(c.Args, fields, text, shown)
 }
 
 // recorder makes a transcript's records from its lines, in order.
 type recorder struct {
 	conversation, parent, cwd string
+	// whole has parts kept, for a search: by record, the texts it shows the
+	// beginnings of, whole.
+	whole bool
 
 	records []model.Record
+	parts   [][]words.Part
 	// calls are the last reply's, by the step each has its result at: where in
 	// records.
 	calls map[int64]int
@@ -94,7 +126,12 @@ type recorder struct {
 // take adds what l shows.
 func (o *recorder) take(l entry) {
 	if at, ok := o.calls[l.Step]; ok && !l.begins() {
-		o.answer(at, resultOf(l))
+		r := resultOf(l)
+		o.answer(at, r)
+		if o.whole && !l.long {
+			text, _ := l.gave()
+			o.parts[at] = append(o.parts[at], allOf(text, strings.Join(r.Head, "\n")))
+		}
 		if ended := l.ended(); !ended.IsZero() {
 			o.over[at] = ended
 		}
@@ -104,14 +141,18 @@ func (o *recorder) take(l entry) {
 		o.settle()
 	}
 	n := 0
-	add := func(r model.Record) {
-		r.ID, r.At = strconv.FormatInt(l.start, cursorBase)+"."+strconv.Itoa(n), l.at
-		o.records = append(o.records, r)
+	add := func(r model.Record, parts ...words.Part) {
 		n++
+		r.ID, r.At = recordID(l.start, n), l.at
+		o.records, o.parts = append(o.records, r), append(o.parts, parts)
 	}
 	text := func(kind model.RecordKind, notice model.NoticeKind, s string) {
 		if text, cut := textutil.Text(s, recordRunes); text != "" {
-			add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut})
+			var parts []words.Part
+			if cut && o.whole {
+				parts = append(parts, allOf(s, text))
+			}
+			add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut}, parts...)
 		}
 	}
 	notice := func(kind model.NoticeKind, s string) { text(model.RecordNotice, kind, s) }
@@ -119,22 +160,22 @@ func (o *recorder) take(l entry) {
 		notice(model.NoticeInfo, "a message or tool call of "+model.FormatBytes(uint64(l.size()))+", too long to show") //nolint:gosec // G115: a line has a length
 		return
 	}
+	if kind, about, s := o.says(l); s != "" {
+		text(kind, about, s)
+	}
 	switch l.Kind {
-	case linePrompt:
-		text(model.RecordPrompt, "", typed(l.Content))
-	case lineMessage:
-		if m, ok := messageIn(l.Content); ok {
-			kind, about := o.kindOf(m)
-			text(kind, about, o.words(m))
-		}
+	case linePrompt, lineMessage:
 	case lineReply:
-		text(model.RecordText, "", l.Content)
 		for i, c := range l.Calls {
 			if o.calls == nil {
 				o.calls, o.made, o.over = map[int64]int{}, map[int]call{}, map[int]time.Time{}
 			}
 			o.calls[l.Step+1+int64(i)], o.made[len(o.records)] = len(o.records), c
-			add(model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: textutil.Clean(c.Name, nameRunes), Input: c.input(o.cwd)}})
+			var parts []words.Part
+			if o.whole {
+				parts = append(parts, c.given(o.cwd))
+			}
+			add(model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: textutil.Clean(c.Name, nameRunes), Input: c.input(o.cwd)}}, parts...)
 		}
 		switch l.Status {
 		case wentCanceled:
@@ -151,6 +192,10 @@ func (o *recorder) take(l entry) {
 		}
 	case lineResult:
 		notice(model.NoticeOutput, strings.Join(resultOf(l).Head, "\n"))
+		if o.whole && n > 0 {
+			all, _ := l.gave()
+			o.parts[len(o.parts)-1] = []words.Part{allOf(all, o.records[len(o.records)-1].Text)}
+		}
 	case lineError:
 		// Any more lines are for the model: what it is to do now.
 		first, _, _ := strings.Cut(strings.TrimSpace(l.Error), "\n")
@@ -158,6 +203,32 @@ func (o *recorder) take(l entry) {
 	default:
 		notice(model.NoticeError, l.Error)
 	}
+}
+
+// says is what l says, whole, and as what: a prompt, words of agy's or a message.
+func (o *recorder) says(l entry) (kind model.RecordKind, about model.NoticeKind, text string) {
+	switch l.Kind {
+	case linePrompt:
+		return model.RecordPrompt, "", typed(l.Content)
+	case lineReply:
+		return model.RecordText, "", l.Content
+	case lineMessage:
+		if m, ok := messageIn(l.Content); ok {
+			kind, about = o.kindOf(m)
+			return kind, about, o.words(m)
+		}
+	}
+	return "", "", ""
+}
+
+// recordID is the id of the nth record, from 1, of the line that starts at start,
+// and with 0 of what attn says before it. Ids are in the order of the records.
+func recordID(start int64, n int) string { return strconv.FormatInt(start, 10) + "." + strconv.Itoa(n) }
+
+// allOf is text, of which a record shows shown, for a search.
+func allOf(text, shown string) words.Part {
+	text, _ = textutil.Text(text, 0)
+	return words.Part{Text: text, Shown: shown}
 }
 
 // answer gives the call at records[at] its result. The call is made anew, so
@@ -182,8 +253,9 @@ func (o *recorder) settle() {
 // forked says that the transcript, whose first line is l, goes on from another
 // conversation's: a fork has the steps of that one, and none of its lines.
 func (o *recorder) forked(l entry) {
+	o.parts = append(o.parts, nil)
 	o.records = append(o.records, model.Record{
-		ID: "forked", At: l.at, Kind: model.RecordNotice, Notice: model.NoticeInfo,
+		ID: recordID(l.start, 0), At: l.at, Kind: model.RecordNotice, Notice: model.NoticeInfo,
 		Text: "what came before this is in the conversation it was forked from",
 	})
 }
@@ -302,23 +374,29 @@ func (o *recorder) words(m mail) string {
 	return m.text
 }
 
-// resultOf is what the call whose result l is gave back.
+// resultOf is the result l of a call.
 func resultOf(l entry) model.ToolResult {
-	switch {
-	case l.long:
+	if l.long {
 		return model.ToolResult{Error: l.Status == wentWrong || l.Status == wentCanceled, TooLong: true, Bytes: l.size()}
+	}
+	return folded(l.gave())
+}
+
+// gave is what the call whose result l is gave back, and whether it failed.
+func (l entry) gave() (text string, failed bool) {
+	switch {
 	case l.Status == wentCanceled:
-		return folded("canceled", true)
+		return "canceled", true
 	case l.Status == wentWrong || l.Error != "":
-		return folded(failure(l), true)
+		return failure(l), true
 	case l.Status == wentBehind:
 		if id := l.task(); id != "" {
-			return folded("running in the background as "+id[strings.LastIndexByte(id, '_')+1:], false)
+			return "running in the background as " + id[strings.LastIndexByte(id, '_')+1:], false
 		}
 	case strings.HasPrefix(returned(l.Content), agentBegun):
-		return folded("started, and will say when it is done", false)
+		return "started, and will say when it is done", false
 	}
-	return folded(returned(l.Content), l.Exit != nil && *l.Exit != 0)
+	return returned(l.Content), l.Exit != nil && *l.Exit != 0
 }
 
 // refusal is in the error of a call you said no to. What follows there tells
@@ -408,29 +486,27 @@ func relative(path, cwd string) string {
 // aside is an argument that says in other words what the call does.
 const aside = "toolSummary"
 
-// firstArgument is the first text argument of a call, as name="value": an
-// unknown tool's value says little without its name.
-func firstArgument(args []byte) string {
+// firstArgument is the first text argument of a call, and its name.
+func firstArgument(args []byte) (name, text string) {
 	in := json.NewDecoder(bytes.NewReader(args))
 	if open, err := in.Token(); err != nil || open != json.Delim('{') {
-		return ""
+		return "", ""
 	}
 	for in.More() {
-		name, err := in.Token()
+		field, err := in.Token()
 		if err != nil {
-			return ""
+			return "", ""
 		}
 		var value json.RawMessage
 		if in.Decode(&value) != nil {
-			return ""
+			return "", ""
 		}
 		var s string
-		if json.Unmarshal(value, &s) == nil && strings.TrimSpace(s) != "" && name != aside {
-			// Cut within the quotes, so they always close.
-			return fmt.Sprintf("%v=%q", name, textutil.Clean(s, inputRunes/2))
+		if json.Unmarshal(value, &s) == nil && strings.TrimSpace(s) != "" && field != aside {
+			return fmt.Sprint(field), s
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // oneLine is s on one line, as a call's input is shown: its first, with

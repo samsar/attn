@@ -216,7 +216,7 @@ func parseCursor(s string) (cursor, error) {
 type window struct {
 	records, updates []model.Record
 	start, end       cursor
-	reset            bool
+	reset, more      bool  // more says that others follow end already
 	size             int64 // of its file
 }
 
@@ -236,23 +236,26 @@ func idOf(name string) string { return taskName.ReplaceAllString(name, "${1}_${2
 // command that went on behind a turn of theirs.
 func (t *transcripts) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	out := model.Transcript{SessionID: q.SessionID, Item: q.Item, Records: []model.Record{}}
-	if q.Before != "" && q.After != "" {
-		return out, fmt.Errorf("%w: before and after both given", node.ErrBadCursor)
-	}
 	var from cursor
-	if given := q.Before + q.After; given != "" {
-		var err error
-		if from, err = parseCursor(given); err != nil {
-			return out, err
-		}
+	var err error
+	switch given := q.Before + q.After; {
+	case given != "" && (q.At != "" || q.Before != "" && q.After != ""):
+		err = fmt.Errorf("%w: more than one of before, after and at", node.ErrBadCursor)
+	case given != "":
+		from, err = parseCursor(given)
+	case q.At != "":
+		from.offset, err = recordOffset(q.At)
+	}
+	if err != nil {
+		return out, err
 	}
 	limit := q.Limit
 	if limit <= 0 || limit > maxPage {
 		limit = defaultPage
 	}
 	got, err := t.await(ctx, q, from, func(ctx context.Context) (window, error) {
-		if m := taskID.FindStringSubmatch(q.Item); m != nil {
-			return t.output(ctx, q, m[1], m[2], from, limit)
+		if taskID.MatchString(q.Item) {
+			return t.output(ctx, q, from, limit)
 		}
 		return t.window(ctx, q, from, limit)
 	})
@@ -263,9 +266,20 @@ func (t *transcripts) Read(ctx context.Context, q node.TranscriptQuery) (model.T
 	case err != nil:
 		return out, err
 	}
-	out.Records, out.Updates, out.Reset = append(out.Records, got.records...), got.updates, got.reset
+	out.Records, out.Updates, out.Reset, out.More = append(out.Records, got.records...), got.updates, got.reset, got.more
 	out.Start, out.End = got.start.String(), got.end.String()
 	return out, nil
+}
+
+// recordOffset is where the line starts that the record with this id is of.
+func recordOffset(id string) (int64, error) {
+	line, nth, ok := strings.Cut(id, ".")
+	offset, oerr := strconv.ParseInt(line, 10, 64)
+	_, nerr := strconv.ParseUint(nth, 10, 32)
+	if !ok || oerr != nil || nerr != nil || offset < 0 {
+		return 0, fmt.Errorf("%w: %q is no record's id", node.ErrBadCursor, id)
+	}
+	return offset, nil
 }
 
 // await makes read, and while it finds nothing after from, makes it again as
@@ -342,44 +356,53 @@ func (t *transcripts) warnBusy() {
 }
 
 // window reads the window q asks for: the records before from, those after it,
-// or without one the last. A cursor the file no longer has is answered with
-// its end, reset, and so is one that a rewind has gone back past.
+// those around the line there, or without one the last. A cursor the file no longer
+// has is answered with its end, reset, and so is one that a rewind has gone back past.
 func (t *transcripts) window(ctx context.Context, q node.TranscriptQuery, from cursor, limit int) (_ window, err error) {
-	id := q.SessionID
-	if q.Item != "" {
-		if err := t.descends(ctx, q.Item, q.SessionID); err != nil {
-			return window{}, err
-		}
-		id = q.Item
-	}
-	s, err := t.transcript(id)
+	p, err := t.pages(ctx, q.SessionID, q.Item, q.Cwd)
 	if err != nil {
 		return window{}, err
 	}
-	defer func() { err = errors.Join(err, s.Close()) }()
-	h, err := s.head()
-	if err != nil {
-		return window{}, err
+	defer func() { err = errors.Join(err, p.Close()) }()
+	p.limit = limit
+	if q.At != "" {
+		return p.around(ctx, from.offset)
 	}
-	p := pager{source: s, conversation: id, parent: h.parent, cwd: q.Cwd, limit: limit}
 	if from == (cursor{}) {
 		return p.last(ctx)
 	}
-	at, err := s.startsLine(from.offset)
+	at, err := p.startsLine(from.offset)
 	if err != nil {
 		return window{}, err
 	}
-	if from.file != s.inode || !at {
+	if from.file != p.inode || !at {
 		return p.again(ctx)
 	}
 	if q.Before != "" {
 		return p.before(ctx, from)
 	}
-	w, rewound, err := p.after(ctx, from)
-	if err == nil && rewound {
-		return p.again(ctx)
+	return p.after(ctx, from)
+}
+
+// pages opens the transcript of conversation session, or of item, one of its
+// subagents, to make pages of it.
+func (t *transcripts) pages(ctx context.Context, session, item, cwd string) (_ pager, err error) {
+	id := session
+	if item != "" {
+		if err := t.descends(ctx, item, session); err != nil {
+			return pager{}, err
+		}
+		id = item
 	}
-	return w, err
+	s, err := t.transcript(id)
+	if err != nil {
+		return pager{}, err
+	}
+	h, err := s.head()
+	if err != nil {
+		return pager{}, errors.Join(err, s.Close())
+	}
+	return pager{source: s, conversation: id, parent: h.parent, cwd: cwd}, nil
 }
 
 // pager makes pages of an open transcript: that of conversation, whose parent
@@ -415,9 +438,51 @@ func (p pager) last(ctx context.Context) (window, error) {
 // unreadable says that attn can't make out the lines before at.
 func unreadable(at int64) model.Record {
 	return model.Record{
-		ID: strconv.FormatInt(at, cursorBase) + ".odd", Kind: model.RecordNotice, Notice: model.NoticeError,
+		ID: recordID(at, 0), Kind: model.RecordNotice, Notice: model.NoticeError,
 		Text: "agy writes its transcripts in a way this attn doesn't know, so what came last isn't shown",
 	}
+}
+
+// around is a page with the line at on it, and what is before and after that.
+func (p pager) around(ctx context.Context, at int64) (window, error) {
+	var lines []span // the last first
+	found, before := false, 0
+	start, err := p.walk(ctx, p.cursor(p.end, noFloor), func(l entry) bool {
+		lines = append(lines, l.span)
+		if found {
+			before += l.records()
+		}
+		found = found || l.start == at
+		return !found || !l.goesOn() || before < p.limit/2
+	})
+	if err != nil {
+		return window{}, err
+	}
+	if !found {
+		return p.again(ctx)
+	}
+	o, budget := p.recorder(), pageBudget
+	w := window{end: p.cursor(p.end, noFloor), size: p.size}
+	for i, sp := range slices.Backward(lines) {
+		l, _, err := p.line(sp)
+		if err != nil {
+			return window{}, err
+		}
+		if i == len(lines)-1 && start.offset == 0 && l.Step > 0 {
+			o.forked(l)
+		}
+		if l.goesOn() && l.start > at && (len(o.records) >= p.limit || budget <= 0) {
+			o.settle()
+			w.end.offset, w.more = lines[i+1].stop, true // before any a rewind took back
+			break
+		}
+		o.take(l)
+		budget -= l.weight()
+	}
+	if w.records = o.records; start.offset > 0 {
+		w.start = start
+	}
+	return w, nil
 }
 
 // again is the last page for a client whose cursor is of no more use.
@@ -455,6 +520,55 @@ func (p pager) before(ctx context.Context, from cursor) (window, error) {
 		w.start = reached
 	}
 	return w, nil
+}
+
+// walk visits every line before from that no rewind has taken back, the last first,
+// until visit says to stop. It returns how far it came.
+func (s *source) walk(ctx context.Context, from cursor, visit func(entry) bool) (cursor, error) {
+	at, more := from, true
+	at.file = s.inode
+	for more && at.offset > 0 {
+		var err error
+		at, err = s.live(ctx, at, func(l entry) bool {
+			more = visit(l)
+			return more
+		})
+		if err != nil {
+			return at, err
+		}
+	}
+	return at, nil
+}
+
+// since is the lines from offset at on that no rewind has taken back, in their
+// order. rewound says that one took back some of what stood before there.
+func (s *source) since(ctx context.Context, at int64) (lines []span, rewound bool, err error) {
+	// A rewind goes back from the end. So it took back the last line that stood there
+	// or, where that is a reply, maybe only what arrived while agy wrote it, which
+	// stands before it with a higher number: then nothing before the reply before that.
+	before := func(starts *[]int64) func(entry) bool {
+		replies := 0
+		return func(l entry) bool {
+			if *starts = append(*starts, l.start); l.goesOn() {
+				replies++
+			}
+			return replies < 2
+		}
+	}
+	var stood, stand []int64
+	if _, err := s.walk(ctx, cursor{offset: at, floor: noFloor}, before(&stood)); err != nil {
+		return nil, false, err
+	}
+	still := before(&stand)
+	_, err = s.walk(ctx, cursor{offset: s.end, floor: noFloor}, func(l entry) bool {
+		if l.start < at {
+			return still(l)
+		}
+		lines = append(lines, l.span)
+		return true
+	})
+	slices.Reverse(lines)
+	return lines, !slices.Equal(stood, stand), err
 }
 
 // live visits the lines before from that no rewind has taken back, the last
@@ -532,65 +646,56 @@ func (s *source) floorOf(ctx context.Context, l entry) (int64, error) {
 	return floor, err
 }
 
-// after is what has come after from. It reports whether a rewind went back past
-// there, or within what has come.
-func (p pager) after(ctx context.Context, from cursor) (_ window, rewound bool, err error) {
+// after is what has come after from, or the last page where a rewind took back
+// what stood before there.
+func (p pager) after(ctx context.Context, from cursor) (window, error) {
+	since, rewound, err := p.since(ctx, from.offset)
+	switch {
+	case err != nil:
+		return window{}, err
+	case rewound:
+		return p.again(ctx)
+	}
 	// What agy went on with last can hold calls whose results come only now.
 	var lines []entry
-	reached, err := p.live(ctx, p.cursor(from.offset, noFloor), func(l entry) bool {
+	if _, err := p.live(ctx, p.cursor(from.offset, noFloor), func(l entry) bool {
 		lines = append(lines, l)
 		return !l.goesOn()
-	})
-	if err != nil {
-		return window{}, false, err
+	}); err != nil {
+		return window{}, err
 	}
-	o, newest := p.recorder(), int64(-1)
-	if n := len(lines); n > 0 && lines[n-1].goesOn() {
-		// What arrived while that was being written stands before it, with a
-		// higher number, where no rewind has taken it back since.
-		newest = reached.floor - 1
-	}
+	o := p.recorder()
 	for _, l := range slices.Backward(lines) {
 		o.take(l)
-		newest = max(newest, l.Step)
 	}
 	known := o.results()
-	stopped, budget := from.offset, pageBudget
-	err = p.forward(ctx, from.offset, func(sp span) (bool, error) {
-		l, ok, err := p.line(sp)
+	w := window{end: p.cursor(p.end, noFloor), size: p.size}
+	budget := pageBudget
+	for i, sp := range since {
+		if i > 0 && (len(o.records)-len(known) >= p.limit || budget <= 0) {
+			w.end.offset, w.more = since[i-1].stop, true // before any a rewind took back
+			break
+		}
+		l, _, err := p.line(sp)
 		if err != nil {
-			return false, err
+			return window{}, err
 		}
-		if ok && l.begins() && l.Step <= newest {
-			floor, err := p.floorOf(ctx, l)
-			if rewound = floor <= newest; err != nil || rewound {
-				return false, err
-			}
-		}
-		stopped = sp.stop
-		if ok {
-			o.take(l)
-			newest = max(newest, l.Step)
-			budget -= l.weight()
-		}
-		return len(o.records)-len(known) < p.limit && budget > 0 && stopped-from.offset < scanBytes, nil
-	})
-	if err != nil || rewound {
-		return window{}, rewound, err
+		o.take(l)
+		budget -= l.weight()
 	}
-	w := window{records: o.records[len(known):], end: p.cursor(stopped, noFloor), size: p.size}
+	w.records = o.records[len(known):]
 	for i, result := range known {
 		if r := o.records[i]; r.Tool != nil && r.Tool.Result != result {
 			w.updates = append(w.updates, r)
 		}
 	}
-	strange, err := p.strange(ctx, stopped)
+	strange, err := p.strange(ctx, w.end.offset)
 	if err != nil || !strange {
-		return w, false, err
+		return w, err
 	}
 	if told, err := p.strange(ctx, from.offset); err != nil || told {
-		return w, false, err
+		return w, err
 	}
-	w.records = append(w.records, unreadable(stopped))
-	return w, false, nil
+	w.records = append(w.records, unreadable(w.end.offset))
+	return w, nil
 }

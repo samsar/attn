@@ -76,9 +76,11 @@ linters:
             - "!$test"
             - "!**/internal/api/apitest/**"
             - "!**/internal/store/sqlite/sqlitetest/**"
+            - "!**/internal/search/searchtest/**"
             - "!**/internal/termtest/**"
             - "!**/internal/model/modeltest/**"
             - "!**/internal/node/nodetest/**"
+            - "!**/internal/harness/harnesstest/**"
             - "!**/internal/adapter/adaptertest/**"
             - "!**/internal/provider/providertest/**"
             - "!**/internal/state/statetest/**"
@@ -95,12 +97,16 @@ linters:
               desc: apitest is test support; production code serves the API through internal/api
             - pkg: github.com/samsar/attn/internal/store/sqlite/sqlitetest
               desc: sqlitetest is test support; the daemon opens the store through internal/store/sqlite
+            - pkg: github.com/samsar/attn/internal/search/searchtest
+              desc: searchtest is test support; the daemon keeps the index through internal/search
             - pkg: github.com/samsar/attn/internal/termtest
               desc: termtest is test support; it replays what a terminal was sent
             - pkg: github.com/samsar/attn/internal/model/modeltest
               desc: modeltest adds a made-up harness to the table; production code must never hold it
             - pkg: github.com/samsar/attn/internal/node/nodetest
               desc: nodetest is the node contract's test; production code reaches nodes through internal/node
+            - pkg: github.com/samsar/attn/internal/harness/harnesstest
+              desc: harnesstest is the harnesses' contract's test; production code reaches harnesses through internal/harness
             - pkg: github.com/samsar/attn/internal/adapter/adaptertest
               desc: adaptertest is test support; production code finds the harnesses in internal/adapter
             - pkg: github.com/samsar/attn/internal/provider/providertest
@@ -118,6 +124,7 @@ linters:
             - "!**/internal/daemon/**"
             - "!**/internal/store/sqlite/**"
             - "!**/internal/api/apitest/**"
+            - "!**/internal/search/searchtest/**"
             - "!**/internal/state/statetest/**"
             - "!**/internal/adapter/opencode/**"
             - "!**/internal/adapter/antigravity/**"

@@ -85,7 +85,7 @@ attn: replaced the daemon (pid 4242, attn 1a2b3c4-dirty) with this attn (pid 434
 
 - **Where:** `logs/daemon.log`, JSON lines (`slog`). A client rotates it to `daemon.log.1` past 10 MiB as it next starts a daemon; under launchd it isn't rotated.
 - **Level:** `ATTN_LOG_LEVEL`: `debug`, `info` (the default), `warn` or `error`. Debug adds a line per poll and per API request, several MB a day; turn it off when you're done.
-- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the transcripts attn copied or dropped (counts and bytes), the chief's errands, and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
+- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the transcripts attn copied or dropped (counts and bytes), the search index built or deleted (counts and bytes), the chief's errands, and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
 - **Never in them:** titles, prompts, transcript text, what a permission request asks, anything of Claude's global config, your cards and notes, your searches, environment values, or command arguments. Lines name agents, runs and operations by attn's ids, and a failure by its cause; a failure's own words can name a folder or path.
 
 ```sh
@@ -105,6 +105,7 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, which transcripts attn keeps a copy of, and whether attn asked for a star |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
+| `search.db` | The index of what was said in your conversations (see Searching conversations). Safe to delete while the daemon is stopped: it is built again, without what only it still had |
 | `backups/` | Copies of `attn.db`, and of Claude's `settings.json` and Codex's `hooks.json` before each hook install or uninstall |
 | `spool/hooks.jsonl` | Hook events the daemon didn't take at once (it was down or busy), up to 4 MiB. Read and removed at every poll |
 | `replies.json` | The replies attn put on Codex's queue and waits on, never their text (see Replies) |
@@ -158,6 +159,7 @@ chief:
 transcripts:
   keep: all              # or board, off
   max: 1GiB
+search: on               # or off
 ask_star: false          # true by default
 hosts:
   vm:
@@ -186,13 +188,14 @@ hosts:
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
 | `transcripts: keep:` | `all`, `board`, `off` | `all` | Whose transcripts attn copies before Claude deletes them: every agent's, those of agents on the board, or nobody's, which deletes the copies there are within the hour (see Transcripts Claude deletes) |
 | `transcripts: max:` | a size: `500MB`, `2GiB` | `1GiB` | The most the copies take, compressed. Past it, attn drops the ones you are least likely to need |
+| `search:` | `on`, `off` | `on` | Whether attn indexes what was said in your conversations, to search it. `off` deletes the index within seconds (see Searching conversations) |
 | `ask_star:` | `true`, `false` | `true` | Once attn keeps five agents, it asks you once, ever, for a star, in the board's status bar (or after `attn new`, at a terminal). `false` turns the ask off before it shows, for those who script or package attn |
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
 - **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after changing them.
 - **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that tie a process to one agent session. It can read any other secret there, so configure a command you trust.
-- **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first; only a `transcripts:` with no problem of its own still applies), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
+- **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first; only a `transcripts:` or `search:` with no problem of its own still applies), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
 
 ## Hooks
 
@@ -254,6 +257,19 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 - **While `config.yaml` can't be read:** if the daemon starts on a `config.yaml` whose `transcripts:` it can't read, attn copies nothing and drops nothing for `keep:` or `max:` until you fix it. `attn doctor` says so.
 - **Not kept:** OpenCode's, Codex's and Antigravity's sessions, agents on hosts, the chief's desks, and what Claude stores beside a transcript (its subagents' transcripts, long tool outputs, `/rewind`'s file snapshots).
 - **Disk:** attn copies nothing while its volume would be left with under 2 GiB free.
+
+### Searching conversations
+
+attn indexes what was said in every conversation Claude Code keeps on this Mac, whether or not attn ran it: `6` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
+
+- **What is in it:** your prompts, Claude's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not OpenCode's, Codex's or Antigravity's sessions, nor those on hosts.
+- **When:** the daemon reads every transcript once, in the background, resting between them, then every 2 seconds what was added since. While the first read goes on, a search finds what it has read, and says that isn't all.
+- **What matches:** a conversation where one message holds every word, each by its start, in any case and with or without accents. The 50 last spoken in show, the latest first.
+- **What Claude has deleted** is still found. Where attn kept a copy of the transcript, that opens; where it didn't, the prompts and replies in the index do, and attn says it can't be resumed.
+- **A conversation attn never knew** opens too, with the two commands that go on with it (`cd`, then `claude --resume`). attn never runs them.
+- **Where:** `search.db`, mode 0600, about 2% of your transcripts' size. It is a cache: never backed up, and one that is damaged, or of another attn's version, is deleted and built again, even when a search is what finds the damage.
+- **Turning it off:** `search: off` in `config.yaml` stops it and deletes the index within seconds. While attn can't read that setting, it neither indexes nor deletes.
+- **`attn search --rebuild`** deletes the index and builds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them.
 
 ### Replies
 
@@ -761,6 +777,7 @@ attn has no account, no telemetry and no server of its own. Everything it reads 
 | `sessions/<pid>.json` | When a session appears or changes status. 64 KiB | How long it has been in that status, whether it is a print or SDK session, its Claude version |
 | `projects/*/<session>.jsonl` | Appended lines at each poll (the last 2 MiB at first sight, then 256 KiB a poll) | The AI title, the last response's model and token usage. Lines over 64 KiB are skipped |
 | The same transcripts | While you view an agent (Transcript, Background, Overview), or `attn agent log` asks | The records shown, a page at a time |
+| The same transcripts | When you search one (`/` in a transcript). Read through once, 4 s at a time, then what is added every 2 s while the search shows | Which records hold the words, and a few lines around those past what the view shows |
 | The same transcripts | In the background, for stats | Token usage per conversation, day and model |
 | `jobs/<id>/state.json` | For a background job Claude lists as blocked. 64 KiB | What it waits on you for. Its environment is never kept |
 | `settings.json` | When it changes | Whether attn's hooks are installed and not turned off |
@@ -843,7 +860,7 @@ Copies are written with SQLite's `VACUUM INTO` to a temporary name and renamed, 
 cd ~/.attn && rm -f attn.db-wal attn.db-shm && cp backups/attn-<time>-daily.db attn.db
 ```
 
-The copies of transcripts in `transcripts/` are in none of these, and restoring an older `attn.db` removes those made since: copy the folder out first to keep them.
+The copies of transcripts in `transcripts/` are in none of these, and restoring an older `attn.db` removes those made since: copy the folder out first to keep them. `search.db` is in none either: attn builds it again.
 
 **To reset,** forgetting every status, card and setting, and deleting attn's copies of transcripts (copy `config.yaml` and `transcripts/` out first to keep them):
 
@@ -1016,6 +1033,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |
 | `events` | `✗`: an agent's hooks went quiet: attn isn't on that session's PATH, or its project sets `disableAllHooks`. `!`: none heard since the daemon started, or spooled lines it couldn't read |
 | `transcripts` | How long Claude keeps a transcript, and what attn keeps. `!`: `keep: off`; copies dropped, or not made, for room under `max:`; too little disk free; a copy that failed, was damaged or went missing, or that `attn.db` had no record of; no look at the transcripts for over 3 hours; a `transcripts:` attn can't read; or a Claude settings file attn can't read. A second line says how to have Claude keep them longer; attn never does it for you |
+| `search` | How many conversations are indexed, the index's size and when it was last brought up to date, and how many only the index still has. `!`: attn can't use the index, saying why; a transcript it couldn't read, and tries again; or an index not brought up to date for a while. `search: off` is fine |
 | `keys` | `config.yaml` has a problem, and attn keeps what it last read well: `attn keys check` lists every one |
 | `tmux` | tmux isn't installed, or is older than 3.5: `brew install tmux` or `brew upgrade tmux`. Agents you start yourself still show |
 | `hosted` | attn's tmux server can't be listed, or the tmux that started it is gone: once its agents have ended, the next `attn new` starts it with the tmux installed now |

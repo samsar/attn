@@ -72,6 +72,8 @@ type fakeNode struct {
 		Read(context.Context, node.TranscriptQuery) (model.Transcript, error)
 	}
 	queries []node.TranscriptQuery
+	// searches is what Search was asked.
+	searches []node.SearchQuery
 	// works reads background work, when set (missing otherwise), and
 	// workQueries are what Work was asked.
 	works interface {
@@ -228,6 +230,22 @@ func (n *fakeNode) Transcript(ctx context.Context, q node.TranscriptQuery) (mode
 		return model.Transcript{SessionID: q.SessionID, Records: []model.Record{}, Missing: true}, nil
 	}
 	return r.Read(ctx, q)
+}
+
+func (n *fakeNode) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	if err := n.runs(q.Harness); err != nil {
+		return model.Matches{}, err
+	}
+	n.mu.Lock()
+	n.searches = append(n.searches, q)
+	r, ok := n.transcripts.(interface {
+		Search(context.Context, node.SearchQuery) (model.Matches, error)
+	})
+	n.mu.Unlock()
+	if !ok {
+		return model.Matches{SessionID: q.SessionID, Item: q.Item, Matches: []model.Match{}, Missing: true}, nil
+	}
+	return r.Search(ctx, q)
 }
 
 func (n *fakeNode) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error) {

@@ -34,8 +34,8 @@ var update = flag.Bool("update", false, "rewrite the recorded responses in testd
 // their harnesses fields (and the board's ask for a star, which a fresh home
 // with five agents makes, and its attention counts) must also match the older
 // shape recorded in testdata/responses/step1, so older clients see no change. The statuses of
-// the token reader and of the transcripts' keeper are excluded, since they
-// move as they work. The scenario has a Claude newer than two sessions, hooks
+// the token reader, the transcripts' keeper and the search index are excluded,
+// since they move as they work. The scenario has a Claude newer than two sessions, hooks
 // installed, usage cached, and five sessions: one waiting on a permission
 // prompt for two hours, one idle with Claude's title, one busy in its own
 // terminal, one idle to the poll whose hooks say a turn began, and one whose
@@ -137,7 +137,7 @@ func TestResponses(t *testing.T) {
 	} {
 		got := n.normalize(t, body)
 		if name == "status" {
-			got = without(t, without(t, got, "tokens"), "transcripts")
+			got = without(t, without(t, without(t, got, "tokens"), "transcripts"), "search")
 		}
 		checkResponse(t, name, got)
 		if name == "board" || name == "status" {

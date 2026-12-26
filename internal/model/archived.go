@@ -104,7 +104,8 @@ func shellQuote(s string) string {
 
 // Archived is the Archived view (GET /v1/views/archived): agents off the
 // board, the most recent to leave first. A search keeps those whose title,
-// folder, goal or done-when holds each of its words.
+// folder, goal or done-when holds each of its words, or one message of one of
+// whose conversations does.
 type Archived struct {
 	View   string `json:"view"`
 	Seq    uint64 `json:"seq"`
@@ -115,4 +116,8 @@ type Archived struct {
 	Total    int     `json:"total"`
 	Matching int     `json:"matching"`
 	Agents   []Agent `json:"agents"`
+	// Said is, by agent id, the best line said by those of Agents that only
+	// what was said matches, and Note why a search may have missed some.
+	Said map[string]SaidLine `json:"said,omitempty"`
+	Note string              `json:"note,omitempty"`
 }

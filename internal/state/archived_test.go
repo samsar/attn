@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // archived returns the Archived view for search, failing the test on error.
 func (f *fixture) archived(search string) model.Archived {
 	f.t.Helper()
-	v, err := f.Archived(search)
+	v, err := f.Archived(search, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestCleanSearch(t *testing.T) {
 		{"runes, not bytes", strings.Repeat("é", 250), strings.Repeat("é", maxSearchRunes)},
 	}
 	for _, tt := range tests {
-		if got := cleanSearch(tt.search); got != tt.want {
+		if got := CleanSearch(tt.search); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}
@@ -349,5 +350,66 @@ func TestArchivedHoldsTheMostRecent(t *testing.T) {
 	// Matches folders p17 and p170 to p179.
 	if v := f.archived("test/p17"); v.Matching != 11 || len(v.Agents) != 11 || v.Agents[0].Title != "agent 179" {
 		t.Errorf("matching %d, first %q", v.Matching, v.Agents[0].Title)
+	}
+}
+
+// What was said finds an agent by any of its conversations, over them all, with
+// the best line of those its card doesn't match, one row each and in Archived's
+// order.
+func TestArchivedFindsWhatWasSaid(t *testing.T) {
+	f := newFixture(t)
+	runs := func(names ...string) []node.Run {
+		out := make([]node.Run, len(names))
+		for i, n := range names {
+			out[i] = run(n, model.ActivityNeedsYou, model.BecauseTurnDone)
+		}
+		return out
+	}
+	f.Apply(snapshot(runs("a", "b", "c", "d")...), t0)
+	cleared := run("a", model.ActivityNeedsYou, model.BecauseTurnDone)
+	cleared.Conversation.SessionID = "session-a-2"
+	f.Apply(snapshot(append(runs("b", "c", "d"), cleared)...), t0.Add(time.Minute))
+	for i, n := range []string{"a", "b", "c"} {
+		f.act(n, model.ActionDone, model.ActionRequest{}, t0.Add(time.Duration(i+2)*time.Minute))
+	}
+	said := func(session string, score float64) (string, Said) {
+		return session, Said{Score: score, Line: func() model.SaidLine { return model.SaidLine{Session: session, Line: "said in " + session} }}
+	}
+	hits := map[string]Said{}
+	for session, score := range map[string]float64{"session-a": -3, "session-a-2": -1, "session-b": -2, "session-d": -9, "nobody's": -9} {
+		s, h := said(session, score)
+		hits[s] = h
+	}
+	v, err := f.Archived("title b", hits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(v.Agents))
+	for _, a := range v.Agents {
+		got = append(got, a.ID)
+	}
+	if want := ids("b", "a"); !slices.Equal(got, want) || v.Matching != 2 || v.Total != 3 {
+		t.Errorf("found %v, %d of %d; want %v", got, v.Matching, v.Total, want)
+	}
+	if want := (map[string]model.SaidLine{AgentID("local", "a"): {Session: "session-a", Line: "said in session-a"}}); !reflect.DeepEqual(v.Said, want) {
+		t.Errorf("said %+v, want %+v", v.Said, want)
+	}
+	if v := f.archived(""); v.Said != nil || v.Matching != 3 {
+		t.Errorf("without a search: %+v", v)
+	}
+	// Of equals the last said, each time; and a line is made with the state
+	// free, as a long message's takes a while.
+	equal := map[string]Said{}
+	for i, session := range []string{"session-a", "session-a-2"} {
+		equal[session] = Said{Score: -1, At: t0.Add(time.Duration(i) * time.Minute), Line: func() model.SaidLine {
+			f.archived("")
+			return model.SaidLine{Session: session}
+		}}
+	}
+	for range 20 {
+		v, err := f.Archived("nothing titled so", equal)
+		if err != nil || v.Said[AgentID("local", "a")].Session != "session-a-2" {
+			t.Fatalf("of two equals: %+v, %v", v.Said, err)
+		}
 	}
 }

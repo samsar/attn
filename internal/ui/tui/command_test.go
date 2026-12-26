@@ -131,7 +131,7 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 		"action Done D", "action Drop X", "action Edit card e", "action Move into attn", "action New agent N", "action Add a host", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗", "action Open it beside the board (only for agents attn started)",
 		"action Resume (not while it needs you)",
 		"VIEWS",
-		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
+		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?",
 		"AGENTS",
 		"agent M5 weekly digest needs you", "agent token refresh, safely needs you", "agent nightly import needs you", "agent design attn needs you",
 		"agent git-repos-q6 needs you", "agent ingest pipeline perf running", "agent bump protos in 4 repos running", "agent ~ running",
@@ -174,7 +174,7 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 func TestPaletteOffersFromEachView(t *testing.T) {
 	archived, _ := archivedModel(t, 120, 32)
 	got := offered(press(t, archived, ":"))
-	for _, want := range []string{"view Board 1", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
+	for _, want := range []string{"view Board 1", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Overview d", "view Transcript t", "view Keys ?", "action Go to its iTerm2 tab ↗ ⏎"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("from Archived: no %q in %q", want, got)
 		}
@@ -269,18 +269,18 @@ func TestPaletteListsEveryKindFromEachView(t *testing.T) {
 			"ACTIONS": {"action Go to its iTerm2 tab ↗ ⏎", "action Shell beside the board s", "action Park p", "action Waiting on… w",
 				"action Resume u", "action Drop X", "action Edit card e", "action New agent", "action Add a host", "action Chief of staff", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗", "action Open it beside the board (only for agents attn started)",
 				"action Done (not while it is done)", "action Move into attn (you archived it: u brings it back first)"},
-			"VIEWS":  {"view Board 1", "view Agents 2", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS":  {"view Board 1", "view Agents 2", "view Hosts 3", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 			"THEMES": themes,
 		}},
 		{"the agent's Transcript", press(t, open, "2"), all, map[string][]string{
-			"VIEWS": {"view Board q", "view Agents", "view Archived", "view Hosts", "view Chief", "view Memory", "view Overview 1", "view Conversations 3", "view Events 4", "view Background 5", "view Keys ?"},
+			"VIEWS": {"view Board q", "view Agents", "view Archived", "view Hosts", "view Chief", "view Memory", "view Search conversations…", "view Overview 1", "view Conversations 3", "view Events 4", "view Background 5", "view Keys ?"},
 		}},
 		{"the keys", press(t, board, "?"), all, map[string][]string{
-			"VIEWS": {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
+			"VIEWS": {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Overview d", "view Transcript t", "view Conversations", "view Events", "view Background", "view Keys ?"},
 		}},
 		{"an empty board", boardModel(t, empty(t), 120, 32), all, map[string][]string{
 			"ACTIONS":     {"action New agent N", "action Add a host", "action Chief of staff ~", "action New chief desk", "action Show less ctrl+z", "action Star attn on GitHub ↗"},
-			"VIEWS":       {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?"},
+			"VIEWS":       {"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Keys ?"},
 			"AGENTS":      {"… type to search Archived"},
 			"MOUSE":       {"setting Mouse: wheel in use", "setting Mouse: on", "setting Mouse: off"},
 			"STATUS LINE": {"setting Status line: on in use", "setting Status line: board", "setting Status line: off"},
@@ -347,7 +347,7 @@ func TestPaletteListIsBounded(t *testing.T) {
 	if len(agents) != maxListedAgents+1 || agents[maxListedAgents] != "… +480 more, type to search them and Archived" {
 		t.Errorf("%d agents' lines, the last %q", len(agents), agents[len(agents)-1])
 	}
-	if n := len(m.command.lines); n > 63 {
+	if n := len(m.command.lines); n > 64 {
 		t.Errorf("%d lines before typing", n)
 	}
 	m = typePalette(t, m, "take")
@@ -508,7 +508,7 @@ func TestPaletteListsWhatLeftDimmed(t *testing.T) {
 		t.Errorf("actions:\n %q\nwant\n %q", got, want)
 	}
 	want = []string{
-		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
+		"view Agents 2", "view Archived a", "view Hosts 3", "view Chief 4", "view Memory 5", "view Search conversations… 6", "view Keys ?", "view Overview " + left, "view Transcript " + left, "view Conversations " + left, "view Events " + left,
 		"view Background " + left,
 	}
 	if got := listed(m, "VIEWS"); !slices.Equal(got, want) {
@@ -601,6 +601,32 @@ func TestPaletteFindsArchivedAgents(t *testing.T) {
 	m = settle(t, m, cmd)
 	if a, ok := m.openAgentNow(); !ok || a.ID != "a-00000000000c" || m.open.tab != tabOverview || m.archived.open {
 		t.Errorf("opened %q on %d", a.ID, m.open.tab)
+	}
+}
+
+// An Archived agent the daemon finds by more than the palette shows of it, what
+// was said (its line shown) or its goal, is a row for those words, after the
+// rows that hold them, and for no others.
+func TestPaletteFindsWhatWasSaid(t *testing.T) {
+	m, api := apiModel(t, cardFixture(t), 120, 32)
+	api.archived = archivedAgents()
+	api.archived[1].Goal = "count the protos"
+	api.saidFor, api.said = "protos", map[string]model.SaidLine{"a-00000000000d": saidAt("s", "", "1.0", model.RecordText, "the protos have no field for it")}
+	m = typePalette(t, press(t, m, ":"), "protos")
+	want := []string{"agent bump protos in 4 repos running", "archived bump protos in every downstream repo dropped",
+		"archived meters: each card's context done", "archived nightly import of the bookmark archive ended"}
+	if got := paletteRows(m); !slices.Equal(got, want) {
+		t.Fatalf("rows %q, want %q", got, want)
+	}
+	if !strings.Contains(ansi.Strip(m.paletteBox()), "curio · the protos h…") {
+		t.Errorf("the line said isn't shown:\n%s", ansi.Strip(m.paletteBox()))
+	}
+	at := switchBy(t, m, "down", "down", "down", "enter")
+	if a, _ := at.openAgentNow(); a.ID != "a-00000000000d" || at.open.tab != tabOverview {
+		t.Errorf("Enter opened %q on %d", a.ID, at.open.tab)
+	}
+	if got := paletteRows(press(t, m, "x")); len(got) != 0 {
+		t.Errorf("for other words: %q", got)
 	}
 }
 
@@ -967,7 +993,7 @@ func TestPaletteMovesOverHeadings(t *testing.T) {
 		}
 	}
 	box := ansi.Strip(m.paletteBox())
-	if !strings.Contains(box, " THEMES ") || !strings.Contains(box, "▲ 38 more") || !strings.Contains(box, "▼ 5 more") {
+	if !strings.Contains(box, " THEMES ") || !strings.Contains(box, "▲ 39 more") || !strings.Contains(box, "▼ 5 more") {
 		t.Errorf("on the first theme:\n%s", box)
 	}
 
@@ -1417,7 +1443,7 @@ func manyAgents(t *testing.T, n, archived int) Model {
 	}
 	m := press(t, boardModel(t, f, 200, 50), ":")
 	for i := range archived {
-		m.command.archived = append(m.command.archived, model.Agent{
+		m.command.archived.Agents = append(m.command.archived.Agents, model.Agent{
 			ID: fmt.Sprintf("a-%012x", n+i), Title: fmt.Sprintf("archived %s %s, take %d", words[i%13], words[(i/13)%13], i), Folder: "old-repo",
 			Display: model.DisplayFor(model.StateDone, ""),
 		})

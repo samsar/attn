@@ -65,6 +65,7 @@ One daemon per attn home (`~/.attn`, or `ATTN_HOME`). Any client that finds none
 - **Upgrades.** A client that finds the daemon running an older build of itself, with a schema it can open, stops it and starts itself. The daemon never restarts itself.
 - **Shutdown.** On SIGTERM it closes watch streams with a retry hint and stops; attn's tmux, and every hosted agent, keep running.
 - **Maintenance.** Hourly, it rolls closed days up for the stats, prunes events older than 30 days, and copies the transcripts Claude is about to delete (`internal/transcripts`). Daily, it backs `attn.db` up with `VACUUM INTO`.
+- **The search index** (`internal/search`). Every 2 seconds it reads what was added to Claude's transcripts, and attn's copies of those deleted, into `search.db`, a SQLite FTS5 index apart from `attn.db`. Nothing waits on it: a daemon starts, and Archived answers, without one.
 
 The daemon holds the control plane (the API server and the state) and the node. Everything a client sees comes through the API.
 
@@ -167,12 +168,13 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | Routes | What they do |
 |---|---|
 | `GET /v1/views/board`, `/v1/views/archived` | the board's columns in attention order; agents off the board |
-| `GET /v1/agents`, `/v1/agents/{id}` and its `/process`, `/transcript`, `/conversations`, `/events`, `/work`, `/facts` | every agent; one agent and what its view shows |
+| `GET /v1/agents`, `/v1/agents/{id}` and its `/process`, `/transcript`, `/transcript/matches`, `/conversations`, `/events`, `/work`, `/facts` | every agent; one agent and what its view shows; where its transcript holds the words searched for |
 | `GET`, `PATCH /v1/agents/{id}/card` | the card, compare-and-set (`If-Match`) |
 | `POST /v1/agents/{id}/actions/{action}`, `GET /v1/actions` | status and read actions; the registry |
 | `POST /v1/runs`, `/v1/agents/{id}/replies`, `/restart`, `/move`, `/v1/restarts`; `GET /v1/operations/{id}` | starting, typing, restarting and moving, as operations |
 | `GET`, `POST /v1/chief`, `GET /v1/chief/errands` | the chief's desk, its earlier desks and its errands |
 | `GET /v1/memory`, `/v1/memory/wake`, `/v1/memory/notes`, `/v1/memory/zoom`; `POST /v1/memory/notes`, `/v1/memory/forget` | the chief's memory |
+| `GET /v1/conversations/{session}/transcript` and its `/matches` | the same of a conversation no agent had, which the search index knows |
 | `GET /v1/watch` | server-sent change notices; clients refetch, and an old `since` gets `reset` |
 | `GET /v1/changes` | what changed on every agent since an event or a time |
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
@@ -219,6 +221,7 @@ internal/docs                    the public docs and every command's help, embed
 internal/executable              which file a binary runs, so clients tell builds apart
 internal/gitcommit               the commits a shell command line makes, from the line alone
 internal/harness                 the harness interface: its core, its optional parts, the shared hook vocabulary
+internal/harness/harnesstest     test support: what every harness promises, checked in each adapter's tests
 internal/home                    ATTN_HOME's layout and marker
 internal/hook                    the hook spool, written by attn hook and read by the node
 internal/hookfile                editing Claude's settings.json, or another harness's file of its shape, as text: attn's hooks in and out
@@ -239,6 +242,8 @@ internal/platform                OS specifics behind build tags: the process tab
 internal/procutil                subprocesses with a timeout, capped output and a process-group kill
 internal/runtime/tmux            attn's own tmux server: its config, starting, listing, attaching, typing, respawning
 internal/safefile                replacing a file someone else edits too, atomically
+internal/search                  the index of what was said in conversations: built, kept up to date, searched
+internal/search/searchtest       test support: an index over made-up conversations
 internal/shellenv                your login shell's environment, for agents attn resumes
 internal/state                   the control plane's state: agents, intent and activity, attention order, operations, cards
 internal/statement               the check that sql runs one SELECT or WITH
@@ -258,6 +263,7 @@ internal/tokens                  the daemon's token reader, for the stats
 internal/transcripts             attn's copies of the transcripts Claude deletes: made, capped, read, put back
 internal/ui/tui                  the board
 internal/version                 the build's identity, set by the Makefile
+internal/words                   what a search matches, one rule for the index, a transcript's search and the words marked
 ```
 
 ## Not built yet

@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────────────────────────────────────────────────────────────────── 
+  /lexer · 1 of 6 · 2 in tool calls                                               agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                              paused · F follows 
+                                                                                                                        
+                                                                                                                        
+ ▌  › Why does the lexer read two commas as one?                                                                        
+ ▌    Look before you change anything.                                                                                  
+                                                                                                                        
+   ⏺ I'll look at how it reads a separator.                                                                             
+                                                                                                                        
+   ⏺ The lexer skips every separator it meets, and lexers don't count them. That is the bug.                            
+                                                                                                                        
+   ⏺ Bash(git status --short)                                                                                           
+     ⎿   M widget/parser.go                                                                                             
+          … +3 lines                                                                                                    
+                                                                                                                        
+   ⏺ Now the tests.                                                                                                     
+                                                                                                                        
+   ⏺ Bash(go test ./widget/... -v)                                                                                      
+     ⎿  ok   widget/case001  0.01s                                                                                      
+          … +119 lines                                                                                                  
+                                                                                                                        
+    › One fails. What is the plan?                                                                                      
+                                                                                                                        
+   ⏺ 1. a step of the plan, which says what to change and how to tell that it worked.                                   
+     2. a step of the plan, which says what to change and how to tell that it worked.                                   
+     3. a step of the plan, which says what to change and how to tell that it worked.                                   
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  n N  next · previous match   /  edit   esc  clear   F  follow   t  timestamps   e  edit card        ctrl+z  show less 

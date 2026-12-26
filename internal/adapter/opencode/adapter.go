@@ -55,6 +55,7 @@ var (
 	_ harness.Reported    = (*Adapter)(nil)
 	_ harness.Served      = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Finds       = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Connected   = (*Adapter)(nil)
 	_ harness.InLogin     = (*Adapter)(nil)

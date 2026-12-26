@@ -13,7 +13,9 @@ import (
 // The Archived view (docs/ui.md) lists agents off the board, most recently
 // archived first, one level in from the board: a opens it, Esc returns, and
 // d opens an agent one level further. / searches as you type over titles,
-// folders, goals and done-whens (the daemon matches). u restores the
+// folders, goals, done-whens and what was said in the agents' conversations
+// (the daemon matches): t on an agent found by what was said opens its
+// transcript at the message. u restores the
 // selected agent: the daemon resumes it while its process lives; otherwise
 // picking it up is left to you.
 
@@ -138,10 +140,14 @@ func (m Model) onArchivedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.archived.search.start()
 		return m, nil
 	case keys.Details, keys.Transcript:
-		if a, ok := m.archivedSelected(); ok {
-			return m.openAgent(a, tabOpened(name))
+		a, ok := m.archivedSelected()
+		if !ok {
+			return m, nil
 		}
-		return m, nil
+		if said, ok := m.archived.list.Said[a.ID]; ok && name == keys.Transcript {
+			return m.openAgentAt(a, tabTranscript, &said, m.archived.list.Search)
+		}
+		return m.openAgent(a, tabOpened(name))
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		_, h := m.bodySize()
 		m.archivedTable().move(&m.archived.table, name, h)
@@ -188,6 +194,11 @@ func cleanArchived(v model.Archived) model.Archived {
 	for i, a := range v.Agents {
 		agents[i] = cleanAgent(a)
 	}
-	v.Agents = agents
+	v.Agents, v.Note = agents, clean(v.Note)
+	said := make(map[string]model.SaidLine, len(v.Said))
+	for id, s := range v.Said {
+		said[id] = cleanSaid(s)
+	}
+	v.Said = said
 	return v
 }

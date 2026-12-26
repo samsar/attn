@@ -222,12 +222,13 @@ func parseCursor(s string) (cursor, error) {
 }
 
 // reading is one read's result: records oldest first, updates to earlier
-// records, the cursors around them, and whether the cursor no longer fits
-// the session (reset) or the session is unknown (missing).
+// records, the cursors around them, and whether others follow already (more),
+// the cursor no longer fits the session (reset) or the session is unknown
+// (missing).
 type reading struct {
-	records, updates []model.Record
-	start, end       string
-	reset, missing   bool
+	records, updates     []model.Record
+	start, end           string
+	more, reset, missing bool
 }
 
 // budget is what is left of pageBudget.
@@ -251,16 +252,17 @@ func (b *budget) spend(r model.Record) bool {
 // a session under it.
 func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	out := model.Transcript{SessionID: q.SessionID, Item: q.Item, Records: []model.Record{}}
-	if q.Before != "" && q.After != "" {
-		return out, fmt.Errorf("%w: before and after both given", node.ErrBadCursor)
-	}
 	var from cursor
 	var err error
-	switch {
+	switch given := []string{q.Before, q.After, q.At}; {
+	case len(slices.DeleteFunc(given, func(s string) bool { return s == "" })) > 1:
+		return out, fmt.Errorf("%w: only one of before, after and at may be given", node.ErrBadCursor)
 	case q.Before != "":
 		from, err = parseCursor(q.Before)
 	case q.After != "":
 		from, err = parseCursor(q.After)
+	case q.At != "":
+		from, err = recordPlace(q.At)
 	}
 	if err != nil {
 		return out, err
@@ -288,6 +290,8 @@ func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Trans
 		r, err = a.follow(ctx, q.SessionID, q.Item, from, limit, wait)
 	case q.Before != "":
 		r, err = a.page(ctx, q.SessionID, q.Item, &from, limit)
+	case q.At != "":
+		r, err = a.around(ctx, q.SessionID, q.Item, from, limit)
 	default:
 		r, err = a.page(ctx, q.SessionID, q.Item, nil, limit)
 	}
@@ -302,7 +306,7 @@ func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Trans
 	if r.records != nil {
 		out.Records = r.records
 	}
-	out.Updates, out.Start, out.End, out.Reset = r.updates, r.start, r.end, r.reset
+	out.Updates, out.Start, out.End, out.More, out.Reset = r.updates, r.start, r.end, r.more, r.reset
 	return out, nil
 }
 
@@ -393,22 +397,25 @@ func (l *look) messages(seq int64, n int, back bool) ([]message, error) {
 	if back {
 		q = queryBefore
 	}
-	return l.read(q, []any{l.id, seq, n})
+	return l.read(q, []any{l.id, seq, n}, false)
 }
 
 // updated is the messages up to seq changed at or after since, oldest
 // first, with their parts. It reads up to messageBatch+1, so getting that
 // many means there are more than one read takes.
 func (l *look) updated(seq, since int64) ([]message, error) {
-	return l.read(l.stmt(queryUpdated), []any{l.id, seq, since, messageBatch + 1})
+	return l.read(l.stmt(queryUpdated), []any{l.id, seq, since, messageBatch + 1}, false)
 }
 
 // read runs message statement q, then reads the parts of the responses it
-// returned.
-func (l *look) read(q string, args []any) ([]message, error) {
+// returned, each as far as a record shows it, or, for a search, whole.
+func (l *look) read(q string, args []any, whole bool) ([]message, error) {
 	var out []message
-	err := l.r.each(l.ctx, l.tx, q, append(messageArgs(), args...), func(rows *sql.Rows) error {
+	err := l.r.each(l.ctx, l.tx, q, append(messageArgs(whole), args...), func(rows *sql.Rows) error {
 		m, err := scanMessage(rows)
+		if whole {
+			m.cut()
+		}
 		out = append(out, m)
 		return err
 	})
@@ -423,8 +430,11 @@ func (l *look) read(q string, args []any) ([]message, error) {
 	for i, m := range out {
 		at[m.seq] = i
 	}
-	err = l.r.each(l.ctx, l.tx, l.stmt(queryParts), append([]any{l.id, lo, hi}, partArgs()...), func(rows *sql.Rows) error {
+	err = l.r.each(l.ctx, l.tx, l.stmt(queryParts), append([]any{l.id, lo, hi}, partArgs(whole)...), func(rows *sql.Rows) error {
 		seq, p, err := scanPart(rows)
+		if whole {
+			p.cut()
+		}
 		if i, ok := at[seq]; ok && err == nil {
 			out[i].parts = append(out[i].parts, p)
 		}
@@ -455,6 +465,48 @@ func (a *Adapter) page(ctx context.Context, session, item string, c *cursor, lim
 		}
 		r, err = l.back(cursor{}, limit, true)
 		r.reset = c != nil
+		return err
+	})
+	return r, err
+}
+
+// recordPlace is the place before the record with this id (records.id).
+func recordPlace(id string) (cursor, error) {
+	seq, slot, ok := strings.Cut(id, ".")
+	s, serr := strconv.ParseInt(seq, 10, 64)
+	n, nerr := strconv.Atoi(slot)
+	if !ok || serr != nil || nerr != nil || s < 0 || n < 0 {
+		return cursor{}, fmt.Errorf("%w: %q is no record's id", node.ErrBadCursor, id)
+	}
+	return cursor{seq: s, slot: n}, nil
+}
+
+// around is up to limit records on both sides of the record at c, or the end's,
+// reset, when the session has none there.
+func (a *Adapter) around(ctx context.Context, session, item string, c cursor, limit int) (reading, error) {
+	var r reading
+	err := a.within(ctx, func(tx *sql.Tx) error {
+		r = reading{}
+		l, found, err := a.lookAt(ctx, tx, session, item)
+		if err != nil || !found {
+			r.missing = !found
+			return err
+		}
+		next := cursor{seq: c.seq, slot: c.slot + 1}
+		if ok, err := l.holds(next); err != nil || !ok {
+			if err == nil {
+				r, err = l.back(cursor{}, limit, true)
+				r.reset = true
+			}
+			return err
+		}
+		before, err := l.back(c, max(limit/2, 1), false)
+		if err != nil {
+			return err
+		}
+		left := budget(pageBudget)
+		err = l.onward(c, max(limit-len(before.records), 1), &r, &left)
+		r.records, r.start = slices.Concat(before.records, r.records), before.start
 		return err
 	})
 	return r, err
@@ -616,11 +668,18 @@ func (l *look) forward(c cursor, limit int) (_ reading, whole bool, _ error) {
 	if ok, err := l.changed(c, &r, &left); err != nil || !ok {
 		return reading{}, false, err
 	}
+	err := l.onward(c, limit, &r, &left)
+	return r, true, err
+}
+
+// onward adds to r the settled records after c, up to limit and the budget
+// left, and the cursor after them.
+func (l *look) onward(c cursor, limit int, r *reading, left *budget) error {
 	at := c
 	for seq, scanned := max(c.seq, 0), 0; scanned < scanMessages; {
 		batch, err := l.messages(seq, messageBatch, false)
 		if err != nil {
-			return reading{}, false, err
+			return err
 		}
 		for _, m := range batch {
 			slots := m.slots(l.cwd, l.followed(m))
@@ -629,9 +688,13 @@ func (l *look) forward(c cursor, limit int) (_ reading, whole bool, _ error) {
 				from = c.slot
 			}
 			for i := from; i < len(slots); i++ {
-				if !slots[i].settled || len(r.records) >= limit || left <= 0 {
-					r.end = cursor{seq: m.seq, slot: i, updated: l.maxUpd}.String()
-					return r, true, nil
+				if !slots[i].settled || len(r.records) >= limit || *left <= 0 {
+					end := cursor{seq: m.seq, slot: i, updated: l.maxUpd}
+					if r.more = slots[i].settled; r.more {
+						end.updated-- // or a follow in the last message would wait for a change
+					}
+					r.end = end.String()
+					return nil
 				}
 				if rec := slots[i].rec; rec != nil {
 					left.spend(*rec)
@@ -647,8 +710,8 @@ func (l *look) forward(c cursor, limit int) (_ reading, whole bool, _ error) {
 		seq = batch[len(batch)-1].seq + 1
 	}
 	at.updated = l.maxUpd
-	r.end = at.String()
-	return r, true, nil
+	r.end, r.more = at.String(), l.maxSeq.Valid && at.seq < l.maxSeq.V
+	return nil
 }
 
 // changed adds to r.updates the records before c whose messages changed

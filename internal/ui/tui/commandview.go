@@ -215,7 +215,8 @@ func (m Model) keyHere(name string) string {
 }
 
 // keyView is the view the keys act in, ignoring overlays: the open agent's
-// tab, the chief view, Archived, or the board.
+// tab, a top-level view, a conversation opened from Search, Archived, or the
+// board.
 func (m Model) keyView() model.KeyView {
 	switch {
 	case m.open.id != "":
@@ -228,6 +229,10 @@ func (m Model) keyView() model.KeyView {
 		return model.KeyViewChief
 	case m.hostView.open:
 		return model.KeyViewHosts
+	case m.said.reading():
+		return model.KeyViewTranscript
+	case m.said.open:
+		return model.KeyViewSearch
 	case m.archived.open:
 		return model.KeyViewArchived
 	}

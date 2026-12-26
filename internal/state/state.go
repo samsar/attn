@@ -504,7 +504,7 @@ func (s *State) Timers() <-chan struct{} { return s.timers }
 // only matching agents (by title and folder) with their count, while the
 // board's counts stay whole.
 func (s *State) Board(search string) model.Board {
-	search = cleanSearch(search)
+	search = CleanSearch(search)
 	words := searchWords(search)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -641,6 +641,9 @@ func (s *State) stored(err error, now time.Time) {
 		s.storeErr = firstLine(err.Error())
 	}
 }
+
+// FolderName is what a card calls the folder at cwd.
+func (s *State) FolderName(cwd string) string { return folderOf(cwd, s.opts.HomeDir) }
 
 // folderOf returns how a card names where an agent works: the cwd's last
 // element, ~ for the home directory, ? when Claude didn't say.

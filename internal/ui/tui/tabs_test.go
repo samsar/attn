@@ -555,18 +555,19 @@ func TestTabChips(t *testing.T) {
 func TestTranscriptCutShort(t *testing.T) {
 	m := boardModel(t, cardFixture(t), 120, 32)
 	const marker = "cut short here; the rest is in the session"
-	cut := ansi.Strip(strings.Join(m.recordLines(model.Record{Kind: model.RecordText, Text: "the first part", Cut: true}, 80, false, false), "\n"))
+	lines := func(r model.Record, w int) string { return drawnLines(m.recordLines(r, w, recordLook{})) }
+	cut := lines(model.Record{Kind: model.RecordText, Text: "the first part", Cut: true}, 80)
 	if !strings.Contains(cut, "the first part") || !strings.Contains(cut, marker) {
 		t.Errorf("a cut record:\n%s", cut)
 	}
-	whole := ansi.Strip(strings.Join(m.recordLines(model.Record{Kind: model.RecordText, Text: "all of it"}, 80, false, false), "\n"))
+	whole := lines(model.Record{Kind: model.RecordText, Text: "all of it"}, 80)
 	if strings.Contains(whole, marker) {
 		t.Errorf("a whole record:\n%s", whole)
 	}
 	for _, w := range []int{20, 40} {
-		for _, l := range m.recordLines(model.Record{Kind: model.RecordPrompt, Text: "asked", Cut: true}, w, false, false) {
+		for l := range strings.SplitSeq(lines(model.Record{Kind: model.RecordPrompt, Text: "asked", Cut: true}, w), "\n") {
 			if ansi.StringWidth(l) > w {
-				t.Errorf("at %d cells, %q is wider", w, ansi.Strip(l))
+				t.Errorf("at %d cells, %q is wider", w, l)
 			}
 		}
 	}

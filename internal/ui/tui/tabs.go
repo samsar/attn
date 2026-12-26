@@ -63,6 +63,7 @@ func (m Model) agentKeyView() model.KeyView {
 // showTab shows tab t of the open agent, closing any drilled-in conversation,
 // and reads what it shows.
 func (m Model) showTab(t agentTab) (Model, tea.Cmd) {
+	m.open.transcript.endFind()
 	m.open.drill = transcriptView{}
 	m.open.tab = t
 	return m, m.tabCmd()
@@ -229,10 +230,13 @@ func shortID(session string) string {
 	return session
 }
 
-// onAgentKey handles a key in the agent view: back one level, next or previous
-// agent on the same tab, the tabs, moving, the shown tab's keys, then the keys
-// shared with the board.
+// onAgentKey handles a key in the agent view: the search in a transcript, back
+// one level, next or previous agent on the same tab, the tabs, moving, the shown
+// tab's keys, then the keys shared with the board.
 func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if cmd, ok := m.findKey(msg); ok {
+		return m, cmd
+	}
 	k := msg.String()
 	if k == keys.Esc {
 		return m.agentBack()
@@ -240,6 +244,9 @@ func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	name := m.keys.in(m.agentKeyView(), k)
 	if t, ok := tabFor(name); ok {
 		return m.showTab(t)
+	}
+	if cmd, ok := m.transcriptKey(name); ok {
+		return m, cmd
 	}
 	switch name {
 	case keys.Back:
@@ -254,24 +261,6 @@ func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.showTab((m.open.tab + agentTab(len(tabs)) - 1) % agentTab(len(tabs)))
 	case keys.MoveDown, keys.MoveUp, keys.PageDown, keys.PageUp, keys.First, keys.Last:
 		return m.moveInTab(name)
-	case keys.Timestamps:
-		m.timestamps = !m.timestamps
-		if tv := m.shownTranscript(); tv != nil {
-			m.placeTranscript(tv)
-		}
-		return m, nil
-	case keys.Follow:
-		if tv := m.shownTranscript(); tv != nil {
-			tv.following = true
-			m.placeTranscript(tv)
-		}
-		return m, nil
-	case keys.Expand:
-		if tv := m.shownTranscript(); tv != nil {
-			tv.toggle()
-			m.placeTranscript(tv)
-		}
-		return m, nil
 	case keys.OpenConversation:
 		return m.openConversation()
 	case keys.OpenWork:
@@ -280,6 +269,50 @@ func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.answer(name == keys.AcceptProposal)
 	}
 	return m.onSharedKey(name)
+}
+
+// transcriptKey does what binding name does in the transcript on screen: moving
+// (which reads more of it near an end), searching it, timestamps, following and
+// a tool's whole output; false for any other binding, or with none on screen.
+func (m *Model) transcriptKey(name string) (tea.Cmd, bool) {
+	tv := m.shownTranscript()
+	if tv == nil {
+		return nil, false
+	}
+	switch name {
+	case keys.Search:
+		tv.startFind()
+		return nil, true
+	case keys.NextMatch:
+		return m.stepFound(tv, 1), true
+	case keys.PreviousMatch:
+		return m.stepFound(tv, -1), true
+	case keys.Timestamps:
+		m.timestamps = !m.timestamps
+		m.placeTranscript(tv)
+		return m.pageCmd(), true
+	}
+	tv.find.moved()
+	switch name {
+	case keys.MoveDown:
+		m.scrollTranscript(tv, 1)
+	case keys.MoveUp:
+		m.scrollTranscript(tv, -1)
+	case keys.PageDown:
+		m.pageTranscript(tv, 1)
+	case keys.PageUp:
+		m.pageTranscript(tv, -1)
+	case keys.First:
+		m.transcriptTo(tv, 0)
+	case keys.Last, keys.Follow:
+		return m.goToEnd(tv), true
+	case keys.Expand:
+		tv.toggle()
+		m.placeTranscript(tv)
+	default:
+		return nil, false
+	}
+	return m.pageCmd(), true
 }
 
 // agentBack goes back one level: from a drilled-in item to its tab, else out
@@ -292,28 +325,11 @@ func (m Model) agentBack() (tea.Model, tea.Cmd) {
 	return m, m.closeAgent()
 }
 
-// moveInTab moves within the shown tab by a row, a page, or to either end.
-// Moving up a transcript loads earlier records near the first; moving down
-// the events loads older ones near the last.
+// moveInTab moves within the shown tab, any but a transcript (transcriptKey),
+// by a row, a page, or to either end. Moving down the events loads older ones
+// near the last.
 func (m Model) moveInTab(name string) (tea.Model, tea.Cmd) {
 	_, h := m.tabContentSize()
-	if tv := m.shownTranscript(); tv != nil {
-		switch name {
-		case keys.MoveDown:
-			m.scrollTranscript(tv, 1)
-		case keys.MoveUp:
-			m.scrollTranscript(tv, -1)
-		case keys.PageDown:
-			m.pageTranscript(tv, 1)
-		case keys.PageUp:
-			m.pageTranscript(tv, -1)
-		case keys.First:
-			m.transcriptTo(tv, 0)
-		case keys.Last:
-			m.transcriptTo(tv, len(tv.records)-1)
-		}
-		return m, m.pageBackCmd()
-	}
 	switch m.open.tab {
 	case tabOverview:
 		// The overview scrolls as a selection would over its scrollable lines, a

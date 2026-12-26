@@ -388,6 +388,8 @@ type Status struct {
 	Tokens *TokensStatus `json:"tokens,omitempty"`
 	// Transcripts is absent from a daemon that keeps no transcripts.
 	Transcripts *TranscriptsStatus `json:"transcripts,omitempty"`
+	// Search is absent from a daemon that indexes no conversations.
+	Search *SearchStatus `json:"search,omitempty"`
 	// Clients is the clients heard from in the last hour on another build,
 	// most recent first, such as an attn mcp left on an older build.
 	Clients []ClientBuild `json:"clients,omitempty"`

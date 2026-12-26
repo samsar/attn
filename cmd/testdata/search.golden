@@ -1,0 +1,18 @@
+3 conversations with "refresh", the last spoken in first
+
+fix token refresh race  atlas  2h ago
+  you: refresh it once then
+  claude: The token refresh runs twice.
+  you: why does the refresh race?
+  and 1 more message
+    a-2ca89af23485 · archived
+    attn agent log a-2ca89af23485 --session 00000000-0000-4000-8000-000000000001
+
+Refresh notes  my notes  3d ago
+  you: write up the token refresh
+    cd '/w/my notes'
+    claude --resume 00000000-0000-4000-8000-000000000002
+
+untitled  old  40d ago
+  you: an old refresh
+    Claude deleted this transcript, and attn kept no copy · these prompts and replies are all there is · it can't be resumed

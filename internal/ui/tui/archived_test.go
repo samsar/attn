@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -956,6 +957,91 @@ func TestArchivedSearchFindsTheCard(t *testing.T) {
 	}
 }
 
+// saidArchived is Archived at w×h on carded agents, searched for "comma",
+// which one agent's goal has and two others' conversations: "bump protos" in
+// the one it was last in, "nightly 导入" in one before.
+func saidArchived(t *testing.T, w, h int) (Model, *fakeAPI) {
+	t.Helper()
+	agents := carded()
+	agents[0].Goal = "a comma after every field"
+	m, api := archivedModelOf(t, agents, w, h)
+	current, earlier := agents[2], agents[3]
+	api.saidFor, api.said = "comma", map[string]model.SaidLine{
+		current.ID: saidAt(current.SessionID, "", "300.0", model.RecordPrompt, "…the generated files put a comma after the last field, which protoc 28 refuses"),
+		earlier.ID: saidAt(sessionB, "", "400.0", model.RecordText, "each row ends in a comma, so the importer reads one column too many"),
+	}
+	api.conversations = map[string]model.Conversations{earlier.ID: conversations(earlier.ID)}
+	api.transcripts = map[string][]model.Record{transcriptKey(current.ID, ""): transcriptRecords(), transcriptKey(earlier.ID, sessionB): transcriptRecords()[:4]}
+	return switchBy(t, typeText(t, press(t, m, "/"), "comma"), "enter"), api
+}
+
+// / finds an agent by what was said in its conversations too, in its place
+// among the rest. While one was found by that alone, SAID shows the line found,
+// the words marked, in place of GOAL and DONE WHEN, which come back with a
+// search that finds none so.
+func TestArchivedSearchFindsWhatWasSaid(t *testing.T) {
+	m, api := saidArchived(t, 200, 50)
+	if got := archivedTitles(m); !slices.Equal(got, []string{"fix login", "bump protos", "nightly 导入"}) {
+		t.Errorf("found %q", got)
+	}
+	header := strings.Join(strings.Fields(strings.Trim(archivedHeader(t, m), " │")), " ")
+	if screen := stripped(m); header != "TITLE HOW IT LEFT FOLDER SAID LEFT" || !strings.Contains(screen, "archived (3 of 5)") ||
+		!strings.Contains(screen, "…the generated files put a comma after") || strings.Contains(screen, "a comma after every field") {
+		t.Errorf("the columns %q\n%s", header, screen)
+	}
+	if s := styleAt(t, m, "comma after"); !sameColor(s.Fg, m.pal.accent) {
+		t.Errorf("the word isn't marked: %v", s.Fg)
+	}
+	if m = switchBy(t, m, "esc"); !strings.Contains(archivedHeader(t, m), goalLabel) || strings.Contains(archivedHeader(t, m), saidLabel) {
+		t.Errorf("with no search: %q", archivedHeader(t, m))
+	}
+	m = typeText(t, press(t, m, "/"), "after every")
+	if !strings.Contains(archivedHeader(t, m), goalLabel) || len(api.searches) == 0 {
+		t.Errorf("found by a goal: %q", archivedHeader(t, m))
+	}
+}
+
+// t on an agent found by what was said opens its transcript at the message, in
+// the conversation that holds it; Enter, d and t on the others do as ever.
+func TestArchivedOpensWhereItWasSaid(t *testing.T) {
+	m, api := saidArchived(t, 120, 32)
+	open := func(keys ...string) Model { return switchBy(t, m, keys...) }
+	at := open("j", "t")
+	if r, _ := at.open.transcript.selected(); at.open.tab != tabTranscript || at.open.drilled() || r.ID != "300.0" || at.open.transcript.following {
+		t.Errorf("t: tab %d, on %q", at.open.tab, r.ID)
+	}
+	if back := switchBy(t, at, "esc"); !back.archived.open || back.archived.search.words() != "comma" || back.archived.table.row != 1 {
+		t.Errorf("Esc: %q, row %d", back.archived.search.words(), back.archived.table.row)
+	}
+	at = open("j", "j", "t")
+	if r, _ := at.open.drill.selected(); at.open.drill.session != sessionB || r.ID != "400.0" || !strings.HasPrefix(ruleWords(at), "board › archived › agent › conversation 4c1e2f3a") {
+		t.Errorf("t on an earlier conversation: %+v, the rule %q", at.open.drill, ruleWords(at))
+	}
+	asked := len(api.transcriptQueries)
+	if at = open("j", "d"); at.open.tab != tabOverview || at.open.drilled() {
+		t.Errorf("d: tab %d", at.open.tab)
+	}
+	if at = open("t"); at.open.tab != tabTranscript || at.open.transcript.at.record != "" || at.open.transcript.find.search.on() || api.transcriptQueries[asked].At != "" {
+		t.Errorf("t on one found by its goal: at %q, %+v", at.open.transcript.at.record, at.open.transcript.find)
+	}
+}
+
+// What a search of Archived couldn't read is said under the rows, or under that
+// nothing matches; nothing is said without a search.
+func TestArchivedSaysWhatItDidNotSearch(t *testing.T) {
+	const note = "conversations aren't searched: config.yaml says search: off"
+	for _, words := range []string{"token", "zebra"} {
+		m, api := archivedModel(t, 120, 32)
+		api.archivedNote = model.SearchNote(model.SearchTurnedOff, "")
+		if m = typeText(t, press(t, m, "/"), words); !strings.Contains(stripped(m), note) {
+			t.Errorf("%q lacks the note:\n%s", words, stripped(m))
+		}
+		if m = switchBy(t, m, "enter", "esc"); strings.Contains(stripped(m), note) {
+			t.Errorf("said without a search:\n%s", stripped(m))
+		}
+	}
+}
+
 // Scroll positions clamp when the window grows: the agent view scrolls back
 // at once with k; the keys follow their selection
 // (TestHelpScrollsWithTheSelection).
@@ -1011,7 +1097,7 @@ func TestArchivedNeverCutsACommand(t *testing.T) {
 // The Archived view's frames: the list wide and narrow; short titles on a
 // wide screen; goals and done-whens at 200 columns, the goal alone at 120,
 // neither at 80, and beside long titles; processes attn ended that haven't
-// exited; a search being typed; pick-up; an agent opened from it.
+// exited; a search being typed; what was said; pick-up; an agent opened from it.
 func TestArchivedGolden(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -1043,6 +1129,16 @@ func TestArchivedGolden(t *testing.T) {
 				m = settle(t, m, cmd)
 			}
 			golden(t, tc.name, m)
+		})
+	}
+	for _, size := range [][2]int{{60, 24}, {80, 24}, {120, 32}, {160, 40}, {200, 50}} {
+		name := fmt.Sprintf("archived_said_%dx%d", size[0], size[1])
+		t.Run(name, func(t *testing.T) {
+			m, api := saidArchived(t, size[0], size[1])
+			api.archivedNote = model.SearchNote(model.SearchBuilding, "")
+			m = settle(t, m, m.fetchCmd())
+			golden(t, name, m)
+			fitsTheWindow(t, m)
 		})
 	}
 	t.Run("agent_from_archived_120x32", func(t *testing.T) {

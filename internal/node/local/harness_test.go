@@ -87,6 +87,9 @@ func TestAHarnessWithTheCoreAlone(t *testing.T) {
 		if err != nil || !tr.Missing {
 			t.Errorf("Transcript = %+v, %v; want it missing", tr, err)
 		}
+		if _, err := n.Search(t.Context(), node.SearchQuery{Harness: "bare", SessionID: "s1", Search: "zebra"}); !errors.Is(err, node.ErrNotSearched) {
+			t.Errorf("Search = %v, want ErrNotSearched", err)
+		}
 		w, err := n.Work(t.Context(), node.WorkQuery{Harness: "bare", SessionID: "s1"})
 		if err != nil || !w.Missing {
 			t.Errorf("Work = %+v, %v; want it missing", w, err)
@@ -113,6 +116,9 @@ func TestAHarnessTheNodeDoesntRun(t *testing.T) {
 		}
 		if _, err := n.Transcript(t.Context(), node.TranscriptQuery{Harness: id, SessionID: "s1"}); !errors.Is(err, node.ErrNoHarness) {
 			t.Errorf("Transcript of %q = %v, want ErrNoHarness", id, err)
+		}
+		if _, err := n.Search(t.Context(), node.SearchQuery{Harness: id, SessionID: "s1", Search: "zebra"}); !errors.Is(err, node.ErrNoHarness) {
+			t.Errorf("Search of %q = %v, want ErrNoHarness", id, err)
 		}
 		if _, err := n.Work(t.Context(), node.WorkQuery{Harness: id, SessionID: "s1"}); !errors.Is(err, node.ErrNoHarness) {
 			t.Errorf("Work of %q = %v, want ErrNoHarness", id, err)

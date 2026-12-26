@@ -25,6 +25,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/terminal"
+	wordrule "github.com/samsar/attn/internal/words"
 )
 
 // testNow is the clock every test renders at.
@@ -78,8 +79,18 @@ type fakeAPI struct {
 	forgets  []model.ForgetRequest
 	// archived is the agents off the board, which Archived narrows by search,
 	// each search recorded; boardSearches are the board's.
-	archived      []model.Agent
-	searches      []string
+	archived []model.Agent
+	searches []string
+	// said is, by archived agent, the line that only what was said matches for
+	// the words saidFor, and archivedNote what Archived's search may have
+	// missed. found is what Search answers for the words found.Search, none for
+	// others, foundErr failing it, and saidSearches the words it was asked.
+	said          map[string]model.SaidLine
+	saidFor       string
+	archivedNote  string
+	found         model.Found
+	foundErr      error
+	saidSearches  []string
 	boardSearches []string
 	fetches       int
 	acts          []act
@@ -132,14 +143,24 @@ type fakeAPI struct {
 	transcripts map[string][]model.Record
 	// copied holds, by transcript, when attn copied and Claude deleted those
 	// read from attn's copy; standing is how every agent's transcript stands.
-	copied            map[string]model.Transcript
+	copied map[string]model.Transcript
+	// indexed says of a transcript that the search index alone has it.
+	indexed           map[string]bool
 	standing          *model.AgentTranscript
 	updates           map[string][]model.Record
 	transcriptQueries []model.TranscriptQuery
 	transcriptErr     error
-	conversations     map[string]model.Conversations
-	events            map[string][]model.AgentEvent
-	eventReads        []int64
+	// long is what records hold whole, by record id, where they show only the
+	// beginning of it; matchQueries records the searches of transcripts, and
+	// matchesErr fails them. late has a search run out of time after so many
+	// records.
+	long          map[string]wordrule.Part
+	matchQueries  []model.MatchQuery
+	matchesErr    error
+	late          int
+	conversations map[string]model.Conversations
+	events        map[string][]model.AgentEvent
+	eventReads    []int64
 	// work is each agent's background work, by id; workReads counts reads.
 	work      map[string]model.Work
 	workReads int
@@ -395,11 +416,67 @@ func (f *fakeAPI) Transcript(_ context.Context, id string, q model.TranscriptQue
 	if q.Item != "" {
 		key = itemKey(id, q.Item)
 	}
+	return f.window(key, id, q), nil
+}
+
+// ConversationTranscript is Transcript of a conversation no agent had, kept
+// under the agent "".
+func (f *fakeAPI) ConversationTranscript(ctx context.Context, session string, q model.TranscriptQuery) (model.Transcript, error) {
+	q.Session = session
+	return f.Transcript(ctx, "", q)
+}
+
+// Matches is the records set for id's session that hold q's words, from the
+// one q.After counts, with what long has of them.
+func (f *fakeAPI) Matches(ctx context.Context, id string, q model.MatchQuery) (model.Matches, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return model.Matches{}, err
+	}
+	f.matchQueries = append(f.matchQueries, q)
+	if f.matchesErr != nil {
+		return model.Matches{}, f.matchesErr
+	}
+	key := transcriptKey(id, q.Session)
+	if q.Item != "" {
+		key = itemKey(id, q.Item)
+	}
+	records, ok := f.transcripts[key]
+	from, _ := strconv.Atoi(cmp.Or(q.After, "0"))
+	to := len(records)
+	if f.late > 0 {
+		to = min(from+f.late, to)
+	}
+	out := model.Matches{Agent: id, SessionID: q.Session, Item: q.Item, Matches: []model.Match{}, End: strconv.Itoa(to), More: to < len(records), Missing: !ok, Indexed: f.indexed[key]}
+	query := wordrule.Parse(q.Search)
+	for _, r := range records[from:to] {
+		shown, long := query.Shown(r), f.long[r.ID]
+		if !query.All(shown | query.Held(long.Text)) {
+			continue
+		}
+		out.Total++
+		if r.Tool != nil {
+			out.InTools++
+		}
+		out.Matches = append(out.Matches, model.Match{Record: r.ID, Tool: r.Tool != nil, Past: query.Past(shown, long)})
+	}
+	return out, nil
+}
+
+// ConversationMatches is Matches in a conversation no agent had.
+func (f *fakeAPI) ConversationMatches(ctx context.Context, session string, q model.MatchQuery) (model.Matches, error) {
+	q.Session = session
+	return f.Matches(ctx, "", q)
+}
+
+// window is what q asks of the records kept under key.
+func (f *fakeAPI) window(key, id string, q model.TranscriptQuery) model.Transcript {
 	records, ok := f.transcripts[key]
 	t := model.Transcript{Agent: id, SessionID: q.Session, Records: []model.Record{}}
 	if !ok {
 		t.Missing = true
-		return t, nil
+		return t
 	}
 	limit := q.Limit
 	if limit == 0 {
@@ -413,7 +490,11 @@ func (f *fakeAPI) Transcript(_ context.Context, id string, q model.TranscriptQue
 		return n
 	}
 	var from, to int
+	around := slices.IndexFunc(records, func(r model.Record) bool { return r.ID == q.At })
 	switch {
+	case q.At != "" && around >= 0:
+		from = max(around-limit/2, 0)
+		to = min(from+limit, len(records))
 	case q.After != "":
 		from = at(q.After)
 		to = min(from+limit, len(records))
@@ -433,8 +514,9 @@ func (f *fakeAPI) Transcript(_ context.Context, id string, q model.TranscriptQue
 	if q.Before == "" {
 		t.End = strconv.Itoa(to)
 	}
+	t.More, t.Reset, t.Indexed = q.Before == "" && to < len(records), q.At != "" && around < 0, f.indexed[key]
 	t.KeptAt, t.DeletedAt = f.copied[key].KeptAt, f.copied[key].DeletedAt
-	return t, nil
+	return t
 }
 
 func (f *fakeAPI) Conversations(_ context.Context, id string) (model.Conversations, error) {
@@ -784,12 +866,39 @@ func (f *fakeAPI) Archived(_ context.Context, search string) (model.Archived, er
 	f.searches = append(f.searches, search)
 	v := model.Archived{View: "archived", Seq: 1, Search: search, Total: len(f.archived), Agents: []model.Agent{}}
 	for _, a := range f.archived {
-		if matchesWords(a, search, a.Goal, a.DoneWhen) {
-			v.Agents = append(v.Agents, a)
+		said, ok := f.said[a.ID]
+		ok = ok && search == f.saidFor
+		switch {
+		case matchesWords(a, search, a.Goal, a.DoneWhen):
+		case ok:
+			if v.Said == nil {
+				v.Said = map[string]model.SaidLine{}
+			}
+			v.Said[a.ID] = said
+		default:
+			continue
 		}
+		v.Agents = append(v.Agents, a)
+	}
+	if strings.TrimSpace(search) != "" {
+		v.Note = f.archivedNote
 	}
 	v.Matching = len(v.Agents)
 	return v, nil
+}
+
+// Search is what was found for the words asked, recording them.
+func (f *fakeAPI) Search(_ context.Context, query string, _ int) (model.Found, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saidSearches = append(f.saidSearches, query)
+	if f.foundErr != nil {
+		return model.Found{}, f.foundErr
+	}
+	if query != f.found.Search {
+		return model.Found{Search: query, State: cmp.Or(f.found.State, model.SearchReady), Note: f.found.Note, Conversations: []model.FoundConversation{}}, nil
+	}
+	return f.found, nil
 }
 
 // registry is the action registry as the daemon serves it.

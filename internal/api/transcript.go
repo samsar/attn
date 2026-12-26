@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,9 +49,9 @@ type Transcripts interface {
 // transcript serves a window of one of an agent's conversations, read from
 // its host's node: the current one or the one session names; or, with item,
 // the transcript or output of a piece of the current conversation's
-// background work (a job's being the job's own conversation). It returns the
-// end, the records before a cursor, or those after one, waiting up to wait
-// seconds for something new.
+// background work (a job's being the job's own conversation), or of session's.
+// It returns the end, the records before a cursor, those around a record, or
+// those after a cursor, waiting up to wait seconds for something new.
 func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	q, err := transcriptQuery(r.URL.Query())
@@ -59,20 +60,49 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item := q.Item
-	where, err := s.transcriptOf(id, r.URL.Query().Get("session"), &q)
+	n, ok := s.agentsTranscript(w, r, id, &q)
+	if !ok {
+		return
+	}
+	if tr, ok := s.readTranscript(w, r, n, q, id); ok {
+		tr.Agent, tr.Item = id, item
+		s.writeJSON(w, r, tr)
+	}
+}
+
+// agentsTranscript has q name the conversation r asks for of agent id's, and
+// returns the node that reads it; or answers why none does, returning false.
+func (s *Server) agentsTranscript(w http.ResponseWriter, r *http.Request, id string, q *node.TranscriptQuery) (node.Node, bool) {
+	where, err := s.transcriptOf(id, r.URL.Query().Get("session"), q)
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, err.Error())
-		return
+		return nil, false
 	case err != nil:
 		s.serverError(w, r, err)
-		return
+		return nil, false
 	}
 	q.Harness, q.SessionID, q.Cwd = where.Harness, where.SessionID, where.Cwd
 	n, err := s.nodeOf(id)
 	if err != nil {
 		s.nodeOfFailed(w, r, err)
-		return
+		return nil, false
+	}
+	return n, true
+}
+
+// readTranscript reads q from n, for agent id or, with none, for a conversation
+// of no agent's; or answers why it can't, returning false. A transcript that is
+// gone, asked for at a record, is read from what the search index kept of it.
+func (s *Server) readTranscript(w http.ResponseWriter, r *http.Request, n node.Node, q node.TranscriptQuery, id string) (model.Transcript, bool) {
+	if tr, ok, err := s.indexedPage(r.Context(), q); ok || err != nil {
+		switch {
+		case errors.Is(err, node.ErrBadCursor):
+			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
+		case err != nil:
+			s.searchFailed(w, r, err)
+		}
+		return tr, ok
 	}
 	// A waiting read ends when its client leaves or when the daemon begins to
 	// stop, which would otherwise wait it out.
@@ -82,45 +112,53 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	defer stopWatching()
 	tr, err := n.Transcript(ctx, q)
 	switch {
-	case errors.Is(err, node.ErrBadCursor):
-		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
-		return
-	case errors.Is(err, node.ErrBusy):
-		s.busy(w, r, err)
-		return
-	case errors.Is(err, node.ErrLocked):
-		s.locked(w, r, err)
-		return
-	case errors.Is(err, node.ErrNoHarness):
-		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.agentsHarness(id, q.Harness))
-		return
-	case err != nil && r.Context().Err() != nil:
-		// The client left while the read waited: nothing failed.
-		s.log.Debug("transcript read abandoned", "request_id", requestID(r.Context()), "err", err)
-		return
-	case errors.Is(err, context.Canceled) && s.stopping.Err() != nil:
+	case errors.Is(err, context.Canceled) && r.Context().Err() == nil && s.stopping.Err() != nil:
 		// The daemon is stopping: end the wait as one that found nothing new, and
 		// the client asks the next daemon again.
 		tr = model.Transcript{SessionID: q.SessionID, End: q.After}
-	case errors.Is(err, node.ErrNotAnswering):
-		s.notAnswering(w, r, err)
-		return
 	case err != nil:
-		s.serverError(w, r, fmt.Errorf("read a transcript of %s: %w", id, err))
-		return
+		s.transcriptFailed(w, r, id, q.Harness, err)
+		return tr, false
 	}
-	tr.Agent, tr.Item = id, item
+	if tr.Missing && q.At != "" {
+		if kept, ok := s.indexedAt(r.Context(), q); ok {
+			tr = kept
+		}
+	}
 	if tr.Records == nil {
 		tr.Records = []model.Record{}
 	}
-	s.writeJSON(w, r, tr)
+	return tr, true
+}
+
+// transcriptFailed answers a read or a search of a transcript that failed with
+// err, of agent id or, with none, of a conversation of no agent's.
+func (s *Server) transcriptFailed(w http.ResponseWriter, r *http.Request, id, harness string, err error) {
+	switch {
+	case errors.Is(err, node.ErrBadCursor):
+		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
+	case errors.Is(err, node.ErrBusy):
+		s.busy(w, r, err)
+	case errors.Is(err, node.ErrLocked):
+		s.locked(w, r, err)
+	case errors.Is(err, node.ErrNoHarness):
+		writeProblem(w, r, http.StatusConflict, problemNoHarness, s.agentsHarness(id, harness))
+	case r.Context().Err() != nil:
+		// The client left while it was read: nothing failed.
+		s.log.Debug("transcript read abandoned", "request_id", requestID(r.Context()), "err", err)
+	case errors.Is(err, node.ErrNotAnswering):
+		s.notAnswering(w, r, err)
+	default:
+		s.serverError(w, r, fmt.Errorf("read a transcript of %s: %w", cmp.Or(id, "a conversation"), err))
+	}
 }
 
 // transcriptOf is the conversation q reads for agent id: the one session
 // names, or its current one; for a job q.Item names, which the agent started,
-// the job's own conversation, which q then reads in place of the item.
+// the job's own conversation, which q then reads in place of the item. An item
+// is of the conversation session names, when one does.
 func (s *Server) transcriptOf(id, session string, q *node.TranscriptQuery) (node.TranscriptQuery, error) {
-	if q.Item != "" {
+	if q.Item != "" && session == "" {
 		if job, ok := s.opts.State.Job(id, q.Item); ok {
 			q.Item = ""
 			return job, nil
@@ -135,18 +173,19 @@ func (s *Server) agentsHarness(id, harness string) string {
 	return fmt.Sprintf("%s is an agent of %q, which attn doesn't run here: it runs %s", id, harness, s.runsWords())
 }
 
-// transcriptQuery reads a transcript's query: at most one of before and
-// after, a work item, the most records wanted, and how long to wait.
+// transcriptQuery reads a transcript's query: at most one of before, after and
+// at, a work item, the most records wanted, and how long to wait.
 func transcriptQuery(v url.Values) (node.TranscriptQuery, error) {
-	q := node.TranscriptQuery{Before: v.Get("before"), After: v.Get("after"), Item: v.Get("item")}
-	if q.Before != "" && q.After != "" {
-		return q, errors.New("before and after can't both be given")
-	}
+	q := node.TranscriptQuery{Before: v.Get("before"), After: v.Get("after"), At: v.Get("at"), Item: v.Get("item")}
 	switch {
+	case q.Before != "" && q.After != "":
+		return q, errors.New("before and after can't both be given")
+	case q.At != "" && (q.Before != "" || q.After != ""):
+		return q, errors.New("at can't be given with before or after")
+	case q.At != "" && !recordID.MatchString(q.At):
+		return q, fmt.Errorf("at must be a record's id, not %q", q.At)
 	case q.Item != "" && !workItemID.MatchString(q.Item):
 		return q, fmt.Errorf("item must be a piece of work's id, not %q", q.Item)
-	case q.Item != "" && v.Get("session") != "":
-		return q, errors.New("item and session can't both be given: the work is of the agent's current conversation")
 	}
 	limit, err := intParam(v, "limit", 0, 1, maxTranscriptRecords)
 	if err != nil {
@@ -163,8 +202,11 @@ func transcriptQuery(v url.Values) (node.TranscriptQuery, error) {
 	return q, nil
 }
 
-// workItemID is the shape of a work item's id.
-var workItemID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// workItemID is the shape of a work item's id, and recordID of a record's.
+var (
+	workItemID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	recordID   = regexp.MustCompile(`^[0-9]{1,18}\.[0-9]{1,6}$`)
+)
 
 // work serves the background work of an agent's current conversation, read
 // from its host's node, refreshed first as its view is: whether unfinished

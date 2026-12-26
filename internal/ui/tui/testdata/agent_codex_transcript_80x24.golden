@@ -21,4 +21,4 @@
                                                                                 
  ▌ ⏺ The lexer passes.                                                          
  ────────────────────────────────────────────────────────────────────────────── 
-  esc  board ←   t  timestamps   e  edit card                 ctrl+z  show less 
+  esc  board ←   /  search   t  timestamps   e  edit card     ctrl+z  show less 

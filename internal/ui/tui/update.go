@@ -35,6 +35,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.open.scroll = min(m.open.scroll, m.maxScroll())
 		m.placeTabs()
+		if m.said.reading() {
+			m.placeTranscript(&m.said.read)
+		}
 		if m.archived.open {
 			m.followArchived()
 		}
@@ -85,6 +88,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onForgot(msg)
 	case archivedMsg:
 		return m.onArchivedFetched(msg)
+	case saidMsg:
+		return m.onSaid(msg)
+	case saidDueMsg:
+		return m.onSaidDue()
 	case restartedMsg:
 		return m.onRestarted(msg)
 	case movePreviewMsg:
@@ -177,6 +184,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onTranscript(msg)
 	case transcriptDueMsg:
 		return m.onTranscriptDue(msg)
+	case matchesMsg:
+		return m.onMatches(msg)
+	case findDueMsg:
+		return m.onFindDue(msg)
 	case conversationsMsg:
 		m.onConversations(msg)
 	case eventsMsg:
@@ -236,9 +247,16 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		m.form = &f
 	case m.help.open && m.help.search.typing:
 		m.pasteInHelp(text)
-	case m.overlaid(), m.open.id != "":
+	case m.overlaid():
+	case m.open.id != "" || m.said.reading():
+		return m, m.pasteInFind(text)
 	case m.agentsView.open || m.hostView.open:
 		m.pasteInList(text)
+	case m.said.open:
+		if m.said.search.typing && m.said.search.paste(text) {
+			m.said.list = tableState{}
+			return m, m.findSaid()
+		}
 	case m.archived.open:
 		if m.archived.search.typing && m.archived.search.paste(text) {
 			return m.searchArchived()
@@ -300,6 +318,9 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.refreshTab(), mouse)
 		if m.mem.open && memMoved {
 			cmd = tea.Batch(cmd, m.fetchMemory(len(m.mem.notes)))
+		}
+		if m.said.open && m.said.err != "" {
+			cmd = tea.Batch(cmd, m.findSaid())
 		}
 		m.followPickUp()
 		m.refreshPalette()
@@ -398,6 +419,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onChiefKey(msg)
 	case m.hostView.open:
 		return m.onHostsKey(msg)
+	case m.said.open:
+		return m.onSaidKey(msg)
 	case m.archived.open:
 		return m.onArchivedKey(msg)
 	case m.search.typing:
@@ -462,6 +485,8 @@ func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 		return m.openChief()
 	case keys.ViewMemory:
 		return m.openMemory()
+	case keys.ViewSearch:
+		return m.openSearch()
 	case keys.ViewHosts:
 		return m.openHosts()
 	case keys.GoToTab:

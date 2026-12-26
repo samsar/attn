@@ -37,4 +37,4 @@
                                                                                                                                                                 
                                                                                                                                                                 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
-  esc  board ←   t  timestamps   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                           ctrl+z  show less 
+  esc  board ←   /  search   t  timestamps   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop               ctrl+z  show less 

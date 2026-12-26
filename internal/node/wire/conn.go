@@ -131,6 +131,12 @@ func (c *Conn) Transcript(ctx context.Context, q node.TranscriptQuery) (model.Tr
 	return t, err
 }
 
+func (c *Conn) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	var m model.Matches
+	_, err := c.call(ctx, http.MethodPost, "search", nil, q, &m, maxAnswer)
+	return m, err
+}
+
 func (c *Conn) Work(ctx context.Context, q node.WorkQuery) (model.Work, error) {
 	var w model.Work
 	_, err := c.call(ctx, http.MethodPost, "work", nil, q, &w, maxAnswer)

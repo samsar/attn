@@ -3,8 +3,10 @@ package state
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/store"
@@ -19,12 +21,45 @@ const (
 	maxSearchRunes = 200
 )
 
+// Said is the message of a conversation that matches a search best: how well,
+// the lower the better, when it was said, and its line around the words, which
+// takes reading the whole message.
+type Said struct {
+	Score float64
+	At    time.Time
+	Line  func() model.SaidLine
+}
+
 // Archived returns every agent off the board, except the chief's desk, most
 // recent to leave first, narrowed by search: each search word must appear, in
-// any case, in its title, Claude's title, folder, goal or done-when.
-func (s *State) Archived(search string) (model.Archived, error) {
-	search = cleanSearch(search)
+// any case, in its title, Claude's title, folder, goal or done-when, or one of
+// its conversations be in said, by session. Those found only so come with the
+// best line said.
+func (s *State) Archived(search string, said map[string]Said) (model.Archived, error) {
+	search = CleanSearch(search)
 	words := searchWords(search)
+	best, err := s.bestSaid(said)
+	if err != nil {
+		return model.Archived{}, err
+	}
+	out, err := s.archivedView(search, words, best)
+	if err != nil {
+		return model.Archived{}, err
+	}
+	for _, a := range out.Agents {
+		if b, ok := best[a.ID]; ok {
+			if out.Said == nil {
+				out.Said = map[string]model.SaidLine{}
+			}
+			out.Said[a.ID] = b.Line()
+		}
+	}
+	return out, nil
+}
+
+// archivedView is Archived without the lines said, which are made without
+// holding mu. It drops from best the agents that words find by themselves.
+func (s *State) archivedView(search string, words []string, best map[string]Said) (model.Archived, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored, err := s.storedArchived()
@@ -42,7 +77,14 @@ func (s *State) Archived(search string) (model.Archived, error) {
 			archived = append(archived, s.view(endedAgent(r.Agent, r.RunEnded)))
 		}
 	}
-	matching := slices.DeleteFunc(slices.Clone(archived), func(a model.Agent) bool { return !matchesArchived(a, words) })
+	matching := slices.DeleteFunc(slices.Clone(archived), func(a model.Agent) bool {
+		if matchesArchived(a, words) {
+			delete(best, a.ID)
+			return false
+		}
+		_, ok := best[a.ID]
+		return !ok
+	})
 	slices.SortFunc(matching, func(a, b model.Agent) int {
 		return cmp.Or(b.Left.At.Compare(a.Left.At), cmp.Compare(a.ID, b.ID))
 	})
@@ -50,6 +92,33 @@ func (s *State) Archived(search string) (model.Archived, error) {
 		View: "archived", Seq: s.seq, Search: search,
 		Total: len(archived), Matching: len(matching), Agents: matching[:min(len(matching), maxArchivedRows)],
 	}, nil
+}
+
+// bestSaid returns the best of said among each agent's conversations, by agent
+// id: of equals the last said, then by session, so that a refresh shows the
+// same. It reads the store without holding mu.
+func (s *State) bestSaid(said map[string]Said) (map[string]Said, error) {
+	best := make(map[string]Said, len(said))
+	if len(said) == 0 {
+		return best, nil
+	}
+	ctx, cancel := storeCtx()
+	defer cancel()
+	agents, err := s.store.ConversationAgents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read whose conversations these are: %w", err)
+	}
+	for _, session := range slices.Sorted(maps.Keys(said)) {
+		h := said[session]
+		id, ok := agents[session]
+		if !ok {
+			continue
+		}
+		if b, found := best[id]; !found || cmp.Or(cmp.Compare(h.Score, b.Score), b.At.Compare(h.At)) < 0 {
+			best[id] = h
+		}
+	}
+	return best, nil
 }
 
 // storedArchived returns the archived agents the store keeps. They are
@@ -69,9 +138,9 @@ func (s *State) storedArchived() ([]store.Archived, error) {
 	return stored, nil
 }
 
-// cleanSearch cleans a search and cuts it to maxSearchRunes runes, without
+// CleanSearch cleans a search and cuts it to maxSearchRunes runes, without
 // the … a cut title ends in, which would leave its last word matching nothing.
-func cleanSearch(search string) string {
+func CleanSearch(search string) string {
 	search = textutil.Clean(search, 0)
 	n := 0
 	for i := range search {

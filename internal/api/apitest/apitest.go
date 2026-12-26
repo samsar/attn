@@ -257,6 +257,11 @@ type Transcripts interface {
 	Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error)
 }
 
+// Searcher is a Transcripts that searches them too, as an adapter does.
+type Searcher interface {
+	Search(ctx context.Context, q node.SearchQuery) (model.Matches, error)
+}
+
 // Works reads conversations' background work: the Claude adapter's
 // transcript reader over a test's config dir, say.
 type Works interface {
@@ -393,7 +398,8 @@ func (n *Node) Process(_ context.Context, run string) (model.Process, error) {
 	return p, nil
 }
 
-// SetTranscripts has Transcript read through r.
+// SetTranscripts has Transcript read through r, and Search where r is a
+// Searcher.
 func (n *Node) SetTranscripts(r Transcripts) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -411,6 +417,18 @@ func (n *Node) Transcript(ctx context.Context, q node.TranscriptQuery) (model.Tr
 		return model.Transcript{SessionID: q.SessionID, Records: []model.Record{}, Missing: true}, nil
 	}
 	return r.Read(ctx, q)
+}
+
+// Search searches through what SetTranscripts set; without a Searcher, every
+// conversation is missing.
+func (n *Node) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	n.mu.Lock()
+	r, ok := n.transcripts.(Searcher)
+	n.mu.Unlock()
+	if !ok {
+		return model.Matches{SessionID: q.SessionID, Matches: []model.Match{}, Missing: true}, nil
+	}
+	return r.Search(ctx, q)
 }
 
 // SetWork has Work read through r.

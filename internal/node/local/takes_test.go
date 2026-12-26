@@ -219,6 +219,74 @@ func TestAHostsNodeLooksAtWhatTheMacTakes(t *testing.T) {
 	})
 }
 
+// kept is a plugin that keeps transcripts, and counts the reads of them.
+type kept struct {
+	*plugin
+	reads atomic.Int32
+}
+
+func (k *kept) Read(context.Context, node.TranscriptQuery) (model.Transcript, error) {
+	k.reads.Add(1)
+	return model.Transcript{}, nil
+}
+
+func (*kept) Running(node.WorkQuery) (model.WorkCounts, []string) { return model.WorkCounts{}, nil }
+
+func (*kept) KeepWork(int) {}
+
+func (k *kept) Work(context.Context, node.WorkQuery) (model.Work, error) {
+	k.reads.Add(1)
+	return model.Work{}, nil
+}
+
+func (k *kept) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
+	k.reads.Add(1)
+	return model.Facts{}, nil
+}
+
+func (k *kept) Search(context.Context, node.SearchQuery) (model.Matches, error) {
+	k.reads.Add(1)
+	return model.Matches{}, nil
+}
+
+// A host's node reads and searches no transcript of a harness that is off, for as long
+// as it is: the harness isn't asked.
+func TestNoTranscriptOfAHarnessTurnedOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k := &kept{plugin: &plugin{installed: true}}
+		n := startTaking(t, &fakeObserver{}, k, Options{})
+		reads := map[string]func() error{
+			"Transcript": func() error {
+				_, err := n.Transcript(t.Context(), node.TranscriptQuery{Harness: pluginID, SessionID: "s1"})
+				return err
+			},
+			"Work": func() error {
+				_, err := n.Work(t.Context(), node.WorkQuery{Harness: pluginID, SessionID: "s1"})
+				return err
+			},
+			"Facts": func() error {
+				_, err := n.Facts(t.Context(), node.FactsQuery{Harness: pluginID, SessionID: "s1"})
+				return err
+			},
+			"Search": func() error {
+				_, err := n.Search(t.Context(), node.SearchQuery{Harness: pluginID, SessionID: "s1", Search: "words"})
+				return err
+			},
+		}
+		for _, list := range [][]string{withPlugin, withoutPlugin, withPlugin} {
+			n.told(list)
+			on := slices.Contains(list, pluginID)
+			for name, read := range reads {
+				was := k.reads.Load()
+				err := read()
+				if asked := k.reads.Load() > was; asked != on || errors.Is(err, node.ErrNoHarness) == on || on && err != nil {
+					t.Errorf("told %q: %s: %v, the harness asked: %t", list, name, err, asked)
+				}
+			}
+		}
+	})
+}
+
 // RefreshUsage has a harness that is off fetch nothing, and doesn't wait for it.
 func TestNoRefreshOfAHarnessTurnedOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

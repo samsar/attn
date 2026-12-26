@@ -133,7 +133,7 @@ daemon if none is running.`,
 	root.Flags().Lookup("snapshot-agent").Hidden = true
 	root.Flags().Lookup("snapshot-archived").Hidden = true
 	root.Flags().Lookup("snapshot-tab").Hidden = true
-	root.AddCommand(newDaemonCmd(d), newAgentsCmd(d), newAgentCmd(d), newNewCmd(d), newAttachCmd(d), newShellCmd(d), newReplyCmd(d), newStatusCmd(d), newUsageCmd(d),
+	root.AddCommand(newDaemonCmd(d), newAgentsCmd(d), newAgentCmd(d), newSearchCmd(d), newNewCmd(d), newAttachCmd(d), newShellCmd(d), newReplyCmd(d), newStatusCmd(d), newUsageCmd(d),
 		newHookCmd(d), newExecRunCmd(d), newInstallCmd(d), newUninstallCmd(d), newDoctorCmd(d), newKeysCmd(d), newMCPCmd(d), newChiefCmd(d),
 		newNodeCmd(d), newHostCmd(d))
 	return root

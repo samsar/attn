@@ -92,6 +92,10 @@ type paletteItem struct {
 	why     string
 	ofAgent bool
 	hay     haystack
+	// found is the words the daemon found an Archived row for, "" for any
+	// other: it reads more than hay holds, like what was said, so the row
+	// matches those words whatever hay says.
+	found string
 }
 
 // paletteLine is a line of the palette list: a row, or, while browsing, a
@@ -120,9 +124,9 @@ type commandPalette struct {
 	more       int
 	row, start int
 	// archived are the agents the daemon's Archived search found for the
-	// words at the time; searchErr is why the last search failed, until one
-	// works.
-	archived  []model.Agent
+	// words at the time (its Search); searchErr is why the last search failed,
+	// until one works.
+	archived  model.Archived
 	searchErr string
 	// gen counts query changes across openings, so a search due for stale
 	// words is dropped. searching means one is in flight; again means the words
@@ -324,9 +328,9 @@ func rowLines(lines []paletteLine) []int {
 
 // rankItems is the rows of items that query matches, at most
 // maxPaletteResults, and the total matched. Ranking: by the loosest word's
-// match (whole word, then word start, then letters in order); then label
-// before synonym matches, applicable before not, by kind, recent first
-// (newest first), then items' order.
+// match (whole word, then word start, then letters in order, as does what the
+// daemon alone found); then label before synonym matches, applicable before
+// not, by kind, recent first (newest first), then items' order.
 func rankItems(items []paletteItem, query string, recent []string) ([]paletteItem, int) {
 	words := matchWords(query)
 	type ranked struct {
@@ -335,10 +339,14 @@ func rankItems(items []paletteItem, query string, recent []string) ([]paletteIte
 		own, applies bool
 		lately, at   int
 	}
-	var matched []ranked
+	matched := make([]ranked, 0, len(items))
 	for i, it := range items {
 		t, own := it.hay.match(words)
-		if t == unmatched {
+		switch {
+		case t != unmatched:
+		case it.found != "" && it.found == strings.Join(words, " "):
+			t = looseMatch
+		default:
 			continue
 		}
 		lately := slices.Index(recent, it.id)
@@ -504,6 +512,7 @@ var (
 		viewChief:    {"chief of staff", "staff", "desk", "assistant"},
 		memoryRow:    {"notes", "remember", "forget", "recall", "chief's memory"},
 		viewHosts:    {"machines", "nodes", "servers", "remote", "ssh", "linux"},
+		viewSearch:   {"find", "said", "transcripts", "history", "sessions", "grep"},
 	}
 	tabSynonyms = [...][]string{
 		tabOverview:      {"details", "info", "process", "card", "describe"},
@@ -621,15 +630,16 @@ func whileText(a model.Agent) string {
 }
 
 // viewItems is a row for each view reachable from here, except the current
-// one: the board, Agents, Archived, Hosts, the chief view, its memory, the
-// agent's tabs when there is one (a, ok), and the keys (?). A top-level
+// one: the board, Agents, Archived, Hosts, the chief view, its memory, Search,
+// the agent's tabs when there is one (a, ok), and the keys (?). A top-level
 // view's row names its key where it acts, or back where back goes there.
 func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	inAgent := m.open.id != "" && !m.open.drilled()
 	// fromTop is the top-level view back goes to from here, if any: the one an
-	// agent's view was opened from, or, from Archived, the board.
+	// agent's view or a conversation was opened from, or, from Archived, the
+	// board.
 	fromTop, shown := "", m.topViewShown()
-	if m.open.id == "" && m.archived.open || inAgent && !m.archived.open {
+	if m.open.id == "" && (m.archived.open || m.said.reading()) || inAgent && !m.archived.open {
 		fromTop = m.topView()
 	}
 	var items []paletteItem
@@ -654,6 +664,9 @@ func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	}
 	if shown != memoryRow {
 		items = append(items, m.memoryItem(m.viewRowKey(keys.ViewMemory, fromTop == memoryRow)))
+	}
+	if shown != viewSearch {
+		items = append(items, m.searchItem(m.viewRowKey(keys.ViewSearch, fromTop == viewSearch)))
 	}
 	if ok {
 		for i, t := range tabs {
@@ -699,10 +712,16 @@ func (m Model) agentItems() []paletteItem {
 			items = append(items, agentItem(kindAgent, a))
 		}
 	}
-	for _, a := range m.command.archived {
-		if !onBoard[a.ID] && a.ID != m.open.id {
-			items = append(items, agentItem(kindArchived, a))
+	for _, a := range m.command.archived.Agents {
+		if onBoard[a.ID] || a.ID == m.open.id {
+			continue
 		}
+		it := agentItem(kindArchived, a)
+		it.found = m.command.archived.Search
+		if said, ok := m.command.archived.Said[a.ID]; ok {
+			it.detail += " · " + said.Line
+		}
+		items = append(items, it)
 	}
 	return items
 }
@@ -903,7 +922,7 @@ func (m *Model) movePalette(d int) {
 func (m *Model) queryChanged() tea.Cmd {
 	m.command.gen++
 	if m.command.words() == "" {
-		m.command.archived, m.command.searchErr = nil, ""
+		m.command.archived, m.command.searchErr = model.Archived{}, ""
 		m.command.items = m.paletteItems()
 	}
 	m.rankPalette(false)
@@ -924,7 +943,8 @@ func (m Model) onPaletteSearchDue(msg paletteSearchDueMsg) (tea.Model, tea.Cmd) 
 
 // searchArchivedFor has the daemon search Archived for the palette's words,
 // as Archived's own search does (each word in title, folder, goal or
-// done-when); with a search in flight, it queues exactly one more. The
+// done-when, or all in one message said); with a search in flight, it queues
+// exactly one more. The
 // daemon returns at most its 200 most recent matches.
 func (m *Model) searchArchivedFor() tea.Cmd {
 	if m.command.searching {
@@ -949,7 +969,8 @@ func (m Model) onPaletteArchived(msg paletteArchivedMsg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.command.searchErr = cleanErr(msg.err)
 		} else {
-			m.command.archived, m.command.searchErr = cleanArchived(msg.list).Agents, ""
+			m.command.archived, m.command.searchErr = cleanArchived(msg.list), ""
+			m.command.archived.Search = msg.words
 		}
 		m.refreshPalette()
 	}
@@ -1043,6 +1064,8 @@ func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 		return m.openChief()
 	case memoryRow:
 		return m.openMemory()
+	case viewSearch:
+		return m.openSearch()
 	case viewHosts:
 		return m.openHosts()
 	case viewArchived:

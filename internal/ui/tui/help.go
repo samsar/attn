@@ -85,7 +85,7 @@ type keyRef struct{ section, name string }
 // keySections are the keys' sections in selection order: board, agent (all
 // four views: the board, Agents, Archived and the agent view), Agents' own
 // (its sorting), switching views (everywhere but an agent's view),
-// transcript, Archived, Hosts, Conversations tab, Background tab, agent
+// transcript, Archived, Hosts, Conversations tab and Search, Background tab, agent
 // view, reserved keys, the keys' own, and the chief's proposals' (on an
 // agent's Overview and in the chief's view). A binding shows in each section whose view it acts in;
 // Agents takes the board's keys, so its section has only its sorting.
@@ -103,6 +103,7 @@ func (m Model) keySections() []keySection {
 	views := keySection{"OUTSIDE AN AGENT'S VIEW", []keyRow{
 		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewAgents, does: "every agent"}, {name: keys.ViewHosts, does: "the hosts"},
 		{name: keys.ViewChief, does: "the chief's view"}, {name: keys.ViewMemory, does: "the chief's memory"},
+		{name: keys.ViewSearch, does: "search conversations"},
 	}}
 	shared := keySection{"ON THE AGENT, IN ALL FOUR VIEWS", []keyRow{
 		{name: keys.GoToTab, does: "open here, zoom, go to ↗"},
@@ -149,7 +150,7 @@ func (m Model) keySections() []keySection {
 		{name: keys.Expand, does: "whole output"}, {name: keys.Follow, does: "follow it again"},
 		{name: keys.Timestamps, does: "timestamps"}, {name: keys.First, does: "first"}, {name: keys.Last, does: "last, following"},
 	}}
-	conversations := keySection{"ON THE CONVERSATIONS TAB", []keyRow{{name: keys.OpenConversation, does: "its transcript →"}}}
+	conversations := keySection{"ON CONVERSATIONS, IN SEARCH", []keyRow{{name: keys.OpenConversation, does: "its transcript →"}}}
 	background := keySection{"ON THE BACKGROUND TAB", []keyRow{{name: keys.OpenWork, does: "transcript or output →"}}}
 	anywhere := keySection{"ANYWHERE", []keyRow{
 		{name: keys.Help, does: "these keys"}, {name: keys.Palette, does: "the command palette"},
@@ -232,7 +233,7 @@ func synonymsOf(name string) []string {
 // view.
 var bindingViews = map[string]string{
 	keys.ViewBoard: viewBoard, keys.ViewAgents: viewAgents, keys.ViewHosts: viewHosts, keys.ViewChief: viewChief,
-	keys.ViewMemory: memoryRow, keys.Archived: viewArchived, keys.Help: viewKeys,
+	keys.ViewMemory: memoryRow, keys.ViewSearch: viewSearch, keys.Archived: viewArchived, keys.Help: viewKeys,
 }
 
 // openHelp opens the keys with the first row selected.

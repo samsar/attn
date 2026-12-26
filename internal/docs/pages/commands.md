@@ -142,10 +142,13 @@ id, activity, reason (- for none), since, folder, title, detail.
 --archived lists the agents off the board instead, the most recent to
 leave first: those you marked done or dropped, and those whose process
 ended. --search narrows them to those whose title, folder, goal or
-done-when holds each of its words. --plain prints one tab-separated line
-each: state, glyph, id, how it left, how long ago, its process (live or
-ended), its session (- for none), its folder in full, title. --json prints
-the view as the API serves it, goals and done-whens included.
+done-when holds each of its words, or a message of one of whose
+conversations does (see attn search), its line below the agent found by it
+alone. --plain prints one tab-separated line each: state, glyph, id, how it
+left, how long ago, its process (live or ended), its session (- for none),
+its folder in full, title. --json prints the view as the API serves it,
+goals, done-whens and those lines included. Where conversations can't be
+searched, or not all yet, it says why, --plain and --json on stderr.
 
 When attn can't trust what it lists, it still lists it, then exits 3;
 --plain and --json also say why on stderr.
@@ -157,7 +160,7 @@ Flags:
       --archived        list the agents off the board: done, dropped, or ended
       --json            print the board, or the archived agents, as JSON
       --plain           print one tab-separated line per agent
-      --search string   with --archived: only those whose title, folder, goal or done-when holds each of these words
+      --search string   with --archived: only those whose title, folder, goal, done-when or conversations hold each of these words
 ```
 
 ## attn attach
@@ -1307,6 +1310,47 @@ Flags:
       --command       send text that begins with ! or / as the command Claude takes it for
       --json          print the reply's operation, once it has ended, as the API serves it
       --turn string   the turn the reply answers, the agent's turn from attn agent show --json; the one it is on by default
+```
+
+## attn search
+
+Find conversations by what was said in them
+
+```text
+attn search <words> [flags]
+```
+
+```text
+Find conversations by what was said in them: your prompts, Claude's
+replies, and the report of each subagent it ran. attn searches every
+conversation Claude Code keeps on this Mac, whether or not attn ran it, and
+those Claude has deleted since attn read them; not claude -p's, nor the
+chief of staff's. Tool calls and their output aren't searched.
+
+A conversation is found where one message holds every word, each by its
+start, whatever the case and accents. The 50 last spoken in are listed, the
+latest first, each with up to three of its messages and, below them, the
+agent to open (attn agent log <id> --session <session>), or for one attn
+never knew, the commands that resume it. attn runs neither. One Claude
+deleted, with no copy in attn's home, says it can't be resumed.
+
+--json prints what was found as the API serves it.
+
+--rebuild deletes the index and builds it again in the background from the
+transcripts there are. What was said in conversations with no transcript or
+copy left is lost with it, and so are subagents' reports in those attn has
+only a copy of, so it says how many the first are and asks first; --yes
+answers it.
+
+search: off in config.yaml deletes the index and stops searching.
+```
+
+Flags:
+
+```text
+      --json      print what was found as JSON
+      --rebuild   delete the index and build it again from the transcripts there are
+      --yes       with --rebuild: don't ask first
 ```
 
 ## attn shell

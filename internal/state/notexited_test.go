@@ -37,7 +37,7 @@ func (f *fixture) said(id string, at time.Time) (left, refused string) {
 		f.t.Fatal(err)
 	}
 	left = d.Agent.LeftWords()
-	v, err := f.Archived("")
+	v, err := f.Archived("", nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}

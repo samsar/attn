@@ -72,9 +72,15 @@ func (m Model) bodySize() (w, h int) {
 }
 
 // boxed reports whether the body is a table in a box: Agents, Hosts (at
-// any level), Archived or the chief's memory, with no agent's view over it.
+// any level), Archived, the chief's memory or what a search found, with no
+// agent's view or conversation over it.
 func (m Model) boxed() bool {
-	return m.open.id == "" && (m.agentsView.open || m.hostView.open || m.archived.open || m.chiefOpen && m.mem.open)
+	return m.open.id == "" && (m.agentsView.open || m.hostView.open || m.archived.open || m.chiefOpen && m.mem.open || m.said.open && !m.said.reading())
+}
+
+// onBoard reports whether the board itself shows, no other view.
+func (m Model) onBoard() bool {
+	return m.open.id == "" && !m.archived.open && m.topView() == viewBoard
 }
 
 // density is how agents are drawn, and columnH the rows under a column's
@@ -109,7 +115,7 @@ func (m Model) render() string {
 }
 
 // screen is the four bands without overlays, for the board, Archived,
-// Agents, the chief's view, memory, Hosts, or the agent view. Fixed chrome
+// Agents, the chief's view, memory, Hosts, Search, or the agent view. Fixed chrome
 // has no background of its own, so it sits on the page in every theme; a
 // roomy screen rules off the top (pathRule, which says where you are) and
 // the status bar, with the body scrolling between, or a table's box down to
@@ -128,6 +134,8 @@ func (m Model) screen() string {
 		content = m.chiefBody(bodyW, bodyH)
 	case m.hostView.open:
 		content = m.hostsBody(bodyW, bodyH)
+	case m.said.open:
+		content = m.saidBody(bodyW, bodyH)
 	case m.archived.open:
 		content = m.archivedBody(bodyW, bodyH)
 	default:
@@ -198,7 +206,7 @@ func (m Model) pathRule() string {
 
 // youAre is the path to the shown view from the top-level view it was
 // opened from, a top-level view's its name alone, and the view's title if it
-// has one (an agent's).
+// has one (an agent's, a conversation's).
 func (m Model) youAre() (levels []string, title string) {
 	switch {
 	case m.open.id != "":
@@ -208,6 +216,8 @@ func (m Model) youAre() (levels []string, title string) {
 		return []string{viewBoard, viewArchived}, ""
 	case m.hostView.open:
 		return m.hostsLevels(), ""
+	case m.said.open && m.said.reading():
+		return []string{viewSearch, "conversation"}, m.said.of.Name()
 	}
 	return []string{m.topView()}, ""
 }
@@ -242,7 +252,7 @@ const appBarRows = 2
 func (m Model) appBar() []string {
 	logo := m.logo()
 	var counts string
-	if m.open.id != "" || m.agentsView.open || m.chiefOpen || m.hostView.open || m.archived.open {
+	if !m.onBoard() {
 		counts = m.counts()
 	}
 	why, proposals := m.chiefWaits(), m.proposalsBadge(false)
@@ -349,6 +359,8 @@ func (m Model) locationBar() string {
 		return m.chiefLocation()
 	case m.hostView.open:
 		return m.hostsLocation()
+	case m.said.open:
+		return m.saidLocation()
 	case m.archived.open:
 		return m.archivedLocation()
 	}
@@ -481,6 +493,8 @@ func (m Model) statusBar() string {
 		pairs = m.chiefKeys()
 	case m.hostView.open:
 		pairs = m.hostsKeys(a, ok)
+	case m.said.open:
+		pairs = m.saidKeys()
 	case m.archived.open:
 		pairs = m.archivedKeys(a, ok)
 	case ok:
@@ -490,7 +504,7 @@ func (m Model) statusBar() string {
 		pairs = append(pairs, m.keys.pair(keys.Details, "details →")...)
 		pairs = append(pairs, m.actionHints(a)...)
 	}
-	if m.open.id == "" && !m.archived.open && !m.agentsView.open && !m.chiefOpen && !m.hostView.open {
+	if m.onBoard() {
 		pairs = append(pairs, m.searchHints(m.search)...)
 		pairs = append(pairs, m.keys.pair(keys.New, "new agent")...)
 		pairs = append(pairs, m.keys.moves(keys.MoveLeft, keys.MoveRight)...)

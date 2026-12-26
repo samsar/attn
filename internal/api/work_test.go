@@ -98,10 +98,8 @@ func TestWorkHandler(t *testing.T) {
 	if !missing.Missing || len(missing.Records) != 0 {
 		t.Errorf("an item it never started: %+v", missing)
 	}
-	for _, bad := range []string{"?item=../../x", "?item=a0b1c2d3e4f500001&session=00000000-0000-4000-8000-000000000001"} {
-		if rec := f.do(t, http.MethodGet, agent+"/transcript"+bad, nil); rec.Code != http.StatusBadRequest {
-			t.Errorf("%s: %d, want 400", bad, rec.Code)
-		}
+	if rec := f.do(t, http.MethodGet, agent+"/transcript?item=../../x", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("an item that is no id: %d, want 400", rec.Code)
 	}
 	if rec := f.do(t, http.MethodGet, "/v1/agents/a-ffffffffffff/work", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("an agent attn doesn't know: %d", rec.Code)

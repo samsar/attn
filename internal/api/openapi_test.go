@@ -465,6 +465,9 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 		asked + "/transcript?after=locked&wait=1",
 		asked + "/transcript?item=bsh000001", asked + "/transcript?item=7c0ffee1", asked + "/transcript?item=../x",
 		asked + "/transcript?item=bsh000001&session=00000000-0000-4000-8000-000000000003",
+		asked + "/transcript/matches?q=parser", asked + "/transcript/matches?q=parser&item=bsh000001", asked + "/transcript/matches?q=parser&after=c.2",
+		asked + "/transcript/matches?q=.", asked + "/transcript/matches?q=parser&after=older", asked + "/transcript/matches?q=parser&after=busy",
+		"/v1/agents/a-ffffffffffff/transcript/matches?q=parser", "/v1/agents/" + state.AgentID("local", "pid:1:1") + "/transcript/matches?q=parser",
 		asked + "/work", "/v1/agents/a-ffffffffffff/work"} {
 		record(http.MethodGet, path)
 	}
@@ -725,6 +728,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	// The stats and sql.
 	exchanges = append(exchanges, statsExchanges(t)...)
 	exchanges = append(exchanges, keptExchanges(t)...)
+	exchanges = append(exchanges, searchExchanges(t)...)
 	// An agent whose process attn ended, which hasn't exited.
 	exchanges = append(exchanges, unexitedExchanges(t)...)
 	// The chief's memory, and a shift change.
@@ -902,6 +906,23 @@ func (specTranscripts) Read(_ context.Context, q node.TranscriptQuery) (model.Tr
 	}}, nil
 }
 
+// Search finds what holds every field the spec documents: a call, its words past
+// what it shows; a transcript cut short, the search of it out of time; none; and
+// it is refused by a node of an older attn, and by one with too many running.
+func (specTranscripts) Search(_ context.Context, q node.SearchQuery) (model.Matches, error) {
+	switch {
+	case q.After == "older":
+		return model.Matches{}, node.ErrOlder
+	case q.After == "busy":
+		return model.Matches{}, node.ErrBusy
+	case !strings.HasSuffix(q.Cwd, "pid:3:3"):
+		return model.Matches{SessionID: q.SessionID, Matches: []model.Match{}, Missing: true}, nil
+	}
+	return model.Matches{SessionID: q.SessionID, End: "c.3", Reset: q.After != "", More: q.After != "", TooLong: 1, Total: 12, InTools: 1, Matches: []model.Match{
+		{Record: "1.0"}, {Record: "3.0", Tool: true, Past: &model.Passage{Input: true, Line: 41, Of: 90, Lines: []string{"the parser", "its tests"}}},
+	}}, nil
+}
+
 // specWork reads background work holding every field the spec documents:
 // one piece of each kind (running, ended, of a workflow, a job), with the
 // read partial and the transcript missing.
@@ -956,10 +977,15 @@ func responseSchema(t *testing.T, doc *openapi3.T, ex exchange) *openapi3.Schema
 		path = "/v1/operations/{id}"
 	case strings.Contains(path, "/actions/"):
 		path = "/v1/agents/{id}/actions/{action}"
+	case strings.HasPrefix(path, "/v1/agents/") && strings.HasSuffix(path, "/transcript/matches"):
+		path = "/v1/agents/{id}/transcript/matches"
 	case strings.HasPrefix(path, "/v1/agents/") && strings.Count(path, "/") == 4:
 		path = "/v1/agents/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
 	case strings.HasPrefix(path, "/v1/agents/"):
 		path = "/v1/agents/{id}"
+	case strings.HasPrefix(path, "/v1/conversations/"):
+		_, tab, _ := strings.Cut(strings.TrimPrefix(path, "/v1/conversations/"), "/")
+		path = "/v1/conversations/{session}/" + tab
 	case strings.HasPrefix(path, "/v1/proposals/"):
 		path = "/v1/proposals/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
 	case strings.HasPrefix(path, "/v1/hosts/"):

@@ -185,6 +185,49 @@ func TestTranscriptPagesBack(t *testing.T) {
 	}
 }
 
+// Opened at any of its records, a transcript has that record, whole pages on
+// both sides, and cursors that read the rest, each record once.
+func TestTranscriptOpensAtARecord(t *testing.T) {
+	f := newReaderFixture(t)
+	writeFile(t, f.path, conversation(t)...)
+	for i, r := range f.read(node.TranscriptQuery{}).Records {
+		for _, limit := range []int{1, 6, 100} {
+			tr := f.read(node.TranscriptQuery{At: r.ID, Limit: limit})
+			if !slices.ContainsFunc(tr.Records, func(x model.Record) bool { return x.ID == r.ID }) || tr.Reset {
+				t.Errorf("at record %d, %d a page: %v, reset %v", i, limit, briefs(tr.Records), tr.Reset)
+				continue
+			}
+			// Whole at once, though its result may be past the page's end.
+			if got := briefs(tr.Records); !slices.Contains(got, conversationRecords[i]) {
+				t.Errorf("at record %d, %d a page: %v, want %s among them", i, limit, got, conversationRecords[i])
+			}
+			all := tr.Records
+			for before, pages := tr.Start, 0; before != "" && pages < 100; pages++ {
+				p := f.read(node.TranscriptQuery{Before: before, Limit: limit})
+				all, before = append(slices.Clone(p.Records), all...), p.Start
+			}
+			for more, after, pages := tr.More, tr.End, 0; more && pages < 100; pages++ {
+				p := f.read(node.TranscriptQuery{After: after, Limit: limit})
+				for _, u := range p.Updates {
+					if j := slices.IndexFunc(all, func(x model.Record) bool { return x.ID == u.ID }); j >= 0 {
+						all[j] = u
+					}
+				}
+				all, more, after = append(all, p.Records...), p.More, p.End
+			}
+			if got := briefs(all); !slices.Equal(got, conversationRecords) {
+				t.Errorf("around record %d, %d a page:\n%s", i, limit, strings.Join(got, "\n"))
+			}
+		}
+	}
+	// A place no line starts at, and one past the end, get the end.
+	for _, at := range []string{"3.0", "999999999.0"} {
+		if tr := f.read(node.TranscriptQuery{At: at}); !tr.Reset || len(tr.Records) != len(conversationRecords) || tr.More {
+			t.Errorf("at %s: reset %v, %d records, more %v", at, tr.Reset, len(tr.Records), tr.More)
+		}
+	}
+}
+
 // Following: an appended record comes after the end, a call without its
 // result yet is running, and its result, once written, updates it. A line
 // still being written waits for its newline.
@@ -342,6 +385,7 @@ func TestTranscriptBadCursor(t *testing.T) {
 	end := f.read(node.TranscriptQuery{}).End
 	for _, q := range []node.TranscriptQuery{
 		{Before: "nonsense"}, {After: "1.-4"}, {After: "zz"}, {Before: end, After: end},
+		{At: "nonsense"}, {At: "-4.0"}, {At: "4"}, {At: "4.x"}, {At: "0.0", After: end},
 	} {
 		if _, err := f.readErr(q); !errors.Is(err, node.ErrBadCursor) {
 			t.Errorf("%+v: %v", q, err)
@@ -515,7 +559,7 @@ func TestCallInput(t *testing.T) {
 		{"Bash", `{"command":"`, ""},
 		{"Bash", `not json`, ""},
 	} {
-		if got := callInput(tt.name, []byte(tt.input), testCwd); got != tt.want {
+		if got := inputOf(tt.name, []byte(tt.input), testCwd).line(); got != tt.want {
 			t.Errorf("%s %s: %q, want %q", tt.name, tt.input, got, tt.want)
 		}
 	}
@@ -525,7 +569,7 @@ func TestCallInput(t *testing.T) {
 // scrubber still sees a closing quote to take it whole.
 func TestCallInputKeepsALongQuotedValueClosed(t *testing.T) {
 	long := strings.Repeat("a", 300)
-	got := callInput("mcp__x__login", []byte(`{"api_key":"`+long+`"}`), "")
+	got := inputOf("mcp__x__login", []byte(`{"api_key":"`+long+`"}`), "").line()
 	switch {
 	case !strings.HasPrefix(got, `api_key="`):
 		t.Errorf("callInput = %q, want api_key quoted", got)

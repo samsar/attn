@@ -14,8 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
+	"github.com/samsar/attn/internal/words"
 )
 
 // A transcript's lines become the records an agent's view shows, in Claude
@@ -70,6 +72,10 @@ type entries struct {
 	records []model.Record
 	callIDs []string // beside records: the tool call's id, or ""
 	results map[string]model.ToolResult
+	// whole and outputs are, of a line parsed for a search, the text each
+	// record shows the beginning of (a call's input) and each result's, whole.
+	whole   []words.Part // beside records
+	outputs map[string]string
 }
 
 func (e *entries) add(r model.Record, callID string) {
@@ -82,6 +88,13 @@ func (e *entries) result(callID string, r model.ToolResult) {
 		e.results = map[string]model.ToolResult{}
 	}
 	e.results[callID] = r
+}
+
+func (e *entries) output(callID, text string) {
+	if e.outputs == nil {
+		e.outputs = map[string]string{}
+	}
+	e.outputs[callID] = text
 }
 
 type rawLine struct {
@@ -124,9 +137,25 @@ type block struct {
 // conversation's transcript, subagent records (isSidechain) are left out;
 // in a subagent's own transcript (sidechain), every record counts.
 func parseLine(line []byte, offset, size int64, sidechain bool) entries {
+	return parseRecords(line, offset, size, sidechain, recordRunes)
+}
+
+// parseRecords is parseLine with a record's text capped at runes.
+func parseRecords(line []byte, offset, size int64, sidechain bool, runes int) entries {
+	return parse(line, offset, size, parser{runes: runes, sidechain: sidechain})
+}
+
+// parseWhole is parseLine for a search, with the whole texts too.
+func parseWhole(line []byte, offset, size int64, sidechain bool) entries {
+	return parse(line, offset, size, parser{runes: recordRunes, sidechain: sidechain, whole: true})
+}
+
+// parse has p, which says how, parse a line.
+func parse(line []byte, offset, size int64, p parser) entries {
 	var out entries
+	p.out, p.offset = &out, offset
 	if int64(len(line)) < size {
-		peekLine(&out, line, offset, size, sidechain)
+		p.peek(line, size)
 		return out
 	}
 	if !slices.ContainsFunc(decoded, func(m []byte) bool { return bytes.Contains(line, m) }) {
@@ -139,10 +168,10 @@ func parseLine(line []byte, offset, size int64, sidechain bool) entries {
 	if _, mistyped := errors.AsType[*json.UnmarshalTypeError](err); err != nil && !mistyped {
 		return out
 	}
-	if raw.IsSidechain && !sidechain {
+	if raw.IsSidechain && !p.sidechain {
 		return out
 	}
-	p := parser{out: &out, offset: offset, at: parseTime(raw.Timestamp), cwd: raw.Cwd}
+	p.at, p.cwd = parseTime(raw.Timestamp), raw.Cwd
 	switch raw.Type {
 	case "user":
 		p.user(raw)
@@ -158,27 +187,25 @@ func parseLine(line []byte, offset, size int64, sidechain bool) entries {
 	return out
 }
 
-// peekLine reads the first bytes of a line too long to decode: a tool
+// peek reads the first bytes of a line too long to decode: a tool
 // result, described by its size; a tool call (a Write of a large file) from
 // its input's first fields; or a user message too long to show. Fields
 // after the message (time, folder, isMeta) are out of reach, so such a
 // record has no time and its path stays whole.
-func peekLine(out *entries, line []byte, offset, size int64, sidechain bool) {
-	if !sidechain && bytes.Contains(line, []byte(`"isSidechain":true`)) {
+func (p parser) peek(line []byte, size int64) {
+	if !p.sidechain && bytes.Contains(line, []byte(`"isSidechain":true`)) {
 		return
 	}
-	p := parser{out: out, offset: offset}
 	switch {
 	case bytes.Contains(line, []byte(`"type":"user"`)):
 		if m := toolUseIDPeek.FindSubmatch(line); m != nil {
-			out.result(string(m[1]), model.ToolResult{TooLong: true, Bytes: size})
+			p.out.result(string(m[1]), model.ToolResult{TooLong: true, Bytes: size})
 			return
 		}
 		p.text(model.RecordNotice, model.NoticeInfo, "a message of "+model.FormatBytes(uint64(max(size, 0)))+", too long to show")
 	default:
 		if m := toolUsePeek.FindSubmatchIndex(line); m != nil {
-			name := string(line[m[4]:m[5]])
-			p.add(model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: toolName(name), Input: callInput(name, line[m[1]:], "")}}, string(line[m[2]:m[3]]))
+			p.call(string(line[m[4]:m[5]]), line[m[1]:], string(line[m[2]:m[3]]))
 		}
 	}
 }
@@ -190,21 +217,45 @@ type parser struct {
 	offset int64
 	at     time.Time
 	cwd    string
+	// runes caps a record's text, sidechain says the line is of a subagent's
+	// own transcript, and whole that it is parsed for a search.
+	runes     int
+	sidechain bool
+	whole     bool
 }
 
 func (p parser) id() string { return fmt.Sprintf("%d.%d", p.offset, len(p.out.records)) }
 
-func (p parser) add(r model.Record, callID string) {
+// add adds r, whose text or input is the beginning of whole.
+func (p parser) add(r model.Record, callID string, whole words.Part) {
 	r.ID, r.At = p.id(), p.at
 	p.out.add(r, callID)
+	if p.whole {
+		p.out.whole = append(p.out.whole, whole)
+	}
 }
 
 func (p parser) text(kind model.RecordKind, notice model.NoticeKind, s string) {
-	text, cut := textutil.Text(s, recordRunes)
+	text, cut := textutil.Text(s, p.runes)
 	if text == "" {
 		return
 	}
-	p.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut}, "")
+	whole := text
+	if cut && p.whole {
+		whole, _ = textutil.Text(s, 0)
+	}
+	p.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut}, "", words.Part{Text: whole, Shown: text})
+}
+
+// call adds the call of tool name with input.
+func (p parser) call(name string, input []byte, id string) {
+	in := inputOf(name, input, p.cwd)
+	r := model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: toolName(name), Input: in.line()}}
+	var whole words.Part
+	if p.whole {
+		whole = in.whole(input)
+	}
+	p.add(r, id, whole)
 }
 
 func (p parser) prompt(s string) { p.text(model.RecordPrompt, "", s) }
@@ -235,7 +286,11 @@ func (p parser) user(raw rawLine) {
 		case "image":
 			images++
 		case "tool_result":
-			p.out.result(b.ToolUseID, toolResult(b))
+			text := resultText(b)
+			p.out.result(b.ToolUseID, toolResult(text, b.IsError))
+			if p.whole {
+				p.out.output(b.ToolUseID, text)
+			}
 		}
 	}
 	if images > 0 && !system {
@@ -314,10 +369,34 @@ func (p parser) assistant(raw rawLine) {
 			p.text(model.RecordNotice, model.NoticeInfo, b.Text)
 		case b.Type == "text":
 			p.text(model.RecordText, "", b.Text)
+		case b.Type == "tool_use" && p.sidechain && reportOf(b.Name, b.Input) != "":
+			p.text(model.RecordText, "", reportOf(b.Name, b.Input))
 		case b.Type == "tool_use":
-			p.add(model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: toolName(b.Name), Input: callInput(b.Name, b.Input, p.cwd)}}, b.ID)
+			p.call(b.Name, b.Input, b.ID)
 		}
 	}
+}
+
+// The calls a subagent ends its work with, and a workflow's agent its own.
+const (
+	toolHandback   = "SubagentHandback"
+	toolStructured = "StructuredOutput"
+)
+
+// reportOf is what a subagent's call of tool name reports to whoever ran it,
+// which its transcript shows as its words; "" for a call that reports nothing.
+func reportOf(name string, input []byte) string {
+	var in struct {
+		Message string `json:"message"`
+		Summary string `json:"summary"`
+	}
+	if (name != toolHandback && name != toolStructured) || json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	if name == toolHandback {
+		return strings.TrimSpace(in.Message)
+	}
+	return strings.TrimSpace(in.Summary)
 }
 
 // system handles what Claude Code says beside the conversation: a
@@ -338,9 +417,9 @@ func (p parser) system(raw rawLine) {
 	}
 }
 
-// toolResult summarizes a tool result block: its line count, the first
-// lines, and whether it failed. Images and other blocks count a line each.
-func toolResult(b block) model.ToolResult {
+// resultText is a tool result block's text. Images and other blocks are a line
+// each.
+func resultText(b block) string {
 	var s string
 	if json.Unmarshal(b.Content, &s) != nil {
 		var parts []block
@@ -361,7 +440,13 @@ func toolResult(b block) model.ToolResult {
 		s = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "<tool_use_error>"), "</tool_use_error>")
 	}
 	text, _ := textutil.Text(s, 0)
-	r := model.ToolResult{Error: b.IsError}
+	return text
+}
+
+// toolResult summarizes a tool result's text: its line count, the first lines,
+// and whether it failed.
+func toolResult(text string, failed bool) model.ToolResult {
+	r := model.ToolResult{Error: failed}
 	if text == "" {
 		return r
 	}
@@ -402,43 +487,55 @@ var inputFields = map[string][]string{
 // session's folder.
 var pathFields = map[string]bool{"file_path": true, "notebook_path": true, "scriptPath": true}
 
-// callInput returns a tool call's input on one line, with escape sequences
-// removed whole. input may be truncated, from a line too long to decode;
-// the fields before the cut are read.
-func callInput(name string, input []byte, cwd string) string {
+// callInput is what a tool call shows of its input: the field that says what it
+// was given, and that field's text.
+type callInput struct {
+	field, text string
+	// known says the tool's field is attn's to choose, and stays off the line.
+	known bool
+}
+
+// inputOf reads a tool call's input, which may be truncated, from a line too
+// long to decode: the fields before the cut are read.
+func inputOf(name string, input []byte, cwd string) callInput {
 	fields := textFields(input)
-	field, value := "", ""
-	known := false
+	var in callInput
 	if want, ok := inputFields[name]; ok {
-		known = true
+		in.known = true
 		for _, f := range want {
 			if i := slices.IndexFunc(fields, func(kv [2]string) bool { return kv[0] == f }); i >= 0 {
-				field, value = fields[i][0], fields[i][1]
+				in.field, in.text = fields[i][0], fields[i][1]
 				break
 			}
 		}
 	} else if len(fields) > 0 {
-		field, value = fields[0][0], fields[0][1]
+		in.field, in.text = fields[0][0], fields[0][1]
 	}
-	if pathFields[field] && cwd != "" {
-		if rel, err := filepath.Rel(cwd, value); err == nil && !strings.HasPrefix(rel, "..") {
-			value = rel
+	if pathFields[in.field] && cwd != "" {
+		if rel, err := filepath.Rel(cwd, in.text); err == nil && !strings.HasPrefix(rel, "..") {
+			in.text = rel
 		}
 	}
-	value, _ = textutil.Text(value, 0)
-	first, rest, more := strings.Cut(strings.TrimSpace(value), "\n")
+	in.text, _ = textutil.Text(in.text, 0)
+	in.text = strings.TrimSpace(in.text)
+	return in
+}
+
+// line is the input on one line, with escape sequences removed whole.
+func (in callInput) line() string {
+	first, rest, more := strings.Cut(in.text, "\n")
 	if more && strings.TrimSpace(rest) != "" {
 		first += " …"
 	}
 	// An unknown tool's field names its value; without it the chief sees a
 	// bare value it has no name to recognize. Known tools' fields are their
 	// own context and stay off the line.
-	if !known && field != "" && first != "" {
+	if !in.known && in.field != "" && first != "" {
 		// Quote the value so a secret with spaces is one value the errand's
 		// scrubber can take whole, not its first word. Cut inside the quotes
 		// if it would not fit, so the closing quote the scrubber needs is
 		// never the part that falls off.
-		room := inputRunes - utf8.RuneCountInString(field) - 1
+		room := inputRunes - utf8.RuneCountInString(in.field) - 1
 		q := strconv.Quote(first)
 		if n := utf8.RuneCountInString(q); n > room {
 			if room <= 2 {
@@ -447,9 +544,19 @@ func callInput(name string, input []byte, cwd string) string {
 				q = string([]rune(q)[:room-2]) + `…"`
 			}
 		}
-		first = field + "=" + q
+		first = in.field + "=" + q
 	}
 	return textutil.Clean(first, inputRunes)
+}
+
+// whole is every text in input for a search, that of the field the line shows
+// first.
+func (in callInput) whole(input []byte) words.Part {
+	shown := in.line()
+	if !in.known {
+		shown = harness.Unquoted(in.field, shown)
+	}
+	return harness.InputPart(input, []string{in.field}, in.text, shown)
 }
 
 // textFields returns an object's non-blank text fields in order, as far as

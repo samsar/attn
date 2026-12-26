@@ -60,6 +60,9 @@ var contractErrors = []struct {
 	{"bad-cursor", node.ErrBadCursor, http.StatusBadRequest},
 	{"followed", node.ErrFollowed, http.StatusConflict},
 	{"bad-position", node.ErrBadPosition, http.StatusBadRequest},
+	{"not-searched", node.ErrNotSearched, http.StatusConflict},
+	// What a node answers a call it doesn't have.
+	{problemNotFound, node.ErrOlder, http.StatusNotFound},
 }
 
 // problem is an RFC 7807 problem detail, the body of a failed call.

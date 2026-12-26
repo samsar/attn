@@ -71,8 +71,8 @@ func TestViewKeys(t *testing.T) {
 		}
 		return ""
 	}
-	views := map[string]string{"1": ViewBoard, "2": ViewAgents, "3": ViewHosts, "4": ViewChief, "5": ViewMemory}
-	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts} {
+	views := map[string]string{"1": ViewBoard, "2": ViewAgents, "3": ViewHosts, "4": ViewChief, "5": ViewMemory, "6": ViewSearch}
+	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch} {
 		for key, want := range views {
 			if got := bound(v, key); got != want {
 				t.Errorf("%s %s: %q, want %q", key, ViewWords(v), got, want)
@@ -85,9 +85,12 @@ func TestViewKeys(t *testing.T) {
 	}{
 		{model.KeyViewHosts, "enter", HostAgents}, {model.KeyViewHosts, "d", Details}, {model.KeyViewHosts, "N", New}, {model.KeyViewHosts, "A", AddHost},
 		{model.KeyViewHosts, "p", PauseHost}, {model.KeyViewHosts, "u", ResumeHost}, {model.KeyViewHosts, "X", DestroyHost},
+		{model.KeyViewSearch, "enter", OpenConversation}, {model.KeyViewSearch, "/", Search}, {model.KeyViewSearch, "q", Back}, {model.KeyViewSearch, "j", MoveDown},
 		{model.KeyViewAgents, "enter", GoToTab}, {model.KeyViewAgents, "d", Details}, {model.KeyViewAgents, "t", Transcript},
 		{model.KeyViewAgents, "/", Search}, {model.KeyViewAgents, "N", New}, {model.KeyViewAgents, "q", Back},
 		{model.KeyViewAgents, "ctrl+f", PageDown}, {model.KeyViewAgents, "p", model.ActionPark},
+		{model.KeyViewTranscript, "/", Search}, {model.KeyViewTranscript, "n", NextMatch}, {model.KeyViewTranscript, "N", PreviousMatch},
+		{model.KeyViewChief, "n", NewChief}, {model.KeyViewEvents, "n", ""}, {model.KeyViewEvents, "/", ""},
 	} {
 		if got := bound(c.view, c.key); got != c.want {
 			t.Errorf("%s %s: %q, want %q", c.key, ViewWords(c.view), got, c.want)
@@ -397,7 +400,8 @@ func TestConflictsAcrossViews(t *testing.T) {
 	}
 	want := []string{"x is Details, Search and Drop on the board, in Agents and in Archived",
 		"x is Next agent, Decline the chief's proposal and Drop on an agent's Overview",
-		"x is both Next agent and Drop on a transcript, on an agent's Conversations, on an agent's Events and on an agent's Background",
+		"x is Search, Next agent and Drop on a transcript",
+		"x is both Next agent and Drop on an agent's Conversations, on an agent's Events and on an agent's Background",
 		"x is both Search and Forget the note in the chief's memory"}
 	if !slices.Equal(said, want) {
 		t.Errorf("conflicts %q, want %q", said, want)

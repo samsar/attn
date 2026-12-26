@@ -80,7 +80,7 @@ func TestPalette(t *testing.T) {
 	// and the board, the rule naming them after their keys; in Hosts, d
 	// shows a host's details and Esc goes back to the hosts; Esc from the
 	// chief's view goes to the board.
-	b.waitFor(t, "── 1 board  2 agents  3 hosts  4 chief  5 memory ─")
+	b.waitFor(t, "── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─")
 	b.send(t, "2")
 	b.waitFor(t, "╭─ agents (2) ─")
 	b.waitFor(t, beta.name)

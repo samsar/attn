@@ -30,14 +30,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		transcripts := s.opts.Transcripts.Status()
 		st.Transcripts = &transcripts
 	}
+	if s.opts.Search != nil {
+		search := s.opts.Search.Status()
+		st.Search = &search
+	}
 	st.Clients = s.clients()
 	s.writeJSON(w, r, st)
 }
 
 // view serves a view by name: the board, with whether to ask for a star,
 // or the agents off it (most recently archived first), each narrowed by the
-// search parameter. Both refresh first: whether an archived agent's process
-// lives decides what restoring it does.
+// search parameter, the latter also by what was said in their conversations.
+// Both refresh first: whether an archived agent's process lives decides what
+// restoring it does.
 func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	switch name := r.PathValue("name"); name {
 	case "board":
@@ -48,11 +53,14 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	case "archived":
 		s.refresh(r)
 		s.lookAtUnexited(r.Context())
-		v, err := s.opts.State.Archived(r.URL.Query().Get("search"))
+		search := r.URL.Query().Get("search")
+		said, note := s.said(r, search)
+		v, err := s.opts.State.Archived(search, said)
 		if err != nil {
 			s.serverError(w, r, err)
 			return
 		}
+		v.Note = note
 		s.writeJSON(w, r, v)
 	default:
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, fmt.Sprintf("view %q not found", name))

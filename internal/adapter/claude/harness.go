@@ -27,6 +27,7 @@ var (
 	_ harness.Harness     = (*Adapter)(nil)
 	_ harness.Hooked      = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Finds       = (*Adapter)(nil)
 	_ harness.Ending      = (*Adapter)(nil)
 	_ harness.Arguments   = (*Adapter)(nil)
 	_ harness.Metered     = (*Adapter)(nil)
@@ -37,6 +38,7 @@ var (
 	_ harness.Moves       = (*Adapter)(nil)
 	_ harness.Replies     = (*Adapter)(nil)
 	_ harness.Deletes     = (*Adapter)(nil)
+	_ harness.Searched    = (*Adapter)(nil)
 )
 
 func (*Adapter) ID() string { return ID }
@@ -127,6 +129,10 @@ func (a *Adapter) settingsRunHooks() bool {
 // Read, Running, KeepWork and Work delegate to the TranscriptReader.
 func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	return a.reader.Read(ctx, q)
+}
+
+func (a *Adapter) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	return a.reader.Search(ctx, q)
 }
 
 func (a *Adapter) Running(q node.WorkQuery) (model.WorkCounts, []string) { return a.reader.Running(q) }

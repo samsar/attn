@@ -206,6 +206,13 @@ type Transcripts interface {
 	Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error)
 }
 
+// Finds is a harness whose transcripts attn can search (Transcripts). A search
+// of another's is refused (node.ErrNotSearched).
+type Finds interface {
+	// Search is the records that hold every word of q.Search, as node.Node's.
+	Search(ctx context.Context, q node.SearchQuery) (model.Matches, error)
+}
+
 // Ending is a harness whose processes the node can end when it doesn't
 // host them (node.Node's End).
 type Ending interface {
@@ -264,6 +271,66 @@ type TranscriptCopy struct {
 	Path      string
 	KeptAt    time.Time
 	DeletedAt time.Time
+}
+
+// Searched is a harness whose conversations' words attn indexes, to find one
+// by what was said in it (internal/search). It isn't a capability: only this
+// machine's daemon uses it.
+type Searched interface {
+	// Conversations lists the transcripts the harness has now, one per
+	// conversation. With an error, those it lists may not be all.
+	Conversations() ([]Spoken, error)
+	// Subagents lists the transcripts of the subagents that c, one of
+	// Conversations', ran.
+	Subagents(c Spoken) ([]Spoken, error)
+	// ReadSaid reads what was said in s from offset from, where a line starts,
+	// giving it to take in parts as it goes. From past the start it takes the
+	// conversation's folder, and whether it is left out, as read before: until
+	// a part gave the folder, read from 0. It stops at the last whole line, at
+	// a part that leaves the conversation out, or with take's error, and fails
+	// with ErrPlaceNotOfFile when the file is no longer the one s describes. Of
+	// a subagent it reads the report alone, whatever from is, in one part.
+	// Errors name no path.
+	ReadSaid(ctx context.Context, s Spoken, from int64, take func(SaidPart) error) error
+	// ReadSaidCopy is ReadSaid of a conversation's transcript that r gives, a
+	// copy of one the harness deleted, already read as far as from.
+	ReadSaidCopy(ctx context.Context, r io.Reader, from int64, take func(SaidPart) error) error
+}
+
+// Spoken is a conversation's transcript as it stands on disk, or, with Item,
+// that of a subagent it ran, by its id.
+type Spoken struct {
+	Session string
+	Item    string
+	Path    string
+	Device  uint64
+	Inode   uint64
+	Size    int64
+	ModTime time.Time
+}
+
+// SaidPart is what a stretch of a transcript says, as far as Offset, where
+// the next begins. Title, Named (a title the user gave, which wins) and
+// Folder are as last said there, "" where it doesn't say. LeftOut means the
+// conversation is one attn doesn't show. End marks the last part there is for
+// now.
+type SaidPart struct {
+	Said    []Said
+	Title   string
+	Named   string
+	Folder  string
+	LeftOut bool
+	Offset  int64
+	End     bool
+}
+
+// Said is one message: a prompt of yours, or words of the harness's. Record
+// is its transcript record's id (model.Record).
+type Said struct {
+	Record string
+	Kind   model.RecordKind
+	At     time.Time
+	Text   string
 }
 
 // Begins is a harness that begins a conversation under an id the node
@@ -764,8 +831,8 @@ type TokensError struct {
 func (e *TokensError) Error() string { return e.Err.Error() }
 func (e *TokensError) Unwrap() error { return e.Err }
 
-// ErrPlaceNotOfFile means the file was replaced, so its conversation is
-// read again from the start.
+// ErrPlaceNotOfFile means the file was replaced or cut short, so it is read
+// again from the start.
 var ErrPlaceNotOfFile = errors.New("the place to read on from isn't in this file as it is now")
 
 // TokenFile is a file a conversation records responses in, identified as it

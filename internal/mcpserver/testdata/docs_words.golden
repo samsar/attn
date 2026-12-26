@@ -16,6 +16,10 @@ operations#hooks (Operations › Hooks), without vulnerability
   - **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.
   …uiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
 
+operations#searching-conversations (Operations › Hosted agents › Searching conversations), without vulnerability
+  …your prompts, Claude's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not OpenCode's, Codex's or Antigravity's sessions, nor…
+  …uilds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them.
+
 operations#troubleshooting (Operations › Troubleshooting), without vulnerability
   | `No Ghostty tab shows “…”` or `Several Ghostty tabs could be “…”` | Ghostty 1.3.x finds a tab by folder and Claude's title, which a renamed session, or two alike, defeat. A Ghostty that reports ttys finds it by tty |
   | `✖ not confirmed` from `attn reply` | Claude's hook didn't report the prompt in 15 s, or something left typed at the prompt went with it. Look in the session; attn never sends it again |
@@ -26,10 +30,7 @@ architecture#harnesses (Architecture › Harnesses), without vulnerability
 architecture#hosting-agents (Architecture › Hosting agents), without vulnerability
   … confirmed by the next prompt the hooks report. One that isn't confirmed within 15 s says so and is never retried. A harness that keeps a queue of messages, as Codex does, gets it there instead, whether or not a terminal shows the agent. …
 
-security#secrets-in-the-repository (Security › Secrets in the repository), without vulnerability
-  If you find a credential in the repository or its history, report it privately as above rather than opening an issue.
-
-11 more sections hold a word.
+15 more sections hold a word.
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -37,7 +38,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
   "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
   "search": {
     "every": true,
-    "more": 11,
+    "more": 15,
     "sections": [
       {
         "id": "security#reporting-a-vulnerability",
@@ -81,6 +82,17 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "path": "Operations › Hooks"
       },
       {
+        "id": "operations#searching-conversations",
+        "lines": [
+          "…your prompts, Claude's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not OpenCode's, Codex's or Antigravity's sessions, nor…",
+          "…uilds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › Hosted agents › Searching conversations"
+      },
+      {
         "id": "operations#troubleshooting",
         "lines": [
           "| `No Ghostty tab shows “…”` or `Several Ghostty tabs could be “…”` | Ghostty 1.3.x finds a tab by folder and Claude's title, which a renamed session, or two alike, defeat. A Ghostty that reports ttys finds it by tty |",
@@ -110,16 +122,6 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
           "vulnerability"
         ],
         "path": "Architecture › Hosting agents"
-      },
-      {
-        "id": "security#secrets-in-the-repository",
-        "lines": [
-          "If you find a credential in the repository or its history, report it privately as above rather than opening an issue."
-        ],
-        "missing": [
-          "vulnerability"
-        ],
-        "path": "Security › Secrets in the repository"
       }
     ],
     "words": [

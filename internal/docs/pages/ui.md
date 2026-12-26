@@ -27,7 +27,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 ```
  ┌┐┼┼┌┐
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
- ── 1 board  2 agents  3 hosts  4 chief  5 memory ─────────────────────────────────────────────────────────────────────
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ───────────────────────────────────────────────────────────
                                                                                    ~  chief    a  archived →    ?  keys
 
   ◆ NEEDS YOU             5     ● RUNNING               3     ◌ WAITING               2     ‖ PARKED                2
@@ -48,7 +48,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 ```
 
 - **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you (`chief replied`, `chief has a question`), how many of its proposals wait on you (`◇ 3 proposals`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%, and your Codex and Antigravity limits beside it where those are on (Antigravity's on a Mac). Where both don't fit, the meters go first, then the resets, then all but each one's fullest window.
-- **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, each after its key, `1 board  2 agents  3 hosts  4 chief  5 memory`, the one you're on lit (in zen, that one alone, without its key); a key of yours shows in place of the default, and a view whose key you unbound shows its name alone; one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `agents › agent  …`, `hosts › box`, `hosts › box › details`. The level you're on is lit.
+- **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, each after its key, `1 board  2 agents  3 hosts  4 chief  5 memory  6 search`, the one you're on lit (in zen, that one alone, without its key); a key of yours shows in place of the default, and a view whose key you unbound shows its name alone; one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `agents › agent  …`, `hosts › box`, `hosts › box › details`, `search › conversation  …`. The level you're on is lit.
 - **The location bar**, the row under it. On the left, a search you kept (`/atlas · 4 of 12 match`). On the right, in full, the keys that go somewhere (`~ chief`, `a archived →`, `? keys`), or, in an agent's view, where it sits (`agent 2 of 12 on the board`).
 - **The body**: the board, or one screen full width, with a 1-cell margin. Agents, Hosts and Archived are tables in a box, its title and count in its top edge, down to the status bar; there the location bar holds only a search you kept, and `?  keys` is at the status bar's right.
 - **The status bar.** On the left, in full, the keys that matter here, the last to go first when they don't fit; one level in, `esc` (the way back) always stays. On the right, `ctrl+z show more` or `show less`, then a status message when there is one (`⚠ disconnected from the daemon since 14:02:10 · retrying`). All well says nothing.
@@ -125,7 +125,7 @@ To answer an approval or a question, go in, answer in its own prompt, and `ctrl+
 `1` to `5`, or `tab` and `shift+tab`, switch tabs. `l` is the Transcript too. The right end of the tab line says what the tab shows (`● following`, `3 conversations · the most recent first`).
 
 - **Overview.** A header: the state and why, how long, its age, its title, folder, terminal, model and context. Then **Needs you**, while it does: what it asks and where to answer it. Then the chief's **Proposals** for it, while any are open: each in full, oldest first, `y` accepting the first and `x` declining it; a new one joins below. Then its **Card**, each field with who wrote it and when (you, or the chief). **Since you looked**: your last prompt, its last words, tool calls, files edited, commits and PRs since you were last in it. **Where** and **Process**: the folder, the terminal and tty, and the processes under it with their CPU and memory. **Session**: its id, which conversation this is, and its transcript: when Claude deletes it (`Claude deletes it Dec 2 · unused since Nov 2`), or since when attn keeps a copy (`kept by attn since Nov 29 · 1.2 MB`).
-- **Transcript.** The current conversation, much as its harness shows it: your prompts, the agent's words, each tool call and its result. It follows new output as it comes. Scrolling up pauses that; `F` or `G` follows again. `t` shows timestamps, and Enter shows the selected tool call's whole output. Once Claude has deleted the transcript, the tab reads attn's copy, with a line over it: `Claude deleted this transcript Dec 2 · attn's copy, kept Nov 29 · u resumes from it`.
+- **Transcript.** The current conversation, much as its harness shows it: your prompts, the agent's words, each tool call and its result. It follows new output as it comes. Scrolling up pauses that; `F` or `G` follows again. `t` shows timestamps, and Enter shows the selected tool call's whole output. `/` searches it (see [Inside a transcript](#inside-a-transcript)). Once Claude has deleted the transcript, the tab reads attn's copy, with a line over it: `Claude deleted this transcript Dec 2 · attn's copy, kept Nov 29 · u resumes from it`.
 - **Conversations.** Every conversation the agent has had (a `/clear` or a resume starts the next): its number, how it ended, when it began and ended, and its session. Enter opens one's transcript, from attn's copy where Claude has deleted its own.
 - **Events.** The agent's history in attn's event log, the newest first: when, its source (`you`, `hook`, `poll`, `timer`), and what happened.
 - **Background.** What runs behind its turn: subagents, workflows and their agents, background shell commands, monitors, and background jobs, each with its status, kind, type, when it started and how long it ran. Enter opens one's transcript or output.
@@ -152,7 +152,7 @@ The status bar's keys act on this agent, as on the board: Enter goes into it, an
 
 Each row says its title, how it left (its glyph in its state's color), its folder, its card's goal and done-when (each a column only while some row has one) and how long ago it left. `session still open` is one you left running. One that attn ended and that hasn't exited after 70 s says that instead, with the command that ends it: `its Claude hasn't exited: kill -9 4242`. A toast says so once as well. On a narrow screen the done-when goes first, then the goal, how long ago and the folder; how it left stays whole, and the title is cut to fit.
 
-`u` brings one back to the board. One whose process ended, attn resumes in its own tmux (`claude --resume`). Where it can't, a panel shows the two commands to run in a terminal. `d` opens an agent's view from here (`board › archived › agent`), and `/` searches the list.
+`u` brings one back to the board. One whose process ended, attn resumes in its own tmux (`claude --resume`). Where it can't, a panel shows the two commands to run in a terminal. `d` opens an agent's view from here (`board › archived › agent`), and `/` searches the list, and what was said in the agents' conversations (see Search).
 
 ## Search
 
@@ -160,14 +160,49 @@ Each row says its title, how it left (its glyph in its state's color), its folde
 
 Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of 12 match`). `/` edits it again; Esc clears it.
 
-`/` in Archived works the same way, and also searches each agent's goal and done-when.
+`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's on this Mac, not another harness's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
+
+### Every conversation
+
+**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this Mac, and those it has deleted since attn read them; other harnesses' sessions, and those on hosts, aren't searched. Type: a conversation is found where one message holds every word, each by its start.
+
+```
+ ╭─ search (5 of 133 conversations) ──────────────────────────────────────────────────────────────────────────────────╮
+ │  CONVERSATION                  FOLDER      WHEN   WHO        SAID                                          MATCHES │
+ │▌ token refresh, safely         atlas    44m ago   you        Make the widget parser tolerate a trailing…         7 │
+ │                                                   claude     Done: a trailing comma is fine now, and tw…           │
+ │  meters: each card's context   attn      3d ago   subagent   The report: every comma in the fixtures is…         1 │
+ │  a comma splice in the styl…   quill     5d ago   you        is this a comma splice?                             2 │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+The conversations last spoken in come first, each with up to three of its messages: who said it, and the line, the words marked. `↑`/`↓` move as you type, and Enter keeps the search. Then Enter opens the transcript at the message, searched for the same words:
+
+- **An agent's conversation** opens in its agent's view, on the board or archived; `[` and `]` go through the agents found.
+- **One attn never knew** opens one level in (`search › conversation`), with the two commands that go on with it in a terminal.
+- **One Claude deleted** opens from attn's copy, or, without one, as the prompts and replies the index kept, saying it can't be resumed.
+
+Esc goes back to what was found, then clears the search, then goes to the board. Switching away and back keeps the search and the message selected. Until every conversation is read, and with `search: off`, the box says so.
+
+### Inside a transcript
+
+`/` in any transcript searches the whole of it as you type: an agent's, an earlier conversation's, a subagent's, or one opened from Search. A prompt, a reply or a tool call matches where it holds every word, each by its start. You go to the nearest match above where you are, or below with none above, and every match on screen has its words marked, the one you are on in a block of color.
+
+- **`n`** goes down to the next match and **`N`** up to the one before, around the ends, saying so. In a message or an output longer than the screen, they stop at each screen of marks first.
+- **The count** says where you are, and how many of the matches are tool calls: `/comma · 3 of 23 · 16 in tool calls`. New ones are counted as they are written, and don't move you.
+- **Tool calls are searched whole,** their input and all of their output. The output unfolds while you are on the match. Where the words are past what the transcript shows of an output or a long message, the lines around them come under it, with how many are left out between.
+- **Enter** keeps the search, `/` edits it, and **Esc** drops it and goes back to where you were.
+
+A transcript opened from Search, or from Archived where its search found what was said, is searched for those words already, at the message you picked. `n` and `N` go on from it, and Esc goes straight back to what was found.
+
+It reads the transcript, not the index, so it works with `search: off`, for OpenCode's and Antigravity's sessions, and for agents on a host whose attn is as new as this. Codex's transcripts can't be searched yet: attn says so.
 
 ## The command palette
 
 `:` or `ctrl+k` opens one search over everything you can do from where you are:
 
 - the **actions** on the selected agent, each with its key; one that doesn't apply now is dimmed, saying why;
-- the **views**: the board, Archived, the chief's view, its memory, the agent's tabs, the keys, each with the key that goes there;
+- the **views**: the board, Archived, the chief's view, its memory, Search, the agent's tabs, the keys, each with the key that goes there;
 - every **agent** on the board, and, once you type, the archived ones that match;
 - the **themes**, the **mouse** setting and tmux's **status line**.
 
@@ -251,7 +286,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `h` `l` `←` `→` | board | Column left, right |
 | `j` `k` `↓` `↑` | everywhere | Move down, up; scroll |
 | `g` `G` `home` `end` | board, lists | First, last |
-| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Agents, Archived, agent view, keys, chief's view, Memory, Hosts | A page down, up |
+| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Agents, Archived, agent view, keys, chief's view, Memory, Hosts, Search | A page down, up |
 | `!` | board | Next agent that needs you |
 | `enter` | board, Agents, Archived, agent view | Go into the agent |
 | `enter` | Hosts | The host's agents → |
@@ -260,10 +295,11 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `s` | anywhere an agent is selected | Shell beside the board ↗ |
 | `d` | board, Agents, Archived | Details: the agent view → |
 | `d` | Hosts | The host's details → |
-| `t` | board, Agents, Archived | The agent's transcript → |
+| `t` | board, Agents, Archived | The agent's transcript →, at the message found where Archived's search found one |
 | `a` | board | Archived → |
-| `1`–`5` | board, Agents, Archived, Hosts, chief's view, Memory | The board, Agents, Hosts, the chief's view, its memory |
-| `/` | board, Agents, Archived, Memory, keys | Search |
+| `1`–`6` | board, Agents, Archived, Hosts, chief's view, Memory, Search | The board, Agents, Hosts, the chief's view, its memory, Search |
+| `/` | board, Agents, Archived, Memory, Search, keys, a transcript | Search |
+| `n` `N` | a transcript searched | The next match, the one before |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected, logging in to it, asking to replace its key where that changed, or signing in there first where nothing there can start without it |
 | `shift+tab` | new agent's picker | The harness, while more than one can start |
 | `A` | Hosts | Add a host: a new machine at a provider, or one you reach by ssh |
@@ -282,7 +318,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `[` `]` | agent view | Previous, next agent |
 | `1`–`5` `tab` `shift+tab` | agent view | Its tabs (`2` or `l` for the Transcript) |
 | `t` `F` | a transcript | Timestamps; follow again |
-| `enter` | a transcript; Conversations; Background | Whole output; open the conversation; open the work |
+| `enter` | a transcript; Conversations; Background; Search | Whole output; open the conversation; open the work; open the transcript at the message |
 | `n` | chief's view | New chief desk |
 | `enter` | chief's view | Resume the earlier desk (asks first), or open the errand's agent |
 | `x` | Memory | Forget the note (asks first) |
@@ -290,7 +326,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `:` `ctrl+k` | everywhere | Command palette |
 | `?` | everywhere | Keys |
 | `ctrl+z` | everywhere | Show more or less (zen, full) |
-| `q` | everywhere | Quit on the board; back elsewhere (to the board from the chief's view and Memory) |
+| `q` | everywhere | Quit on the board; back elsewhere (to the board from the chief's view, Memory and Search) |
 | `esc` | everywhere | Back one step, close, or clear a search |
 | `ctrl+c` | everywhere | Quit |
 

@@ -56,6 +56,10 @@ func TestLook(t *testing.T) {
 			m, _ := tabsModel(t, w, h, "t")
 			return m
 		}},
+		{"find", func(t *testing.T, w, h int) Model {
+			m, _ := findModel(t, w, h, "/")
+			return switchBy(t, typeFind(t, m, "lexer"), "enter", "g")
+		}},
 		{"events", func(t *testing.T, w, h int) Model {
 			m, _ := tabsModel(t, w, h, "d", "4", "j")
 			return m

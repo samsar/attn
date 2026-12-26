@@ -39,16 +39,16 @@ func TestLocalConversations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		of := func(key, session string, current, begun, onBoard bool) LocalConversation {
-			return LocalConversation{SessionID: session, AgentID: AgentID("local", key), Harness: "claude", Cwd: "/Users/test/projects/" + key,
+		of := func(key, title, session string, current, begun, onBoard bool) LocalConversation {
+			return LocalConversation{SessionID: session, AgentID: AgentID("local", key), Title: title, Harness: "claude", Cwd: "/Users/test/projects/" + key,
 				Current: current, Begun: begun, OnBoard: onBoard}
 		}
 		want := []LocalConversation{
-			of("held", "session-held", false, false, true),
-			of("held", "session-held-2", true, true, true),
-			of("quiet", "session-quiet", true, false, true),
-			of("left", "session-left", true, true, false),
-			of("pid:43:1", "session-pid:43:1", true, true, false),
+			of("held", "title held", "session-held", false, false, true),
+			of("held", "title held", "session-held-2", true, true, true),
+			of("quiet", "quiet-name", "session-quiet", true, false, true),
+			of("left", "title left", "session-left", true, true, false),
+			of("pid:43:1", "title pid:43:1", "session-pid:43:1", true, true, false),
 		}
 		sort := func(a, b LocalConversation) int { return strings.Compare(a.SessionID, b.SessionID) }
 		slices.SortFunc(got, sort)

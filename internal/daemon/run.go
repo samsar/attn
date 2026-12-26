@@ -26,8 +26,10 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/search"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/stats"
+	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/store/sqlite"
 	"github.com/samsar/attn/internal/tokens"
 	"github.com/samsar/attn/internal/transcripts"
@@ -205,6 +207,11 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		}
 		kept = keeper
 	}
+	index := newSearch(h, local, st, ks, db, keeper, func() { srv.Notify() }, log)
+	var found api.Search
+	if index != nil {
+		found = index
+	}
 	srv = api.New(api.Options{
 		Node:      n,
 		Hosts:     hosts,
@@ -224,6 +231,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		SQL:         sql,
 		Tokens:      reader,
 		Transcripts: kept,
+		Search:      found,
 		Memory:      db,
 		UserHome:    opts.UserHome,
 		Doctor:      api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
@@ -280,6 +288,11 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// poll's agents on.
 	if keeper != nil {
 		background.Go(func() { keeper.Run(nodeCtx) })
+	}
+	// The index of what was said in every conversation, which opens and builds
+	// itself: nothing waits on it.
+	if index != nil {
+		background.Go(func() { index.Run(nodeCtx) })
 	}
 	// The chief's desk kept current, reloaded in place when attn's build, its
 	// recipe or Claude changes, and changing shift, from the first poll's desk
@@ -482,6 +495,40 @@ func newKeeper(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *s
 		return k
 	}
 	return nil
+}
+
+// newSearch returns the index of what was said in the conversations of n's
+// harness that attn can read them of (harness.Searched), those it deleted
+// from keeper's copies of them (nil for none), telling changed as it comes to
+// stand otherwise; nil for a node with no such harness.
+func newSearch(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *sqlite.DB, keeper *transcripts.Keeper, changed func(), log *slog.Logger) *search.Index {
+	local, ok := n.(interface{ Harnesses() *harness.Registry })
+	if !ok {
+		return nil
+	}
+	for _, hr := range local.Harnesses().All() {
+		files, ok := hr.(harness.Searched)
+		if !ok {
+			continue
+		}
+		o := search.Options{
+			Path:   h.SearchDB(),
+			Open:   func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
+			Remove: sqlite.RemoveSearch, Harness: hr.ID(), Files: files, LeaveOut: st.ChiefFolder, Setting: ks.Search, Changed: changed, Log: log,
+		}
+		if keeper != nil {
+			o.Copies = keptCopies{KeptTranscripts: db, Keeper: keeper}
+		}
+		return search.New(o)
+	}
+	return nil
+}
+
+// keptCopies is attn's copies of transcripts, listed by the store and read
+// through their keeper.
+type keptCopies struct {
+	store.KeptTranscripts
+	*transcripts.Keeper
 }
 
 func firstPoll(ctx context.Context, n node.Node) error {

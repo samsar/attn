@@ -5,11 +5,15 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/opencode"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/state"
 )
 
 // registryNode is a local node as tokenHarnesses sees it: its harnesses.
@@ -30,5 +34,21 @@ func TestTokenHarnesses(t *testing.T) {
 	)}
 	if got := slices.Sorted(maps.Keys(tokenHarnesses(n))); !slices.Equal(got, []string{"claude"}) {
 		t.Errorf("the token reader's harnesses %v, want Claude's alone", got)
+	}
+}
+
+// What was said is indexed of the harness attn can read it of, and of none on a
+// node that has none.
+func TestNewSearch(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	h := home.Home{Path: t.TempDir()}
+	ks := config.Load(h.Config(), nil, log, time.Now)
+	read := registryNode{harnesses: harness.NewRegistry(claude.New(claude.Config{ConfigDir: t.TempDir(), Log: log}))}
+	if newSearch(h, read, &state.State{}, ks, nil, nil, nil, log) == nil {
+		t.Error("no index of Claude's conversations")
+	}
+	unread := registryNode{harnesses: harness.NewRegistry(opencode.New(opencode.Config{Log: log}))}
+	if newSearch(h, unread, &state.State{}, ks, nil, nil, nil, log) != nil {
+		t.Error("an index of OpenCode's")
 	}
 }

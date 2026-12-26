@@ -44,6 +44,8 @@ const (
 	problemChiefHome        = model.ProblemChiefHome
 	problemCantStartChief   = model.ProblemCantStartChief
 	problemHostNotAnswering = "urn:attn:problem:host-not-answering"
+	problemHostOlder        = model.ProblemHostOlder
+	problemNotSearched      = model.ProblemNotSearched
 	problemSignedOut        = "urn:attn:problem:signed-out"
 	problemNoHooks          = model.ProblemNoHooks
 	problemBadStats         = model.ProblemBadStats
@@ -66,6 +68,8 @@ const (
 	problemNoReach          = model.ProblemNoReach
 	problemNotAMachine      = model.ProblemNotAMachine
 	problemNotMissing       = model.ProblemNotMissing
+	problemSearchOff        = model.ProblemSearchOff
+	problemNoIndex          = model.ProblemNoIndex
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -97,6 +101,8 @@ var problemTitles = map[string]string{
 	problemChiefHome:        "that is the chief of staff's home",
 	problemCantStartChief:   "attn won't start the chief now",
 	problemHostNotAnswering: "its host isn't answering",
+	problemHostOlder:        "its host's attn is older",
+	problemNotSearched:      "its harness's transcripts aren't searched",
 	problemSignedOut:        "its harness there isn't signed in",
 	problemNoHooks:          "attn's hooks aren't in its harness there",
 	problemBadStats:         "the stats don't take that range or key",
@@ -119,6 +125,8 @@ var problemTitles = map[string]string{
 	problemNoReach:          "attn has no way into its machine now",
 	problemNotAMachine:      "not a provider's machine",
 	problemNotMissing:       "its machine isn't missing",
+	problemSearchOff:        "conversations aren't searched",
+	problemNoIndex:          "conversations can't be searched now",
 	problemInternal:         "internal error",
 }
 

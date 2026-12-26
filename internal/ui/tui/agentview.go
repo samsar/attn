@@ -521,16 +521,17 @@ func (m Model) agentLevels() []string {
 	return levels
 }
 
-// agentLocation is the agent view's location bar: below roomyHeight rows,
-// the path from the board, then the title (on a roomy screen the rule shows
-// it instead; see pathRule); on the right, the agent's position and keys, in
+// agentLocation is the agent view's location bar: a search kept in the
+// transcript on screen, after the path from the board below roomyHeight rows,
+// and before the title there (on a roomy screen the rule shows both instead;
+// see pathRule); on the right, the agent's position and keys, in
 // the widest form that keeps the title whole or at least minLocationTitle
 // cells. Esc belongs to the status bar.
 func (m Model) agentLocation() string {
-	var left, title string
+	var title string
+	left := " " + m.barLeft(m.foundKept(), m.agentLevels()...) + "  "
 	if !m.roomy() {
 		a, _ := m.openAgentNow()
-		left = " " + m.pal.crumbs(m.agentLevels()...) + "  "
 		title = lipgloss.NewStyle().Foreground(m.pal.strong).Render(a.Title)
 	}
 	help := m.navHints()
@@ -548,8 +549,9 @@ func (m Model) agentLocation() string {
 }
 
 // position is where the open agent sits, long and short: in the order of
-// the view it was opened from, or on the board, where an archived agent goes
-// once restored; among search matches while a search narrows it.
+// the view it was opened from (in Search, of the agents found), or on the
+// board, where an archived agent goes once restored; among search matches
+// while a search narrows it.
 func (m Model) position() (long, short string) {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	if t, s, ok := m.agentList(); ok {
@@ -576,7 +578,7 @@ func (m Model) position() (long, short string) {
 	for _, in := range []struct {
 		where string
 		order []model.Agent
-	}{{archived, m.archivedOrder()}, {board, m.boardOrder()}} {
+	}{{"found", m.agentsFound()}, {archived, m.archivedOrder()}, {board, m.boardOrder()}} {
 		for i, a := range in.order {
 			if a.ID == m.open.id {
 				return subtle.Render(fmt.Sprintf("agent %d of %d %s", i+1, len(in.order), in.where)), subtle.Render(fmt.Sprintf("agent %d of %d", i+1, len(in.order)))
@@ -628,7 +630,7 @@ func (m Model) agentKeys(a model.Agent, ok bool) []string {
 		}
 		pairs = slices.Concat(pairs, back, tab)
 	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewKeys,
-		model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts:
+		model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch:
 		pairs = slices.Concat(m.keys.pair(keys.GoToTab, m.enterHint(a)), tab, back)
 	}
 	pairs = append(pairs, m.besideHint(a)...)
@@ -649,20 +651,31 @@ func workOpens(it model.WorkItem) string {
 	return "its transcript →"
 }
 
-// transcriptKeys are a transcript's own hints after back: show or fold the
-// selected tool call's output, follow again, and timestamps.
+// transcriptKeys are a transcript's own hints with back: show or fold the
+// selected tool call's output, go through the matches of a search, which Esc
+// drops where it is yours, search, follow again, and timestamps.
 func (m Model) transcriptKeys(back []string) []string {
 	tv := m.shownTranscript()
 	var pairs []string
-	if r, ok := tv.selected(); ok && expandable(r) {
+	if r, ok := tv.selected(); ok && tv.expandable(r) {
 		does := "whole output"
-		if tv.expanded[r.ID] {
+		if tv.whole(r) {
 			does = "fold it"
 		}
 		pairs = m.keys.pair(keys.Expand, does)
 	}
-	pairs = append(pairs, back...)
-	if !tv.following {
+	if tv.find.search.on() {
+		pairs = append(pairs, m.keys.pairOf(keys.NextMatch, keys.PreviousMatch, " ", "next · previous match")...)
+	}
+	switch {
+	case tv.find.yours():
+		pairs = append(pairs, m.searchHints(tv.find.search)...)
+	case tv.find.carried:
+		pairs = slices.Concat(pairs, back, m.keys.pair(keys.Search, "edit"))
+	default:
+		pairs = slices.Concat(pairs, back, m.keys.pair(keys.Search, "search"))
+	}
+	if !tv.following && !tv.indexed {
 		pairs = append(pairs, m.keys.pair(keys.Follow, "follow")...)
 	}
 	return append(pairs, m.keys.pair(keys.Timestamps, "timestamps")...)

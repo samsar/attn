@@ -1057,6 +1057,34 @@ func TestAntigravityView(t *testing.T) {
 	if tr := reads("after the next prompt", model.TranscriptQuery{After: at.End}, all...); !tr.Reset {
 		t.Error("whoever had read what you took back isn't told to begin again")
 	}
+	for _, tt := range []struct{ item, search, want string }{
+		{"", "own task", "prompt: e2e own task"},
+		{"", "e2e nev", "run_command(make e2e-never) = planted output"},
+		{"", "wrong", ""}, // taken back
+		{"", "refused", ""},
+		{child, "under", "run_command(e2e-under) = planted output"},
+		{shell, "planted", "output: planted output"},
+	} {
+		m, err := c.Matches(t.Context(), id, model.MatchQuery{Search: tt.search, Item: tt.item})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, match := range m.Matches {
+			page, err := c.Transcript(t.Context(), id, model.TranscriptQuery{Item: tt.item, At: match.Record})
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(page.Records, func(r model.Record) bool { return r.ID == match.Record })
+			if i < 0 {
+				t.Fatalf("%q: the transcript opened at %s doesn't have it", tt.search, match.Record)
+			}
+			got = append(got, shownLines(page.Records[i:i+1])...)
+		}
+		if strings.Join(got, "\n") != tt.want || m.End == "" {
+			t.Errorf("a search for %q in %q finds %q, want %q", tt.search, tt.item, got, tt.want)
+		}
+	}
 
 	brain := filepath.Join(a.gemini(), "antigravity-cli", "brain")
 	kept := filesIn(t, brain)

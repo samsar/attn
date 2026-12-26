@@ -98,13 +98,13 @@ func TestReady(t *testing.T) {
 			w.kept(convA, convB)
 			tt.has(w)
 			took, err := w.ready(t.Context())
-			if got := words(err); got != tt.want || took != 0 {
+			if got := reason(err); got != tt.want || took != 0 {
 				t.Errorf("%s: %q after %s, want %q at once", tt.name, got, took, tt.want)
 			}
 			if tt.want != "" && errors.Is(err, node.ErrInUse) == errors.Is(err, node.ErrMayBeInUse) || errors.Is(err, node.ErrCantStart) {
 				t.Errorf("%s: the wrong error: %v", tt.name, err)
 			}
-			if strings.Contains(words(err)+w.log.String(), convA) || strings.Contains(words(err), "--") {
+			if strings.Contains(reason(err)+w.log.String(), convA) || strings.Contains(reason(err), "--") {
 				t.Errorf("%s: it names the conversation or an option: %v\n%s", tt.name, err, w.log.String())
 			}
 			// It leaves what the looks at the agys that run go by as it was.
@@ -115,7 +115,7 @@ func TestReady(t *testing.T) {
 	}
 }
 
-func words(err error) string {
+func reason(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -221,7 +221,7 @@ func TestReadyWhereItCantLook(t *testing.T) {
 			if p.hang != nil || p.argv == nil {
 				most += readyWithin + lookLimit
 			}
-			if got := words(err); got != tt.want || took > most {
+			if got := reason(err); got != tt.want || took > most {
 				t.Errorf("%s: %q after %s, want %q within %s", tt.name, got, took, tt.want, most)
 			}
 			if (tt.want == cant || tt.want == nowhere || tt.want == cantAny) && (!errors.Is(err, node.ErrMayBeInUse) || !strings.Contains(w.log.String(), "can't tell whether another agy has it")) {
@@ -264,8 +264,8 @@ func TestReadyBesideAnEmptyCommandLine(t *testing.T) {
 					return w.processes()
 				}
 				w.restart()
-				if took, err := w.ready(t.Context()); words(err) != tt.want || looks != tt.looks {
-					t.Errorf("%q after %s and %d looks, want %q after %d", words(err), took, looks, tt.want, tt.looks)
+				if took, err := w.ready(t.Context()); reason(err) != tt.want || looks != tt.looks {
+					t.Errorf("%q after %s and %d looks, want %q after %d", reason(err), took, looks, tt.want, tt.looks)
 				}
 			})
 		})
@@ -310,8 +310,8 @@ func TestReadyWaitsForACommandLine(t *testing.T) {
 				}
 				w.restart()
 				last := min(tt.until[len(tt.until)-1], readyWithin)
-				if took, err := w.ready(t.Context()); words(err) != tt.want || took < last || took > last+2*readyPace {
-					t.Errorf("%q after %s, want %q after %s", words(err), took, tt.want, last)
+				if took, err := w.ready(t.Context()); reason(err) != tt.want || took < last || took > last+2*readyPace {
+					t.Errorf("%q after %s, want %q after %s", reason(err), took, tt.want, last)
 				}
 			})
 		})
@@ -352,8 +352,8 @@ func TestReadyAsksAgain(t *testing.T) {
 			for range 3 {
 				wg.Go(func() {
 					took, err := w.ready(t.Context())
-					if most := readyWithin + lookLimit + 3*2*readyPace; words(err) != tt.want || took > most || tt.want == "" && took < tt.answers {
-						t.Errorf("%s: %q after %s, want %q within %s", tt.name, words(err), took, tt.want, most)
+					if most := readyWithin + lookLimit + 3*2*readyPace; reason(err) != tt.want || took > most || tt.want == "" && took < tt.answers {
+						t.Errorf("%s: %q after %s, want %q within %s", tt.name, reason(err), took, tt.want, most)
 					}
 				})
 			}
@@ -385,8 +385,8 @@ func TestReadyBesideManyThatHang(t *testing.T) {
 		w.agy(200).holds(convC)
 		const want = maybeIn + "attn couldn't look at the agy in Ghostty (ttys100), which you can end if this goes on"
 		for range 3 {
-			if _, err := w.ready(t.Context()); words(err) != want {
-				t.Errorf("beside %d that hang: %q, want %q", maxStuck, words(err), want)
+			if _, err := w.ready(t.Context()); reason(err) != want {
+				t.Errorf("beside %d that hang: %q, want %q", maxStuck, reason(err), want)
 			}
 		}
 		over = true
@@ -450,7 +450,7 @@ func TestReadyWaitsForAnAgyAttnEnded(t *testing.T) {
 				defer cancel()
 			}
 			took, err := w.ready(ctx)
-			if got := words(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
+			if got := reason(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
 				t.Errorf("%s: %q after %s, want %q after %s", tt.name, got, took, tt.want, tt.took)
 			}
 		})
@@ -500,7 +500,7 @@ func TestReadyWaitsForAnAgyThatLostItsTerminal(t *testing.T) {
 			}
 			w.restart()
 			took, err := w.ready(t.Context())
-			if got := words(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
+			if got := reason(err); got != tt.want || took < tt.took || took > tt.took+2*readyPace {
 				t.Errorf("%s: %q after %s, want %q after %s", tt.name, got, took, tt.want, tt.took)
 			}
 		})
@@ -525,8 +525,8 @@ func TestReadyBehindAnAgyThatStays(t *testing.T) {
 				time.Sleep(time.Duration(i) * 10 * time.Millisecond)
 				err := w.a.Ready(ctx, node.RunSpec{ID: "r", Harness: ID, Resume: id})
 				want := fmt.Sprintf(inUse+"in an agy with no terminal (process %d), in /work", 100*(i+1))
-				if took := time.Since(began); words(err) != want || took > exitWait()+2*readyPace {
-					t.Errorf("%q after %s, want %q", words(err), took, want)
+				if took := time.Since(began); reason(err) != want || took > exitWait()+2*readyPace {
+					t.Errorf("%q after %s, want %q", reason(err), took, want)
 				}
 			})
 		}

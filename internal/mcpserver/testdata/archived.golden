@@ -2,6 +2,8 @@
 - a-0000000000d4 “bump go” · done · you marked it done 1d ago · /Users/test/projects/infra
   goal: “go 1.27”
   done when: “CI green”
+  said: “you: let it go on”
+not every conversation is searched yet: attn is still reading them
 ---
 {
   "agents": [
@@ -13,11 +15,13 @@
       "id": "a-0000000000d4",
       "left": "you marked it done",
       "left_at": "2026-10-15T10:00:00Z",
+      "said": "you: let it go on",
       "status": "done",
       "title": "bump go"
     }
   ],
   "matching": 1,
+  "note": "not every conversation is searched yet: attn is still reading them",
   "search": "go",
   "total": 1
 }

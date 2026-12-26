@@ -99,7 +99,8 @@ func (b background) off() string {
 	return ansi.ResetModeLightDark
 }
 
-// Update handles msg (update, with the ask for a star around it), then, if
+// Update handles msg (update, with the ask for a star around it), stops a
+// transcript's search no longer wanted (dropFinding), then, if
 // the board switched from dark or light to auto and owes a query, schedules
 // it.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -109,8 +110,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	canvas := m.onCanvas()
 	next, cmd := m.updateStar(msg)
 	n, ok := next.(Model)
-	if !ok || !canvas || n.onCanvas() {
+	if !ok {
 		return next, cmd
+	}
+	if n.dropFinding(); !canvas || n.onCanvas() {
+		return n, cmd
 	}
 	n.termBg.drawn++
 	return n, tea.Batch(cmd, n.askSoon())

@@ -267,6 +267,10 @@ func (*gatedNode) Transcript(_ context.Context, q node.TranscriptQuery) (model.T
 	return model.Transcript{SessionID: q.SessionID, Missing: true}, nil
 }
 
+func (*gatedNode) Search(_ context.Context, q node.SearchQuery) (model.Matches, error) {
+	return model.Matches{SessionID: q.SessionID, Missing: true}, nil
+}
+
 func (*gatedNode) Work(_ context.Context, q node.WorkQuery) (model.Work, error) {
 	return model.Work{SessionID: q.SessionID, Missing: true}, nil
 }

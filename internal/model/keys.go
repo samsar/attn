@@ -34,6 +34,9 @@ const (
 	// KeyViewHosts is every host attn holds, a top-level view beside the
 	// board.
 	KeyViewHosts KeyView = "hosts"
+	// KeyViewSearch is the search of what was said in every conversation, a
+	// top-level view beside the board.
+	KeyViewSearch KeyView = "search"
 )
 
 // Binding is one thing a key does: a registry action or one of the board's

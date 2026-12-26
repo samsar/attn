@@ -11,12 +11,13 @@ import (
 	"github.com/samsar/attn/internal/keys"
 )
 
-// Search as you type, on the board, in Archived and on a table of agents
-// (docs/ui.md): / opens a box in the status bar, as in vim and less, and
-// each key re-runs the search, selecting the first match: on the daemon, or
-// over a table's own rows. ↑ and ↓ move through matches meanwhile, since ←
-// and → edit the words. Enter keeps the search, shown as /words in the
-// location bar, and returns keys to the view; Esc clears it.
+// Search as you type, on the board, in Archived, in Search, on a table of agents
+// and in a transcript (docs/ui.md): / opens a box in the status bar, as in vim
+// and less, and each key re-runs the search, selecting the first match, or a
+// transcript's nearest (find.go): on the daemon, or over a table's own rows.
+// ↑ and ↓ move through matches meanwhile, since ← and → edit the words. Enter
+// keeps the search, shown as /words in the location bar, and returns keys to
+// the view; Esc clears it.
 
 // maxSearchRunes caps a search box: the daemon reads at most 200.
 const maxSearchRunes = 200
@@ -177,6 +178,9 @@ func (m Model) archivedTypingCount() string {
 // typing is the search being typed on the shown screen, with the match count
 // and whether Enter keeps it.
 func (m Model) typing() (s search, count string, keeps, ok bool) {
+	if tv := m.shownTranscript(); tv != nil && tv.find.search.typing {
+		return tv.find.search, tv.foundCount(), true, true
+	}
 	switch {
 	case m.chiefOpen && m.mem.open && m.mem.search.typing:
 		return m.mem.search, m.memoryMatches(), true, true
@@ -184,6 +188,10 @@ func (m Model) typing() (s search, count string, keeps, ok bool) {
 	case m.agentsView.open || m.hostView.open:
 		if _, s, ok := m.agentList(); ok && s.search.typing {
 			return s.search, m.listMatches(), true, true
+		}
+	case m.said.open:
+		if m.said.search.typing {
+			return m.said.search, m.saidTypingCount(), true, true
 		}
 	case m.archived.open:
 		if m.archived.search.typing {

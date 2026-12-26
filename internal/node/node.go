@@ -23,9 +23,9 @@ var (
 	ErrNoProcess = errors.New("no live process")
 	// ErrBadCursor means the node didn't make the transcript cursor.
 	ErrBadCursor = errors.New("not a transcript cursor")
-	// ErrBusy means too many transcript reads are already waiting, or the
-	// files don't answer in time, which the error says then; a retry a little
-	// later may work.
+	// ErrBusy means too many transcript reads are already waiting, too many
+	// searches are under way, or the files don't answer in time, which the
+	// error says then; a retry a little later may work.
 	ErrBusy = errors.New("too many transcript reads are waiting")
 	// ErrLocked means the harness's session store (OpenCode's database)
 	// stayed locked past the node's wait; a retry may work.
@@ -74,6 +74,12 @@ var (
 	// (Snapshot.Hosts) whose node isn't answering. Either nothing was sent,
 	// or the stream dropped mid-call and the call may have arrived.
 	ErrNotAnswering = errors.New("its host isn't answering")
+	// ErrOlder means the host runs another version of attn, whose node doesn't
+	// have the call.
+	ErrOlder = errors.New("its host's attn doesn't have that yet")
+	// ErrNotSearched means attn can't search the transcripts of a query's harness.
+	// The error names it.
+	ErrNotSearched = errors.New("attn can't search its harness's transcripts yet")
 	// ErrAttached means a terminal shows the run, and someone may be typing
 	// into it.
 	ErrAttached = errors.New("a terminal shows it")
@@ -216,8 +222,9 @@ type Hosting struct {
 
 // TranscriptQuery asks for a window of one conversation's transcript, or,
 // with Item, of one piece of its background work. Before and After are node
-// cursors (at most one is set), Limit caps the records, and Wait is how long
-// an After read waits for something new.
+// cursors and At a record's id, to read around (at most one is set), Limit
+// caps the records, and Wait is how long an After read waits for something
+// new.
 type TranscriptQuery struct {
 	Harness   string
 	SessionID string
@@ -225,8 +232,21 @@ type TranscriptQuery struct {
 	Item      string
 	Before    string
 	After     string
+	At        string
 	Limit     int
 	Wait      time.Duration
+}
+
+// SearchQuery searches the transcript of one conversation, or with Item of one
+// piece of its background work, for Search's words, from its beginning or from
+// After, the End of an earlier answer.
+type SearchQuery struct {
+	Harness   string
+	SessionID string
+	Cwd       string
+	Item      string
+	Search    string
+	After     string
 }
 
 // WorkQuery asks for one conversation's background work. Since is when its
@@ -277,6 +297,14 @@ type Node interface {
 	// until ctx ends. No transcript found is Missing, not an error. Errors:
 	// ErrBadCursor, ErrBusy and ErrLocked (as for Work and Facts).
 	Transcript(ctx context.Context, q TranscriptQuery) (model.Transcript, error)
+	// Search is the records of a conversation that hold every word of
+	// q.Search, found in its transcript itself, tools' output included. It
+	// answers with what it has, and More, once it has taken long enough. No
+	// transcript found is Missing. Errors: ErrBadCursor, ErrBusy (as many
+	// searches under way as the node runs at once), ErrLocked, ErrNotSearched,
+	// and ErrOlder from a host whose attn doesn't have the call. None holds the
+	// words.
+	Search(ctx context.Context, q SearchQuery) (model.Matches, error)
 	// Work is a conversation's background work, from its transcript and
 	// what its harness keeps beside it. Unfinished work started since
 	// q.Since reads as running whether the session lives or not; the caller

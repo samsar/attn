@@ -37,9 +37,13 @@ type API interface {
 	Facts(ctx context.Context, id string, since time.Time) (model.Facts, error)
 	Process(ctx context.Context, id string) (model.Process, error)
 	Archived(ctx context.Context, search string) (model.Archived, error)
+	Search(ctx context.Context, query string, limit int) (model.Found, error)
 	Keys(ctx context.Context) (model.KeyMap, error)
 	ChangeKeys(ctx context.Context, change model.KeyChange) (model.KeyMap, error)
 	Transcript(ctx context.Context, id string, q model.TranscriptQuery) (model.Transcript, error)
+	ConversationTranscript(ctx context.Context, session string, q model.TranscriptQuery) (model.Transcript, error)
+	Matches(ctx context.Context, id string, q model.MatchQuery) (model.Matches, error)
+	ConversationMatches(ctx context.Context, session string, q model.MatchQuery) (model.Matches, error)
 	Conversations(ctx context.Context, id string) (model.Conversations, error)
 	Events(ctx context.Context, id string, before int64, limit int) (model.AgentEvents, error)
 	Work(ctx context.Context, id string) (model.Work, error)
@@ -202,6 +206,8 @@ type Model struct {
 	// run and shown while open (hosts.go, agents.go).
 	hostView   hostsView
 	agentsView agentsView
+	// said is Search, kept for the board's run and shown while open (said.go).
+	said saidView
 
 	// star is where the board's run is with the ask for a star; browse opens
 	// a URL in your browser, which Run sets (star.go).
@@ -211,6 +217,10 @@ type Model struct {
 	// opened transcripts, so a read for one since closed is dropped.
 	timestamps    bool
 	transcriptGen int
+	// findGen numbers the words searched for in transcripts, and finding is the
+	// search in flight, nil for none (find.go).
+	findGen int
+	finding *finding
 	// exits is the run of each agent, by its id, whose process attn ends and
 	// the board watches exit, or has said hasn't (exit.go).
 	exits map[string]string

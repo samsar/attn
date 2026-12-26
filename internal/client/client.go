@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -290,8 +291,19 @@ func (c *Client) Process(ctx context.Context, id string) (model.Process, error) 
 // end, the records before a cursor, or those after one, which the daemon
 // waits up to q.Wait for.
 func (c *Client) Transcript(ctx context.Context, id string, q model.TranscriptQuery) (model.Transcript, error) {
+	return c.transcript(ctx, "/v1/agents/"+url.PathEscape(id)+"/transcript", q)
+}
+
+// ConversationTranscript is a window of session, a conversation Search found,
+// as Transcript is of an agent's.
+func (c *Client) ConversationTranscript(ctx context.Context, session string, q model.TranscriptQuery) (model.Transcript, error) {
+	q.Session = ""
+	return c.transcript(ctx, "/v1/conversations/"+url.PathEscape(session)+"/transcript", q)
+}
+
+func (c *Client) transcript(ctx context.Context, path string, q model.TranscriptQuery) (model.Transcript, error) {
 	v := url.Values{}
-	for name, value := range map[string]string{"session": q.Session, "item": q.Item, "before": q.Before, "after": q.After} {
+	for name, value := range map[string]string{"session": q.Session, "item": q.Item, "before": q.Before, "after": q.After, "at": q.At} {
 		if value != "" {
 			v.Set(name, value)
 		}
@@ -302,13 +314,55 @@ func (c *Client) Transcript(ctx context.Context, id string, q model.TranscriptQu
 	if wait := int(q.Wait / time.Second); wait > 0 {
 		v.Set("wait", strconv.Itoa(wait))
 	}
-	path := "/v1/agents/" + url.PathEscape(id) + "/transcript"
 	if len(v) > 0 {
 		path += "?" + v.Encode()
 	}
 	var t model.Transcript
 	err := c.call(ctx, c.held, requestTimeout+q.Wait, http.MethodGet, path, nil, nil, &t)
 	return t, err
+}
+
+// Matches is the records of one of agent id's conversations that hold every word
+// of q.Search.
+func (c *Client) Matches(ctx context.Context, id string, q model.MatchQuery) (model.Matches, error) {
+	return c.matches(ctx, "/v1/agents/"+url.PathEscape(id)+"/transcript/matches", q)
+}
+
+// ConversationMatches is the matches in session, a conversation Search found.
+func (c *Client) ConversationMatches(ctx context.Context, session string, q model.MatchQuery) (model.Matches, error) {
+	q.Session = ""
+	return c.matches(ctx, "/v1/conversations/"+url.PathEscape(session)+"/transcript/matches", q)
+}
+
+func (c *Client) matches(ctx context.Context, path string, q model.MatchQuery) (model.Matches, error) {
+	v := url.Values{"q": {q.Search}}
+	for name, value := range map[string]string{"session": q.Session, "item": q.Item, "after": q.After} {
+		if value != "" {
+			v.Set(name, value)
+		}
+	}
+	var m model.Matches
+	err := c.call(ctx, c.held, requestTimeout, http.MethodGet, path+"?"+v.Encode(), nil, nil, &m)
+	return m, err
+}
+
+// Search is the conversations where one message holds each of query's words,
+// up to limit, or the daemon's most where limit is 0.
+func (c *Client) Search(ctx context.Context, query string, limit int) (model.Found, error) {
+	v := url.Values{"q": {query}}
+	if limit > 0 {
+		v.Set("limit", strconv.Itoa(limit))
+	}
+	var f model.Found
+	err := c.get(ctx, requestTimeout, "/v1/search?"+v.Encode(), &f)
+	return f, err
+}
+
+// RebuildSearch has the daemon delete the search index and build it again.
+func (c *Client) RebuildSearch(ctx context.Context) (model.SearchStatus, error) {
+	var s model.SearchStatus
+	err := c.call(ctx, c.http, requestTimeout, http.MethodPost, "/v1/search/rebuild", nil, nil, &s)
+	return s, err
 }
 
 // Conversations is every conversation of agent id, the most recent
@@ -748,7 +802,7 @@ func (c *Client) call(ctx context.Context, hc *http.Client, timeout time.Duratio
 		return err
 	}
 	defer closeBody(resp)
-	return decodeAnswer(resp, path, v)
+	return decodeAnswer(resp, withoutQuery(path), v)
 }
 
 // decodeAnswer decodes a 2xx answer's body, read up to maxBodyBytes, into
@@ -812,10 +866,20 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, path string, b
 	return resp, nil
 }
 
+// withoutQuery is a path or URL as an error names it: its query may hold the
+// words searched for.
+func withoutQuery(path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	return path
+}
+
 // transportError marks a failure to connect as ErrDaemonUnreachable and
 // leaves any other error as is, so a deadline still matches
 // context.DeadlineExceeded.
 func transportError(ctx context.Context, err error) error {
+	if u, ok := errors.AsType[*url.Error](err); ok {
+		u.URL = withoutQuery(u.URL)
+	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" && ctx.Err() == nil {
 		return fmt.Errorf("%w: %w", ErrDaemonUnreachable, err)
 	}

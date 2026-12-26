@@ -239,6 +239,7 @@ func diagnose(ctx context.Context, d deps) []finding {
 	)
 	findings = append(findings, kept...)
 	findings = append(findings,
+		checkSearch(st, running, d.now()),
 		checkKeys(h, exists, s, problems),
 		installed,
 		server,

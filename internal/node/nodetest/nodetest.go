@@ -5,6 +5,7 @@
 package nodetest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ func Run(t *testing.T, wrap Wrap) {
 		{"ProcessOfARunShownByAPane", processOfAPane},
 		{"ARunShownAmongItsPanesTabs", shownAmongTabs},
 		{"Transcript", transcript},
+		{"Search", search},
 		{"WorkAndFacts", workAndFacts},
 		{"Start", start},
 		{"StartWithoutARuntime", startWithoutARuntime},
@@ -444,6 +446,64 @@ func transcript(t *testing.T, wrap Wrap) {
 	}
 	_, err := fx.n.Transcript(t.Context(), node.TranscriptQuery{Harness: harnessID, SessionID: session, Before: "not one"})
 	wantErr(t, "Transcript before a cursor the node didn't make", err, node.ErrBadCursor)
+}
+
+func search(t *testing.T, wrap Wrap) {
+	fx := setUp(t, wrap, false)
+	fx.h.write(session, model.Record{ID: "r1", Kind: model.RecordPrompt, Text: "fix the token refresh"})
+	fx.h.write(session, model.Record{ID: "r2", Kind: model.RecordText, Text: "it is the parser"})
+	fx.h.write(session, model.Record{ID: "r3", Kind: model.RecordTool, Tool: &model.ToolCall{
+		Name: "Bash", Input: "go test", Result: &model.ToolResult{Lines: 1, Head: []string{"Refreshed 2 tokens"}},
+	}})
+	find := func(q node.SearchQuery) model.Matches {
+		t.Helper()
+		q.Harness, q.SessionID = harnessID, cmp.Or(q.SessionID, session)
+		m, err := fx.n.Search(t.Context(), q)
+		if err != nil {
+			t.Fatalf("Search %+v: %v", q, err)
+		}
+		return m
+	}
+	if m := find(node.SearchQuery{Search: "refresh TOKEN"}); m.SessionID != session || m.Total != 2 || m.InTools != 1 || m.End != "c3" || len(m.Matches) != 2 ||
+		m.Matches[0].Record != "r1" || m.Matches[0].Tool || m.Matches[1].Record != "r3" || !m.Matches[1].Tool {
+		t.Errorf("found %+v", m)
+	}
+	if m := find(node.SearchQuery{Search: "refresh", After: "c1"}); m.Total != 1 || m.Matches[0].Record != "r3" {
+		t.Errorf("found after c1: %+v", m)
+	}
+	if m := find(node.SearchQuery{Search: "zebra"}); m.Total != 0 || m.Missing {
+		t.Errorf("found of a word it doesn't hold: %+v", m)
+	}
+	if m := find(node.SearchQuery{Search: "refresh", SessionID: unknown}); !m.Missing || m.Total != 0 {
+		t.Errorf("found in a conversation without a transcript: %+v", m)
+	}
+	_, err := fx.n.Search(t.Context(), node.SearchQuery{Harness: harnessID, SessionID: session, Search: "refresh", After: "not one"})
+	wantErr(t, "Search after a cursor the node didn't make", err, node.ErrBadCursor)
+
+	// A few go on at once; one more is refused, until one of them ends.
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	ended := make(chan error)
+	slow := node.SearchQuery{Harness: harnessID, SessionID: session, Search: slowWord}
+	for range 4 {
+		go func() {
+			_, err := fx.n.Search(ctx, slow)
+			ended <- err
+		}()
+	}
+	synctest.Wait()
+	_, err = fx.n.Search(t.Context(), node.SearchQuery{Harness: harnessID, SessionID: session, Search: "refresh"})
+	wantErr(t, "a fifth Search at once", err, node.ErrBusy)
+	giveUp()
+	for range 4 {
+		if err := <-ended; err == nil {
+			t.Error("a search given up on answered")
+		}
+	}
+	synctest.Wait()
+	if m := find(node.SearchQuery{Search: "refresh"}); m.Total != 2 {
+		t.Errorf("found once they ended: %+v", m)
+	}
 }
 
 func workAndFacts(t *testing.T, wrap Wrap) {

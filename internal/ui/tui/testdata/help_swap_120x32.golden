@@ -8,23 +8,23 @@
   ▌   j ↓     move down                     3         the hosts                   ]          next agent                 
  ▕▌   k ↑     move up                       4         the chief's view            j ↓        scroll down              ▏ 
  ▕▌   g home  first                         5         the chief's memory          k ↑        scroll up                ▏ 
- ▕▌   G end   last                                                                ctrl+f ⇟   page down                ▏ 
-  ▌   !       next that needs you         IN A TRANSCRIPT                         ctrl+b ⇞   page up                    
-  ▌   d       details →                     ⏎         whole output                tab        next tab                   
- ▕▌   t       its transcript →              F         follow it again             shift+tab  previous tab             ▏ 
- ▕▌   a       archived →                    t         timestamps                  1          Overview                 ▏ 
- ▕▌   /       search as you type            g home    first                       2 l        Transcript               ▏ 
-  ▌   N       new agent                     G end     last, following             3          Conversations              
-  ▌   ~ `     chief of staff                                                      4          Events                     
- ▕▌   q       quit                        IN THE ARCHIVED VIEW                    5          Background                 
- ▕▌                                         /         search as you type                                                
- ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         ctrl+f ⇟  page down                 ANYWHERE                                
-  ▌   ⏎       open here, zoom, go to ↗      ctrl+b ⇞  page up                     ?          these keys                 
-  ▌   o       open in a tab ↗               u         bring it back               : ctrl+k   the command palette        
- ▕▌   b       open beside the board ↗       d         details →                   ctrl+z     show less                  
- ▕▌   s       shell beside the board ↗      t         its transcript →            esc        back ←, always             
- ▕▌ › p       park                          q         back ←                      ctrl+c     quit, always               
-  ▌ ▼ 14 more lines                                                                                                     
+ ▕▌   G end   last                          6         search conversations        ctrl+f ⇟   page down                ▏ 
+  ▌   !       next that needs you                                                 ctrl+b ⇞   page up                    
+  ▌   d       details →                   IN A TRANSCRIPT                         tab        next tab                   
+ ▕▌   t       its transcript →              ⏎         whole output                shift+tab  previous tab             ▏ 
+ ▕▌   a       archived →                    F         follow it again             1          Overview                 ▏ 
+ ▕▌   /       search as you type            t         timestamps                  2 l        Transcript               ▏ 
+  ▌   N       new agent                     g home    first                       3          Conversations              
+  ▌   ~ `     chief of staff                G end     last, following             4          Events                     
+ ▕▌   q       quit                                                                5          Background                 
+ ▕▌                                       IN THE ARCHIVED VIEW                                                          
+ ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         /         search as you type        ANYWHERE                                
+  ▌   ⏎       open here, zoom, go to ↗      ctrl+f ⇟  page down                   ?          these keys                 
+  ▌   o       open in a tab ↗               ctrl+b ⇞  page up                     : ctrl+k   the command palette        
+ ▕▌   b       open beside the board ↗       u         bring it back               ctrl+z     show less                  
+ ▕▌   s       shell beside the board ↗      d         details →                   esc        back ←, always             
+ ▕▌ › p       park                          t         its transcript →            ctrl+c     quit, always               
+  ▌ ▼ 15 more lines                                                                                                     
   ▌                                                                                                                     
   ▌ s is already Shell beside the board on the board, in Agents, in Archived and in an agent's view: swap them?         
   ▌  y  swap   n  keep them                                                                                             

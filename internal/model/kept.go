@@ -172,3 +172,11 @@ type TranscriptsStatus struct {
 	ErrorAt    time.Time `json:"error_at,omitzero"`
 	LastPassAt time.Time `json:"last_pass_at,omitzero"`
 }
+
+// IndexWords says, over a transcript only the search index still has, that it
+// is all there is.
+const IndexWords = "Claude deleted this transcript, and attn kept no copy · these prompts and replies are all there is · it can't be resumed"
+
+// IndexReport is IndexWords of a subagent's report: attn copies conversations'
+// transcripts, not their subagents', so its conversation may still have one.
+const IndexReport = "Claude deleted this subagent's transcript · its report, which attn's search index kept, is all there is"

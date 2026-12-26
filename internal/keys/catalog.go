@@ -43,12 +43,16 @@ const (
 	EventsTab        = "events_tab"
 	BackgroundTab    = "background_tab"
 	// Transcript bindings: toggle timestamps, follow again, and show or fold
-	// a tool's whole output.
-	Timestamps = "timestamps"
-	Follow     = "follow"
-	Expand     = "expand"
+	// a tool's whole output; and go to the next and the previous match of the
+	// search in it.
+	Timestamps    = "timestamps"
+	Follow        = "follow"
+	Expand        = "expand"
+	NextMatch     = "next_match"
+	PreviousMatch = "previous_match"
 	// OpenConversation opens the transcript of the conversation selected on
-	// the Conversations tab.
+	// the Conversations tab, or of the one found, at the message selected, in
+	// Search.
 	OpenConversation = "open_conversation"
 	// OpenWork opens the transcript or output of the background work selected
 	// on the Background tab.
@@ -87,14 +91,15 @@ const (
 	// DeclineProposal declines it.
 	AcceptProposal  = "accept_proposal"
 	DeclineProposal = "decline_proposal"
-	// ViewBoard, ViewAgents, ViewHosts, ViewChief and ViewMemory switch
-	// between the top-level views: the board, every agent, the hosts, the
-	// chief's view and the chief's memory.
+	// ViewBoard, ViewAgents, ViewHosts, ViewChief, ViewMemory and ViewSearch
+	// switch between the top-level views: the board, every agent, the hosts,
+	// the chief's view, the chief's memory and the search of conversations.
 	ViewBoard  = "view_board"
 	ViewAgents = "view_agents"
 	ViewHosts  = "view_hosts"
 	ViewChief  = "view_chief"
 	ViewMemory = "view_memory"
+	ViewSearch = "view_search"
 	// HostAgents shows the agents of the host selected in Hosts, one level
 	// in.
 	HostAgents = "host_agents"
@@ -136,10 +141,12 @@ var (
 	// board that are the chief's.
 	inMemory = []model.KeyView{model.KeyViewMemory}
 	beside   = slices.Concat(inChief, inMemory)
-	// inHosts is every host attn holds, a top-level view beside the board;
-	// aside is every top-level view but the board.
-	inHosts = []model.KeyView{model.KeyViewHosts}
-	aside   = slices.Concat(beside, inHosts)
+	// inHosts is every host attn holds and inSearch the search of
+	// conversations, top-level views beside the board; aside is every
+	// top-level view but the board.
+	inHosts  = []model.KeyView{model.KeyViewHosts}
+	inSearch = []model.KeyView{model.KeyViewSearch}
+	aside    = slices.Concat(beside, inHosts, inSearch)
 	// InAgent is an agent's view, on any tab.
 	InAgent    = []model.KeyView{model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents, model.KeyViewBackground}
 	scrolling  = slices.Concat(inLists, InAgent, inKeys)
@@ -169,11 +176,13 @@ var (
 //     ctrl+z is a key in raw mode, never a suspend.
 //   - Enter opens an agent (hosted ones in the board's terminal, others in
 //     their tab), except on a transcript, where it shows a tool's whole
-//     output, and on the Conversations and Background tabs, where it opens
-//     the selected item.
+//     output, and on the Conversations and Background tabs and in Search,
+//     where it opens the selected item.
 //   - l is a column right on the board and the Transcript tab in an
 //     agent's view; t opens that tab from the board.
-//   - N starts a new agent from the board, leaving n for deny.
+//   - N starts a new agent from the board, leaving n for deny. In a
+//     transcript, where no agent starts, n and N go to the next match of its
+//     search and the previous one, as in vim and less.
 //   - ~ and ` (the same key unshifted) show the chief's desk from the board
 //     and its view. There, earlier desks and errands are a list, Enter
 //     resumes a desk (after asking) or opens an errand's agent, and n
@@ -183,9 +192,9 @@ var (
 //   - y accepts the chief's proposal and x declines it, on an agent's
 //     Overview (its first) and in the chief's view (the one selected); x
 //     is memory's forget only in memory, a view of its own.
-//   - 1 to 5 switch between the board, every agent, the hosts, the
-//     chief's view and its memory, as numbered views do. In an agent's view
-//     the numbers pick its tabs instead.
+//   - 1 to 6 switch between the board, every agent, the hosts, the
+//     chief's view, its memory and the search of conversations, as numbered
+//     views do. In an agent's view the numbers pick its tabs instead.
 //   - Every agent's table takes a row's keys from the board, with search,
 //     paging and q back.
 //   - In Hosts, Enter shows the host's agents and d its details, one level
@@ -215,7 +224,10 @@ var board = []model.Binding{
 	{Name: ViewHosts, Label: "Hosts", Defaults: []string{"3"}, Views: switching},
 	{Name: ViewChief, Label: "Chief's view", Defaults: []string{"4"}, Views: switching},
 	{Name: ViewMemory, Label: "Chief's memory", Defaults: []string{"5"}, Views: switching},
-	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: slices.Concat(inLists, inMemory)},
+	{Name: ViewSearch, Label: "Search conversations", Defaults: []string{"6"}, Views: switching},
+	{Name: Search, Label: "Search", Defaults: []string{"/"}, Views: slices.Concat(inLists, inMemory, inSearch, inReading)},
+	{Name: NextMatch, Label: "Next match", Defaults: []string{"n"}, Views: inReading},
+	{Name: PreviousMatch, Label: "Previous match", Defaults: []string{"N"}, Views: inReading},
 	{Name: Previous, Label: "Previous agent", Defaults: []string{"["}, Views: InAgent},
 	{Name: Next, Label: "Next agent", Defaults: []string{"]"}, Views: InAgent},
 	{Name: NextTab, Label: "Next tab", Defaults: []string{"tab"}, Views: InAgent},
@@ -228,7 +240,7 @@ var board = []model.Binding{
 	{Name: Timestamps, Label: "Timestamps", Defaults: []string{"t"}, Views: inReading},
 	{Name: Follow, Label: "Follow", Defaults: []string{"F"}, Views: inReading},
 	{Name: Expand, Label: "Whole output", Defaults: []string{"enter"}, Views: inReading},
-	{Name: OpenConversation, Label: "Open the conversation", Defaults: []string{"enter"}, Views: inChoosing},
+	{Name: OpenConversation, Label: "Open the conversation", Defaults: []string{"enter"}, Views: slices.Concat(inChoosing, inSearch)},
 	{Name: OpenWork, Label: "Open its transcript or output", Defaults: []string{"enter"}, Views: inWork},
 	{Name: GoToTab, Label: "Open it", Defaults: []string{"enter"}, Views: toTab},
 	{Name: OpenTab, Label: "Open it in a tab", Defaults: []string{"o"}, Views: onAgents},

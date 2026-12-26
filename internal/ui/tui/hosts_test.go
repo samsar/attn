@@ -492,13 +492,13 @@ func TestRuleNamesTheKeys(t *testing.T) {
 	}
 	api.keys = &km
 	m = refetched(t, m, api)
-	if words := ruleWords(m); words != "1 board 2 agents H hosts chief 5 memory" {
+	if words := ruleWords(m); words != "1 board 2 agents H hosts chief 5 memory 6 search" {
 		t.Errorf("the rule with keys of yours %q", words)
 	}
 	if m = switchBy(t, m, "3"); shownView(m) != viewBoard {
 		t.Errorf("3, rebound away: %s", shownView(m))
 	}
-	if m = switchBy(t, m, "H"); shownView(m) != viewHosts || ruleWords(m) != "1 board 2 agents H hosts chief 5 memory" {
+	if m = switchBy(t, m, "H"); shownView(m) != viewHosts || ruleWords(m) != "1 board 2 agents H hosts chief 5 memory 6 search" {
 		t.Errorf("H, yours: %s, the rule %q", shownView(m), ruleWords(m))
 	}
 

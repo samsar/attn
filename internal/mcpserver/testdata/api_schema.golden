@@ -47,6 +47,8 @@ Problem:
         "urn:attn:problem:chief-home",
         "urn:attn:problem:cant-start-chief",
         "urn:attn:problem:host-not-answering",
+        "urn:attn:problem:host-older",
+        "urn:attn:problem:not-searched",
         "urn:attn:problem:signed-out",
         "urn:attn:problem:no-hooks",
         "urn:attn:problem:bad-stats",
@@ -69,6 +71,8 @@ Problem:
         "urn:attn:problem:no-reach",
         "urn:attn:problem:not-a-machine",
         "urn:attn:problem:not-missing",
+        "urn:attn:problem:search-off",
+        "urn:attn:problem:no-index",
         "urn:attn:problem:internal"
       ],
       "type": "string"
@@ -138,6 +142,8 @@ attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls n
             "urn:attn:problem:chief-home",
             "urn:attn:problem:cant-start-chief",
             "urn:attn:problem:host-not-answering",
+            "urn:attn:problem:host-older",
+            "urn:attn:problem:not-searched",
             "urn:attn:problem:signed-out",
             "urn:attn:problem:no-hooks",
             "urn:attn:problem:bad-stats",
@@ -160,6 +166,8 @@ attn's own API spec, of this build (attn v0.4.0-test): it describes, and calls n
             "urn:attn:problem:no-reach",
             "urn:attn:problem:not-a-machine",
             "urn:attn:problem:not-missing",
+            "urn:attn:problem:search-off",
+            "urn:attn:problem:no-index",
             "urn:attn:problem:internal"
           ],
           "type": "string"

@@ -58,16 +58,9 @@ func (a *Adapter) TokenFiles(sessionID, cwd string) ([]harness.TokenFile, error)
 		return nil, pathless(err)
 	}
 	files := []harness.TokenFile{main}
-	subagents := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
-	dirs := []string{subagents}
-	workflows, err := os.ReadDir(filepath.Join(subagents, "workflows"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	dirs, err := subagentDirs(path)
+	if err != nil {
 		return nil, pathless(err)
-	}
-	for _, w := range workflows {
-		if w.IsDir() {
-			dirs = append(dirs, filepath.Join(subagents, "workflows", w.Name()))
-		}
 	}
 	for _, dir := range dirs {
 		found, err := agentFiles(dir)

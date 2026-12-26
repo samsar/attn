@@ -83,7 +83,7 @@ func TestChiefIsBesideTheBoard(t *testing.T) {
 	// Its Claude exits: ended, it still stays off Archived.
 	f.Apply(snapshot(run("pid:43:1", model.ActivityRunning, "")), t0.Add(time.Minute))
 	f.JudgeHosting(node.Hosting{Server: server1}, t0.Add(time.Minute))
-	if v, err := f.Archived(""); err != nil || v.Total != 0 {
+	if v, err := f.Archived("", nil); err != nil || v.Total != 0 {
 		t.Errorf("archived %+v, %v: want none", v, err)
 	}
 	d, err = f.Chief()
@@ -96,7 +96,7 @@ func TestChiefIsBesideTheBoard(t *testing.T) {
 	if d, err := f.Chief(); err != nil || d.Desk == nil || d.Desk.ID != id {
 		t.Errorf("after a restart: %+v, %v", d, err)
 	}
-	if v, err := f.Archived(""); err != nil || v.Total != 0 {
+	if v, err := f.Archived("", nil); err != nil || v.Total != 0 {
 		t.Errorf("archived after a restart %+v, %v: want none", v, err)
 	}
 }

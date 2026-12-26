@@ -126,16 +126,17 @@ const (
 // background work.
 func (t *TranscriptReader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	out := model.Transcript{SessionID: q.SessionID, Item: q.Item}
-	if q.Before != "" && q.After != "" {
-		return out, fmt.Errorf("%w: before and after both given", node.ErrBadCursor)
-	}
 	var from cursor
 	var err error
-	switch {
+	switch given := []string{q.Before, q.After, q.At}; {
+	case len(slices.DeleteFunc(given, func(s string) bool { return s == "" })) > 1:
+		return out, fmt.Errorf("%w: only one of before, after and at may be given", node.ErrBadCursor)
 	case q.Before != "":
 		from, err = parseCursor(q.Before)
 	case q.After != "":
 		from, err = parseCursor(q.After)
+	case q.At != "":
+		from.offset, err = recordOffset(q.At)
 	}
 	if err != nil {
 		return out, err
@@ -144,46 +145,53 @@ func (t *TranscriptReader) Read(ctx context.Context, q node.TranscriptQuery) (mo
 	if limit <= 0 || limit > maxPage {
 		limit = defaultPage
 	}
+	var r reading
+	kept, found, err := t.readFile(q, func(path string, mode fileMode) (err error) {
+		r, err = t.window(ctx, q, path, mode, from, limit)
+		return err
+	})
+	out.KeptAt, out.DeletedAt, out.Missing = kept.KeptAt, kept.DeletedAt, !found
+	if err != nil || !found {
+		return out, err
+	}
+	out.Records, out.Updates, out.Start, out.End, out.More, out.Reset = r.records, r.updates, r.start, r.end, r.more, r.reset
+	return out, nil
+}
+
+// readFile has read read the file q asks for, or attn's copy of a transcript
+// Claude deleted, whose times it returns. found is false when there is neither.
+func (t *TranscriptReader) readFile(q node.TranscriptQuery, read func(path string, mode fileMode) error) (kept harness.TranscriptCopy, found bool, err error) {
 	if !sessionIDShape.MatchString(q.SessionID) {
-		out.Missing = true
-		return out, nil
+		return kept, false, nil
 	}
 	path, mode, err := t.fileOf(q)
-	if err != nil {
-		out.Missing = true
-		return out, pathless(err)
-	}
-	read := func(path string) (reading, error) { return t.window(ctx, q, path, mode, from, limit) }
-	var r reading
 	switch {
+	case err != nil:
+		return kept, false, pathless(err)
 	case path != "":
-		r, err = read(path)
+		err = read(path, mode)
 	case q.Item == "":
-		var kept harness.TranscriptCopy
-		r, kept, err = t.readCopy(q.SessionID, read)
-		out.KeptAt, out.DeletedAt = kept.KeptAt, kept.DeletedAt
+		kept, err = t.readCopy(q.SessionID, func(path string) error { return read(path, mode) })
 	default:
-		out.Missing = true
-		return out, nil
+		return kept, false, nil
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if q.Item == "" {
 			t.forget(q.SessionID)
 		}
-		out.Missing = true
-		return out, nil
+		return harness.TranscriptCopy{}, false, nil
 	}
-	if err != nil {
-		return out, pathless(err)
-	}
-	out.Records, out.Updates, out.Start, out.End, out.Reset = r.records, r.updates, r.start, r.end, r.reset
-	return out, nil
+	return kept, true, pathless(err)
 }
 
 // window reads what q asks of the transcript at path: what came after from,
-// waiting for it as q says, or the page before from or at the end.
+// waiting for it as q says, the page before from or at the end, or that around
+// the record at from's offset.
 func (t *TranscriptReader) window(ctx context.Context, q node.TranscriptQuery, path string, mode fileMode, from cursor, limit int) (reading, error) {
-	if q.After == "" {
+	switch {
+	case q.At != "":
+		return around(path, mode, from.offset, limit)
+	case q.After == "":
 		return page(path, mode, from, q.Before != "", limit)
 	}
 	wait := min(max(q.Wait, 0), maxWait)
@@ -201,26 +209,26 @@ func (t *TranscriptReader) window(ctx context.Context, q node.TranscriptQuery, p
 // readCopy reads attn's copy of session's transcript, or fails with
 // fs.ErrNotExist when there is none. A copy removed as it is read, for others
 // read since, is looked up once more.
-func (t *TranscriptReader) readCopy(session string, read func(path string) (reading, error)) (reading, harness.TranscriptCopy, error) {
+func (t *TranscriptReader) readCopy(session string, read func(path string) error) (harness.TranscriptCopy, error) {
 	t.mu.Lock()
 	copyOf := t.copyOf
 	t.mu.Unlock()
 	if copyOf == nil {
-		return reading{}, harness.TranscriptCopy{}, fs.ErrNotExist
+		return harness.TranscriptCopy{}, fs.ErrNotExist
 	}
 	for range 2 {
 		kept, err := copyOf(session)
 		if err != nil {
-			return reading{}, harness.TranscriptCopy{}, err
+			return harness.TranscriptCopy{}, err
 		}
 		if kept.Path == "" {
 			break
 		}
-		if r, err := read(kept.Path); !errors.Is(err, fs.ErrNotExist) {
-			return r, kept, err
+		if err := read(kept.Path); !errors.Is(err, fs.ErrNotExist) {
+			return kept, err
 		}
 	}
-	return reading{}, harness.TranscriptCopy{}, fs.ErrNotExist
+	return harness.TranscriptCopy{}, fs.ErrNotExist
 }
 
 // fileOf returns the file q asks to read, and how: the conversation's
@@ -234,7 +242,31 @@ func (t *TranscriptReader) fileOf(q node.TranscriptQuery) (string, fileMode, err
 	if !workID.MatchString(q.Item) {
 		return "", modeConversation, nil
 	}
-	return t.itemFile(q)
+	path, mode, err := t.itemFile(q)
+	if err != nil || path != "" {
+		return path, mode, err
+	}
+	path, err = t.earlierSubagent(q)
+	return path, modeSidechain, err
+}
+
+// earlierSubagent returns the transcript of q.Item, a subagent its
+// conversation ran before the work attn lists of it; "" for none.
+func (t *TranscriptReader) earlierSubagent(q node.TranscriptQuery) (string, error) {
+	path, err := t.find(q.Cwd, q.SessionID)
+	if err != nil || path == "" {
+		return "", err
+	}
+	dirs, err := subagentDirs(path)
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range dirs {
+		if file := filepath.Join(dir, subagentPrefix+q.Item+transcriptSuffix); isRegular(file) {
+			return file, nil
+		}
+	}
+	return "", nil
 }
 
 // warnBusy logs a refused read at most once per busyWarnEvery, so a client
@@ -350,6 +382,17 @@ func parseCursor(s string) (cursor, error) {
 	return cursor{file: f, offset: o}, nil
 }
 
+// recordOffset is where the line of the record with this id starts (parser.id).
+func recordOffset(id string) (int64, error) {
+	line, place, ok := strings.Cut(id, ".")
+	offset, oerr := strconv.ParseInt(line, 10, 64)
+	_, perr := strconv.ParseUint(place, 10, 32)
+	if !ok || oerr != nil || perr != nil || offset < 0 {
+		return 0, fmt.Errorf("%w: %q is no record's id", node.ErrBadCursor, id)
+	}
+	return offset, nil
+}
+
 // fileID tells a file from another that took its name: its inode.
 func fileID(info os.FileInfo) uint64 {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
@@ -359,11 +402,12 @@ func fileID(info os.FileInfo) uint64 {
 }
 
 // reading is the result of a transcript read: records oldest first,
-// earlier records that changed, and the cursors around it.
+// earlier records that changed, the cursors around it, and whether more
+// follows already.
 type reading struct {
 	records, updates []model.Record
 	start, end       string
-	reset            bool
+	more, reset      bool
 }
 
 // transcriptFile is an open transcript as one read sees it, read as mode
@@ -374,6 +418,9 @@ type transcriptFile struct {
 	id   uint64
 	size int64
 	buf  []byte
+	// gone, if set, is asked before each block that lines reads on, and its
+	// error ends it: a line can go on for gigabytes.
+	gone func() error
 }
 
 func openTranscript(path string, mode fileMode) (*transcriptFile, error) {
@@ -437,6 +484,47 @@ func page(path string, mode fileMode, c cursor, before bool, limit int) (reading
 	return r, nil
 }
 
+// around returns up to limit records on both sides of offset, where a record's
+// line starts, or the end's, reset, when the file has no line there.
+func around(path string, mode fileMode, offset int64, limit int) (reading, error) {
+	tf, err := openTranscript(path, mode)
+	if err != nil {
+		return reading{}, err
+	}
+	defer tf.close()
+	end, err := tf.complete(0)
+	if err != nil {
+		return reading{}, err
+	}
+	switch ok, err := tf.valid(cursor{file: tf.id, offset: offset}, end-1); {
+	case err != nil:
+		return reading{}, err
+	case !ok:
+		r, err := page(path, mode, cursor{}, false, limit)
+		r.reset = true
+		return r, err
+	}
+	before, err := tf.back(offset, max(limit/2, 1))
+	if err != nil {
+		return reading{}, err
+	}
+	if err := tf.resolve(before, offset); err != nil {
+		return reading{}, err
+	}
+	after, stopped, err := tf.forward(offset, max(limit-len(before.records), 1))
+	if err != nil {
+		return reading{}, err
+	}
+	if err := tf.resolve(after, stopped); err != nil {
+		return reading{}, err
+	}
+	r := reading{records: slices.Concat(before.records, after.records), end: tf.at(stopped), more: stopped < end}
+	if before.start > 0 {
+		r.start = tf.at(before.start)
+	}
+	return r, nil
+}
+
 // follow returns what came after c: the records of lines written since,
 // and records before c whose tool calls got results, waiting up to wait
 // for any. A cursor of a replaced or truncated file is answered with its
@@ -490,7 +578,7 @@ func followOnce(path string, mode fileMode, c cursor, limit int) (reading, bool,
 	if err != nil {
 		return reading{}, false, err
 	}
-	return reading{records: w.records, updates: updates, end: tf.at(stopped)}, true, nil
+	return reading{records: w.records, updates: updates, end: tf.at(stopped), more: stopped < end}, true, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -730,6 +818,11 @@ func (tf *transcriptFile) lines(at int64, back bool, visit func(start, stop int6
 	}
 	start := at
 	for pos := at; pos < tf.size; {
+		if tf.gone != nil {
+			if err := tf.gone(); err != nil {
+				return err
+			}
+		}
 		n, err := tf.f.ReadAt(buf[:min(blockBytes, tf.size-pos)], pos)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
@@ -793,10 +886,16 @@ func (tf *transcriptFile) output(start, size int64) (entries, error) {
 	if err != nil {
 		return entries{}, err
 	}
-	text, cut := textutil.Text(string(bytes.TrimSuffix(b, []byte("\n"))), recordRunes)
+	return outputOf(b, start, n < size), nil
+}
+
+// outputOf is the line of output that starts at start and whose first bytes b
+// are, which cut says it goes on past, as a record.
+func outputOf(b []byte, start int64, cut bool) entries {
+	text, over := textutil.Text(string(bytes.TrimSuffix(b, []byte("\n"))), recordRunes)
 	var out entries
-	out.add(model.Record{ID: fmt.Sprintf("%d.0", start), Kind: model.RecordOutput, Text: text, Cut: cut || n < size}, "")
-	return out, nil
+	out.add(model.Record{ID: fmt.Sprintf("%d.0", start), Kind: model.RecordOutput, Text: text, Cut: cut || over}, "")
+	return out
 }
 
 // read returns n bytes from start, in a buffer the next read reuses.

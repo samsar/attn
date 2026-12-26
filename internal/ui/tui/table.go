@@ -57,8 +57,14 @@ type column[R any] struct {
 	// name is drawn bright and bold in the selected row: it names the row.
 	name bool
 	// lit keeps its colors in a dimmed row: it says why the row is dimmed.
-	lit  bool
+	lit bool
+	// once draws its cell in the first alone of the rows shown one after
+	// another in one group (the table's), as they share it.
+	once bool
 	cell func(R) string
+	// within, when set, draws the cell where the column is too narrow for it,
+	// for one that shows best cut elsewhere than at its end.
+	within func(r R, w int) string
 	// by names the column for sorting by it (a caller's name, such as a
 	// key binding's); sort orders two rows by it, smallest first, and down
 	// sorts it biggest first the first time, as times and amounts are most
@@ -76,10 +82,12 @@ type table[R any] struct {
 	cols  []column[R]
 	rows  []R
 	// key names a row, so the selection follows it as the rows move; text is
-	// what a search reads of it; dim draws it faint. Each may be nil.
-	key  func(R) string
-	text func(R) string
-	dim  func(R) bool
+	// what a search reads of it; dim draws it faint; group names what it shares
+	// with those beside it, for the columns drawn once. Each may be nil.
+	key   func(R) string
+	text  func(R) string
+	dim   func(R) bool
+	group func(R) string
 	// empty is the line in place of rows when there are none; foot are lines
 	// under the rows, after a blank one.
 	empty string
@@ -459,10 +467,15 @@ func (t table[R]) draw(s tableState, w, h int) string {
 	for i := start; i < end; i++ {
 		r := shown[i]
 		dim := t.dim != nil && t.dim(t.rows[r])
+		again := i > start && t.group != nil && t.group(t.rows[r]) == t.group(t.rows[shown[i-1]])
 		row := make([]string, len(cols))
 		for j, c := range cols {
 			cell := cells[c.at][r]
 			switch {
+			case again && c.once:
+				cell = ""
+			case c.within != nil && lipgloss.Width(cell) > c.w:
+				cell = c.within(t.rows[r], c.w)
 			case i == sel && c.name:
 				cell = strong.Render(ansi.Strip(cell))
 			case dim && !c.lit:

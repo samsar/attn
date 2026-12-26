@@ -93,6 +93,9 @@ func (f *fakeNode) Transcript(ctx context.Context, _ node.TranscriptQuery) (mode
 	}
 	return model.Transcript{}, f.transcript(ctx)
 }
+func (*fakeNode) Search(context.Context, node.SearchQuery) (model.Matches, error) {
+	return model.Matches{}, nil
+}
 func (*fakeNode) Work(context.Context, node.WorkQuery) (model.Work, error) { return model.Work{}, nil }
 func (*fakeNode) Facts(context.Context, node.FactsQuery) (model.Facts, error) {
 	return model.Facts{}, nil
@@ -293,7 +296,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
 			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrNotBegun, node.ErrHeld, node.ErrMaybeTyped, node.ErrNoEnv,
 			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
-			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation,
+			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation, node.ErrNotSearched,
 		} {
 			answer = fmt.Errorf("the node's words: %w", want)
 			err := l.remote.End(t.Context(), "pid:1:1")
@@ -676,6 +679,30 @@ func TestAnAbandonedCall(t *testing.T) {
 		synctest.Wait()
 		if got := logs.String(); strings.Contains(got, "level=WARN") || !strings.Contains(got, `msg="a call cut short" call=/node/v0/transcript`) {
 			t.Errorf("the node's log:\n%s", got)
+		}
+	})
+}
+
+// A node of an older attn doesn't have every call: that one fails as such, and
+// the rest are answered as before.
+func TestACallAnOlderNodeDoesntHave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode()
+		l := serveWith(t, n, hello(n), linkOptions{wrap: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/node/v0/search" {
+					r.URL.Path = "/node/v0/unknown"
+				}
+				next.ServeHTTP(w, r)
+			})
+		}})
+		awaitState(t, l.remote, model.HostConnected)
+		_, err := l.remote.Search(t.Context(), node.SearchQuery{SessionID: "s", Search: "zebra"})
+		if !errors.Is(err, node.ErrOlder) || errors.Is(err, node.ErrNotAnswering) || strings.Contains(err.Error(), "zebra") {
+			t.Errorf("a search: %v, want %v", err, node.ErrOlder)
+		}
+		if _, err := l.remote.Transcript(t.Context(), node.TranscriptQuery{SessionID: "s"}); err != nil {
+			t.Errorf("a read: %v", err)
 		}
 	})
 }

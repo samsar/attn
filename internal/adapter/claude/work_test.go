@@ -568,6 +568,12 @@ func TestWorkItemTranscripts(t *testing.T) {
 	if got := briefs(out.Records); !reflect.DeepEqual(got, []string{"output: === RUN   TestParse", "output: --- PASS: TestParse (0.01s)", "output: ok      example/parser    0.2s"}) {
 		t.Errorf("shell's output %q", got)
 	}
+	// One the conversation ran before the work attn lists of it.
+	writeFile(t, filepath.Join(f.sessionDir, "subagents", "agent-a0b1c2d3e4f5009ff.jsonl"),
+		`{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"Long since done."}]}}`+"\n")
+	if tr := f.item("a0b1c2d3e4f5009ff", node.TranscriptQuery{At: "0.0"}); !reflect.DeepEqual(briefs(tr.Records), []string{"text: Long since done."}) {
+		t.Errorf("an earlier subagent's transcript %v (missing %v)", briefs(tr.Records), tr.Missing)
+	}
 	// Following the output: what it prints next.
 	appendFile(t, filepath.Join(f.tasks, "bsh000001.output"), "PASS\n")
 	next := f.item("bsh000001", node.TranscriptQuery{After: out.End})

@@ -21,8 +21,10 @@ const WhyNoTranscript = "its conversation's transcript is gone"
 type LocalConversation struct {
 	SessionID string
 	AgentID   string
-	Harness   string
-	Cwd       string
+	// Title is its agent's.
+	Title   string
+	Harness string
+	Cwd     string
 	// Current says its agent is in it now, so a resume goes on from it, and
 	// Begun, of a current one, that something was said in it.
 	Current bool
@@ -46,12 +48,14 @@ func (s *State) LocalConversations() ([]LocalConversation, error) {
 		return nil, err
 	}
 	recs := make(map[string]store.Agent, len(stored)+len(s.agents))
+	titles := make(map[string]string, len(stored)+len(s.agents))
 	for _, r := range stored {
-		recs[r.Agent.ID] = r.Agent
+		recs[r.Agent.ID], titles[r.Agent.ID] = r.Agent, s.view(endedAgent(r.Agent, r.RunEnded)).Title
 	}
 	onBoard := map[string]bool{}
 	for id, a := range s.agents {
-		recs[id], onBoard[id] = a.rec, s.view(a).State.OnBoard()
+		v := s.view(a)
+		recs[id], titles[id], onBoard[id] = a.rec, v.Title, v.State.OnBoard()
 	}
 	out := make([]LocalConversation, 0, len(convs))
 	for _, c := range convs {
@@ -61,7 +65,7 @@ func (s *State) LocalConversations() ([]LocalConversation, error) {
 		}
 		current := c.SessionID == rec.SessionID
 		out = append(out, LocalConversation{
-			SessionID: c.SessionID, AgentID: c.AgentID, Harness: c.Harness, Cwd: c.Cwd,
+			SessionID: c.SessionID, AgentID: c.AgentID, Title: titles[c.AgentID], Harness: c.Harness, Cwd: c.Cwd,
 			Current: current, Begun: current && rec.Begun, OnBoard: onBoard[c.AgentID],
 		})
 	}
@@ -78,9 +82,10 @@ func (s *State) LocalConversation(id string) (LocalConversation, bool) {
 	if err != nil || s.remote(a) || a.rec.SessionID == "" || s.isChief(id) {
 		return LocalConversation{}, false
 	}
+	v := s.view(a)
 	return LocalConversation{
-		SessionID: a.rec.SessionID, AgentID: id, Harness: a.rec.Harness, Cwd: a.rec.Cwd,
-		Current: true, Begun: a.rec.Begun, OnBoard: s.view(a).State.OnBoard(),
+		SessionID: a.rec.SessionID, AgentID: id, Title: v.Title, Harness: a.rec.Harness, Cwd: a.rec.Cwd,
+		Current: true, Begun: a.rec.Begun, OnBoard: v.State.OnBoard(),
 	}, true
 }
 

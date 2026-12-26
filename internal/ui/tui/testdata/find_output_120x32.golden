@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────────────────────────────────────────────────────────────────── 
+  /lexer · 4 of 6 · 2 in tool calls                                               agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                              paused · F follows 
+                                                                                                                        
+ ▌        ok   widget/case025  0.07s                                                                                    
+ ▌        ok   widget/case026  0.08s                                                                                    
+ ▌        ok   widget/case027  0.09s                                                                                    
+ ▌        ok   widget/case028  0.01s                                                                                    
+ ▌        ok   widget/case029  0.02s                                                                                    
+ ▌        ok   widget/case030  0.03s                                                                                    
+ ▌        ok   widget/case031  0.04s                                                                                    
+ ▌        ok   widget/case032  0.05s                                                                                    
+ ▌        ok   widget/case033  0.06s                                                                                    
+ ▌        ok   widget/case034  0.07s                                                                                    
+ ▌        ok   widget/case035  0.08s                                                                                    
+ ▌        ok   widget/case036  0.09s                                                                                    
+ ▌        ok   widget/case037  0.01s                                                                                    
+ ▌        ok   widget/case038  0.02s                                                                                    
+ ▌        ok   widget/case039  0.03s                                                                                    
+ ▌        ok   widget/case040  0.04s                                                                                    
+ ▌        … 32 lines                                                                                                    
+ ▌        ok   widget/case073  0.01s                                                                                    
+ ▌        ok   widget/case074  0.02s                                                                                    
+ ▌        FAIL widget/case075  lexer_test.go:214: two commas in a row                                                   
+ ▌        ok   widget/case076  0.04s                                                                                    
+ ▌        ok   widget/case077  0.05s                                                                                    
+ ▌        … 43 more lines, not shown here                                                                               
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  fold it   n N  next · previous match   /  edit   esc  clear   F  follow   t  timestamps          ctrl+z  show less 

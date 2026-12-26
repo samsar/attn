@@ -1466,7 +1466,7 @@ func TestBeginResumeHeld(t *testing.T) {
 // archivedAgent returns agent id as the Archived view has it.
 func (f *fixture) archivedAgent(id string) model.Agent {
 	f.t.Helper()
-	v, err := f.Archived("")
+	v, err := f.Archived("", nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}

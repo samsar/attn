@@ -248,6 +248,9 @@ func TestTranscriptPages(t *testing.T) {
 	if got := describeAll(first.Records); !slices.Equal(got, msgsRecords[:3]) || first.Start != "" {
 		t.Errorf("the first: %q, start %q", got, first.Start)
 	}
+	if at := read(t, a, node.TranscriptQuery{SessionID: msgsSession, At: "120.0", Limit: 5}); !at.Reset || !reflect.DeepEqual(at.Records, last.Records) {
+		t.Errorf("at a record attn never indexed: reset %v, %d records", at.Reset, len(at.Records))
+	}
 	write(t, db, "DELETE FROM session_message WHERE session_id = 'ses_fakemsgs0011' AND seq >= 17")
 	if gone := read(t, a, node.TranscriptQuery{SessionID: msgsSession, Before: "18.0.0", Limit: 2}); !gone.Reset ||
 		!slices.Equal(describeAll(gone.Records), []string{"16.0 prompt: !ls -la", "16.1 notice output: fake-file-a⏎fake-file-b"}) {

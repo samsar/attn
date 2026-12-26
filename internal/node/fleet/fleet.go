@@ -487,10 +487,14 @@ func (f *Fleet) Stop(ctx context.Context, run string) error {
 	return n.Stop(ctx, key)
 }
 
-// Transcript, Work and Facts go to the local node: the API reads a
+// Transcript, Search, Work and Facts go to the local node: the API reads a
 // host's agents through For.
 func (f *Fleet) Transcript(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	return f.local.Transcript(ctx, q)
+}
+
+func (f *Fleet) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	return f.local.Search(ctx, q)
 }
 
 func (f *Fleet) Work(ctx context.Context, q node.WorkQuery) (model.Work, error) {

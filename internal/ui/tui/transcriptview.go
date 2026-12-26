@@ -11,6 +11,7 @@ import (
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
+	wordrule "github.com/samsar/attn/internal/words"
 )
 
 // A transcript is drawn as Claude Code draws a session: your prompts as
@@ -37,7 +38,7 @@ const (
 func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 	a, _ := m.openAgentNow()
-	if why := m.unreadWhy(a, "its transcript"); why != "" {
+	if why := m.unreadWhy(a, "its transcript"); tv.agent != "" && why != "" {
 		return wrapped(faint, why, w)
 	}
 	switch {
@@ -45,6 +46,8 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 		return []string{faint.Render(ansi.Truncate("can't read the transcript: "+tv.err, w, "…"))}
 	case !tv.loaded:
 		return []string{faint.Render("reading the transcript…")}
+	case tv.missing && tv.agent == "":
+		return []string{faint.Render("nothing to read: its transcript is gone, and attn has no copy")}
 	case tv.missing && tv.item != "":
 		return []string{faint.Render("nothing of it to read: attn can't find a transcript or output of it, or " + m.harnessWord(a) + " no longer keeps it")}
 	case tv.missing && tv.session != "" && tv.session != a.SessionID:
@@ -80,11 +83,25 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 	return append(from, rows...)
 }
 
-// copyLines says over tv that it is attn's copy, Claude having deleted the
-// transcript, and that resume's key goes on from it where that is so: of the
-// current conversation of an agent attn can bring back.
+// copyLines says over tv what it is where it isn't an agent's own: what the
+// search index alone kept, a conversation no agent had, with how to go on with
+// it, or attn's copy, Claude having deleted the transcript, with resume's key
+// where that goes on from it: of the current conversation of an agent attn can
+// bring back.
 func (m Model) copyLines(tv transcriptView, w int) []string {
-	if tv.keptAt.IsZero() {
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	switch {
+	case tv.indexed && tv.item != "":
+		return wrapped(subtle, model.IndexReport, w)
+	case tv.indexed:
+		return wrapped(subtle, model.IndexWords, w)
+	case tv.agent == "" && len(m.said.of.Resume) > 0:
+		lines := wrapped(subtle, "attn doesn't know this conversation · to go on with it, in a terminal:", w)
+		for _, l := range m.said.of.Resume {
+			lines = append(lines, wrapped(lipgloss.NewStyle().Foreground(m.pal.strong), l, w)...)
+		}
+		return lines
+	case tv.keptAt.IsZero():
 		return nil
 	}
 	resumes := ""
@@ -92,22 +109,61 @@ func (m Model) copyLines(tv transcriptView, w int) []string {
 		resumes = m.keys.says(model.ActionResume, "resumes from it")
 	}
 	words := model.Transcript{KeptAt: tv.keptAt, DeletedAt: tv.deletedAt}.CopyWords(m.now.Local(), resumes)
-	return wrapped(lipgloss.NewStyle().Foreground(m.pal.subtle), words, w)
+	return wrapped(subtle, words, w)
 }
 
-// recordView is record i of tv, w cells wide: a blank row (except before
+// recordRow is a line of a record as drawn. marked says that words searched for
+// are on it, or in what it stands for that isn't shown.
+type recordRow struct {
+	text   string
+	marked bool
+}
+
+// recordLook is how a record is drawn: selected; a tool's output whole; and, of
+// a match of the transcript's search, the words to mark, how, and those past
+// what the record holds.
+type recordLook struct {
+	selected, whole bool
+	query           wordrule.Query
+	mark            lipgloss.Style
+	past            *model.Passage
+}
+
+func (m Model) recordLook(tv transcriptView, i int) recordLook {
+	r := tv.records[i]
+	l := recordLook{selected: i == tv.sel, whole: tv.whole(r)}
+	if match, ok := tv.find.match(r); ok {
+		l.query, l.past, l.mark = tv.find.query, match.Past, m.pal.found()
+		if l.selected {
+			l.mark = m.pal.foundHere()
+		}
+	}
+	return l
+}
+
+// recordView is recordRows as the screen has them.
+func (m Model) recordView(tv transcriptView, i, w int) []string {
+	rows := m.recordRows(tv, i, w)
+	out := make([]string, len(rows))
+	for j, r := range rows {
+		out[j] = r.text
+	}
+	return out
+}
+
+// recordRows is record i of tv, w cells wide: a blank row (except before
 // command output or an interruption, which attach to the record before, as a
 // result does), then its lines after the gutter and, when shown, its time.
-func (m Model) recordView(tv transcriptView, i, w int) []string {
+func (m Model) recordRows(tv transcriptView, i, w int) []recordRow {
 	r := tv.records[i]
 	stamp := 0
 	if m.timestamps {
 		stamp = stampWidth
 	}
-	lines := m.recordLines(r, max(w-gutter-stamp, 1), tv.expanded[r.ID], i == tv.sel)
-	out := make([]string, 0, len(lines)+1)
+	lines := m.recordLines(r, max(w-gutter-stamp, 1), m.recordLook(tv, i))
+	out := make([]recordRow, 0, len(lines)+1)
 	if r.Notice != model.NoticeOutput && r.Notice != model.NoticeInterrupted && r.Kind != model.RecordOutput {
-		out = append(out, "")
+		out = append(out, recordRow{})
 	}
 	bar := "  "
 	if i == tv.sel {
@@ -122,92 +178,101 @@ func (m Model) recordView(tv transcriptView, i, w int) []string {
 			}
 			lead += t
 		}
-		out = append(out, lead+l)
+		l.text = lead + l.text
+		out = append(out, l)
 	}
 	return out
 }
 
-// recordLines is a record's lines, w cells wide, plus a closing line when the
-// daemon truncated its text (past a few thousand characters, to bound what a
-// page and the board hold).
-func (m Model) recordLines(r model.Record, w int, expanded, selected bool) []string {
-	lines := m.recordBody(r, w, expanded, selected)
-	if r.Cut && r.Kind != model.RecordTool {
-		more := lipgloss.NewStyle().Foreground(m.pal.faint).Render("… cut short here; the rest is in the session")
-		lines = append(lines, ansi.Truncate(resultIndent+more, w, "…"))
+// recordLines is a record's lines, w cells wide, plus, when the daemon
+// truncated its text (past a few thousand characters, to bound what a page and
+// the board hold), the words searched for past that, or a closing line.
+func (m Model) recordLines(r model.Record, w int, l recordLook) []recordRow {
+	lines := m.recordBody(r, w, l)
+	if r.Kind == model.RecordTool {
+		return lines
 	}
-	return lines
+	var rest []recordRow
+	switch {
+	case l.past != nil:
+		body := lipgloss.NewStyle().Foreground(m.pal.text)
+		rest = m.passage(l, strings.Count(r.Text, "\n")+1, "; the rest is in the session", body, max(w-len(resultIndent), 1))
+	case r.Cut:
+		rest = []recordRow{m.aside("… cut short here; the rest is in the session", max(w-len(resultIndent), 1))}
+	}
+	return append(lines, m.under(rest)...)
 }
 
-func (m Model) recordBody(r model.Record, w int, expanded, selected bool) []string {
+func (m Model) recordBody(r model.Record, w int, l recordLook) []recordRow {
 	style := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+	lead := func(prefix string, glyph, text color.Color) []recordRow {
+		return l.lead(style(glyph).Render(prefix), w, span{text: r.Text, style: style(text)})
+	}
 	switch r.Kind {
 	case model.RecordPrompt:
-		return m.bubble(r.Text, w)
+		return m.bubble(r.Text, w, l)
 	case model.RecordText:
-		return lead("⏺ ", style(m.pal.text).Render("⏺ "), r.Text, style(m.pal.text), w)
+		return lead("⏺ ", m.pal.text, m.pal.text)
 	case model.RecordTool:
-		return m.toolLines(*r.Tool, w, expanded, selected)
+		return m.toolLines(*r.Tool, w, l)
 	case model.RecordOutput:
-		return lead("", "", r.Text, style(m.pal.text), w)
+		return lead("", m.pal.text, m.pal.text)
 	case model.RecordNotice:
 	}
 	switch r.Notice {
 	case model.NoticeError:
-		return lead("⏺ ", style(m.pal.errored).Render("⏺ "), r.Text, style(m.pal.errored), w)
+		return lead("⏺ ", m.pal.errored, m.pal.errored)
 	case model.NoticeInterrupted:
-		return lead(resultIndent, style(m.pal.faint).Render(resultIndent), r.Text, style(m.pal.errored), w)
+		return lead(resultIndent, m.pal.faint, m.pal.errored)
 	case model.NoticeOutput:
-		return lead(resultIndent, style(m.pal.faint).Render(resultIndent), r.Text, style(m.pal.subtle), w)
+		return lead(resultIndent, m.pal.faint, m.pal.subtle)
 	case model.NoticeCompacted, model.NoticeTask:
-		return lead("✻ ", style(m.pal.subtle).Render("✻ "), r.Text, style(m.pal.subtle), w)
+		return lead("✻ ", m.pal.subtle, m.pal.subtle)
 	case model.NoticeInfo:
 	}
-	return lead("※ ", style(m.pal.faint).Render("※ "), r.Text, style(m.pal.faint), w)
+	return lead("※ ", m.pal.faint, m.pal.faint)
 }
 
-// lead is text wrapped to w cells after prefix, the first line drawn as
-// styled and the rest indented to match, in style.
-func lead(prefix, styled, text string, style lipgloss.Style, w int) []string {
+// lead is spans wrapped to w cells after prefix, the lines after the first
+// indented to match.
+func (l recordLook) lead(prefix string, w int, spans ...span) []recordRow {
 	pw := lipgloss.Width(prefix)
-	wrapped := strings.Split(ansi.Wrap(text, max(w-pw, 1), ""), "\n")
-	out := make([]string, len(wrapped))
-	for i, l := range wrapped {
-		p := strings.Repeat(" ", pw)
-		if i == 0 {
-			p = styled
+	out := l.wrap(max(w-pw, 1), spans...)
+	for i := range out {
+		if i > 0 {
+			prefix = strings.Repeat(" ", pw)
 		}
-		out[i] = p + style.Render(ansi.Truncate(l, max(w-pw, 1), "…"))
+		out[i].text = prefix + out[i].text
 	}
 	return out
 }
 
 // bubble is one of your prompts: its lines on raised gray, as wide as the
 // longest, after an accent ›.
-func (m Model) bubble(text string, w int) []string {
+func (m Model) bubble(text string, w int, l recordLook) []recordRow {
 	const pad = 4 // " › " before, " " after
 	inner := max(w-pad, 1)
-	lines := strings.Split(ansi.Wrap(text, inner, ""), "\n")
+	out := l.wrap(inner, span{text: text, style: lipgloss.NewStyle().Foreground(m.pal.strong)})
 	width := 0
-	for _, l := range lines {
-		width = max(width, lipgloss.Width(l))
+	for _, r := range out {
+		width = max(width, lipgloss.Width(r.text))
 	}
 	width = min(width, inner)
-	strong := lipgloss.NewStyle().Foreground(m.pal.strong)
-	out := make([]string, len(lines))
-	for i, l := range lines {
+	for i, r := range out {
 		mark := "   "
 		if i == 0 {
 			mark = " " + lipgloss.NewStyle().Foreground(m.pal.accent).Render("›") + " "
 		}
-		out[i] = withBg(mark+strong.Render(fit(ansi.Truncate(l, width, "…"), width))+" ", width+pad, m.pal.raised)
+		out[i].text = withBg(mark+fit(r.text, width)+" ", width+pad, m.pal.raised)
 	}
 	return out
 }
 
 // toolLines is a tool call, Name(input) after a ⏺ colored by its outcome
-// (running while it has no result), then its result, folded or whole.
-func (m Model) toolLines(t model.ToolCall, w int, expanded, selected bool) []string {
+// (running while it has no result), then its result, folded or whole. Whole,
+// the call's line runs on where its end holds words searched for, and those
+// past what it shows come under it.
+func (m Model) toolLines(t model.ToolCall, w int, l recordLook) []recordRow {
 	glyph := m.pal.running
 	switch {
 	case t.Result == nil:
@@ -215,55 +280,140 @@ func (m Model) toolLines(t model.ToolCall, w int, expanded, selected bool) []str
 	case t.Result.Error:
 		glyph = m.pal.errored
 	}
-	call := lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true).Render(t.Name)
+	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
+	call := []span{{text: t.Name, style: lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)}}
 	if t.Input != "" {
-		call += lipgloss.NewStyle().Foreground(m.pal.subtle).Render("(" + t.Input + ")")
+		call = append(call, span{text: "(" + t.Input + ")", style: subtle})
 	}
-	return slices.Concat([]string{lipgloss.NewStyle().Foreground(glyph).Render("⏺ ") + ansi.Truncate(call, max(w-2, 1), "…")},
-		m.resultLines(t.Result, w, expanded, selected))
+	const lead = "⏺ "
+	room := max(w-lipgloss.Width(lead), 1)
+	out, hides := l.cut(room, call...)
+	past := l.past != nil && l.past.Input
+	switch {
+	case l.whole && hides:
+		out = l.wrap(room, call...)
+	case !l.whole && past && !hides:
+		out = l.hidden("…", room, call...)
+	}
+	for i := range out {
+		if i == 0 {
+			out[i].text = lipgloss.NewStyle().Foreground(glyph).Render(lead) + out[i].text
+			continue
+		}
+		out[i].text = strings.Repeat(" ", lipgloss.Width(lead)) + out[i].text
+	}
+	if l.whole && past {
+		for _, r := range m.passage(l, 1, " of what it was given", subtle, max(w-len(resultIndent), 1)) {
+			r.text = strings.Repeat(" ", len(resultIndent)) + r.text
+			out = append(out, r)
+		}
+	}
+	return append(out, m.under(m.resultLines(t.Result, max(w-len(resultIndent), 1), l))...)
 }
 
-// resultLines is a tool's result under its call: running while there is none;
+// under is lines after a ⎿, as a result is under its call.
+func (m Model) under(lines []recordRow) []recordRow {
+	indent := lipgloss.NewStyle().Foreground(m.pal.faint).Render(resultIndent)
+	for i := range lines {
+		lines[i].text = indent + lines[i].text
+		indent = strings.Repeat(" ", len(resultIndent))
+	}
+	return lines
+}
+
+// aside is attn's own words in a record, on a line of w cells.
+func (m Model) aside(text string, w int) recordRow {
+	return recordRow{text: lipgloss.NewStyle().Foreground(m.pal.faint).Render(ansi.Truncate(text, w, "…"))}
+}
+
+// hidden is before then more, on a line of w cells, more marked as standing for
+// words searched for that aren't shown.
+func (l recordLook) hidden(more string, w int, before ...span) []recordRow {
+	room := max(w-lipgloss.Width(more), 1)
+	out := []recordRow{{}}
+	if len(before) > 0 {
+		out, _ = l.cut(room, before...)
+	}
+	out[0].text, out[0].marked = out[0].text+l.mark.Render(ansi.Truncate(more, w, "…")), true
+	return out
+}
+
+// passage is the lines around the words searched for past what a record shows,
+// its first shown lines, and how many are left out before and after them, those
+// after followed by rest.
+func (m Model) passage(l recordLook, shown int, rest string, body lipgloss.Style, w int) []recordRow {
+	var out []recordRow
+	leftOut := func(n int, more, rest string) {
+		if n > 0 {
+			out = append(out, m.aside(fmt.Sprintf("… %d%s %s%s", n, more, plural(n, "line", "lines"), rest), w))
+		}
+	}
+	leftOut(l.past.Line-1-shown, "", "")
+	for _, line := range l.body(l.past.Lines, body) {
+		out = append(out, l.wrap(w, line)...)
+	}
+	leftOut(l.past.Of-l.past.Line+1-len(l.past.Lines), " more", rest)
+	return out
+}
+
+// resultLines is a tool's result, w cells wide: running while there is none;
 // otherwise its lines, folded to foldedLines (or the first plus a count) or
-// whole when expanded; or what it was when too long to keep.
-func (m Model) resultLines(r *model.ToolResult, w int, expanded, selected bool) []string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+// whole; or what it was when too long to keep. The words searched for past what
+// it holds come under it where it is whole; else what stands for them is marked.
+func (m Model) resultLines(r *model.ToolResult, w int, l recordLook) []recordRow {
+	const notShown = ", not shown here"
 	body := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	if r != nil && r.Error {
 		body = lipgloss.NewStyle().Foreground(m.pal.errored)
 	}
-	room := max(w-len(resultIndent), 1)
-	line := func(i int, s string) string {
-		indent := strings.Repeat(" ", len(resultIndent))
-		if i == 0 {
-			indent = faint.Render(resultIndent)
-		}
-		return indent + s
-	}
-	var lines []string
+	past := l.past != nil && !l.past.Input
+	var lines []recordRow
 	switch {
 	case r == nil:
-		return []string{line(0, faint.Render("running…"))}
+		return []recordRow{m.aside("running…", w)}
 	case r.TooLong, r.Lines == 0:
-		return []string{line(0, faint.Render(r.Summary()))}
-	case expanded || r.Lines <= foldedLines:
-		for _, l := range r.Head {
-			lines = append(lines, body.Render(ansi.Truncate(l, room, "…")))
+		if past && !l.whole {
+			return l.hidden(r.Summary(), w)
 		}
-		if more := r.Lines - len(r.Head); more > 0 {
-			lines = append(lines, faint.Render(fmt.Sprintf("… %d more lines, not shown here", more)))
-		}
+		lines = append(lines, m.aside(r.Summary(), w))
+	case !l.whole && r.Lines > foldedLines:
+		return m.foldedResult(*r, w, l, body, past)
 	default:
-		more := fmt.Sprintf("… +%d lines", r.Lines-1)
-		if says := m.keys.says(keys.Expand, "shows them"); selected && says != "" {
-			more += " · " + says
+		for _, line := range l.body(r.Head, body) {
+			row, hides := l.cut(w, line)
+			if l.whole && hides {
+				row = l.wrap(w, line)
+			}
+			lines = append(lines, row...)
 		}
-		lines = append(lines, body.Render(ansi.Truncate(r.Head[0], room, "…")), faint.Render(ansi.Truncate(more, room, "…")))
+		if past && !l.whole {
+			return append(lines, l.hidden("… cut short here", w)...)
+		}
+		if more := r.Lines - len(r.Head); more > 0 && !past {
+			lines = append(lines, m.aside(fmt.Sprintf("… %d more lines%s", more, notShown), w))
+		}
 	}
-	for i := range lines {
-		lines[i] = line(i, lines[i])
+	if past {
+		lines = append(lines, m.passage(l, len(r.Head), notShown, body, w)...)
 	}
 	return lines
+}
+
+// foldedResult is a longer result folded: its first line, and how many more,
+// marked where they hold words searched for.
+func (m Model) foldedResult(r model.ToolResult, w int, l recordLook, body lipgloss.Style, past bool) []recordRow {
+	head := l.body(r.Head, body)
+	first, _ := l.cut(w, head[0])
+	more, shows := fmt.Sprintf("… +%d lines", r.Lines-1), ""
+	if says := m.keys.says(keys.Expand, "shows them"); l.selected && says != "" {
+		shows = " · " + says
+	}
+	if !past && !slices.ContainsFunc(head[1:], func(line span) bool { return len(line.marks) > 0 }) {
+		return append(first, m.aside(more+shows, w))
+	}
+	row := l.hidden(more, w)
+	row[0].text += m.aside(shows, max(w-lipgloss.Width(more), 0)).text
+	return append(first, row...)
 }
 
 // ── Where the transcript sits ──────────────────────────────────────────
@@ -293,6 +443,9 @@ func (m *Model) placeTranscript(tv *transcriptView) {
 		tv.unseen = 0
 	}
 	tv.sel = max(min(tv.sel, n-1), 0)
+	if tv.records[tv.sel].ID != tv.find.at {
+		tv.find.at = "" // left: it folds again
+	}
 	hs := m.height(tv, tv.sel, w)
 	if tv.following {
 		tv.off = h - hs
@@ -354,7 +507,7 @@ func (m *Model) scrollTranscript(tv *transcriptView, d int) {
 		}
 	}
 	if d > 0 && tv.sel == n-1 && tv.off+hs <= h {
-		tv.following = true
+		tv.following = !tv.more
 	}
 	m.placeTranscript(tv)
 }
@@ -382,7 +535,7 @@ func (m *Model) pageTranscript(tv *transcriptView, d int) {
 	last := len(l.tops) - 1
 	switch {
 	case d > 0 && l.first+last == n-1 && l.end(last) <= h:
-		tv.sel, tv.following = n-1, true
+		tv.sel, tv.following = n-1, !tv.more
 	case d < 0 && l.first == 0 && l.tops[0] >= 0:
 		tv.sel, tv.off = 0, 0
 	default:
@@ -390,7 +543,7 @@ func (m *Model) pageTranscript(tv *transcriptView, d int) {
 		k := l.landing(keep, top, h, d)
 		tv.sel, tv.off = l.first+k, l.tops[k]-l.placed(k, top, h)
 		if d > 0 && tv.sel == n-1 && tv.off+len(l.lines[k]) <= h {
-			tv.following = true
+			tv.following = !tv.more
 		}
 	}
 	m.placeTranscript(tv)
@@ -516,10 +669,10 @@ func (l laidOut) placed(k, top, h int) int {
 }
 
 // transcriptTo selects record i with its start at the top; selecting the
-// last follows.
+// last follows, where none comes after it.
 func (m *Model) transcriptTo(tv *transcriptView, i int) {
 	tv.sel, tv.off = i, 0
-	tv.following = i >= len(tv.records)-1
+	tv.following = i >= len(tv.records)-1 && !tv.more
 	m.placeTranscript(tv)
 }
 
@@ -531,6 +684,8 @@ func (m Model) followHint(tv transcriptView) string {
 		return ""
 	case tv.err != "":
 		return lipgloss.NewStyle().Foreground(m.pal.stuck).Render(ansi.Truncate("⚠ can't follow: "+tv.err, 60, "…"))
+	case tv.indexed:
+		return ""
 	}
 	if tv.following {
 		return lipgloss.NewStyle().Foreground(m.pal.running).Render("● following")

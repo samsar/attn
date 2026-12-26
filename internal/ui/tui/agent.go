@@ -207,11 +207,29 @@ func fetchAgent(ctx context.Context, api API, id string) agentMsg {
 // judged from before this look. The view it replaces marks its own agent
 // if it hadn't yet. y and x answer its proposals as it shows them.
 func (m Model) openAgent(a model.Agent, tab agentTab) (Model, tea.Cmd) {
+	return m.openAgentAt(a, tab, nil, "")
+}
+
+// openAgentAt opens a as openAgent does, on tab, or, given what was said and the
+// words it was found by, at that message, searched for them: on the Transcript
+// tab where it is in a's current conversation, else in the conversation or
+// subagent it is in, one level into Conversations.
+func (m Model) openAgentAt(a model.Agent, tab agentTab, said *model.SaidLine, found string) (Model, tea.Cmd) {
 	gaveWay := m.flushMark()
 	m.open = agentView{id: a.ID, gen: m.open.gen + 1, tab: tab, transcript: m.newTranscript(a.ID, ""), mark: &a}
 	m.proposals.moved = ""
+	var list tea.Cmd
+	switch {
+	case said == nil:
+	case said.Session == a.SessionID && said.Item == "":
+		m.open.tab = tabTranscript
+		m.openFound(&m.open.transcript, said.Record, found)
+	default:
+		m.open.tab, m.open.drill, m.open.conversations.selID = tabConversations, m.newTranscriptAt(a.ID, *said, found), said.Session
+		list = m.fetchConversations()
+	}
 	ctx, api := m.ctx, m.api
-	cmds := []tea.Cmd{gaveWay, m.tabCmd(), func() tea.Msg {
+	cmds := []tea.Cmd{gaveWay, m.tabCmd(), list, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 		defer cancel()
 		return fetchAgent(ctx, api, a.ID)
@@ -495,7 +513,7 @@ func (m Model) current() (model.Agent, bool) {
 	switch {
 	case m.open.id != "":
 		return m.openAgentNow()
-	case m.chiefOpen, m.hostView.open:
+	case m.chiefOpen, m.hostView.open, m.said.open:
 		return model.Agent{}, false
 	case m.archived.open:
 		return m.archivedSelected()
@@ -520,6 +538,9 @@ func (m Model) viewOrder() []model.Agent {
 	}
 	if t, s, ok := m.agentList(); ok {
 		return t.shownRows(*s)
+	}
+	if m.said.open {
+		return m.agentsFound()
 	}
 	return m.boardOrder()
 }

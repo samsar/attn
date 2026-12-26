@@ -15,7 +15,10 @@ view_agents (Agents): 2
 view_hosts (Hosts): 3
 view_chief (Chief's view): 4
 view_memory (Chief's memory): 5
+view_search (Search conversations): 6
 search (Search): /
+next_match (Next match): n
+previous_match (Previous match): N
 previous_agent (Previous agent): [
 next_agent (Next agent): ]
 next_tab (Next tab): tab
@@ -208,10 +211,31 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     },
     {
       "keys": [
+        "6"
+      ],
+      "label": "Search conversations",
+      "name": "view_search"
+    },
+    {
+      "keys": [
         "/"
       ],
       "label": "Search",
       "name": "search"
+    },
+    {
+      "keys": [
+        "n"
+      ],
+      "label": "Next match",
+      "name": "next_match"
+    },
+    {
+      "keys": [
+        "N"
+      ],
+      "label": "Previous match",
+      "name": "previous_match"
     },
     {
       "keys": [

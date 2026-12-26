@@ -95,7 +95,7 @@ func (m Model) starDue(msg tea.Msg) bool {
 // nothing typed, no agent on its way to a terminal, the daemon in reach
 // and answering, and room to draw it.
 func (m Model) atRest() bool {
-	return m.open.id == "" && !m.chiefOpen && !m.archived.open && !m.hostView.open && !m.agentsView.open && !m.overlaid() && !m.search.typing && m.opening == nil &&
+	return m.onBoard() && !m.overlaid() && !m.search.typing && m.opening == nil &&
 		m.disconnectedAt.IsZero() && m.fetchErr == "" && !m.tooSmall()
 }
 

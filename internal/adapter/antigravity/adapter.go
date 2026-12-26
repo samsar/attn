@@ -47,6 +47,7 @@ var (
 	_ harness.Hooked      = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
+	_ harness.Finds       = (*Adapter)(nil)
 	_ harness.Tokens      = (*Adapter)(nil)
 	_ harness.InLogin     = (*Adapter)(nil)
 	_ harness.Authed      = (*Adapter)(nil)
