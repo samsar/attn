@@ -328,8 +328,8 @@ func TestHostsOpenCode(t *testing.T) {
 	}
 }
 
-// The add's hooks row names OpenCode's plugin and Codex's hooks where this Mac
-// has them on, as its yes puts those in too.
+// The add's hooks row names attn's plugin or hooks in each harness this Mac has on,
+// as its yes puts those in too.
 func TestAddHostNamesEachHarnesssHooks(t *testing.T) {
 	for _, tt := range []struct {
 		on   []string
@@ -339,6 +339,7 @@ func TestAddHostNamesEachHarnesssHooks(t *testing.T) {
 		{[]string{model.HarnessOpenCode}, "attn's hooks in Claude's settings there, and its plugin in OpenCode, so each turn"},
 		{[]string{model.HarnessCodex}, "attn's hooks in Claude's settings there, and its hooks in Codex, so each turn"},
 		{[]string{model.HarnessOpenCode, model.HarnessCodex}, "attn's hooks in Claude's settings there, and its plugin in OpenCode and its hooks in Codex, so each turn"},
+		{[]string{model.HarnessAntigravity}, "attn's hooks in Claude's settings there, and its plugin in Antigravity, so each turn"},
 	} {
 		m, _, _ := addModel(t, 80, 24)
 		m.status.Harnesses = []model.HarnessStatus{{ID: model.HarnessClaude}}

@@ -514,7 +514,7 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 		}
 	}
 
-	// One whose hooks are a plugin, and one attn puts none in yet.
+	// One whose hooks are a plugin.
 	local := Host{Name: "local", Kind: HostKindLocal}
 	for _, c := range []struct {
 		facts   HarnessFacts
@@ -522,11 +522,8 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 		verdict string
 		want    string
 	}{
-		{HarnessFacts{Polled: true, Plugin: true}, HostHarness{}, VerdictWarn, "attn's plugin not there: attn install hooks puts it there"},
+		{HarnessFacts{Polled: true, Plugin: true}, HostHarness{}, VerdictPass, "attn's plugin not there: attn install hooks puts it there"},
 		{HarnessFacts{Polled: true, Plugin: true}, HostHarness{Hooks: true}, VerdictPass, "attn's plugin there"},
-		{HarnessFacts{Polled: true, Plugin: true, HooksHeld: "it goes by its records"}, HostHarness{}, VerdictPass, "attn doesn't put its plugin in Third yet: it goes by its records"},
-		{HarnessFacts{Polled: true, HooksHeld: "it goes by its records"}, HostHarness{Hooks: true}, VerdictPass, "attn's hooks there"},
-		{HarnessFacts{Polled: true, HooksHeld: "it goes by its records"}, HostHarness{HooksWaiting: "approve them"}, VerdictWarn, "attn's hooks in it wait for you: approve them"},
 	} {
 		Harnesses = append(slices.Clip(known), HarnessWords{ID: "third", Word: "Third", Facts: c.facts})
 		c.hh.ID, c.hh.Name = "third", "Third"
@@ -557,6 +554,9 @@ func TestWhatAHostsHarnessLacks(t *testing.T) {
 		{HostHarness{ID: HarnessCodex, HooksWaiting: "trust them"}, false},
 		{HostHarness{ID: HarnessCodex, HooksUnsure: "it didn't say"}, false},
 		{HostHarness{ID: HarnessCodex, Missing: true}, false},
+		{HostHarness{ID: HarnessAntigravity}, true},
+		{HostHarness{ID: HarnessAntigravity, Hooks: true}, false},
+		{HostHarness{ID: HarnessAntigravity, HooksWaiting: "turn it on"}, false},
 	} {
 		if got := c.hh.LacksHooks(); got != c.want {
 			t.Errorf("%+v lacks hooks: %v", c.hh, got)

@@ -60,8 +60,9 @@ type HarnessWords struct {
 	HooksIn string
 	// Commands is how it takes a prompt that begins with ! or /, after Word.
 	Commands string
-	// NoReply is why attn doesn't reply to its agents; empty for one attn
-	// replies to, and for one it gives no reason for.
+	// NoReply is why attn doesn't reply to its agents, which turns replies off
+	// whatever its adapter can do; empty for one attn replies to, and for one it
+	// gives no reason for.
 	NoReply string
 	// UsageNotes are what stats_usage says of its account's samples: what
 	// fits any harness's unless given.
@@ -133,21 +134,16 @@ var Harnesses = []HarnessWords{
 	{
 		ID: HarnessAntigravity, Word: "Antigravity", Command: "agy", Site: "https://antigravity.google/cli",
 		Resume: "--conversation", Alone: "--no-server", Next: "/clear, a resume or a fork",
-		Cuts:    "the transcript was cut short (a /rewind?)",
-		NoReply: "a reply typed as it asks for your approval would give it",
+		Cuts: "the transcript was cut short (a /rewind?)",
 		UsageNotes: []string{
 			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked.",
 			"One account: the Antigravity home attn follows, whoever is signed in there.",
 		},
 		ExitWait: func([]string) time.Duration { return antigravityExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Plugin: true, IDAtPrompt: true, OneProcess: true,
+			Polled: true, Plugin: true, IDAtPrompt: true, OneProcess: true, Guarded: true,
 			SignInEnds: true, SignInMayEnd: true, SignIn: "agy login --no-browser",
 			SignInHow: "Open the link in your browser, then paste the code it gives you here.", Install: "install Antigravity's CLI",
-			// Until a waiting step in agy's records stands over a hook's word:
-			// a turn's end could hide an approval that still waits. Without this
-			// line attn install hooks puts them in.
-			HooksHeld: "it goes by Antigravity's own records",
 		},
 	},
 }

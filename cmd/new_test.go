@@ -347,6 +347,38 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 	}
 }
 
+// attn new --harness antigravity on a host whose agy lacks attn's plugin asks to put it
+// in first, as with Codex, and starts all the same where you say no or nothing can ask.
+func TestNewAntigravityOnAHost(t *testing.T) {
+	const question = "vm: put attn's plugin in Antigravity there first, so each turn reaches the board at once? attn host remove takes it out [y/N]"
+	const says = "attn: Antigravity on vm has no plugin of attn's, so its card is slower to change; --hooks puts it in\n"
+	for _, tt := range []struct {
+		name               string
+		there, term        bool
+		answer             string
+		hooks, asks, tells bool
+	}{
+		{"asked, yes", false, true, "y\n", true, true, false},
+		{"asked, no", false, true, "n\n", false, true, false},
+		{"no terminal", false, false, "", false, false, true},
+		{"in it", true, true, "", false, false, false},
+	} {
+		n := apitest.NewNode(node.Snapshot{Health: healthy})
+		n.WithHarness(node.HarnessInfo{ID: "antigravity", Name: "Antigravity"})
+		fleet := &openCodeFleet{homeFleet{vmFleet{vm: model.HostConnected}}, model.HostHarness{ID: "antigravity", Name: "Antigravity", Hooks: tt.there}}
+		s := apitest.Start(t, n, apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) { o.Hosts = fleet }})
+		t.Setenv("ATTN_HOME", s.Home)
+		c := &testCLI{t: t, term: tt.term, stdin: tt.answer}
+		code := c.run("new", "--host", "vm", "--dir", "~/projects/keep", "--harness", "antigravity")
+		if code != 0 || strings.Contains(c.stdout.String(), question) != tt.asks || (c.stderr.String() == says) != tt.tells {
+			t.Errorf("%s: exit %d; printed %q, %q", tt.name, code, c.stdout.String(), c.stderr.String())
+		}
+		if starts := s.Node.Starts(); len(starts) != 1 || starts[0].Harness != "antigravity" || starts[0].Hooks != tt.hooks {
+			t.Errorf("%s: asked the node for %+v, want one Antigravity, hooks %v", tt.name, starts, tt.hooks)
+		}
+	}
+}
+
 // attn new --harness codex on a host whose Codex lacks attn's hooks asks in a
 // terminal to put them in first; --hooks answers yes. It starts all the same
 // where you say no, or where nothing can ask, saying what puts them in; and it

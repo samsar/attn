@@ -318,7 +318,7 @@ func (r *Remote) Shown() (node.Host, node.Snapshot) {
 	}
 	h.Answering, h.Why = true, ""
 	h.Stale, h.StaleIn = node.Stale(snap.Health), node.StaleIn(snap.Health)
-	h.Harnesses, h.Queues = r.hello.Info.HarnessIDs(), r.hello.Info.Queues()
+	h.Harnesses, h.Queues, h.Replying = r.hello.Info.HarnessIDs(), r.hello.Info.Queues(), r.hello.Info.Replying()
 	h.Hooked, h.Unhooked = r.snap.Health.HookedIn(), r.snap.Health.Unhooked()
 	return h, copied(snap)
 }

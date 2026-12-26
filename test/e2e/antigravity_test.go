@@ -176,8 +176,9 @@ func asksFor(tool string) func(model.Agent) bool {
 
 // Two agys in two terminals, seen by what agy keeps alone: before a prompt, at
 // work, waiting for an approval, for an answer and for a subagent's, done, and
-// ended in order or killed. attn puts nothing in agy's home, and refuses in words
-// what it doesn't do for Antigravity yet; its log names no prompt and no account.
+// ended in order or killed. With no plugin of attn's in agy, attn puts nothing in its
+// home, and refuses in words what it doesn't do for Antigravity yet; its log names no
+// prompt and no account.
 func TestAntigravityOnTheBoard(t *testing.T) {
 	a := agySetup(t)
 	a.turnOn(t)
@@ -256,17 +257,9 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 		t.Errorf("the second, after what attn refused: %+v", r)
 	}
 
-	before := a.files(t)
-	out, code := attn(t, a.bin, a.env, "install", "hooks")
-	if code != 0 || !strings.Contains(out, "attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records") {
-		t.Errorf("attn install hooks: exit %d\n%s", code, out)
-	}
-	if after := a.files(t); !slices.Equal(after, before) {
-		t.Errorf("attn install hooks left %q, was %q", after, before)
-	}
 	if out, _ := attn(t, a.bin, a.env, "doctor"); !strings.Contains(out, "; antigravity (Antigravity "+agyVersion+")\n") ||
 		!strings.Contains(out, a.agy+" (ATTN_AGY_BIN); attn reads its conversations in "+a.gemini()) ||
-		!strings.Contains(out, "none: attn doesn't put its plugin in Antigravity yet") {
+		!strings.Contains(out, "not installed in "+filepath.Join(a.gemini(), "config", "plugins", "attn")+": attn install hooks puts it there") {
 		t.Errorf("attn doctor:\n%s", out)
 	}
 
@@ -368,16 +361,15 @@ func TestAntigravityTwoOnOneConversation(t *testing.T) {
 }
 
 // refusals checks what attn says to doing with id, a live Antigravity agent you
-// started, what it can't yet.
+// started, what it doesn't.
 func (a agyTest) refusals(t *testing.T, id string) {
 	t.Helper()
 	for _, tt := range []struct {
 		args []string
 		says string
 	}{
-		{[]string{"reply", id, "yes"}, "attn doesn't reply to Antigravity agents yet"},
-		{[]string{"agent", "restart", id}, "attn doesn't restart Antigravity agents onto a new version yet"},
-		{[]string{"agent", "move", id}, "attn doesn't move Antigravity agents into its tmux yet"},
+		{[]string{"reply", id, "yes"}, "attn replies only to the agents it started"},
+		{[]string{"agent", "restart", id}, "attn restarts only the agents it started (attn new)"},
 		{[]string{"agent", "done", id, "--end"}, "attn never ends an Antigravity it didn't start"},
 	} {
 		if out, code := attn(t, a.bin, a.env, tt.args...); code == 0 || !strings.Contains(out, tt.says) {
@@ -894,11 +886,12 @@ func TestAntigravityUsage(t *testing.T) {
 	checkLog(t, a.attnHome, []string{"planted"})
 }
 
-// With attn's plugin in agy, which attn install hooks doesn't put there yet, a
-// turn's end is known as it comes. An event goes to the agent whose own agy ran
-// the hook: one of a shared server's, or of a headless agy that the agent runs,
-// for the conversation the agent is on, changes nothing of it. attn uninstall
-// hooks takes the plugin out, and leaves the rest as it was.
+// With attn's plugin in agy, which attn install hooks puts there, a turn's end is
+// known as it comes, and an approval no hook tells of stays on the board. An event
+// goes to the agent whose own agy ran the hook: one of a shared server's, or of a
+// headless agy that the agent runs, for the conversation the agent is on, changes
+// nothing of it. attn uninstall hooks takes the plugin out, and leaves the rest as it
+// was.
 func TestAntigravityHooks(t *testing.T) {
 	a := agySetup(t)
 	yours := filepath.Join(a.gemini(), "config", "plugins", "yours", "hooks.json")
@@ -909,10 +902,12 @@ func TestAntigravityHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := a.files(t)
-	if err := putAgyPlugin(a.gemini(), a.bin); err != nil {
-		t.Fatal(err)
-	}
 	a.turnOn(t)
+	plugin := filepath.Join(a.gemini(), "config", "plugins", "attn")
+	if out, code := attn(t, a.bin, a.env, "install", "hooks"); code != 0 || !strings.Contains(out, "installed its plugin in "+plugin) {
+		t.Fatalf("attn install hooks: exit %d\n%s", code, out)
+	}
+	waitUntil(t, "attn to see its plugin", func() bool { return a.status(t).Hooks.Installed })
 	const itsTab, anotherTab = "0D5F2A6E-1111-4222-8333-944455556666", "0D5F2A6E-1111-4222-8333-000000000000"
 	one, send := a.start(t, "one", []string{"ITERM_SESSION_ID=w0t1p0:" + itsTab})
 	send("prompt e2e task")
@@ -945,6 +940,14 @@ func TestAntigravityHooks(t *testing.T) {
 	if got := a.agents(t); len(got) != 1 {
 		t.Errorf("the server and the headless one are no agents: %+v", got)
 	}
+	send("waits run_command")
+	a.await(t, "an approval", one, asksFor("run_command"))
+	time.Sleep(3 * time.Second) // a look with a board open, and more
+	if r := a.agents(t)[one.Process.Pid]; !asksFor("run_command")(r) {
+		t.Errorf("the approval, a look later: %+v", r)
+	}
+	send("answer yes")
+	a.await(t, "it to go on", one, isRunning)
 	send("stop")
 	a.await(t, "the end of its next turn", one, isTurnDone)
 
@@ -957,7 +960,7 @@ func TestAntigravityHooks(t *testing.T) {
 	waitUntil(t, "attn to see its plugin turned off", func() bool { h := events(); return !h.Installed && h.Waiting == "run agy plugin enable attn" })
 	send("prompt unheard")
 	a.await(t, "a turn no hook tells of", one, isRunning)
-	if h := events(); h.Events != 7 {
+	if h := events(); h.Events != 8 {
 		t.Errorf("events of a plugin turned off: %+v", h)
 	}
 	if err := os.Remove(config); err != nil {
@@ -965,7 +968,7 @@ func TestAntigravityHooks(t *testing.T) {
 	}
 
 	out, code := attn(t, a.bin, a.env, "uninstall", "hooks")
-	if code != 0 || !strings.Contains(out, "removed its plugin from "+filepath.Join(a.gemini(), "config", "plugins", "attn")) {
+	if code != 0 || !strings.Contains(out, "removed its plugin from "+plugin) {
 		t.Errorf("attn uninstall hooks: exit %d\n%s", code, out)
 	}
 	if after := a.files(t); !slices.Equal(after, before) {
@@ -1126,6 +1129,68 @@ func TestAntigravityView(t *testing.T) {
 	}
 	stopDaemon(t, a.bin, a.env, a.attnHome, daemonPID(t, a.attnHome))
 	checkLog(t, a.attnHome, []string{"planted", "Planted", "e2e own", "e2e look", "e2e-never", "e2e-under", "e2e-refused", "e2e wrong", "e2e other", "projects/one"})
+}
+
+// What was said in agy's conversations is found by attn search, a rewound part left
+// out, and opened at the message; once Antigravity is off it is gone from the index,
+// and agy's files are as they were.
+func TestAntigravitySearch(t *testing.T) {
+	a := agySetup(t)
+	a.turnOn(t)
+	cmd, send := a.start(t, "one", nil)
+	send("prompt e2e quince jam")
+	send("stop")
+	id := a.await(t, "its turn's end", cmd, func(r model.Agent) bool { return isTurnDone(r) && r.SessionID != "" }).ID
+	found := func(words string) model.Found {
+		t.Helper()
+		var f model.Found
+		if out, code := attn(t, a.bin, a.env, "search", words, "--json"); code == 0 {
+			if err := json.Unmarshal([]byte(out), &f); err != nil {
+				t.Fatalf("attn search --json: %v\n%s", err, out)
+			}
+		}
+		return f
+	}
+	is := func(words string, n int) func() bool {
+		return func() bool { f := found(words); return f.State == model.SearchReady && len(f.Conversations) == n }
+	}
+	waitUntil(t, "a prompt to be found", is("quince", 1))
+	f := found("planted reply").Conversations
+	if len(f) != 1 || f[0].Harness != model.HarnessAntigravity || f[0].Agent != id || !f[0].OnBoard || f[0].Folder != "one" || f[0].Title != "e2e quince jam" {
+		t.Fatalf("found by agy's reply: %+v", f)
+	}
+	at := f[0].Said[0]
+	tr, err := client.New(a.attnHome.Socket()).Transcript(t.Context(), id, model.TranscriptQuery{At: at.Record})
+	if err != nil || !slices.ContainsFunc(tr.Records, func(r model.Record) bool { return r.ID == at.Record && r.Text == "planted reply" }) {
+		t.Errorf("opened at what was found, it reads %q, %v", shownLines(tr.Records), err)
+	}
+	if out, _ := attn(t, a.bin, a.env, "search", "planted reply"); !strings.Contains(out, "agy: ") || strings.Contains(out, "claude") {
+		t.Errorf("attn search:\n%s", out)
+	}
+
+	send("prompt e2e marmalade")
+	send("stop")
+	waitUntil(t, "what was said since to be found", is("marmalade", 1))
+	send("rewind")
+	send("prompt e2e chutney")
+	send("stop")
+	waitUntil(t, "what was said after a rewind to be found", is("chutney", 1))
+	if !is("marmalade", 0)() || !is("quince", 1)() {
+		t.Error("after a rewind, what it took back is found, or what came before isn't")
+	}
+
+	brain := filepath.Join(a.gemini(), "antigravity-cli")
+	kept := filesIn(t, brain)
+	if err := os.WriteFile(a.attnHome.Config(), []byte(fullView), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, a.bin, a.env)
+	waitUntil(t, "an index without agy's", is("quince", 0))
+	if after := filesIn(t, brain); !slices.Equal(after, kept) {
+		t.Errorf("attn left agy's files as %q, they were %q", after, kept)
+	}
+	stopDaemon(t, a.bin, a.env, a.attnHome, daemonPID(t, a.attnHome))
+	checkLog(t, a.attnHome, []string{"planted", "quince", "marmalade", "chutney", "projects/one"})
 }
 
 // shownLines are records, each in a line: its kind and text, or a call and what came

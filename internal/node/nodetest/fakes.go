@@ -342,6 +342,13 @@ func (r *fakeRuntime) Send(_ context.Context, id, text string) error {
 	return nil
 }
 
+// SendGuarded is for no harness of the suite's.
+func (r *fakeRuntime) SendGuarded(ctx context.Context, id, text string, _ func(context.Context, bool) error) error {
+	return r.Send(ctx, id, text)
+}
+
+func (*fakeRuntime) Took(context.Context, string) error { return nil }
+
 func (r *fakeRuntime) Kill(_ context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -165,7 +165,7 @@ func TestMovedInItsOwnWords(t *testing.T) {
 // Restarted, an agent of a third harness is offered its own harness's installed
 // version, beside Claude's agents, which keep theirs.
 func TestRestartsEachOnItsOwnHarness(t *testing.T) {
-	f := withMeridian(behindFixture(t), model.CapRestart)
+	f := withMeridian(behindFixture(t), model.CapRestart, model.CapReply)
 	m, api := apiModel(t, f, 120, 32)
 	m = press(t, m, ":")
 	want := []string{
@@ -187,7 +187,7 @@ func TestRestartsEachOnItsOwnHarness(t *testing.T) {
 		t.Errorf("all taken: %q", got)
 	}
 
-	alone := withMeridian(cardFixture(t), model.CapRestart)
+	alone := withMeridian(cardFixture(t), model.CapRestart, model.CapReply)
 	hosted := &alone.Board.Columns[0].Rows[0]
 	hosted.Runtime, hosted.RunID = model.RuntimeTmux, "r-0123456789ab"
 	for _, tt := range []struct {
@@ -216,6 +216,28 @@ func TestRestartsEachOnItsOwnHarness(t *testing.T) {
 	m = press(t, boardModel(t, alone, 120, 32), ":")
 	i := slices.IndexFunc(m.command.items, func(it paletteItem) bool { return it.name == cancelRestartRow })
 	says(t, "the open restart", m.command.items[i].detail, "on Meridian 0.9.0: ending its Meridian and resuming its conversation")
+}
+
+// One of a harness attn doesn't reply to can't be asked to save first: it has one row, and
+// a restart of it beside another's says which of them saves.
+func TestRestartsWithNothingToSave(t *testing.T) {
+	f := withMeridian(behindFixture(t), model.CapRestart)
+	m, api := apiModel(t, f, 120, 32)
+	m = press(t, m, ":")
+	want := []string{"action Restart on Meridian 0.9.0", "action Restart all on Claude 2.1.301 and Meridian 0.9.0"}
+	if rows := restartRows(m); !slices.Equal(rows, want) {
+		t.Errorf("on Meridian's: %q\nwant %q", rows, want)
+	}
+	m = press(t, m, "esc")
+	mer, claudes := f.Board.Columns[0].Rows[0], f.Board.Columns[0].Rows[2]
+	api.restarted = []model.Operation{{ID: "o-1", Agent: mer.ID, Version: "0.9.0"}}
+	m = runPalette(t, m, "restart on meridian")
+	says(t, "taken", m.toasts[len(m.toasts)-1].text, "“"+mer.Title+"” restarts on Meridian 0.9.0 once it can, without saving")
+	api.restarted = append(api.restarted, model.Operation{ID: "o-2", Agent: claudes.ID, Save: true, Version: "2.1.301"})
+	m = runPalette(t, m, "restart all")
+	if got := m.toasts[len(m.toasts)-1].text; got != "2 agents restart on Meridian 0.9.0 and Claude 2.1.301 once each can, saving first where attn can ask for that" {
+		t.Errorf("both taken: %q", got)
+	}
 }
 
 // Brought back, an agent of a third harness is waited for in its harness's

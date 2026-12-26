@@ -115,6 +115,16 @@ func (f *fakeNode) Start(_ context.Context, spec node.RunSpec) (node.Started, er
 	return node.Started{ID: spec.ID, Key: "pid:9:9", Server: "9@9"}, nil
 }
 
+func (f *fakeNode) ReadyEnd(_ context.Context, run string) error {
+	f.called("ready-end " + run)
+	return nil
+}
+
+func (f *fakeNode) ReadyRestart(_ context.Context, spec node.RestartSpec) (func(context.Context) (node.Started, error), error) {
+	f.called("ready-restart " + spec.ID)
+	return func(ctx context.Context) (node.Started, error) { return f.Restart(ctx, spec) }, nil
+}
+
 func (f *fakeNode) Restart(_ context.Context, spec node.RestartSpec) (node.Started, error) {
 	f.called("restart " + spec.ID + " replacing " + spec.Replace)
 	return node.Started{ID: spec.ID, Key: "pid:9:9", Server: "9@9"}, nil
@@ -328,9 +338,9 @@ func TestAHostsQueues(t *testing.T) {
 		{Harness: "codex", Hooks: model.Hooks{Waiting: "trust\x1b[31m them"}},
 		{Harness: "opencode", Hooks: model.Hooks{Unsure: "why"}},
 	}}
-	theirs := []node.HarnessInfo{{ID: "claude"}, {ID: "codex", Capabilities: []string{model.CapQueue}}, {ID: "opencode", Capabilities: []string{model.CapQueue}}}
+	theirs := []node.HarnessInfo{{ID: "claude", Capabilities: []string{model.CapReply}}, {ID: "codex", Capabilities: []string{model.CapQueue}}, {ID: "opencode", Capabilities: []string{model.CapQueue}}}
 	both := &logging{fakeNode: newFake("box", node.Snapshot{Health: health})}
-	both.shownAs = node.Host{Name: "box", Answering: true, Harnesses: []string{"claude", "codex", "opencode"}, Queues: []string{"codex", "opencode"}, Hooked: []string{"claude"}, Unhooked: health.Unhooked()}
+	both.shownAs = node.Host{Name: "box", Answering: true, Harnesses: []string{"claude", "codex", "opencode"}, Queues: []string{"codex", "opencode"}, Replying: []string{"claude"}, Hooked: []string{"claude"}, Unhooked: health.Unhooked()}
 	both.shownSnap = both.snap
 	plain := newFake("box", both.snap)
 	for name, box := range map[string]fleet.Member{"with a log reader": both, "without": plain} {
@@ -414,6 +424,8 @@ func TestRouting(t *testing.T) {
 	_, _ = f.Recall(ctx, node.LostRun{Key: "pid:6:6"})
 	_, _ = f.Start(ctx, node.RunSpec{ID: "r-3"})
 	_, _ = f.Restart(ctx, node.RestartSpec{ID: "r-3", Replace: "pid:5:5"})
+	_ = f.ReadyEnd(ctx, "pid:3:4")
+	_, _ = f.ReadyRestart(ctx, node.RestartSpec{ID: "r-3"})
 	_ = f.Hint(ctx, nil)
 	_ = f.StatusLines(ctx, model.StatusLineOn, model.ViewZen)
 	_, _ = f.Hosting(ctx)
@@ -423,7 +435,7 @@ func TestRouting(t *testing.T) {
 	if got, want := box.callsMade(), []string{"process pid:1:2", "end pid:1:2", "left-behind pid:1:2", "send r-1", "stop r-1"}; !slices.Equal(got, want) {
 		t.Errorf("the box was asked %q, want %q", got, want)
 	}
-	want := []string{"process pid:3:4", "send r-2", "transcript s", "search s", "work s", "facts s", "recall pid:6:6", "start r-3", "restart r-3 replacing pid:5:5", "hint",
+	want := []string{"process pid:3:4", "send r-2", "transcript s", "search s", "work s", "facts s", "recall pid:6:6", "start r-3", "restart r-3 replacing pid:5:5", "ready-end pid:3:4", "ready-restart r-3", "hint",
 		"status-lines", "hosting", "server-gone 7@1", "end-idle", "ingest Stop"}
 	if got := local.callsMade(); !slices.Equal(got, want) {
 		t.Errorf("the local node was asked %q, want %q", got, want)

@@ -71,6 +71,10 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 		}
 		it.ofAgent = true
 		items = append(items, it)
+	case ok && !m.harnessCan(own.ID, model.CapReply): // it can't be asked to save
+		plain := newItem(kindAction, restartPlainRow, onto, "", restartSynonyms(word))
+		plain.why, plain.ofAgent = cantRestart(a, own.Installed), true
+		items = append(items, plain)
 	case ok:
 		saving := newItem(kindAction, restartRow, onto, "", restartSynonyms(word))
 		saving.detail = "saves first"
@@ -233,9 +237,12 @@ func (m Model) onRestarted(msg restartedMsg) (tea.Model, tea.Cmd) {
 // restartedText is a toast's account of the restarts msg took, for who: onto
 // which versions, once whom can, saving first or not.
 func (m Model) restartedText(who string, msg restartedMsg, whom string) string {
-	how := "saving first"
-	if !msg.ops[0].Save {
+	how, saves := "saving first", func(op model.Operation) bool { return op.Save }
+	switch {
+	case !slices.ContainsFunc(msg.ops, saves):
 		how = "without saving"
+	case slices.ContainsFunc(msg.ops, func(op model.Operation) bool { return !op.Save }):
+		how = "saving first where attn can ask for that"
 	}
 	var onto []string
 	for _, op := range msg.ops {

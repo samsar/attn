@@ -88,6 +88,12 @@ var (
 	// ErrMaybeTyped means typing failed partway: the text may be in the
 	// prompt, submitted or not.
 	ErrMaybeTyped = errors.New("it may have been typed")
+	// ErrNoEnter means the text may be in the prompt, and wasn't submitted: the
+	// node saw something change as it typed, or couldn't tell.
+	ErrNoEnter = errors.New("it may be at the prompt, with no Enter pressed")
+	// ErrLeft means an earlier text may be at the prompt so, which this one would
+	// have been submitted with; nothing was typed.
+	ErrLeft = errors.New("an earlier text may be at its prompt")
 	// ErrNotBegun means the run's conversation hasn't begun, and its harness's
 	// queue takes no reply before it has.
 	ErrNotBegun = errors.New("its conversation hasn't begun")
@@ -173,6 +179,18 @@ type Carrier interface {
 // be observed in it.
 type Looker interface {
 	Look(ctx context.Context, harness string) error
+}
+
+// Readier is an extra interface of a node that does ahead what can take a while of
+// ending a run whose conversation goes on in a new process, so that nothing stands
+// between the caller's last look at the run (Looker) and its end. Neither ends anything,
+// and an error is why the run mustn't be ended: ErrInUse, ErrMayBeInUse, ErrNoConversation
+// and ErrCantStart among them.
+type Readier interface {
+	// ReadyEnd is for End.
+	ReadyEnd(ctx context.Context, run string) error
+	// ReadyRestart returns what is left of Restart to do.
+	ReadyRestart(ctx context.Context, spec RestartSpec) (restart func(context.Context) (Started, error), err error)
 }
 
 // Recaller is an extra interface of a node that can say, of a run whose runtime's
@@ -357,9 +375,11 @@ type Node interface {
 	// terminal shows it and its harness takes a paste, or, for a harness that
 	// keeps a queue of messages (harness.Queues), puts it there and waits, on
 	// its own, for the harness to take it, taking it back when it doesn't in
-	// QueueWait: Snapshot.Replies says how that ended. ErrNoRun, ErrAttached,
-	// ErrNotReady, ErrNotBegun, ErrHeld and ErrSignedOut send nothing; an error
-	// wrapping ErrMaybeTyped came after typing began, or left it unknown whether
+	// QueueWait: Snapshot.Replies says how that ended. For one that takes a paste
+	// while it asks something too (harness.Guards), it looks again before Enter,
+	// and presses it only if nothing changed (else ErrNoEnter). ErrNoRun,
+	// ErrAttached, ErrNotReady, ErrLeft, ErrNotBegun, ErrHeld and ErrSignedOut
+	// send nothing; an error wrapping ErrMaybeTyped came after typing began, or left it unknown whether
 	// the queue has it, which Snapshot.Replies then says too; any other error
 	// sent nothing.
 	Send(ctx context.Context, run string, r Reply) error
@@ -434,10 +454,17 @@ func (i Info) HarnessIDs() []string {
 
 // Queues is the ids of those of the node's harnesses whose replies it puts on a
 // queue.
-func (i Info) Queues() []string {
+func (i Info) Queues() []string { return i.having(model.CapQueue) }
+
+// Replying is the ids of those of the node's harnesses whose agents it gives
+// replies to.
+func (i Info) Replying() []string { return i.having(model.CapReply) }
+
+// having is the ids of those of the node's harnesses that have capability.
+func (i Info) having(capability string) []string {
 	var ids []string
 	for _, h := range i.Harnesses {
-		if slices.Contains(h.Capabilities, model.CapQueue) {
+		if slices.Contains(h.Capabilities, capability) {
 			ids = append(ids, h.ID)
 		}
 	}
@@ -566,8 +593,9 @@ const (
 	ByHook By = "hook"
 )
 
-// Prompt is a prompt a run's hooks said it submitted: its model.PromptHash
-// (empty when an older attn's hook didn't say) and when the hook ran.
+// Prompt is a prompt a run's hooks said it submitted, or its harness's record of
+// one that attn typed (harness.Guards): its model.PromptHash (empty when an older
+// attn's hook didn't say) and when the hook ran, or the node read it.
 type Prompt struct {
 	Hash string
 	At   time.Time
@@ -768,10 +796,10 @@ type Snapshot struct {
 // the harnesses that holds for, one failing beside others that don't.
 // Harnesses lists its node's harness ids from the handshake while it answers;
 // its runs may name only these. Queues lists those whose replies the node puts
-// on a queue (harness.Queues), from the handshake too. Hooked lists those that
-// run attn's hooks, as its node last said, while it answers, and Unhooked how
-// the hooks stand in those that they are in and that don't run them
-// (Health.Unhooked). Log is the host's log position its runs are at while it
+// on a queue (harness.Queues), and Replying all those it gives replies to, from
+// the handshake too. Hooked lists those that run attn's hooks, as its node last
+// said, while it answers, and Unhooked how the hooks stand in those that they are
+// in and that don't run them (Health.Unhooked). Log is the host's log position its runs are at while it
 // answers, with every earlier record already handed to the control plane
 // (HostLogs); zero for a node without a log. Unseen is Snapshot.Unseen of its
 // node. ReadAt is when the Mac read the view its runs come from, by its
@@ -790,6 +818,7 @@ type Host struct {
 	StaleIn      []string
 	Harnesses    []string
 	Queues       []string
+	Replying     []string
 	Hooked       []string
 	Unhooked     map[string]model.Hooks
 	Unseen       []string

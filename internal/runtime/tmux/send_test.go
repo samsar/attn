@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -162,6 +163,173 @@ func TestSendRefuses(t *testing.T) {
 	kill(t, s, b.Path)
 	if err := s.Send(t.Context(), id, "hello"); !errors.Is(err, ErrNoServer) {
 		t.Errorf("no server: Send = %v, want ErrNoServer", err)
+	}
+}
+
+// asking starts an askingAgent as run id, and returns its folder.
+func asking(t *testing.T, s *Server, b Binary, id string) string {
+	t.Helper()
+	typesReplies(t, b)
+	return takingPaste(t, s, b.Path, id, envOf("asks"))
+}
+
+// asksNow has the agent in dir ask, showing it as how says, and waits until tmux knows.
+func asksNow(t *testing.T, s *Server, bin, id, dir, how string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, asksName), []byte(how), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent to ask", func() bool {
+		v, err := s.view(t.Context(), bin, id)
+		return err == nil && !v.ready
+	})
+}
+
+// SendGuarded types as Send does. The next waits until the program is known to have
+// taken it: Enter alone needn't send it.
+func TestSendGuarded(t *testing.T) {
+	s, b := server(t)
+	const id = "r-0000000000d1"
+	dir := asking(t, s, b, id)
+	for _, text := range []string{"yes, go on", "first line\n\nthird", "héllo 日本語"} {
+		before, looks := inputOf(dir), ""
+		err := s.SendGuarded(t.Context(), id, text, func(_ context.Context, pasted bool) error {
+			looks += fmt.Sprintln(pasted, strings.TrimPrefix(inputOf(dir), before) != "", strings.HasSuffix(inputOf(dir), "~\r"))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("SendGuarded(%q): %v", text, err)
+		}
+		if want := "false false false\ntrue true false\n"; looks != want {
+			t.Errorf("%q: the looks, whether pasted, and whether anything and Enter had arrived:\n%swant\n%s", text, looks, want)
+		}
+		want := "\x1b[200~" + strings.ReplaceAll(text, "\n", "\r") + "\x1b[201~\r"
+		if got := typed(t, s, b.Path, id, dir, before); got != want {
+			t.Errorf("%q arrived as %q", text, got)
+		}
+		ctl(t, s, b.Path, "send-keys", "-t", paneTarget(id), "Enter") // the marker's, as a prompt
+		before = inputOf(dir)
+		err = s.SendGuarded(t.Context(), id, "too early", func(context.Context, bool) error { return nil })
+		if !errors.Is(err, ErrLeft) || typed(t, s, b.Path, id, dir, before) != "" {
+			t.Errorf("before %q was taken: %v, the agent read %q; want ErrLeft and nothing", text, err, strings.TrimPrefix(inputOf(dir), before))
+		}
+		ctl(t, s, b.Path, "send-keys", "-t", paneTarget(id), "Enter")
+		if err := s.Took(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Whenever the agent begins to ask, however it shows it, no Enter reaches it. A text
+// it has by then is left at its prompt, and the next is refused until a terminal has
+// shown the run.
+func TestSendGuardedNeverAnswers(t *testing.T) {
+	s, b := server(t)
+	moved := errors.New("its conversation moved on")
+	for i, tt := range []struct {
+		name   string
+		before func(t *testing.T, id, dir string)
+		look   func(t *testing.T, id, dir string, pasted bool) error
+		want   error
+	}{
+		{name: "before the first look", want: ErrNotReady, before: func(t *testing.T, id, dir string) { asksNow(t, s, b.Path, id, dir, hidesCursor) }},
+		{name: "in the first look", want: ErrNotReady, look: func(t *testing.T, id, dir string, pasted bool) error {
+			if !pasted {
+				asksNow(t, s, b.Path, id, dir, hidesCursor)
+			}
+			return nil
+		}},
+		{name: "in the first look, by its progress alone", want: ErrNotReady, look: func(t *testing.T, id, dir string, pasted bool) error {
+			if !pasted {
+				asksNow(t, s, b.Path, id, dir, saysPaused)
+			}
+			return nil
+		}},
+		{name: "the first look says no", want: moved, look: func(*testing.T, string, string, bool) error { return moved }},
+		{name: "as the paste arrives", want: ErrNoEnter, before: func(t *testing.T, _, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, onPasteName), []byte(hidesCursor), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "in the second look", want: ErrNoEnter, look: func(t *testing.T, id, dir string, pasted bool) error {
+			if pasted {
+				asksNow(t, s, b.Path, id, dir, hidesCursor)
+			}
+			return nil
+		}},
+		{name: "in the second look, by its progress alone", want: ErrNoEnter, look: func(t *testing.T, id, dir string, pasted bool) error {
+			if pasted {
+				asksNow(t, s, b.Path, id, dir, saysPaused)
+			}
+			return nil
+		}},
+		{name: "the second look says no", want: ErrNoEnter, look: func(_ *testing.T, _, _ string, pasted bool) error {
+			if pasted {
+				return moved
+			}
+			return nil
+		}},
+		{name: "a cursor that doesn't move", want: ErrNoEnter, before: func(t *testing.T, _, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, deafName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			id := fmt.Sprintf("r-0000000000e%d", i)
+			dir := asking(t, s, b, id)
+			if tt.before != nil {
+				tt.before(t, id, dir)
+			}
+			look := func(_ context.Context, pasted bool) error {
+				if tt.look == nil {
+					return nil
+				}
+				return tt.look(t, id, dir, pasted)
+			}
+			if err := s.SendGuarded(t.Context(), id, "go on", look); !errors.Is(err, tt.want) {
+				t.Errorf("SendGuarded = %v, want %v", err, tt.want)
+			}
+			pasted := errors.Is(tt.want, ErrNoEnter)
+			if got := typed(t, s, b.Path, id, dir, ""); pasted && got != "\x1b[200~go on\x1b[201~" || !pasted && got != "" {
+				t.Errorf("the agent read %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(dir, answeredName)); err == nil {
+				t.Error("it was answered")
+			}
+			if !pasted {
+				return
+			}
+
+			for _, name := range []string{asksName, deafName} {
+				if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitFor(t, "the agent's prompt again", func() bool { v, err := s.view(t.Context(), b.Path, id); return err == nil && v.ready })
+			yes := func(context.Context, bool) error { return nil }
+			before := inputOf(dir)
+			if err := s.SendGuarded(t.Context(), id, "again", yes); !errors.Is(err, ErrLeft) || inputOf(dir) != before {
+				t.Errorf("the next: %v, the agent read %q; want ErrLeft and nothing", err, strings.TrimPrefix(inputOf(dir), before))
+			}
+			if i > 4 { // once is enough to show that a terminal ends that
+				return
+			}
+			c, err := s.AttachCommand(t.Context(), id, "", model.PlaceTab, model.StatusLineOn, model.ViewFull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tm := runIn(t, c, []string{"HOME=" + os.Getenv("HOME"), "PATH=/usr/bin:/bin", "TERM=xterm-256color"})
+			waitFor(t, "the agent's screen", func() bool { return tm.shows(agentMark) })
+			tm.send(t, "\x1c")
+			if err := tm.exited(t); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the terminal to detach", func() bool { v, err := s.view(t.Context(), b.Path, id); return err == nil && v.ready })
+			if err := s.SendGuarded(t.Context(), id, "again", yes); err != nil {
+				t.Errorf("once a terminal has shown it: %v", err)
+			}
+		})
 	}
 }
 

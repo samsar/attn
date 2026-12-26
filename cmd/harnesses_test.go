@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/adapter/codex"
@@ -226,22 +225,6 @@ func TestStatusHarnesses(t *testing.T) {
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("lines\n %q\nwant\n %q", lines, want)
-	}
-	// One attn puts no hooks in yet says so, not how to put them in; hooks that
-	// are there all the same are told of.
-	adaptertest.Add(t)
-	adaptertest.HoldHooks("its log says as much")
-	model.Harnesses[len(model.Harnesses)-1].Facts.Polled = true
-	for _, tt := range []struct {
-		hooks model.Hooks
-		want  string
-	}{
-		{model.Hooks{}, "/opt/third · attn doesn't put its hooks in third yet: its log says as much"},
-		{model.Hooks{Installed: true}, "/opt/third · hooks installed · none heard yet"},
-	} {
-		if got := harnessLine(model.HarnessStatus{ID: adaptertest.ID, Path: "/opt/third", Hooks: tt.hooks}, st.Claude, now); got != tt.want {
-			t.Errorf("held back, %+v: %q, want %q", tt.hooks, got, tt.want)
-		}
 	}
 	// An older daemon lists none: Claude's line comes from status.claude.
 	if got := runningHarnesses(model.Status{Claude: st.Claude}); len(got) != 1 || got[0].ID+" "+harnessLine(got[0], st.Claude, now) != want[0] {
@@ -609,5 +592,23 @@ func TestDoctorOnTUIsThatDontReport(t *testing.T) {
 	want := text + "; 2 OpenCode TUIs running don't report: restart them, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin"
 	if got := checkPlugin(c.deps(), userHome, status(cliNow), true); got.verdict != warn || got.text != want {
 		t.Errorf("plugin: %v %q\nwant  %q", got.verdict, got.text, want)
+	}
+}
+
+// A daemon that couldn't read which harnesses are on says so, as it runs without those
+// config.yaml may have turned on: nothing kept of them is deleted then.
+func TestHarnessesReadAsTheDaemonBegins(t *testing.T) {
+	for file, want := range map[string]bool{
+		"": true, "harnesses:\n  antigravity:\n    enabled: true\n": true, "keys:\n  nope: [\"x\"]\n": true,
+		"harnesses:\n  antigravity:\n    enabled: maybe\n": false,
+	} {
+		h := home.Home{Path: t.TempDir()}
+		if err := os.WriteFile(h.Config(), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts, err := daemonOptions(h, slog.New(slog.DiscardHandler))
+		if err != nil || opts.HarnessesRead != want {
+			t.Errorf("with %q: read %v, %v; want %v", file, opts.HarnessesRead, err, want)
+		}
 	}
 }

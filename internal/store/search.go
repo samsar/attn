@@ -24,6 +24,8 @@ type SearchIndex interface {
 	// afresh it takes the place of all read of f before, as a subagent's always
 	// does. A part that leaves the conversation out drops all said in it.
 	PutSaid(ctx context.Context, f SearchFile, part harness.SaidPart, afresh bool) error
+	// KeepHarnesses deletes all that is of any harness but ids.
+	KeepHarnesses(ctx context.Context, ids []string) error
 	// PutSources records where each conversation can be read now, by session:
 	// those not named, nowhere when sources are all there are, else where they
 	// could be before.

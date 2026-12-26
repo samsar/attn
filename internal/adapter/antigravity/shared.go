@@ -3,8 +3,12 @@ package antigravity
 import (
 	"cmp"
 	"log/slog"
+	"maps"
+	"reflect"
 	"slices"
 	"time"
+
+	"github.com/samsar/attn/internal/node"
 )
 
 // Two agys can be on one conversation, at once or one after another, and its
@@ -238,7 +242,7 @@ func (a *Adapter) meets(p *agy, now time.Time, all bool) {
 	}
 	now = latest(now, h.spoke) // what a look finds is from after that, though the clock was set back
 	p.other = ""
-	there, window := map[*agy]bool{}, ""
+	there, window, last := map[*agy]bool{}, "", ""
 	for _, q := range a.agys {
 		if q == p || q.away {
 			continue
@@ -258,7 +262,9 @@ func (a *Adapter) meets(p *agy, now time.Time, all bool) {
 				h.learns(now, unknownMaybe, "it was started with it, and no look at it worked", q.proc.PID)
 			}
 		case !q.gone && (here && log.shows == "" || a.unplaced(q, on)):
-			if h.holds(now); !a.opening(q, on) {
+			if h.holds(now); q.args == (start{goesOn: true, home: q.args.home, noServer: q.args.noServer}) && a.begins(q) {
+				last = unknownLast
+			} else if !a.opening(q, on) {
 				p.other = cmp.Or(p.other, unknownSecond)
 				switch idle := !here && q.failed == 0 && now.Sub(q.proc.Start) >= opensWithin; {
 				case idle && q.foreign:
@@ -307,6 +313,7 @@ func (a *Adapter) meets(p *agy, now time.Time, all bool) {
 	if p.other == unknownSecond {
 		p.other = cmp.Or(window, p.other)
 	}
+	p.other = cmp.Or(p.other, last)
 	if p.other != "" || !all {
 		h.holds(now)
 	}
@@ -382,12 +389,30 @@ func (a *Adapter) unplaced(q *agy, ids []string) bool {
 	return unseen && !elsewhere && a.hides(q)
 }
 
-// opening reports whether q has only just begun, was told to open one conversation, that
-// is none of ids, and shows nothing yet of where it is: it is taken to be on its way there.
+// opening reports whether q has only just begun, and was told to open one conversation, that
+// is none of ids: it is taken to be on its way there.
 func (a *Adapter) opening(q *agy, ids []string) bool {
 	to := q.args.conversation
-	return to != "" && q.args == start{conversation: to, names: 1, home: q.args.home, noServer: q.args.noServer} && !slices.Contains(ids, to) &&
-		q.failed == 0 && q.held.log.name == "" && len(q.on()) == 0 && a.cfg.Now().Sub(q.proc.Start).Abs() < opensWithin
+	return to != "" && q.args == start{conversation: to, names: 1, home: q.args.home, noServer: q.args.noServer} && !slices.Contains(ids, to) && a.begins(q)
+}
+
+// begins reports whether q has only just begun, and shows nothing yet of where it is.
+func (a *Adapter) begins(q *agy) bool {
+	return q.failed == 0 && q.held.log.name == "" && len(q.on()) == 0 && a.cfg.Now().Sub(q.proc.Start).Abs() < opensWithin
+}
+
+// asBefore is p as a run by got while nothing keeps attn from telling but unknownLast, and
+// whether all of it is as at the last look, down to the step: an agy that has touched the
+// conversation since would have marked what p waits at. What this takes in isn't kept.
+func (a *Adapter) asBefore(p *agy, got told) (run node.Run, same bool) {
+	if p.run == nil || a.blind(p) != unknownLast {
+		return run, false
+	}
+	q, was := *p, *p.run
+	q.other, q.run, q.past.signs = "", nil, maps.Clone(p.past.signs)
+	run = a.runOf(&q, got)
+	run.Unsure, was.Unsure = true, true
+	return run, !run.ChangedAt.IsZero() && reflect.DeepEqual(run, was)
 }
 
 // hides reports whether q can come to a conversation that an earlier agy began, and its

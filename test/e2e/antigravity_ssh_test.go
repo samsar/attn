@@ -72,8 +72,8 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 			t.Errorf("attn doctor --host box: exit %d, no %q in\n%s", code, want, out)
 		}
 	}
-	const held = " · attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records"
-	doctor("! antigravity at /home/dev/.local/bin/agy · not signed in: " + signIn + held)
+	const goesIn = " · attn's plugin goes in as an agent starts"
+	doctor("! antigravity at /home/dev/.local/bin/agy · not signed in: " + signIn + goesIn)
 	signsIn := func() (n int) {
 		t.Helper()
 		ways := map[bool]bool{}
@@ -107,7 +107,7 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 		t.Fatalf("attn host signin: %v\n%s", err, a.written())
 	}
 	says("the node to ask again", "signed in\n")
-	doctor("✓ antigravity at /home/dev/.local/bin/agy · signed in" + held)
+	doctor("✓ antigravity at /home/dev/.local/bin/agy · signed in" + goesIn)
 	a = signin()
 	a.waitFor(t, "the question", showsAll("Antigravity is signed in here, and a new sign-in may end that one as it begins", "Go on? [y/N]"))
 	a.send(t, "n\r")
@@ -119,9 +119,10 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 		t.Errorf("attn host signin --if-needed, signed in: %v, %d sign-ins\n%s", err, signsIn(), a.written())
 	}
 
-	// 4. An agent, which asks whether you trust the folder, and Enter on it.
+	// 4. An agent, with attn's plugin put in first, which asks whether you trust the
+	// folder, and Enter on it.
 	const task = "e2e host task"
-	out, code = s.attn(t, append(start, "--json", "--", "-i", task)...)
+	out, code = s.attn(t, append(start, "--hooks", "--json", "--", "-i", task)...)
 	var res model.RunResult
 	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !strings.HasPrefix(res.Run.ID, "box/r-") {
 		t.Fatalf("attn new --host box --harness antigravity: exit %d\n%s", code, out)
@@ -153,9 +154,20 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 	s.tellAgy(t, begun.PID, "trust")
 	on := agent(func(a model.Agent) bool { return isRunning(a) && a.SessionID != "" }).SessionID
 	s.tellAgy(t, begun.PID, "stop")
-	agent(isTurnDone)
+	if done := agent(isTurnDone); done.HeardAt.IsZero() {
+		t.Errorf("no hook of its was heard: %+v", done)
+	}
 	if out, code := s.attn(t, "agent", "log", id); code != 0 || !strings.Contains(out, task) {
 		t.Errorf("attn agent log: exit %d\n%s", code, out)
+	}
+	const reply = "e2e reply over ssh"
+	if out, code := s.attn(t, "reply", id, reply); code != 0 || !strings.Contains(out, "✓ delivered  Antigravity took the reply") {
+		t.Errorf("attn reply: exit %d\n%s", code, out)
+	}
+	s.tellAgy(t, begun.PID, "stop")
+	agent(isTurnDone)
+	if out, code := s.attn(t, "agent", "log", id); code != 0 || strings.Count(out, reply) != 1 {
+		t.Errorf("attn agent log after the reply: exit %d\n%s", code, out)
 	}
 
 	// 5. The node killed: the next one finds it as it was.
@@ -223,8 +235,8 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 	last := back(again.RunID)
 
 	// 8. What attn keeps and leaves.
-	if got := s.home(t, "ls ~/"+agyState+"/"+agyTwice+" ~/.gemini/config/plugins 2>/dev/null || true"); got != "" {
-		t.Errorf("two agys came to one conversation, or attn put a plugin in agy: %q", got)
+	if got := s.home(t, "ls ~/"+agyState+"/"+agyTwice+" 2>/dev/null || true"); got != "" {
+		t.Errorf("two agys came to one conversation: %q", got)
 	}
 	daemonLog, err := os.ReadFile(s.h.DaemonLog())
 	if err != nil {
@@ -249,6 +261,9 @@ func TestAntigravityOnAnSSHHost(t *testing.T) {
 	s.removeAgents(t, before, settings)
 	if got := s.home(t, "ls ~/.gemini/"+agyTokenFile); got != "/home/dev/.gemini/"+agyTokenFile+"\n" {
 		t.Errorf("agy's sign-in after remove: %q", got)
+	}
+	if got := s.home(t, "ls -d ~/.gemini/config 2>/dev/null || true"); got != "" {
+		t.Errorf("attn's plugin after remove: %q", got)
 	}
 }
 
@@ -316,7 +331,6 @@ func TestAntigravityOnAnSSHHostUnderSystemd(t *testing.T) {
 		hh, _ := hostNamed(t, s.bin, s.env, "box", model.HostConnected).Harness(model.HarnessAntigravity)
 		return hh.SignedIn != nil && *hh.SignedIn
 	})
-	// Asked to put hooks in, it starts all the same: attn holds agy's back.
 	out, code := s.attn(t, "new", "--host", "box", "--harness", "antigravity", "--dir", workDir, "--hooks", "--json", "--", "-i", "e2e host task")
 	var res model.RunResult
 	if code != 0 || json.Unmarshal([]byte(out), &res) != nil {

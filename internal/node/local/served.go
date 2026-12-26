@@ -105,10 +105,11 @@ func (n *Node) inLogin(ctx context.Context) {
 }
 
 // putHooks puts attn's hooks in spec's harness for its run, where spec says
-// to and they aren't in it, unless attn holds them back (model.HooksHeldWords). One
-// the harness refuses for anything but the want of them leaves its hooks as they were.
+// to and they aren't in it. One the harness refuses for anything but the want of
+// them leaves its hooks as they were. A plugin that doesn't go in stops no start of
+// a harness attn sees without it.
 func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
-	if !spec.Hooks || n.served == nil || n.served.PutHooks == nil || model.HooksHeldWords(spec.Harness) != "" {
+	if !spec.Hooks || n.served == nil || n.served.PutHooks == nil {
 		return nil
 	}
 	if h, ok := part[harness.Hooked](n, spec.Harness); !ok || h.HooksInstalled() {
@@ -118,6 +119,10 @@ func (n *Node) putHooks(ctx context.Context, spec node.RunSpec) error {
 		return err
 	}
 	if err := n.served.PutHooks(ctx, spec.Harness, spec.Env); err != nil {
+		if facts := model.HarnessFactsOf(spec.Harness); facts.Polled && facts.Plugin {
+			n.log.Warn("a run starts without attn's plugin, which didn't go in its harness", "run", spec.ID, "harness", spec.Harness, "err", err)
+			return nil
+		}
 		return fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	}
 	n.log.Info("put attn's hooks in a harness for its run", "run", spec.ID, "harness", spec.Harness)

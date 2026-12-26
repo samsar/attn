@@ -97,6 +97,7 @@ type transcripts struct {
 	// listed is every transcript's head, as of listedAt.
 	listed   map[string]head
 	listedAt time.Time
+	spoken   spoken // as last listed for the index
 }
 
 func newTranscripts(cfg Config) *transcripts {

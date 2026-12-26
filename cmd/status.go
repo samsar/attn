@@ -181,9 +181,6 @@ func pluginLine(hs model.HarnessStatus, now time.Time) string {
 func polledLine(hs model.HarnessStatus, now time.Time) string {
 	word := model.HarnessFactsOf(hs.ID).HooksWord()
 	line := word + " " + hooksLine(hs.Hooks, now)
-	if held := model.HooksHeldWords(hs.ID); held != "" && !hs.Hooks.Installed {
-		line = held
-	}
 	if w := hs.Hooks.Waiting; w != "" {
 		line = word + " waiting for you: " + w
 	}

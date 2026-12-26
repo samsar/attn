@@ -226,9 +226,6 @@ func (e *hooksEdit) look(k harness.Kind) (*hostinstall.Hooked, error) {
 // where they were before, if k's config moved since: the record names one place,
 // which is all an uninstall looks in.
 func (e *hooksEdit) putIn(k harness.Kind) (*hostinstall.Hooked, error) {
-	if held := model.HooksHeldWords(k.ID); held != "" {
-		return nil, fmt.Errorf("%w: %s", ErrHooksRefused, held)
-	}
 	s, here, err := e.find(k)
 	if err != nil || !here {
 		return nil, err
@@ -337,7 +334,7 @@ func alwaysRun(id string) bool {
 func refreshPlugin(h home.Home, rec hostinstall.Record, k harness.Kind, now time.Time) (bool, error) {
 	was := rec.HooksOf(k.ID)
 	s := hostSite(h, was.In, now)
-	if !isPlugin(k) || was.Hooks != hostinstall.HooksAttn || model.HooksHeldWords(k.ID) != "" || !k.Hooks.Stand(s).In {
+	if !isPlugin(k) || was.Hooks != hostinstall.HooksAttn || !k.Hooks.Stand(s).In {
 		return false, nil
 	}
 	put, err := k.Hooks.Put(s)

@@ -197,7 +197,7 @@ func (f *Fleet) Snapshot() node.Snapshot {
 func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 	if l, ok := m.(logReader); ok {
 		h, theirs := l.Shown()
-		h.Harnesses, h.Queues, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Queues), f.taken(h.StaleIn)
+		h.Harnesses, h.Queues, h.Replying, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Queues), f.taken(h.Replying), f.taken(h.StaleIn)
 		h.Hooked, h.Unhooked = f.taken(h.Hooked), f.unhooked(h.Unhooked)
 		h.Unseen = f.unseenOn(m.Name(), theirs.Unseen)
 		st := m.Status()
@@ -212,7 +212,7 @@ func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 	}
 	theirs := m.Snapshot()
 	h.Stale, h.StaleIn = node.Stale(theirs.Health), f.taken(node.StaleIn(theirs.Health))
-	h.Harnesses, h.Queues = f.taken(m.Info().HarnessIDs()), f.taken(m.Info().Queues())
+	h.Harnesses, h.Queues, h.Replying = f.taken(m.Info().HarnessIDs()), f.taken(m.Info().Queues()), f.taken(m.Info().Replying())
 	h.Hooked, h.Unhooked = f.taken(theirs.Health.HookedIn()), f.unhooked(theirs.Health.Unhooked())
 	h.Unseen = f.unseenOn(m.Name(), theirs.Unseen)
 	return h, theirs
@@ -543,6 +543,24 @@ func (f *Fleet) Look(ctx context.Context, harness string) error {
 	return l.Look(ctx, harness)
 }
 
+// ReadyEnd has the local node ready the end of run, for the same reason.
+func (f *Fleet) ReadyEnd(ctx context.Context, run string) error {
+	r, ok := f.local.(node.Readier)
+	if !ok {
+		return fmt.Errorf("ready the end of a run: %w", errors.ErrUnsupported)
+	}
+	return r.ReadyEnd(ctx, run)
+}
+
+// ReadyRestart has the local node ready a restart.
+func (f *Fleet) ReadyRestart(ctx context.Context, spec node.RestartSpec) (func(context.Context) (node.Started, error), error) {
+	r, ok := f.local.(node.Readier)
+	if !ok {
+		return nil, fmt.Errorf("ready a restart: %w", errors.ErrUnsupported)
+	}
+	return r.ReadyRestart(ctx, spec)
+}
+
 // Interrupt goes to the host holding spec.Run, else to this Mac's node.
 func (f *Fleet) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, error) {
 	n, key, ok := f.route(spec.Run)
@@ -637,5 +655,6 @@ func (f *Fleet) EndIdle(ctx context.Context) (bool, error) { return f.local.EndI
 var (
 	_ node.Carrier  = (*Fleet)(nil)
 	_ node.Looker   = (*Fleet)(nil)
+	_ node.Readier  = (*Fleet)(nil)
 	_ node.HostLogs = (*Fleet)(nil)
 )

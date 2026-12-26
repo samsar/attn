@@ -61,6 +61,8 @@ type fakeNode struct {
 	block     bool
 	sees      []node.Run // what a Look finds, when set, unless lookErr fails it
 	looked    func()     // called with mu held as a Look ends, when set
+	// ready answers ReadyEnd and ReadyRestart, when set (ready otherwise).
+	ready     func() error
 	watched   []bool
 	ingested  []model.HookEvent
 	processes map[string]model.Process // by run key
@@ -188,6 +190,20 @@ func (n *fakeNode) Look(context.Context, string) error {
 		n.set(sees...)
 	}
 	return err
+}
+
+func (n *fakeNode) ReadyEnd(context.Context, string) error {
+	n.mu.Lock()
+	ready := n.ready
+	n.mu.Unlock()
+	if ready == nil {
+		return nil
+	}
+	return ready()
+}
+
+func (n *fakeNode) ReadyRestart(ctx context.Context, spec node.RestartSpec) (func(context.Context) (node.Started, error), error) {
+	return func(ctx context.Context) (node.Started, error) { return n.Restart(ctx, spec) }, n.ReadyEnd(ctx, spec.Replace)
 }
 
 func (*fakeNode) Run(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }

@@ -97,8 +97,10 @@ const (
 // previous daemon left it, whether the hung-up Claude outlived its run, and when
 // its step was put off, as a move's. late is that tmux didn't answer the hangup in
 // time, which can come yet, and answered when tmux first did since, the old process
-// still there. checked is the resume its step was handed out with, changes how often
-// that had changed by the end. A desk reload (desk.go) carries its causes and timing too.
+// still there. checked is the resume its step was handed out with, in place of process
+// replaces, changes how often that had changed by the end. says is what the start
+// couldn't give it (RestartSays).
+// A desk reload (desk.go) carries its causes and timing too.
 type restart struct {
 	op       store.Operation
 	save     store.Operation
@@ -115,17 +117,20 @@ type restart struct {
 	gone     time.Time
 	putOff   time.Time
 	checked  Resume
+	replaces string
 	changes  int
+	says     string
 }
 
 // RestartStep is a restart step for the caller: type Save and report with
 // SaveTyped, or, once BeginStart confirms, Start: end Claude and resume in the
-// same run. Desk marks a desk reload.
+// same run, in place of the process Replace. Desk marks a desk reload.
 type RestartStep struct {
-	Op    model.Operation
-	Save  *Begun
-	Start *Resume
-	Desk  *DeskStep
+	Op      model.Operation
+	Save    *Begun
+	Start   *Resume
+	Replace string
+	Desk    *DeskStep
 }
 
 // Restarts is signalled when a restart has a step for the caller
@@ -204,7 +209,7 @@ func (s *State) RestartAll(req model.RestartRequest, key string, now time.Time) 
 			continue
 		}
 		save := s.saves(a, !req.NoSave)
-		if save && !s.healthOf(a.rec.Harness).Hooks.Installed {
+		if save && !s.tellsTaking(a.rec.Harness) {
 			unhooked = append(unhooked, model.HarnessWordsOf(a.rec.Harness))
 			continue
 		}
@@ -297,6 +302,8 @@ func (s *State) cantRestart(a agent, save bool) string {
 			where = name
 		}
 		return fmt.Sprintf("attn restarts only the agents it started (attn new): “%s” runs in %s", s.view(a).Title, where)
+	case a.rec.SessionID == "" && harness.Facts.IDAtPrompt:
+		return word + " hasn't given it a conversation to resume yet"
 	case archived(a.rec):
 		return "you archived it: resume brings it back first"
 	case s.restartingNow(a.rec.ID):
@@ -320,10 +327,17 @@ func (s *State) cantRestart(a agent, save bool) string {
 	case order > 0:
 		return fmt.Sprintf("it runs %s %s, newer than the %s installed", word, a.version, installed)
 	}
-	if save && !h.Hooks.Installed {
+	if save && !s.tellsTaking(a.rec.Harness) {
 		return s.unhookedSave(a.rec.Harness)
 	}
-	return ""
+	return s.taken(newBatch(), a.rec, a.rec.SessionID)
+}
+
+// tellsTaking reports whether attn hears that harness took a prompt it typed: from
+// attn's hooks in it, or from its own record (model.HarnessFacts.Guarded). Callers hold
+// mu.
+func (s *State) tellsTaking(harness string) bool {
+	return model.HarnessFactsOf(harness).Guarded || s.healthOf(harness).Hooks.Installed
 }
 
 // unhookedSave is unhooked, of the save prompt, with what else to do. Callers
@@ -359,10 +373,11 @@ func (s *State) noHooks(harnesses []model.HarnessWords) error {
 }
 
 // saves reports whether a restart of a that you asked to save first does. A
-// conversation not begun has nothing to save, and a harness's queue would take
-// no prompt for it. Callers hold mu.
+// harness attn doesn't reply to can't be asked. A conversation not begun has
+// nothing to save, and a harness's queue would take no prompt for it. Callers
+// hold mu.
 func (s *State) saves(a agent, asked bool) bool {
-	return asked && (a.rec.Begun || !s.queues(a.rec.Harness))
+	return asked && s.harnessCan(a.rec.Harness, model.CapReply) && (a.rec.Begun || !s.queues(a.rec.Harness))
 }
 
 // takeRestart writes to b a restart of a asked under key (hash fingerprints the
@@ -450,7 +465,8 @@ func (s *State) RestartSteps() []RestartStep {
 				s.restarts[r.op.AgentID] = r
 				continue
 			}
-			step.Start, r.checked = &res, res
+			step.Start, step.Replace = &res, s.agents[r.op.AgentID].run
+			r.checked, r.replaces = res, step.Replace
 		}
 		r.step = stepTaken
 		s.restarts[r.op.AgentID] = r
@@ -471,7 +487,9 @@ func (s *State) restartResume(r restart) (Resume, bool) {
 	if dir == "" {
 		dir = a.rec.Cwd
 	}
-	return Resume{Op: opView(r.op), New: true, Host: s.opts.NodeID, Harness: a.rec.Harness, Dir: dir, Session: a.rec.SessionID, Args: h.Args, Begun: a.rec.Begun}, true
+	op := opView(r.op)
+	op.Run = a.runID
+	return Resume{Op: op, New: true, Host: s.opts.NodeID, Harness: a.rec.Harness, Dir: dir, Session: a.rec.SessionID, Args: h.Args, Begun: hasBegun(a.rec)}, true
 }
 
 // SaveTyped records how typing restart opID's save prompt went, err being what
@@ -493,7 +511,8 @@ func (s *State) SaveTyped(opID string, err error, now time.Time) {
 }
 
 // BeginStart reports whether restart opID should end its agent's Claude now:
-// still at its safe point, as its step was checked for, and not called off. If so
+// still at its safe point, as its step was checked for, its conversation no other
+// agent's (taken, which fails it), and not called off. If so
 // it records the restart starting and returns the run to start and the process it
 // replaces.
 func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace string, ok bool) {
@@ -505,8 +524,13 @@ func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace stri
 		return Resume{}, "", false
 	}
 	a := s.agents[r.op.AgentID]
+	if why := s.taken(newBatch(), a.rec, a.rec.SessionID); why != "" {
+		s.endRestart(r, model.OperationFailed, Reason{Cause: CauseTaken, Text: why}, store.SourcePoll, now)
+		s.settle(true, now)
+		return Resume{}, "", false
+	}
 	res, _ = s.restartResume(r)
-	if ready := s.readyToStart(r, a, now); !ready || !res.asChecked(r.checked) {
+	if ready := s.readyToStart(r, a, now); !ready || !res.asChecked(r.checked) || a.run != r.replaces {
 		r.step = stepNone
 		if ready {
 			r.changes++
@@ -645,6 +669,33 @@ func (s *State) StartTaken(opID string, err error, now time.Time) model.Operatio
 	s.advanceRestarts(now)
 	s.settle(true, now)
 	return s.operationOf(opID)
+}
+
+// RestartSays adds says, a clause, to what the card of restart opID's agent says at its
+// prompt: what the start couldn't give it. The new process may show before or after.
+func (s *State) RestartSays(opID, says string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.restartOp(opID); ok {
+		r.says = says
+		s.restarts[r.op.AgentID] = r
+		return
+	}
+	op := s.operationOf(opID)
+	if n, ok := s.notes[op.Agent]; ok && op.State == model.OperationStarted && n.run == op.Run {
+		n.text = restartedNote(model.HarnessWord(s.harnessOf(op.Agent))+" "+op.Version, says)
+		s.notes[op.Agent] = n
+		s.settle(true, stamp(now))
+	}
+}
+
+// restartedNote is what the card says of an agent restarted on version, and says of
+// what its start couldn't give it, "" for nothing.
+func restartedNote(version, says string) string {
+	if says == "" {
+		return "restarted on " + version
+	}
+	return "restarted on " + version + "; " + says
 }
 
 // logOutlived logs that r's run ended while the Claude it hung up ran on.
@@ -817,6 +868,8 @@ func (s *State) saveFailure(save store.Operation, harness string) string {
 	switch word := model.HarnessWord(harness); {
 	case save.State == model.OperationFailed && s.queues(harness):
 		return word + " didn't take the save prompt (" + save.Detail + "), so attn didn't restart it"
+	case save.State == model.OperationFailed && model.HarnessFactsOf(harness).Guarded:
+		return "attn didn't submit the save prompt (" + save.Detail + "), so it didn't restart it"
 	case save.State == model.OperationFailed:
 		return "attn couldn't type the save prompt (" + save.Detail + "), so it didn't restart it"
 	default:
@@ -852,8 +905,8 @@ func (s *State) restartStarting(r restart, a agent, now time.Time) {
 
 // restartWaits says what a restart of a waits for, in words that follow "waits
 // for", or "" once it can go: a safe point (safePointWaits) and, to ask it to
-// save first, attn's hooks and, where that is typed, no terminal showing the
-// agent. Callers hold mu.
+// save first, word of its taking that (tellsTaking) and, where it is typed, no
+// terminal showing the agent. Callers hold mu.
 func (s *State) restartWaits(a agent, saving bool) string {
 	if a.runID == "" {
 		return waitsPlaced
@@ -862,7 +915,7 @@ func (s *State) restartWaits(a agent, saving bool) string {
 		return why
 	}
 	switch {
-	case saving && !s.healthOf(a.rec.Harness).Hooks.Installed:
+	case saving && !s.tellsTaking(a.rec.Harness):
 		return fmt.Sprintf(waitsHooks, model.HarnessWord(a.rec.Harness))
 	case saving && a.attached && !s.queues(a.rec.Harness):
 		return waitsTerminal
@@ -921,7 +974,7 @@ func (s *State) endRestart(r restart, state model.OperationState, why Reason, so
 	b.ops = append(b.ops, op)
 	switch state {
 	case model.OperationStarted:
-		s.notes[op.AgentID] = resumedNote{run: op.RunID, text: "restarted on " + model.HarnessWord(rec.Harness) + " " + op.Version, version: op.Version}
+		s.notes[op.AgentID] = resumedNote{run: op.RunID, text: restartedNote(model.HarnessWord(rec.Harness)+" "+op.Version, r.says), version: op.Version}
 		if !r.desk {
 			s.log.Info("restarted an agent's "+model.HarnessWord(rec.Harness), "operation", op.ID, "agent", op.AgentID, "run", op.RunID, "onto", op.Version)
 		}

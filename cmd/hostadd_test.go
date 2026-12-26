@@ -891,37 +891,6 @@ func TestHostsAskOfAThirdHarness(t *testing.T) {
 	}
 }
 
-// A harness whose hooks attn holds back is left out of an add, whatever the host's
-// record says of it: the others' go in, and nothing is said to have failed.
-func TestHostAddLeavesOutHooksHeldBack(t *testing.T) {
-	adaptertest.Add(t)
-	adaptertest.HoldHooks("its log says as much")
-	record := &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs,
-		Harnesses: map[string]hostinstall.HooksRecord{adaptertest.ID: {Hooks: hostinstall.HooksAttn, In: "/home/dev/.third/hooks.json"}}}
-	for _, c := range []struct {
-		name   string
-		args   []string
-		answer string // on a terminal
-		record *hostinstall.Record
-	}{
-		{name: "--hooks", args: []string{"--hooks"}},
-		{name: "yes", answer: "y\n"},
-		{name: "in there from before", args: []string{"--hooks"}, record: record},
-	} {
-		side := newFakeSide()
-		if c.record != nil {
-			side.probe.Attn, side.probe.Record = hostinstall.HomeAttn, c.record
-		}
-		cli, _ := hostsCLI(t, "harnesses:\n  third:\n    enabled: true\n", side)
-		cli.term, cli.stdin = c.answer != "", c.answer
-		code := cli.run(append([]string{"host", "add", "vm", "ssh", "dev@vm.example"}, c.args...)...)
-		if out := cli.stdout.String(); code != 0 || !slices.Equal(side.hooks, []string{"install --claude"}) || strings.Contains(out, "third") ||
-			!strings.Contains(out, "vm: attn's hooks put in /home/dev/.claude/settings.json, which attn backed up first\n") {
-			t.Errorf("%s: exit %d, asked %q\n%s%s", c.name, code, side.hooks, out, cli.stderr.String())
-		}
-	}
-}
-
 // Codex, on here and there, gets attn's hooks with Claude's, its add saying that
 // you trust them there; one that never ran there has no home for them yet. With
 // Codex off, neither an add nor a removal says anything of it.

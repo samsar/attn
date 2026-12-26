@@ -789,10 +789,10 @@ func (s *State) sessionRuns(session string) bool {
 // Where attn can't read which conversation one of those is on, it may be this one.
 //
 // An operation under way is the claim, be it a resume, a restart or a move. Whoever
-// takes a resume, or gives an agent a conversation while it has one, asks first and
-// holds mu from then on, so that of two only one gets it; and it is let go as the
-// operation ends, however it does. Taking a restart or a move doesn't ask, as attn
-// does neither yet with a harness this is asked for. Callers hold mu.
+// takes one, or gives an agent a conversation while it has one, asks first and holds mu
+// from then on, so that of two only one gets it; and it is let go as the operation ends,
+// however it does. A restart and a move ask again before they end anything. Callers hold
+// mu.
 func (s *State) taken(b *batch, rec store.Agent, session string) string {
 	if session == "" || !model.HarnessFactsOf(rec.Harness).OneProcess {
 		return ""

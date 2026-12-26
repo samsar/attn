@@ -416,15 +416,14 @@ func (m Model) hostFormBox(f hostForm) string {
 	return m.panel(append(lines, m.pal.keyHints("enter", "add", "tab", "next", "space", "toggle", "esc", "close")), w, m.pal.accent)
 }
 
-// hooksWords says what an add's yes to hooks puts in there: OpenCode's plugin
-// and Codex's hooks too, where this Mac has them on.
+// hooksWords says what an add's yes to hooks puts in there: attn's plugin or hooks in
+// each other harness this Mac has on too.
 func (m Model) hooksWords() string {
-	on, too := m.startHarnesses(model.HostLocal), []string(nil)
-	if slices.Contains(on, model.HarnessOpenCode) {
-		too = append(too, "its plugin in OpenCode")
-	}
-	if slices.Contains(on, model.HarnessCodex) {
-		too = append(too, "its hooks in Codex")
+	var too []string
+	for _, id := range m.startHarnesses(model.HostLocal) {
+		if facts := model.HarnessFactsOf(id); id != model.HarnessClaude && facts.OnHosts() {
+			too = append(too, "its "+facts.HooksWord()+" in "+model.HarnessWord(id))
+		}
 	}
 	what := "attn's hooks in Claude's settings there"
 	if len(too) > 0 {

@@ -36,7 +36,7 @@ func TestTheHarness(t *testing.T) {
 	if got := New(Config{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}).Path(); got != "" {
 		t.Errorf("not installed, at %q", got)
 	}
-	if got := a.Rules(); got != (harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsWork: true}) {
+	if got := a.Rules(); got != (harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsTurns: true, RecordsWork: true}) {
 		t.Errorf("rules %+v", got)
 	}
 }

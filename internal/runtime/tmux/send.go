@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -31,6 +32,12 @@ var (
 	// ErrMaybeTyped means typing failed after tmux had the paste: some or
 	// all of the text may be in the prompt, submitted or not.
 	ErrMaybeTyped = errors.New("attn's tmux may have typed part of it")
+	// ErrNoEnter means the text was pasted and Enter wasn't pressed (SendGuarded):
+	// it may be in the prompt, not submitted.
+	ErrNoEnter = errors.New("it has the text, not Enter")
+	// ErrLeft means that an earlier text may still be there, left so, and that no
+	// terminal has shown the run since: this one would be submitted joined to it.
+	ErrLeft = errors.New("an earlier text may be at its prompt")
 )
 
 // submitSettle is the wait between the paste and Enter, so the paste is
@@ -61,23 +68,11 @@ func bufferName(id string) string { return "attn-" + id }
 // A terminal attaching in the milliseconds between the check and the paste
 // sees the text arrive; nothing guards that.
 func (s *Server) Send(ctx context.Context, id, text string) error {
-	if !runIDPattern.MatchString(id) {
-		return fmt.Errorf("%w: %q", ErrNoSession, id)
-	}
-	if !isText(text) {
-		return ErrNotText
-	}
-	if !s.alive(ctx) {
-		return noServer(ctx)
-	}
-	c, err := s.client(ctx)
+	bin, err := s.sendable(ctx, id, text)
 	if err != nil {
 		return err
 	}
-	if err := s.takesPaste(ctx, c.Path, id); err != nil {
-		return err
-	}
-	if err := s.paste(ctx, c.Path, id, text); err != nil {
+	if err := s.paste(ctx, bin, id, text); err != nil {
 		return err
 	}
 	settle := time.NewTimer(submitSettle)
@@ -87,10 +82,90 @@ func (s *Server) Send(ctx context.Context, id, text string) error {
 		return fmt.Errorf("%w: run %s has the text, not Enter: %w", ErrMaybeTyped, id, ctx.Err())
 	case <-settle.C:
 	}
-	if _, err := s.tmux(ctx, c.Path, "send-keys", "-t", paneTarget(id), "Enter"); err != nil {
+	if _, err := s.tmux(ctx, bin, "send-keys", "-t", paneTarget(id), "Enter"); err != nil {
 		return fmt.Errorf("%w: run %s has the text, not Enter: %w", ErrMaybeTyped, id, err)
 	}
 	return nil
+}
+
+// SendGuarded is Send for a program that takes a paste while it asks something
+// too, where Enter could give the answer. It presses Enter only if nothing
+// changed as the text went in, by two looks: the caller's at the program, which
+// look takes before the paste and, with pasted, before Enter; and tmux's at the
+// pane, whose cursor must show, and must have moved with the text. None of the
+// pane's text is read. An error wrapping ErrNoEnter left the text there, one
+// wrapping ErrMaybeTyped may have submitted it, and any other typed nothing. After
+// either the run takes no other until a terminal has shown it (ErrLeft), as after
+// Enter until Took.
+func (s *Server) SendGuarded(ctx context.Context, id, text string, look func(ctx context.Context, pasted bool) error) error {
+	bin, err := s.sendable(ctx, id, text)
+	if err != nil {
+		return err
+	}
+	if err := look(ctx, false); err != nil {
+		return err
+	}
+	before, err := s.view(ctx, bin, id)
+	switch {
+	case err != nil:
+		return err
+	case before.left:
+		return fmt.Errorf("%w: run %s", ErrLeft, id)
+	case !before.ready:
+		return fmt.Errorf("%w: run %s shows no cursor at a prompt", ErrNotReady, id)
+	}
+	// Before the paste, so that it stands if attn ends midway.
+	mark := []string{"set-option", "-t", paneTarget(id), leftOption}
+	if _, err := s.tmux(ctx, bin, append(mark, strconv.FormatInt(time.Now().Unix(), 10))...); err != nil {
+		return fmt.Errorf("mark run %s in attn's tmux: %w", id, err)
+	}
+	if err := s.paste(ctx, bin, id, text); err != nil {
+		if !errors.Is(err, ErrMaybeTyped) {
+			_, uerr := s.tmux(ctx, bin, "set-option", "-u", "-t", paneTarget(id), leftOption)
+			err = errors.Join(err, uerr)
+		}
+		return err
+	}
+	now, err := s.moved(ctx, bin, id, before.cursor)
+	if err == nil {
+		err = look(ctx, true)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: run %s: %w", ErrNoEnter, id, err)
+	}
+	return s.enter(ctx, bin, id, now)
+}
+
+// Took says that run id's program took what SendGuarded typed, by its own record:
+// Enter alone needn't send it, and what is still there would go with the next.
+func (s *Server) Took(ctx context.Context, id string) error {
+	c, err := s.client(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := s.tmux(ctx, c.Path, "set-option", "-u", "-t", paneTarget(id), leftOption); err != nil {
+		return fmt.Errorf("take the mark of a reply off run %s: %w", id, err)
+	}
+	return nil
+}
+
+// sendable refuses what can't be sent, and a run that can't take it now
+// (takesPaste). It returns the tmux to send with.
+func (s *Server) sendable(ctx context.Context, id, text string) (bin string, err error) {
+	if !runIDPattern.MatchString(id) {
+		return "", fmt.Errorf("%w: %q", ErrNoSession, id)
+	}
+	if !isText(text) {
+		return "", ErrNotText
+	}
+	if !s.alive(ctx) {
+		return "", noServer(ctx)
+	}
+	c, err := s.client(ctx)
+	if err != nil {
+		return "", err
+	}
+	return c.Path, s.takesPaste(ctx, c.Path, id)
 }
 
 // takesPaste refuses a pane that isn't an attn run, is shown in a terminal,
@@ -113,6 +188,98 @@ func (s *Server) takesPaste(ctx context.Context, bin, id string) error {
 		return fmt.Errorf("%w: run %s", ErrNotReady, id)
 	}
 	return nil
+}
+
+const (
+	// leftOption is the session option holding when SendGuarded last pasted into a
+	// run, in Unix seconds; unset once its program took that (Took).
+	leftOption = "@attn_left"
+	// viewFormat reads a pane as sendFormat does, then whether it is in one of
+	// tmux's own modes, whether its cursor shows, where that is, what its program
+	// says of its progress, when a paste was left there, and when a terminal last
+	// came to show it. It has no comma, which would end it where tmux compares it
+	// (enter).
+	viewFormat = sendFormat + " #{pane_in_mode} #{cursor_flag} #{cursor_x} #{cursor_y} #{pane_pb_state}" +
+		" #{" + leftOption + "} #{session_last_attached}"
+	// progressPaused is the progress of a program that waits for an answer.
+	progressPaused = "paused"
+	// moveWait is how long the cursor has to move with a paste.
+	moveWait = 2 * time.Second
+)
+
+// view is what tmux says of a run's pane, none of its text: shown is viewFormat as
+// it reads, and cursor where the cursor is. ready says that nobody looks at it, and
+// that it takes a paste, shows its cursor and says it waits for no answer; left that
+// a paste may be there which no terminal has shown.
+type view struct {
+	shown, cursor string
+	ready, left   bool
+}
+
+func (s *Server) view(ctx context.Context, bin, id string) (view, error) {
+	out, err := s.tmux(ctx, bin, "display-message", "-p", "-t", paneTarget(id), viewFormat)
+	if err != nil {
+		return view{}, fmt.Errorf("look at run %s in attn's tmux: %w", id, err)
+	}
+	v := view{shown: strings.TrimSuffix(string(out), "\n")}
+	f := strings.Split(v.shown, " ")
+	if len(f) != 10 || f[0] != id {
+		return view{}, fmt.Errorf("%w: %s", ErrNoSession, id)
+	}
+	v.cursor = f[5] + " " + f[6]
+	v.ready = f[1] == "0" && f[2] == "1" && f[3] == "0" && f[4] == "1" && f[7] != progressPaused
+	pasted, _ := strconv.ParseInt(f[8], 10, 64) // 0 for none
+	seen, _ := strconv.ParseInt(f[9], 10, 64)   // and for never
+	v.left = pasted > seen
+	return v, nil
+}
+
+// moved waits for the cursor of run id to have left from, where it was before a
+// paste, and to stay where it went: the text went in where the cursor is.
+func (s *Server) moved(ctx context.Context, bin, id, from string) (view, error) {
+	waiting, cancel := context.WithTimeout(ctx, moveWait)
+	defer cancel()
+	pace := time.NewTicker(submitSettle)
+	defer pace.Stop()
+	for last := (view{}); ; {
+		select {
+		case <-waiting.Done():
+			return view{}, errors.New("its cursor didn't move with the text")
+		case <-pace.C:
+		}
+		now, err := s.view(waiting, bin, id)
+		if err != nil {
+			return view{}, err
+		}
+		if now.ready && now.cursor != from && now == last {
+			return now, nil
+		}
+		last = now
+	}
+}
+
+// What tmux prints of enter.
+const (
+	enterPressed = "pressed"
+	enterHeld    = "held"
+)
+
+// enter presses Enter in run id's pane if that is still as was. tmux itself compares
+// and presses, so nothing the program shows comes between.
+func (s *Server) enter(ctx context.Context, bin, id string, was view) error {
+	pane := paneTarget(id)
+	out, err := s.tmux(ctx, bin, "if-shell", "-F", "-t", pane, "#{==:"+viewFormat+","+was.shown+"}",
+		"send-keys -t '"+pane+"' Enter ; display-message -p "+enterPressed,
+		"display-message -p "+enterHeld)
+	switch said := strings.TrimSpace(string(out)); {
+	case err != nil:
+		return fmt.Errorf("%w: run %s has the text, maybe Enter: %w", ErrMaybeTyped, id, err)
+	case said == enterPressed:
+		return nil
+	case said == enterHeld:
+		return fmt.Errorf("%w: run %s changed just before Enter", ErrNoEnter, id)
+	}
+	return fmt.Errorf("%w: run %s has the text, and tmux didn't say whether it pressed Enter", ErrMaybeTyped, id)
 }
 
 // paste loads text into a buffer from stdin, so it is on no command line,

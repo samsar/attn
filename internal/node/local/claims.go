@@ -242,7 +242,9 @@ func (w *watch) settle(now time.Time) {
 
 // expire gives up on u. It counts as lost unless a run heard it, or the
 // harness says no process shows its session, which is by design (OpenCode's
-// `opencode run`). Callers hold mu.
+// `opencode run`). One that its session alone can't link (Rules.NeverBySession)
+// is lost for the process it came from: its session can be on the board.
+// Callers hold mu.
 func (w *watch) expire(u unclaimed, now time.Time) {
 	e := u.event
 	switch {
@@ -251,6 +253,8 @@ func (w *watch) expire(u unclaimed, now time.Time) {
 		w.lose(e, lostAfterEnd, now)
 	case w.reported != nil && !w.reported.Shows(e.SessionID):
 		w.log.Debug("hook event of a session no process shows passed over", "harness", w.h.ID(), "event", e.Event)
+	case w.rules.NeverBySession:
+		w.lose(e, lostNoProcess, now)
 	default:
 		w.lose(e, lostUnknownSession, now)
 	}
@@ -278,7 +282,7 @@ const (
 	lostAfterEnd       lostWhy = "after its session ended"
 	lostUnknownSession lostWhy = "from a session attn doesn't show"
 	lostNoSession      lostWhy = "naming no session"
-	lostNoProcess      lostWhy = "naming no process"
+	lostNoProcess      lostWhy = "not from a session's own process"
 )
 
 // lose counts e as lost and logs its harness, its kind, the cause, its delay

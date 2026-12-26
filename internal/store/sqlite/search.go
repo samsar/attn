@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -293,6 +294,17 @@ func fromEpoch(at int64) time.Time {
 		return time.Time{}
 	}
 	return fromMS(at)
+}
+
+func (d *SearchDB) KeepHarnesses(ctx context.Context, ids []string) error {
+	keep, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return d.write(ctx, "delete the conversations of a harness that is off", func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE harness NOT IN (SELECT value FROM json_each(?))`, string(keep))
+		return err
+	})
 }
 
 func (d *SearchDB) PutSources(ctx context.Context, sources map[string]model.SaidSource, all bool) error {

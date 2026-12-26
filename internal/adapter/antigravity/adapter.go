@@ -45,14 +45,17 @@ const Name = "Antigravity"
 var (
 	_ harness.Harness     = (*Adapter)(nil)
 	_ harness.Hooked      = (*Adapter)(nil)
+	_ harness.Listens     = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
 	_ harness.Finds       = (*Adapter)(nil)
+	_ harness.Searched    = (*Adapter)(nil)
 	_ harness.Tokens      = (*Adapter)(nil)
 	_ harness.InLogin     = (*Adapter)(nil)
 	_ harness.Authed      = (*Adapter)(nil)
 	_ harness.Completes   = (*Adapter)(nil)
 	_ harness.Remembers   = (*Adapter)(nil)
+	_ harness.Guards      = (*Adapter)(nil)
 )
 
 // Config configures an Adapter. The function fields are test seams; New
@@ -122,6 +125,7 @@ type Adapter struct {
 	// starts bounds what a start looks at, apart from the looks, and recalls the
 	// reads of what a lost agy left.
 	starts, recalls *looks.Looks
+	replies         *looks.Looks       // what a reply looks at (reply.go), apart too
 	starting        singleflight.Group // has a start wait for the answer to another's look
 	readying        readying
 	signIn          *signIn
@@ -131,6 +135,8 @@ type Adapter struct {
 	node atomic.Pointer[context.Context]
 	// loginPath is the PATH of a host's login shell, as last read.
 	loginPath atomic.Pointer[string]
+	// onBoard are the conversations of the runs at the last look.
+	onBoard atomic.Pointer[[]string]
 	// observing guards what one observation leaves the next.
 	observing sync.Mutex
 	// agys are agy's processes at the last look, by key. ran is what the user's
@@ -246,6 +252,7 @@ func New(cfg Config) *Adapter {
 		hooks:    kept[bool]{looks: looks.New(cfg.Log, cfg.lookLimit, 1)},
 		starts:   looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		recalls:  looks.New(cfg.Log, cfg.observeLimit, maxStuck),
+		replies:  looks.New(cfg.Log, replyLimit, maxStuck),
 		readying: newReadying(cfg),
 		signIn:   newSignIn(cfg),
 		agys:     map[string]*agy{},

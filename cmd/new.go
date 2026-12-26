@@ -154,7 +154,7 @@ func startAgentOn(ctx context.Context, d deps, req model.RunRequest, asJSON bool
 		return err
 	}
 	fromHome := dir == "~" || strings.HasPrefix(dir, "~/")
-	first := model.HarnessFactsOf(harness).HooksTrusted && !req.Hooks
+	first := model.HarnessFactsOf(harness).OffersHooks() && !req.Hooks
 	var there model.Host
 	if fromHome || first {
 		if there, err = hostHeld(ctx, c, host); err != nil {
@@ -235,8 +235,12 @@ func (d deps) hooksFirst(ctx context.Context, host, harness string, asks bool) (
 		d.tellNoHooks(host, harness)
 		return false, nil
 	}
-	err := d.confirm(fmt.Sprintf("%s: put attn's hooks in %s there first, so each turn reaches the board at once? It asks you to trust them as it opens, and attn host remove takes them out",
-		host, model.HarnessWord(harness)), false, "")
+	facts, goes := model.HarnessFactsOf(harness), "attn host remove takes it out"
+	if facts.HooksTrusted {
+		goes = "It asks you to trust them as it opens, and attn host remove takes them out"
+	}
+	err := d.confirm(fmt.Sprintf("%s: put attn's %s in %s there first, so each turn reaches the board at once? %s",
+		host, facts.HooksWord(), model.HarnessWord(harness), goes), false, "")
 	if errors.Is(err, errDeclined) {
 		return false, ctx.Err()
 	}
@@ -246,7 +250,9 @@ func (d deps) hooksFirst(ctx context.Context, host, harness string, asks bool) (
 // tellNoHooks says that harness's agent on host starts without attn's hooks, and
 // how they go in.
 func (d deps) tellNoHooks(host, harness string) {
-	fmt.Fprintf(d.stderr, "attn: %s on %s has none of attn's hooks, so its card is slower to change; --hooks puts them in\n", model.HarnessWord(harness), host)
+	facts := model.HarnessFactsOf(harness)
+	fmt.Fprintf(d.stderr, "attn: %s on %s has %s, so its card is slower to change; --hooks puts %s in\n",
+		model.HarnessWord(harness), host, facts.Agree("no plugin of attn's", "none of attn's hooks"), facts.Agree("it", "them"))
 }
 
 // started says what the daemon started (res), or why not (err), then asks

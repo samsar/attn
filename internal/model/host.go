@@ -502,16 +502,14 @@ func (h Host) HooksWords(hh HostHarness) string {
 		return HooksWaitingWords(hh.ID, hh.HooksWaiting)
 	case hh.HooksUnsure != "" && !hh.Hooks:
 		return what + " there, but " + hh.HooksUnsure
-	case facts.HooksHeld != "" && !hh.Hooks:
-		return HooksHeldWords(hh.ID)
 	case facts.Polled && facts.Plugin && !hh.Hooks && h.Kind == HostKindLocal:
 		return what + " not there: attn install hooks puts it there"
 	case facts.Polled && hh.Hooks:
 		return what + " there"
 	case facts.Polled && h.Kind == HostKindLocal:
 		return what + " not there: attn install hooks puts them there"
-	case facts.HooksTrusted:
-		return what + " go in as an agent starts"
+	case facts.OffersHooks():
+		return what + facts.Agree(" goes", " go") + " in as an agent starts"
 	case facts.Polled && h.Kind == HostKindExec:
 		return what + " not there: attn install hooks, run there in its node's home, puts them there"
 	case facts.Polled:
@@ -534,11 +532,11 @@ func HooksWaitingWords(id, waiting string) string {
 }
 
 // LacksHooks reports whether a start of the harness there puts attn's hooks in
-// it first: they aren't in it, and its agents report by them alone, or it asks
-// you to trust them as an agent opens. Hooks that wait for you are in it.
+// it first: they aren't in it, and its agents report by them alone, or attn
+// offers them then (OffersHooks). Hooks that wait for you are in it.
 func (hh HostHarness) LacksHooks() bool {
 	facts := HarnessFactsOf(hh.ID)
-	return (!facts.Polled || facts.HooksTrusted) && !hh.Missing && !hh.Hooks && hh.HooksWaiting == "" && hh.HooksUnsure == ""
+	return (!facts.Polled || facts.OffersHooks()) && !hh.Missing && !hh.Hooks && hh.HooksWaiting == "" && hh.HooksUnsure == ""
 }
 
 // MissingWords says the harness isn't installed on host, and where it says how
@@ -614,13 +612,13 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 // a sign-in and has none fails, or warns where attn leaves its sign-in to you
 // (SignInEnds) and another harness there can run; hooks that wait for you, or
 // may not run, warn, as none does where attn puts them in only at attn host
-// add; a harness that isn't there, has no account, gets its hooks as an agent
-// starts or none from attn yet (HooksHeld) is nothing to fix.
+// add; a harness that isn't there, has no account or gets its hooks as an agent
+// starts is nothing to fix.
 func (h Host) HarnessFinding(hh HostHarness) Finding {
 	text, verdict, facts := hh.Words(h.Name), VerdictPass, HarnessFactsOf(hh.ID)
 	if !hh.Missing {
 		text += " · " + h.HooksWords(hh)
-		if atAdd := facts.Polled && !facts.HooksTrusted && facts.HooksHeld == ""; !hh.Hooks && (atAdd || hh.HooksWaiting != "" || hh.HooksUnsure != "") {
+		if atAdd := facts.Polled && !facts.OffersHooks(); !hh.Hooks && (atAdd || hh.HooksWaiting != "" || hh.HooksUnsure != "") {
 			verdict = VerdictWarn
 		}
 	}

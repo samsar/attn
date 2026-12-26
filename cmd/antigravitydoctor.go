@@ -76,7 +76,7 @@ func antigravityHome(ctx context.Context, home string) (string, bool) {
 	return "attn reads its conversations in " + c.Dir, true
 }
 
-// checkAntigravityHooks says how attn's plugin stands in agy: held back, there,
+// checkAntigravityHooks says how attn's plugin stands in agy: missing, there,
 // turned off, or not attn's; and whether what it sends reaches the daemon.
 func checkAntigravityHooks(d deps, m macLook) finding {
 	say := func(v verdict, format string, args ...any) finding {
@@ -84,11 +84,7 @@ func checkAntigravityHooks(d deps, m macLook) finding {
 	}
 	site := siteHere(d, m.cfg, antigravity.Kind, m.userHome)
 	dir := antigravity.Kind.Hooks.Path(site.In)
-	held := model.HooksHeldWords(antigravity.ID)
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		if held != "" {
-			return say(pass, "none: %s", held)
-		}
 		return say(warn, "not installed in %s: attn install hooks puts it there; until then attn sees a turn's end at its next look, up to 15s later", dir)
 	}
 	onPath, _ := whichAttn(d)
@@ -99,8 +95,6 @@ func checkAntigravityHooks(d deps, m macLook) finding {
 	site.Attn = attn
 	hs, _ := antigravityInDaemon(m)
 	switch stand := antigravity.Kind.Hooks.Stand(site); {
-	case !stand.In && held != "":
-		return say(warn, "%s holds a plugin that isn't this attn's, and %s", dir, held)
 	case !stand.In:
 		return say(warn, "%s holds a plugin that isn't this attn's: attn install hooks puts attn's there, unless the folder is someone else's", dir)
 	case stand.Waiting != "":

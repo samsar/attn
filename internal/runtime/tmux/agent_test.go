@@ -34,7 +34,8 @@ const (
 	// (never enables bracketed paste), "lingering" (takes a moment to exit
 	// after a hangup, like Claude's shutdown), "stuck" (never exits after
 	// one, its shutdown hung), "busy" (redraws constantly), "quits" (on its
-	// second ctrl+c, as Codex does in a turn), "creator" or "board".
+	// second ctrl+c, as Codex does in a turn), "asks" (takes a paste as it asks
+	// something too), "creator" or "board".
 	modeEnv = "ATTN_TMUX_TEST_MODE"
 	execRun = "exec-run"
 	// idEnv is the run id: a creator creates it in the server at ./tmux,
@@ -82,6 +83,8 @@ func TestMain(m *testing.M) {
 		os.Exit(busyAgent())
 	case "quits":
 		os.Exit(quittingAgent())
+	case "asks":
+		os.Exit(askingAgent())
 	case "creator":
 		os.Exit(creator())
 	case "board":
@@ -172,6 +175,103 @@ func fakeAgent(redraw, paste bool, linger time.Duration) int {
 			for _, c := range chunk {
 				if c >= 0x20 && c < 0x7f {
 					typed = append(typed, c)
+				}
+			}
+			draw()
+		}
+	}
+}
+
+// Files by which a test drives an asking agent, in its cwd: it asks while there is
+// asksName, showing so as that says, or from a paste on with onPasteName, which it
+// renames so. It shows nothing of what is typed with deafName, and writes answeredName
+// once an Enter answers it.
+const (
+	asksName     = "asks"
+	onPasteName  = "asks-on-paste"
+	deafName     = "deaf"
+	answeredName = "answered"
+
+	hidesCursor = "hides its cursor"
+	saysPaused  = "says it is paused"
+)
+
+// askingAgent mimics an agent whose TUI takes a paste while it asks something too,
+// where Enter answers: it hides its cursor then, or says that its progress is paused.
+func askingAgent() int {
+	if st, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
+		defer term.Restore(os.Stdin.Fd(), st)
+	}
+	there := func(name string) bool { _, err := os.Stat(name); return err == nil }
+	var typed []byte
+	pasting, asks := false, ""
+	draw := func() {
+		shown := typed
+		if there(deafName) {
+			shown = nil
+		}
+		fmt.Fprintf(os.Stdout, "\x1b[H\x1b[2J%s\r\n> %s", agentMark, shown)
+		switch asks {
+		case hidesCursor:
+			os.Stdout.WriteString("\x1b[?25l")
+		case saysPaused:
+			os.Stdout.WriteString("\x1b]9;4;4;50\a")
+		default:
+			os.Stdout.WriteString("\x1b[?25h\x1b]9;4;0\a")
+		}
+	}
+	os.Stdout.WriteString("\x1b[?2004h")
+	draw()
+	if writeFile(reportName, []byte("{}")) != nil {
+		return 1
+	}
+	input := make(chan []byte)
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				close(input)
+				return
+			}
+			input <- append([]byte(nil), buf[:n]...)
+		}
+	}()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM)
+	look := time.NewTicker(5 * time.Millisecond)
+	for {
+		select {
+		case <-signals:
+			return 0
+		case <-look.C:
+			b, _ := os.ReadFile(asksName)
+			if string(b) != asks {
+				asks = string(b)
+				draw()
+			}
+		case chunk, ok := <-input:
+			if !ok {
+				return 0
+			}
+			appendFile(inputName, chunk)
+			if bytes.Contains(chunk, []byte("\x1b[200~")) {
+				pasting = true
+				_ = os.Rename(onPasteName, asksName) // where a test has put one
+			}
+			if bytes.Contains(chunk, []byte("\x1b[201~")) {
+				pasting = false
+			}
+			switch enter := !pasting && bytes.HasSuffix(chunk, []byte("\r")); {
+			case enter && asks != "":
+				appendFile(answeredName, []byte("yes\n"))
+			case enter:
+				typed = nil
+			default:
+				for _, c := range chunk {
+					if c >= 0x20 && c < 0x7f {
+						typed = append(typed, c)
+					}
 				}
 			}
 			draw()

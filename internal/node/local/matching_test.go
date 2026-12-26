@@ -221,10 +221,8 @@ func TestAnEventNoRunMatchesChangesNothing(t *testing.T) {
 				time.Sleep(claimWithin)
 				poll(t, n)
 				unchanged("once it is lost")
-				lost := model.UnmatchedHooks{UnknownSession: 2}
-				if len(tt.walk) == 0 {
-					lost = model.UnmatchedHooks{NoProcess: 2}
-				}
+				// Its session is on the board, so it isn't lost for want of that.
+				lost := model.UnmatchedHooks{NoProcess: 2}
 				if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != lost {
 					t.Errorf("lost: %+v, want %+v", u, lost)
 				}
@@ -243,7 +241,7 @@ func TestAnEventNamingNoProcessIsLostAtOnce(t *testing.T) {
 		if u := n.Snapshot().Health.Harness(aloneID).Hooks.Unmatched; u != (model.UnmatchedHooks{NoProcess: 1}) || u.Total() != 1 {
 			t.Errorf("lost: %+v, want it", u)
 		}
-		if want := `"msg":"hook event lost","harness":"alone","event":"stop","why":"naming no process"`; !strings.Contains(log.String(), want) {
+		if want := `"msg":"hook event lost","harness":"alone","event":"stop","why":"not from a session's own process"`; !strings.Contains(log.String(), want) {
 			t.Errorf("log:\n%s\nwant %s", log.String(), want)
 		}
 	})

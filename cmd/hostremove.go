@@ -28,13 +28,13 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 		Short: "Take attn off a host, and the host out of config.yaml",
 		Long: `Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, as do its plugin in OpenCode and its hooks in
-Codex, ~/.attn there is removed, and the host leaves config.yaml, attn's
-ssh master for it closed and the daemon restarted. Each harness's own
-files there stay, and any agent in a terminal of yours there runs on. It
-refuses while attn's tmux there holds a session, but waits for one of an
-agent that attn is ending, 15 seconds at most. It asks first (--yes
-answers yes).
+settings there come out, as do its plugin in OpenCode and Antigravity and
+its hooks in Codex, ~/.attn there is removed, and the host leaves
+config.yaml, attn's ssh master for it closed and the daemon restarted.
+Each harness's own files there stay, and any agent in a terminal of yours
+there runs on. It refuses while attn's tmux there holds a session, but
+waits for one of an agent that attn is ending, 15 seconds at most. It asks
+first (--yes answers yes).
 --forget takes the host off this Mac alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.`,

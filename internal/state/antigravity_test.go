@@ -565,35 +565,6 @@ func TestTwoAgysAtOnceOnOneConversation(t *testing.T) {
 	}
 }
 
-// attn neither moves an agy of yours nor restarts one it hosts: neither would ask whether
-// another agent is on the conversation. Nothing is recorded of one it refuses.
-func TestAnAgyIsNeitherMovedNorRestarted(t *testing.T) {
-	f, ids, resumes := lostAgys(t, onX)
-	hosted := f.back(resumes[0], 950, onX, t0.Add(4*time.Second))
-	yours := agyRun("", 960, onY, model.ActivityNeedsYou, model.BecauseTurnDone)
-	yours.Terminal = model.TerminalGhostty
-	health := agyObserved
-	health.Harnesses = slices.Clone(health.Harnesses)
-	health.Harnesses[1].Version = "1.6.9"
-	hosted.Version, yours.Version = "1.6.4", "1.6.4"
-	f.Apply(node.Snapshot{Runs: []node.Run{hosted, yours}, Health: health}, t0.Add(5*time.Second))
-	before := len(f.rec.events)
-	for _, id := range []string{ids[0], f.agent(yours.Key).ID} {
-		if op, taken, err := f.BeginMove(id, nextKey(), t0.Add(6*time.Second)); taken || !errors.Is(err, ErrCantMove) || err.Error() != "attn doesn't move Antigravity agents into its tmux yet" {
-			t.Errorf("move: %+v, %v", op, err)
-		}
-		if op, taken, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(6*time.Second)); taken || !errors.Is(err, ErrCantRestart) || err.Error() != "attn doesn't restart Antigravity agents onto a new version yet" {
-			t.Errorf("restart: %+v, %v", op, err)
-		}
-	}
-	if ops, _ := f.RestartAll(model.RestartRequest{NoSave: true}, nextKey(), t0.Add(6*time.Second)); len(ops) != 0 {
-		t.Errorf("a restart of all took %+v", ops)
-	}
-	if len(f.rec.events) != before {
-		t.Errorf("recorded %+v", f.rec.events[before:])
-	}
-}
-
 // The claim goes by the agent's own record, not by that of the run it is to start in: it
 // is asked for where that run is unknown, and nothing starts where the agent's record
 // can't be read.

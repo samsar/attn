@@ -272,6 +272,57 @@ func TestEnd(t *testing.T) {
 	})
 }
 
+// A session of yours that a move ends is told to its harness before it is signalled.
+func TestEndTellsTheHarness(t *testing.T) {
+	began := time.UnixMicro(1_700_000_000_000_000)
+	procs := &fakeProcesses{procs: []platform.Proc{{PID: 4242, Start: began}}}
+	var told []int
+	h := hearing{&fakeObserver{}, func(pids ...int) {
+		if told = append(told, pids...); len(procs.signals()) != 0 {
+			t.Error("told once it was signalled")
+		}
+	}}
+	n := New(harness.NewRegistry(h), Options{Processes: procs, Log: slog.New(slog.DiscardHandler)})
+	if err := n.End(t.Context(), node.ProcessKey(4242, began)); err != nil || !slices.Equal(told, []int{4242}) || len(procs.signals()) != 1 {
+		t.Errorf("End = %v, told of %v, sent %v", err, told, procs.signals())
+	}
+}
+
+// A move ends nothing where its harness finds the conversation open elsewhere.
+func TestReadyEndAsksItsHarness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		yours := node.Run{Key: "pid:42:1000001", PID: 42, Conversation: node.Conversation{SessionID: "s-1"}, Kind: model.KindInteractive, Activity: model.ActivityNeedsYou, Because: model.BecauseTurnDone}
+		procs := &fakeProcesses{procs: []platform.Proc{{PID: 42, Start: time.UnixMicro(1000001)}}}
+		told, refuses := 0, node.ErrInUse
+		h := replacing{hearing{&fakeObserver{runs: []node.Run{yours}}, func(...int) { told++ }}, func(spec node.RunSpec, pid int) error {
+			if spec.Resume != "s-1" || pid != 42 {
+				t.Errorf("asked of %+v, process %d", spec, pid)
+			}
+			return refuses
+		}}
+		n := New(harness.NewRegistry(h), Options{Processes: procs, Log: slog.New(slog.DiscardHandler)})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = n.Run(ctx) // it ends with ctx
+		}()
+		defer func() { cancel(); <-done }()
+		synctest.Wait()
+		if err := n.ReadyEnd(t.Context(), yours.Key); !errors.Is(err, node.ErrInUse) {
+			t.Errorf("open elsewhere: %v", err)
+		}
+		refuses = nil
+		if err := n.ReadyEnd(t.Context(), yours.Key); err != nil || told != 0 || len(procs.signals()) != 0 {
+			t.Errorf("free: %v, told %d times, sent %v; want nothing ended", err, told, procs.signals())
+		}
+		refuses = errors.New("asked again")
+		if err := n.End(t.Context(), yours.Key); err != nil || told != 1 || len(procs.signals()) != 1 {
+			t.Errorf("End = %v, told %d times, sent %v; want it ended with nothing asked", err, told, procs.signals())
+		}
+	})
+}
+
 // LeftBehind skips variables naming the terminal, set by tmux in a pane,
 // or set per process by a shell or macOS, and reads only the process its
 // key names.

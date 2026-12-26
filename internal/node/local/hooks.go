@@ -88,7 +88,7 @@ type heard struct {
 	// begin.
 	expect time.Time
 	// prompts are the newest maxPrompts from the main thread's
-	// UserPromptSubmit hooks, oldest first.
+	// UserPromptSubmit hooks, or its harness's record (guarded.go), oldest first.
 	prompts []node.Prompt
 	// terminalID is the terminal's tab id (iTerm2's session, Rex's pane)
 	// from the newest hook that carried one.
@@ -145,10 +145,15 @@ func (g *heard) take(e model.HookEvent, s harness.Signal) {
 		g.terminalID, g.terminalIDAt = e.TerminalID, e.At
 	}
 	if s.Event == harness.EventPrompt && !e.Subagent {
-		g.prompts = append(g.prompts, node.Prompt{Hash: e.PromptHash, At: e.At})
-		if len(g.prompts) > maxPrompts {
-			g.prompts = slices.Delete(g.prompts, 0, len(g.prompts)-maxPrompts)
-		}
+		g.addPrompt(node.Prompt{Hash: e.PromptHash, At: e.At})
+	}
+}
+
+// addPrompt adds p, the newest, to the prompts kept.
+func (g *heard) addPrompt(p node.Prompt) {
+	g.prompts = append(g.prompts, p)
+	if len(g.prompts) > maxPrompts {
+		g.prompts = slices.Delete(g.prompts, 0, len(g.prompts)-maxPrompts)
 	}
 }
 
@@ -246,6 +251,10 @@ func (g *heard) heardSince(prev time.Time) bool {
 // settled without you (a PermissionRequest hook, or a denied agent that
 // can't ask).
 //
+// A record that shows both every wait and every turn (RecordsWaits and
+// RecordsTurns) is believed on a wait whatever a hook says, however old the wait:
+// a hook hides one only from a poll begun before it.
+//
 // For a harness whose record never shows waits (recordsWaits false, e.g.
 // OpenCode), the hook stands until a newer record, since only a hook
 // reports a request's reply. A record that says when a turn ended (RecordsTurns)
@@ -260,6 +269,8 @@ func (g *heard) stands(r node.Run, polled time.Time, rules harness.Rules) bool {
 		return false
 	case dated && r.ChangedAt.After(g.at), g.followUp && showsWaiting(r):
 		return false
+	case rules.RecordsTurns && rules.RecordsWaits && showsWaiting(r):
+		return polled.Before(g.at)
 	case dated && rules.RecordsTurns && r.Activity == model.ActivityNeedsYou && g.at.Sub(r.ChangedAt) < askedLead:
 		return false
 	case polled.Before(g.at.Add(g.lead)), !rules.RecordsWaits:

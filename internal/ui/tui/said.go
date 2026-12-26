@@ -84,15 +84,10 @@ type hit struct {
 }
 
 // searchItem is the palette's row that opens Search, showing key's key.
-func (Model) searchItem(key string) paletteItem {
+func (m Model) searchItem(key string) paletteItem {
 	it := newItem(kindView, viewSearch, "Search conversations…", key, viewSynonyms[viewSearch])
-	it.detail = "what was said, " + searchedIn()
+	it.detail = "what was said, in " + m.status.Search.Searched()
 	return it
-}
-
-// searchedIn says which conversations attn searches.
-func searchedIn() string {
-	return "in every " + model.HarnessWord(model.HarnessClaude) + " conversation on this Mac"
 }
 
 // openSearch switches to Search with the words and selection you left,
@@ -393,7 +388,7 @@ func (m Model) hitsTable() table[hit] {
 		}},
 		{header: folderLabel, width: fitUpTo(maxFolderWidth), zen: true, once: true, drop: 4, cell: func(h hit) string { return subtle.Render(h.in.Folder) }},
 		{header: "WHEN", width: fitUpTo(0), right: true, zen: true, once: true, drop: 3, cell: func(h hit) string { return subtle.Render(spokenAgo(h.in, m.now)) }},
-		{header: "WHO", width: fitUpTo(0), drop: 2, cell: func(h hit) string { return subtle.Render(h.said.Who()) }},
+		{header: "WHO", width: fitUpTo(0), drop: 2, cell: func(h hit) string { return subtle.Render(h.said.Who(h.in.Harness)) }},
 		{header: saidLabel, width: flexFrom(minSaidLine), zen: true, cell: func(h hit) string { return m.saidText(h.said) },
 			within: func(h hit, w int) string { return m.saidText(saidWithin(h.said, w)) }},
 		{header: "MATCHES", width: fitUpTo(0), right: true, once: true, drop: 1, cell: func(h hit) string { return subtle.Render(strconv.Itoa(h.in.Matches)) }},
@@ -469,7 +464,7 @@ func (m Model) saidCount() string {
 // nothingSaid is the line in place of what was found: what to type, that the
 // daemon searches, why it can't, or that nothing holds the words.
 func (m Model) nothingSaid() string {
-	finds := "finds what was said, " + searchedIn()
+	finds := "finds what was said, in " + m.status.Search.Searched()
 	switch words := m.said.wanted(); {
 	case words == "" && m.said.search.typing:
 		return "typing words " + finds

@@ -32,6 +32,8 @@ import (
 // so: a process no longer there, a lock no longer held. A look that failed says
 // neither. These alone are believed at once, being seen rather than missed:
 //   - the process table says that the process is dead, only not collected yet;
+//   - it is no longer there, and attn has ended it: the one that goes on with its
+//     conversation would else show beside it, as another agent;
 //   - another process has the pid, or this one runs another program;
 //   - it holds another conversation's lock, or says in its log that it shows
 //     another;
@@ -255,7 +257,9 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 		if p.gone && p.args.noServer {
 			obs.Due = a.cfg.Now().Add(goneAgain)
 		}
-		obs.Runs = append(obs.Runs, *p.run)
+		run := *p.run
+		run.Unsure = run.Unsure || p.gone
+		obs.Runs = append(obs.Runs, run)
 	}
 	for _, p := range ended {
 		if p.run == nil {
@@ -265,6 +269,11 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 			obs.Exits[p.key] = exit
 		}
 	}
+	shown := make([]string, 0, len(obs.Runs))
+	for _, r := range obs.Runs {
+		shown = append(shown, r.Conversation.SessionID)
+	}
+	a.onBoard.Store(&shown)
 	// Last, as how an agy ended is asked but once, and this again at every look.
 	a.use(ctx, obs.Runs)
 	return obs, nil
@@ -378,7 +387,7 @@ func (a *Adapter) hasEnded(ctx context.Context, p *agy, processes map[int]platfo
 		var err error
 		switch proc, err = a.cfg.ProcInfo(p.proc.PID); {
 		case errors.Is(err, platform.ErrNoProcess):
-			was := p.gone
+			was := p.gone || !a.endsBy(p.proc).IsZero()
 			p.gone = true
 			return was
 		case err != nil:
@@ -682,7 +691,7 @@ func (a *Adapter) readAll(ctx context.Context) told {
 			continue
 		}
 		ids, open = append(ids, id), append(open, p.held.open...)
-		if a.blind(p) == "" {
+		if why := a.blind(p); why == "" || why == unknownLast {
 			judged, asks[id] = append(judged, id), wanted{p.stay(id), p.past.unsettled(), p.past.asks, p.past.over, was[id], a.cfg.Now()}
 		}
 	}
@@ -806,11 +815,15 @@ func (a *Adapter) serving() bool {
 
 // runOf is p as a run, by what was read.
 func (a *Adapter) runOf(p *agy, got told) node.Run {
+	if run, same := a.asBefore(p, got); same {
+		return run
+	}
 	id := p.conversation()
 	run := node.Run{
 		Key: p.key, Harness: ID, PID: p.proc.PID, StartedAt: p.proc.Start, Kind: model.KindInteractive,
 		Cwd: textutil.Clean(p.held.dir, maxCwd), TTY: p.place.TTY, Terminal: p.place.App,
 		Version: p.held.log.version, By: node.ByPoll,
+		Unsure: p.failed > 0 || p.bare, // what it holds open is from an earlier look
 	}
 	var d doing
 	switch why := a.blind(p); {
@@ -830,7 +843,9 @@ func (a *Adapter) runOf(p *agy, got told) node.Run {
 			break
 		}
 		if p.unread++; p.unread == 1 && p.run != nil && p.run.Conversation.SessionID == id {
-			return *p.run
+			kept := *p.run
+			kept.Unsure = true
+			return kept
 		}
 		d = unknown(lastSeen(unknownRead, p.readAt))
 	}
@@ -886,13 +901,24 @@ func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 		// can be the other's.
 		run.Work = model.WorkCounts{}
 		return unknown(unsure)
+	case d.because == model.BecauseError:
+		run.Unsure = run.Unsure || unsure != "" || got.steps[id].mayWork(came)
 	case d.because != model.BecauseTurnDone:
 	case run.Work.Any():
 		d.activity, d.because, d.detail, run.Background = model.ActivityRunning, "", detailBackground, true
 	case got.steps[id].leftWork(came, now):
 		run.ShellLeft = true
+	default:
+		run.Unsure = run.Unsure || got.steps[id].mayWork(came)
 	}
 	return d
+}
+
+// mayWork reports whether agy's list has something of c's run on since its agy came: a
+// command its last turn left, or, as the list is late, only that turn.
+func (c conversation) mayWork(came stay) bool {
+	last := c.steps.last
+	return c.row != nil && c.row.busy && last != nil && !came.maybeBefore(last.at)
 }
 
 // exitOf is how p, a run that has ended, went; "" where nothing says. An agy

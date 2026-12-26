@@ -65,16 +65,9 @@ func (pluginFolder) In(p harness.Place) string {
 
 func (pluginFolder) Path(in string) string { return filepath.Join(in, pluginName) }
 
-// Put writes the plugin, unless model.HarnessFacts.HooksHeld holds it back:
-// whoever calls it, no agy gets it then.
+// Put writes the plugin. It never makes agy's home (Site.MakesHome): agy does, as
+// it first runs.
 func (h pluginFolder) Put(s harness.Site) (harness.Edit, error) {
-	if held := model.HooksHeldWords(ID); held != "" {
-		return harness.Edit{}, errors.New(held)
-	}
-	return h.put(s)
-}
-
-func (h pluginFolder) put(s harness.Site) (harness.Edit, error) {
 	dir, home := h.Path(s.In), filepath.Dir(filepath.Dir(s.In))
 	files, err := PluginFiles(s.Attn)
 	if err != nil {
@@ -91,10 +84,14 @@ func (h pluginFolder) put(s harness.Site) (harness.Edit, error) {
 	case there.same(files):
 		return harness.Edit{Did: "its plugin already installed in " + dir}, nil
 	}
-	if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) {
+	switch _, err := os.Stat(home); {
+	case !errors.Is(err, fs.ErrNotExist):
+	case s.OnHost:
+		return harness.Edit{NoHome: true}, nil
+	default:
 		return harness.Edit{}, fmt.Errorf("%w at %s: run agy once, then attn install hooks again", ErrNoHome, home)
 	}
-	if err := newEnough(s.Bin); err != nil {
+	if err := newEnough(s.Bin, s.OnHost); err != nil {
 		return harness.Edit{}, err
 	}
 	if err := writePlugin(s.In, files); err != nil {
@@ -108,13 +105,20 @@ func (h pluginFolder) put(s harness.Site) (harness.Edit, error) {
 }
 
 // newEnough asks the agy at bin its version, "" where none is found, and says
-// what to do about one that attn's plugin can't go in.
-func newEnough(bin string) error {
+// what to do about one that attn's plugin can't go in. On a host an agent may be
+// waiting to start, so it asks for versionWait at most: the next start asks again.
+func newEnough(bin string, onHost bool) error {
 	const only = "attn puts its plugin only in an agy whose version it knows"
 	if bin == "" {
 		return errors.New("agy isn't on your PATH, and " + only)
 	}
-	version, err := versionOf(context.Background(), procutil.Run, bin)
+	ctx := context.Background()
+	if onHost {
+		short, cancel := context.WithTimeout(ctx, versionWait)
+		defer cancel()
+		ctx = short
+	}
+	version, err := versionOf(ctx, procutil.Run, bin)
 	if err != nil {
 		return fmt.Errorf("%s, and %s didn't say its own: %w", only, bin, err)
 	}

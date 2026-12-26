@@ -192,7 +192,7 @@ func (s *State) cantMove(a agent) string {
 	case s.inChiefHome(a.rec.Cwd):
 		return WhyInChiefHome
 	}
-	return ""
+	return s.taken(newBatch(), a.rec, a.rec.SessionID)
 }
 
 // runArgs returns the arguments run's process, of harness, was started with, as
@@ -260,13 +260,14 @@ func (s *State) MoveSteps() []MoveStep {
 // conversation, on its harness, in its folder, with the arguments its Claude
 // was started with.
 func moveResume(m move, rec store.Agent) Resume {
-	return Resume{Op: opView(m.op), New: true, Host: model.HostLocal, Harness: rec.Harness, Dir: rec.Cwd, Session: rec.SessionID, Args: m.args, Begun: rec.Begun}
+	return Resume{Op: opView(m.op), New: true, Host: model.HostLocal, Harness: rec.Harness, Dir: rec.Cwd, Session: rec.SessionID, Args: m.args, Begun: hasBegun(rec)}
 }
 
 // BeginEnd reports whether move opID should end its agent's Claude now and
 // returns that Claude's run key, or "" where it wasn't found (MoveStep.Gone); if
 // not, the step is due again at the next safe point, or the move is over, its
-// conversation going on in another process or changing time and again.
+// conversation going on in another process, taken by another agent (taken), or
+// changing time and again.
 func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -278,6 +279,11 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 	a := s.agents[m.op.AgentID]
 	if m.elsewhere(a) {
 		s.moveElsewhere(m, now)
+		s.settle(true, now)
+		return "", false
+	}
+	if why := s.taken(newBatch(), a.rec, a.rec.SessionID); why != "" {
+		s.endMove(m, model.OperationFailed, Reason{Cause: CauseTaken, Text: why}, store.SourcePoll, now)
 		s.settle(true, now)
 		return "", false
 	}
@@ -372,7 +378,7 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 		return Resume{}, false
 	}
 	op := m.op
-	op.State, op.Fresh = model.OperationStarting, !rec.Begun
+	op.State, op.Fresh = model.OperationStarting, !hasBegun(rec)
 	b := newBatch()
 	b.ops = append(b.ops, op)
 	b.hosted = append(b.hosted, store.Hosted{RunID: op.RunID, AgentID: op.AgentID, Harness: rec.Harness, Dir: rec.Cwd, Args: m.args, State: store.HostedLive, CreatedAt: now})
@@ -392,8 +398,8 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 }
 
 // MoveFailed records that move opID failed before attn ended its Claude, for
-// reason why (no login shell, its folder gone, no transcript to resume); its
-// Claude goes on as it is.
+// reason why (no login shell, its folder gone, no transcript to resume, its
+// conversation open elsewhere); its Claude goes on as it is.
 func (s *State) MoveFailed(opID string, why Reason, now time.Time) model.Operation {
 	s.mu.Lock()
 	defer s.mu.Unlock()

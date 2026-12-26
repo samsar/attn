@@ -61,27 +61,6 @@ func TestKindsSignInEnv(t *testing.T) {
 	}
 }
 
-// A harness that has a conversation in one process at a time is neither moved nor
-// restarted: taking either doesn't ask yet whether another agent is on the conversation
-// (the state's taken), as a resume does. Have it ask there before an adapter offers one.
-func TestOneProcessIsNeitherMovedNorRestarted(t *testing.T) {
-	asked := false
-	for _, a := range []harness.Harness{(*claude.Adapter)(nil), (*opencode.Adapter)(nil), (*codex.Adapter)(nil), (*antigravity.Adapter)(nil)} {
-		if !model.HarnessFactsOf(a.ID()).OneProcess {
-			continue
-		}
-		asked = true
-		for _, c := range []string{model.CapMove, model.CapRestart} {
-			if slices.Contains(harness.Capabilities(a), c) {
-				t.Errorf("%s has a conversation in one process at a time, and its adapter offers %q", a.ID(), c)
-			}
-		}
-	}
-	if !asked {
-		t.Error("no harness has a conversation in one process at a time: this tests nothing")
-	}
-}
-
 // The facts attn words a reply and the chief's errands by, with no node to ask,
 // are what each adapter does. attn gives no reason for a harness it only
 // watches, and starts none to reply to.
@@ -101,6 +80,21 @@ func TestReplyFactsAreTheAdapters(t *testing.T) {
 		if replies := slices.Contains(caps, model.CapReply); replies != (w.NoReply == "" && !w.Facts.Watched) {
 			t.Errorf("%s: its adapter takes replies is %t, and why not is %q", a.ID(), replies, w.NoReply)
 		}
+		if _, guards := a.(harness.Guards); guards != w.Facts.Guarded {
+			t.Errorf("%s: its adapter looks before Enter is %t, its facts say %t", a.ID(), guards, w.Facts.Guarded)
+		}
+	}
+}
+
+// Why attn doesn't reply to a harness, given, turns its replies off, whatever its
+// adapter does.
+func TestNoReplyTurnsRepliesOff(t *testing.T) {
+	i := slices.IndexFunc(model.Harnesses, func(w model.HarnessWords) bool { return w.ID == model.HarnessAntigravity })
+	was := model.Harnesses[i].NoReply
+	t.Cleanup(func() { model.Harnesses[i].NoReply = was })
+	model.Harnesses[i].NoReply = "its paste can answer"
+	if caps := harness.Capabilities((*antigravity.Adapter)(nil)); slices.Contains(caps, model.CapReply) {
+		t.Errorf("Antigravity's capabilities are %q", caps)
 	}
 }
 
@@ -109,13 +103,13 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 	for _, tt := range []struct {
 		harness     harness.Harness
 		quit, moved bool
-	}{{(*claude.Adapter)(nil), false, true}, {(*opencode.Adapter)(nil), false, false}, {(*codex.Adapter)(nil), true, true}, {(*antigravity.Adapter)(nil), false, false}} {
+	}{{(*claude.Adapter)(nil), false, true}, {(*opencode.Adapter)(nil), false, false}, {(*codex.Adapter)(nil), true, true}, {(*antigravity.Adapter)(nil), false, true}} {
 		caps := harness.Capabilities(tt.harness)
 		if quit, moved := slices.Contains(caps, model.CapQuit), slices.Contains(caps, model.CapMove); quit != tt.quit || moved != tt.moved {
 			t.Errorf("%s quits %t, moves %t; want %t, %t", tt.harness.ID(), quit, moved, tt.quit, tt.moved)
 		}
 	}
-	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "transcripts", "arguments", "usage", "versions", "tokens"}; !slices.Equal(caps, want) {
+	if caps, want := harness.Capabilities((*antigravity.Adapter)(nil)), []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "tokens", "restart", "move", "reply"}; !slices.Equal(caps, want) {
 		t.Errorf("Antigravity's capabilities are %q, want %q", caps, want)
 	}
 }

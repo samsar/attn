@@ -215,16 +215,17 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
-It asks to put attn's hooks in Claude's settings there, and attn's plugin
-in OpenCode and its hooks in Codex where each is there and on in
-config.yaml here, so each agent's turn reaches the board at once (--hooks
-answers yes; with no terminal the answer is no); attn host remove takes
-out exactly what it put in. Codex runs them once you trust them, which an
-agent asks as it opens there. Last, it says what the host has for agents,
-as attn doctor --host does. Nothing of attn's goes outside ~/.attn there
-but lingering, the hooks and the plugin, if you say so. Run again, it puts right what it
-finds wrong: for a host config.yaml names, its name alone will do (attn
-host add <name> --hooks).
+It asks to put attn's hooks in Claude's settings there, and attn's
+plugin in OpenCode and Antigravity and its hooks in Codex where each is
+there and on in config.yaml here, so each agent's turn reaches the board
+at once (--hooks answers yes; with no terminal the answer is no); attn
+host remove takes out exactly what it put in. Codex runs them once you
+trust them, which an agent asks as it opens there. Last, it says what
+the host has for agents, as attn doctor --host does. Nothing of attn's
+goes outside ~/.attn there but lingering, the hooks and the plugin, if
+you say so. Run again, it puts right what it finds wrong: for a host
+config.yaml names, its name alone will do (attn host add <name>
+--hooks).
 
 With a provider and a machine (attn host add box exe box), attn takes a
 machine that exists. Over an ssh host config.yaml names, it moves the host
@@ -257,7 +258,7 @@ the provider's way in.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode, Codex and Antigravity, without asking")
 	cmd.Flags().BoolVar(&force, "force", false, "move the host onto the machine though ssh: doesn't resolve to it")
 	keys.flags(cmd)
 	return cmd
@@ -292,7 +293,7 @@ and --replace-host-key do.`,
 		},
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "turn lingering on there without asking")
-	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking")
+	cmd.Flags().BoolVar(&hooks, "hooks", false, "put attn's hooks in Claude's settings there, and in OpenCode, Codex and Antigravity, without asking")
 	cmd.Flags().BoolVar(&yes, "yes", false, "take it without asking")
 	keys.flags(cmd)
 	return cmd
@@ -708,7 +709,7 @@ var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.Ve
 // else's, which an add again puts right without asking. A yes to Claude's alone,
 // before another harness was there, is none to that one's: its first start there
 // asks. The answer is recorded there; a failure leaves the add going on without
-// them, saying so. One whose hooks attn holds back (HooksHeld) is left out.
+// them, saying so.
 func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe) {
 	var rec hostinstall.Record
 	if probe.Record != nil {
@@ -723,7 +724,7 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 		case known.Always:
 			always = append(always, k)
 			install = install || stand == hostinstall.HooksAttn || stand == hostinstall.HooksTheirs
-		case cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts() && model.HooksHeldWords(k.ID) == "":
+		case cfg.Runs(k.ID) && model.HarnessFactsOf(k.ID).OnHosts():
 			on = append(on, k)
 			if p.hooks || stand == hostinstall.HooksAttn {
 				others = append(others, k)
@@ -777,7 +778,7 @@ func hookedWords(id string, one *hostinstall.Hooked) string {
 	case facts.Plugin && one.Hooks == hostinstall.HooksTheirs:
 		return one.Path + " holds a plugin this attn didn't write, which attn left alone"
 	case one.Hooks == hostinstall.HooksOff:
-		return fmt.Sprintf("%s has no home there yet: attn's %s go in as an agent starts", name, facts.HooksWord())
+		return fmt.Sprintf("%s has no home there yet: attn's %s in as an agent starts", name, facts.Agree("plugin goes", "hooks go"))
 	case !one.Changed:
 		return ""
 	}

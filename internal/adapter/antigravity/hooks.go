@@ -114,7 +114,17 @@ func RanBy(name string) bool { return isAgy(name) }
 
 // Rules says agy runs its hooks itself, a shell between them at most, or in a
 // server that several terminals share, which names none of them, and that its
-// steps show every wait on you and every subagent at work.
+// steps show every turn, every wait on you and every subagent at work.
 func (*Adapter) Rules() harness.Rules {
-	return harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsWork: true}
+	return harness.Rules{ByProcess: true, NeverBySession: true, RecordsWaits: true, RecordsTurns: true, RecordsWork: true}
+}
+
+// Take leaves e as it is: which agy ran it is for the node to say.
+func (*Adapter) Take(e model.HookEvent) (model.HookEvent, bool) { return e, true }
+
+// Shows reports whether an agy on the board was on conversation at the last look. One of
+// agy -p's, or of the shared server's, has no run by design.
+func (a *Adapter) Shows(conversation string) bool {
+	shown := a.onBoard.Load()
+	return shown != nil && slices.Contains(*shown, conversation)
 }

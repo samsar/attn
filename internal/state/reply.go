@@ -19,7 +19,9 @@ import (
 
 // Replies (see docs/architecture.md). A reply is typed at a hosted agent's idle
 // prompt and recorded first, so it is never typed twice; a UserPromptSubmit
-// hook confirms it. One for a harness that keeps a queue (model.CapQueue) goes
+// hook confirms it, or, where the node looks before it presses Enter
+// (model.HarnessFacts.Guarded), the harness's own record, which the node reads for
+// it. One for a harness that keeps a queue (model.CapQueue) goes
 // there instead, and the node, which waits for the harness to take it and takes
 // it back when it doesn't, says how it ended (node.Snapshot's Replies).
 
@@ -62,6 +64,9 @@ const (
 	whyNotReady   = "it isn't taking a paste at its prompt"
 	whyNoRun      = "attn's tmux no longer runs it"
 	whyMaybeTyped = "typing failed partway, so some or all of it may be in its prompt: look in its session"
+	whyNotAtEase  = "attn couldn't see that %s waits at its prompt with nothing asked of you, so it typed nothing: look in its session"
+	whyNoEnter    = "attn pasted it, but couldn't see that %s still waited at its prompt with nothing asked of you, so it didn't press Enter: the text may be at its prompt, so look in its session before you send it again"
+	whyTextLeft   = "an earlier reply may still be at its prompt, and this one would go with it: open its session, and send or clear what is there"
 	whyTimedOut   = "%s didn't say it took it within 15s: look in its session before you send it again"
 	whyCommand    = "%s doesn't say when it takes a command: look in its session"
 	whyAnother    = "%s took a prompt other than this reply (was something left typed at its prompt?): look in its session"
@@ -176,6 +181,7 @@ func (s *State) replying(id, turn string) (agent, error) {
 // mu.
 func (s *State) cantReply(a agent) string {
 	harness := model.HarnessWordsOf(a.rec.Harness)
+	hooked := harness.Facts.Guarded || s.hooked(a.rec) // its own record does instead
 	switch {
 	case !s.harnessCan(a.rec.Harness, model.CapReply):
 		return harness.WhyNoReply(s.harnessName(harness.ID))
@@ -195,17 +201,31 @@ func (s *State) cantReply(a agent) string {
 		return cmp.Or(s.reachOf(a.rec.Host, a.rec.Harness).host.Why, a.rec.Host+" isn't answering")
 	case s.remote(a) && s.cantQueueThere(a) != "":
 		return s.cantQueueThere(a)
-	case !s.hooked(a.rec) && s.remote(a):
+	case harness.Facts.Guarded && s.remote(a) && s.typesBlindly(a):
+		return fmt.Sprintf("attn there is older: it would press Enter without looking whether %s asks you something: attn host add %s again upgrades it", harness.Word, a.rec.Host)
+	case !hooked && s.remote(a):
 		return "attn's hooks aren't in " + harness.HooksIn + " on " + a.rec.Host + ", and they are how " + harness.Word + " says it took a reply: attn host add " + a.rec.Host + " --hooks puts them there"
-	case !s.hooked(a.rec):
+	case !hooked:
 		return s.unhooked(a.rec.Harness, "a reply")
 	case s.inFlight(a.rec.ID):
 		return "a reply to it is on its way already: wait for " + harness.Word + " to take it"
 	case s.queues(harness.ID) && a.activity == model.ActivityNeedsYou && a.pending.AfterTurn:
 		// A message on the queue lands in no dialog, and is a turn of its own.
 		return ""
+	case harness.Facts.Guarded && a.unsure:
+		return "attn couldn't see all that it's doing now: look in its session"
+	case harness.Facts.Guarded && a.shellLeft:
+		return "a command its last turn left still runs, and " + harness.Word + " goes on by itself as that ends: reply once it has, or in its session"
 	}
 	return atPrompt(a)
+}
+
+// typesBlindly reports whether a's host answers and its node doesn't say that it
+// replies to agents of a's harness, as an older one that knows no looks. Callers hold
+// mu.
+func (s *State) typesBlindly(a agent) bool {
+	h := s.reachOf(a.rec.Host, a.rec.Harness).host
+	return h.Answering && !slices.Contains(h.Replying, a.rec.Harness)
 }
 
 // cantQueueThere says why a's host can't put a reply to it on its harness's queue
@@ -291,7 +311,7 @@ func (s *State) moveReplies(from, into string) {
 }
 
 // ReplyTyped records how sending operation id went, err being Send's result:
-// sent, failed (nothing sent), or unconfirmed (maybe typed). One that may be on
+// sent, failed (nothing submitted), or unconfirmed (maybe typed). One that may be on
 // its harness's queue counts as sent, since the node says how it ends. A hook
 // confirmation that arrived meanwhile stands.
 func (s *State) ReplyTyped(id string, err error, now time.Time) (model.Operation, error) {
@@ -334,7 +354,7 @@ func (s *State) replyTyped(id string, err error, now time.Time) (model.Operation
 	return opView(op), nil
 }
 
-// whyFailed says why sending a reply to agent id was refused, with nothing sent.
+// whyFailed says why sending a reply to agent id was refused, with nothing submitted.
 // Callers hold mu.
 func (s *State) whyFailed(id string, err error) string {
 	rec := s.recordOf(id)
@@ -343,6 +363,10 @@ func (s *State) whyFailed(id string, err error) string {
 		there = " on " + rec.Host
 	}
 	switch {
+	case errors.Is(err, node.ErrNoEnter): // whatever else it wraps
+		return fmt.Sprintf(whyNoEnter, word)
+	case errors.Is(err, node.ErrLeft):
+		return whyTextLeft
 	case errors.Is(err, node.ErrSignedOut):
 		return fmt.Sprintf("%s%s isn't signed in: %s signs it in, then send it again", word, there, model.SignInCommand(rec.Host, rec.Harness))
 	case errors.Is(err, node.ErrNotAnswering) && s.queues(rec.Harness):
@@ -353,6 +377,8 @@ func (s *State) whyFailed(id string, err error) string {
 		return fmt.Sprintf(whyHeld, word)
 	case errors.Is(err, node.ErrAttached):
 		return whyAttached
+	case errors.Is(err, node.ErrNotReady) && model.HarnessFactsOf(rec.Harness).Guarded:
+		return fmt.Sprintf(whyNotAtEase, word)
 	case errors.Is(err, node.ErrNotReady):
 		return whyNotReady
 	case errors.Is(err, node.ErrNoRun):
@@ -451,6 +477,9 @@ func (s *State) confirm(snap node.Snapshot, now time.Time) bool {
 	for _, id := range sortedKeys(s.replies) {
 		op := s.replies[id]
 		source := store.SourceHook
+		if model.HarnessFactsOf(s.harnessOf(op.AgentID)).Guarded {
+			source = store.SourcePoll
+		}
 		if s.queues(s.harnessOf(op.AgentID)) {
 			switch end, ok := howEnded(snap.Replies[op.RunKey], op); {
 			case !ok:

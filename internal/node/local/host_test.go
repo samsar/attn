@@ -44,6 +44,7 @@ type fakeRuntime struct {
 	clientLists  int
 	sendErr      error
 	sent         []string
+	took         []string // runs, once for each Took
 	killErr      error
 	killed       []string
 	// quits are the runs whose program quits on ctrl+c, by how many it takes:
@@ -210,6 +211,23 @@ func (r *fakeRuntime) Send(_ context.Context, id, text string) error {
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, id+" "+text)
 	return r.sendErr
+}
+
+func (r *fakeRuntime) SendGuarded(ctx context.Context, id, text string, look func(context.Context, bool) error) error {
+	if err := look(ctx, false); err != nil {
+		return err
+	}
+	if err := look(ctx, true); err != nil {
+		return fmt.Errorf("%w: %w", tmux.ErrNoEnter, err)
+	}
+	return r.Send(ctx, id, text)
+}
+
+func (r *fakeRuntime) Took(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.took = append(r.took, id)
+	return nil
 }
 
 func (r *fakeRuntime) Kill(_ context.Context, id string) error {
@@ -1285,6 +1303,70 @@ func TestStopTellsTheHarness(t *testing.T) {
 	if !slices.Equal(ended, []int{43}) || len(before) != 0 || !slices.Equal(rt.killed, []string{"r-2"}) {
 		t.Errorf("told of %v once %v were hung up, of %v", ended, before, rt.killed)
 	}
+}
+
+// replacing is a harness told of the processes attn ends and asked before a run of its is
+// started again.
+type replacing struct {
+	hearing
+	free func(spec node.RunSpec, pid int) error
+}
+
+func (r replacing) Replace(_ context.Context, spec node.RunSpec, pid int) error {
+	return r.free(spec, pid)
+}
+
+// A restart asks the run's harness whether the new process can start, while the old one
+// runs yet. Refused, it ends nothing; else it tells the harness of the one it ends, just
+// before it does, and passes on what the start couldn't give the run.
+func TestRestartAsksItsHarnessFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
+		obs := &fakeObserver{runs: []node.Run{inTmux("pid:42:1000001", 42)}, says: "check its model"}
+		var asked, told []int
+		var refuses error
+		note := func(to *[]int, pids ...int) {
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			if *to = append(*to, pids...); len(rt.respawned) != 0 {
+				t.Errorf("of %v only once the old process was hung up", pids)
+			}
+		}
+		h := replacing{hearing{obs, func(pids ...int) { note(&told, pids...) }}, func(spec node.RunSpec, pid int) error {
+			if spec.ID != "r-1" || spec.Resume != "s-1" {
+				t.Errorf("asked of %+v", spec)
+			}
+			note(&asked, pid)
+			return refuses
+		}}
+		n := New(harness.NewRegistry(h), Options{Runtime: rt, Log: slog.New(slog.DiscardHandler)})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = n.Run(ctx) // it ends with ctx
+		}()
+		defer func() { cancel(); <-done }()
+		synctest.Wait()
+		spec := node.RestartSpec{ID: "r-1", Harness: "claude", Dir: "/Users/test/projects/attn", Resume: "s-1", Env: []string{"HOME=/Users/test"}, Replace: "pid:42:1000001"}
+
+		refuses = fmt.Errorf("%w: in Ghostty", node.ErrInUse)
+		if _, err := n.Restart(t.Context(), spec); !errors.Is(err, node.ErrInUse) || !slices.Equal(asked, []int{42}) || len(told) != 0 || len(rt.respawned) != 0 {
+			t.Errorf("refused: %v, asked of %v, told of %v, respawned %+v; want nothing ended", err, asked, told, rt.respawned)
+		}
+
+		refuses = nil
+		go func() {
+			time.Sleep(time.Second)
+			rt.host(tmux.Session{ID: "r-1", PID: 43})
+			obs.setRuns(inTmux("pid:43:2000002", 43))
+		}()
+		s, err := n.Restart(t.Context(), spec)
+		if err != nil || s.Key != "pid:43:2000002" || s.Says != "check its model" || !slices.Equal(told, []int{42}) || len(rt.respawned) != 1 {
+			t.Errorf("restarted: %+v, %v, told of %v, respawned %d times", s, err, told, len(rt.respawned))
+		}
+	})
 }
 
 // A harness that hangs or panics as it is told keeps no run from being ended, however

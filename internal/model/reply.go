@@ -58,9 +58,14 @@ func CheckReplyText(text string) error {
 // reads no commands there.
 func CheckReply(text, harness string) error {
 	w := HarnessWordsOf(harness)
+	guarded := w.Facts.Guarded && w.NoReply == ""
 	switch err := CheckReplyText(text); {
 	case err != nil:
 		return err
+	case guarded && IsCommand(text):
+		return notReply{"it begins with ! or /, which " + w.Word + " may take as a command without saying so: give it the command in its session"}
+	case guarded && utf8.RuneCountInString(strings.TrimSpace(text)) == 1:
+		return notReply{"one character alone could answer something " + w.Word + " asks: say it in a word or more"}
 	case holdsKeys(text) && w.NoReply != "":
 		return notReply{w.WhyNoReply(w.Word)}
 	case w.Facts.Queues && IsCommand(text):
@@ -149,13 +154,14 @@ const (
 	// OperationSent: typed and Enter pressed, or on the queue; waiting for the
 	// harness to take it.
 	OperationSent OperationState = "sent"
-	// OperationDelivered: its UserPromptSubmit matched.
+	// OperationDelivered: a prompt the harness says it took matched.
 	OperationDelivered OperationState = "delivered"
 	// OperationUnconfirmed: it may have been taken, but nothing confirmed it.
 	// attn never sends it again.
 	OperationUnconfirmed OperationState = "unconfirmed"
-	// OperationFailed: nothing was typed, attn took the reply back off the
-	// queue, or a resume didn't start; Detail says why.
+	// OperationFailed: the reply wasn't typed, or was left at the prompt with no
+	// Enter, or attn took it back off the queue, or a resume didn't start; Detail
+	// says which and why.
 	OperationFailed OperationState = "failed"
 	// OperationStarting: a resume is starting; a restart is ending its
 	// Claude and resuming; a move is resuming in attn's runtime after its

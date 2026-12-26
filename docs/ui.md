@@ -160,11 +160,11 @@ Each row says its title, how it left (its glyph in its state's color), its folde
 
 Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of 12 match`). `/` edits it again; Esc clears it.
 
-`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's on this Mac, not another harness's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
+`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's and Antigravity's on this Mac, not OpenCode's, Codex's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
 
 ### Every conversation
 
-**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this Mac, and those it has deleted since attn read them; other harnesses' sessions, and those on hosts, aren't searched. Type: a conversation is found where one message holds every word, each by its start.
+**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this Mac, and Antigravity where it is enabled, and in those Claude has deleted since attn read them; OpenCode's and Codex's sessions, and those on hosts, aren't searched. Type: a conversation is found where one message holds every word, each by its start.
 
 ```
  ╭─ search (5 of 133 conversations) ──────────────────────────────────────────────────────────────────────────────────╮

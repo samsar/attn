@@ -144,6 +144,11 @@ func (ix *Index) ready(ctx context.Context, read bool) (bool, error) {
 
 // recall takes in how far an index just opened had come, and puts it in use.
 func (ix *Index) recall(ctx context.Context, index store.SearchIndex) error {
+	if ix.o.HarnessesRead {
+		if err := index.KeepHarnesses(ctx, ix.harnesses()); err != nil {
+			return err
+		}
+	}
 	files, err := index.SearchFiles(ctx)
 	if err != nil {
 		return err
@@ -239,23 +244,29 @@ type pass struct {
 
 func (p *pass) run() error {
 	start := p.o.Now()
-	listed, listErr := p.o.Files.Conversations()
-	if listErr != nil {
-		p.warn("list", "can't list every transcript to index", listErr.Error())
-	} else {
-		delete(p.warned, "list")
-	}
-	conversations := newestOf(listed)
 	all := !start.Before(p.listAll)
-	for _, c := range conversations {
-		if err := p.conversation(c, all); err != nil {
-			return err
+	var conversations []harness.Spoken
+	var listErr error
+	for _, src := range p.o.Sources {
+		listed, err := src.Files.Conversations()
+		if at := "list " + src.Harness; err != nil {
+			listErr = cmp.Or(listErr, err)
+			p.warn(at, "can't list every transcript to index", err.Error())
+		} else {
+			delete(p.warned, at)
 		}
+		listed = newestOf(listed)
+		for _, c := range listed {
+			if err := p.conversation(src, c, all); err != nil {
+				return err
+			}
+		}
+		conversations = append(conversations, listed...)
 	}
 	if all {
 		p.listAll = start.Add(listEvery)
 	}
-	if err := p.gone(conversations, listErr == nil); err != nil {
+	if err := p.gone(conversations, listErr == nil && p.o.HarnessesRead); err != nil {
 		return err
 	}
 	return p.done(start, listErr)
@@ -309,17 +320,17 @@ func (p *pass) done(start time.Time, listErr error) error {
 	return nil
 }
 
-// conversation reads what is new in c, and in its subagents' transcripts when
-// it changed or all are to be listed.
-func (p *pass) conversation(c harness.Spoken, all bool) error {
-	if err := p.transcript(c); err != nil {
+// conversation reads what is new in c, one of src's, and in its subagents'
+// transcripts when it changed or all are to be listed.
+func (p *pass) conversation(src Source, c harness.Spoken, all bool) error {
+	if err := p.transcript(src, c); err != nil {
 		return err
 	}
 	size, looked := p.changed[c.Session]
 	if p.files[place{session: c.Session}].LeftOut || looked && size == c.Size && !all {
 		return nil
 	}
-	subagents, err := p.o.Files.Subagents(c)
+	subagents, err := src.Files.Subagents(c)
 	if err != nil {
 		p.unread++
 		p.warn(c.Session+"/", "can't list a conversation's subagents to index", err.Error())
@@ -327,7 +338,7 @@ func (p *pass) conversation(c harness.Spoken, all bool) error {
 		delete(p.warned, c.Session+"/")
 	}
 	for _, s := range subagents {
-		if err := p.transcript(s); err != nil {
+		if err := p.transcript(src, s); err != nil {
 			return err
 		}
 	}
@@ -335,9 +346,9 @@ func (p *pass) conversation(c harness.Spoken, all bool) error {
 	return nil
 }
 
-// transcript reads what is new in s. A file it can't read is tried again later;
-// it fails only by the index, or as the pass is stopped.
-func (p *pass) transcript(s harness.Spoken) error {
+// transcript reads what is new in s, one of src's. A file it can't read is tried
+// again later; it fails only by the index, or as the pass is stopped.
+func (p *pass) transcript(src Source, s harness.Spoken) error {
 	at := place{s.Session, s.Item}
 	was, known := p.files[at]
 	same := known && was.Device == s.Device && was.Inode == s.Inode && s.Size >= was.Place
@@ -348,10 +359,14 @@ func (p *pass) transcript(s harness.Spoken) error {
 	if same && was.Placed && s.Item == "" { // of a subagent, its report is read again
 		from = was.Place
 	}
-	f := store.SearchFile{Harness: p.o.Harness, Session: s.Session, Item: s.Item, Device: s.Device, Inode: s.Inode, Size: s.Size}
-	return p.take(at, f, from, func(put func(harness.SaidPart) error) error {
-		return p.o.Files.ReadSaid(p.ctx, s, from, put)
-	})
+	f := store.SearchFile{Harness: src.Harness, Session: s.Session, Item: s.Item, Device: s.Device, Inode: s.Inode, Size: s.Size}
+	read := func(put func(harness.SaidPart) error) error { return src.Files.ReadSaid(p.ctx, s, from, put) }
+	err := p.take(at, f, from, read)
+	if errors.Is(err, harness.ErrTakenBack) {
+		from = 0
+		err = p.take(at, f, from, read)
+	}
+	return err
 }
 
 // waits reports whether the transcript at a place, which couldn't be read,
@@ -366,7 +381,8 @@ func (p *pass) waits(at place, size int64) bool {
 }
 
 // take puts the parts that read gives of f, the transcript at a place, in the
-// index: those from its start in place of what it has, others after it.
+// index: those from its start in place of what it has, others after it. It fails
+// with harness.ErrTakenBack where those after from can't go beside what it has.
 func (p *pass) take(at place, f store.SearchFile, from int64, read func(put func(harness.SaidPart) error) error) error {
 	start, size, afresh := p.o.Now(), f.Size, from == 0
 	f.Placed = !afresh
@@ -380,7 +396,7 @@ func (p *pass) take(at place, f store.SearchFile, from int64, read func(put func
 			part.LeftOut = true
 		}
 		f.Place, f.LeftOut, f.Size = part.Offset, part.LeftOut, size
-		f.Placed = f.Placed || part.Folder != ""
+		f.Placed = f.Placed || part.Placed || part.Folder != ""
 		if !part.End && !part.LeftOut {
 			f.Size = part.Offset // so that a pass stopped here goes on from it
 		}
@@ -401,6 +417,8 @@ func (p *pass) take(at place, f store.SearchFile, from int64, read func(put func
 	case err == nil, errors.Is(err, errLeftOut):
 		delete(p.retries, at)
 		delete(p.warned, at.session+at.item)
+	case errors.Is(err, harness.ErrTakenBack) && from > 0:
+		return err
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, harness.ErrPlaceNotOfFile):
 		// Deleted or replaced since it was listed, which the next pass sees.
 	default:
@@ -413,7 +431,7 @@ func (p *pass) take(at place, f store.SearchFile, from int64, read func(put func
 	return nil
 }
 
-// gone reads attn's copies of the transcripts the harness no longer has, and
+// gone reads attn's copies of the transcripts their harness no longer has, and
 // records where each conversation can be read now. Where not all are listed,
 // one that isn't may still be there: it stays where it was last read, unless
 // attn has a copy.
@@ -422,8 +440,11 @@ func (p *pass) gone(conversations []harness.Spoken, all bool) error {
 	for _, c := range conversations {
 		sources[c.Session] = model.SaidInTranscript
 	}
-	if p.o.Copies != nil {
-		kept, err := p.o.Copies.Kept(p.ctx)
+	for _, src := range p.o.Sources {
+		if src.Copies == nil {
+			continue
+		}
+		kept, err := src.Copies.Kept(p.ctx)
 		if err != nil {
 			p.warn("copies", "can't list attn's copies of transcripts to index", err.Error())
 			return nil
@@ -434,7 +455,7 @@ func (p *pass) gone(conversations []harness.Spoken, all bool) error {
 				continue
 			}
 			sources[row.SessionID] = model.SaidInCopy
-			if err := p.copy(row); err != nil {
+			if err := p.copy(src, row); err != nil {
 				return err
 			}
 		}
@@ -452,7 +473,7 @@ func (p *pass) gone(conversations []harness.Spoken, all bool) error {
 
 // copy reads what the index lacks of a transcript from attn's copy of it,
 // which keeps the transcript's offsets.
-func (p *pass) copy(row store.KeptTranscript) error {
+func (p *pass) copy(src Source, row store.KeptTranscript) error {
 	at := place{session: row.SessionID}
 	was := p.files[at]
 	if was.LeftOut || was.Size >= row.Bytes && was.Size > 0 || p.waits(at, row.Bytes) {
@@ -463,18 +484,18 @@ func (p *pass) copy(row store.KeptTranscript) error {
 	if was.Placed {
 		from = was.Place
 	}
-	f := store.SearchFile{Harness: p.o.Harness, Session: row.SessionID, Size: row.Bytes}
+	f := store.SearchFile{Harness: src.Harness, Session: row.SessionID, Size: row.Bytes}
 	return p.take(at, f, from, func(put func(harness.SaidPart) error) error {
-		return p.readCopy(row.SessionID, from, put)
+		return p.readCopy(src, row.SessionID, from, put)
 	})
 }
 
 // readCopy streams session's copy to the harness's reader.
-func (p *pass) readCopy(session string, from int64, put func(harness.SaidPart) error) error {
+func (p *pass) readCopy(src Source, session string, from int64, put func(harness.SaidPart) error) error {
 	r, w := io.Pipe()
 	var writing sync.WaitGroup
-	writing.Go(func() { w.CloseWithError(p.o.Copies.Read(p.ctx, session, w)) })
-	err := p.o.Files.ReadSaidCopy(p.ctx, r, from, put)
+	writing.Go(func() { w.CloseWithError(src.Copies.Read(p.ctx, session, w)) })
+	err := src.Files.ReadSaidCopy(p.ctx, r, from, put)
 	r.CloseWithError(errLeftOut) // the reader may stop before the copy ends
 	writing.Wait()
 	return err

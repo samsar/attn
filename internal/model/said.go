@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -56,7 +57,7 @@ const (
 // SearchStatus is how the search index stands: its conversations, those whose
 // text it alone still has (Alone), its size on disk, when it last took in what
 // was written (UpdatedAt), and how many transcripts it couldn't read, which it
-// tries again.
+// tries again. Harnesses are those whose conversations it takes in.
 type SearchStatus struct {
 	State         SearchState `json:"state"`
 	Why           string      `json:"why,omitempty"`
@@ -66,6 +67,20 @@ type SearchStatus struct {
 	Bytes         int64       `json:"bytes"`
 	UpdatedAt     time.Time   `json:"updated_at,omitzero"`
 	Unread        int         `json:"unread,omitempty"`
+	Harnesses     []string    `json:"harnesses,omitempty"`
+}
+
+// Searched says which conversations a search goes through, by those harnesses.
+func (s *SearchStatus) Searched() string {
+	ids := []string{HarnessClaude}
+	if s != nil && len(s.Harnesses) > 0 {
+		ids = s.Harnesses
+	}
+	words := make([]string, len(ids))
+	for i, id := range ids {
+		words[i] = HarnessWord(id)
+	}
+	return "every " + strings.Join(words, " and ") + " conversation on this Mac"
 }
 
 // SearchNote is what a search of conversations may have missed, and why; ""
@@ -97,15 +112,15 @@ type SaidLine struct {
 	Marks   [][2]int   `json:"marks"`
 }
 
-// Who is whose words s are.
-func (s SaidLine) Who() string {
+// Who is whose words s are, in a conversation of harness's.
+func (s SaidLine) Who(harness string) string {
 	switch {
 	case s.Item != "":
 		return "subagent"
 	case s.Kind == RecordPrompt:
 		return "you"
 	}
-	return "claude"
+	return cmp.Or(HarnessWordsOf(harness).Command, harness)
 }
 
 // FoundConversation is a conversation a search found. Agent is whose it is, ""

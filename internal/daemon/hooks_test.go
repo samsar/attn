@@ -392,43 +392,49 @@ func TestHooksOfAThirdHarness(t *testing.T) {
 	}
 }
 
-// Nothing puts attn's hooks in a harness they aren't ready for: neither attn node
-// hooks nor a start of its. The others' go in all the same.
-func TestHooksHeldBack(t *testing.T) {
-	adaptertest.Add(t)
-	adaptertest.HoldHooks("its log says as much")
-	o, claudes := hookedHome(t, "")
-	path, others := thirdAt(t, &o)
-	o.Harnesses = []string{"claude", adaptertest.ID}
-	const held = "attn doesn't put its hooks in third yet: its log says as much"
-	put, err := InstallHooks(t.Context(), o)
-	if !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), held) || put.Hooks != hostinstall.HooksAttn || put.Harnesses != nil {
-		t.Errorf("install = %+v, %v", put, err)
+// attn's plugin goes in a host's agy once agy has a home there, which attn never makes,
+// not even as one starts, and comes out leaving that home as it was. An agy too old for it
+// is refused.
+func TestHooksOfAntigravity(t *testing.T) {
+	o, _ := hookedHome(t, "")
+	userHome := filepath.Dir(o.Home.Path)
+	agyHome, agy := filepath.Join(userHome, ".gemini"), filepath.Join(userHome, "bin", "agy")
+	says := func(version string) {
+		t.Helper()
+		writeFile(t, agy, "#!/bin/sh\necho "+version+"\n")
+		if err := os.Chmod(agy, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if b, err := os.ReadFile(claudes); err != nil || !strings.Contains(string(b), "attn hook Stop") {
-		t.Errorf("Claude's settings: %s, %v", b, err)
+	says("1.6.4")
+	env := []string{"PATH=" + filepath.Dir(agy)}
+	o.LoginEnv = func(context.Context) ([]string, error) { return env, nil }
+	o.Harnesses = []string{model.HarnessAntigravity}
+	starting := o
+	starting.starting = true
+	path := filepath.Join(agyHome, "config", "plugins", "attn")
+	if put, err := InstallHooks(t.Context(), starting); err != nil || *put.Of(model.HarnessAntigravity) != (hostinstall.Hooked{Path: path, Hooks: hostinstall.HooksOff}) {
+		t.Errorf("never run there: install = %+v, %v", put, err)
 	}
-	if err := StartHooks(o.Home)(t.Context(), adaptertest.ID, nil); err == nil || runtime.GOOS == "linux" && !strings.Contains(err.Error(), held) {
-		t.Errorf("a start: %v", err)
-	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != others {
-		t.Errorf("its hooks: %s, %v; want %s", b, err, others)
+	if _, err := os.Stat(agyHome); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("attn made agy's home: %v", err)
 	}
 
-	// Antigravity's are held back now, though its agy is there.
-	agyHome := filepath.Join(filepath.Dir(o.Home.Path), ".gemini")
-	writeFile(t, filepath.Join(filepath.Dir(o.Home.Path), "bin", "agy"), "#!/bin/sh\necho 1.6.4\n")
-	if err := os.Chmod(filepath.Join(filepath.Dir(o.Home.Path), "bin", "agy"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	writeFile(t, filepath.Join(agyHome, "settings.json"), "{}")
 	before := files(t, agyHome)
-	o.Harnesses = []string{model.HarnessAntigravity}
-	if put, err := InstallHooks(t.Context(), o); !errors.Is(err, ErrHooksRefused) || !strings.Contains(err.Error(), model.HooksHeldWords(model.HarnessAntigravity)) || put.Harnesses != nil {
-		t.Errorf("Antigravity: install = %+v, %v", put, err)
+	says("1.6.2")
+	if _, err := InstallHooks(t.Context(), o); err == nil || !strings.Contains(err.Error(), "attn's plugin needs agy 1.6.3 or later") || !maps.Equal(files(t, agyHome), before) {
+		t.Errorf("too old: %v, left %q", err, files(t, agyHome))
 	}
-	if after := files(t, agyHome); !maps.Equal(after, before) {
-		t.Errorf("Antigravity: left %q", after)
+	says("1.6.4")
+	if put, err := InstallHooks(t.Context(), o); err != nil || *put.Of(model.HarnessAntigravity) != (hostinstall.Hooked{Changed: true, Path: path, Hooks: hostinstall.HooksAttn}) {
+		t.Errorf("install = %+v, %v", put, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(path, "hooks.json")); err != nil || !strings.Contains(string(b), o.Home.Bin()+" hook antigravity Stop") {
+		t.Errorf("its hooks: %s, %v", b, err)
+	}
+	if gone, err := UninstallHooks(t.Context(), o); err != nil || !gone.Of(model.HarnessAntigravity).Changed || !maps.Equal(files(t, agyHome), before) {
+		t.Errorf("uninstall = %+v, %v, left %q", gone, err, files(t, agyHome))
 	}
 }
 

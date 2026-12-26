@@ -134,7 +134,8 @@ type Rules struct {
 	// RecordsWaits means the harness's record shows every wait on the user
 	// (Claude's registry), so a request the record stops showing was settled
 	// without the user. Otherwise a request stands until its reply, the turn's
-	// end, or a newer record.
+	// end, or a newer record. With RecordsTurns too, a wait it shows stands over
+	// any hook, unless the look that shows it began before the hook's event.
 	RecordsWaits bool
 	// ExitsAfter means the harness drops a session from its listing before
 	// its hooks report the exit (Claude runs SessionEnd afterwards), so the
@@ -143,7 +144,8 @@ type Rules struct {
 	ExitsAfter bool
 	// RecordsTurns means the harness's record says when each turn begins and
 	// ends (Codex's rollouts), so a run whose hooks go quiet goes by it.
-	// Otherwise nothing is known of what such a run does.
+	// Otherwise nothing is known of what such a run does. For what it adds to
+	// RecordsWaits, see there.
 	RecordsTurns bool
 	// RecordsWork means a run that the harness's record shows running for its
 	// background work alone (node.Run.Background) is at work, as when a subagent
@@ -286,11 +288,12 @@ type Searched interface {
 	// ReadSaid reads what was said in s from offset from, where a line starts,
 	// giving it to take in parts as it goes. From past the start it takes the
 	// conversation's folder, and whether it is left out, as read before: until
-	// a part gave the folder, read from 0. It stops at the last whole line, at
+	// a part gave the folder or is Placed, read from 0. It stops at the last whole line, at
 	// a part that leaves the conversation out, or with take's error, and fails
-	// with ErrPlaceNotOfFile when the file is no longer the one s describes. Of
-	// a subagent it reads the report alone, whatever from is, in one part.
-	// Errors name no path.
+	// with ErrPlaceNotOfFile when the file is no longer the one s describes, or
+	// with ErrTakenBack, before any part, when some of what was said before from
+	// has been taken back since. Of a subagent it reads the report alone, whatever
+	// from is, in one part. Errors name no path.
 	ReadSaid(ctx context.Context, s Spoken, from int64, take func(SaidPart) error) error
 	// ReadSaidCopy is ReadSaid of a conversation's transcript that r gives, a
 	// copy of one the harness deleted, already read as far as from.
@@ -313,7 +316,8 @@ type Spoken struct {
 // the next begins. Title, Named (a title the user gave, which wins) and
 // Folder are as last said there, "" where it doesn't say. LeftOut means the
 // conversation is one attn doesn't show. End marks the last part there is for
-// now.
+// now. Placed means that a later read goes on from Offset though no part gave the
+// folder.
 type SaidPart struct {
 	Said    []Said
 	Title   string
@@ -322,6 +326,7 @@ type SaidPart struct {
 	LeftOut bool
 	Offset  int64
 	End     bool
+	Placed  bool
 }
 
 // Said is one message: a prompt of yours, or words of the harness's. Record
@@ -357,9 +362,19 @@ type Readies interface {
 	Ready(ctx context.Context, spec node.RunSpec) error
 }
 
-// HearsEnds is a harness told of each process that attn ends in the node's runtime, a
-// run's own or one that a run it ends began, whichever harness's the run is, so that it
-// can tell one on its way out from any other.
+// Replaces is a harness that looks before attn ends a process whose conversation it goes
+// on with in a new one: a run started again in its pane, where no look (Readies) fits
+// between the two, or a session of yours that is moved. The node's last look at what that
+// process does comes after it.
+type Replaces interface {
+	// Replace says why the conversation spec resumes can't go on in a new process once
+	// process pid, which runs yet, has ended, no program to run it with among them.
+	Replace(ctx context.Context, spec node.RunSpec, pid int) error
+}
+
+// HearsEnds is a harness told of each process that attn ends: a run's own in the node's
+// runtime, one that a run it ends began, or a session of yours it moves there, whichever
+// harness's it is, so that it can tell one on its way out from any other.
 type HearsEnds interface {
 	// Ends says that attn ends pids, just before it does. They end all the same where
 	// this hangs or panics.
@@ -397,6 +412,26 @@ type Moves interface {
 // prompt (node.Node's Send): its TUI takes a bracketed paste only while
 // the prompt is up, so a reply never lands in a dialog.
 type Replies interface{ Replies() }
+
+// Guards is Replies for a harness whose TUI takes a paste while it asks you
+// something too, where a reply's Enter could give your answer. The node looks
+// before the paste and again before Enter, and presses it only while the harness
+// waits at its prompt in the same Spot. The harness's own record then says which
+// prompt it took, so that its replies need no hooks.
+type Guards interface {
+	Replies
+	// AtPrompt says where run's conversation is, as long as run waits at its
+	// prompt with nothing asked of you and nothing at work, by looks of its own. An
+	// error is why it doesn't, or why that can't be told, which counts the same.
+	AtPrompt(ctx context.Context, run node.Run) (Spot, error)
+	// PromptsSince returns the hash (model.PromptHash) of each prompt that run's
+	// conversation took since it was at from, oldest first.
+	PromptsSince(ctx context.Context, run node.Run, from Spot) ([]string, error)
+}
+
+// Spot is where a conversation is in its harness's record: its newest step, -1 for
+// none, and how much of the record there is.
+type Spot struct{ Step, Size int64 }
 
 // Queues is a harness that keeps a queue of messages for each conversation, from
 // which the process that runs it takes the next as a prompt of yours, once no
@@ -835,6 +870,10 @@ func (e *TokensError) Unwrap() error { return e.Err }
 // again from the start.
 var ErrPlaceNotOfFile = errors.New("the place to read on from isn't in this file as it is now")
 
+// ErrTakenBack means that a rewind took back some of what was said before the place
+// to read on from, so the transcript is read again from its start.
+var ErrTakenBack = errors.New("some of what was said before the place to read on from was taken back")
+
 // TokenFile is a file a conversation records responses in, identified as it
 // is now by device, inode and size. Subagents marks a subagent's or
 // workflow agent's file.
@@ -920,7 +959,7 @@ func Capabilities(h Harness) []string {
 		{"interrupt", is[Interrupts](h)},
 		{"restart", is[Restarts](h)},
 		{"move", is[Moves](h)},
-		{"reply", is[Replies](h) || is[Queues](h)},
+		{"reply", (is[Replies](h) || is[Queues](h)) && model.HarnessWordsOf(h.ID()).NoReply == ""},
 		{"queue", is[Queues](h)},
 	} {
 		if part.has {

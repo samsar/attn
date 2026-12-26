@@ -1,5 +1,5 @@
-// Package search is attn's index of what was said in every conversation the
-// harness of this machine's agents keeps, and in those it deleted that attn
+// Package search is attn's index of what was said in every conversation that the
+// harnesses of this machine's agents keep, and in those they deleted that attn
 // has a copy of. In the daemon's background it reads what is new in their
 // transcripts (harness.Searched) into a database of its own
 // (store.SearchIndex), and finds words in it. The index is a cache: damaged or
@@ -51,6 +51,14 @@ func (e *UnavailableError) Error() string { return model.SearchNote(e.State, e.W
 // errRepairing is a search of an index found damaged, until it is deleted.
 var errRepairing = &UnavailableError{State: model.SearchBuilding, Why: whyDamaged}
 
+// Source is a harness whose conversations are indexed: its id, Files, which reads
+// them, and Copies those it deleted; nil for none.
+type Source struct {
+	Harness string
+	Files   harness.Searched
+	Copies  Copies
+}
+
 // Copies gives the transcripts attn keeps of those the harness deleted.
 type Copies interface {
 	Kept(ctx context.Context) ([]store.KeptTranscript, error)
@@ -65,11 +73,12 @@ type Options struct {
 	Path   string
 	Open   func(ctx context.Context, path string) (store.SearchIndex, error)
 	Remove func(path string) error
-	// Harness is the id of the harness whose conversations these are, Files
-	// reads them, and Copies those it deleted; nil for none.
-	Harness string
-	Files   harness.Searched
-	Copies  Copies
+	// Sources are the harnesses that attn runs here and can read. What the index
+	// has of any other is deleted, but only where config.yaml says which are on
+	// (HarnessesRead): with a harnesses: section attn can't read, one that is on
+	// isn't among them.
+	Sources       []Source
+	HarnessesRead bool
 	// LeaveOut reports whether conversations in folder aren't indexed: the
 	// chief of staff's.
 	LeaveOut func(folder string) bool
@@ -184,7 +193,18 @@ func (ix *Index) end() {
 func (ix *Index) Status() model.SearchStatus {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	return ix.status
+	s := ix.status
+	s.Harnesses = ix.harnesses()
+	return s
+}
+
+// harnesses are the ids of those it indexes.
+func (ix *Index) harnesses() []string {
+	ids := make([]string, len(ix.o.Sources))
+	for i, s := range ix.o.Sources {
+		ids[i] = s.Harness
+	}
+	return ids
 }
 
 // setStatus changes what is said of the index, under mu.

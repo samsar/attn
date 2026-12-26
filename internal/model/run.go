@@ -106,6 +106,10 @@ type HarnessFacts struct {
 	// Queues: it keeps a queue of messages for each conversation, where attn puts
 	// a reply for it to take, rather than type it at its prompt.
 	Queues bool
+	// Guarded: it takes a paste, and Enter, while it asks you something too. So
+	// attn types a reply only between two looks at what it does (harness.Guards),
+	// and none that could be a command or an answer.
+	Guarded bool
 	// Errands: it runs the chief of staff's errands. ErrandsTo is the company that
 	// gets what they read then, which attn says beside them; "" on Claude, where it
 	// says nothing.
@@ -127,9 +131,6 @@ type HarnessFacts struct {
 	SignIn, SignInHow string
 	// Install says to install it, where a sign-in finds it missing.
 	Install string
-	// HooksHeld is what attn goes by instead, for a harness it puts no hooks in
-	// yet: nothing then does, whoever asks. "" for one it does.
-	HooksHeld string
 }
 
 // SignInDefault is the harness attn host signin signs in where none is named.
@@ -184,15 +185,11 @@ func LocalOnlyWords(id string) string {
 	return "attn doesn't start " + w.Word + " on a host yet"
 }
 
-// HooksHeldWords says that attn puts no hooks in harness id yet, and what it
-// goes by instead; "" for one it does.
-func HooksHeldWords(id string) string {
-	f := HarnessFactsOf(id)
-	if f.HooksHeld == "" {
-		return ""
-	}
-	return "attn doesn't put its " + f.HooksWord() + " in " + HarnessWord(id) + " yet: " + f.HooksHeld
-}
+// OffersHooks reports whether attn offers its hooks as one of the harness's
+// agents starts on a host, which goes on without them after a no: attn sees it
+// without them, and they are a plugin, or run once you trust them there. Claude's
+// go in as the host is added, and no OpenCode starts there without its plugin.
+func (f HarnessFacts) OffersHooks() bool { return f.Polled && (f.Plugin || f.HooksTrusted) }
 
 // HooksWord is what attn's hooks in the harness are called.
 func (f HarnessFacts) HooksWord() string { return f.Agree("plugin", "hooks") }

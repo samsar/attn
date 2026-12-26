@@ -17,7 +17,8 @@ const (
 	// model.MaxReplyBytes) escaped as JSON, and its turn.
 	maxReplyBody = 64 << 10
 	// typeTimeout bounds typing a reply, a few tmux commands and a tenth of a
-	// second, or putting it on its harness's queue, one question to the harness:
+	// second, some more where the node first waits up to 3 s for the prompt and up
+	// to 2 s for the text to show there (harness.Guards), or putting it on its harness's queue, one question to the harness:
 	// within the client's own request timeout.
 	typeTimeout = 8 * time.Second
 	// maxOperationWait caps how long a read of an operation waits for it to end;

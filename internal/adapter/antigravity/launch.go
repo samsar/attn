@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/looks"
@@ -18,7 +20,12 @@ import (
 	"github.com/samsar/attn/internal/textutil"
 )
 
-var _ harness.Arguments = (*Adapter)(nil)
+var (
+	_ harness.Arguments = (*Adapter)(nil)
+	_ harness.Ending    = (*Adapter)(nil)
+	_ harness.Restarts  = (*Adapter)(nil)
+	_ harness.Moves     = (*Adapter)(nil)
+)
 
 // howToFind ends a sentence on an agy attn can't find with where it looks.
 const howToFind = "ATTN_AGY_BIN, config.yaml's harnesses: antigravity: path:, or agy on PATH"
@@ -224,3 +231,23 @@ func (*Adapter) Inherited(env []string) []string { return Inherited(env) }
 
 // Refuses is the package's Refuses, for harness.Arguments.
 func (*Adapter) Refuses(args []string) string { return Refuses(args) }
+
+// End is SIGTERM, which ends an agy with its terminal's modes put back.
+func (*Adapter) End() (syscall.Signal, time.Duration) { return syscall.SIGTERM, exitWait() }
+
+// Restarts: an agy keeps running what an update has put another in place of, and the new
+// one goes on with its conversation. Launch starts that at agy's own path, whatever file
+// the old one runs.
+func (*Adapter) Restarts() {}
+
+// Moves says why a session started as argv can't be moved, as by an option that a
+// resume wouldn't give back (Loses).
+func (*Adapter) Moves(argv []string) string {
+	if !Matches(argv) {
+		return "attn can't tell how its Antigravity was started"
+	}
+	if option := Loses(argv[1:]); option != "" {
+		return "it was started with " + option + ", which attn starts no Antigravity with, so moving it would lose that"
+	}
+	return ""
+}

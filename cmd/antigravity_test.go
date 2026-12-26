@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/hook"
@@ -49,27 +51,70 @@ func antigravityFixture(t *testing.T, name string) string {
 	return string(b)
 }
 
-// attn install hooks writes nothing in agy's home yet, says why, and does the
-// others.
-func TestNoPluginForAntigravityYet(t *testing.T) {
+// attn install hooks puts attn's plugin in agy, in a folder of its own, and changes
+// nothing that is there; attn uninstall hooks leaves agy's home as it was.
+func TestThePluginInAntigravity(t *testing.T) {
 	c, agyHome := agyCLI(t, "1.6.4")
 	markHome(t, os.Getenv("ATTN_HOME"))
-	if err := os.Mkdir(filepath.Join(os.Getenv("HOME"), ".claude"), 0o700); err != nil {
+	link := filepath.Join(t.TempDir(), "attn") // this test's binary isn't named attn
+	if err := errors.Join(os.Mkdir(filepath.Join(os.Getenv("HOME"), ".claude"), 0o700), os.Symlink(c.self.Path, link)); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.run("install", "hooks"); code != 0 {
-		t.Fatalf("exit %d: %s", code, c.stderr.String())
-	}
-	const held = "attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records\n"
-	if out := c.stdout.String(); !strings.HasSuffix(out, held) || !strings.Contains(out, "installed hooks for 11 events") {
-		t.Errorf("install says:\n%s", out)
-	}
-	var there []string
-	if err := filepath.WalkDir(agyHome, func(path string, _ fs.DirEntry, err error) error { there = append(there, path); return err }); err != nil {
+	var err error
+	if c.self, err = executable.At(link); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(there, []string{agyHome, filepath.Join(agyHome, "antigravity-cli")}) {
-		t.Errorf("agy's home holds %q", there)
+	c.onPath["attn"] = link
+	for name, text := range map[string]string{
+		"settings.json": `{"theme":"dark"}`, "config/config.json": `{"plugins":{"yours":{"enabled":true}}}`, "config/plugins/yours/hooks.json": `{"yours":{}}`,
+	} {
+		path := filepath.Join(agyHome, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	there := func() map[string]string {
+		t.Helper()
+		found := map[string]string{}
+		if err := filepath.WalkDir(agyHome, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				found[path] = "a folder"
+				return err
+			}
+			b, err := os.ReadFile(path)
+			found[path] = string(b)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	before, dir := there(), filepath.Join(agyHome, "config", "plugins", "attn")
+	want, err := antigravity.PluginFiles(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, says := range []string{"attn: installed its plugin in " + dir + "\n", "attn: its plugin already installed in " + dir + "\n"} {
+		c.stdout.Reset()
+		if code := c.run("install", "hooks"); code != 0 || !strings.Contains(c.stdout.String(), says) {
+			t.Fatalf("exit %d, %s%s; want %q", code, c.stdout.String(), c.stderr.String(), says)
+		}
+		after := there()
+		for path, text := range before {
+			if after[path] != text {
+				t.Errorf("%s holds %q, was %q", path, after[path], text)
+			}
+		}
+		if len(after) != len(before)+3 || after[filepath.Join(dir, "plugin.json")] != string(want["plugin.json"]) || after[filepath.Join(dir, "hooks.json")] != string(want["hooks.json"]) {
+			t.Errorf("agy's home holds %q", after)
+		}
+	}
+	c.stdout.Reset()
+	if code := c.run("uninstall", "hooks"); code != 0 || !strings.Contains(c.stdout.String(), "attn: removed its plugin from "+dir+"\n") {
+		t.Errorf("uninstall: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
+	}
+	if after := there(); !maps.Equal(after, before) {
+		t.Errorf("uninstall left %q, want %q", after, before)
 	}
 }
 
@@ -212,31 +257,17 @@ func TestHookAntigravitySpools(t *testing.T) {
 	}
 }
 
-// releaseAntigravity has nothing hold attn's plugin back until t ends.
-func releaseAntigravity(t *testing.T) {
-	t.Helper()
-	known := model.Harnesses
-	t.Cleanup(func() { model.Harnesses = known })
-	model.Harnesses = slices.Clone(known)
-	for i := range model.Harnesses {
-		if model.Harnesses[i].ID == antigravity.ID {
-			model.Harnesses[i].Facts.HooksHeld = ""
-		}
-	}
-}
-
 // doctor says which agy attn finds, whether it can read what agy keeps, and how
 // attn's plugin stands in it.
 func TestDoctorOnAntigravity(t *testing.T) {
 	const (
 		found   = "✓ AGY (PATH); "
 		none    = "no conversations in HOME/antigravity-cli yet"
-		held    = "✓ none: attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records"
 		plugins = "HOME/config/plugins/attn"
+		missing = "! not installed in " + plugins + ": attn install hooks puts it there; until then attn sees a turn's end at its next look, up to 15s later"
 	)
 	installed := func(attn string) func(t *testing.T, c *testCLI, agyHome string) {
 		return func(t *testing.T, c *testCLI, agyHome string) {
-			releaseAntigravity(t)
 			// This test's binary isn't named attn.
 			c.onPath["attn"] = filepath.Join(filepath.Dir(c.onPath["agy"]), "attn")
 			if err := os.WriteFile(c.onPath["attn"], nil, 0o700); err != nil {
@@ -259,16 +290,16 @@ func TestDoctorOnAntigravity(t *testing.T) {
 		agy   string // its line, AGY and HOME standing for the paths
 		hooks string // likewise
 	}{
-		{name: "as you start with it", agy: found + none, hooks: held},
+		{name: "as you start with it", agy: found + none, hooks: missing},
 		{name: "no agy", setUp: func(_ *testing.T, c *testCLI, _ string) { delete(c.onPath, "agy") },
 			agy: "! agy isn't on your PATH, so attn can't tell which version is installed; set ATTN_AGY_BIN to its path, " +
 				"or give it in config.yaml (harnesses: antigravity: path:); " + none,
-			hooks: held},
+			hooks: missing},
 		{name: "one that says no version", setUp: func(t *testing.T, c *testCLI, _ string) {
 			if err := os.WriteFile(c.onPath["agy"], []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}, agy: "✓ AGY (PATH); " + none, hooks: held},
+		}, agy: "✓ AGY (PATH); " + none, hooks: missing},
 		{name: "a conversation of another kind", setUp: func(t *testing.T, _ *testCLI, agyHome string) {
 			dir := filepath.Join(agyHome, "antigravity-cli", "conversations")
 			if err := os.Mkdir(dir, 0o700); err != nil {
@@ -278,18 +309,11 @@ func TestDoctorOnAntigravity(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, agy: "! AGY (PATH); 1 of the 1 newest conversations in HOME/antigravity-cli can't be read, or are written in a way this attn doesn't know " +
-			"(read it: file is not a database (26)), so it can't tell what their agents do", hooks: held},
+			"(read it: file is not a database (26)), so it can't tell what their agents do", hooks: missing},
 		{name: "some the daemon can't see", st: model.Status{Harnesses: []model.HarnessStatus{{ID: "antigravity", Poll: model.Poll{SkippedEntries: 2}}}},
-			agy: "! AGY (PATH); " + none + "; attn can't see 2 of its processes or sessions: the daemon's log says why", hooks: held},
+			agy: "! AGY (PATH); " + none + "; attn can't see 2 of its processes or sessions: the daemon's log says why", hooks: missing},
 		{name: "enabled since the daemon started", st: model.Status{Harnesses: []model.HarnessStatus{{ID: "claude"}}},
-			agy: "! AGY (PATH); " + none + "; config.yaml enables it, but the running daemon doesn't know it yet: attn daemon restart takes it", hooks: held},
-		{name: "a folder of someone's, held back", setUp: func(t *testing.T, _ *testCLI, agyHome string) {
-			if err := os.MkdirAll(filepath.Join(agyHome, "config", "plugins", "attn"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}, agy: found + none, hooks: "! " + plugins + " holds a plugin that isn't this attn's, and attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records"},
-		{name: "not installed", setUp: func(t *testing.T, _ *testCLI, _ string) { releaseAntigravity(t) },
-			agy: found + none, hooks: "! not installed in " + plugins + ": attn install hooks puts it there; until then attn sees a turn's end at its next look, up to 15s later"},
+			agy: "! AGY (PATH); " + none + "; config.yaml enables it, but the running daemon doesn't know it yet: attn daemon restart takes it", hooks: missing},
 		{name: "another attn's", setUp: installed("/opt/other/attn"),
 			agy: found + none, hooks: "! " + plugins + " holds a plugin that isn't this attn's: attn install hooks puts attn's there, unless the folder is someone else's"},
 		{name: "active", setUp: installed(""), st: heard(model.Hooks{Events: 4, Unmatched: model.UnmatchedHooks{NoProcess: 1}}),
@@ -393,14 +417,14 @@ func TestDoctorWithAgyOff(t *testing.T) {
 }
 
 func TestStatusOnAntigravity(t *testing.T) {
-	const held = "/opt/agy (1.6.4) · attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records"
+	const missing = "/opt/agy (1.6.4) · plugin not installed (attn install hooks)"
 	for _, tt := range []struct {
 		hooks model.Hooks
 		poll  model.Poll
 		want  string
 	}{
-		{model.Hooks{}, model.Poll{}, held},
-		{model.Hooks{}, model.Poll{SkippedEntries: 1}, held + " · ⚠ attn can't see 1 of its processes or sessions"},
+		{model.Hooks{}, model.Poll{}, missing},
+		{model.Hooks{}, model.Poll{SkippedEntries: 1}, missing + " · ⚠ attn can't see 1 of its processes or sessions"},
 		{model.Hooks{Waiting: antigravity.Enable}, model.Poll{}, "/opt/agy (1.6.4) · plugin waiting for you: run agy plugin enable attn"},
 		{model.Hooks{Installed: true, Events: 3, LastEventAt: cliNow.Add(-time.Minute), Unmatched: model.UnmatchedHooks{NoProcess: 1}}, model.Poll{},
 			"/opt/agy (1.6.4) · plugin installed · last heard 1m ago · 3 events, 0 from the spool · 1 unmatched: 1 not from a session's own process"},

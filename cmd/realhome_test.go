@@ -18,7 +18,6 @@ import (
 // runs it panics, naming the folder, before anything is read or written there.
 // That home is a stand-in here.
 func TestATestThatForgetsAHarnesssHome(t *testing.T) {
-	releaseAntigravity(t) // nothing is put in a harness whose hooks are held back
 	for _, k := range adapter.Kinds {
 		for _, args := range [][]string{{"install", "hooks"}, {"uninstall", "hooks"}, {"doctor"}} {
 			t.Run(k.ID+" "+args[0], func(t *testing.T) {

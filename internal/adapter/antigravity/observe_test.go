@@ -41,7 +41,7 @@ func TestAnotherWindowStarts(t *testing.T) {
 		{"agy --conversation with its own", "1.6.4", []string{"--conversation", convA}, second, saysApproval, saysApproval},
 		{"agy --conversation, twice", "1.6.4", []string{"--conversation", convA, "--conversation", convB}, second, saysApproval, saysApproval},
 		{"agy --conversation, one of them none", "1.6.4", []string{"--conversation", convB, "-r", "last"}, second, saysApproval, saysApproval},
-		{"agy -c", "1.6.4", []string{"-c"}, second, saysApproval, saysApproval},
+		{"agy -c", "1.6.4", []string{"-c"}, saysApproval, saysApproval, saysApproval},
 		{"agy -c --conversation", "1.6.4", []string{"-c", "--conversation", convB}, second, saysApproval, saysApproval},
 		{"agy -p", "1.6.4", []string{"-p", "go on"}, saysApproval, saysApproval, saysApproval},
 		{"agy -p --conversation", "1.6.4", []string{"-p", "go on", "--conversation", convB}, saysApproval, saysApproval, saysApproval},

@@ -25,17 +25,18 @@ func newSearchCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search <words>",
 		Short: "Find conversations by what was said in them",
-		Long: `Find conversations by what was said in them: your prompts, Claude's
+		Long: `Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this Mac, whether or not attn ran it, and
-those Claude has deleted since attn read them; not claude -p's, nor the
-chief of staff's. Tool calls and their output aren't searched.
+conversation Claude Code keeps on this Mac, and Antigravity where it is on,
+whether or not attn ran it, and those deleted since attn read them; not
+claude -p's, nor the chief of staff's. Tool calls and their output aren't
+searched.
 
 A conversation is found where one message holds every word, each by its
 start, whatever the case and accents. The 50 last spoken in are listed, the
 latest first, each with up to three of its messages and, below them, the
-agent to open (attn agent log <id> --session <session>), or for one attn
-never knew, the commands that resume it. attn runs neither. One Claude
+agent to open (attn agent log <id> --session <session>), or for one of
+Claude's attn never knew, the commands that resume it. attn runs neither. One Claude
 deleted, with no copy in attn's home, says it can't be resumed.
 
 --json prints what was found as the API serves it.
@@ -119,7 +120,7 @@ func printFound(w io.Writer, f model.Found, now time.Time, bold bool) {
 		}
 		fmt.Fprintf(w, "\n%s  %s  %s\n", ansi.Truncate(c.Name(), maxTitleCells, "…"), c.Folder, ago)
 		for _, s := range c.Said {
-			fmt.Fprintf(w, "  %s: %s\n", s.Who(), markWords(s, bold))
+			fmt.Fprintf(w, "  %s: %s\n", s.Who(c.Harness), markWords(s, bold))
 		}
 		if more := c.Matches - len(c.Said); more > 0 {
 			fmt.Fprintf(w, "  and %s\n", count(more, "more message"))

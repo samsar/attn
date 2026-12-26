@@ -99,6 +99,26 @@ func TestCheckReplyForAQueue(t *testing.T) {
 	}
 }
 
+// A harness whose Enter could answer what it asks takes no text that could be a
+// command or an answer, unless attn doesn't reply to it at all, which says why then.
+func TestCheckReplyForAGuardedHarness(t *testing.T) {
+	const (
+		command = "it begins with ! or /, which Antigravity may take as a command without saying so: give it the command in its session"
+		one     = "one character alone could answer something Antigravity asks: say it in a word or more"
+	)
+	for text, want := range map[string]string{
+		"go on\n\tand push": "", "no": "", "12": "",
+		"/clear": command, " \n!ls": command,
+		"y": one, " 1\n": one, "好": one,
+		"a\x1bb": "it holds a control character, which would reach Antigravity as a key",
+	} {
+		switch err := CheckReply(text, HarnessAntigravity); {
+		case want == "" && err != nil, want != "" && (!errors.Is(err, ErrNotReply) || err.Error() != want):
+			t.Errorf("%q: %v\nwant %s", text, err, want)
+		}
+	}
+}
+
 // A reply beginning with ! or /, past its spaces, is a command to Claude.
 func TestIsCommand(t *testing.T) {
 	for text, want := range map[string]bool{

@@ -2382,12 +2382,13 @@ paths:
       operationId: search
       summary: The conversations where something was said
       description: |
-        Every conversation Claude Code keeps on this Mac, and those it
-        deleted that attn has a copy of or had read, is searched by what was
-        said in it: your prompts, Claude's replies, and the report of each
-        subagent it ran. Tool calls and what they gave back, thinking and
-        attachments aren't, nor are `claude -p` conversations and the chief
-        of staff's.
+        Every conversation Claude Code keeps on this Mac, and Antigravity
+        where it is on (`harnesses` of the status's `search` names them), and
+        those deleted that attn has a copy of or had read, is searched by what
+        was said in it: your prompts, the agent's replies, and the report of
+        each subagent it ran. Tool calls and what they gave back, thinking and
+        attachments aren't, nor are `claude -p` conversations, the chief of
+        staff's, and what a rewind of Antigravity's took back.
 
         A conversation is found where one message holds every word, each by
         its start, whatever the case and accents. The conversations last
@@ -4065,7 +4066,7 @@ components:
           description: The absolute directory Claude starts in.
         hooks:
           type: boolean
-          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens; Antigravity gets none yet. Refused for a run on this Mac.
+          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens; an Antigravity agent starts all the same where attn's plugin can't go in. Refused for a run on this Mac.
         args:
           type: array
           description: Claude's arguments, after its executable.
@@ -6650,6 +6651,11 @@ components:
         unread:
           type: integer
           description: The transcripts it couldn't read, which it tries again; absent for none.
+        harnesses:
+          type: array
+          items:
+            type: string
+          description: The harnesses whose conversations it takes in, by id.
     Left:
       type: object
       description: How and when an agent left the board; present while it is off it.
@@ -7161,12 +7167,12 @@ components:
           description: Sessions in the last poll attn doesn't show (Claude's other kinds, print and SDK sessions; OpenCode's no TUI shows).
     Hooks:
       type: object
-      description: How a harness's hooks are reaching attn (Claude's and Codex's command hooks; OpenCode's events, passed on by attn's plugin).
+      description: How a harness's hooks are reaching attn (Claude's and Codex's command hooks; OpenCode's events, passed on by attn's plugin; Antigravity's hooks, which attn's plugin there has it run).
       required: [installed, events, from_spool, unreadable, quiet, unmatched]
       properties:
         installed:
           type: boolean
-          description: The harness runs attn's hooks (Claude's user settings run them, and don't turn hooks off; OpenCode's config holds attn's plugin; Codex says that you trust them).
+          description: The harness runs attn's hooks (Claude's user settings run them, and don't turn hooks off; OpenCode's config holds attn's plugin; Antigravity's holds it, and you haven't turned it off there; Codex says that you trust them).
         waiting:
           type: string
           description: What you do before the harness runs attn's hooks, which are in it, such as approving them there; `installed` is false until then. Absent for any other.

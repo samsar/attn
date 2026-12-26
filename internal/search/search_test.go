@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
@@ -85,6 +86,10 @@ type fixture struct {
 	read     bool
 	log      bytes.Buffer
 	openErr  error
+	// others are indexed beside Claude's, and harnessesUnread is that config.yaml
+	// didn't say which harnesses are on.
+	others          []Source
+	harnessesUnread bool
 	// wrap, when set, goes around each index opened.
 	wrap func(store.SearchIndex) store.SearchIndex
 	// changes is each state the index was told to have come to.
@@ -126,7 +131,7 @@ func (f *fixture) index() *Index {
 			f.files.reads = append(f.files.reads, "removed")
 			return sqlite.RemoveSearch(path)
 		},
-		Harness: model.HarnessClaude, Files: f.files, Copies: f.copies,
+		Sources: append([]Source{{Harness: model.HarnessClaude, Files: f.files, Copies: f.copies}}, f.others...), HarnessesRead: !f.harnessesUnread,
 		LeaveOut: func(folder string) bool { return folder == chiefHome },
 		Setting:  func() (model.SearchSetting, bool) { return f.setting, f.read },
 		Changed:  func() { f.changes = append(f.changes, f.ix.Status().State) },
@@ -468,7 +473,7 @@ func TestSetting(t *testing.T) {
 
 	f.read = true
 	f.pass()
-	if st := f.ix.Status(); exists() || st != (model.SearchStatus{State: model.SearchTurnedOff}) {
+	if st := f.ix.Status(); exists() || st.State != model.SearchTurnedOff || st.Conversations+st.Messages != 0 {
 		t.Errorf("off: %+v, index %v", st, exists())
 	}
 	var off *UnavailableError
@@ -675,7 +680,7 @@ func TestRebuildComesFirst(t *testing.T) {
 			f.say(f.transcript(session(n)), prompt("/w", "alpha"))
 		}
 		slow := &slowReads{files: f.files}
-		f.ix.o.Files = slow
+		f.ix.o.Sources[0].Files = slow
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() { defer close(done); f.ix.Run(ctx) }()
@@ -748,14 +753,14 @@ func TestRebuild(t *testing.T) {
 
 	f.say(f.transcript(session(3)), prompt("/w", "alpha three"))
 	reading, read := make(chan struct{}), make(chan struct{})
-	f.ix.o.Files = &blocking{files: f.files, reading: reading}
+	f.ix.o.Sources[0].Files = &blocking{files: f.files, reading: reading}
 	go func() { defer close(read); f.ix.Pass(context.Background()) }()
 	<-reading
 	if err := f.ix.Rebuild(); err != nil {
 		t.Fatal(err)
 	}
 	<-read
-	f.ix.o.Files = f.files
+	f.ix.o.Sources[0].Files = f.files
 	f.pass()
 	f.wantFound("rebuilt during a pass", "alpha", "1/ alpha one", "3/ alpha three")
 }
@@ -781,9 +786,9 @@ func TestPassGoesOnFromAStop(t *testing.T) {
 	}
 	f.say(f.transcript(session(1)), lines...)
 	ctx, cancel := context.WithCancel(context.Background())
-	f.ix.o.Files = &stopping{files: f.files, stop: cancel}
+	f.ix.o.Sources[0].Files = &stopping{files: f.files, stop: cancel}
 	f.ix.Pass(ctx)
-	f.ix.o.Files = f.files
+	f.ix.o.Sources[0].Files = f.files
 	f.restart()
 	f.pass()
 	if len(f.files.reads) != 1 || f.files.reads[0] == "1/@0" {
@@ -852,4 +857,60 @@ func TestRun(t *testing.T) {
 			t.Errorf("once stopped: %v", err)
 		}
 	})
+}
+
+// Conversations of a second harness are indexed beside Claude's, less what a rewind
+// took back. Once it is off nothing of it is read, and what the index had is gone.
+func TestASecondHarness(t *testing.T) {
+	home := t.TempDir()
+	agy := &files{Searched: antigravity.New(antigravity.Config{Bin: "/nowhere/agy", Home: home, OnHost: true}), failing: map[string]error{}}
+	path := filepath.Join(home, "antigravity-cli", "brain", session(2), ".system_generated", "logs", "transcript_full.jsonl")
+	step := func(index int, kind, text string) string {
+		return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":%q,"status":"DONE","created_at":"2026-12-01T09:00:00Z","content":%q}`+"\n", index, kind, text)
+	}
+	f := newFixture(t)
+	f.others = []Source{{Harness: model.HarnessAntigravity, Files: agy}}
+	f.restart()
+	f.say(f.transcript(session(1)), prompt("/w", "alpha one"))
+	f.say(path, step(0, "USER_INPUT", "alpha two"), step(1, "PLANNER_RESPONSE", "beta two"))
+	f.pass()
+	f.wantFound("both", "alpha", "1/ alpha one", "2/ alpha two")
+	f.wantFound("agy's words", "beta", "2/ beta two")
+	got, err := f.ix.Find(context.Background(), "beta", 0)
+	if err != nil || got.Conversations[0].Harness != model.HarnessAntigravity || !slices.Equal(f.ix.Status().Harnesses, []string{model.HarnessClaude, model.HarnessAntigravity}) {
+		t.Errorf("%+v, %v; the index has %q", got, err, f.ix.Status().Harnesses)
+	}
+
+	was, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.say(path, step(2, "PLANNER_RESPONSE", "gamma two"))
+	agy.reads = nil
+	f.pass()
+	f.wantFound("agy's words since", "gamma", "2/ gamma two")
+	if want := []string{fmt.Sprintf("2/@%d", was.Size())}; !slices.Equal(agy.reads, want) {
+		t.Errorf("with no folder known, read %q, want %q", agy.reads, want)
+	}
+
+	f.say(path, step(0, "USER_INPUT", "alpha three"))
+	f.pass()
+	f.wantFound("after a rewind", "alpha", "1/ alpha one", "2/ alpha three")
+	f.wantFound("after a rewind", "beta")
+
+	f.others, agy.reads, f.harnessesUnread = nil, nil, true
+	f.restart()
+	f.pass()
+	f.wantFound("with which are on unread", "alpha", "1/ alpha one", "2/ alpha three")
+	if got, err := f.ix.Find(context.Background(), "three", 0); err != nil || got.Conversations[0].Source != model.SaidInTranscript {
+		t.Errorf("with which are on unread: %+v, %v", got, err)
+	}
+	f.harnessesUnread = false
+	f.restart()
+	f.say(path, step(1, "PLANNER_RESPONSE", "alpha four"))
+	f.pass()
+	f.wantFound("with it off", "alpha", "1/ alpha one")
+	if len(agy.reads) > 0 || f.ix.Status().Conversations != 1 {
+		t.Errorf("off: read %q, %d conversations", agy.reads, f.ix.Status().Conversations)
+	}
 }

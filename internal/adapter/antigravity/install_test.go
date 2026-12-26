@@ -7,9 +7,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
@@ -17,20 +17,6 @@ import (
 
 // The attn whose plugin a test puts in, and the home agy keeps everything in.
 const testAttn = "/opt/my attn/attn"
-
-// ready has attn put its plugin in agy until t ends, as it will once nothing
-// holds it back.
-func ready(t *testing.T) {
-	t.Helper()
-	known := model.Harnesses
-	t.Cleanup(func() { model.Harnesses = known })
-	model.Harnesses = slices.Clone(known)
-	for i := range model.Harnesses {
-		if model.Harnesses[i].ID == ID {
-			model.Harnesses[i].Facts.HooksHeld = ""
-		}
-	}
-}
 
 // siteIn is where attn's plugin goes in the user's home, beside an agy that says
 // it is version, or nothing where that is "".
@@ -83,30 +69,10 @@ func put(t *testing.T, path, text string) {
 	}
 }
 
-// For now nothing puts attn's plugin in an agy, on this Mac or on a host: a
-// waiting step in agy's records must stand over a hook's word first.
-func TestThePluginIsHeldBack(t *testing.T) {
-	userHome := t.TempDir()
-	put(t, filepath.Join(userHome, ".gemini", "settings.json"), "{}")
-	before := holds(t, userHome)
-	for _, onHost := range []bool{false, true} {
-		s := siteIn(t, userHome, "1.6.4")
-		s.OnHost = onHost
-		e, err := Kind.Hooks.Put(s)
-		if want := "attn doesn't put its plugin in Antigravity yet: it goes by Antigravity's own records"; err == nil || err.Error() != want || e != (harness.Edit{}) {
-			t.Errorf("on a host %v: %+v, %v; want %q", onHost, e, err, want)
-		}
-	}
-	if after := holds(t, userHome); !maps.Equal(after, before) {
-		t.Errorf("left %q", after)
-	}
-}
-
 // The plugin goes in as two files agy reads, runs attn for both events without
 // ever failing a session, goes in again without a change, and comes out leaving
 // agy's home as it was, whether agy had made its plugins' folder or not.
 func TestThePluginInAndOut(t *testing.T) {
-	ready(t)
 	for name, had := range map[string]string{"a new home": "", "one with plugins": "config/plugins", "one with a config": "config"} {
 		t.Run(name, func(t *testing.T) {
 			userHome := t.TempDir()
@@ -167,7 +133,6 @@ func TestThePluginInAndOut(t *testing.T) {
 // Nothing is written without an agy that has run here and says a version attn's
 // plugin goes in, and each refusal says what to do.
 func TestThePluginRefused(t *testing.T) {
-	ready(t)
 	for _, tt := range []struct {
 		name, version string
 		noHome, noBin bool
@@ -192,6 +157,11 @@ func TestThePluginRefused(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) || e.Changed || errors.Is(err, ErrNoHome) != tt.noHome {
 				t.Errorf("%+v, %v; want %q", e, err, tt.want)
 			}
+			// On a host, one that has never run is no failure: it goes in at a later start.
+			s.OnHost, s.MakesHome = true, true
+			if e, err := Kind.Hooks.Put(s); e.NoHome != tt.noHome || e.Changed || (err == nil) != tt.noHome {
+				t.Errorf("on a host: %+v, %v", e, err)
+			}
 			if after := holds(t, userHome); !maps.Equal(after, before) {
 				t.Errorf("left %q", after)
 			}
@@ -202,7 +172,6 @@ func TestThePluginRefused(t *testing.T) {
 // A folder named attn that holds anything attn didn't write stays as it is, put
 // and take: another's plugin, one with a file of yours beside attn's, a link.
 func TestAnothersFolderIsLeftAlone(t *testing.T) {
-	ready(t)
 	attns, err := PluginFiles(testAttn)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +240,6 @@ func TestAnothersFolderIsLeftAlone(t *testing.T) {
 // On this Mac the plugin of an older or a moved attn is replaced, and comes out
 // whoever's it is; on a host it is someone else's, and stays.
 func TestAnotherAttnsPlugin(t *testing.T) {
-	ready(t)
 	userHome := t.TempDir()
 	put(t, filepath.Join(userHome, ".gemini", "settings.json"), "{}")
 	s := siteIn(t, userHome, "1.6.4")
@@ -311,7 +279,6 @@ func TestAnotherAttnsPlugin(t *testing.T) {
 // which wins over the plugin's own word, or in the plugin's files. The adapter
 // says the same, and doesn't count it as installed.
 func TestThePluginTurnedOff(t *testing.T) {
-	ready(t)
 	inWorld(t, func(t *testing.T, w *world) {
 		files, err := PluginFiles(testAttn)
 		if err != nil {
@@ -390,10 +357,32 @@ func TestSessionVariables(t *testing.T) {
 // The id is the one the rest of attn knows, and attn's plugin is a folder of its
 // own there.
 func TestKind(t *testing.T) {
-	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.OnHosts() || facts.HooksHeld == "" {
+	if facts := model.HarnessFactsOf(ID); ID != model.HarnessAntigravity || Kind.ID != ID || !facts.Plugin || !facts.Polled || !facts.OnHosts() {
 		t.Errorf("%q, %q: %+v", ID, Kind.ID, facts)
 	}
 	if got := model.HarnessWordsOf(ID); got.Command != command {
 		t.Errorf("attn types %q and finds %q", got.Command, command)
+	}
+}
+
+// On a host an agent may wait for the plugin to go in, so an agy that doesn't say
+// its version holds it up for versionWait at most, and gets no plugin.
+func TestASlowAgyHoldsUpNoStart(t *testing.T) {
+	userHome := t.TempDir()
+	put(t, filepath.Join(userHome, ".gemini", "settings.json"), "{}")
+	s := siteIn(t, userHome, "")
+	s.OnHost = true
+	if err := os.WriteFile(s.Bin, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	begun := time.Now()
+	if e, err := Kind.Hooks.Put(s); err == nil || e.Changed {
+		t.Errorf("put: %+v, %v", e, err)
+	}
+	if took := time.Since(begun); took > versionWait+5*time.Second {
+		t.Errorf("held it up for %v", took)
+	}
+	if left := holds(t, filepath.Join(userHome, ".gemini")); len(left) != 2 {
+		t.Errorf("left %q", left)
 	}
 }

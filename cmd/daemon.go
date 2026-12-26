@@ -282,6 +282,7 @@ func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
 		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil) },
 		ClaudeConfigDir: m.cfg.Install(claude.ID, os.Getenv, m.userHome).Home,
 		DefaultHarness:  m.cfg.TheDefault(),
+		HarnessesRead:   m.cfgRead,
 		UserHome:        m.userHome,
 	}, nil
 }
@@ -291,6 +292,7 @@ func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
 type machine struct {
 	h        home.Home
 	cfg      config.Harnesses
+	cfgRead  bool // config.yaml gave cfg, which else is attn's defaults
 	userHome string
 	host     string
 	exe      model.Executable
@@ -312,7 +314,8 @@ func thisMachine(h home.Home, log *slog.Logger) (machine, error) {
 	if err != nil {
 		log.Warn("can't identify the daemon's binary; clients won't replace it with a newer build", "err", err)
 	}
-	return machine{h: h, cfg: harnessesOf(h), userHome: userHome, host: host, exe: exe}, nil
+	cfg, read := config.HarnessesIn(h.Config())
+	return machine{h: h, cfg: cfg, cfgRead: read, userHome: userHome, host: host, exe: exe}, nil
 }
 
 // completing is what a node here, a host's or this Mac's, adds to the

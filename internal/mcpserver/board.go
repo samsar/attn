@@ -228,7 +228,7 @@ func (t tools) archived(ctx context.Context, in searchIn) (string, archivedOut, 
 			row.LeftAt, row.Ago = a.Left.At, t.since(a.Left.At)
 		}
 		if said, ok := v.Said[a.ID]; ok {
-			row.Said = said.Who() + ": " + clean(said.Line)
+			row.Said = said.Who(a.Harness) + ": " + clean(said.Line)
 		}
 		out.Agents = append(out.Agents, row)
 	}

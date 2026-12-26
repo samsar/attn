@@ -135,6 +135,7 @@ type Node struct {
 
 	replies *replyQueue // those on a harness's queue (queue.go)
 	quits   *quits      // the hosted runs quitting (quit.go)
+	typed   chan typed  // the replies to look for in their harness's record (guarded.go)
 	hangups *hangups    // those being hung up (leftover.go)
 	tells   *tells      // what a harness is told of an end (tellEnds)
 	// emptied is the server that attn ended last, as it hosted nothing (EndIdle).
@@ -306,6 +307,7 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		samples:    map[string]sample{},
 		replies:    newReplyQueue(opts.Replies, opts.Log),
 		quits:      newQuits(),
+		typed:      make(chan typed, 16),
 		hangups:    newHangups(opts.Hangups, opts.Log),
 		tells:      newTells(opts.Log),
 		runtime:    opts.Runtime,
@@ -439,6 +441,7 @@ func (n *Node) Run(ctx context.Context) error {
 	n.mu.Unlock()
 	following.Go(func() { n.followReplies(ctx, observed) })
 	following.Go(func() { n.followQuits(ctx) })
+	following.Go(func() { n.followTyped(ctx) })
 	following.Go(func() {
 		if closed(ctx, observed) == nil {
 			n.followHangups(ctx)

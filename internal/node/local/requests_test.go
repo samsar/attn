@@ -236,6 +236,34 @@ func TestQuietHooksLeaveTheRecord(t *testing.T) {
 	})
 }
 
+// A wait the record shows stands over a hook where the record shows both every wait and
+// every turn, however old it is, once a look that began after the event shows it. One
+// from before can be of a wait you have ended since. Other harnesses' rules are as ever.
+func TestAWaitTheRecordShowsOverAHook(t *testing.T) {
+	asked := time.Now()
+	r := node.Run{Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, ChangedAt: asked}
+	both := harness.Rules{RecordsWaits: true, RecordsTurns: true}
+	for _, tt := range []struct {
+		name   string
+		ended  time.Duration // the hook's event, after the wait began
+		polled time.Duration // the look, after the event
+		rules  harness.Rules
+		stands bool
+	}{
+		{"a look since", time.Minute, time.Millisecond, both, false},
+		{"a look from before", time.Minute, -time.Millisecond, both, true},
+		{"answered at once, a look from before", askedLead / 2, -time.Millisecond, both, true},
+		{"Claude's", time.Minute, time.Minute, harness.Rules{RecordsWaits: true}, true},
+		{"Codex's", time.Minute, time.Minute, harness.Rules{RecordsTurns: true}, true},
+		{"OpenCode's", time.Minute, time.Minute, harness.Rules{}, true},
+	} {
+		g := &heard{at: asked.Add(tt.ended), lead: hookLead, activity: model.ActivityNeedsYou, because: model.BecauseTurnDone}
+		if got := g.stands(r, g.at.Add(tt.polled), tt.rules); got != tt.stands {
+			t.Errorf("%s: the hook stands %v, want %v", tt.name, got, tt.stands)
+		}
+	}
+}
+
 // Where the record says when a turn ended, a hook heard just after, one of that
 // turn's told late, doesn't have it go on, nor hide how it ended; one heard
 // later is of another turn.

@@ -25,7 +25,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/adapter/realhome"
 	"github.com/samsar/attn/internal/model"
 )
@@ -68,6 +67,19 @@ func fakeAgy(argv []string) int {
 
 const agyVersion = "1.6.4"
 
+// agyUpdated, beside the program, is the version it is instead, as after an update.
+const agyUpdated = "agy-updated"
+
+// agyIs is the version of the agy that runs.
+func agyIs() string {
+	if self, err := os.Executable(); err == nil {
+		if b, err := os.ReadFile(filepath.Join(filepath.Dir(self), agyUpdated)); err == nil {
+			return string(b)
+		}
+	}
+	return agyVersion
+}
+
 // agySlow, beside the program, has the agy that is asked its version next take as long
 // as it says, once: macOS checks a program that is new as it first starts, one after
 // another. That agy writes its pid to agySlowPID, beside it too.
@@ -101,7 +113,7 @@ func answers(home string, argv []string, args agyArgs) (out string, code int, ok
 				time.Sleep(takes)
 			}
 		}
-		return agyVersion + "\n", 0, true
+		return agyIs() + "\n", 0, true
 	case args.command == "login" && slices.Contains(argv, "--status"):
 		if _, err := os.Stat(filepath.Join(home, "signed-out")); err == nil {
 			return agySignedOut, 1, true
@@ -228,11 +240,12 @@ func (a agyArgs) one(names ...string) (string, bool) {
 }
 
 // agyStart is what an agy that attn runs notes as it starts, a line each in agyStarts
-// in the user's home: its arguments, its folder, its process, and the names of its
+// in the user's home: its program, its arguments, its folder, its process, and the names of its
 // variables that tie it to a session of agy's, of which attn gives it none. On a host
 // also whether it is told to look for its sign-in in the file, and whether it has the
 // login shell's environment, or anything of the Mac's.
 type agyStart struct {
+	Program string   `json:"program"`
 	Args    []string `json:"args"`
 	Dir     string   `json:"dir"`
 	PID     int      `json:"pid"`
@@ -274,6 +287,7 @@ type agyRun struct {
 	dbs          map[string]*sql.DB // the conversations it has open
 	newest       map[string]agyStep // the step each is at, by conversation
 	invocations  int
+	shown        *agyScreen // of one that attn runs, once it has a prompt
 }
 
 // agyStep is a step as it began.
@@ -330,7 +344,7 @@ func (a *agyRun) serve() error {
 		fmt.Print("Do you trust the contents of this folder?\r\n")
 	} else if a.args.command == "" {
 		a.mu.Lock()
-		err := a.opens()
+		err := errors.Join(a.opens(), a.screen())
 		a.mu.Unlock()
 		if err != nil {
 			return err
@@ -346,7 +360,7 @@ func (a *agyRun) serve() error {
 		var err error
 		switch {
 		case verb == "trust" && asks:
-			asks, err = false, errors.Join(os.Remove(agyAsks), a.opens())
+			asks, err = false, errors.Join(os.Remove(agyAsks), a.opens(), a.screen())
 		case asks:
 			err = errors.New("it asks whether you trust the folder")
 		default:
@@ -374,7 +388,7 @@ func (a *agyRun) driven() (lines *bufio.Scanner, acks string, err error) {
 		return nil, "", nil
 	}
 	start := agyStart{
-		Args: os.Args[1:], PID: os.Getpid(),
+		Program: os.Args[0], Args: os.Args[1:], PID: os.Getpid(),
 		InFile: os.Getenv(agyFileEnv) == "1", Login: os.Getenv(loginMark) != "", Mac: os.Getenv(macOnly) != "",
 	}
 	if start.Dir, err = os.Getwd(); err != nil {
@@ -457,7 +471,7 @@ func (a *agyRun) begin() (err error) {
 		return err
 	}
 	a.says("main.go:10", fmt.Sprintf("Starting language server process with pid %d", os.Getpid()))
-	a.says("main.go:11", "Language server version: "+agyVersion)
+	a.says("main.go:11", "Language server version: "+agyIs())
 	// Its start screen, drawn also before it opens one it was told to: with no conversation.
 	a.says("manager.go:1634", "Full redraw completed (RerenderAll) for conversation  (epoch 0, items 1) in 0s")
 	a.list, err = openAgyDB(a.path("conversation_summaries.db"), "summaries-1.6.4.sql")
@@ -614,6 +628,9 @@ func (a *agyRun) goOn(id, verb, rest string) (string, error) {
 	if id == "" || err != nil {
 		return "", fmt.Errorf("%s in no conversation: %w", verb, err)
 	}
+	if verb == "answer" {
+		a.asking("")
+	}
 	switch verb + " " + rest {
 	case "answer yes":
 		result := agyRan
@@ -658,6 +675,7 @@ func (a *agyRun) goOn(id, verb, rest string) (string, error) {
 	if tool == "ask_question" {
 		call.Args = map[string]any{"questions": []map[string]any{{"question": "planted question", "options": []string{"yes", "no"}, "is_multi_select": false}}}
 	}
+	defer a.asking(id) // its step is there first
 	return "", errors.Join(a.replies(id, at, "", call), a.set(id, at+1, agyTool, agyAwaiting, tool))
 }
 
@@ -970,19 +988,4 @@ func agyMessage(field int, parts ...[]byte) []byte {
 
 func agyTime(field int, t time.Time) []byte {
 	return agyMessage(field, agyNumber(1, int(t.Unix())), agyNumber(2, t.Nanosecond()))
-}
-
-// putAgyPlugin puts attn's plugin, which runs the attn at bin, in the agy whose
-// home is home, as attn install hooks will.
-func putAgyPlugin(home, bin string) error {
-	files, err := antigravity.PluginFiles(bin)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(home, "config", "plugins", "attn")
-	errs := []error{os.MkdirAll(dir, 0o700)}
-	for name, text := range files {
-		errs = append(errs, os.WriteFile(filepath.Join(dir, name), text, 0o600))
-	}
-	return errors.Join(errs...)
 }

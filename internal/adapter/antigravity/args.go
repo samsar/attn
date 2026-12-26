@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -205,6 +206,26 @@ func Refuses(args []string) string {
 			return a.why + a.name
 		case a.lacks:
 			return "attn can't tell what " + a.name + " is given: put its value right after it, as " + a.name + "=…"
+		}
+	}
+	return ""
+}
+
+// optionName is what an option's name looks like. Another word with a dash before it can
+// be a prompt's.
+var optionName = regexp.MustCompile(`^--?[A-Za-z][A-Za-z0-9_-]*$`)
+
+// Loses is the first option of args, an agy's after its executable, that Resume wouldn't
+// give it again though it may count still, "" for none. Which conversation it opened is
+// none: a resume names it.
+func Loses(args []string) string {
+	for _, a := range parse(args) {
+		switch {
+		case a.name == "", a.why == whyChooses:
+		case !optionName.MatchString(a.name):
+			return "an option attn can't read"
+		case !a.known, a.use == refuse, a.lacks && (a.use == again || a.use == itsModel):
+			return a.name
 		}
 	}
 	return ""

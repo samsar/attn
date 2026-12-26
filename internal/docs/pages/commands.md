@@ -467,16 +467,17 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
 node answers, it adds the host to config.yaml and restarts the daemon.
-It asks to put attn's hooks in Claude's settings there, and attn's plugin
-in OpenCode and its hooks in Codex where each is there and on in
-config.yaml here, so each agent's turn reaches the board at once (--hooks
-answers yes; with no terminal the answer is no); attn host remove takes
-out exactly what it put in. Codex runs them once you trust them, which an
-agent asks as it opens there. Last, it says what the host has for agents,
-as attn doctor --host does. Nothing of attn's goes outside ~/.attn there
-but lingering, the hooks and the plugin, if you say so. Run again, it puts right what it
-finds wrong: for a host config.yaml names, its name alone will do (attn
-host add <name> --hooks).
+It asks to put attn's hooks in Claude's settings there, and attn's
+plugin in OpenCode and Antigravity and its hooks in Codex where each is
+there and on in config.yaml here, so each agent's turn reaches the board
+at once (--hooks answers yes; with no terminal the answer is no); attn
+host remove takes out exactly what it put in. Codex runs them once you
+trust them, which an agent asks as it opens there. Last, it says what
+the host has for agents, as attn doctor --host does. Nothing of attn's
+goes outside ~/.attn there but lingering, the hooks and the plugin, if
+you say so. Run again, it puts right what it finds wrong: for a host
+config.yaml names, its name alone will do (attn host add <name>
+--hooks).
 
 With a provider and a machine (attn host add box exe box), attn takes a
 machine that exists. Over an ssh host config.yaml names, it moves the host
@@ -493,7 +494,7 @@ Flags:
 
 ```text
       --force                     move the host onto the machine though ssh: doesn't resolve to it
-      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
+      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode, Codex and Antigravity, without asking
       --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger                    turn lingering on there without asking
       --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
@@ -693,7 +694,7 @@ names the one to go on with: where it is gone, nothing is made.
 Flags:
 
 ```text
-      --hooks                put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
+      --hooks                put attn's hooks in Claude's settings there, and in OpenCode, Codex and Antigravity, without asking
       --linger               turn lingering on there without asking
       --machine string       go on with this machine, which attn made for <name> before, and make none
       --option stringArray   a provider's option, key=value (exe: standalone=true, image, cpu, memory, disk, egress)
@@ -725,13 +726,13 @@ attn host remove <name> [flags]
 ```text
 Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
-settings there come out, as do its plugin in OpenCode and its hooks in
-Codex, ~/.attn there is removed, and the host leaves config.yaml, attn's
-ssh master for it closed and the daemon restarted. Each harness's own
-files there stay, and any agent in a terminal of yours there runs on. It
-refuses while attn's tmux there holds a session, but waits for one of an
-agent that attn is ending, 15 seconds at most. It asks first (--yes
-answers yes).
+settings there come out, as do its plugin in OpenCode and Antigravity and
+its hooks in Codex, ~/.attn there is removed, and the host leaves
+config.yaml, attn's ssh master for it closed and the daemon restarted.
+Each harness's own files there stay, and any agent in a terminal of yours
+there runs on. It refuses while attn's tmux there holds a session, but
+waits for one of an agent that attn is ending, 15 seconds at most. It asks
+first (--yes answers yes).
 --forget takes the host off this Mac alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.
@@ -829,7 +830,7 @@ and --replace-host-key do.
 Flags:
 
 ```text
-      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode and Codex, without asking
+      --hooks                     put attn's hooks in Claude's settings there, and in OpenCode, Codex and Antigravity, without asking
       --host-key string           trust the host's key, new to ssh, where its fingerprint is this one (SHA256:…)
       --linger                    turn lingering on there without asking
       --replace-host-key string   replace the host's key that changed, where the new one's fingerprint is this one (SHA256:…)
@@ -838,7 +839,7 @@ Flags:
 
 ## attn install
 
-Install attn into Claude Code, and OpenCode and Codex where config.yaml enables them
+Install attn into Claude Code, and OpenCode, Codex and Antigravity where config.yaml enables them
 
 ```text
 attn install
@@ -846,7 +847,7 @@ attn install
 
 ## attn install hooks
 
-Have Claude Code, OpenCode and Codex tell attn what each session does
+Have Claude Code, OpenCode, Codex and Antigravity tell attn what each session does
 
 ```text
 attn install hooks
@@ -871,6 +872,11 @@ Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
 attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
 other hook there. Codex runs none of them until you say it may: run codex,
 then /hooks, and trust attn's.
+
+Where config.yaml enables Antigravity (harnesses: antigravity: enabled:
+true), also write attn's plugin into its CLI's home
+(~/.gemini/config/plugins/attn), a folder of attn's alone. It needs agy
+1.6.3 or later, run once. A session takes it up from its next prompt.
 ```
 
 ## attn keys
@@ -1321,17 +1327,18 @@ attn search <words> [flags]
 ```
 
 ```text
-Find conversations by what was said in them: your prompts, Claude's
+Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this Mac, whether or not attn ran it, and
-those Claude has deleted since attn read them; not claude -p's, nor the
-chief of staff's. Tool calls and their output aren't searched.
+conversation Claude Code keeps on this Mac, and Antigravity where it is on,
+whether or not attn ran it, and those deleted since attn read them; not
+claude -p's, nor the chief of staff's. Tool calls and their output aren't
+searched.
 
 A conversation is found where one message holds every word, each by its
 start, whatever the case and accents. The 50 last spoken in are listed, the
 latest first, each with up to three of its messages and, below them, the
-agent to open (attn agent log <id> --session <session>), or for one attn
-never knew, the commands that resume it. attn runs neither. One Claude
+agent to open (attn agent log <id> --session <session>), or for one of
+Claude's attn never knew, the commands that resume it. attn runs neither. One Claude
 deleted, with no copy in attn's home, says it can't be resumed.
 
 --json prints what was found as the API serves it.

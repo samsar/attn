@@ -113,7 +113,7 @@ func agyOnHost(t *testing.T, rt *fakeRuntime, starts time.Duration, args []strin
 	})
 	return startBeside(t, &fakeObserver{auths: []harness.Auth{{SignedIn: true}}}, agy, Options{Runtime: rt, Served: &Served{
 		LoginEnv: func(context.Context) ([]string, error) { return env, nil },
-		PutHooks: func(_ context.Context, id string, _ []string) error { return errors.New(model.HooksHeldWords(id)) },
+		PutHooks: func(context.Context, string, []string) error { return errors.New("agy is too old") },
 	}}), work
 }
 
@@ -168,7 +168,7 @@ func TestAResumeAskedForTwice(t *testing.T) {
 	}
 }
 
-// attn new --hooks starts an agy all the same: attn holds its plugin back, and puts none in.
+// An agy that attn's plugin doesn't go in, as one too old for it, starts all the same.
 func TestAnAgyStartsWithoutTheHooksAskedFor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rt := &fakeRuntime{}

@@ -34,6 +34,7 @@ var contractErrors = []struct {
 	status int
 }{
 	{"maybe-typed", node.ErrMaybeTyped, http.StatusBadGateway},
+	{"no-enter", node.ErrNoEnter, http.StatusConflict},
 	{"not-answering", node.ErrNotAnswering, http.StatusServiceUnavailable},
 	{"no-process", node.ErrNoProcess, http.StatusNotFound},
 	{"no-run", node.ErrNoRun, http.StatusNotFound},
@@ -51,6 +52,7 @@ var contractErrors = []struct {
 	{"maybe-hung-up", node.ErrMaybeHungUp, http.StatusBadGateway},
 	{"attached", node.ErrAttached, http.StatusConflict},
 	{"not-ready", node.ErrNotReady, http.StatusConflict},
+	{"left", node.ErrLeft, http.StatusConflict},
 	{"not-begun", node.ErrNotBegun, http.StatusConflict},
 	{"held", node.ErrHeld, http.StatusConflict},
 	{"signed-out", node.ErrSignedOut, http.StatusConflict},

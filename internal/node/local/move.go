@@ -127,15 +127,15 @@ func (n *Node) same(pid int, start time.Time) error {
 // it sends the signal the harness takes as its terminal closing (Claude's
 // SIGTERM restores the terminal's modes and saves the conversation), then
 // waits as long as the harness's shutdown may take. A process already gone
-// counts as ended, so End can be retried. A failed check after the signal
-// says nothing of whether it exited, so End keeps checking until the wait
-// ends, then returns ErrNotExited.
+// counts as ended, so End can be retried. A failed check after the signal says
+// nothing of whether it exited, so End keeps checking until the wait ends, then
+// returns ErrNotExited.
 func (n *Node) End(ctx context.Context, run string) error {
 	pid, start, ok := node.ParseProcessKey(run)
 	if !ok {
 		return fmt.Errorf("%w: %q names no process", node.ErrNoRun, run)
 	}
-	h := n.harnessOfRun(run)
+	h, _ := n.harnessOfRun(run)
 	ender, ok := h.(harness.Ending)
 	if !ok {
 		return fmt.Errorf("%s can't end its processes: %w", h.Name(), errors.ErrUnsupported)
@@ -147,8 +147,13 @@ func (n *Node) End(ctx context.Context, run string) error {
 		return err
 	}
 	sig, wait := ender.End()
-	switch err := n.procs.Signal(pid, sig); {
-	case errors.Is(err, platform.ErrNoProcess):
+	n.tellEnds(ctx, run, pid)
+	err := n.same(pid, start) // it can have ended as the harnesses were told
+	if err == nil {
+		err = n.procs.Signal(pid, sig)
+	}
+	switch {
+	case errors.Is(err, node.ErrNoProcess), errors.Is(err, platform.ErrNoProcess):
 		return nil
 	case err != nil:
 		return err
@@ -172,6 +177,21 @@ func (n *Node) End(ctx context.Context, run string) error {
 		case <-pace.C:
 		}
 	}
+}
+
+// ReadyEnd asks run's harness whether its conversation can go on in a new process
+// (harness.Replaces), where it has a say.
+func (n *Node) ReadyEnd(ctx context.Context, run string) error {
+	pid, _, ok := node.ParseProcessKey(run)
+	if !ok {
+		return fmt.Errorf("%w: %q names no process", node.ErrNoRun, run)
+	}
+	h, session := n.harnessOfRun(run)
+	r, ok := h.(harness.Replaces)
+	if !ok {
+		return nil
+	}
+	return r.Replace(ctx, node.RunSpec{Harness: h.ID(), Resume: session}, pid)
 }
 
 // LeftBehind is the sorted names of the variables run's process began with
@@ -200,7 +220,8 @@ func (n *Node) LeftBehind(_ context.Context, run string, env []string) ([]string
 		return nil, err
 	}
 	var inherited []string
-	if arguments, ok := n.harnessOfRun(run).(harness.Arguments); ok {
+	h, _ := n.harnessOfRun(run)
+	if arguments, ok := h.(harness.Arguments); ok {
 		inherited = arguments.Inherited(own)
 	}
 	return leftBehind(own, env, inherited), nil
@@ -269,18 +290,21 @@ func (n *Node) Interrupt(ctx context.Context, spec node.InterruptSpec) (bool, er
 	return i.Interrupt(ctx, spec.Session)
 }
 
-// harnessOfRun is the harness of the run keyed run, shown or held; the
-// first harness for a run the node doesn't know.
-func (n *Node) harnessOfRun(run string) harness.Harness {
+// harnessOfRun is the harness of the run keyed run, shown or held, and the
+// conversation it was last seen on; the first harness for a run the node
+// doesn't know.
+func (n *Node) harnessOfRun(run string) (h harness.Harness, session string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, w := range n.watches {
-		_, held := w.ending[run]
-		if held || slices.ContainsFunc(w.runs, func(r node.Run) bool { return r.Key == run }) {
-			return w.h
+		if i := slices.IndexFunc(w.runs, func(r node.Run) bool { return r.Key == run }); i >= 0 {
+			return w.h, w.runs[i].Conversation.SessionID
+		}
+		if held, ok := w.ending[run]; ok {
+			return w.h, held.run.Conversation.SessionID
 		}
 	}
-	return n.watches[0].h
+	return n.watches[0].h, ""
 }
 
 // part is harness id as the optional interface P, if it implements it.

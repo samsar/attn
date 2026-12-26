@@ -66,6 +66,9 @@ type Options struct {
 	// DefaultHarness is the harness a run starts on when none is asked
 	// for: config.yaml's, else attn's.
 	DefaultHarness string
+	// HarnessesRead means that config.yaml said which harnesses are on: else those
+	// NewNode's node has are attn's defaults.
+	HarnessesRead bool
 	// UserHome is the user's home directory, which cards show as ~.
 	UserHome string
 	// Executable is the file the daemon runs, as started, which clients
@@ -207,7 +210,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		}
 		kept = keeper
 	}
-	index := newSearch(h, local, st, ks, db, keeper, func() { srv.Notify() }, log)
+	index := newSearch(h, local, opts.HarnessesRead, st, ks, db, keeper, func() { srv.Notify() }, log)
 	var found api.Search
 	if index != nil {
 		found = index
@@ -497,31 +500,36 @@ func newKeeper(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *s
 	return nil
 }
 
-// newSearch returns the index of what was said in the conversations of n's
-// harness that attn can read them of (harness.Searched), those it deleted
-// from keeper's copies of them (nil for none), telling changed as it comes to
-// stand otherwise; nil for a node with no such harness.
-func newSearch(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *sqlite.DB, keeper *transcripts.Keeper, changed func(), log *slog.Logger) *search.Index {
+// newSearch returns the index of what was said in the conversations of those of n's
+// harnesses, all of them on, that attn can read them of (harness.Searched), those one
+// deleted from keeper's copies of them (nil for none), telling changed as it comes to
+// stand otherwise; nil for a node with no such harness. read says that config.yaml
+// said which are on.
+func newSearch(h home.Home, n node.Node, read bool, st *state.State, ks *config.Keys, db *sqlite.DB, keeper *transcripts.Keeper, changed func(), log *slog.Logger) *search.Index {
 	local, ok := n.(interface{ Harnesses() *harness.Registry })
 	if !ok {
 		return nil
 	}
+	var sources []search.Source
 	for _, hr := range local.Harnesses().All() {
 		files, ok := hr.(harness.Searched)
 		if !ok {
 			continue
 		}
-		o := search.Options{
-			Path:   h.SearchDB(),
-			Open:   func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
-			Remove: sqlite.RemoveSearch, Harness: hr.ID(), Files: files, LeaveOut: st.ChiefFolder, Setting: ks.Search, Changed: changed, Log: log,
+		s := search.Source{Harness: hr.ID(), Files: files}
+		if _, deletes := hr.(harness.Deletes); deletes && keeper != nil {
+			s.Copies = keptCopies{KeptTranscripts: db, Keeper: keeper}
 		}
-		if keeper != nil {
-			o.Copies = keptCopies{KeptTranscripts: db, Keeper: keeper}
-		}
-		return search.New(o)
+		sources = append(sources, s)
 	}
-	return nil
+	if len(sources) == 0 {
+		return nil
+	}
+	return search.New(search.Options{
+		Path:   h.SearchDB(),
+		Open:   func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
+		Remove: sqlite.RemoveSearch, Sources: sources, HarnessesRead: read, LeaveOut: st.ChiefFolder, Setting: ks.Search, Changed: changed, Log: log,
+	})
 }
 
 // keptCopies is attn's copies of transcripts, listed by the store and read

@@ -22,12 +22,12 @@ import (
 func newInstallCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install attn into Claude Code, and OpenCode and Codex where config.yaml enables them",
+		Short: "Install attn into Claude Code, and OpenCode, Codex and Antigravity where config.yaml enables them",
 		Args:  cobra.NoArgs,
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "hooks",
-		Short: "Have Claude Code, OpenCode and Codex tell attn what each session does",
+		Short: "Have Claude Code, OpenCode, Codex and Antigravity tell attn what each session does",
 		Long: `Add attn's hooks to Claude Code's user settings (settings.json, in
 CLAUDE_CONFIG_DIR or ~/.claude): each runs this attn by the absolute path it
 has on your PATH, so no session's PATH can choose another attn. Every other
@@ -45,7 +45,12 @@ server loads it at once; each TUI at its next start.
 Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
 attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
 other hook there. Codex runs none of them until you say it may: run codex,
-then /hooks, and trust attn's.`,
+then /hooks, and trust attn's.
+
+Where config.yaml enables Antigravity (harnesses: antigravity: enabled:
+true), also write attn's plugin into its CLI's home
+(~/.gemini/config/plugins/attn), a folder of attn's alone. It needs agy
+1.6.3 or later, run once. A session takes it up from its next prompt.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error { return installHooks(d) },
 	})
@@ -109,10 +114,6 @@ func installHooks(d deps) error {
 	var failed []error
 	for _, k := range adapter.Kinds {
 		if !cfg.Runs(k.ID) {
-			continue
-		}
-		if held := model.HooksHeldWords(k.ID); held != "" {
-			fmt.Fprintln(d.stdout, held)
 			continue
 		}
 		s := siteHere(d, cfg, k, userHome)

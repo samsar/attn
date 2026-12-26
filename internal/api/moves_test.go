@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,6 +264,60 @@ func TestNothingEndsWithoutALook(t *testing.T) {
 		tt.takes()
 		if tt.ended() != 1 || tt.f.node.looks != 2 {
 			t.Errorf("%s, seen again: ended %d, %d looks; want one, after a second look", tt.name, tt.ended(), tt.f.node.looks)
+		}
+	}
+}
+
+// What takes a while comes before the last look: a turn begun during it ends with no
+// process, of a move or a restart, which goes on once that turn is over. Where the
+// conversation couldn't go on in a new process, they fail with nothing ended.
+func TestATurnBegunWhileTheNodeGetsReadyIsLeft(t *testing.T) {
+	moving, yours := moveFixture(t)
+	restarting, hosted := restartFixture(t)
+	for _, tt := range []struct {
+		name  string
+		f     *fixture
+		r     node.Run
+		asks  func(key string) model.Operation
+		takes func()
+		ended func() int
+		says  string
+	}{
+		{"a move", moving, yours, func(key string) model.Operation { _, op := moving.moveAgent(t, yours, key); return op },
+			func() { moving.takeMoveSteps(t.Context()) }, func() int { return len(moving.node.ended) },
+			"attn left its Claude as it is: its conversation is open in another process: in Ghostty"},
+		{"a restart", restarting, hosted, func(key string) model.Operation { _, op := restarting.restartAgent(t, hosted, key, false); return op },
+			func() { restarting.takeRestartSteps(t.Context()) }, func() int { return len(restarting.node.Restarts()) },
+			"its conversation is open in another process: in Ghostty"},
+	} {
+		n := tt.f.node
+		n.ready = func() error { return fmt.Errorf("%w: in Ghostty", node.ErrInUse) }
+		op := tt.asks("k-w1")
+		tt.takes()
+		if got, _ := tt.f.srv.opts.State.Operation(op.ID); got.State != model.OperationFailed || !strings.Contains(got.Detail, tt.says) || tt.ended() != 0 {
+			t.Errorf("%s, open elsewhere: %+v, ended %d; want it failed, saying %q", tt.name, got, tt.ended(), tt.says)
+		}
+
+		busy := tt.r
+		busy.Activity, busy.Because = model.ActivityRunning, ""
+		n.ready = func() error {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			n.sees = []node.Run{busy}
+			return nil
+		}
+		op = tt.asks("k-w2")
+		tt.takes()
+		if got, _ := tt.f.srv.opts.State.Operation(op.ID); got.State != model.OperationWaiting || tt.ended() != 0 {
+			t.Errorf("%s, a turn begun meanwhile: %+v, ended %d; want it waiting", tt.name, got, tt.ended())
+		}
+
+		n.ready, n.sees = nil, nil
+		n.set(tt.r)
+		tt.f.srv.Sync()
+		tt.takes()
+		if tt.ended() != 1 {
+			t.Errorf("%s, that turn over: ended %d; want one", tt.name, tt.ended())
 		}
 	}
 }

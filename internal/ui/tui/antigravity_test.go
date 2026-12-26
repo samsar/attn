@@ -30,18 +30,19 @@ func TestAntigravityOffered(t *testing.T) {
 	}
 }
 
-// On a host, N starts an Antigravity as it does here, saying nothing of hooks, which attn
-// puts in none yet. One that is missing says where to get it.
+// On a host, N starts an Antigravity as it does here, putting attn's plugin in it first
+// where it isn't, and saying so. One that is missing says where to get it.
 func TestNewAgentOfAntigravityOnAHost(t *testing.T) {
 	there := model.HostHarness{ID: model.HarnessAntigravity, Name: "Antigravity", Version: "1.1.10", SignedIn: new(true)}
 	m, api := boxPicker(t, 120, 32, there)
 	m = press(t, m, "shift+tab")
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "New agent on box  Antigravity in attn's tmux, opened here") || strings.Contains(plain, "attn's hooks") || strings.Contains(plain, "attn's plugin") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "New agent on box  Antigravity in attn's tmux, opened here") ||
+		!strings.Contains(plain, "puts attn's plugin in Antigravity on box, which attn host remove takes") {
 		t.Errorf("the picker\n%s", plain)
 	}
 	m, cmd := pressCmd(t, m, "enter")
 	run(t, m, cmd)
-	if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessAntigravity || api.starts[0].Host != "box" || api.starts[0].Hooks {
+	if len(api.starts) != 1 || api.starts[0].Harness != model.HarnessAntigravity || api.starts[0].Host != "box" || !api.starts[0].Hooks {
 		t.Errorf("started %+v", api.starts)
 	}
 	there.Missing, there.SignedIn = true, nil

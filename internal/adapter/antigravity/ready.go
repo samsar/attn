@@ -22,6 +22,7 @@ import (
 
 var (
 	_ harness.Readies   = (*Adapter)(nil)
+	_ harness.Replaces  = (*Adapter)(nil)
 	_ harness.HearsEnds = (*Adapter)(nil)
 )
 
@@ -106,6 +107,22 @@ func (a *Adapter) endsBy(proc platform.Proc) time.Time {
 // Between this look and the moment the new agy has the conversation another can open
 // it: agy has no way to be started only if none has.
 func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
+	return a.free(ctx, spec, 0)
+}
+
+// Replace is Ready for a restart or a move, whose own agy, process pid, still has the
+// conversation and ends next: the new one starts once it has gone, and until then another
+// could open it. The node's look at that agy, which comes after, marks it as unsure or
+// unknown where one has by then. It refuses too where attn has no agy to start.
+func (a *Adapter) Replace(ctx context.Context, spec node.RunSpec, pid int) error {
+	if err := a.cantRun(a.Path()); err != nil {
+		return err
+	}
+	return a.free(ctx, spec, pid)
+}
+
+// free is Ready, passing over process its, 0 for none.
+func (a *Adapter) free(ctx context.Context, spec node.RunSpec, its int) error {
 	id := spec.Resume
 	if id == "" {
 		return nil
@@ -121,7 +138,7 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 		return err
 	}
 	for failed := false; ; {
-		has, miss := a.whoHas(ctx, id, began)
+		has, miss := a.whoHas(ctx, id, its, began)
 		switch {
 		case has == nil && miss == nil:
 			return nil
@@ -220,9 +237,9 @@ func whyNot(err error) string {
 }
 
 // whoHas is an agy that has conversation id, or nil: one that is waited for only where no
-// other has it. Where it found none, it returns one that it couldn't look at, if any. began
-// is when these looks began.
-func (a *Adapter) whoHas(ctx context.Context, id string, began time.Time) (*occupant, *missed) {
+// other has it. Where it found none, it returns one that it couldn't look at, if any. It
+// passes over process its. began is when these looks began.
+func (a *Adapter) whoHas(ctx context.Context, id string, its int, began time.Time) (*occupant, *missed) {
 	listed, err := a.cfg.Processes()
 	if err != nil {
 		return nil, &missed{err: err}
@@ -230,7 +247,7 @@ func (a *Adapter) whoHas(ctx context.Context, id string, began time.Time) (*occu
 	var ends *occupant
 	var untold *missed
 	for _, proc := range listed {
-		if proc.UID != a.cfg.UID || proc.Dead {
+		if proc.UID != a.cfg.UID || proc.Dead || proc.PID == its {
 			continue
 		}
 		has, err := a.occupantOf(ctx, proc, id, began)

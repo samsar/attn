@@ -38,13 +38,13 @@ func New(t testing.TB) *Index {
 	ix := &Index{Config: t.TempDir(), Setting: model.SearchOn, t: t}
 	log := slog.New(slog.DiscardHandler)
 	ix.Index = search.New(search.Options{
-		Path:    filepath.Join(t.TempDir(), "search.db"),
-		Open:    func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
-		Remove:  sqlite.RemoveSearch,
-		Harness: model.HarnessClaude,
-		Files:   claude.New(claude.Config{ConfigDir: ix.Config, Log: log}),
-		Setting: func() (model.SearchSetting, bool) { return ix.Setting, ix.Setting.Known() },
-		Log:     log,
+		Path:          filepath.Join(t.TempDir(), "search.db"),
+		Open:          func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
+		Remove:        sqlite.RemoveSearch,
+		Sources:       []search.Source{{Harness: model.HarnessClaude, Files: claude.New(claude.Config{ConfigDir: ix.Config, Log: log})}},
+		HarnessesRead: true,
+		Setting:       func() (model.SearchSetting, bool) { return ix.Setting, ix.Setting.Known() },
+		Log:           log,
 	})
 	stopped, stop := context.WithCancel(context.Background())
 	stop()

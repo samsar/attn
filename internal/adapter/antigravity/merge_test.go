@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/local"
 	"github.com/samsar/attn/internal/state/statetest"
@@ -153,6 +154,77 @@ func TestASubagentsApprovalStaysThroughItsAgentsHooks(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A turn's end that says all of it is over hides no approval of a subagent's that still
+// waits: the next look shows it again, however old it is. agy isn't known to send one then.
+func TestATurnsEndHidesNoApproval(t *testing.T) {
+	inNodesWorld(t, func(t *testing.T, w *world) {
+		w.agy(100).holds(convA)
+		w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+		w.summary(convA, row{status: summaryRunning, busy: true})
+		w.steps(convB, at(w.now, 0, stepSystem, statusDone), at(w.now, 1, stepTool, statusWaiting, 1, 2, 9).calls("run_command"))
+		w.summary(convB, row{parent: convA, status: summaryRunning})
+		n := w.onNode(true)
+		w.wait(time.Minute)
+		if got := w.shown(n); got != saysApproval {
+			t.Fatalf("once it asks: %q", got)
+		}
+		w.hook(n, 100, HookStop, payloadOf(convA, convA, `"fullyIdle":true`))
+		w.wait(2 * time.Second)
+		w.always(n, "after the turn's end", saysApproval)
+	})
+}
+
+// With attn's plugin in agy and nothing coming from it, an agent goes by its steps: an
+// approval stays on the board, and so does what it does after it.
+func TestAPluginThatSendsNothing(t *testing.T) {
+	inNodesWorld(t, func(t *testing.T, w *world) {
+		files, err := PluginFiles(testAttn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.plugin(string(files[hooksFile]))
+		w.agy(100).holds(convA)
+		w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+		w.summary(convA, row{})
+		n := w.onNode(true)
+		w.wait(time.Minute)
+		began := w.now
+		w.steps(convA, at(began, 2, stepPrompt, statusDone), at(began, 3, stepReply, statusGenerating))
+		w.summary(convA, row{status: summaryRunning, busy: true})
+		w.wait(5 * time.Second)
+		w.steps(convA, at(began, 2, stepPrompt, statusDone), at(w.now, 3, stepTool, statusWaiting).calls("run_command"))
+		w.wait(10 * time.Minute)
+		w.always(n, "an approval nothing told of", saysApproval)
+		if h := n.Snapshot().Health.Harness(ID).Hooks; !h.Installed || h.Quiet != 1 {
+			t.Errorf("hooks %+v, want them installed, and one agent's quiet", h)
+		}
+		w.steps(convA, at(began, 2, stepPrompt, statusDone), at(w.now, 3, stepTool, statusDone), at(w.now, 4, stepReply, statusGenerating))
+		w.wait(2 * time.Second)
+		w.always(n, "once answered", saysBusy)
+	})
+}
+
+// An event that no agy of the board ran is counted only where its session is on the
+// board: agy -p, and one in agy's shared server, have no agent there by design.
+func TestEventsOfNoAgent(t *testing.T) {
+	inNodesWorld(t, func(t *testing.T, w *world) {
+		w.agy(100).holds(convA)
+		w.steps(convA, at(w.now, 0, stepPrompt, statusDone))
+		w.summary(convA, row{status: summaryRunning, busy: true})
+		n := w.onNode(true)
+		for _, conversation := range []string{convA, convB} {
+			e, _ := ReadHook(HookStop, []byte(payloadOf(conversation, conversation, `"fullyIdle":true`)))
+			e.At, e.Ancestry = w.now, []string{"pid:1:1"}
+			n.Ingest(e)
+		}
+		w.wait(time.Minute)
+		if h := n.Snapshot().Health.Harness(ID).Hooks; h.Events != 2 || h.Unmatched != (model.UnmatchedHooks{NoProcess: 1}) {
+			t.Errorf("%+v, want one of the two lost, for its process", h)
+		}
+		w.always(n, "after them", saysBusy)
+	})
 }
 
 // With no hook heard, an agent whose turn is over is at work for as long as a

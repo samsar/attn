@@ -43,6 +43,9 @@ const (
 	// unknownHome is unknownWindow where each such window is in a home that isn't known to
 	// be this one: attn doesn't see what a first prompt opens there.
 	unknownHome = mayWait + "another agy may be on this conversation, one with a home of its own (--gemini_dir): close it"
+	// unknownLast is unknownSecond where every such other has only just been told to go on
+	// with its last conversation (-c), and what p does isn't as it was (asBefore).
+	unknownLast = mayWait + "an agy started with -c is about to open its last conversation, which may be this one"
 	// unknownUnheld is an agy without the lock of its conversation, which agy gives
 	// only the first to open it.
 	unknownUnheld = mayWait + "it doesn't hold its conversation, as when another agy has it open"

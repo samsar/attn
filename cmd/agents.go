@@ -205,7 +205,7 @@ func printArchived(w io.Writer, v model.Archived, s model.Status, now time.Time,
 		}
 		fmt.Fprint(w, row)
 		if said, ok := v.Said[a.ID]; ok {
-			fmt.Fprintf(w, "    %s: %s\n", said.Who(), markWords(said, bold))
+			fmt.Fprintf(w, "    %s: %s\n", said.Who(a.Harness), markWords(said, bold))
 		}
 	}
 	if v.Note != "" {

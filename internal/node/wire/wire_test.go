@@ -294,7 +294,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 		awaitState(t, l.remote, model.HostConnected)
 		for _, want := range []error{
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
-			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrNotBegun, node.ErrHeld, node.ErrMaybeTyped, node.ErrNoEnv,
+			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrNotBegun, node.ErrHeld, node.ErrMaybeTyped, node.ErrNoEnter, node.ErrLeft, node.ErrNoEnv,
 			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
 			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation, node.ErrNotSearched,
 		} {
@@ -971,17 +971,17 @@ func TestAHostsQueuesCross(t *testing.T) {
 			}}}
 		}
 		h := hello(n)
-		h.Info.Harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "codex", Capabilities: []string{model.CapQueue}}}
+		h.Info.Harnesses = []node.HarnessInfo{{ID: "claude"}, {ID: "codex", Capabilities: []string{model.CapReply, model.CapQueue}}}
 		l := serve(t, n, h)
 		awaitState(t, l.remote, model.HostConnected)
 		got, _ := l.remote.Shown()
-		if !got.Answering || !slices.Equal(got.Queues, []string{"codex"}) || !maps.Equal(got.Unhooked, map[string]model.Hooks{"codex": {Waiting: "trust them"}}) || !slices.Equal(got.Hooked, []string{"claude"}) {
+		if !got.Answering || !slices.Equal(got.Queues, []string{"codex"}) || !slices.Equal(got.Replying, []string{"codex"}) || !maps.Equal(got.Unhooked, map[string]model.Hooks{"codex": {Waiting: "trust them"}}) || !slices.Equal(got.Hooked, []string{"claude"}) {
 			t.Errorf("shown %+v", got)
 		}
 		l.failDials(errors.New("no route to box"))
 		l.drop()
 		awaitState(t, l.remote, model.HostOffline)
-		if got, _ := l.remote.Shown(); got.Answering || got.Queues != nil || got.Unhooked != nil {
+		if got, _ := l.remote.Shown(); got.Answering || got.Queues != nil || got.Replying != nil || got.Unhooked != nil {
 			t.Errorf("offline, shown %+v", got)
 		}
 	})

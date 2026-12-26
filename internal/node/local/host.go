@@ -42,6 +42,8 @@ type Runtime interface {
 	List(ctx context.Context) (tmux.Listing, error)
 	Clients(ctx context.Context) ([]tmux.Viewer, error)
 	Send(ctx context.Context, id, text string) error
+	SendGuarded(ctx context.Context, id, text string, look func(ctx context.Context, pasted bool) error) error
+	Took(ctx context.Context, id string) error
 	Respawn(ctx context.Context, spec tmux.Spec) (tmux.Host, error)
 	Kill(ctx context.Context, id string) error
 	Ending(ctx context.Context, id string) (tmux.Ending, error)
@@ -167,24 +169,48 @@ func (n *Node) runSpec(spec node.RunSpec) (_ tmux.Spec, says string, _ error) {
 // showing it, and waits for the new process to show. One that quits on ctrl+c
 // (harness.Quits) is had to quit first, as Stop has a run. A run the runtime
 // doesn't host, or whose process is another, is node.ErrNoRun and ends
-// nothing.
+// nothing, as does one its harness says can't start now (harness.Replaces).
 func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started, error) {
-	if n.runtime == nil {
-		return node.Started{}, fmt.Errorf("%w: this node has no runtime", node.ErrCantStart)
-	}
-	pid, start, ok := node.ParseProcessKey(spec.Replace)
-	if !ok {
-		return node.Started{}, fmt.Errorf("%w: %q names no process", node.ErrNoRun, spec.Replace)
-	}
-	var err error
-	if spec.RunSpec, err = n.inPlace(ctx, spec.RunSpec); err != nil {
-		return node.Started{}, err
-	}
-	run, _, err := n.runSpec(spec.RunSpec) // the card of one restarted says that
+	restart, err := n.ReadyRestart(ctx, spec)
 	if err != nil {
 		return node.Started{}, err
 	}
+	return restart(ctx)
+}
+
+// ReadyRestart has the harness launch spec, which can read a file for it, and say
+// whether it can start now.
+func (n *Node) ReadyRestart(ctx context.Context, spec node.RestartSpec) (func(context.Context) (node.Started, error), error) {
+	if n.runtime == nil {
+		return nil, fmt.Errorf("%w: this node has no runtime", node.ErrCantStart)
+	}
+	pid, start, ok := node.ParseProcessKey(spec.Replace)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q names no process", node.ErrNoRun, spec.Replace)
+	}
+	var err error
+	if spec.RunSpec, err = n.inPlace(ctx, spec.RunSpec); err != nil {
+		return nil, err
+	}
+	run, says, err := n.runSpec(spec.RunSpec)
+	if err != nil {
+		return nil, err
+	}
+	if r, ok := part[harness.Replaces](n, spec.Harness); ok {
+		if err := r.Replace(ctx, spec.RunSpec, pid); err != nil {
+			return nil, err
+		}
+	}
 	run.Replaces = tmux.Process{PID: pid, Start: start}
+	return func(ctx context.Context) (node.Started, error) { return n.replace(ctx, spec, run, says) }, nil
+}
+
+// replace is Restart once it is ready: run replaces the process it names.
+func (n *Node) replace(ctx context.Context, spec node.RestartSpec, run tmux.Spec, says string) (node.Started, error) {
+	pid, start := run.Replaces.PID, run.Replaces.Start
+	if !run.Quits { // one that does is told of as it is hung up
+		n.tellEnds(ctx, spec.ID, pid)
+	}
 	host, err := n.runtime.Respawn(ctx, run)
 	switch {
 	case errors.Is(err, tmux.ErrNotInstalled), errors.Is(err, tmux.ErrTooOld):
@@ -220,14 +246,18 @@ func (n *Node) Restart(ctx context.Context, spec node.RestartSpec) (node.Started
 			return started, fmt.Errorf("%w: pid %d", node.ErrNotExited, pid)
 		}
 	}
+	if err == nil {
+		started.Says = says
+	}
 	return started, err
 }
 
 // Send gives reply to a hosted run: on its harness's queue where it keeps one
-// (enqueue), else typed at its prompt (tmux.Server.Send), mapping the runtime's
-// refusals to the node contract's errors. A run the last observation didn't see
-// is refused where it could be of a harness with a queue: typed there, the text
-// could answer a dialog.
+// (enqueue), else typed at its prompt (tmux.Server.Send), between two looks where
+// the harness needs them (sendGuarded), mapping the runtime's refusals to the node
+// contract's errors. A run the last observation didn't see is refused where it
+// could be of a harness with a queue or one that needs looks: typed there, the
+// text could answer a dialog.
 func (n *Node) Send(ctx context.Context, run string, reply node.Reply) error {
 	if n.runtime == nil {
 		return fmt.Errorf("%w: this node has no runtime", node.ErrNoRun)
@@ -236,17 +266,28 @@ func (n *Node) Send(ctx context.Context, run string, reply node.Reply) error {
 		if h, ok := part[harness.Queues](n, r.Harness); ok {
 			return n.enqueue(ctx, h, r, reply)
 		}
-	} else if n.queues() {
+		if h, ok := part[harness.Guards](n, r.Harness); ok {
+			return sendError(n.sendGuarded(ctx, h, r, reply.Text))
+		}
+	} else if n.answersDialogs() {
 		return fmt.Errorf("%w: attn didn't see %s at its last look", node.ErrNoRun, run)
 	}
-	err := n.runtime.Send(ctx, run, reply.Text)
+	return sendError(n.runtime.Send(ctx, run, reply.Text))
+}
+
+// sendError is err, the runtime's, as the node contract has it.
+func sendError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, tmux.ErrNoEnter): // whatever else it wraps
+		return fmt.Errorf("%w: %w", node.ErrNoEnter, err)
 	case errors.Is(err, tmux.ErrNoServer), errors.Is(err, tmux.ErrNoSession):
 		return fmt.Errorf("%w: %w", node.ErrNoRun, err)
 	case errors.Is(err, tmux.ErrAttached):
 		return fmt.Errorf("%w: %w", node.ErrAttached, err)
+	case errors.Is(err, tmux.ErrLeft):
+		return fmt.Errorf("%w: %w", node.ErrLeft, err)
 	case errors.Is(err, tmux.ErrNotReady):
 		return fmt.Errorf("%w: %w", node.ErrNotReady, err)
 	case errors.Is(err, tmux.ErrMaybeTyped):
@@ -255,11 +296,13 @@ func (n *Node) Send(ctx context.Context, run string, reply node.Reply) error {
 	return err
 }
 
-// queues reports whether any harness of the node's keeps a queue.
-func (n *Node) queues() bool {
+// answersDialogs reports whether a reply typed at a run whose harness isn't known
+// could answer a dialog there: a harness of the node's keeps a queue, or needs looks.
+func (n *Node) answersDialogs() bool {
 	return slices.ContainsFunc(n.watches, func(w *watch) bool {
-		_, ok := w.h.(harness.Queues)
-		return ok
+		_, queues := w.h.(harness.Queues)
+		_, guards := w.h.(harness.Guards)
+		return queues || guards
 	})
 }
 
@@ -394,6 +437,7 @@ func parseServerName(name string) (pid int, started int64, ok bool) {
 var (
 	_ node.Carrier   = (*Node)(nil)
 	_ node.Looker    = (*Node)(nil)
+	_ node.Readier   = (*Node)(nil)
 	_ node.Terminals = (*Node)(nil)
 )
 

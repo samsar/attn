@@ -238,6 +238,26 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		s.opts.State.RestartFailed(step.Op.ID, why, s.opts.Now())
 		return
 	}
+	spec := node.RestartSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session, Replace: step.Replace}
+	if afresh {
+		spec.Resume, spec.Begin = "", res.Session
+	}
+	restart := func(ctx context.Context) (node.Started, error) { return s.opts.Node.Restart(ctx, spec) }
+	if r, ok := s.opts.Node.(node.Readier); ok && step.Desk == nil { // a desk's recipe is written last
+		readying, cancel := context.WithTimeout(ctx, restartWait)
+		ready, err := r.ReadyRestart(readying, spec)
+		cancel()
+		switch {
+		case cutShort(ctx):
+			return
+		case err != nil:
+			s.opts.State.RestartFailed(step.Op.ID, restartFailure(err, res, false, spec.RunSpec), s.opts.Now())
+			return
+		}
+		restart = ready
+	}
+	// Nothing that can take a while comes after this look, or a turn begun meanwhile
+	// would end with the Claude.
 	if !s.seenAnew(ctx, step.Op.ID, res.Harness) {
 		return
 	}
@@ -246,15 +266,11 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 		// one read a look before.
 		s.readDeskKey(ctx)
 	}
-	res, replace, ok := s.opts.State.BeginStart(step.Op.ID, s.opts.Now())
+	res, _, ok := s.opts.State.BeginStart(step.Op.ID, s.opts.Now()) // replacing step.Replace still
 	if !ok {
 		return
 	}
 	s.hub.publish(s.opts.State.Seq())
-	spec := node.RestartSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session, Replace: replace}
-	if afresh {
-		spec.Resume, spec.Begin = "", res.Session
-	}
 	var before chief.StartRecord
 	if step.Desk != nil {
 		// Write the desk's current recipe, configuration and started.json only once
@@ -273,7 +289,10 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 	}
 	starting, cancel := context.WithTimeout(ctx, restartWait)
 	defer cancel()
-	_, err := s.opts.Node.Restart(starting, spec)
+	started, err := restart(starting)
+	if started.Says != "" {
+		s.opts.State.RestartSays(step.Op.ID, started.Says, s.opts.Now())
+	}
 	// Judge once what the node saw is recorded: a run that ended while its
 	// hung-up Claude runs on fails the restart once that Claude ends.
 	defer signal(s.judgeSoon)
@@ -330,6 +349,10 @@ func restartFailure(err error, res state.Resume, desk bool, spec node.RunSpec) s
 		return state.Reason{Cause: causeNoRun, Text: "attn's tmux no longer ran its " + harness.Word + " as attn went to restart it, so nothing was ended: " + firstLine(err.Error())}
 	case errors.Is(err, node.ErrInUse):
 		return inUse(err, "restart")
+	case errors.Is(err, node.ErrMayBeInUse):
+		return state.Reason{Cause: causeMayBeInUse, Text: firstLine(err.Error()) + "; try again in a moment"}
+	case errors.Is(err, node.ErrNoConversation):
+		return state.Reason{Cause: state.CauseNoConversation, Text: firstLine(err.Error())}
 	case errors.Is(err, node.ErrCantStart):
 		return state.Reason{Cause: causeCantStart, Text: firstLine(err.Error())}
 	}

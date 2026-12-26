@@ -122,8 +122,8 @@ var hookIntakes = map[string]hookIntake{
 	antigravity.ID: {
 		read: readAntigravityHook, reply: "{}", budget: antigravityBudget,
 		// Its headless copies (agy -p) and its shared server run the same hooks.
-		// Whether agy adopts orphans on Linux isn't known yet: settle it before its
-		// hooks go in on a host.
+		// Whether agy adopts orphans on Linux isn't known: a dead copy's hook would
+		// then count as that of the agent that ran it.
 		ranBy: antigravity.RanBy,
 	},
 }

@@ -169,7 +169,9 @@ func (s *Server) takeMoveSteps(ctx context.Context, g *errgroup.Group) {
 // off when attn can't look at the session anew, which it doesn't do for one that
 // has ended already: that one is only resumed, nothing signalled. It fails,
 // leaving the Claude as is, when the environment is missing, the folder is gone,
-// there is no transcript, or the node couldn't end it. It stays ending while that
+// there is no transcript, its conversation couldn't go on in a new process, or the
+// node couldn't end it. All that it checks comes before its last look at the Claude,
+// or a turn begun meanwhile would end with it. It stays ending while that
 // Claude outlives End's wait, which the poll settles. Otherwise it resumes as
 // recovery does. Cut short by the daemon stopping, it is left for the next daemon.
 func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string, envErr error) {
@@ -188,6 +190,17 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 	case why.Text != "":
 		s.opts.State.MoveFailed(step.Op.ID, why, s.opts.Now())
 		return
+	}
+	if r, ok := s.opts.Node.(node.Readier); ok && !step.Gone {
+		err := r.ReadyEnd(ctx, step.Run)
+		switch {
+		case cutShort(ctx):
+			return
+		case err != nil:
+			why := "attn left its " + model.HarnessWord(step.Resume.Harness) + " as it is: " + firstLine(err.Error())
+			s.opts.State.MoveFailed(step.Op.ID, state.Reason{Cause: state.CauseCantEnd, Text: why}, s.opts.Now())
+			return
+		}
 	}
 	if !step.Gone && !s.seenAnew(ctx, step.Op.ID, step.Resume.Harness) {
 		return
