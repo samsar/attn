@@ -296,6 +296,12 @@ func (a *Adapter) Read(ctx context.Context, q node.TranscriptQuery) (model.Trans
 	return a.read.Read(ctx, q)
 }
 
+// Search finds the records of a thread, or of q.Item, a piece of its work, that
+// hold every word of q.Search.
+func (a *Adapter) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+	return a.read.Search(ctx, q)
+}
+
 // Facts is what a thread says since q.Since.
 func (a *Adapter) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error) {
 	return a.read.Facts(ctx, q)

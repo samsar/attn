@@ -64,7 +64,7 @@ type factWalk struct {
 // take takes in l, and reports whether there is more to look for.
 func (w *factWalk) take(l line) bool {
 	w.passed = w.passed || (!l.at.IsZero() && l.at.Before(w.since))
-	for _, r := range recordsOf(l, w.cwd) {
+	for _, r := range recordsOf(l, w.cwd, false).records {
 		w.record(l, r)
 	}
 	return !w.passed || w.out.Prompt == nil || w.out.Words == nil

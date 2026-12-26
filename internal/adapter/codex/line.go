@@ -247,11 +247,11 @@ type item struct {
 	} `json:"questions"`
 
 	// Commands and edits.
-	Command  []string            `json:"command"`
-	Output   string              `json:"aggregated_output"`
-	ExitCode *int                `json:"exit_code"`
-	Changes  map[string]struct{} `json:"changes"`
-	Stderr   string              `json:"stderr"`
+	Command  []string                   `json:"command"`
+	Output   string                     `json:"aggregated_output"`
+	ExitCode *int                       `json:"exit_code"`
+	Changes  map[string]json.RawMessage `json:"changes"`
+	Stderr   string                     `json:"stderr"`
 
 	// Tools.
 	Server    string          `json:"server"`
@@ -343,6 +343,24 @@ func (s *source) line(start, stop int64) (line, bool, error) {
 	}
 	l, ok := parseLine(b)
 	return l, ok, nil
+}
+
+// ordinal is that of the line [start, stop), 0 for one without; false for a line
+// attn can't read. It decodes the line only where that isn't at its beginning.
+func (s *source) ordinal(start, stop int64) (int64, bool, error) {
+	b, err := s.read(start, min(stop-start, startBytes))
+	if err != nil {
+		return 0, false, err
+	}
+	if m := lineStart.FindSubmatch(b); m != nil {
+		n, err := strconv.ParseInt(string(m[2]), 10, 64)
+		if err != nil {
+			n = 0 // a line without one
+		}
+		return n, true, nil
+	}
+	l, ok, err := s.line(start, stop)
+	return l.ordinal, ok, err
 }
 
 // parseLine decodes one line.

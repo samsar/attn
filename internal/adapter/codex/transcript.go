@@ -43,25 +43,30 @@ const oldFormat = "Codex keeps this conversation in its older format, which attn
 // its commands that went on behind its turn.
 func (r *Reader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transcript, error) {
 	out := model.Transcript{SessionID: q.SessionID, Item: q.Item, Records: []model.Record{}}
-	if q.Before != "" && q.After != "" {
-		return out, fmt.Errorf("%w: before and after both given", node.ErrBadCursor)
-	}
 	var from cursor
-	if given := q.Before + q.After; given != "" {
-		var err error
-		if from, err = parseCursor(given); err != nil {
-			return out, err
-		}
+	var at int64
+	var err error
+	switch given := q.Before + q.After; {
+	case given != "" && (q.At != "" || q.Before != "" && q.After != ""):
+		err = fmt.Errorf("%w: more than one of before, after and at", node.ErrBadCursor)
+	case given != "":
+		from, err = parseCursor(given)
+	case q.At != "":
+		at, err = recordNumber(q.At)
+	}
+	if err != nil {
+		return out, err
 	}
 	limit := q.Limit
 	if limit <= 0 || limit > maxPage {
 		limit = defaultPage
 	}
 	var got window
-	var err error
 	switch {
-	case q.Item != "" && !threadID.MatchString(q.Item):
-		got, err = r.output(ctx, q, from, limit)
+	case isCommand(q.Item):
+		got, err = r.output(ctx, q, from, at, limit)
+	case q.At != "":
+		got, err = r.around(ctx, q, at, limit)
 	case q.After != "":
 		got, err = r.follow(ctx, q, from, limit)
 	default:
@@ -75,15 +80,20 @@ func (r *Reader) Read(ctx context.Context, q node.TranscriptQuery) (model.Transc
 		return out, pathless(err)
 	}
 	out.Records, out.Start, out.End, out.Reset = append(out.Records, got.records...), got.start.String(), got.end.String(), got.reset
+	out.More = got.more
 	return out, nil
 }
 
+// isCommand reports whether item, a piece of a thread's work, is a command, not
+// a subagent.
+func isCommand(item string) bool { return item != "" && !threadID.MatchString(item) }
+
 // window is what a read found: records, oldest first, and the cursors
-// around them.
+// around them; more says that others follow end already.
 type window struct {
-	records    []model.Record
-	start, end cursor
-	reset      bool
+	records     []model.Record
+	start, end  cursor
+	more, reset bool
 }
 
 // opened opens the history q reads; fs.ErrNotExist when it has none, as for
@@ -130,6 +140,35 @@ func (r *Reader) page(ctx context.Context, q node.TranscriptQuery, from cursor, 
 	return h.pageBefore(ctx, at, limit)
 }
 
+// around returns the records of the line named at, with as many before it as
+// after it; the end, reset, when the history has no such line.
+func (r *Reader) around(ctx context.Context, q node.TranscriptQuery, at int64, limit int) (_ window, err error) {
+	h, err := r.opened(q)
+	if err != nil {
+		return window{}, err
+	}
+	defer func() { err = errors.Join(err, h.close()) }()
+	if !h.own().readable() {
+		return h.lastPage(ctx, limit)
+	}
+	p, ok, err := h.after(ctx, at)
+	if err != nil {
+		return window{}, err
+	}
+	if !ok {
+		w, err := h.lastPage(ctx, limit)
+		w.reset = true
+		return w, err
+	}
+	w, err := h.pageBefore(ctx, p, max(limit/2, 1))
+	if err != nil {
+		return window{}, err
+	}
+	then, err := h.pageAfter(ctx, p, max(limit-len(w.records), 1))
+	w.records, w.end, w.more = append(w.records, then.records...), then.end, then.more
+	return w, err
+}
+
 func (h *history) lastPage(ctx context.Context, limit int) (window, error) {
 	end := h.newest()
 	w, err := h.pageBefore(ctx, end, limit)
@@ -139,12 +178,12 @@ func (h *history) lastPage(ctx context.Context, limit int) (window, error) {
 
 func (h *history) pageBefore(ctx context.Context, at place, limit int) (window, error) {
 	if own := h.own(); !own.readable() {
-		return window{records: []model.Record{{ID: "0.0", At: parseTime(own.meta.Began), Kind: model.RecordNotice, Notice: model.NoticeInfo, Text: oldFormat}}}, nil
+		return window{records: []model.Record{oldFormatNotice(own)}}, nil
 	}
 	var byLine [][]model.Record // the last line first
 	count, budget := 0, pageBudget
 	stopped, begun, err := h.back(ctx, at, func(l line) bool {
-		records := recordsOf(l, h.own().meta.Cwd)
+		records := recordsOf(l, h.own().meta.Cwd, false).records
 		byLine = append(byLine, records)
 		count += len(records)
 		budget -= sizeOf(records)
@@ -161,6 +200,12 @@ func (h *history) pageBefore(ctx context.Context, at place, limit int) (window, 
 		w.start = h.cursor(stopped)
 	}
 	return w, nil
+}
+
+// oldFormatNotice is what a transcript shows of a thread that p, its rollout,
+// keeps in the older format.
+func oldFormatNotice(p *part) model.Record {
+	return model.Record{ID: "0.0", At: parseTime(p.meta.Began), Kind: model.RecordNotice, Notice: model.NoticeInfo, Text: oldFormat}
 }
 
 // sizeOf is the text records hold, in bytes.
@@ -218,41 +263,34 @@ func (r *Reader) followOnce(ctx context.Context, q node.TranscriptQuery, from cu
 		return window{}, "", err
 	}
 	defer func() { err = errors.Join(err, h.close()) }()
-	own := h.own()
-	at, err := own.startsLine(from.offset)
+	path = h.own().file.path
+	at, ok, err := h.find(from)
 	if err != nil {
 		return window{}, "", err
 	}
-	if own.file.id != from.rollout || !at || from.offset > own.end {
+	if !ok {
 		w, err := h.lastPage(ctx, limit)
 		w.reset = true
-		return w, own.file.path, err
+		return w, path, err
 	}
-	w, err := h.pageAfter(ctx, from.offset, limit)
-	return w, own.file.path, err
+	w, err := h.pageAfter(ctx, at, limit)
+	return w, path, err
 }
 
-// pageAfter returns the records the thread's own rollout has from offset on.
-func (h *history) pageAfter(ctx context.Context, offset int64, limit int) (window, error) {
-	own, stopped, budget := h.own(), offset, pageBudget
+// pageAfter returns the records from at on: limit of them, or as many as
+// pageBudget and scanBytes allow.
+func (h *history) pageAfter(ctx context.Context, at place, limit int) (window, error) {
+	budget, readable := pageBudget, h.own().readable()
 	var w window
-	err := own.forward(offset, func(start, stop int64) (bool, error) {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		l, ok, err := own.line(start, stop)
-		if err != nil {
-			return false, err
-		}
-		stopped = stop
-		if l.place.offset = start; ok && own.readable() && own.theirs(l) {
-			records := recordsOf(l, own.meta.Cwd)
+	stopped, more, err := h.forward(ctx, at, func(l line) bool {
+		if readable {
+			records := recordsOf(l, h.own().meta.Cwd, false).records
 			w.records = append(w.records, records...)
 			budget -= sizeOf(records)
 		}
-		return len(w.records) < limit && budget > 0 && stop-offset < scanBytes, nil
+		return len(w.records) < limit && budget > 0
 	})
-	w.end = h.cursor(place{offset: stopped})
+	w.end, w.more = h.cursor(stopped), more
 	return w, err
 }
 

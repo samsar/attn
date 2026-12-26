@@ -195,7 +195,7 @@ Esc goes back to what was found, then clears the search, then goes to the board.
 
 A transcript opened from Search, or from Archived where its search found what was said, is searched for those words already, at the message you picked. `n` and `N` go on from it, and Esc goes straight back to what was found.
 
-It reads the transcript, not the index, so it works with `search: off`, for OpenCode's and Antigravity's sessions, and for agents on a host whose attn is as new as this. Codex's transcripts can't be searched yet: attn says so.
+It reads the transcript, not the index, so it works with `search: off`, for OpenCode's, Codex's and Antigravity's sessions, and for agents on a host whose attn is as new as this.
 
 ## The command palette
 

@@ -14,8 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/textutil"
+	"github.com/samsar/attn/internal/words"
 )
 
 // A transcript's records come from the lines Codex writes for its own
@@ -49,9 +51,10 @@ const (
 )
 
 // recordsOf is what l adds to its thread's transcript; cwd is the thread's
-// folder, which paths are shown from.
-func recordsOf(l line, cwd string) []model.Record {
-	out := recorder{line: l}
+// folder, which paths are shown from. For a search, whole, it keeps the texts
+// that the records show the beginnings of.
+func recordsOf(l line, cwd string, whole bool) recorder {
+	out := recorder{line: l, whole: whole}
 	switch l.kind {
 	case typeItem:
 		out.item(l.payload.Item, cwd)
@@ -67,10 +70,10 @@ func recordsOf(l line, cwd string) []model.Record {
 		}
 	case typeAnswer:
 		for _, q := range l.payload.Questions {
-			out.tool(toolQuestion, q.Question, resultOf(q.Answer, false))
+			out.tool(toolQuestion, q.Question, q.Answer, false)
 		}
 	}
-	return out.records
+	return out
 }
 
 // abortedByYou is a turn's reason for ending when you stopped it; the others
@@ -81,23 +84,70 @@ const abortedByYou = "interrupted"
 type recorder struct {
 	line    line
 	records []model.Record
+	// parts are, with whole, the texts that each record shows the beginnings of.
+	whole bool
+	parts [][]words.Part
 }
 
-func (o *recorder) add(r model.Record) {
+func (o *recorder) add(r model.Record, parts ...words.Part) {
 	r.ID, r.At = o.line.id(len(o.records)), o.line.at
-	o.records = append(o.records, r)
+	o.records, o.parts = append(o.records, r), append(o.parts, parts)
 }
 
 func (o *recorder) text(kind model.RecordKind, notice model.NoticeKind, s string) {
-	if text, cut := textutil.Text(s, recordRunes); text != "" {
+	text, cut := textutil.Text(s, recordRunes)
+	switch {
+	case text == "":
+	case cut && o.whole:
+		o.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut}, allOf(s, text))
+	default:
 		o.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut})
 	}
 }
 
+// allOf is text, of which a record shows shown, for a search.
+func allOf(text, shown string) words.Part {
+	text, _ = textutil.Text(text, 0)
+	return words.Part{Text: text, Shown: shown}
+}
+
 func (o *recorder) notice(kind model.NoticeKind, s string) { o.text(model.RecordNotice, kind, s) }
 
-func (o *recorder) tool(name, input string, result model.ToolResult) {
-	o.add(model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: textutil.Clean(name, nameRunes), Input: oneLine(input), Result: &result}})
+// tool adds a call that was given input and gave output. more is what else it was
+// given, which only a search reads.
+func (o *recorder) tool(name, input, output string, failed bool, more ...string) {
+	shown := oneLine(input)
+	var given words.Part
+	if o.whole {
+		given = allOf(strings.Join(append([]string{input}, more...), "\n"), shown)
+	}
+	o.call(name, shown, given, output, failed)
+}
+
+// toolOf adds a call of a tool whose arguments attn doesn't know.
+func (o *recorder) toolOf(name string, args json.RawMessage, output string, failed bool) {
+	field, text := firstArgument(args)
+	shown := ""
+	if text != "" {
+		// Cut within the quotes, so they close.
+		shown = oneLine(fmt.Sprintf("%s=%q", field, textutil.Clean(text, inputRunes/2)))
+	}
+	var given words.Part
+	if o.whole {
+		given = harness.InputPart(args, []string{field}, text, harness.Unquoted(field, shown))
+	}
+	o.call(name, shown, given, output, failed)
+}
+
+func (o *recorder) call(name, shown string, given words.Part, output string, failed bool) {
+	result := resultOf(output, failed)
+	r := model.Record{Kind: model.RecordTool, Tool: &model.ToolCall{Name: textutil.Clean(name, nameRunes), Input: shown, Result: &result}}
+	if !o.whole {
+		o.add(r)
+		return
+	}
+	given.Input = true
+	o.add(r, given, allOf(output, strings.Join(result.Head, "\n")))
 }
 
 // item adds what it, done, shows. Reasoning is never shown, nor is an item
@@ -112,7 +162,7 @@ func (o *recorder) item(it item, cwd string) {
 	case itemPrompt:
 		answers := answersOf(it)
 		for _, a := range answers {
-			o.tool(toolAsyncQuestion, a.Question, resultOf(a.Answer, false))
+			o.tool(toolAsyncQuestion, a.Question, a.Answer, false)
 		}
 		if len(answers) == 0 {
 			o.text(model.RecordPrompt, "", promptOf(it))
@@ -124,31 +174,36 @@ func (o *recorder) item(it item, cwd string) {
 	case itemCompaction:
 		o.notice(model.NoticeCompacted, "Conversation compacted")
 	case itemCommand:
-		o.tool(toolBash, scriptOf(it.Command), resultOf(commandOutput(it), failed))
+		o.tool(toolBash, scriptOf(it.Command), commandOutput(it), failed)
 	case itemEdit:
-		o.tool(toolPatch, strings.Join(pathsOf(it, cwd), ", "), resultOf(cmp.Or(it.Stderr, declined(it)), failed))
+		var changes []string
+		if o.whole {
+			changes = changesOf(it)
+		}
+		o.tool(toolPatch, strings.Join(pathsOf(it, cwd), ", "), cmp.Or(it.Stderr, declined(it)), failed, changes...)
 	case itemMCP:
-		o.tool(it.Server+" - "+it.Tool+" (MCP)", firstArgument(it.Arguments), mcpResult(it))
+		output, failed := mcpResult(it)
+		o.toolOf(it.Server+" - "+it.Tool+" (MCP)", it.Arguments, output, failed)
 	case itemTool:
-		o.tool(it.Tool, firstArgument(it.Arguments), resultOf(cmp.Or(textOf(it.Returned), stringOf(it.Error)), failed))
+		o.toolOf(it.Tool, it.Arguments, cmp.Or(textOf(it.Returned), stringOf(it.Error)), failed)
 	case itemAgents:
-		o.tool(it.Tool, cmp.Or(it.Prompt, nicknames(it)), resultOf(agentStates(it), failed))
+		o.tool(it.Tool, cmp.Or(it.Prompt, nicknames(it)), agentStates(it), failed)
 	case itemAgent:
 		o.notice(model.NoticeTask, "subagent "+cmp.Or(it.AgentPath, it.AgentThread)+" "+it.Kind)
 	case itemSearch:
-		o.tool(toolSearch, it.Query, model.ToolResult{})
+		o.tool(toolSearch, it.Query, "", false)
 	case itemImage:
-		o.tool(toolImage, relative(pathOfURI(it.Path), cwd), model.ToolResult{})
+		o.tool(toolImage, relative(pathOfURI(it.Path), cwd), "", false)
 	case itemMade:
-		o.tool(toolMade, it.Revised, model.ToolResult{Error: failed})
+		o.tool(toolMade, it.Revised, "", failed)
 	case itemReview:
 		o.notice(model.NoticeInfo, strings.TrimSuffix("code review started: "+it.Hint, ": "))
 	case itemExtension:
 		switch it.Kind {
 		case extensionSearch:
-			o.tool(toolSearch, it.Query, model.ToolResult{})
+			o.tool(toolSearch, it.Query, "", false)
 		case extensionMade:
-			o.tool(toolMade, it.RevisedExt, model.ToolResult{Error: failed})
+			o.tool(toolMade, it.RevisedExt, "", failed)
 		}
 	}
 }
@@ -229,13 +284,13 @@ func replyOf(answers []asyncAnswer) reply {
 // added.
 func wordsOf(it item) string {
 	text := textOf(it.Content)
-	words := []string{text}
+	says := []string{text}
 	for _, q := range it.Questions {
 		if !strings.Contains(text, q.Title) {
-			words = append(words, strings.Join(append([]string{q.Title}, q.Options...), "\n- "))
+			says = append(says, strings.Join(append([]string{q.Title}, q.Options...), "\n- "))
 		}
 	}
-	return strings.TrimSpace(strings.Join(words, "\n\n"))
+	return strings.TrimSpace(strings.Join(says, "\n\n"))
 }
 
 // shellFlags are the flags after which a shell takes its script.
@@ -279,6 +334,17 @@ func pathsOf(it item, cwd string) []string {
 	return paths
 }
 
+// changesOf is what an edit wrote, by file: each text of a change but its type.
+func changesOf(it item) []string {
+	var texts []string
+	for _, path := range slices.Sorted(maps.Keys(it.Changes)) {
+		if p := harness.InputPart(it.Changes[path], []string{"type"}, "", ""); p.Text != "" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return texts
+}
+
 func relative(path, cwd string) string {
 	if rel, err := filepath.Rel(cwd, path); cwd != "" && err == nil && filepath.IsLocal(rel) {
 		return rel
@@ -295,7 +361,7 @@ func pathOfURI(s string) string {
 }
 
 // mcpResult is what an MCP tool returned: its text, or its error.
-func mcpResult(it item) model.ToolResult {
+func mcpResult(it item) (text string, failed bool) {
 	var returned struct {
 		Content []content `json:"content"`
 		IsError bool      `json:"isError"`
@@ -304,12 +370,12 @@ func mcpResult(it item) model.ToolResult {
 		Message string `json:"message"`
 	}
 	if len(it.Error) > 0 && decode(it.Error, &refused) && refused.Message != "" {
-		return resultOf(refused.Message, true)
+		return refused.Message, true
 	}
 	if len(it.Result) > 0 && !decode(it.Result, &returned) {
 		returned.Content = nil
 	}
-	return resultOf(textOf(returned.Content), returned.IsError || it.Status == statusFailed)
+	return textOf(returned.Content), returned.IsError || it.Status == statusFailed
 }
 
 func nicknames(it item) string {
@@ -329,10 +395,10 @@ func agentStates(it item) string {
 	}
 	var lines []string
 	for _, thread := range slices.Sorted(maps.Keys(it.States)) {
-		state, words := agentState(it.States[thread])
+		state, said := agentState(it.States[thread])
 		lines = append(lines, cmp.Or(names[thread], thread)+": "+strings.ReplaceAll(state, "_", " "))
-		if words != "" {
-			lines = append(lines, words)
+		if said != "" {
+			lines = append(lines, said)
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -340,14 +406,14 @@ func agentStates(it item) string {
 
 // agentState reads a subagent's state: a word, or an object whose one key
 // is, with the subagent's last message or its error.
-func agentState(raw json.RawMessage) (state, words string) {
+func agentState(raw json.RawMessage) (state, said string) {
 	if state = stringOf(raw); state != "" {
 		return state, ""
 	}
 	var ended map[string]string
 	if decode(raw, &ended) {
-		for state, words = range ended {
-			return state, words
+		for state, said = range ended {
+			return state, said
 		}
 	}
 	return "unknown", ""
@@ -362,28 +428,27 @@ func stringOf(raw json.RawMessage) string {
 	return s
 }
 
-// firstArgument is the first text argument of a call, as name="value": an
-// unknown tool's value says little without its name.
-func firstArgument(args []byte) string {
+// firstArgument is the first text argument of a call and its name: an unknown
+// tool's value says little without it.
+func firstArgument(args []byte) (name, text string) {
 	in := json.NewDecoder(bytes.NewReader(args))
 	if open, err := in.Token(); err != nil || open != json.Delim('{') {
-		return ""
+		return "", ""
 	}
 	for in.More() {
-		name, err := in.Token()
+		token, err := in.Token()
 		if err != nil {
-			return ""
+			return "", ""
 		}
 		var value json.RawMessage
 		if in.Decode(&value) != nil {
-			return ""
+			return "", ""
 		}
 		if s := stringOf(value); strings.TrimSpace(s) != "" {
-			// Cut within the quotes, so they always close.
-			return fmt.Sprintf("%v=%q", name, textutil.Clean(s, inputRunes/2))
+			return fmt.Sprint(token), s
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // oneLine is s on one line, as a call's input is shown: its first, with

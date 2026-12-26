@@ -101,10 +101,15 @@ func (h *history) own() *part { return h.parts[0] }
 
 // reach opens parts until there is an i-th, reporting whether there is. A
 // parent that can't be opened cuts the history there: what the thread says
-// itself is still readable.
+// itself is still readable. So does a part whose own beginning can't be read,
+// or its parent would seem to come right before the rest of it.
 func (h *history) reach(i int) bool {
 	for len(h.parts) <= i {
 		last := h.parts[len(h.parts)-1]
+		if last.base > 0 {
+			h.cut = true
+			return false
+		}
 		base := last.meta.Base
 		if base == nil || last.meta.OwnFrom > 0 || h.cut {
 			return false
@@ -125,9 +130,24 @@ func (h *history) reach(i int) bool {
 		// checked, spares reading what the parent wrote since.
 		if at, err := p.startsLine(base.Offset); err == nil && at && base.Offset > 0 {
 			p.end = min(p.end, base.Offset)
+		} else if end, ok, err := p.endBefore(p.beyond); err == nil && ok {
+			p.end = end
 		}
 	}
 	return true
+}
+
+// endBefore is where the last line with an ordinal below beyond ends; false when
+// none is known to have one.
+func (p *part) endBefore(beyond int64) (end int64, found bool, err error) {
+	err = p.back(p.end, func(start, stop int64) (bool, error) {
+		n, ok, err := p.ordinal(start, stop)
+		if found = ok && n > 0 && n < beyond; found {
+			end = stop
+		}
+		return !found, err
+	})
+	return end, found, err
 }
 
 // missedOwn reports whether a read that ended as back says left out some of
@@ -196,6 +216,79 @@ func (h *history) back(ctx context.Context, from place, visit func(line) bool) (
 	}
 }
 
+// forward visits the lines attn reads from from on, the first first, through the
+// rollouts the thread went on in, until visit says to stop, scanBytes are read,
+// or, with nothing left after stopped, more is false. Its parts are reached.
+func (h *history) forward(ctx context.Context, from place, visit func(line) bool) (stopped place, more bool, err error) {
+	stopped = from
+	left := int64(scanBytes)
+	for {
+		p, on := h.parts[stopped.part], true
+		err := p.forward(stopped.offset, func(start, stop int64) (bool, error) {
+			if err := ctx.Err(); err != nil || stop > p.end {
+				return false, err
+			}
+			l, ok, err := p.line(start, stop)
+			if err != nil {
+				return false, err
+			}
+			stopped.offset, left = stop, left-(stop-start)
+			// Past base the first line held may have lost its beginning.
+			if whole := start > p.base || p.base == 0; ok && whole && p.theirs(l) {
+				l.place, l.inherited = place{stopped.part, start}, p.file.thread != h.own().file.thread
+				on = visit(l)
+			}
+			on = on && left > 0
+			return on, nil
+		})
+		switch {
+		case err != nil:
+			return stopped, false, err
+		case !on:
+			return stopped, stopped.part > 0 || stopped.offset < p.end, nil
+		case stopped.part == 0:
+			return stopped, false, nil
+		}
+		next := stopped.part - 1
+		stopped = place{next, h.parts[next].base}
+	}
+}
+
+// begin is the place where the history begins, as far back as it can be read.
+func (h *history) begin() place {
+	last := 0
+	for h.reach(last + 1) {
+		last++
+	}
+	return place{last, h.parts[last].base}
+}
+
+// after is the place after the line whose records' ids begin with number; false
+// when there is none.
+func (h *history) after(ctx context.Context, number int64) (at place, found bool, err error) {
+	for i := 0; !found && h.reach(i); i++ {
+		p := h.parts[i]
+		err := p.back(p.end, func(start, stop int64) (bool, error) {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			ordinal, ok, err := p.ordinal(start, stop)
+			if err != nil || !ok {
+				return true, err
+			}
+			l := line{place: place{i, start}, ordinal: ordinal}
+			if l.number() == number && p.theirs(l) {
+				at, found = place{i, stop}, true
+			}
+			return l.number() > number, nil
+		})
+		if err != nil {
+			return place{}, false, err
+		}
+	}
+	return at, found, nil
+}
+
 // cursor names p to a client: its rollout's id and the offset. Rollouts are
 // only appended to, so it holds as long as they do.
 func (h *history) cursor(p place) cursor {
@@ -238,8 +331,22 @@ func (h *history) find(c cursor) (place, bool, error) {
 	return place{}, false, nil
 }
 
-// id names the n-th record of l in its transcript: by its ordinal, which a
-// fork's go on from its parent's, or without one by its place.
+// id names the n-th record of l in its transcript.
 func (l line) id(n int) string {
-	return strconv.FormatInt(cmp.Or(l.ordinal, l.place.offset), 10) + "." + strconv.Itoa(n)
+	return strconv.FormatInt(l.number(), 10) + "." + strconv.Itoa(n)
+}
+
+// number is what l's records are named by: its ordinal, which a fork's go on from
+// its parent's, or without one its place.
+func (l line) number() int64 { return cmp.Or(l.ordinal, l.place.offset) }
+
+// recordNumber is the number in a record's id.
+func recordNumber(id string) (int64, error) {
+	number, nth, ok := strings.Cut(id, ".")
+	n, err := strconv.ParseInt(number, 10, 64)
+	_, nerr := strconv.ParseUint(nth, 10, 32)
+	if !ok || err != nil || nerr != nil || n < 0 {
+		return 0, fmt.Errorf("%w: %q is no record's id", node.ErrBadCursor, id)
+	}
+	return n, nil
 }

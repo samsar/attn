@@ -959,6 +959,33 @@ func TestCodexView(t *testing.T) {
 	if _, got := read(model.TranscriptQuery{}); !strings.HasPrefix(got, said) || !strings.HasSuffix(got, "prompt: e2e go another way") {
 		t.Errorf("the fork's transcript:\n%s", got)
 	}
+	for _, tt := range []struct{ agent, item, search, want string }{
+		{parent.ID, "", "own task", "prompt: e2e own task"},
+		{parent.ID, "", "coffee tea", "text: e2e tea or coffee\nrequest_user_input_async(e2e tea or coffee) = e2e tea"},
+		{parent.ID, "", "another way", ""}, // its fork's
+		{parent.ID, codexThread(4), "look", "prompt: e2e look"},
+		{parent.ID, "exec-e2e", "two", "output: e2e two"},
+		{forked.ID, "", "own task", "prompt: e2e own task"},
+		{forked.ID, "", "another way", "prompt: e2e go another way"},
+	} {
+		m, err := client.New(c.attnHome.Socket()).Matches(t.Context(), tt.agent, model.MatchQuery{Search: tt.search, Item: tt.item})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, match := range m.Matches {
+			a.ID = tt.agent
+			tr, got := read(model.TranscriptQuery{Item: tt.item, At: match.Record})
+			i := slices.IndexFunc(tr.Records, func(r model.Record) bool { return r.ID == match.Record })
+			if i < 0 {
+				t.Fatalf("%q: the transcript opened at %s doesn't have it", tt.search, match.Record)
+			}
+			found = append(found, strings.Split(got, "\n")[i])
+		}
+		if strings.Join(found, "\n") != tt.want || m.End == "" || m.Missing {
+			t.Errorf("a search for %q in %q finds %q, want %q", tt.search, tt.item, found, tt.want)
+		}
+	}
 	a = parent
 
 	// Codex compresses a rollout nothing holds; attn reads it all the same.
