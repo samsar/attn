@@ -198,6 +198,9 @@ type view struct {
 	// left is when a TUI that may have shown a run's thread was last found
 	// gone.
 	left map[string]time.Time
+	// detached records the disappearance of a known TUI, by run key. The
+	// daemon keeps an idle thread open for about a minute after that.
+	detached map[string]time.Time
 	// skipped counts what couldn't be read and was never seen before.
 	skipped int
 	// unseen: what a process runs couldn't be told, and never was.
@@ -263,6 +266,7 @@ func (a *Adapter) look(ctx context.Context, was view, heard told) (view, error) 
 	now.sightOpenings(was)
 	now.partings(was)
 	now.shown = now.place()
+	now.trackDetached(was)
 	for thread := range heard.asked {
 		if ended := now.cards[thread].status.Turn.Ended; !ended.IsZero() {
 			now.stopped[thread] = ended
@@ -305,6 +309,9 @@ func (a *Adapter) processes(ctx context.Context, now *view, was view) error {
 			a.cfg.Log.Debug("a Codex process couldn't be read", "pid", found.PID, "err", err)
 			now.skipped++
 			now.unseen = true
+		}
+		if platform.TestAgent(argv) {
+			return true
 		}
 		argvs[found.PID] = argv
 		return err != nil
@@ -798,7 +805,13 @@ func (v *view) shownBy(p process, last sighting) (heldThread, bool) {
 func (v view) observation() harness.Observation {
 	obs := harness.Observation{Path: v.path, Skipped: v.skipped, Unseen: v.unseen, Exits: v.exits, Stopped: v.stopped, Due: v.due}
 	for _, key := range slices.Sorted(maps.Keys(v.runs)) {
-		obs.Runs = append(obs.Runs, v.runOf(key))
+		r := v.runOf(key)
+		if since, ok := v.detached[key]; ok && v.at.Sub(since) >= agreeAfter && !v.unseen && v.skipped == 0 && !r.Unsure &&
+			r.Activity == model.ActivityNeedsYou && r.Because == model.BecauseTurnDone && !r.Work.Any() {
+			obs.Exits[key] = model.ExitOnPurpose
+			continue
+		}
+		obs.Runs = append(obs.Runs, r)
 	}
 	for _, key := range slices.Sorted(maps.Keys(v.openings)) {
 		obs.Runs = append(obs.Runs, v.openings[key].by.opening())

@@ -466,7 +466,7 @@ attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
-node answers, it adds the host to config.yaml and restarts the daemon.
+node answers, it adds the host to config.yaml and the running daemon.
 It asks to put attn's hooks in Claude's settings there, and attn's
 plugin in OpenCode and Antigravity and its hooks in Codex where each is
 there and on in config.yaml here, so each agent's turn reaches the board
@@ -484,7 +484,7 @@ machine that exists. Over an ssh host config.yaml names, it moves the host
 onto the provider, keeping its ssh: and its node: it checks the machine
 runs and is the one ssh: reaches (ssh -G, connecting nowhere; --force
 skips that), keeps config.yaml as it was in config.yaml.before-provider
-(once), restarts the daemon, and checks the host's node is the same, else
+(once), reconnects that host, and checks its node is the same, else
 puts config.yaml back. attn host add <name> ssh <destination>, its kept
 ssh:, puts it back. A new name puts attn on the machine as above, through
 the provider's way in.
@@ -510,7 +510,7 @@ attn host destroy <name> [flags]
 
 ```text
 Destroy a provider host's machine with its provider (exe: rm it), take
-the host out of config.yaml and restart the daemon: everything on the
+the host out of config.yaml and close its connection. Everything on the
 machine goes, transcripts included, and its agents end. It asks first
 (--yes answers yes). It refuses while agents attn started run there
 (--end ends them first) and for a machine attn didn't make, such as one
@@ -540,7 +540,7 @@ attn host forget <name> [flags]
 Confirm a provider host's machine gone, once attn host list shows it
 missing (its provider has listed it no more for ten minutes and more):
 its agents end, dropped, their notes saying the machine is gone, and the
-host leaves config.yaml, the daemon restarted. attn ends no process
+host leaves config.yaml and the daemon releases it. attn ends no process
 there, as it can't reach the machine. It asks first (--yes answers yes).
 ```
 
@@ -728,7 +728,7 @@ Take attn off an ssh host and the host off this Mac: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
 settings there come out, as do its plugin in OpenCode and Antigravity and
 its hooks in Codex, ~/.attn there is removed, and the host leaves
-config.yaml, attn's ssh master for it closed and the daemon restarted.
+config.yaml. The daemon releases that host and closes its ssh connection.
 Each harness's own files there stay, and any agent in a terminal of yours
 there runs on. It refuses while attn's tmux there holds a session, but
 waits for one of an agent that attn is ending, 15 seconds at most. It asks
@@ -741,8 +741,9 @@ put nothing there. Run again, it finishes a removal cut off.
 Flags:
 
 ```text
-      --forget   take it off this Mac alone, leaving what attn put there
-      --yes      remove it without asking
+      --forget       take it off this Mac alone, leaving what attn put there
+      --ssh string   only remove the host if it still has this SSH destination
+      --yes          remove it without asking
 ```
 
 ## attn host signin

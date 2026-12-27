@@ -8,9 +8,11 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -78,18 +80,21 @@ type WatchOptions struct {
 type Watcher struct {
 	o         WatchOptions
 	providers []*watched
+	mu        sync.Mutex // protects byHost and pending edits during a list
 	byHost    map[string]*watched
 }
 
 // watched is one provider as the watcher lists it: its calls, the hosts
 // it holds, and what asks for a list now.
 type watched struct {
-	name  string
-	calls *Calls
-	hosts []binding
-	names []string // the hosts' names, as bound
-	looks chan string
-	left  chan struct{}
+	name    string
+	calls   *Calls
+	hosts   []binding
+	names   []string          // the hosts' names, as bound
+	pending map[string]string // host to machine, empty removes the binding
+	edited  chan struct{}
+	looks   chan string
+	left    chan struct{}
 	// holds is false once the provider's Info says a dial doesn't wake its
 	// machines; until then a failing provider's hosts are held.
 	holds atomic.Bool
@@ -108,7 +113,7 @@ func (s *Set) Watcher(o WatchOptions) *Watcher {
 	w := &Watcher{o: o, byHost: map[string]*watched{}}
 	byName := map[string]*watched{}
 	for _, c := range s.BuiltIn() {
-		p := &watched{name: c.Name(), calls: c, looks: make(chan string, 1), left: make(chan struct{}, 1)}
+		p := &watched{pending: map[string]string{}, edited: make(chan struct{}, 1), name: c.Name(), calls: c, looks: make(chan string, 1), left: make(chan struct{}, 1)}
 		p.holds.Store(true)
 		byName[p.name] = p
 		w.providers = append(w.providers, p)
@@ -128,15 +133,73 @@ func jitter(d time.Duration) time.Duration {
 	return d - d/5 + rand.N(2*d/5+1) //nolint:gosec // G404: a wait's jitter, not a secret
 }
 
+func (w *Watcher) watching(host string) *watched {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.byHost[host]
+}
+
+// Bind changes a single host without waiting for provider I/O. A host
+// with just a name releases its machine. Ignore any result still in
+// flight for the old binding, including a move within the same provider.
+func (w *Watcher) Bind(h config.Host) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if old := w.byHost[h.Name]; old != nil {
+		old.queue(h.Name, "")
+		delete(w.byHost, h.Name)
+	}
+	w.o.Machines.forget(h.Name)
+	for _, p := range w.providers {
+		if p.name == h.Provider {
+			w.byHost[h.Name] = p
+			p.queue(h.Name, h.Machine)
+			break
+		}
+	}
+}
+
+func (p *watched) queue(host, machine string) {
+	p.pending[host] = machine
+	select {
+	case p.edited <- struct{}{}:
+	default:
+	}
+}
+
+// apply runs on the provider's own goroutine, between lists.
+func (w *Watcher) apply(p *watched, r *round) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for host, machine := range p.pending {
+		if i := slices.Index(p.names, host); i >= 0 {
+			p.names = slices.Delete(p.names, i, i+1)
+			p.hosts = slices.Delete(p.hosts, i, i+1)
+		}
+		if r != nil {
+			delete(r.absent, host)
+			delete(r.reach, host)
+			if r.burstHost == host {
+				r.burstHost = ""
+			}
+		}
+		if machine != "" {
+			p.names = append(p.names, host)
+			p.hosts = append(p.hosts, binding{provider: p.name, machine: machine, calls: p.calls})
+		}
+	}
+	clear(p.pending)
+}
+
 // Watches reports whether the watcher lists host's provider.
-func (w *Watcher) Watches(host string) bool { return w.byHost[host] != nil }
+func (w *Watcher) Watches(host string) bool { return w.watching(host) != nil }
 
 // Look asks for host's provider to be listed now, then every 10 s for two
 // minutes at most while its machine is starting or missing. Looks within
 // 10 s of each other are one. It reports false for a host it doesn't
 // watch.
 func (w *Watcher) Look(host string) bool {
-	p := w.byHost[host]
+	p := w.watching(host)
 	if p == nil {
 		return false
 	}
@@ -151,7 +214,7 @@ func (w *Watcher) Look(host string) bool {
 // within seconds, or, within a minute of the last drop's list, once that
 // minute is up.
 func (w *Watcher) Left(host string) {
-	if p := w.byHost[host]; p != nil {
+	if p := w.watching(host); p != nil {
 		select {
 		case p.left <- struct{}{}:
 		default:
@@ -163,7 +226,7 @@ func (w *Watcher) Left(host string) {
 // state it gave running or not: a provider whose dial may wake a machine,
 // or whose Info hasn't said yet.
 func (w *Watcher) Holds(host string) bool {
-	p := w.byHost[host]
+	p := w.watching(host)
 	return p == nil || p.holds.Load()
 }
 
@@ -226,6 +289,8 @@ func (w *Watcher) watch(ctx context.Context, p *watched) {
 		select {
 		case <-ctx.Done():
 		case <-looks.C:
+		case <-p.edited:
+			w.apply(p, nil)
 		}
 	}
 }
@@ -272,6 +337,8 @@ func (w *Watcher) follow(ctx context.Context, p *watched, looks <-chan time.Time
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		case <-p.edited:
+			w.apply(p, r)
 		case host := <-p.looks:
 			if !r.look(host, time.Now()) {
 				continue
@@ -536,6 +603,11 @@ func (w *Watcher) lacked(p *watched, r *round, host, machine string, sameAccount
 
 // put puts seen as host's, logging a change of its machine's state.
 func (w *Watcher) put(p *watched, host string, seen Seen) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, stale := p.pending[host]; stale || w.byHost[host] != p {
+		return
+	}
 	was, known := w.o.Machines.Get(host)
 	if !known || was.State != seen.State {
 		w.o.Log.Info("machine state", "host", host, "provider", p.name, "from", string(was.State), "to", string(seen.State))

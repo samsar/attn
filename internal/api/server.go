@@ -61,6 +61,8 @@ type Options struct {
 	// provider hosts; nil where it holds no host. Providers is the providers
 	// built in, in the order to serve them.
 	Hosts     Hosts
+	Hold      func(context.Context, string) error
+	Unhold    func(context.Context, string) error
 	Machines  Machines
 	Providers []*provider.Calls
 	State     *state.State

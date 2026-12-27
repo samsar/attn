@@ -286,7 +286,7 @@ func (a *Adapter) occupantOf(ctx context.Context, proc platform.Proc, id string,
 		return nil, a.unlessEnded(proc, err)
 	}
 	h := &occupant{proc: proc, args: readArgs(argv), by: a.endsBy(proc)}
-	if saysVersion(argv) {
+	if platform.TestAgent(argv) || saysVersion(argv) {
 		return nil, nil //nolint:nilnil // one that doesn't have it is no error
 	}
 	// A subcommand can have a conversation too, as acp may: it counts by what it holds,

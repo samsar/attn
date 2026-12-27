@@ -615,10 +615,10 @@ const (
 )
 
 // tuiWent notes that r, a run of attn's tmux judging just ended, went as how,
-// for its agent's run to end by (closedHow): a served harness's agent whose
-// session lives on without it. Callers hold mu.
+// for a session that can outlive its TUI, or an agy whose orderly shutdown
+// needs the server's verdict. Callers hold mu.
 func (s *State) tuiWent(r store.Hosted, how tuiEnd) {
-	if a, ok := s.agents[r.AgentID]; ok && a.run != "" && s.goesOn(a.rec.Harness) {
+	if a, ok := s.agents[r.AgentID]; ok && a.run != "" && (s.goesOn(a.rec.Harness) || a.rec.Harness == model.HarnessAntigravity && a.runID == r.RunID) {
 		s.tuiEnds[r.AgentID] = how
 	}
 }

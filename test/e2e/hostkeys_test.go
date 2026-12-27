@@ -101,7 +101,7 @@ func TestPauseResumeAndDestroyFromHosts(t *testing.T) {
 		t.Errorf("the agent on sb1 once it was destroyed: exit %d\n%s", code, out)
 	}
 
-	// The daemon, restarted, asks fake whose theirs is; until then the command
+	// The daemon asks fake whose theirs is; until then the command
 	// would be the one to refuse.
 	b.waitFor(t, "their selected, not attn's", func(s string) bool {
 		return showsAll("▌ their ", "p pause")(s) && !strings.Contains(oneSpace(s), "X destroy")

@@ -34,6 +34,7 @@ var watchEvery time.Duration
 // at each dial. Only a machine its provider says is running is dialed, so
 // no dial of attn's wakes one.
 type gate struct {
+	change   func(context.Context, string, bool) error
 	set      *provider.Set
 	machines *provider.Machines
 	watcher  *provider.Watcher
@@ -91,6 +92,8 @@ func (g *gate) Kept() []model.KeptMachine {
 
 // connection is host's connection, as its node answers.
 func (g *gate) connection(host string) model.HostState {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if h := g.hosts[host]; h != nil {
 		return h.Remote.Status().State
 	}
@@ -130,6 +133,8 @@ func (g *gate) Look(host string) error {
 // held is host held through the gate, or why it isn't: an ssh: or exec:
 // host, one of a provider this build lacks, a placeholder, or none.
 func (g *gate) held(host string) (*machineHost, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if h := g.hosts[host]; h != nil {
 		return h, nil
 	}

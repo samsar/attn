@@ -547,7 +547,7 @@ func (n *Node) attempt(ctx context.Context) {
 			continue
 		}
 		w.take(looks[i])
-		if at := looks[i].obs.Due; !at.IsZero() && (n.dueAt.IsZero() || at.Before(n.dueAt)) {
+		if at := w.nextLook(looks[i]); !at.IsZero() && (n.dueAt.IsZero() || at.Before(n.dueAt)) {
 			n.dueAt = at
 		}
 		if looks[i].end.After(end) {
@@ -563,6 +563,24 @@ func (n *Node) attempt(ctx context.Context) {
 	n.mu.Unlock()
 	n.forgetSamples(end)
 	signal(n.changed)
+}
+
+// nextLook includes a single follow-up when SessionEnd triggered a poll
+// before the process left the harness's list. Keep showing it until the
+// list confirms the exit. Ignore future hook timestamps.
+func (w *watch) nextLook(l look) time.Time {
+	due := l.obs.Due
+	for _, r := range l.obs.Runs {
+		g := w.heard[processKey(r)]
+		if g == nil || g.exitAt.IsZero() || g.exitAt.After(l.end) {
+			continue
+		}
+		at := g.exitAt.Add(recordLag)
+		if at.After(l.start) && (due.IsZero() || at.Before(due)) {
+			due = at
+		}
+	}
+	return due
 }
 
 // look is one observation of a harness.

@@ -24,6 +24,7 @@ var testRun string
 // an agent of yours or of another run's, would be on a test's board, and attn would
 // ask what it was started with and which files it holds open.
 func init() {
+	testingAgents = true
 	list = func() ([]Proc, error) {
 		all, err := processes()
 		if err != nil {

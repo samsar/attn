@@ -78,7 +78,7 @@ func saidModel(t *testing.T, w, h int, pressed ...string) (Model, *fakeAPI) {
 	}
 	api.indexed = map[string]bool{transcriptKey("", sessionGone): true}
 	m.status.Search = &model.SearchStatus{State: model.SearchReady, Conversations: 133}
-	return switchBy(t, switchBy(t, m, "6"), pressed...), api
+	return switchBy(t, switchBy(t, m, "6", "/"), pressed...), api
 }
 
 // foundCommas is saidModel with "comma" searched for and kept.
@@ -142,7 +142,18 @@ func TestSaidGolden(t *testing.T) {
 	})
 }
 
-// 6 opens Search with its box taking the keys; each key searches, the first
+func TestSearchNavigationBeforeTyping(t *testing.T) {
+	m, _ := apiModel(t, cardFixture(t), 120, 32)
+	m = switchBy(t, m, "6")
+	if m.said.search.typing || shownView(m) != viewSearch {
+		t.Fatal("Search should wait for /")
+	}
+	if m = switchBy(t, m, "5"); shownView(m) != memoryRow {
+		t.Fatal("5 should open Memory")
+	}
+}
+
+// / opens the box in Search; each key searches, the first
 // message found selected; ↑ and ↓ move through them; Enter keeps the words,
 // and Esc clears them, then goes to the board, at once where nothing is typed.
 func TestSaidSearchesAsYouType(t *testing.T) {
@@ -183,7 +194,7 @@ func TestSaidSearchesAsYouType(t *testing.T) {
 	}
 	// The palette's row, its words and a paste find it too.
 	m, api = saidModel(t, 120, 32, "esc", ":")
-	m = switchBy(t, typeText(t, m, "said"), "enter")
+	m = switchBy(t, typeText(t, m, "said"), "enter", "/")
 	m = send(t, m, tea.PasteMsg{Content: "zebra"})
 	if shownView(m) != viewSearch || m.said.search.words() != "zebra" || !m.said.asking || len(api.saidSearches) != 0 {
 		t.Errorf("from the palette, pasted: %s, %q, asking %v", shownView(m), m.said.search.words(), m.said.asking)

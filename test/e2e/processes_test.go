@@ -14,8 +14,18 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
+
+func agentBin(t *testing.T, root string) string {
+	t.Helper()
+	dir := filepath.Join(root, platform.TestAgentDir)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 // An agent that the tests didn't begin is on no test's board, though it runs in the
 // harness's home that the test's attn reads. This one stands in for one of yours: a
@@ -32,7 +42,7 @@ func TestAnotherAgentIsOnNoTestsBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program, fifo, socket := filepath.Join(dir, "codex"), filepath.Join(dir, "hooks"), filepath.Join(dir, "tmux")
+	program, fifo, socket := filepath.Join(agentBin(t, dir), "codex"), filepath.Join(dir, "hooks"), filepath.Join(dir, "tmux")
 	if out, err := exec.Command("cp", self, program).CombinedOutput(); err != nil {
 		t.Fatalf("copy the fake Codex: %v: %s", err, out)
 	}

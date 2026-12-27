@@ -359,13 +359,13 @@ IN HOSTS
   A              add_host      Add a host
   p              pause_host    Pause the host
   u              resume_host   Resume the host
-  X              destroy_host  Destroy the host
+  X              destroy_host  Remove an SSH host or destroy a VM
   q              back          Back
   ?              help          Keys
   : ctrl+k       palette       Command palette
   ctrl+z         zen           Show more or less
-  ctrl+c                       Quit                  always
-  esc                          Back                  always
+  ctrl+c                       Quit                                always
+  esc                          Back                                always
 
 IN SEARCH
   j down         move_down          Move down

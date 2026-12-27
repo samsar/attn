@@ -1666,3 +1666,46 @@ echo "$1 $SCOPED $2" >> "$0"; shift; exec "$@"`
 		t.Errorf("tmux failing in its scope: %v; want tmux's own error", err)
 	}
 }
+
+func TestAgentScrolling(t *testing.T) {
+	for _, harness := range []string{model.HarnessCodex, model.HarnessAntigravity} {
+		t.Run(harness, func(t *testing.T) {
+			s, b := server(t)
+			const id = "r-00000000000a"
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := t.TempDir()
+			if _, err = s.Create(t.Context(), Spec{ID: id, Harness: harness, Dir: out, Argv: []string{self}, Env: envOf("still")}); err != nil {
+				t.Fatal(err)
+			}
+			readReport(t, out)
+			c, err := s.AttachCommand(t.Context(), id, "", model.PlaceTab, model.StatusLineOff, model.ViewFull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tm := runIn(t, c, []string{"HOME=" + os.Getenv("HOME"), "PATH=/usr/bin:/bin", "TERM=xterm-256color"})
+			waitFor(t, "agent ready", func() bool { return tm.shows(agentMark) })
+			tm.send(t, "hello")
+			waitFor(t, "agent input", func() bool { return tm.shows("TYPED[hello]") })
+			tm.send(t, "\x1b[<64;3;3M")
+			if harness == model.HarnessCodex {
+				waitFor(t, "wheel up", func() bool { return strings.Contains(inputOf(out), "\x1b[5~") })
+				tm.send(t, "\x1b[<65;3;3M")
+				waitFor(t, "wheel down", func() bool { return strings.Contains(inputOf(out), "\x1b[6~") })
+			} else {
+				mode := func() bool { return ctl(t, s, b.Path, "display", "-p", "-t", paneTarget(id), "#{pane_in_mode}") == "1" }
+				waitFor(t, "agy scrollback", mode)
+				tm.send(t, "q")
+				waitFor(t, "back to agy", func() bool { return !mode() })
+				tm.send(t, "\x1b[5~")
+				waitFor(t, "page up", mode)
+			}
+			tm.send(t, "\x1c")
+			if err := tm.exited(t); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

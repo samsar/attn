@@ -46,6 +46,15 @@ func NewMachines() *Machines {
 	return &Machines{seen: map[string]Seen{}, changed: map[string]chan struct{}{}, heard: map[string]chan struct{}{}}
 }
 
+// forget discards the previous machine's state and reach on a move.
+func (m *Machines) forget(host string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.seen, host)
+	wake(m.heard, host)
+	wake(m.changed, host)
+}
+
 // Put keeps Since while State stays, else sets it to s.At; it closes
 // Heard(host), and Changed(host) unless only At changed. The Since given
 // is not read.

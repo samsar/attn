@@ -740,6 +740,16 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	closing := ""
 	how, judged := s.tuiEnds[a.rec.ID]
 	delete(s.tuiEnds, a.rec.ID)
+	// agy logs the same orderly shutdown for /exit and a hangup. Only
+	// treat it as a quit when the run ended under a surviving attn server.
+	// Native terminals, lost servers and crashes keep their recovery paths.
+	if a.rec.Harness == model.HarnessAntigravity && exit == model.ExitClosed && a.runID != "" {
+		if r, live := s.hosted[a.runID]; live && r.Server != "" && !r.Ending {
+			closing = a.runID
+		} else if judged && how == tuiQuit {
+			exit = model.ExitOnPurpose
+		}
+	}
 	if exit == model.ExitOnPurpose && s.goesOn(a.rec.Harness) {
 		// Its TUI says it closed whether you quit it, attn's tmux ended or
 		// attn ended it.

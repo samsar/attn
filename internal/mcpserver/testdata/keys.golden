@@ -42,7 +42,7 @@ host_agents (The host's agents): enter
 add_host (Add a host): A
 pause_host (Pause the host): p
 resume_host (Resume the host): u
-destroy_host (Destroy the host): X
+destroy_host (Remove an SSH host or destroy a VM): X
 sort_title (Sort by title): T
 sort_folder (Sort by folder): W
 sort_host (Sort by host): H
@@ -403,7 +403,7 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       "keys": [
         "X"
       ],
-      "label": "Destroy the host",
+      "label": "Remove an SSH host or destroy a VM",
       "name": "destroy_host"
     },
     {

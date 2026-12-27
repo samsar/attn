@@ -179,6 +179,8 @@ HTTP+JSON under `/v1` on the socket. [`api/openapi.yaml`](../api/openapi.yaml) i
 | `GET /v1/changes` | what changed on every agent since an event or a time |
 | `GET /v1/status`, `/v1/healthz`, `/v1/usage`, `/v1/hosts` | whether attn can trust what it shows; usage windows; hosts |
 | `POST /v1/usage/refresh` | has the harnesses fetch your usage limits now, and says what came of each |
+| `POST /v1/hosts/{name}/hold` | add or reconnect one host from config.yaml |
+| `POST /v1/hosts/{name}/unhold` | release one host after removing it from config.yaml |
 | `POST /v1/hosts/{name}/dial` | the daemon dials a host now, where it waits to |
 | `GET`, `PATCH /v1/keys` | key bindings and settings from `config.yaml` |
 | `POST /v1/asks/star` | records that attn asked once for a star, which the board's `ask_star` says when to do |

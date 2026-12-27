@@ -132,6 +132,8 @@ func (r hostRow) notHeld() string {
 		return "attn couldn't add it"
 	case r.add != nil:
 		return "attn is adding it"
+	case r.act != nil && r.act.verb == removeVerb:
+		return "attn is removing it"
 	case r.act != nil && r.act.verb == destroyVerb:
 		return "attn is destroying it"
 	}
@@ -148,12 +150,12 @@ const unheldWords = "attn made it, no host holds it"
 // it meanwhile.
 func (m Model) hostsShown() []hostRow {
 	rows := make([]hostRow, 0, len(m.hosts)+len(m.adds)+len(m.unheld)+1)
-	adding := m.adding()
+
 	for _, h := range m.hosts {
 		switch {
-		case h.Name == adding:
-		case m.act != nil && m.act.host == h.Name:
-			rows = append(rows, hostRow{Host: h, act: m.act})
+		case m.addingHost(h.Name):
+		case m.act[h.Name] != nil:
+			rows = append(rows, hostRow{Host: h, act: m.act[h.Name]})
 		default:
 			rows = append(rows, hostRow{Host: h})
 		}
@@ -389,8 +391,15 @@ func (m Model) hostProblems(h model.Host) []problem {
 		out = append(out, problem{"not reached yet", "not reached yet", merelySo})
 	}
 	for _, hh := range h.Harnesses {
-		if signedOut(hh) && !h.LeavesSignIn(hh) {
-			out = append(out, problem{hh.ID + " not signed in", model.HarnessWord(hh.ID) + " isn't signed in there", toFix})
+		switch {
+		case signedOut(hh):
+			severity := toFix
+			if h.LeavesSignIn(hh) {
+				severity = merelySo
+			}
+			out = append(out, problem{hh.ID + " not signed in", model.HarnessWord(hh.ID) + " isn't signed in there", severity})
+		case !hh.Missing && hh.NoModel():
+			out = append(out, problem{hh.ID + " no model", model.HarnessWord(hh.ID) + " has no model to run", merelySo})
 		}
 	}
 	if c, known := m.claudeOn(h); known && !c.Missing && !c.Hooks {

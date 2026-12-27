@@ -100,7 +100,7 @@ func TestHostNewSaysEachStep(t *testing.T) {
 		"sb1: waiting for sb1-<hex> to run\n"+
 		"sb1: Linux x86_64 (bash); nothing of attn's there yet\n"+
 		"sb1: pushing attn dev (none) for linux/amd64\n") ||
-		!strings.Contains(said, "\nsb1: holding it: restarting the daemon\nsb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
+		!strings.Contains(said, "\nsb1: holding it: connecting the host\nsb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
 		t.Errorf("said:\n%s", said)
 	}
 	if marked != nil {
@@ -276,7 +276,7 @@ func TestHostNewReachedByACommand(t *testing.T) {
 		}
 		want := "sb1: exe reaches " + file.Hosts[0].Machine + " by a command, which runs attn's node there: attn puts nothing there\n" +
 			"sb1: attn puts no hooks on a machine it reaches by a command: attn install hooks there\n" +
-			"sb1: holding it: restarting the daemon\n" +
+			"sb1: holding it: connecting the host\n" +
 			"sb1: added to config.yaml; restarted the daemon; sb1 connected\n"
 		if code != 0 || !strings.HasSuffix(c.stdout.String(), want) || len(c.side.reached) != 0 || !slices.Equal(c.side.steps, []string{"restart"}) {
 			t.Errorf("%q: exit %d\n%s%s; reached %q, steps %q", args, code, c.stdout.String(), c.stderr.String(), c.side.reached, c.side.steps)

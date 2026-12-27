@@ -821,3 +821,107 @@ func TestRunServesYourKeys(t *testing.T) {
 		t.Errorf("the bad save isn't logged: %s", d.log)
 	}
 }
+
+func TestRemoveHostKeepsDaemon(t *testing.T) {
+	h := shortHome(t)
+	if err := h.Ensure(slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	const other = "hosts:\n  other:\n    exec: [/bin/false]\n"
+	write := func(data string) {
+		if err := os.WriteFile(h.Config(), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(other + "  box:\n    exec: [/bin/false]\n")
+	d := startDaemon(t, h)
+	select {
+	case <-d.node.polling:
+	case <-d.done:
+		t.Fatal(d.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal(d.log.String())
+	}
+	close(d.node.gate)
+	c := client.New(h.Socket())
+	waitHealthy(t, c)
+	if err := c.Unhold(t.Context(), "box"); err == nil {
+		t.Fatal("released a configured host")
+	}
+	write("hosts: [")
+	if err := c.Unhold(t.Context(), "box"); err == nil {
+		t.Fatal("released a host on malformed config")
+	}
+	write(other)
+	for range 2 {
+		if err := c.Unhold(t.Context(), "box"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := c.Hosts(t.Context()); err != nil || len(got.Hosts) != 2 || got.Hosts[1].Name != "other" {
+		t.Fatalf("remaining: %+v %v", got, err)
+	}
+}
+
+func TestLiveHostChangesFromEmptyFleet(t *testing.T) {
+	h := shortHome(t)
+	if err := h.Ensure(slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		if err := os.WriteFile(h.Config(), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := startDaemon(t, h)
+	select {
+	case <-d.node.polling:
+	case <-d.done:
+		t.Fatal(d.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal(d.log.String())
+	}
+	close(d.node.gate)
+	c := client.New(h.Socket())
+	before := waitHealthy(t, c)
+	ctx := t.Context()
+	for _, data := range []string{"hosts: [", "theme: dark\n"} {
+		write(data)
+		if err := c.HoldHost(ctx, "box"); err == nil {
+			t.Fatal("accepted absent host")
+		}
+	}
+	const other = "hosts:\n  other:\n    exec: [/bin/false]\n"
+	const box = "  box:\n    exec: [/bin/false]\n"
+	write(other + box)
+	var wg sync.WaitGroup
+	for _, name := range []string{"box", "other"} {
+		wg.Go(func() {
+			if err := c.HoldHost(ctx, name); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	check := func(provider string) {
+		t.Helper()
+		got, err := c.Hosts(ctx)
+		if err != nil || len(got.Hosts) != 3 || !slices.ContainsFunc(got.Hosts, func(h model.Host) bool { return h.Name == "box" && h.Provider == provider }) || !slices.ContainsFunc(got.Hosts, func(h model.Host) bool { return h.Name == "other" && h.Kind == model.HostKindExec }) {
+			t.Fatalf("live hosts: %+v %v", got, err)
+		}
+	}
+	check("")
+	write(other + "  box:\n    provider: nosuch\n    machine: m1\n")
+	if err := c.HoldHost(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	check("nosuch")
+	write(other + box)
+	if err := c.HoldHost(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if after := waitHealthy(t, c); after.PID != before.PID || !after.StartedAt.Equal(before.StartedAt) {
+		t.Fatal("daemon restarted")
+	}
+}

@@ -472,6 +472,48 @@ func written(h Host) Host {
 	return h
 }
 
+// RestoreHost rolls back a move after other hosts changed. Only replace
+// the exact lines the move wrote. Keep the old comments and idle policy.
+func RestoreHost(data, before []byte, moved Host) ([]byte, error) {
+	entry := func(input []byte) ([]string, lineEdit, error) {
+		file, err := readBack(input)
+		if err != nil {
+			return nil, lineEdit{}, err
+		}
+		if !slices.ContainsFunc(file.Hosts, func(h Host) bool { return h.Name == moved.Name }) {
+			return nil, lineEdit{}, fmt.Errorf("config.yaml no longer names %s", moved.Name)
+		}
+		var doc yaml.Node
+		if err := yaml.Unmarshal(input, &doc); err != nil {
+			return nil, lineEdit{}, err
+		}
+		l := layout{lines: splitLines(string(input))}
+		e, err := l.hostsEdit(&doc, moved.Name, &moved)
+		return l.lines, e, err
+	}
+	lines, e, err := entry(data)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(lines[e.from:e.to+1], e.text) {
+		return nil, fmt.Errorf("%s changed since attn edited config.yaml, so attn leaves it", moved.Name)
+	}
+	original, old, err := entry(before)
+	if err != nil {
+		return nil, err
+	}
+	e.text = original[old.from : old.to+1]
+	// A host that was last may now have another entry below it.
+	if last := len(e.text) - 1; e.to+1 < len(lines) && !strings.HasSuffix(e.text[last], "\n") {
+		e.text[last] += "\n"
+	}
+	out := apply(lines, []lineEdit{e})
+	if _, err := readBack(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // hostsEdit returns the edit adding h to hosts: in doc, or dropping host
 // name with h nil.
 func (l layout) hostsEdit(doc *yaml.Node, name string, h *Host) (lineEdit, error) {

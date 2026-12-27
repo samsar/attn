@@ -92,7 +92,7 @@ func TestReplaceAHostKey(t *testing.T) {
 	if got := rowLine(t, checking, "lab"); !strings.HasPrefix(got, "lab checking 0s ") || !strings.Contains(got, "fetching the key it has now") {
 		t.Errorf("the row, looking: %q", got)
 	}
-	if at := press(t, checking, "A"); lastToast(at) != "Still checking lab's key: one host at a time" {
+	if at := press(t, checking, "A"); at.hostForm == nil {
 		t.Errorf("A meanwhile: %q", lastToast(at))
 	}
 	attn.last().sayErr(t, "attn: lab: "+fmt.Sprintf(bothOf, "ops@lab.example"))

@@ -318,7 +318,7 @@ func TestHostsOpenCode(t *testing.T) {
 			t.Errorf("%q, want %q", got, c.want)
 		}
 		m, _, _ := freshWith(t, 120, 32, new(true), c.hh)
-		if problems := m.hostProblems(m.hostSelected()); len(problems) != 0 {
+		if problems := m.hostProblems(m.hostSelected()); (len(problems) != 0) != c.hh.NoModel() || len(problems) > 0 && problems[0].short != "opencode no model" {
 			t.Errorf("%s: %+v", c.want, problems)
 		}
 	}

@@ -531,3 +531,25 @@ func TestStartRunOfAntigravityOnAHost(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedAgyQuit(t *testing.T) {
+	for _, how := range []model.Exit{model.ExitClosed, model.ExitVanished} {
+		for _, first := range []bool{true, false} {
+			f, r := agyHosting(t, "00000000-0000-4000-8000-000000000001")
+			f.node.hosting.Runs = nil
+			if first {
+				f.srv.recover(t.Context())
+			}
+			f.node.mu.Lock()
+			f.node.snap.Runs = nil
+			f.node.snap.Exits = map[string]model.Exit{r.Key: how}
+			f.node.mu.Unlock()
+			f.srv.Sync()
+			f.srv.recover(t.Context())
+			a := f.agentOf(t, r.Key)
+			if (how == model.ExitClosed && a.State != model.StateDone) || (how == model.ExitVanished && a.Because != model.BecauseExited) || len(f.node.Starts()) != 0 {
+				t.Errorf("exit %s, judged first %t: %s %s", how, first, a.State, a.Detail)
+			}
+		}
+	}
+}

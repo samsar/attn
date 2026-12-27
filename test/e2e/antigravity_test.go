@@ -52,7 +52,7 @@ func agySetup(t *testing.T) agyTest {
 		t.Fatal(err)
 	}
 	a := agyTest{bin: buildAttn(t), home: userHome, attnHome: shortHome(t)}
-	a.agy = copyAs(t, self, t.TempDir(), "agy")
+	a.agy = copyAs(t, self, agentBin(t, t.TempDir()), "agy")
 	srv := tmux.New(a.attnHome.Tmux(), tmux.Options{Env: os.Environ()})
 	if installed, err := srv.Find(t.Context()); err == nil {
 		t.Cleanup(func() { killTmux(t, a.attnHome, srv, installed) })

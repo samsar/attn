@@ -1422,3 +1422,26 @@ func TestTerminalIDFromTheHooks(t *testing.T) {
 		}
 	})
 }
+
+func TestExitBeforeClaudeLeavesTheList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		obs := &fakeObserver{runs: []node.Run{idleRunAt(t0)}}
+		n := startWith(t, withHooks(t, obs), Options{})
+		e := hookEvent("e1", claude.HookSessionEnd, t0)
+		e.Kind = "prompt_input_exit"
+		n.Ingest(e)
+		wantCalls(t, obs, 2, "exit while still listed")
+		if len(n.Snapshot().Runs) != 1 {
+			t.Fatal("hid a listed process")
+		}
+		obs.setRuns()
+		time.Sleep(recordLag)
+		wantCalls(t, obs, 3, "confirm the exit")
+		if s := n.Snapshot(); len(s.Runs) != 0 || s.Exits[runKey] != model.ExitOnPurpose {
+			t.Fatal(s.Exits)
+		}
+		time.Sleep(recordLag)
+		wantCalls(t, obs, 3, "no repeated polls")
+	})
+}

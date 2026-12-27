@@ -295,8 +295,8 @@ func TestAddHostLogsIn(t *testing.T) {
 	at := logsInBy(t, details, "A", "login vm --ssh dev@vm.example", "vm")
 	next, cmd := at.Update(loggedInMsg{host: "vm", add: &at.adds[0].hostToAdd})
 	again := next.(Model)
-	if cmd == nil || len(attn.ran) != ran+1 || strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" || again.adding() != "vm" || again.opening != nil {
-		t.Errorf("logged in: ran %q, adding %q, opening %+v", attn.last().args, again.adding(), again.opening)
+	if cmd == nil || len(attn.ran) != ran+1 || strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks" || !again.addingHost("vm") || again.opening != nil {
+		t.Errorf("logged in: ran %q, adds %+v, opening %+v", attn.last().args, again.adds, again.opening)
 	}
 	if got := rowLine(t, again, "vm"); !strings.HasPrefix(got, "vm adding") {
 		t.Errorf("logged in: the row %q", got)

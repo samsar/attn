@@ -16,7 +16,7 @@ attn is terminal-first and terminal-only. It is not a harness, and instead track
 - **Agents that outlive the terminal.** `attn new` starts Claude in attn's own tmux, out of sight. Close the terminal or quit the board, and the agent keeps running. Restart your Mac, and attn resumes its conversation.
 - **Enter goes in.** Enter opens the agent in place of the board, and `ctrl+\` brings the board back as you left it. For a session you started in a tab of your own, Enter takes you to that tab in iTerm2, Ghostty or Rex.
 - **Detail when you ask for it.** `d` opens what attn knows about an agent: its card, its transcript as it works, its subagents and background jobs, and its history.
-- **Search.** `/` narrows the board as you type. `:` or `ctrl+k` finds any action or agent, archived ones too. `6` finds any conversation by what was said in it, and opens it there. `/` in a transcript goes to your words, and `n` to the next.
+- **Search.** `/` narrows the board as you type. `:` or `ctrl+k` finds any action or agent, archived ones too. `6` then `/` finds a conversation by what was said in it, and opens it there. `/` in a transcript goes to your words, and `n` to the next.
 - **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage and, with Codex or Antigravity turned on, your limits there beside it (Antigravity's on a Mac).
 - **A chief of staff.** `~` opens a Claude session that reads the board. Ask it what happened while you were away. It writes its own lines on cards and proposes the rest, a title, a status, a line you wrote, which you accept with `y` or decline with `x`. It keeps a memory you can read and forget; with errands on, it also keeps each agent's card current, and changes shift by itself once you've been away, handing what it knew to the next desk.
 - **Your keys.** Every key can be rebound in `~/.attn/config.yaml`, or from `?` on the board.
@@ -87,7 +87,7 @@ On the board:
 | `d`             | details                      |
 | `!`             | next agent that needs you    |
 | `/`             | search the board             |
-| `6`             | search every conversation    |
+| `6` then `/`    | search conversations         |
 | `:` `ctrl+k`    | the command palette          |
 | `p` `w` `D` `X` | park, waiting, done, drop    |
 | `u`             | bring an archived agent back |

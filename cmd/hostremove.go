@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 
 func newHostRemoveCmd(d deps) *cobra.Command {
 	var yes, forget bool
+	var expected string
 	cmd := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Take attn off a host, and the host out of config.yaml",
@@ -30,7 +32,7 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 lingering goes off if attn turned it on, the hooks attn put in Claude's
 settings there come out, as do its plugin in OpenCode and Antigravity and
 its hooks in Codex, ~/.attn there is removed, and the host leaves
-config.yaml, attn's ssh master for it closed and the daemon restarted.
+config.yaml. The daemon releases that host and closes its ssh connection.
 Each harness's own files there stay, and any agent in a terminal of yours
 there runs on. It refuses while attn's tmux there holds a session, but
 waits for one of an agent that attn is ending, 15 seconds at most. It asks
@@ -40,16 +42,17 @@ saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return d.removeHost(cmd.Context(), args[0], yes, forget)
+			return d.removeHost(cmd.Context(), args[0], yes, forget, expected)
 		},
 	}
+	cmd.Flags().StringVar(&expected, "ssh", "", "only remove the host if it still has this SSH destination")
 	cmd.Flags().BoolVar(&yes, "yes", false, "remove it without asking")
 	cmd.Flags().BoolVar(&forget, "forget", false, "take it off this Mac alone, leaving what attn put there")
 	return cmd
 }
 
 // removeHost takes attn off host name, then the host off this Mac.
-func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) error {
+func (d deps) removeHost(ctx context.Context, name string, yes, forget bool, expected string) error {
 	h, err := home.Resolve()
 	if err != nil {
 		return err
@@ -57,6 +60,9 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool) err
 	data, file, err := configIn(h)
 	if err != nil {
 		return err
+	}
+	if expected != "" && !slices.ContainsFunc(file.Hosts, func(x config.Host) bool { return x.Name == name && x.Provider == "" && x.SSH == expected }) {
+		return fmt.Errorf("%s: its SSH destination changed, nothing removed", name)
 	}
 	at, err := d.reachIn(ctx, h, file, name)
 	_, gone := errors.AsType[*noHostError](err)
@@ -366,18 +372,60 @@ func removedWords(r hostinstall.Removed) string {
 	return words
 }
 
-// unhold takes host name out of config.yaml and restarts the daemon,
+// editHostConfig serializes the short read-modify-write across host
+// commands. The per-host locks still cover installation and connection.
+func editHostConfig(ctx context.Context, h home.Home, change func(safefile.File) ([]byte, error), before func(safefile.File) error) (bool, error) {
+	lock, err := hostinstall.Lock(ctx, h.SSHDir(), ".config")
+	if err != nil {
+		return false, err
+	}
+	defer lock.Release()
+	return safefile.Edit(h.Config(), 0o600, change, before)
+}
+
+// holdHost asks the daemon to pick up just this entry.
+func (d deps) holdHost(ctx context.Context, h home.Home, c *client.Client, name string) (string, error) {
+	return d.hostChange(ctx, h, name, "updating the host", "updated the host", c.HoldHost(ctx, name))
+}
+
+func (d deps) releaseHost(ctx context.Context, h home.Home, name string) (string, error) {
+	if c, up := d.daemonUp(ctx, h); up {
+		return d.hostChange(ctx, h, name, "releasing the host", "released the host", c.Unhold(ctx, name))
+	}
+	return d.restartForHosts(ctx, h, name)
+}
+
+// hostChange falls back to restarting only when an older daemon lacks
+// the live host endpoint. A refused change is never retried as a restart.
+func (d deps) hostChange(ctx context.Context, h home.Home, name, doing, done string, err error) (string, error) {
+	if err == nil {
+		return done, nil
+	}
+	if api, ok := errors.AsType[*client.APIError](err); !ok || api.Status != http.StatusNotFound {
+		return "", fmt.Errorf("%s: %s: %w", name, doing, err)
+	}
+	return d.restartForHosts(ctx, h, name)
+}
+
+func (d deps) restartForHosts(ctx context.Context, h home.Home, name string) (string, error) {
+	if _, err := d.restartDaemon(ctx, h); err != nil {
+		return "", fmt.Errorf("%s: restarting the daemon: %w", name, err)
+	}
+	return "restarted the daemon", nil
+}
+
+// unhold takes host name out of config.yaml and releases the host,
 // then closes attn's master for it (side, nil for an exec host) and
-// removes its lock, saying so. The daemon goes first: until it stops, it
-// may dial the host again, opening a master that would outlive it.
+// removes its lock. Stop dialing first so no new master opens.
 func (d deps) unhold(ctx context.Context, h home.Home, name string, side hostSide, lock *hostinstall.HostLock, did string) error {
-	if _, err := safefile.Edit(h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
+	if _, err := editHostConfig(ctx, h, func(f safefile.File) ([]byte, error) {
 		return config.EditHosts(f.Data, name, nil)
 	}, nil); err != nil {
 		return fmt.Errorf("%s: taking it out of config.yaml: %w", name, err)
 	}
-	if _, err := d.restartDaemon(ctx, h); err != nil {
-		return fmt.Errorf("%s: restarting the daemon: %w", name, err)
+	action, err := d.releaseHost(ctx, h, name)
+	if err != nil {
+		return err
 	}
 	if side != nil {
 		if err := side.Close(ctx); err != nil {
@@ -389,12 +437,11 @@ func (d deps) unhold(ctx context.Context, h home.Home, name string, side hostSid
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	fmt.Fprintf(d.stdout, "%s: out of config.yaml; restarted the daemon%s\n", name, did)
+	fmt.Fprintf(d.stdout, "%s: out of config.yaml; %s%s\n", name, action, did)
 	return nil
 }
 
-// finishRemove restarts a daemon that holds a host config.yaml no longer
-// names, as a removal cut off before its restart leaves it.
+// finishRemove completes a removal interrupted after editing config.yaml.
 func (d deps) finishRemove(ctx context.Context, h home.Home, name string) error {
 	if _, err := d.heldHost(ctx, name); err != nil {
 		return err
@@ -423,12 +470,12 @@ func (d deps) heldHost(ctx context.Context, name string) (model.Host, error) {
 	return held.Hosts[i], nil
 }
 
-// dropHeld restarts the daemon, which holds host name though config.yaml
-// no longer names it, then says so, and did.
+// dropHeld releases a host already absent from config.yaml.
 func (d deps) dropHeld(ctx context.Context, h home.Home, name, did string) error {
-	if _, err := d.restartDaemon(ctx, h); err != nil {
-		return fmt.Errorf("%s: restarting the daemon: %w", name, err)
+	action, err := d.releaseHost(ctx, h, name)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(d.stdout, "%s: out of config.yaml already; restarted the daemon%s\n", name, did)
+	fmt.Fprintf(d.stdout, "%s: out of config.yaml already; %s%s\n", name, action, did)
 	return nil
 }

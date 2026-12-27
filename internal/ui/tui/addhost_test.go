@@ -122,8 +122,8 @@ func typedIn(t *testing.T, m Model, text string) Model {
 func adds(t *testing.T, m Model, name string) (Model, tea.Cmd) {
 	t.Helper()
 	m, cmd := pressCmd(t, m, "enter")
-	if m.hostForm != nil || m.adding() != name || cmd == nil {
-		t.Fatalf("Enter: form %+v, adding %q, command %v, toasts %q", m.hostForm, m.adding(), cmd != nil, toastTexts(m))
+	if m.hostForm != nil || !m.addingHost(name) || cmd == nil {
+		t.Fatalf("Enter: form %+v, adds %+v, command %v, toasts %q", m.hostForm, m.adds, cmd != nil, toastTexts(m))
 	}
 	return m, cmd
 }
@@ -595,7 +595,7 @@ func TestAddHostCleared(t *testing.T) {
 
 	m, _, _ = sshModel(t, 160, 40)
 	adding, _ := adds(t, typedIn(t, sshForm(t, m), "dev@vm.example"), "vm")
-	if got := press(t, adding, "X"); len(got.adds) != 1 || lastToast(got) != "Still adding vm: one host at a time" {
+	if got := press(t, adding, "X"); len(got.adds) != 1 || lastToast(got) != "Still adding vm" {
 		t.Errorf("X on an add under way: adds %+v, the toast %q", got.adds, lastToast(got))
 	}
 }
@@ -642,7 +642,7 @@ func TestAddHostRefused(t *testing.T) {
 	board, api := hostsModel(t, 120, 32, false)
 	hosts := switchBy(t, board, "3")
 	hosts.runs.attn = (&fakeAttn{}).run
-	adding, _ := adds(t, typedIn(t, switchBy(t, hosts, "A"), "sb3"), "sb3")
+
 	lost := send(t, hosts, disconnectedMsg{err: "EOF", at: testNow})
 	old := hosts
 	old.oldBuild = true
@@ -656,7 +656,7 @@ func TestAddHostRefused(t *testing.T) {
 		key  string
 		want string
 	}{
-		{"one runs", adding, "A", "Still adding sb3: one host at a time"},
+
 		{"an outdated board", old, "A", "attn was upgraded: quit and reopen the board to add a host"},
 		{"no daemon", lost, "A", "The daemon is out of reach: A works once it's back"},
 		{"no daemon, the key rebound", rebound, "a", "The daemon is out of reach: a works once it's back"},
@@ -1133,7 +1133,7 @@ func TestAddHostBySSHFailed(t *testing.T) {
 		ran := len(attn.ran)
 		again, cmd := pressCmd(t, sel, "A")
 		if again.hostForm != nil || cmd == nil || len(attn.ran) != ran+1 ||
-			strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks --host-key "+vmKey || again.adding() != "vm" {
+			strings.Join(attn.last().args, " ") != "host add vm ssh dev@vm.example --hooks --host-key "+vmKey || !again.addingHost("vm") {
 			t.Errorf("A in %s: form %+v, ran %q", at, again.hostForm, attn.last().args)
 		}
 		if got := rowLine(t, again, "vm"); !strings.HasPrefix(got, "vm adding") {

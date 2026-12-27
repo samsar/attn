@@ -108,7 +108,7 @@ const (
 	AddHost = "add_host"
 	// PauseHost, ResumeHost and DestroyHost pause, start and destroy the
 	// machine of the host selected in Hosts, a provider's, like attn host
-	// pause, start and destroy; destroying asks first.
+	// pause, start and destroy. On a direct SSH host, X instead asks to remove attn.
 	PauseHost   = "pause_host"
 	ResumeHost  = "resume_host"
 	DestroyHost = "destroy_host"
@@ -251,7 +251,7 @@ var board = []model.Binding{
 	{Name: AddHost, Label: "Add a host", Defaults: []string{"A"}, Views: inHosts},
 	{Name: PauseHost, Label: "Pause the host", Defaults: []string{"p"}, Views: inHosts},
 	{Name: ResumeHost, Label: "Resume the host", Defaults: []string{"u"}, Views: inHosts},
-	{Name: DestroyHost, Label: "Destroy the host", Defaults: []string{"X"}, Views: inHosts},
+	{Name: DestroyHost, Label: "Remove an SSH host or destroy a VM", Defaults: []string{"X"}, Views: inHosts},
 	{Name: SortTitle, Label: "Sort by title", Defaults: []string{"T"}, Views: inAgents},
 	{Name: SortFolder, Label: "Sort by folder", Defaults: []string{"W"}, Views: inAgents},
 	{Name: SortHost, Label: "Sort by host", Defaults: []string{"H"}, Views: inAgents},

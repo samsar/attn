@@ -29,8 +29,7 @@ import (
 
 // A in Hosts adds a machine the fake provider makes, the board running
 // attn host new: a name that can't be one says why; the row says each step,
-// a second A meanwhile is refused, and once the machine runs and the daemon
-// restarted the row is the daemon's, connected. With 3 machines made, the
+// a second A opens another form. Once the machine runs, the row is the daemon's, connected. With 3 machines made, the
 // next add fails, its row and details saying why, and makes none. Quitting
 // while one is added cuts it off and says what is kept; the board opened
 // again shows that machine, as attn host list does, and A on it goes on
@@ -39,8 +38,7 @@ import (
 // is never asked: exe.dev is out of reach here in any case. Where the host's
 // Claude isn't signed in, the board goes on to signing it in by itself, which
 // attn host signin refuses on a host reached by a command. attn is linked as
-// Homebrew links it, and an upgrade still replaces the daemon the adds
-// restarted.
+// Homebrew links it, and an upgrade still replaces the daemon.
 func TestAddAHostFromHosts(t *testing.T) {
 	boardOnMacOS(t)
 	r := newRented(t)
@@ -51,6 +49,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host", "a new one at exe", "standalone"))
+	pid := daemonPID(t, r.daemon)
 	b.send(t, "Box")
 	b.waitFor(t, "what is wrong with Box", showsAll("lower-case letters, digits and -, at most 32"))
 	b.send(t, "\r\x15") // Enter does nothing; ctrl+u clears the name
@@ -60,15 +59,20 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.waitRow(t, "sb1", "adding", "waiting for sb1-")
 	b.waitRow(t, "a-000000", "kept", "fake", "attn made it, no host holds it")
 	b.send(t, "A")
-	b.waitFor(t, "a second add refused", showsAll("Still adding sb1: one host at a time"))
+	b.waitFor(t, "another form", showsAll("Add a host"))
+	b.send(t, "sb1")
+	b.waitFor(t, "same host busy", showsAll("Still adding sb1"))
+	b.send(t, "\x1b")
 	sb1 := r.made(t, "sb1")
 	if dials := r.dials(t, "sb1"); dials != 0 {
 		t.Errorf("sb1 dialed %d times before it ran", dials)
 	}
 	r.edit(t, func(f *rentedFile) { f.run(sb1) })
-	b.waitRow(t, "sb1", "adding", "holding it: restarting the daemon")
 	b.waitRow(t, "sb1", "connected", "fake "+sb1)
 	b.waitFor(t, "the toast", showsAll("sb1 added: connected"))
+	if got := daemonPID(t, r.daemon); got != pid {
+		t.Fatalf("adding sb1 restarted the daemon: %d became %d", pid, got)
+	}
 	if got := r.config(t); !strings.Contains(got, "  sb1:\n    provider: fake\n    machine: "+sb1+"\n") {
 		t.Errorf("config.yaml:\n%s", got)
 	}

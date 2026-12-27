@@ -156,7 +156,7 @@ func (m Model) onAddHost() (tea.Model, tea.Cmd) {
 func newHostForm(r hostRow) *hostForm {
 	f := &hostForm{name: newField("", maxNameRunes), dest: newField("", maxDestRunes), hooks: true}
 	switch {
-	case r.add != nil:
+	case r.addFailed():
 		f.name, f.provider, f.flags, f.hooks = newField(r.add.name, maxNameRunes), r.add.provider, r.add.flags, r.add.hooks
 		f.ssh, f.dest = r.add.dest != "", newField(r.add.dest, maxDestRunes)
 	case r.unheld != nil:
@@ -177,6 +177,8 @@ func (m Model) nameWhy(name string) string {
 		return "a name doesn't begin with -" // the command would read it as a flag
 	case !config.ValidHostName(name):
 		return nameRule + ", at most 32"
+	case m.hostBusy(name) != "":
+		return m.hostBusy(name)
 	case m.holds(name):
 		return name + " is a host already"
 	}

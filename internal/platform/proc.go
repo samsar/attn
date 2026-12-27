@@ -4,6 +4,7 @@ package platform
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -62,6 +63,18 @@ type Proc struct {
 func Processes() ([]Proc, error) { return list() }
 
 var list = processes
+
+// TestAgentDir marks the end-to-end suite's private copies of agent binaries.
+// The attn built for those tests has its own process filter in proc_e2e.go.
+const TestAgentDir = ".attn-e2e-agent"
+
+var testingAgents bool
+
+// TestAgent reports whether a normal daemon should skip this invocation.
+// Check only the executable, never a prompt or the agent's working directory.
+func TestAgent(argv []string) bool {
+	return !testingAgents && len(argv) > 0 && strings.Contains(argv[0], "/"+TestAgentDir+"/")
+}
 
 // Usage is what a process has used since it started.
 type Usage struct {

@@ -300,7 +300,7 @@ func TestHostsLevels(t *testing.T) {
 	if ruleWords(details) != "hosts › box › details" || details.keyView() != model.KeyViewHosts || !strings.Contains(ansi.Strip(details.View().Content), "╭─ box ─") {
 		t.Fatalf("d on box: the rule %q:\n%s", ruleWords(details), ansi.Strip(details.View().Content))
 	}
-	if bar := statusWords(details); !strings.HasPrefix(bar, "⏎ its agents → N new agent on box esc hosts ←") {
+	if bar := statusWords(details); !strings.HasPrefix(bar, "⏎ its agents → N new agent on box X remove esc hosts ←") {
 		t.Errorf("the details' status bar %q", bar)
 	}
 	if at := switchBy(t, details, "enter"); ruleWords(at) != "hosts › box" {
@@ -402,7 +402,7 @@ func TestHostsNewAgent(t *testing.T) {
 			t.Errorf("N on %s: picker %v, toasts %q", c.host, at.picker != nil, texts)
 		}
 	}
-	if bar := statusWords(box); !strings.HasPrefix(bar, "⏎ its agents → d details → N new agent on box A add a host esc board ←") {
+	if bar := statusWords(box); !strings.HasPrefix(bar, "⏎ its agents → d details → N new agent on box X remove esc board ←") {
 		t.Errorf("the status bar %q", bar)
 	}
 	if empty := ansi.Strip(switchBy(t, onHost(t, m, "ci"), "enter").View().Content); !strings.Contains(empty, "no agents on ci yet: N starts one") {

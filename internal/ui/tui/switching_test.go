@@ -61,7 +61,7 @@ func showing(t *testing.T, view string, w, h int) (Model, *fakeAPI) {
 	case viewAgents:
 		m = switchBy(t, m, "2")
 	case viewSearch:
-		m = switchBy(t, m, "6", "enter") // Enter leaves the box, nothing typed
+		m = switchBy(t, m, "6")
 	}
 	if shownView(m) != view {
 		t.Fatalf("at %s: %s shows", view, shownView(m))
@@ -149,7 +149,7 @@ func TestViewKeysTypeWhileYouType(t *testing.T) {
 // Esc and q go to the board from the chief's view, its memory and Hosts,
 // however you came; a search kept in memory is cleared first.
 func TestEscGoesToTheBoard(t *testing.T) {
-	for _, path := range [][]string{{"4"}, {"5"}, {"3"}, {"6", "enter"}, {"4", "5"}, {"5", "4"}, {"4", "3"}, {"a", "4"}, {"a", "5"}, {"a", "3"}} {
+	for _, path := range [][]string{{"4"}, {"5"}, {"3"}, {"6"}, {"4", "5"}, {"5", "4"}, {"4", "3"}, {"a", "4"}, {"a", "5"}, {"a", "3"}} {
 		for _, back := range []string{"esc", "q"} {
 			m, _ := viewsModel(t, 120, 32)
 			m = switchBy(t, m, path...)

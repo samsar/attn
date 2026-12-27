@@ -184,6 +184,7 @@ func TestAnExeHost(t *testing.T) {
 		t.Fatalf("attn host add box ssh box: exit %d\n%s", code, out)
 	}
 	node := e.connectedAs(t, "box", "").Node.ID
+	pid := daemonPID(t, e.h)
 	before, err := os.ReadFile(e.h.Config())
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +222,10 @@ func TestAnExeHost(t *testing.T) {
 	}
 	e.connectedAs(t, "box", node)
 
+	if after := daemonPID(t, e.h); after != pid {
+		t.Fatalf("moving box restarted the daemon: %d became %d", pid, after)
+	}
+
 	// A rebuild: the next command's daemon upgrades box by hash.
 	e.build(t, "e2e-exe-2", "2026-12-10T11:00:00Z")
 	if out, code := e.attn(t, "host", "list"); code != 0 || !strings.Contains(out, "replaced the daemon") {
@@ -236,11 +241,15 @@ func TestAnExeHost(t *testing.T) {
 	}
 
 	// A new machine, attn's.
+	pid = daemonPID(t, e.h)
 	out, code = e.attn(t, "host", "new", "sb1", "exe", "--option", "standalone=true", "--hooks")
-	if code != 0 || !strings.Contains(out, "sb1: exe made sb1-") || !strings.Contains(out, "sb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
+	if code != 0 || !strings.Contains(out, "sb1: exe made sb1-") || !strings.Contains(out, "sb1: added to config.yaml; updated the host; sb1 connected\n") {
 		t.Fatalf("attn host new sb1 exe: exit %d\n%s", code, out)
 	}
 	sb1 := e.connectedAs(t, "sb1", "")
+	if after := daemonPID(t, e.h); after != pid {
+		t.Fatalf("adding sb1 restarted the daemon: %d became %d", pid, after)
+	}
 	if !sb1.Ours || sb1.MachineKind != "standalone" || sb1.Node.ID == node {
 		t.Errorf("sb1: %+v", sb1)
 	}
@@ -264,7 +273,7 @@ func TestAnExeHost(t *testing.T) {
 	}
 	out, code = e.attn(t, "host", "new", "sb2", "exe", "--hooks")
 	if code != 0 || !strings.Contains(out, "which attn made before and didn't put attn on, goes on") ||
-		!strings.Contains(out, "sb2: added to config.yaml; restarted the daemon; sb2 connected\n") {
+		!strings.Contains(out, "sb2: added to config.yaml; updated the host; sb2 connected\n") {
 		t.Fatalf("attn host new sb2 exe again: exit %d\n%s", code, out)
 	}
 	sb2 := e.connectedAs(t, "sb2", "")
@@ -280,7 +289,7 @@ func TestAnExeHost(t *testing.T) {
 	}
 	for _, h := range []model.Host{sb1, sb2, sb3} {
 		if out, code := e.attn(t, "host", "destroy", h.Name, "--yes"); code != 0 ||
-			!strings.Contains(out, h.Name+": out of config.yaml; restarted the daemon; exe's machine "+h.Machine+" destroyed") {
+			!strings.Contains(out, h.Name+": out of config.yaml; released the host; exe's machine "+h.Machine+" destroyed") {
 			t.Errorf("destroy %s: exit %d\n%s", h.Name, code, out)
 		}
 	}

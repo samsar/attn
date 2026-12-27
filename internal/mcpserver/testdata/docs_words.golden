@@ -30,7 +30,7 @@ commands#attn-search (Commands › attn search), without vulnerability
   replies, and the report of each subagent it ran. attn searches every
   copy left is lost with it, and so are subagents' reports in those attn has
 
-15 more sections hold a word.
+16 more sections hold a word.
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -38,7 +38,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
   "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
   "search": {
     "every": true,
-    "more": 15,
+    "more": 16,
     "sections": [
       {
         "id": "security#reporting-a-vulnerability",

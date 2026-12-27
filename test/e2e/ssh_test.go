@@ -76,7 +76,7 @@ func TestAnSSHHost(t *testing.T) {
 
 	out, code := s.attn(t, "host", "add", "box", "ssh", "box")
 	if code != 0 || !strings.Contains(out, "box: kept detached: no systemd there\n") ||
-		!strings.Contains(out, "box: added to config.yaml; restarted the daemon; box connected\non box:\n") ||
+		!strings.Contains(out, "box: added to config.yaml; updated the host; box connected\non box:\n") ||
 		!strings.Contains(oneSpace(out), "✓ tmux tmux 3.8a, attn's own: the system's 3.4 is too old; attn starts agents with it, replies included\n") {
 		t.Fatalf("attn host add: exit %d\n%s", code, out)
 	}
@@ -389,7 +389,7 @@ func (s *sshBox) takenByAnother(t *testing.T) {
 	}
 	hostNamed(t, s.bin, otherEnv, "box", model.HostConnected)
 
-	if out, code := s.attn(t, "host", "take", "box", "--yes"); code != 0 || !strings.Contains(out, "restarted the daemon; box connected\non box:\n") {
+	if out, code := s.attn(t, "host", "take", "box", "--yes"); code != 0 || !strings.Contains(out, "updated the host; box connected\non box:\n") {
 		t.Fatalf("attn host take back: exit %d\n%s", code, out)
 	}
 	if refused := hostNamed(t, s.bin, otherEnv, "box", model.HostRefused); !strings.Contains(refused.Why, "("+ours+")") {
@@ -723,7 +723,7 @@ func (s *sshBox) remove(t *testing.T, before string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, code := s.attn(t, "host", "remove", "box", "--yes"); code != 0 || !strings.Contains(out, "box: out of config.yaml; restarted the daemon; ") {
+	if out, code := s.attn(t, "host", "remove", "box", "--yes"); code != 0 || !strings.Contains(out, "box: out of config.yaml; released the host; ") {
 		t.Fatalf("attn host remove: exit %d\n%s", code, out)
 	}
 	s.noAttnThere(t, before)

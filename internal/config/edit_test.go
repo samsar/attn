@@ -369,3 +369,23 @@ theme: dark
 		t.Errorf("dropping a host not there: %v\n%s", err, out)
 	}
 }
+
+func TestRestoreHostWhileAnotherHostChanges(t *testing.T) {
+	before := []byte("hosts:\n  box:\n    ssh: dev@box  # keep this")
+	moved := Host{Name: "box", Provider: "exe", Machine: "box", SSH: "dev@box"}
+	edited, err := EditHosts(before, moved.Name, &moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "  other:\n    ssh: another\n"
+	now := string(edited) + other
+	got, err := RestoreHost([]byte(now), before, moved)
+	if err != nil || string(got) != string(before)+"\n"+other {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+	for _, data := range []string{strings.Replace(now, "dev@box", "dev@changed", 1), "hosts:\n" + other, "hosts: ["} {
+		if _, err := RestoreHost([]byte(data), before, moved); err == nil {
+			t.Errorf("overwrote changed host in %q", data)
+		}
+	}
+}

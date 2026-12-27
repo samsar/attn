@@ -152,7 +152,7 @@ type Model struct {
 	unheld   []model.KeptMachine
 	adds     []hostAdd
 	hostForm *hostForm
-	act      *hostAct
+	act      map[string]*hostAct
 	runs     *hostRunner
 	// quits is termBg.quitting as a handover sees it (unlessQuitting).
 	quits *atomic.Bool

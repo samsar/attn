@@ -21,7 +21,7 @@ import (
 )
 
 // Adding a host (docs/ui.md, Hosts): the board runs attn host new itself,
-// as its child, one command about a host at a time, so a host is added by
+// as its child, one command per host, so a host is added by
 // the one command that knows how, however it was asked for. The host's row in Hosts says what
 // the command last said; a toast says how it ended, and a failure stays as
 // a row until an add of that name succeeds or you clear it. Quitting cuts the command off
@@ -159,13 +159,13 @@ var shownKey = regexp.MustCompile(`^[A-Z0-9-]+ (SHA256:[A-Za-z0-9+/]{43})(?:[,;]
 
 const trustsIt = "; if it is the host's, --host-key "
 
-// hostRunner runs the board's commands that change a host, one at a time:
+// hostRunner runs the board's commands that change a host, one per host:
 // an add, or a pause, a resume or a destroy (hostacts.go). Only Update and,
 // once the board has ended, cutOff touch it.
 type hostRunner struct {
 	attn RunAttn
-	add  *addRun
-	act  *actRun
+	add  map[string]*addRun
+	act  map[string]*actRun
 }
 
 // childRun is one of those commands, about host name, running or ended but
@@ -208,8 +208,11 @@ func (d *hostRunner) startAdd(h hostToAdd) (*addRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.add = &addRun{childRun: run, host: h}
-	return d.add, nil
+	if d.add == nil {
+		d.add = map[string]*addRun{}
+	}
+	d.add[h.name] = &addRun{childRun: run, host: h}
+	return d.add[h.name], nil
 }
 
 // start runs attn with args, a command about host name.
@@ -240,19 +243,29 @@ func (r *addRun) next() tea.Msg {
 	}
 }
 
-// cutOff ends the command still running, if one is, once the board has
-// ended. say is told that this takes a while, where it does, and then where
-// the command left its host.
+// cutOff drains all pending children concurrently so shutdown takes at
+// most one grace period. The terminal has only one writer.
 func (d *hostRunner) cutOff(say func(string)) error {
-	add, act := d.add, d.act
-	d.add, d.act = nil, nil
-	switch {
-	case add != nil:
-		return add.cutOff(say)
-	case act != nil:
-		return act.cutOff(say)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var err error
+	finish := func(stop func(func(string)) error) {
+		wg.Go(func() {
+			e := stop(func(line string) { mu.Lock(); defer mu.Unlock(); say(line) })
+			mu.Lock()
+			err = errors.Join(err, e)
+			mu.Unlock()
+		})
 	}
-	return nil
+	for _, r := range d.add {
+		finish(r.cutOff)
+	}
+	for _, r := range d.act {
+		finish(r.cutOff)
+	}
+	d.add, d.act = nil, nil
+	wg.Wait()
+	return err
 }
 
 // cutOff interrupts the add, so its command cleans up and says where it
@@ -344,6 +357,10 @@ func (r *addRun) leftWords(killed bool) string {
 // startAdd adds h: its command starts, and its row shows in Hosts,
 // selected, in place of an earlier add of that name that failed.
 func (m Model) startAdd(h hostToAdd) (tea.Model, tea.Cmd) {
+	if why := m.hostBusy(h.name); why != "" {
+		m.addToast(toastErr, why)
+		return m, nil
+	}
 	a := hostAdd{hostToAdd: h, since: m.now}
 	run, err := m.runs.startAdd(h)
 	if err != nil {
@@ -381,14 +398,8 @@ func (m Model) clearAdd(name string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// adding is the name of the host being added, "" for none.
-func (m Model) adding() string {
-	for _, a := range m.adds {
-		if a.failed == "" {
-			return a.name
-		}
-	}
-	return ""
+func (m Model) addingHost(name string) bool {
+	return slices.ContainsFunc(m.adds, func(a hostAdd) bool { return a.name == name && a.failed == "" })
 }
 
 // changeAdd has change edit the add of name, in a list of the model's own.
@@ -468,7 +479,7 @@ func (m *Model) takeRead(read hostsRead) {
 // you are still there (signInAfter), else a toast says what is next.
 func (m Model) onAddHeld(msg addHeldMsg) (tea.Model, tea.Cmd) {
 	run, name, said := msg.run, msg.run.host.name, msg.run.said.read()
-	m.runs.add = nil
+	delete(m.runs.add, name)
 	m.takeRead(msg.hostsRead)
 	if run.err == nil {
 		m.adds = without(m.adds, name)
@@ -541,7 +552,7 @@ func (s heard) notConnected() string {
 }
 
 // holding reports whether the command got as far as holding the host, which
-// it says before it restarts the daemon, then whether it connected.
+// it says before it asks the daemon to connect, then whether it connected.
 func (s heard) holding() bool {
 	return s.notConnected() != "" || slices.ContainsFunc(s.lines, func(l string) bool { return strings.HasPrefix(l, "holding it") })
 }

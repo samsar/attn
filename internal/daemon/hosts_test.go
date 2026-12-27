@@ -82,9 +82,9 @@ func TestWithHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := &lockedBuffer{}
-	served, hosts, n := withHostsIn(t, h, "theme: dark\n", followed{"box"}, logs)
-	if served != n {
-		t.Errorf("without hosts, the daemon serves %T, not its own node", served)
+	served, hosts, _ := withHostsIn(t, h, "theme: dark\n", followed{"box"}, logs)
+	if served != hosts {
+		t.Errorf("without hosts, the daemon serves %T, want fleet", served)
 	}
 	if list := hosts.Hosts(); len(list) != 1 || list[0].Name != model.HostLocal || list[0].Node == nil || list[0].Node.ID != "local" || list[0].Node.Hash == "" {
 		t.Errorf("hosts %+v", list)
@@ -93,6 +93,7 @@ func TestWithHosts(t *testing.T) {
 	if err != nil || !regexp.MustCompile(`^c-[0-9a-f]{12}\n$`).Match(id) || fileMode(t, h.AttnIDFile()) != 0o600 {
 		t.Fatalf("this attn's id %q, %v", id, err)
 	}
+	var n node.Node
 	served, hosts, n = withHostsIn(t, h, "hosts:\n  box:\n    exec: [/bin/false]\n", nil, logs)
 	if served == n {
 		t.Error("with hosts, the daemon serves its own node alone")
@@ -249,8 +250,8 @@ func TestWithHostsItCantRead(t *testing.T) {
 			})
 		})
 	}
-	served, _, n := withHostsIn(t, h, "hosts: [box\n", followed{model.HostLocal}, &lockedBuffer{})
-	if served != n {
-		t.Errorf("without agents on another host, the daemon serves %T, not its own node", served)
+	served, hosts, _ := withHostsIn(t, h, "hosts: [box\n", followed{model.HostLocal}, &lockedBuffer{})
+	if served != hosts {
+		t.Errorf("without agents on another host, the daemon serves %T, want fleet", served)
 	}
 }

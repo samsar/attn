@@ -292,7 +292,7 @@ func TestSignsCodexIn(t *testing.T) {
 	}
 
 	m, here := model120(t, codexOn(new(true), false))
-	if h := m.hostSelected(); m.toSignIn(h) != "" || len(m.hostProblems(h)) != 0 || len(m.hostFixes(h)) != 0 {
+	if h := m.hostSelected(); m.toSignIn(h) != "" || len(m.hostProblems(h)) != 1 || m.hostProblems(h)[0].short != "codex not signed in" || m.hostProblems(h)[0].trouble != merelySo || len(m.hostFixes(h)) != 0 {
 		t.Errorf("beside Claude: signs in %q first, wrong there %+v, fixes %q", m.toSignIn(h), m.hostProblems(h), m.hostFixes(h))
 	}
 	if screen := ansi.Strip(switchBy(t, m, "d").View().Content); !strings.Contains(screen, "0.180.0 · not signed in · attn's hooks go in as an agent starts") {

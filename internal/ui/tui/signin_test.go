@@ -269,7 +269,7 @@ func TestSignInPicksOnlyWhereAsked(t *testing.T) {
 		{"the keys", nil, does("?"), false},
 		{"a host being added", nil, does("A"), false},
 		{"the host paused since", nil, func(_ *testing.T, m Model) Model {
-			m.act = &hostAct{host: "fresh", verb: pauseVerb}
+			m.setAct(hostAct{host: "fresh", verb: pauseVerb})
 			return m
 		}, false},
 	} {
@@ -662,7 +662,7 @@ func TestAddHostSignsClaudeIn(t *testing.T) {
 			m, cmd := adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
 			addedWith(t, api, attn, newTmux, c.in, c.found...)
 			m.disconnectedAt = testNow
-			run, here := m.runs.add, openerOf(m)
+			run, here := m.runs.add["sb3"], openerOf(m)
 			m = ends(t, m, cmd, attn, nil)
 			if len(here.signIns) != 1 || here.opened[len(here.opened)-1] != "sign in sb3" || m.opening == nil || m.opening.what != "Signing Claude in on sb3" || len(m.toasts) != 0 {
 				t.Fatalf("opened %q, opening %+v, toasts %q", here.opened, m.opening, toastTexts(m))
@@ -712,7 +712,7 @@ func TestAddHostSaysLate(t *testing.T) {
 			m, api, attn := addModel(t, 160, 40)
 			m, _ = adds(t, typedIn(t, switchBy(t, m, "A"), "sb3"), "sb3")
 			addedWith(t, api, attn, &model.HostTmux{Version: "3.5a", Starts: true}, nil)
-			run := m.runs.add
+			run := m.runs.add["sb3"]
 			attn.last().ended <- nil
 			<-run.ended
 			synctest.Test(t, func(t *testing.T) {

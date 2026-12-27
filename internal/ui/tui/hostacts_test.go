@@ -43,7 +43,7 @@ func actModel(t *testing.T, w, h int) (Model, *fakeAPI, *fakeAttn) {
 func acts(t *testing.T, m Model, key, host string) (Model, tea.Cmd) {
 	t.Helper()
 	m, cmd := pressCmd(t, m, key)
-	if m.act == nil || m.act.host != host || cmd == nil {
+	if m.act[host] == nil || cmd == nil {
 		t.Fatalf("%s: doing %+v, command %v, toasts %q", key, m.act, cmd != nil, toastTexts(m))
 	}
 	return m, cmd
@@ -107,7 +107,7 @@ func TestPauseAndResumeAHost(t *testing.T) {
 	api.hosts[len(api.hosts)-1].MachineState, api.hosts[len(api.hosts)-1].State = model.MachineAsleep, model.HostOffline
 	api.mu.Unlock()
 	m = endsAct(t, m, cmd, attn, nil)
-	if got := lastToast(m); got != "sb7 paused, 1 agent frozen mid-turn: u resumes it" || m.act != nil || m.runs.act != nil {
+	if got := lastToast(m); got != "sb7 paused, 1 agent frozen mid-turn: u resumes it" || m.act != nil || len(m.runs.act) != 0 {
 		t.Errorf("paused: %q; doing %+v", got, m.act)
 	}
 	if row := rowLine(t, m, "sb7"); !strings.HasPrefix(row, "sb7 asleep ") || !strings.HasSuffix(row, " u resumes it") {
@@ -271,7 +271,6 @@ func TestHostActRefused(t *testing.T) {
 		{"pausing this Mac", m, "local", "p", "attn can't pause this Mac"},
 		{"destroying this Mac", m, "local", "X", "attn can't destroy this Mac"},
 		{"an ssh host", m, "lab", "p", "attn can't pause lab, which isn't a provider's machine"},
-		{"an ssh host, destroyed", m, "lab", "X", "attn can't destroy lab, which isn't a provider's machine: attn host remove lab takes attn off it"},
 		{"asleep", m, "sb1", "p", "sb1 is asleep already"},
 		{"stopped", m, "sb2", "p", "sb2 is stopped already"},
 		{"running", m, "sb7", "u", "sb7 is running already"},
@@ -297,23 +296,47 @@ func TestHostActRefused(t *testing.T) {
 	}
 }
 
-// One command about a host runs at a time, an add or a verb: another says
-// what goes on, from its key and from a question answered meanwhile.
-func TestOneHostAtATime(t *testing.T) {
-	m, _, _ := actModel(t, 120, 32)
-	pausing, _ := acts(t, onHost(t, m, "sb7"), "p", "sb7")
-	for _, key := range []string{"p", "u", "X", "A"} {
-		if at := press(t, onHost(t, press(t, pausing, "g"), "sb1"), key); lastToast(at) != "Still pausing sb7: one host at a time" || at.hostForm != nil || at.destroying != nil {
-			t.Errorf("%s while pausing: %q", key, lastToast(at))
-		}
-	}
+func TestConcurrentHostActions(t *testing.T) {
 	m, _, attn := actModel(t, 120, 32)
-	adding, _ := adds(t, typedIn(t, switchBy(t, m, "A"), "sb8"), "sb8")
-	if at := press(t, onHost(t, press(t, adding, "g"), "sb7"), "X"); lastToast(at) != "Still adding sb8: one host at a time" || len(attn.ran) != 1 {
-		t.Errorf("X while adding: %q, %d commands ran", lastToast(at), len(attn.ran))
+	m, first := acts(t, onHost(t, press(t, m, "g"), "sb7"), "p", "sb7")
+	one := attn.last()
+	if at := press(t, m, "X"); at.destroying != nil || lastToast(at) != "Still pausing sb7" {
+		t.Fatal(toastTexts(at))
 	}
-	if at := press(t, onHost(t, press(t, adding, "g"), "sb8"), "p"); lastToast(at) != "Still adding sb8: one host at a time" {
-		t.Errorf("p on the host being added: %q", lastToast(at))
+	m, second := acts(t, onHost(t, press(t, m, "g"), "sb1"), "u", "sb1")
+	if len(m.act) != 2 || len(attn.ran) != 2 {
+		t.Fatal(m.act)
+	}
+	m = endsAct(t, m, second, attn, nil)
+	if m.act["sb7"] == nil || m.act["sb1"] != nil {
+		t.Fatal(m.act)
+	}
+	m = endsAct(t, m, first, &fakeAttn{ran: []*fakeChild{one}}, nil)
+	if len(m.act) != 0 || len(m.runs.act) != 0 {
+		t.Fatal("commands still active")
+	}
+}
+
+func TestConcurrentHostAdds(t *testing.T) {
+	m, _, attn := actModel(t, 120, 32)
+	m, _ = adds(t, typedIn(t, switchBy(t, m, "A"), "sb8"), "sb8")
+	if at := press(t, m, "p"); lastToast(at) != "Still adding sb8" {
+		t.Fatal(toastTexts(at))
+	}
+	m, _ = adds(t, typedIn(t, switchBy(t, m, "A"), "sb10"), "sb10")
+	m, _ = acts(t, onHost(t, press(t, m, "g"), "sb7"), "p", "sb7")
+	if len(attn.ran) != 3 || len(m.runs.add) != 2 || !m.addingHost("sb8") {
+		t.Fatal(m.adds)
+	}
+	for _, child := range attn.ran {
+		child.ended <- nil
+	}
+	for _, r := range m.runs.add {
+		<-r.ended
+	}
+	<-m.runs.act["sb7"].ended
+	if err := m.runs.cutOff(func(string) {}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -416,7 +439,7 @@ func TestHostVerbKeys(t *testing.T) {
 			t.Errorf("the palette's %s: %d", label, i)
 		}
 	}
-	if at := press(t, typePalette(t, on, "wake"), "enter"); at.act == nil || at.act.verb != resumeVerb {
+	if at := press(t, typePalette(t, on, "wake"), "enter"); at.act["sb1"] == nil || at.act["sb1"].verb != resumeVerb {
 		t.Errorf("wake in the palette: %+v, %q", at.act, toastTexts(at))
 	}
 	if at := press(t, typePalette(t, press(t, onHost(t, m, "sb7"), ":"), "destroy"), "enter"); at.destroying == nil || at.destroying.host != "sb7" {
@@ -475,4 +498,32 @@ func TestHostActsGolden(t *testing.T) {
 		destroying, _ := acts(t, press(t, onHost(t, m, "sb7"), "X"), "y", "sb7")
 		golden(t, at("destroying"), destroying)
 	}
+}
+
+func TestRemoveSSHHost(t *testing.T) {
+	m, api, attn := actModel(t, 120, 32)
+	lab := model.Host{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "ops@lab.example"}
+	m = serve(t, m, api, func() { api.hosts = append(api.hosts, lab) })
+	ask := press(t, onHost(t, m, "lab"), "X")
+	if ask.destroying == nil || !strings.Contains(stripped(ask), "ops@lab.example") || !strings.Contains(stripped(ask), "machine stays") {
+		t.Fatal(stripped(ask))
+	}
+	if no := press(t, ask, "n"); no.destroying != nil || len(attn.ran) != 0 {
+		t.Fatal("cancel")
+	}
+	stale := ask
+	stale.hosts = slices.Clone(ask.hosts)
+	for i := range stale.hosts {
+		if stale.hosts[i].Name == "lab" {
+			stale.hosts[i].SSH = "another"
+		}
+	}
+	if m := press(t, stale, "y"); m.destroying != nil || len(attn.ran) != 0 {
+		t.Fatal("destination changed")
+	}
+	m, cmd := acts(t, ask, "y", "lab")
+	if got := strings.Join(attn.last().args, " "); got != "host remove lab --ssh=ops@lab.example --yes" {
+		t.Fatal(got)
+	}
+	endsAct(t, m, cmd, attn, nil)
 }

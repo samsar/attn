@@ -43,6 +43,24 @@ func ForHosts(hosts []config.Host, providers config.Providers, builtins Registry
 	for name, p := range builtins {
 		s.builtIn[name] = NewCalls(name, p, log)
 	}
+	s.bind(hosts, log)
+	return s
+}
+
+// WithHost returns a set with only h rebound, preserving the provider
+// clients and every other binding. A name alone releases that host.
+func (s *Set) WithHost(h config.Host, log *slog.Logger) *Set {
+	next := *s
+	next.hosts = maps.Clone(s.hosts)
+	if h.Provider == "" && h.SSH == "" && len(h.Exec) == 0 {
+		delete(next.hosts, h.Name)
+	} else {
+		next.bind([]config.Host{h}, log)
+	}
+	return &next
+}
+
+func (s *Set) bind(hosts []config.Host, log *slog.Logger) {
 	st := newStatic(hosts)
 	static := NewCalls(config.StaticProvider, st, log)
 	for _, h := range hosts {
@@ -61,7 +79,6 @@ func ForHosts(hosts []config.Host, providers config.Providers, builtins Registry
 		}
 		s.hosts[h.Name] = b
 	}
-	return s
 }
 
 // Known is host's reach where the set resolved it as it was built, with

@@ -54,7 +54,8 @@ type logReader interface {
 }
 
 // Fleet is the local node plus its remote hosts. Call Hold for every host
-// before Run; every other method is safe for concurrent use.
+// before Run. Use Replace and Unhold for live changes, serializing
+// changes to the same name.
 type Fleet struct {
 	local node.Node
 	self  model.Host
@@ -66,7 +67,11 @@ type Fleet struct {
 	log     *slog.Logger
 	changed chan struct{} // cap 1; signalled when any node's Changed fires
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	workers map[string]worker
+	running *sync.WaitGroup
+	ctx     context.Context
+	watched bool
 	// claims maps node id to the host that reaches it; known, node id to
 	// the host attn.db reads its log through; odd records the dropped run
 	// keys already logged, by host.
@@ -94,6 +99,93 @@ func (f *Fleet) Know(host, id string) {
 func (f *Fleet) Hold(m Member) {
 	f.members = append(f.members, m)
 	f.byName[m.Name()] = m
+}
+
+// Membership is published as immutable slices. No fleet lock is held
+// across calls to a node, including shutdown.
+type worker struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (f *Fleet) current() []Member {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.members
+}
+
+func (f *Fleet) member(name string) (Member, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.byName[name]
+	return m, ok
+}
+
+// Replace switches one host without ever publishing a fleet missing that
+// host. Stop the old dial loop before building the new connection. The
+// caller serializes membership changes for the same name.
+func (f *Fleet) Replace(name string, build func() Member) {
+	f.mu.Lock()
+	old, started := f.workers[name]
+	f.mu.Unlock()
+	if started {
+		old.cancel()
+		<-old.done
+	}
+	m := build()
+	// Initialize the private member outside the fleet lock. If the watch
+	// state changed meanwhile, catch up before publishing it.
+	watched := false
+	f.mu.Lock()
+	for watched != f.watched {
+		watched = f.watched
+		f.mu.Unlock()
+		m.SetWatched(watched)
+		f.mu.Lock()
+	}
+	defer f.mu.Unlock()
+	members := slices.Clone(f.members)
+	if i := slices.IndexFunc(members, func(x Member) bool { return x.Name() == name }); i >= 0 {
+		members[i] = m
+	} else {
+		members = append(members, m)
+	}
+	f.members, f.byName[name] = members, m
+	if f.running != nil {
+		f.startLocked(m)
+	}
+	select {
+	case f.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Unhold stops routing to a removed host and waits for its dial loop to
+// stop before the caller closes the SSH master. Repeated calls wait too.
+func (f *Fleet) Unhold(ctx context.Context, name string) error {
+	f.mu.Lock()
+	if _, ok := f.byName[name]; ok {
+		delete(f.byName, name)
+		f.members = slices.DeleteFunc(slices.Clone(f.members), func(m Member) bool { return m.Name() == name })
+	}
+	w, started := f.workers[name]
+	f.mu.Unlock()
+	if started {
+		w.cancel()
+		select {
+		case <-w.done:
+			f.mu.Lock()
+			delete(f.workers, name)
+			f.mu.Unlock()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	select {
+	case f.changed <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 // Claim assigns node id to host, unless another host already reaches it,
@@ -125,16 +217,17 @@ func (f *Fleet) For(host string) (node.Node, bool) {
 	if host == model.HostLocal {
 		return f.local, true
 	}
-	m, ok := f.byName[host]
+	m, ok := f.member(host)
 	return m, ok
 }
 
 // Hosts returns every host, local first, as GET /v1/hosts shows them, each
 // with the harnesses attn takes from it.
 func (f *Fleet) Hosts() []model.Host {
-	hosts := make([]model.Host, 0, 1+len(f.members))
+	members := f.current()
+	hosts := make([]model.Host, 0, 1+len(members))
 	hosts = append(hosts, f.self)
-	for _, m := range f.members {
+	for _, m := range members {
 		h := m.Status()
 		h.Harnesses = slices.DeleteFunc(slices.Clone(h.Harnesses), func(hh model.HostHarness) bool { return !slices.Contains(f.takes, hh.ID) })
 		hosts = append(hosts, h)
@@ -168,7 +261,7 @@ func (f *Fleet) Snapshot() node.Snapshot {
 	if snap.Replies == nil {
 		snap.Replies = map[string][]node.ReplyEnd{}
 	}
-	for _, m := range f.members {
+	for _, m := range f.current() {
 		h, theirs := f.shown(m)
 		if h.Answering {
 			snap.Runs = append(snap.Runs, f.named(m.Name(), theirs.Runs)...)
@@ -294,7 +387,7 @@ func (f *Fleet) exitsOn(host string, exits, into map[string]model.Exit) {
 // with runs named as Snapshot names them.
 func (f *Fleet) Pending() []node.HostRecord {
 	var out []node.HostRecord
-	for _, m := range f.members {
+	for _, m := range f.current() {
 		l, ok := m.(logReader)
 		if !ok {
 			continue
@@ -327,7 +420,7 @@ func (f *Fleet) Refused(host string, seq uint64, err error) {
 
 // Committed tells each host where the control plane stands in its log.
 func (f *Fleet) Committed(positions map[string]node.Position) {
-	for _, m := range f.members {
+	for _, m := range f.current() {
 		if l, ok := m.(logReader); ok {
 			if pos, ok := positions[m.Name()]; ok {
 				l.Committed(pos)
@@ -338,7 +431,7 @@ func (f *Fleet) Committed(positions map[string]node.Position) {
 
 // reader returns host's log reader; false if host is unknown or has none.
 func (f *Fleet) reader(host string) (logReader, bool) {
-	m, ok := f.byName[host]
+	m, ok := f.member(host)
 	if !ok {
 		return nil, false
 	}
@@ -375,7 +468,7 @@ func (f *Fleet) route(run string) (n node.Node, key string, ok bool) {
 	if !prefixed {
 		return f.local, run, true
 	}
-	m, ok := f.byName[host]
+	m, ok := f.member(host)
 	return m, key, ok
 }
 
@@ -383,8 +476,12 @@ func (f *Fleet) Changed() <-chan struct{} { return f.changed }
 
 // SetWatched tells every node whether a client watches.
 func (f *Fleet) SetWatched(watched bool) {
+	f.mu.Lock()
+	f.watched = watched
+	members := f.members
+	f.mu.Unlock()
 	f.local.SetWatched(watched)
-	for _, m := range f.members {
+	for _, m := range members {
 		m.SetWatched(watched)
 	}
 }
@@ -397,7 +494,7 @@ func (f *Fleet) Ingest(e model.HookEvent) { f.local.Ingest(e) }
 // host's failure is only logged; the local node's error is returned.
 func (f *Fleet) Refresh(ctx context.Context) error {
 	var hosts sync.WaitGroup
-	for _, m := range f.members {
+	for _, m := range f.current() {
 		if m.Status().State != model.HostConnected {
 			continue
 		}
@@ -419,17 +516,33 @@ func (f *Fleet) Refresh(ctx context.Context) error {
 func (f *Fleet) Run(ctx context.Context) error {
 	var running sync.WaitGroup
 	running.Go(func() { f.forward(ctx, f.local.Changed()) })
+	f.mu.Lock()
+	f.workers = make(map[string]worker)
+	f.running, f.ctx = &running, ctx
 	for _, m := range f.members {
-		running.Go(func() { f.forward(ctx, m.Changed()) })
-		running.Go(func() {
-			if err := m.Run(ctx); err != nil && ctx.Err() == nil {
-				f.log.Error("a host's node stopped", "host", m.Name(), "err", err)
-			}
-		})
+		f.startLocked(m)
 	}
+	f.mu.Unlock()
 	err := f.local.Run(ctx)
+	f.mu.Lock()
+	f.running, f.ctx = nil, nil
+	f.mu.Unlock()
 	running.Wait()
 	return err
+}
+
+func (f *Fleet) startLocked(m Member) {
+	child, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	f.workers[m.Name()] = worker{cancel, done}
+	f.running.Go(func() { f.forward(child, m.Changed()) })
+	f.running.Go(func() {
+		defer close(done)
+		defer cancel()
+		if err := m.Run(child); err != nil && child.Err() == nil {
+			f.log.Error("a host's node stopped", "host", m.Name(), "err", err)
+		}
+	})
 }
 
 func (f *Fleet) forward(ctx context.Context, changed <-chan struct{}) {
@@ -610,7 +723,7 @@ func (f *Fleet) runOn(run string) (n node.Node, host, id string, err error) {
 	if !prefixed {
 		return f.local, "", run, nil
 	}
-	m, ok := f.byName[host]
+	m, ok := f.member(host)
 	if !ok {
 		return nil, "", "", fmt.Errorf("%w: attn holds no host %s", node.ErrNotAnswering, host)
 	}

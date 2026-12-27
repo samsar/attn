@@ -2762,6 +2762,46 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/hold:
+    post:
+      operationId: holdHost
+      summary: Add or reconnect one host from config.yaml
+      description: |
+        Replaces only the named host's dial loop. Other connections stay
+        open. Read the host list to follow connection progress.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "204":
+          description: The daemon has accepted this host.
+        "409":
+          description: The host change could not be confirmed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/hosts/{name}/unhold:
+    post:
+      operationId: unholdHost
+      summary: Stop dialing a host already removed from config.yaml
+      description: |
+        Waits for the named remote node to stop. Other connections stay
+        open. Repeating this after removal is safe.
+      parameters:
+        - $ref: "#/components/parameters/HostName"
+      responses:
+        "204":
+          description: The daemon no longer holds this host.
+        "409":
+          description: Removal could not be confirmed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /v1/hosts/{name}/dial:
     post:
       operationId: dialHost

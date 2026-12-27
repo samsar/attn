@@ -448,3 +448,40 @@ func TestPlaceBesideAFolderThatHangs(t *testing.T) {
 	th.turn("on").done()
 	w.shows("prompted again", "daemon's t1: turn done in ttys100")
 }
+
+func TestRetainedThreadAfterTabExit(t *testing.T) {
+	w := newWorld(t)
+	d, p := w.daemon(10), w.run(100, "codex")
+	w.opens(d, threadN(1))
+	th := w.thread(threadN(1), p.dir).turn("one")
+	key := w.shows("placed", "daemon's t1: busy in ttys100").Runs[0].Key
+	delete(w.procs, 100)
+	w.pass(time.Second)
+	w.shows("tab closed", "daemon's t1: busy")
+	w.pass(time.Second)
+	w.shows("turn still working", "daemon's t1: busy")
+	th.done()
+	w.pass(time.Second)
+	if obs := w.observe(); len(obs.Runs) != 0 || obs.Exits[key] != model.ExitOnPurpose {
+		t.Fatalf("retained: %+v", obs)
+	}
+	w.pass(time.Second)
+	th.turn("again")
+	w.shows("new work", "daemon's t1: busy")
+}
+
+func TestRetainedThreadWithAnotherPossibleTab(t *testing.T) {
+	w := newWorld(t)
+	d, p := w.daemon(10), w.run(100, "codex")
+	w.opens(d, threadN(1))
+	w.thread(threadN(1), p.dir).turn("one").done()
+	w.shows("placed", "daemon's t1: turn done in ttys100")
+	delete(w.procs, 100)
+	w.pass(time.Second)
+	w.shows("first look", "daemon's t1: turn done")
+	w.run(101, "codex").dir = p.dir
+	w.pass(time.Second)
+	if obs := w.observe(); len(obs.Runs) != 1 || len(obs.Exits) != 0 {
+		t.Fatalf("another tab: %+v", obs)
+	}
+}

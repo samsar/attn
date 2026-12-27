@@ -218,6 +218,8 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	srv = api.New(api.Options{
 		Node:      n,
 		Hosts:     hosts,
+		Hold:      func(ctx context.Context, name string) error { return providers.change(ctx, name, true) },
+		Unhold:    func(ctx context.Context, name string) error { return providers.change(ctx, name, false) },
 		Machines:  providers,
 		Providers: providers.set.BuiltIn(),
 		State:     st,

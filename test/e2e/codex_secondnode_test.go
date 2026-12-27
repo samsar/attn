@@ -52,7 +52,7 @@ func codexBoxSetup(t *testing.T) codexBox {
 	}
 	t.Cleanup(func() { killTmux(t, b.box, srv, installed) })
 
-	bin := filepath.Join(user, ".local", "bin")
+	bin := agentBin(t, filepath.Join(user, ".local", "bin"))
 	record, err := json.Marshal(hostinstall.Record{})
 	// attn's hooks are in its Codex: no attn puts them in on a Mac, where this
 	// runs too.

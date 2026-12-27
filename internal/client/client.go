@@ -207,6 +207,16 @@ func (c *Client) LookHost(ctx context.Context, name string) error {
 	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/look", nil)
 }
 
+// HoldHost adds or replaces one connection from config.yaml.
+func (c *Client) HoldHost(ctx context.Context, name string) error {
+	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/hold", nil)
+}
+
+// Unhold releases a host already removed from config.yaml.
+func (c *Client) Unhold(ctx context.Context, name string) error {
+	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/unhold", nil)
+}
+
 // DialHost asks the daemon to dial host name now, where it waits to.
 func (c *Client) DialHost(ctx context.Context, name string) error {
 	return c.post(ctx, "/v1/hosts/"+url.PathEscape(name)+"/dial", nil)

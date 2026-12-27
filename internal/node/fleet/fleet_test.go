@@ -802,3 +802,71 @@ func TestAHostsCodexThreads(t *testing.T) {
 		}
 	}
 }
+
+func TestUnholdOneHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := fleet.New(newFake(model.HostLocal, node.Snapshot{}), self, slog.Default())
+		for _, n := range []string{"box", "other"} {
+			f.Hold(newFake(n, node.Snapshot{}))
+		}
+		go func() { _ = f.Run(ctx) }()
+		synctest.Wait()
+		for range 2 {
+			if err := f.Unhold(ctx, "box"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, ok := f.For("box"); ok || len(f.Hosts()) != 2 || len(f.Snapshot().Hosts) != 1 {
+			t.Fatalf("hosts: %+v", f.Hosts())
+		}
+		<-f.Changed()
+		n, ok := f.For("other")
+		if !ok {
+			t.Fatal("lost other host")
+		}
+		n.(*fakeNode).changed <- struct{}{}
+		<-f.Changed()
+	})
+}
+
+func TestReplaceOneHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := fleet.New(newFake(model.HostLocal, node.Snapshot{}), self, slog.Default())
+		go func() { _ = f.Run(ctx) }()
+		synctest.Wait()
+		f.SetWatched(true)
+		other := newFake("other", node.Snapshot{})
+		f.Replace("other", func() fleet.Member { return other })
+		first := newFake("box", node.Snapshot{})
+		f.Replace("box", func() fleet.Member { return first })
+		synctest.Wait()
+		<-f.Changed()
+		next := newFake("box", node.Snapshot{})
+		f.Replace("box", func() fleet.Member {
+			if n, _ := f.For("box"); n != first {
+				t.Fatal("host disappeared during move")
+			}
+			return next
+		})
+		synctest.Wait()
+		<-f.Changed()
+		if n, _ := f.For("box"); n != next || len(f.Hosts()) != 3 || !slices.Equal(next.watched, []bool{true}) {
+			t.Fatal("new host not watched or routed")
+		}
+		first.changed <- struct{}{}
+		synctest.Wait()
+		select {
+		case <-f.Changed():
+			t.Fatal("old connection still forwarding")
+		default:
+		}
+		for _, m := range []*fakeNode{other, next} {
+			m.changed <- struct{}{}
+			<-f.Changed()
+		}
+	})
+}

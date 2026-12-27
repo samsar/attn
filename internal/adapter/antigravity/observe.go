@@ -332,7 +332,7 @@ func (a *Adapter) follow(ctx context.Context, listed []platform.Proc) (ended []*
 		if err == nil && len(argv) == 0 {
 			err, passing[key] = errNoArgs, true
 		}
-		if err == nil && saysVersion(argv) {
+		if err == nil && (platform.TestAgent(argv) || saysVersion(argv)) {
 			continue
 		}
 		p := &agy{key: key, proc: proc, args: readArgs(argv)}

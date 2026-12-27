@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -191,6 +192,30 @@ func (s *Server) lookHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+func (s *Server) holdHost(w http.ResponseWriter, r *http.Request) {
+	changeHost(w, r, s.opts.Hold, "host_not_held")
+}
+
+func (s *Server) unholdHost(w http.ResponseWriter, r *http.Request) {
+	changeHost(w, r, s.opts.Unhold, "host_not_removed")
+}
+
+func changeHost(w http.ResponseWriter, r *http.Request, change func(context.Context, string) error, code string) {
+	name := r.PathValue("name")
+	if thisMac(w, r, name) {
+		return
+	}
+	if change == nil {
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "host changes unavailable")
+		return
+	}
+	if err := change(r.Context(), name); err != nil {
+		writeProblem(w, r, http.StatusConflict, code, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // dialHost is POST /v1/hosts/{name}/dial: dial the host now where the
 // daemon waits to, as once you logged ssh in to it. A connected host, this
 // Mac among them, is left as it is, and asks while one waits are one.
@@ -228,12 +253,13 @@ func thisMac(w http.ResponseWriter, r *http.Request, name string) bool {
 // host whose machine isn't missing.
 func (s *Server) forgetHost(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	i := slices.IndexFunc(s.hostList(), func(h model.Host) bool { return h.Name == name })
+	hosts := s.hostList()
+	i := slices.IndexFunc(hosts, func(h model.Host) bool { return h.Name == name })
 	switch {
 	case i < 0:
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn holds no host "+name)
 		return
-	case s.hostList()[i].MachineState != model.MachineMissing:
+	case hosts[i].MachineState != model.MachineMissing:
 		writeProblem(w, r, http.StatusConflict, problemNotMissing,
 			fmt.Sprintf("%s's machine isn't missing: attn host forget takes a host whose provider lists its machine no more", name))
 		return

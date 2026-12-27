@@ -19,12 +19,14 @@ import (
 	"github.com/samsar/attn/internal/adapter/adaptertest"
 	"github.com/samsar/attn/internal/api"
 	"github.com/samsar/attn/internal/api/apitest"
+	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/hostinstall"
 	"github.com/samsar/attn/internal/node/sshconn"
 	"github.com/samsar/attn/internal/node/wire"
+	"github.com/samsar/attn/internal/safefile"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -319,9 +321,9 @@ func (f *vmFleet) set(state model.HostState) {
 	f.vm = state
 }
 
-// hostsCLI is a CLI whose daemon holds a vmFleet, its config.yaml config,
+// hostsCLI is a CLI whose daemon holds a vmFleet, its config.yaml cfg,
 // reaching side as vm.
-func hostsCLI(t *testing.T, config string, side *fakeSide) (*testCLI, string) {
+func hostsCLI(t *testing.T, cfg string, side *fakeSide) (*testCLI, string) {
 	t.Helper()
 	fleet := &vmFleet{vm: model.HostConnected}
 	n := apitest.NewNode(node.Snapshot{Health: healthy})
@@ -329,7 +331,7 @@ func hostsCLI(t *testing.T, config string, side *fakeSide) (*testCLI, string) {
 		API: func(o *api.Options) { o.Hosts = fleet }})
 	t.Setenv("ATTN_HOME", s.Home)
 	path := s.Home + "/config.yaml"
-	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return &testCLI{t: t, side: side, fleet: fleet}, path
@@ -344,7 +346,7 @@ func readConfigFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-// attn host add puts attn on the host and says each step, then adds it to
+// With a daemon predating live updates, host add saves the host to
 // config.yaml, closes its master and restarts the daemon, and waits for
 // it connected. Run again it repairs, writing nothing, and restarts the
 // daemon only where it doesn't hold the host connected; another
@@ -352,13 +354,13 @@ func readConfigFile(t *testing.T, path string) string {
 // host reaches is refused.
 func TestHostAdd(t *testing.T) {
 	side := newFakeSide()
-	c, config := hostsCLI(t, "theme: dark\n", side)
+	c, cfg := hostsCLI(t, "theme: dark\n", side)
 	want := "vm: Linux x86_64 (bash); nothing of attn's there yet\n" +
 		"vm: pushing attn dev (none) for linux/amd64\n" +
 		"vm: pushing attn dev (none) for linux/amd64: 9.8 MB … 3.1 s\n" +
 		"vm: checked (sha256 6abdffedcd664c1b…), in place at ~/.attn/builds/6abdffedcd664c1b\n" +
 		"vm: kept by systemd (attn-node.service); lingering is on\n" +
-		"vm: holding it: restarting the daemon\n" +
+		"vm: holding it: connecting the host\n" +
 		"vm: added to config.yaml; restarted the daemon; vm connected\n" +
 		"on vm:\n" +
 		"✓ tmux    /usr/local/bin/tmux, tmux 3.8: attn starts agents with it, replies included\n" +
@@ -366,7 +368,7 @@ func TestHostAdd(t *testing.T) {
 	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code != 0 || c.stdout.String() != want {
 		t.Errorf("attn host add: exit %d\n%s\nwant\n%s\nstderr %s", code, c.stdout.String(), want, c.stderr.String())
 	}
-	if got := readConfigFile(t, config); got != "theme: dark\nhosts:\n  vm:\n    ssh: dev@vm.example\n" {
+	if got := readConfigFile(t, cfg); got != "theme: dark\nhosts:\n  vm:\n    ssh: dev@vm.example\n" {
 		t.Errorf("config.yaml:\n%s", got)
 	}
 	if !slices.Equal(side.steps, []string{"probe", "push", "install", "hooks", "hello", "close", "restart", "doctor"}) || side.took || side.lingered ||
@@ -407,11 +409,11 @@ func TestHostAdd(t *testing.T) {
 		{"a destination that is an option", "", []string{"vm", "ssh", "--", "-oProxyCommand=x"}, "isn't a destination attn passes to ssh"},
 		{"local", "", []string{"local", "ssh", "dev@vm"}, "isn't a host's name"},
 	} {
-		c, config := hostsCLI(t, r.config, newFakeSide())
+		c, cfg := hostsCLI(t, r.config, newFakeSide())
 		if code := c.run(append([]string{"host", "add"}, r.args...)...); code == 0 || !strings.Contains(c.stderr.String(), r.says) || len(c.side.steps) != 0 {
 			t.Errorf("%s: exit %d, %s; steps %q", r.name, code, c.stderr.String(), c.side.steps)
 		}
-		if got := readConfigFile(t, config); got != r.config {
+		if got := readConfigFile(t, cfg); got != r.config {
 			t.Errorf("%s: config.yaml changed:\n%s", r.name, got)
 		}
 	}
@@ -654,7 +656,7 @@ func TestHostAddFailing(t *testing.T) {
 	for _, before := range []bool{false, true} {
 		side := newFakeSide()
 		side.install, side.loggedIn = errors.New("exit status 1: attn node install refused"), before
-		c, config := hostsCLI(t, "", side)
+		c, cfg := hostsCLI(t, "", side)
 		if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code == 0 ||
 			!strings.Contains(c.stderr.String(), "vm: installing it there: exit status 1: attn node install refused; it took away the ~/.attn it made there") {
 			t.Errorf("logged in before %v: exit %d: %s", before, code, c.stderr.String())
@@ -663,8 +665,8 @@ func TestHostAddFailing(t *testing.T) {
 		if !before {
 			steps = append(steps, "close")
 		}
-		if !slices.Equal(side.steps, steps) || readConfigFile(t, config) != "" {
-			t.Errorf("logged in before %v: steps %q, want %q; config.yaml %q", before, side.steps, steps, readConfigFile(t, config))
+		if !slices.Equal(side.steps, steps) || readConfigFile(t, cfg) != "" {
+			t.Errorf("logged in before %v: steps %q, want %q; config.yaml %q", before, side.steps, steps, readConfigFile(t, cfg))
 		}
 	}
 }
@@ -695,13 +697,13 @@ func TestHostAddCutOff(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			side := newFakeSide()
-			cli, config := hostsCLI(t, "", side)
+			cli, cfg := hostsCLI(t, "", side)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			side.onInstall, side.removeErr = cancel, c.remove
 			code := cli.runIn(ctx, "host", "add", "vm", "ssh", "dev@vm.example")
 			if said := cli.stdout.String(); code != exitInterrupted || strings.HasSuffix(said, left) != c.left || cli.stderr.String() != "" ||
-				!slices.Contains(side.steps, "remove") || readConfigFile(t, config) != "" {
+				!slices.Contains(side.steps, "remove") || readConfigFile(t, cfg) != "" {
 				t.Errorf("exit %d\n%s\nstderr %q; steps %q", code, said, cli.stderr.String(), side.steps)
 			}
 		})
@@ -717,20 +719,23 @@ func TestHostRemove(t *testing.T) {
 	side := newFakeSide()
 	side.probe.Attn, side.probe.SizeKiB = hostinstall.HomeAttn, 25_000
 	side.removed = hostinstall.Removed{Gone: true, Stopped: true}
-	c, config := hostsCLI(t, both, side)
+	c, cfg := hostsCLI(t, both, side)
+	if code := c.run("host", "remove", "vm", "--yes", "--ssh=dev@elsewhere"); code == 0 || !strings.Contains(c.stderr.String(), "destination changed") || readConfigFile(t, cfg) != both || slices.Contains(side.steps, "remove") {
+		t.Fatal("removed a different host")
+	}
 	if code := c.run("host", "remove", "vm"); code == 0 || !strings.Contains(c.stderr.String(), "attn host remove asks first: run it in a terminal, or pass --yes") ||
-		readConfigFile(t, config) != both || slices.Contains(side.steps, "remove") {
+		readConfigFile(t, cfg) != both || slices.Contains(side.steps, "remove") {
 		t.Errorf("no terminal: exit %d, %s, steps %q", code, c.stderr.String(), side.steps)
 	}
 	c.term, c.stdin = true, "\n"
 	if code := c.run("host", "remove", "vm"); code == 0 || !strings.Contains(c.stdout.String(), "takes off vm: its node; ~/.attn (25.6 MB: the builds, the node's log). Claude's and OpenCode's files there stay") ||
-		readConfigFile(t, config) != both {
+		readConfigFile(t, cfg) != both {
 		t.Errorf("declined: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	c.term = false
 	if code := c.run("host", "remove", "vm", "--yes"); code != 0 ||
 		c.stdout.String() != "vm: out of config.yaml; restarted the daemon; stopped its node; nothing of attn's left there\n" ||
-		readConfigFile(t, config) != "hosts:\n  lab: {exec: [ssh, lab]}\n" || !slices.Equal(side.steps[len(side.steps)-4:], []string{"probe", "remove", "restart", "close"}) {
+		readConfigFile(t, cfg) != "hosts:\n  lab: {exec: [ssh, lab]}\n" || !slices.Equal(side.steps[len(side.steps)-4:], []string{"probe", "remove", "restart", "close"}) {
 		t.Errorf("--yes: exit %d\n%s%s; steps %q", code, c.stdout.String(), c.stderr.String(), side.steps)
 	}
 	lock := filepath.Join(os.Getenv("ATTN_HOME"), "ssh", "vm.lock")
@@ -738,30 +743,30 @@ func TestHostRemove(t *testing.T) {
 		t.Errorf("vm's lock after the remove: %v", err)
 	}
 	if code := c.run("host", "remove", "lab", "--yes"); code != 0 || c.stdout.String() != "lab: out of config.yaml; restarted the daemon\n" ||
-		readConfigFile(t, config) != "" {
-		t.Errorf("an exec host: exit %d\n%s%s\n%s", code, c.stdout.String(), c.stderr.String(), readConfigFile(t, config))
+		readConfigFile(t, cfg) != "" {
+		t.Errorf("an exec host: exit %d\n%s%s\n%s", code, c.stdout.String(), c.stderr.String(), readConfigFile(t, cfg))
 	}
 
 	side = newFakeSide()
-	c, config = hostsCLI(t, both, side)
+	c, cfg = hostsCLI(t, both, side)
 	if code := c.run("host", "remove", "vm", "--forget", "--yes"); code != 0 || !strings.Contains(c.stdout.String(), "anything of attn's there stays (~/.attn, its node)") ||
-		!slices.Equal(side.steps, []string{"restart", "close"}) || readConfigFile(t, config) != "hosts:\n  lab: {exec: [ssh, lab]}\n" {
+		!slices.Equal(side.steps, []string{"restart", "close"}) || readConfigFile(t, cfg) != "hosts:\n  lab: {exec: [ssh, lab]}\n" {
 		t.Errorf("--forget: exit %d\n%s%s; steps %q", code, c.stdout.String(), c.stderr.String(), side.steps)
 	}
 
 	for n, says := range map[int]string{1: "attn's tmux on vm holds 1 session:", 2: "attn's tmux on vm holds 2 sessions:"} {
 		side = newFakeSide()
 		side.probe.Sessions = n
-		c, config = hostsCLI(t, both, side)
-		if code := c.run("host", "remove", "vm", "--yes"); code == 0 || !strings.Contains(c.stderr.String(), says) || readConfigFile(t, config) != both {
+		c, cfg = hostsCLI(t, both, side)
+		if code := c.run("host", "remove", "vm", "--yes"); code == 0 || !strings.Contains(c.stderr.String(), says) || readConfigFile(t, cfg) != both {
 			t.Errorf("sessions there: exit %d, %s", code, c.stderr.String())
 		}
 	}
 	side = newFakeSide()
 	side.probe.Unlisted = true
-	c, config = hostsCLI(t, both, side)
+	c, cfg = hostsCLI(t, both, side)
 	if code := c.run("host", "remove", "vm", "--yes"); code == 0 || !strings.Contains(c.stderr.String(), "attn's tmux on vm runs, but the tmux there won't list its sessions") ||
-		readConfigFile(t, config) != both || slices.Contains(side.steps, "remove") {
+		readConfigFile(t, cfg) != both || slices.Contains(side.steps, "remove") {
 		t.Errorf("a server that won't list its sessions: exit %d, %s; steps %q", code, c.stderr.String(), side.steps)
 	}
 }
@@ -919,13 +924,13 @@ func TestHostsAskOfCodex(t *testing.T) {
 		}
 	}
 
-	for config, whose := range map[string]string{"": "Claude's and OpenCode's files", on: "Claude's, OpenCode's and Codex's files"} {
+	for cfg, whose := range map[string]string{"": "Claude's and OpenCode's files", on: "Claude's, OpenCode's and Codex's files"} {
 		side := newFakeSide()
 		side.probe.Attn = hostinstall.HomeAttn
-		cli, _ := hostsCLI(t, config+"hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
+		cli, _ := hostsCLI(t, cfg+"hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
 		cli.term, cli.stdin = true, "\n"
 		if code := cli.run("host", "remove", "vm"); code == 0 || !strings.Contains(cli.stdout.String(), whose+" there stay") {
-			t.Errorf("asked to remove, %q on: exit %d\n%s%s", config, code, cli.stdout.String(), cli.stderr.String())
+			t.Errorf("asked to remove, %q on: exit %d\n%s%s", cfg, code, cli.stdout.String(), cli.stderr.String())
 		}
 	}
 	side := newFakeSide()
@@ -970,9 +975,9 @@ func TestHostAddLeavesAnothersPlugin(t *testing.T) {
 // Claude's and OpenCode's, naming each, and leaves others' alone; hooks that
 // won't come out are named as staying, and the removal goes on.
 func TestHostRemoveTakesTheHooksOut(t *testing.T) {
-	const settings, config = "/home/dev/.claude/settings.json", "/home/dev/.config/opencode"
+	const settings, opencodeDir = "/home/dev/.claude/settings.json", "/home/dev/.config/opencode"
 	gone := hostinstall.Hooked{Changed: true, Path: settings, Hooks: hostinstall.HooksOff}
-	goneToo := &hostinstall.Hooked{Changed: true, Path: config + "/plugins/attn", Hooks: hostinstall.HooksOff}
+	goneToo := &hostinstall.Hooked{Changed: true, Path: opencodeDir + "/plugins/attn", Hooks: hostinstall.HooksOff}
 	for _, c := range []struct {
 		name          string
 		hooks, plugin string
@@ -985,15 +990,15 @@ func TestHostRemoveTakesTheHooksOut(t *testing.T) {
 		{"theirs", hostinstall.HooksTheirs, hostinstall.HooksTheirs, hostinstall.HookedAll{}, nil, nil, ""},
 		{"off", hostinstall.HooksOff, "", hostinstall.HookedAll{}, nil, nil, ""},
 		{"both", hostinstall.HooksAttn, hostinstall.HooksAttn, hostinstall.HookedAll{Hooked: gone, OpenCode: goneToo}, nil, []string{"uninstall"},
-			"vm: attn's hooks taken out of " + settings + "\nvm: attn's plugin taken out of OpenCode (" + config + "/plugins/attn)\n"},
+			"vm: attn's hooks taken out of " + settings + "\nvm: attn's plugin taken out of OpenCode (" + opencodeDir + "/plugins/attn)\n"},
 		{"OpenCode's alone", hostinstall.HooksOff, hostinstall.HooksAttn, hostinstall.HookedAll{Path: settings, Hooks: hostinstall.HooksOff, OpenCode: goneToo},
-			nil, []string{"uninstall"}, "vm: attn's plugin taken out of OpenCode (" + config + "/plugins/attn)\n"},
+			nil, []string{"uninstall"}, "vm: attn's plugin taken out of OpenCode (" + opencodeDir + "/plugins/attn)\n"},
 		{"failing", hostinstall.HooksAttn, hostinstall.HooksAttn, hostinstall.HookedAll{}, errors.New("exit status 4"), []string{"uninstall"},
-			"vm: attn's hooks may stay in " + settings + " and " + config + "/plugins/attn (exit status 4); without attn each does nothing: take them out there by hand\n"},
+			"vm: attn's hooks may stay in " + settings + " and " + opencodeDir + "/plugins/attn (exit status 4); without attn each does nothing: take them out there by hand\n"},
 	} {
 		side := newFakeSide()
 		side.probe.Attn = hostinstall.HomeAttn
-		side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.hooks, Settings: settings, Plugin: c.plugin, PluginIn: config}
+		side.probe.Record = &hostinstall.Record{Build: vmHash, By: "c-0123456789ab", Linger: hostinstall.LingerTheirs, Hooks: c.hooks, Settings: settings, Plugin: c.plugin, PluginIn: opencodeDir}
 		side.hooked, side.hooksErr = c.hooked, c.err
 		side.removed = hostinstall.Removed{Gone: true}
 		cli, _ := hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
@@ -1123,5 +1128,43 @@ func TestHostSignIn(t *testing.T) {
 		if code := c.run("host", "signin", host); code == 0 || !strings.Contains(c.stderr.String(), says) {
 			t.Errorf("%s: exit %d, %s", host, code, c.stderr.String())
 		}
+	}
+}
+
+func TestLiveHostAdd(t *testing.T) {
+	fleet := &vmFleet{vm: model.HostOffline}
+	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Health: healthy}), apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) {
+		o.Hosts = fleet
+		o.Hold = func(_ context.Context, name string) error {
+			if name != "vm" {
+				return errors.New("wrong host")
+			}
+			fleet.set(model.HostConnected)
+			return nil
+		}
+	}})
+	t.Setenv("ATTN_HOME", s.Home)
+	c := &testCLI{t: t, side: newFakeSide(), fleet: fleet}
+	if code := c.run("host", "add", "vm", "ssh", "dev@vm.example"); code != 0 || c.restarts != 0 || !strings.Contains(c.stdout.String(), "added to config.yaml; updated the host; vm connected") {
+		t.Fatalf("add: %d, %s%s, restarts %d", code, c.stdout.String(), c.stderr.String(), c.restarts)
+	}
+}
+
+func TestConcurrentHostConfigEdits(t *testing.T) {
+	h := home.Home{Path: t.TempDir()}
+	var wg sync.WaitGroup
+	for _, name := range []string{"one", "two", "three"} {
+		wg.Go(func() {
+			_, err := editHostConfig(t.Context(), h, func(f safefile.File) ([]byte, error) {
+				return config.EditHosts(f.Data, name, &config.Host{Name: name, SSH: name})
+			}, nil)
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := config.ReadStartup(h.Config()); got.Unread != nil || len(got.Hosts) != 3 {
+		t.Fatalf("concurrent edits: %+v", got)
 	}
 }

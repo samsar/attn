@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	// moveWait bounds the wait, once the daemon restarted, for a host moved
+	// moveWait bounds the wait, once the host is reloaded, for a host moved
 	// onto a provider or back to be connected with the same node.
 	moveWait = 90 * time.Second
 	// resolveWait bounds ssh -G, which connects nowhere.
@@ -139,7 +139,7 @@ func (d deps) holdByCommand(ctx context.Context, p putting) error {
 // its node, after checks that touch nothing: config.yaml takes the edit,
 // the machine runs, ssh: reaches it (unless force), and the host is
 // connected, so its node can be checked the same after. config.yaml is
-// kept first as it was, once; once the daemon restarted, a host that isn't
+// kept first as it was, once; once the host is reloaded, a host that isn't
 // connected with the same node within moveWait has the edit undone.
 func (d deps) move(ctx context.Context, p putting, data []byte, from config.Host, calls *provider.Calls, force bool) error {
 	to := config.Host{Name: p.name, Provider: p.provider, Machine: p.machine, SSH: from.SSH}
@@ -231,10 +231,10 @@ func (d deps) wayBack(ctx context.Context, p putting) (back bool, err error) {
 }
 
 // switchHost writes to in place of from in config.yaml, keeping the file
-// as it was first where keep says, restarts the daemon, and waits for the
+// as it was first where keep says, reloads the host, and waits for the
 // host connected, returning it as it stands then. With a node to check,
 // a host not connected with that node has config.yaml put back as it was,
-// unless it changed meanwhile, and the daemon restarted again, saying
+// unless the host changed meanwhile, and the host reloaded again, saying
 // why; with none (""), the edit stays.
 func (d deps) switchHost(ctx context.Context, h home.Home, c *client.Client, from, to config.Host, node string, keep bool) (model.Host, error) {
 	var was, edited []byte
@@ -245,15 +245,15 @@ func (d deps) switchHost(ctx context.Context, h home.Home, c *client.Client, fro
 			return err
 		}
 	}
-	if _, err := safefile.Edit(h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
+	if _, err := editHostConfig(ctx, h, func(f safefile.File) ([]byte, error) {
 		out, err := config.EditHosts(f.Data, to.Name, &to)
 		was, edited = f.Data, out
 		return out, err
 	}, backup); err != nil {
 		return model.Host{}, fmt.Errorf("%s: editing config.yaml: %w", to.Name, err)
 	}
-	if _, err := d.restartDaemon(ctx, h); err != nil {
-		return model.Host{}, fmt.Errorf("%s: restarting the daemon: %w", to.Name, err)
+	if _, err := d.holdHost(ctx, h, c, to.Name); err != nil {
+		return model.Host{}, err
 	}
 	host, err := d.awaitHost(ctx, c, to.Name, moveWait)
 	switch {
@@ -266,18 +266,18 @@ func (d deps) switchHost(ctx context.Context, h home.Home, c *client.Client, fro
 	if host.State == model.HostConnected {
 		why = fmt.Sprintf("%s's node isn't %s", to.Name, node)
 	}
-	if _, err := safefile.Edit(h.Config(), 0o600, func(f safefile.File) ([]byte, error) {
+	if _, err := editHostConfig(ctx, h, func(f safefile.File) ([]byte, error) {
 		if !bytes.Equal(f.Data, edited) {
-			return nil, errors.New("config.yaml changed since attn edited it, so attn leaves it")
+			return config.RestoreHost(f.Data, was, to)
 		}
 		return was, nil
 	}, nil); err != nil {
 		return model.Host{}, fmt.Errorf("%s; putting %s back as it was: %w", why, from.Name, err)
 	}
-	if _, err := d.restartDaemon(ctx, h); err != nil {
-		return model.Host{}, fmt.Errorf("%s; put back as it was, but restarting the daemon: %w", why, err)
+	if _, err := d.holdHost(ctx, h, c, from.Name); err != nil {
+		return model.Host{}, fmt.Errorf("%s; put back as it was, but %w", why, err)
 	}
-	return model.Host{}, fmt.Errorf("%s; config.yaml is as it was, and the daemon restarted", why)
+	return model.Host{}, fmt.Errorf("%s; config.yaml is as it was for %s, and the host reloaded", why, from.Name)
 }
 
 // nodeBefore is host name's node id, to check the same after the way

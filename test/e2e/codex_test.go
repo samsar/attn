@@ -282,7 +282,7 @@ func codexSetup(t *testing.T) codexTest {
 		t.Fatal(err)
 	}
 	c := codexTest{bin: buildAttn(t), home: t.TempDir(), attnHome: shortHome(t)}
-	c.codex = copyAs(t, self, t.TempDir(), "codex")
+	c.codex = copyAs(t, self, agentBin(t, t.TempDir()), "codex")
 	stopDaemonAtEnd(t, c.attnHome)
 	for name, text := range map[string]string{"hooks.json": yourCodexHooks, "sessions/keep": ""} {
 		path := filepath.Join(c.home, name)

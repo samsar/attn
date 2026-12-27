@@ -248,6 +248,7 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 	// One command list, so the option is set even on a run that exits at
 	// once.
 	args = append(args, ";", "set-option", "-t", paneTarget(spec.ID), runOption, spec.ID)
+	args = append(args, scrollKeys(spec)...)
 	if spec.Quits {
 		args = append(args, setQuits(spec.ID)...)
 	}
@@ -1101,4 +1102,34 @@ func writeFile(path string, data []byte) error {
 		return errors.Join(err, os.Remove(tmp.Name()))
 	}
 	return nil
+}
+
+// scrollKeys installs a session-specific key table, including on a server
+// started by an older attn. Forward mouse events to programs that requested
+// them. Otherwise Codex understands page keys and agy uses tmux history.
+func scrollKeys(spec Spec) []string {
+	if spec.Harness != model.HarnessCodex && spec.Harness != model.HarnessAntigravity {
+		return nil
+	}
+	target, table := paneTarget(spec.ID), "attn-"+spec.Harness
+	args := []string{";", "set-option", "-t", target, "mouse", "on", ";", "set-option", "-t", target, "key-table", table}
+	bind := func(key string, command ...string) {
+		args = append(args, ";", "bind-key", "-T", table, key)
+		args = append(args, command...)
+	}
+	bind("C-\\", "detach-client")
+	up := "send-keys PageUp"
+	if spec.Harness == model.HarnessAntigravity {
+		up = "copy-mode -eu"
+		bind("PageUp", "copy-mode", "-eu")
+		args = append(args, ";", "bind-key", "-T", "copy-mode", "C-\\", "detach-client")
+	}
+	bind("WheelUpPane", "if-shell", "-F", "#{mouse_any_flag}", "send-keys -M", up)
+	bind("WheelDownPane", "if-shell", "-F", "#{mouse_any_flag}", "send-keys -M", "send-keys PageDown")
+	for _, button := range []string{"1", "2", "3"} {
+		for _, event := range []string{"MouseDown", "MouseUp", "MouseDrag", "MouseDragEnd"} {
+			bind(event+button+"Pane", "send-keys", "-M")
+		}
+	}
+	return args
 }

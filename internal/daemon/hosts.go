@@ -36,9 +36,8 @@ type heldHosts interface {
 	HostLogs(ctx context.Context) ([]store.HostLog, error)
 }
 
-// withHosts returns the node the daemon serves: n alone, or n in a fleet
-// with each host config.yaml names (read once at startup, hosts: and
-// providers: together); the fleet the API lists hosts from; and the gate
+// withHosts always serves a fleet, so even its first remote can be
+// added live. It also returns the fleet the API lists hosts from and the gate
 // its provider hosts are held through, which also watches for the machines
 // attn made that no host holds. Each host's log is read from the position
 // attn.db records, acknowledged as this attn (attnID). While hosts: can't
@@ -84,10 +83,6 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 			"problem", unread.String(), "hosts", len(names))
 		g.unread = fmt.Errorf("config.yaml's hosts: can't be read: %s", unread)
 	}
-	if len(hosts) == 0 {
-		g.watch(opts.Home, log)
-		return n, f, g, nil
-	}
 	if err := knownNodes(ctx, db, f); err != nil {
 		return nil, nil, nil, err
 	}
@@ -104,6 +99,49 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 		}
 	}
 	g.watch(opts.Home, log)
+	// Serialize changes to a name, without waiting on another host's dial loop.
+	changing := map[string]bool{}
+	g.change = func(ctx context.Context, name string, hold bool) error {
+		g.mu.Lock()
+		if changing[name] {
+			g.mu.Unlock()
+			return fmt.Errorf("%s: already changing this host", name)
+		}
+		changing[name] = true
+		g.mu.Unlock()
+		defer func() { g.mu.Lock(); delete(changing, name); g.mu.Unlock() }()
+
+		latest := config.ReadStartup(opts.Home.Config())
+		i := slices.IndexFunc(latest.Hosts, func(h config.Host) bool { return h.Name == name })
+		if latest.Unread != nil || !config.ValidHostName(name) || hold != (i >= 0) {
+			return fmt.Errorf("%s: can't confirm host change in config.yaml", name)
+		}
+		if !hold {
+			if err := f.Unhold(ctx, name); err != nil {
+				return err
+			}
+			removed := config.Host{Name: name}
+			g.watcher.Bind(removed)
+			g.mu.Lock()
+			g.set = g.set.WithHost(removed, log)
+			delete(g.hosts, name)
+			g.mu.Unlock()
+			return nil
+		}
+		h := latest.Hosts[i]
+		f.Replace(name, func() fleet.Member {
+			g.watcher.Bind(h)
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			delete(g.hosts, name)
+			g.set = g.set.WithHost(h, log)
+			if _, lacks := g.set.Lacking(name); h.Provider != "" && !lacks {
+				return r.machine(g, h)
+			}
+			return r.held(g.set, h)
+		})
+		return nil
+	}
 	log.Info("holding hosts beside this Mac's node", "hosts", len(hosts), "attn", id)
 	return f, f, g, nil
 }

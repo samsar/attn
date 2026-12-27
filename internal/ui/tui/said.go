@@ -91,7 +91,7 @@ func (m Model) searchItem(key string) paletteItem {
 }
 
 // openSearch switches to Search with the words and selection you left,
-// searched for again, or with its box open where there are none. There
+// searched for again, or ready for / where there are none. There
 // already, it does nothing.
 func (m Model) openSearch() (Model, tea.Cmd) {
 	if m.topViewShown() == viewSearch {
@@ -104,8 +104,8 @@ func (m Model) openSearch() (Model, tea.Cmd) {
 	m.archived = archivedView{}
 	m.leaveViews()
 	m.said.open = true
+	m.said.search.typing = false
 	if !m.said.search.on() {
-		m.said.search.start()
 		return m, closed
 	}
 	find := m.findSaid()

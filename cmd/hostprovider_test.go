@@ -164,7 +164,7 @@ var (
 // attn host add box exe box moves box, an ssh: host, onto exe: checked,
 // touching nothing, that exe lists the machine running and that box's
 // ssh: reaches it; config.yaml kept as it was; box written in place, its
-// ssh: kept; the daemon restarted; and box connected with its node as
+// ssh: kept; the older daemon restarted; and box connected with its node as
 // before. A node not the same puts config.yaml back. attn host add box
 // ssh <its ssh:> puts it back.
 func TestHostAddExe(t *testing.T) {
@@ -358,7 +358,7 @@ func TestHostNew(t *testing.T) {
 	machine := file.Hosts[0].Machine
 	if !strings.HasPrefix(c.stdout.String(), "sb1: asking exe for a machine, "+machine+"\nsb1: exe made "+machine+" (lon), attn's\nsb1: Linux x86_64 (bash)") ||
 		!strings.Contains(c.stdout.String(), "\nsb1: pushing attn dev (none) for linux/amd64\n") ||
-		!strings.Contains(c.stdout.String(), "\nsb1: holding it: restarting the daemon\nsb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
+		!strings.Contains(c.stdout.String(), "\nsb1: holding it: connecting the host\nsb1: added to config.yaml; restarted the daemon; sb1 connected\n") {
 		t.Errorf("said:\n%s", c.stdout.String())
 	}
 	if !slices.Equal(c.side.reached, []string{"sb1 " + machine + ".exe.example (a new key taken)"}) || slices.Contains(c.made, "") {
@@ -1051,5 +1051,47 @@ func TestHostReachOfAProvider(t *testing.T) {
 	}
 	if _, err := down.deps().hostReach(t.Context(), alone, "box"); err == nil || !strings.Contains(err.Error(), "exe lists no box") {
 		t.Errorf("the daemon down, unlisted: %v", err)
+	}
+}
+
+// The second host is added while the first waits on a node check. A bad
+// node must restore just box, with its original comment, using the same
+// daemon for both changes.
+func TestLiveHostMoveRollback(t *testing.T) {
+	const original = "hosts:\n  box:\n    ssh: dev@box.exe.example  # mine\n"
+	const other = "  other:\n    ssh: other.example\n"
+	fleet := &machinesFleet{hosts: []model.Host{boxConnected}}
+	s := apitest.Start(t, apitest.NewNode(node.Snapshot{Health: healthy}), apitest.Options{Start: cliNow.Add(-time.Hour), Now: func() time.Time { return cliNow }, API: func(o *api.Options) {
+		o.Hosts, o.Machines = fleet, fleet
+		o.Hold = func(_ context.Context, name string) error {
+			if name != "box" {
+				return errors.New("wrong host")
+			}
+			path := filepath.Join(os.Getenv("ATTN_HOME"), "config.yaml")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(data), "provider: exe") {
+				wrong := boxOnExe
+				wrong.Node = &model.HostNode{ID: "n-ffffffffffff"}
+				fleet.set(wrong)
+				return os.WriteFile(path, append(data, other...), 0o600)
+			}
+			fleet.set(boxConnected)
+			return nil
+		}
+	}})
+	t.Setenv("ATTN_HOME", s.Home)
+	path := filepath.Join(s.Home, "config.yaml")
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &testCLI{t: t, side: newFakeSide(), providers: provider.Registry{"exe": newExeFake(boxRunning)}}
+	if code := c.run("host", "add", "box", "exe", "box", "--force"); code == 0 || !strings.Contains(c.stderr.String(), "box's node isn't") || c.restarts != 0 || fleet.Hosts()[1].Provider != "" {
+		t.Fatalf("move: %d, %s, restarts %d", code, c.stderr.String(), c.restarts)
+	}
+	if got := readConfigFile(t, path); got != original+other {
+		t.Fatalf("rollback: %s", got)
 	}
 }

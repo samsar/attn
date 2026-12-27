@@ -852,3 +852,49 @@ func TestAListIsDatedByItsAsking(t *testing.T) {
 		}
 	})
 }
+
+func TestReleasedMachineBecomesUnheld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		machine := running
+		machine.Ours = true
+		w := newWatching([]config.Host{sb1}, provider.Registry{"fake": fakeWith(machine)}, 0)
+		w.marks.mark("fake")
+		w.run(t)
+		if len(w.keeps("fake")) != 0 {
+			t.Fatal("machine still held")
+		}
+		w.w.Bind(config.Host{Name: sb1.Name})
+		synctest.Wait()
+		if got := w.keeps("fake"); !slices.Equal(got, []string{"m1 running"}) {
+			t.Fatalf("unheld machines: %v", got)
+		}
+	})
+}
+
+func TestBindDuringList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		other := provider.Machine{ID: "m2", State: model.MachineAsleep}
+		fake := fakeWith(running, other)
+		w := newWatching(nil, provider.Registry{"fake": slow{fake, 3 * time.Second}}, 0)
+		w.run(t)
+		w.w.Bind(sb1)
+		synctest.Wait()
+		after(3 * time.Second)
+		if s, ok := w.machines.Get(sb1.Name); !ok || s.Reach == nil {
+			t.Fatalf("first binding: %+v", s)
+		}
+		w.w.Look(sb1.Name)
+		synctest.Wait()
+		moved := sb1
+		moved.Machine = other.ID
+		w.w.Bind(moved)
+		after(3 * time.Second)
+		if s, ok := w.machines.Get(sb1.Name); ok {
+			t.Fatalf("old list reached the new host: %+v", s)
+		}
+		after(3 * time.Second)
+		if s, ok := w.machines.Get(sb1.Name); !ok || s.State != model.MachineAsleep || s.Reach != nil {
+			t.Fatalf("moved binding: %+v", s)
+		}
+	})
+}

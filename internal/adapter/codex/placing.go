@@ -369,3 +369,41 @@ func (f *folders) same(a, b string) bool {
 func (f *folders) maySame(a, b string) bool {
 	return f.same(a, b) || a != "" && b != "" && (f.at(a).unsure || f.at(b).unsure)
 }
+
+// trackDetached only retires a daemon thread we actually placed. A missing
+// placement alone is ambiguous: another tab may still be showing it.
+func (v *view) trackDetached(was view) {
+	v.detached = map[string]time.Time{}
+	for key, r := range v.runs {
+		id := r.thread.id
+		if r.by.program != ProgramDaemon || v.shown[id].pid != 0 {
+			continue
+		}
+		since, waiting := was.detached[key]
+		if !waiting {
+			p, placed := was.shown[id]
+			if !placed || was.runs[key].thread.id != id || !v.left[id].Equal(v.at) {
+				continue
+			}
+			if _, alive := v.procs[p.key()]; alive {
+				continue
+			}
+			since = v.at
+		} else if v.cards[id].status.Turn.Began.After(since) {
+			continue
+		}
+		possible := false
+		for _, other := range v.procs {
+			if other.showsDaemons() && v.mayShow(other, r.thread) {
+				possible = true
+				break
+			}
+		}
+		if !possible {
+			v.detached[key] = since
+			if due := since.Add(agreeAfter); due.After(v.at) {
+				v.wantBy(due)
+			}
+		}
+	}
+}

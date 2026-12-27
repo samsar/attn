@@ -243,7 +243,7 @@ func newHostDestroyCmd(d deps) *cobra.Command {
 		Use:   "destroy <name>",
 		Short: "Destroy a provider host's machine, and take the host out of config.yaml",
 		Long: `Destroy a provider host's machine with its provider (exe: rm it), take
-the host out of config.yaml and restart the daemon: everything on the
+the host out of config.yaml and close its connection. Everything on the
 machine goes, transcripts included, and its agents end. It asks first
 (--yes answers yes). It refuses while agents attn started run there
 (--end ends them first) and for a machine attn didn't make, such as one
@@ -436,7 +436,7 @@ func newHostForgetCmd(d deps) *cobra.Command {
 		Long: `Confirm a provider host's machine gone, once attn host list shows it
 missing (its provider has listed it no more for ten minutes and more):
 its agents end, dropped, their notes saying the machine is gone, and the
-host leaves config.yaml, the daemon restarted. attn ends no process
+host leaves config.yaml and the daemon releases it. attn ends no process
 there, as it can't reach the machine. It asks first (--yes answers yes).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return d.forgetHost(cmd.Context(), args[0], yes) },

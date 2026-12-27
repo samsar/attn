@@ -7,8 +7,8 @@ const DetachKey = `ctrl+\`
 
 // config is the only configuration attn's server reads (tmux -f), so the
 // user's ~/.tmux.conf and /etc/tmux.conf never apply. It makes tmux
-// invisible: an attached terminal shows the agent alone, and every key but
-// the detach key reaches it.
+// invisible by default. scrollKeys adds per-session bindings for Codex
+// and Antigravity when creating their panes.
 const config = `# attn's tmux server reads this file, and no other. attn writes it
 # before it starts the server: changes made here are lost.
 

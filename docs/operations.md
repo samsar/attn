@@ -193,7 +193,7 @@ hosts:
 
 - **Keys** are a character (`a`, `A`, `?`), a named key (`enter`, `tab`, `shift+tab`, `backspace`, `space`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `f1`…`f12`), or ctrl with a letter. alt, ctrl with anything else, shift with anything but tab, and sequences are refused, since terminals don't send them alike. ctrl+c always quits and esc always goes back. A key bound twice in one view is refused. `attn keys --free` lists the keys still free.
 - **Binding names** are the middle column of `attn keys`, view by view (`move_down`, `go_to_tab`, `page_down`, `chief`, `palette`, …).
-- **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after changing them.
+- **When it takes effect:** the daemon checks the file every half second and reloads it once a save holds still, within a second or so, without a restart. `harnesses:` and `hosts:` are read as the daemon starts: run `attn daemon restart` after editing them by hand. When you use attn to add, move, remove or destroy a host, the daemon updates just that connection. Other hosts stay connected. An older daemon without live host updates restarts once to pick up the change.
 - **A host's command** inherits the daemon's environment, less `ATTN_HOME` and the variables that tie a process to one agent session. It can read any other secret there, so configure a command you trust.
 - **A file with a problem changes nothing:** attn keeps the settings it last read well (the defaults, at first; only a `transcripts:` or `search:` with no problem of its own still applies), and the board shows the first problem with its line. `attn keys check [file]` prints every problem as `file:line:column: problem` and exits 1 on any. `attn keys`, `attn status` and `attn doctor` say so too.
 
@@ -222,9 +222,11 @@ attn attach a-1234567890ab        # open it here; ctrl+\ gives the terminal back
 
 - **tmux:** attn takes the first tmux 3.5 or later on the daemon's PATH, then `/opt/homebrew/bin/tmux` and `/usr/local/bin/tmux`. Its server is attn's alone: its socket is `$ATTN_HOME/tmux/sock`, and it reads only attn's `tmux.conf`, never yours. Its one key is `ctrl+\`, detach. It keeps 10,000 lines of scrollback per agent.
 - **`attn new`** runs the `claude` the daemon polls, with your shell's environment, less the variables that name your terminal (`TERM`, `TERM_PROGRAM`, `TMUX`, `ITERM_*`, `GHOSTTY_*` and the like). The environment reaches Claude through a file in `tmux/runs/`, never tmux's command line, which any user can see. It prints the agent once Claude lists the session, or the run id (`r-…`) if Claude hasn't after 8 s; `attn attach` opens either. `--json` prints them as the API does.
+- **Scrolling in new hosted sessions.** Codex gets mouse events when it requests them and page keys for the wheel otherwise. In Antigravity, Page Up opens tmux history. Page Down moves toward the prompt and `q` leaves history. The wheel uses history when Antigravity has not requested mouse events.
 - **`attn attach <id>`** shows the agent in this terminal; `ctrl+\` gives the terminal back. An agent is open in one place at a time: opening it somewhere closes it where it was. Inside your own tmux it nests (set `extended-keys on` there for shift+enter).
 - **`N` on the board** starts one from a picker of the folders your agents ran in.
 - **Done or drop** (`D`, `X`) on a hosted agent ends its Claude with a hangup, which saves its conversation. While it works, attn asks first: `e` ends it anyway, `l` archives it and leaves it running. `u` resumes it later.
+- **When a hosted Antigravity session closes** and its tmux server survives, attn treats an orderly shutdown as a quit. Antigravity gives the same signal for a graceful stop. A crash or loss of the server still follows recovery rules.
 - **When Claude exits** (`/exit`, a crash), the agent ends. attn ends its tmux server once it hosts nothing.
 
 ### Recovery after a restart
@@ -238,7 +240,7 @@ When attn's tmux server is gone (your Mac restarted, or the server was killed), 
 - **When it can't:** `couldn't resume: <why>`: its folder is gone, its transcript is gone (Claude deletes one after 30 days unused, and attn has no copy), attn couldn't put its copy back, Claude exited as it started, or your login shell gave no environment. Fix the cause and press `u`, or archive it.
 - **Not by itself in three cases:**
   - attn's daemon also started again while a session that had just lost its tmux was still exiting. The agent's card then says that it ended, or it is in Archived (`a`): `u` brings it back from either. An `agy` with no conversation yet can't be brought back: start another.
-  - attn finds that you went on with it in a terminal of your own. It leaves it alone then, also after you close that one, and `u` brings it back once your own session has ended. Codex's daemon keeps a thread for about a minute after its last terminal closed and its turn ended. An OpenCode session is different: attn opens it again beside yours.
+  - attn finds that you went on with it in a terminal of your own. It leaves it alone then, also after you close that one, and `u` brings it back once your own session has ended. Codex's daemon can keep a thread for about a minute after its last terminal closes. When attn saw which tab showed it and no other tab could be showing it, a finished turn with no work left leaves the board after a second confirming look. An OpenCode session is different: attn opens it again beside yours.
   - its harness was off in `config.yaml` when attn's tmux went. It comes back once that is on again, and `u` does nothing until then.
 - **`u` on any ended agent** resumes it in attn's tmux the same way, and opens it beside the board.
 
@@ -260,7 +262,7 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 
 ### Searching conversations
 
-attn indexes what was said in every conversation Claude Code keeps on this Mac, and Antigravity where it is enabled, whether or not attn ran it: `6` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
+attn indexes what was said in every conversation Claude Code keeps on this Mac, and Antigravity where it is enabled, whether or not attn ran it: `6` then `/` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
 
 - **What is in it:** your prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not what you took back with Antigravity's `/rewind`; not OpenCode's or Codex's sessions, nor those on hosts. `agy -p` runs are in it, as attn can't tell them from yours.
 - **A harness you turn off** is no longer read, and what the index had of it is deleted as the daemon starts again.
