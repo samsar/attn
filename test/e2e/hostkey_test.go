@@ -25,7 +25,6 @@ import (
 // first. Taken off and rebuilt once more, the add that fails for its key goes
 // on by A, both keys seen and the host typed.
 func TestAHostKeyThatChanged(t *testing.T) {
-	boardOnMacOS(t)
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
 		t.Skipf("%s isn't set; make test-ssh-linux sets it", sshLinuxEnv)

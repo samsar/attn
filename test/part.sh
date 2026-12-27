@@ -2,13 +2,15 @@
 # part.sh unit|e2e <i>/<n>: run part i of n of the tests, so that n machines, or n
 # runs side by side, share them. Every test is in exactly one part: they are dealt
 # from what go itself lists, never from a list kept here.
+# part.sh ssh <i>/<n> <test>...: the same of the tests named, which make
+# test-ssh-linux passes. One that skips itself fails the part: they were asked for.
 #
 # The slow packages are dealt test by test, the others whole. SLOW only evens out
 # how long the parts take: a package missing from it still runs.
 set -eu
 
-kind=${1:?usage: test/part.sh unit|e2e <i>/<n>}
-part=${2:?usage: test/part.sh unit|e2e <i>/<n>}
+kind=${1:?usage: test/part.sh unit|e2e|ssh <i>/<n>}
+part=${2:?usage: test/part.sh unit|e2e|ssh <i>/<n>}
 i=${part%/*} n=${part#*/}
 if ! [ "$i" -ge 1 ] || ! [ "$i" -le "$n" ]; then
 	echo "part.sh: there is no part $part" >&2
@@ -61,8 +63,19 @@ e2e)
 		run "the tests' own processes" "$go" test -count=1 -tags=e2e -run '^(TestProcessesAreTheTestsOwn|TestTheProgramUnderRosetta)$' ./internal/platform
 	fi
 	;;
+ssh)
+	shift 2
+	names=$(printf '%s\n' "$@" | deal | paste -sd'|' -)
+	log=$(mktemp)
+	trap 'rm -f "$log"' EXIT
+	echo "== over ssh, part $part: $names"
+	{ "$go" test -race -count=1 -v -timeout="$timeout" -tags=e2e -run "^($names)\$" ./test/e2e || echo "part.sh: failed"; } 2>&1 | tee "$log"
+	if grep -qE '^(part\.sh: failed|--- SKIP)' "$log"; then
+		status=1
+	fi
+	;;
 *)
-	echo "part.sh: unit or e2e, not $kind" >&2
+	echo "part.sh: unit, e2e or ssh, not $kind" >&2
 	exit 2
 	;;
 esac

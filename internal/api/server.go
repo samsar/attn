@@ -129,9 +129,9 @@ type Server struct {
 	stopping context.Context
 
 	syncMu sync.Mutex // one Sync at a time, so notices go out in order
-	// logins is each host's logins, ssh's and its harnesses', as the last
-	// Sync had them (loginsOf), which syncMu guards.
-	logins string
+	// listed is the hosts and their logins, ssh's and their harnesses', as
+	// the last Sync had them (listedOf), which syncMu guards.
+	listed string
 
 	// starts holds each host's start lock (startLock), held shared while a
 	// run starts in its runtime and exclusively while its hosted runs are
@@ -227,12 +227,12 @@ func (s *Server) Sync() {
 	logs, holds := s.opts.Node.(node.HostLogs)
 	changed := holds && s.takeRecords(logs)
 	changed = s.opts.State.Apply(s.opts.Node.Snapshot(), s.opts.Now()) || changed
-	was := s.logins
-	s.logins = loginsOf(s.hostList())
+	was := s.listed
+	s.listed = listedOf(s.hostList())
 	switch {
 	case changed:
 		s.hub.publish(s.opts.State.Seq())
-	case s.logins != was:
+	case s.listed != was:
 		// The state doesn't hold it, and Hosts shows it.
 		s.hub.publish(s.opts.State.Touch())
 	}
@@ -244,13 +244,15 @@ func (s *Server) Sync() {
 	}
 }
 
-// loginsOf is which hosts need you for ssh, to log in or for a key that
-// changed, and how each harness on them stands for a start: there or not,
-// signed in or not, the accounts it has connected, attn's hooks in it, its
-// version and its server's; to tell one moment's from the next's.
-func loginsOf(hosts []model.Host) string {
+// listedOf is which hosts attn holds and how it reaches them, which need you
+// for ssh, to log in or for a key that changed, and how each harness on them
+// stands for a start: there or not, signed in or not, the accounts it has
+// connected, attn's hooks in it, its version and its server's; to tell one
+// moment's from the next's.
+func listedOf(hosts []model.Host) string {
 	var b strings.Builder
 	for _, h := range hosts {
+		fmt.Fprintf(&b, "%s %s %q %q %q\n", h.Name, h.Kind, h.SSH, h.Provider, h.Machine)
 		if h.NeedsLogin || h.KeyChanged {
 			fmt.Fprintf(&b, "%s ssh %t %t\n", h.Name, h.TooManyKeys, h.KeyChanged)
 		}

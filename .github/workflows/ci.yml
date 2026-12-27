@@ -76,6 +76,28 @@ jobs:
           path: ~/linux-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # attn putting itself on hosts over ssh. Each host is a container the test
+  # starts, so this runs on the runner, not in the container above, where these
+  # tests skip themselves.
+  ssh:
+    name: test (over ssh, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: tmux, which the runner's image lacks
+        run: command -v tmux || { sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux; }
+      - name: this part of the ssh tests
+        run: make test-ssh-linux-amd64 PART="${{ matrix.part }}"
+
   lint:
     name: lint
     runs-on: ubuntu-latest

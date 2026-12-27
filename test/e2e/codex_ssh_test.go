@@ -98,7 +98,7 @@ func TestCodexOnAnSSHHost(t *testing.T) {
 	b := runOn(t, exec.Command(s.bin), withTerm(s.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
-	b.waitRow(t, "box", "connected", "ok")
+	b.waitRow(t, "box", "connected", "codex not signed in")
 	b.send(t, "j")
 	b.waitFor(t, "box selected", showsAll("▌ box connected"))
 	b.send(t, "N")

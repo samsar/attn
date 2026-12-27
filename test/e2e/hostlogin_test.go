@@ -39,7 +39,6 @@ const loginBack = 2 * time.Second
 // offering none. Neither password nor passphrase reaches attn's home, there
 // or here, a command line or the terminal.
 func TestAHostThatAsks(t *testing.T) {
-	boardOnMacOS(t)
 	arch := os.Getenv(sshLinuxEnv)
 	if arch == "" {
 		t.Skipf("%s isn't set; make test-ssh-linux sets it", sshLinuxEnv)

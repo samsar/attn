@@ -953,7 +953,13 @@ func runOn(t *testing.T, cmd *exec.Cmd, env []string, emu *cvt.SafeEmulator) *at
 
 func (a *attached) waitFor(t *testing.T, what string, cond func(screen string) bool) {
 	t.Helper()
-	waitUntil(t, what, func() bool { return cond(ansi.Strip(a.emu.Render())) })
+	met := false
+	defer func() {
+		if !met {
+			t.Logf("the screen:\n%s", ansi.Strip(a.emu.Render()))
+		}
+	}()
+	waitUntil(t, what, func() bool { met = cond(ansi.Strip(a.emu.Render())); return met })
 }
 
 func (a *attached) send(t *testing.T, keys string) {

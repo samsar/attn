@@ -397,6 +397,44 @@ func TestLoginsArePublished(t *testing.T) {
 	}
 }
 
+// listedHosts are the hosts as the test lists them.
+type listedHosts struct {
+	boxHosts
+	list []model.Host
+}
+
+func (l *listedHosts) Hosts() []model.Host { return l.list }
+
+// A host added, taken off or reached elsewhere tells the watch streams, even one
+// that never answered: nothing of it is in the state, or in its logins.
+func TestHeldHostsArePublished(t *testing.T) {
+	local := model.Host{Name: model.HostLocal, Kind: model.HostKindLocal, State: model.HostConnected}
+	box := model.Host{Name: "box", Kind: model.HostKindSSH, SSH: "box", State: model.HostOffline}
+	moved := box
+	moved.SSH = "dev@box"
+	hosts := &listedHosts{list: []model.Host{local}}
+	f := newFixture(t, func(o *Options) { hosts.boxHosts = boxHosts{local: o.Node}; o.Hosts = hosts })
+	f.srv.Sync()
+	for _, tt := range []struct {
+		name  string
+		list  []model.Host
+		tells bool
+	}{
+		{"as it was", []model.Host{local}, false},
+		{"added", []model.Host{local, box}, true},
+		{"still there", []model.Host{local, box}, false},
+		{"reached elsewhere", []model.Host{local, moved}, true},
+		{"taken off", []model.Host{local}, true},
+	} {
+		hosts.list = tt.list
+		was := f.srv.hub.seq
+		f.srv.Sync()
+		if got := f.srv.hub.seq; (got > was) != tt.tells || got != f.srv.opts.State.Seq() {
+			t.Errorf("%s: published %d after %d, the state at %d; want it told: %v", tt.name, got, was, f.srv.opts.State.Seq(), tt.tells)
+		}
+	}
+}
+
 // reasked is a node that counts how often it was asked for a sign-in now, and does
 // says as it is.
 type reasked struct {

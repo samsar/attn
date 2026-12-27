@@ -29,6 +29,8 @@ LINUX_IMAGE   := attn-test-linux
 LINUX_CACHE   ?=
 comma         := ,
 SSH_IMAGE     := attn-test-sshd
+# The tests make test-ssh-linux runs: each skips itself anywhere else.
+SSH_TESTS     := TestAnSSHHost TestAgentsOnAnSSHHost TestOpenCodeOnAnSSHHost TestCodexOnAnSSHHost TestAntigravityOnAnSSHHost TestAgentsInAttnsOwnTmux TestABareHost TestAnExeHost TestAHostThatAsks TestAHostKeyThatChanged
 # attn's own tmux: its recipe, and the executables it makes.
 OWN_TMUX      := internal/runtime/tmux/own
 
@@ -133,7 +135,7 @@ $(LINUX_ARCHS:%=test-remote-linux-%): test-remote-linux-%:
 # targets.
 # The tests reach them by ssh with a key and config of their own alone,
 # never ~/.ssh, mount only a fake claude built for Linux, and stop each
-# container when they end.
+# container when they end. PART=1/2 runs that part alone, as CI does.
 .PHONY: test-ssh-linux $(LINUX_ARCHS:%=test-ssh-linux-%)
 test-ssh-linux: $(LINUX_ARCHS:%=test-ssh-linux-%)
 
@@ -142,7 +144,7 @@ $(LINUX_ARCHS:%=test-ssh-linux-%): test-ssh-linux-%:
 	docker build --quiet --platform linux/$* --target agents -t $(SSH_IMAGE):agents-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target exe -t $(SSH_IMAGE):exe-$* -f test/linux/sshd.Dockerfile test/linux
 	docker build --quiet --platform linux/$* --target password -t $(SSH_IMAGE):password-$* -f test/linux/sshd.Dockerfile test/linux
-	ATTN_E2E_SSH_LINUX=$* $(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e -run '^(TestAnSSHHost|TestAgentsOnAnSSHHost|TestOpenCodeOnAnSSHHost|TestCodexOnAnSSHHost|TestAntigravityOnAnSSHHost|TestAgentsInAttnsOwnTmux|TestABareHost|TestAnExeHost|TestAHostThatAsks|TestAHostKeyThatChanged)$$' ./test/e2e/...
+	ATTN_E2E_SSH_LINUX=$* TEST_TIMEOUT=$(E2E_TIMEOUT) test/part.sh ssh $(or $(PART),1/1) $(SSH_TESTS)
 
 ## test-ssh-linux-systemd: the same against an sshd container with systemd as its init (privileged), arm64; needs Docker
 .PHONY: test-ssh-linux-systemd
