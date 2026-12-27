@@ -26,6 +26,8 @@ LINUX_ARCHS   := arm64 amd64
 # The image the Linux tests run in, built from test/linux/Dockerfile, and
 # the one make test-ssh-linux adds as a host, from test/linux/sshd.Dockerfile.
 LINUX_IMAGE   := attn-test-linux
+LINUX_CACHE   ?=
+comma         := ,
 SSH_IMAGE     := attn-test-sshd
 # attn's own tmux: its recipe, and the executables it makes.
 OWN_TMUX      := internal/runtime/tmux/own
@@ -100,7 +102,10 @@ test-e2e:
 # Each container runs as its own user, with only the tree mounted,
 # read-only, and builds into its own volumes (attn-test-linux-*; remove
 # them with docker volume rm). --init reaps processes the tests orphan, as
-# a Linux host's init does.
+# a Linux host's init does. PART="unit 1/5" or PART="e2e 2/6" runs that part
+# alone (test/part.sh), as CI does, each on a machine of its own.
+# LINUX_CACHE=<folder> takes its mod/ and build/ in place of the volumes; the
+# container's user, 1000, has to be able to write there.
 .PHONY: test-linux $(LINUX_ARCHS:%=test-linux-%)
 test-linux: $(LINUX_ARCHS:%=test-linux-%)
 
@@ -108,9 +113,9 @@ $(LINUX_ARCHS:%=test-linux-%): test-linux-%:
 	docker build --quiet --platform linux/$* --build-arg GO_VERSION=$(GO_VERSION) -t $(LINUX_IMAGE):$* test/linux
 	docker run --rm --init --platform linux/$* \
 		--mount type=bind,src="$(CURDIR)",dst=/src,readonly \
-		--mount type=volume,src=attn-test-linux-gomod,dst=/home/attn/go/pkg/mod \
-		--mount type=volume,src=attn-test-linux-gocache-$*,dst=/home/attn/.cache/go-build \
-		$(LINUX_IMAGE):$* make test test-e2e TEST_TIMEOUT=$(LINUX_TEST_TIMEOUT) E2E_TIMEOUT=$(LINUX_TEST_TIMEOUT)
+		--mount $(if $(LINUX_CACHE),type=bind$(comma)src="$(LINUX_CACHE)/mod",type=volume$(comma)src=attn-test-linux-gomod),dst=/home/attn/go/pkg/mod \
+		--mount $(if $(LINUX_CACHE),type=bind$(comma)src="$(LINUX_CACHE)/build",type=volume$(comma)src=attn-test-linux-gocache-$*),dst=/home/attn/.cache/go-build \
+		$(LINUX_IMAGE):$* $(if $(PART),test/part.sh $(PART),make test test-e2e TEST_TIMEOUT=$(LINUX_TEST_TIMEOUT) E2E_TIMEOUT=$(LINUX_TEST_TIMEOUT))
 
 ## test-remote-linux: the Mac's test daemon reaching a node in a Linux container, arm64 and amd64 (test-remote-linux-<arch> for one); needs Docker
 # Uses make test-linux's image. The test builds attn and its fake Claude

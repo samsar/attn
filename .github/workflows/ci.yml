@@ -28,8 +28,31 @@ jobs:
         run: go vet -tags=e2e ./...
 
   test:
-    name: test (linux)
+    name: test (linux, ${{ matrix.part }})
     runs-on: ubuntu-latest
+    # The end-to-end tests mostly wait, one at a time, and the unit tests fill the
+    # machine, so both are dealt out to several (test/part.sh). Each part takes well
+    # under 10 minutes; add one when they no longer do.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - unit 1/8
+          - unit 2/8
+          - unit 3/8
+          - unit 4/8
+          - unit 5/8
+          - unit 6/8
+          - unit 7/8
+          - unit 8/8
+          - e2e 1/7
+          - e2e 2/7
+          - e2e 3/7
+          - e2e 4/7
+          - e2e 5/7
+          - e2e 6/7
+          - e2e 7/7
     # attn supports tmux 3.5 or later, and Debian 13 has 3.5a, the oldest
     # supported release. The same image runs the unit and end-to-end tests
     # as a normal user, so the permission tests mean what they say. The
@@ -37,8 +60,22 @@ jobs:
     # why the tests run where the supported versions are pinned.
     steps:
       - uses: actions/checkout@v7
-      - name: unit and end-to-end tests in the Linux container
-        run: make test-linux-amd64
+      # What go downloads and compiles of the standard library and the
+      # dependencies, which every part needs and few changes touch.
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: ~/linux-cache
+          key: linux-go-${{ hashFiles('go.mod', 'go.sum', 'test/linux/Dockerfile') }}
+      - name: the cache's folders, the container's user's
+        run: mkdir -p ~/linux-cache/mod ~/linux-cache/build && sudo chown -R 1000:1000 ~/linux-cache
+      - name: this part of the tests, in the Linux container
+        run: make test-linux-amd64 PART="${{ matrix.part }}" LINUX_CACHE="$HOME/linux-cache"
+      - uses: actions/cache/save@v6
+        if: matrix.part == 'unit 1/8' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/linux-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   lint:
     name: lint
