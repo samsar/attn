@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 	_ "modernc.org/sqlite"
 
 	"github.com/samsar/attn/internal/home"
@@ -190,7 +190,7 @@ func (s *sshBox) addFromHosts(t *testing.T) {
 	}
 	s.noAttnThere(t, before)
 
-	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
 	b.waitRow(t, model.HostLocal, "connected")

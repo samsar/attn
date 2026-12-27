@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
@@ -235,7 +235,7 @@ func (r *rented) signInBoard(t *testing.T, auth string, there home.Home) *attach
 	if err := os.Symlink(built, bin); err != nil {
 		t.Fatal(err)
 	}
-	b := runOn(t, exec.Command(bin), r.env, vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(bin), r.env, cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	script := fmt.Sprintf("#!/bin/sh\ncase \"$1 $2\" in\n'host signin') exec /usr/bin/env %s=signin '%s=%s' '%s=%s' '%s' \"$@\" ;;\nesac\nexec '%s' \"$@\"\n",
 		modeEnv, authEnv, auth, signInNodeEnv, there.Path, r.self, built)

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/termtest"
 )
@@ -96,13 +96,13 @@ func TestFlashWhileTheAgentWorks(t *testing.T) {
 // (ctrl+\ sent the instant the board lets go where true); with exit,
 // Enter once more and the agent's Claude exits, bringing the board back;
 // then the board quits. It returns the board and the terminal.
-func switching(t *testing.T, e enterTest, newEnv []string, fast []bool, exit bool) (*attached, *vt.SafeEmulator) {
+func switching(t *testing.T, e enterTest, newEnv []string, fast []bool, exit bool) (*attached, *cvt.SafeEmulator) {
 	t.Helper()
 	terminalApp := e.app(t, fakeTerminalName)
 	out, code := attn(t, e.bin, newEnv, "new", e.work)
 	startedAgent(t, out, code)
 
-	emu := vt.NewSafeEmulator(100, 30)
+	emu := cvt.NewSafeEmulator(100, 30)
 	// Told the mode is off, the emulator reports it when asked, as a terminal
 	// with synchronized updates does.
 	if _, err := emu.Write([]byte(shellScreen + "\r\n" + ansi.ResetModeSynchronizedOutput)); err != nil {
@@ -167,7 +167,7 @@ func unlikeEither(written []byte) []termtest.Shown {
 
 // shellAsItWas checks the terminal shows the shell's screen as before the
 // board, with nothing in its scrollback.
-func shellAsItWas(t *testing.T, emu *vt.SafeEmulator) {
+func shellAsItWas(t *testing.T, emu *cvt.SafeEmulator) {
 	t.Helper()
 	if screen := strings.TrimRight(ansi.Strip(emu.Render()), "\n "); screen != shellScreen || emu.ScrollbackLen() != 0 {
 		t.Errorf("the shell's screen after the board: %q, %d lines in the scrollback; want %q alone, none", screen, emu.ScrollbackLen(), shellScreen)

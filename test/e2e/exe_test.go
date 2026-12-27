@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
@@ -345,7 +345,7 @@ func (e *exeBox) addFromHosts(t *testing.T, name string) model.Host {
 	t.Helper()
 	const settings = "/home/vm3/.claude/settings.json"
 	e.box.run(t, "install", "-d", "-m", "700", "-o", "vm3", "-g", "vm3", filepath.Dir(settings))
-	b := runOn(t, exec.Command(e.bin), append(slices.Clone(e.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(e.bin), append(slices.Clone(e.env), "TERM=xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
 	b.waitRow(t, "box", "connected")

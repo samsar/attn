@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/samsar/attn/internal/client"
@@ -178,7 +178,7 @@ func TestDeskKeepsItselfCurrent(t *testing.T) {
 
 	// A newer Claude lands while a terminal shows the desk: the reload waits,
 	// saying so on the terminal's status line, then goes once it leaves.
-	shown := runOn(t, exec.Command(bin, "attach", "chief"), env, vt.NewSafeEmulator(160, 30))
+	shown := runOn(t, exec.Command(bin, "attach", "chief"), env, cvt.NewSafeEmulator(160, 30))
 	shown.waitFor(t, "the desk", func(s string) bool { return strings.Contains(s, hostedMark) })
 	installVersion(t, self, claudeDir, "2.1.305")
 	if _, err := c.StartChief(t.Context(), model.ChiefRequest{Env: env}, client.NewIdempotencyKey()); err != nil {

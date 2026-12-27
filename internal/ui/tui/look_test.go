@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
@@ -272,7 +272,7 @@ func TestFlatChromeAndFaintRules(t *testing.T) {
 // ruleOn reports whether screen row y is a rule: ─ in the outline color on
 // the page from the second cell to the second-last, a blank page cell at
 // each end.
-func ruleOn(screen *vt.Emulator, y int, p palette) bool {
+func ruleOn(screen *cvt.Emulator, y int, p palette) bool {
 	w := screen.Width()
 	for x := range w {
 		c := screen.CellAt(x, y)
@@ -291,7 +291,7 @@ func ruleOn(screen *vt.Emulator, y int, p palette) bool {
 // the path: a blank page cell at each end, two outline-colored dashes, a
 // blank, the path without dashes, a blank, then at least two dashes up to
 // the second-last cell, all on the page.
-func pathRuleOn(screen *vt.Emulator, y int, p palette) bool {
+func pathRuleOn(screen *cvt.Emulator, y int, p palette) bool {
 	w := screen.Width()
 	dash := func(x int) bool {
 		c := screen.CellAt(x, y)
@@ -324,7 +324,7 @@ func pathRuleOn(screen *vt.Emulator, y int, p palette) bool {
 }
 
 // screenLine is the text of screen row y.
-func screenLine(screen *vt.Emulator, y int) string {
+func screenLine(screen *cvt.Emulator, y int) string {
 	var b strings.Builder
 	for x := range screen.Width() {
 		if c := screen.CellAt(x, y); c != nil {
@@ -516,7 +516,7 @@ func TestLogoColors(t *testing.T) {
 
 // styleOf is the style of the first cell of text's first appearance on
 // screen row y.
-func styleOf(t *testing.T, screen *vt.Emulator, y int, text string) uv.Style {
+func styleOf(t *testing.T, screen *cvt.Emulator, y int, text string) uv.Style {
 	t.Helper()
 	row := make([]string, screen.Width())
 	for x := range row {
@@ -563,8 +563,8 @@ func edgeColor(t *testing.T, card string) color.Color {
 }
 
 // emulate draws frame, w×h, in a terminal emulator.
-func emulate(frame string, w, h int) *vt.Emulator {
-	screen := vt.NewEmulator(w, h)
+func emulate(frame string, w, h int) *cvt.Emulator {
+	screen := cvt.NewEmulator(w, h)
 	for y, line := range strings.Split(frame, "\n") {
 		_, _ = fmt.Fprintf(screen, "\x1b[%d;1H%s", y+1, line)
 	}

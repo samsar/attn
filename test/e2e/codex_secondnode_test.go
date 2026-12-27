@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/home"
@@ -397,7 +397,7 @@ func TestCodexEndsOnASecondNode(t *testing.T) {
 	busy(asks, "has 1 other session running")
 	refused("has 1 other session running", "agent", "drop", asks.ID)
 	before := len(ocLines[int](t, b.home, codexPresses))
-	board := runOn(t, exec.Command(b.bin), withTerm(b.env, "xterm-256color"), vt.NewSafeEmulator(200, 40))
+	board := runOn(t, exec.Command(b.bin), withTerm(b.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	board.waitFor(t, "it on the board", showsAll("e2e second task"))
 	board.send(t, "X")
 	board.waitFor(t, "the question", showsAll("“e2e second task” has 1 other session running"))

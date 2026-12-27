@@ -16,9 +16,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
@@ -192,7 +192,7 @@ type inTerminal struct {
 	p      *tea.Program
 	api    *fakeAPI
 	pty    *os.File
-	screen *vt.SafeEmulator
+	screen *cvt.SafeEmulator
 	w, h   int
 	// ended is closed once the board has ended (as runBoard runs it) and
 	// restored the terminal; runErr is its result.
@@ -297,7 +297,7 @@ func startIn(t *testing.T, f fixture, w, h int, here *fakeOpener, answers termin
 	if err := pty.Setsize(ptm, &pty.Winsize{Cols: uint16(w), Rows: uint16(h)}); err != nil {
 		t.Fatal(err)
 	}
-	b := &inTerminal{pty: ptm, screen: vt.NewSafeEmulator(w, h), w: w, h: h, drawn: make(chan struct{}, 1), api: &fakeAPI{f: f}, ended: make(chan struct{})}
+	b := &inTerminal{pty: ptm, screen: cvt.NewSafeEmulator(w, h), w: w, h: h, drawn: make(chan struct{}, 1), api: &fakeAPI{f: f}, ended: make(chan struct{})}
 
 	// Unanswered queries: what the emulator replies is read and dropped until
 	// stop, as from a terminal that doesn't know them.

@@ -16,8 +16,8 @@ import (
 
 	"github.com/samsar/attn/internal/hookfile"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/home"
@@ -355,7 +355,7 @@ func (r *rented) config(t *testing.T) string {
 // openHosts runs the board, wide enough for the rows' words, on Hosts.
 func (r *rented) openHosts(t *testing.T) *attached {
 	t.Helper()
-	b := runOn(t, exec.Command(r.bin), r.env, vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(r.bin), r.env, cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
 	b.waitRow(t, model.HostLocal, "connected")

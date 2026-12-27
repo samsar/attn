@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 
 	"github.com/samsar/attn/internal/model"
@@ -442,7 +442,7 @@ func alive(pid int) bool {
 type terminal struct {
 	cmd  *exec.Cmd
 	ptm  *os.File
-	emu  *vt.SafeEmulator
+	emu  *cvt.SafeEmulator
 	done chan error
 	// drawn is closed once all output has been read and nothing holds the
 	// pty open.
@@ -462,7 +462,7 @@ func runIn(t *testing.T, c Command, env []string) *terminal {
 // (black for nil).
 func runSized(t *testing.T, c Command, env []string, w, h uint16, bg color.Color) *terminal {
 	t.Helper()
-	emu := vt.NewSafeEmulator(int(w), int(h))
+	emu := cvt.NewSafeEmulator(int(w), int(h))
 	if bg != nil {
 		emu.SetBackgroundColor(bg)
 	}
@@ -540,7 +540,7 @@ func (tm *terminal) wrote(text string) bool {
 // cells change as tmux draws.
 func (tm *terminal) lastRow() []uv.Cell {
 	lines := strings.Split(tm.emu.Render(), "\n")
-	row := vt.NewEmulator(tm.emu.Width(), 1)
+	row := cvt.NewEmulator(tm.emu.Width(), 1)
 	if _, err := row.Write([]byte(lines[len(lines)-1])); err != nil {
 		return nil
 	}

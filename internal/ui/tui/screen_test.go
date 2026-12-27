@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/termtest"
@@ -243,7 +243,7 @@ func TestLastFrame(t *testing.T) {
 			if trueColor := strings.Contains(f.Seq, "38;2;"); trueColor != (tt.profile == colorprofile.TrueColor) {
 				t.Errorf("in true color %v, for a terminal of %v", trueColor, tt.profile)
 			}
-			emu := vt.NewEmulator(w, h)
+			emu := cvt.NewEmulator(w, h)
 			if _, err := emu.Write([]byte("$ attn\r\n" + f.Seq)); err != nil {
 				t.Fatal(err)
 			}

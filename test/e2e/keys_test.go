@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
 
@@ -130,7 +130,7 @@ func waitForOutputWithin(t *testing.T, what string, d time.Duration, get func() 
 type board struct {
 	cmd  *exec.Cmd
 	ptm  *os.File
-	emu  *vt.SafeEmulator
+	emu  *cvt.SafeEmulator
 	done chan error
 
 	mu  sync.Mutex
@@ -172,7 +172,7 @@ func startBoardIn(t *testing.T, cmd *exec.Cmd, env []string, answers bool) *boar
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &board{cmd: cmd, ptm: ptm, emu: vt.NewSafeEmulator(w, h), done: make(chan error, 1)}
+	b := &board{cmd: cmd, ptm: ptm, emu: cvt.NewSafeEmulator(w, h), done: make(chan error, 1)}
 	// The board's queries go unanswered, as in a terminal that doesn't know
 	// them: the emulator's answers are read and dropped until stop.
 	stop, discarding := make(chan struct{}), make(chan struct{})

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/model"
 )
@@ -245,7 +245,7 @@ func TestPlaceColors(t *testing.T) {
 }
 
 // rowOf is the first row of screen that holds text.
-func rowOf(t *testing.T, screen *vt.Emulator, text string) int {
+func rowOf(t *testing.T, screen *cvt.Emulator, text string) int {
 	t.Helper()
 	for y := range screen.Height() {
 		var row strings.Builder

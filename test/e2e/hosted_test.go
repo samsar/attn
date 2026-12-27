@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 
 	"github.com/samsar/attn/internal/adapter/claude"
@@ -862,7 +862,7 @@ func TestKillTmuxWaitsForItsAgents(t *testing.T) {
 type attached struct {
 	cmd  *exec.Cmd
 	ptm  *os.File
-	emu  *vt.SafeEmulator
+	emu  *cvt.SafeEmulator
 	done chan error
 	// drawn is closed once everything written to the terminal has been read
 	// and nothing holds it open.
@@ -889,11 +889,11 @@ func attachIn(t *testing.T, bin string, env []string, ref string) *attached {
 // queries, until it exits or the test ends.
 func runIn(t *testing.T, cmd *exec.Cmd, env []string) *attached {
 	t.Helper()
-	return runOn(t, cmd, env, vt.NewSafeEmulator(100, 30))
+	return runOn(t, cmd, env, cvt.NewSafeEmulator(100, 30))
 }
 
 // runOn is runIn, drawn by emu at its size.
-func runOn(t *testing.T, cmd *exec.Cmd, env []string, emu *vt.SafeEmulator) *attached {
+func runOn(t *testing.T, cmd *exec.Cmd, env []string, emu *cvt.SafeEmulator) *attached {
 	t.Helper()
 	cmd.Env = env
 	ptm, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(emu.Width()), Rows: uint16(emu.Height())})

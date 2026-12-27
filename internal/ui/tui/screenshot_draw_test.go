@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
@@ -98,7 +98,7 @@ func (p *shotPainter) has(f *sfnt.Font, r rune) bool {
 
 // paint draws screen's w×h cells, with text whose color the frame left
 // unset in fg.
-func (p *shotPainter) paint(screen *vt.Emulator, w, h int, fg color.Color) *image.RGBA {
+func (p *shotPainter) paint(screen *cvt.Emulator, w, h int, fg color.Color) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, int(math.Round(2*shotPadX+float64(w)*p.cellW)), 2*shotPadY+h*p.cellH))
 	draw.Draw(img, img.Bounds(), image.NewUniform(shotBackground), image.Point{}, draw.Src)
 	edges := make([]int, w+1)
@@ -149,7 +149,7 @@ func (p *shotPainter) paint(screen *vt.Emulator, w, h int, fg color.Color) *imag
 	return img
 }
 
-// Attribute bits of a vt cell's style.
+// Attribute bits of a cvt cell's style.
 const (
 	boldAttr    = 1 << 0
 	reverseAttr = 1 << 5

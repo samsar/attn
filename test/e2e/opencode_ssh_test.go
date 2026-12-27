@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/samsar/attn/internal/model"
 )
@@ -71,7 +71,7 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 
 	// 3. N on box: the picker, shift+tab, and Enter puts attn's plugin in and
 	// opens the agent.
-	b := runOn(t, exec.Command(s.bin), withTerm(s.env, "xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(s.bin), withTerm(s.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
 	b.waitRow(t, "box", "connected")

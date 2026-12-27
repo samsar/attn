@@ -7,8 +7,8 @@ import (
 	"io"
 	"slices"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 // Shown is what a terminal could show At bytes into the output: whether
@@ -26,7 +26,7 @@ type Shown struct {
 // draws a snapshot, Ghostty its last frame), so a Shown lasts until the
 // next one. The bytes carry no timing.
 func Replay(out []byte, w, h int) []Shown {
-	emu := vt.NewEmulator(w, h)
+	emu := cvt.NewEmulator(w, h)
 	stop := answered(emu)
 	defer stop()
 	var (
@@ -60,7 +60,7 @@ func Replay(out []byte, w, h int) []Shown {
 // Screen is what a w×h terminal shows after out is written, and whether
 // it is the alternate screen.
 func Screen(out []byte, w, h int) (screen string, alt bool) {
-	emu := vt.NewEmulator(w, h)
+	emu := cvt.NewEmulator(w, h)
 	stop := answered(emu)
 	defer stop()
 	_, _ = emu.Write(out)
@@ -85,7 +85,7 @@ func next(b []byte, state *byte) int {
 	return n
 }
 
-func blank(emu *vt.Emulator) bool {
+func blank(emu *cvt.Emulator) bool {
 	for y := range emu.Height() {
 		for x := range emu.Width() {
 			if c := emu.CellAt(x, y); c != nil && !slices.Contains([]string{"", " "}, c.Content) {
@@ -99,7 +99,7 @@ func blank(emu *vt.Emulator) bool {
 // answered drains emu's replies to queries (an emulator blocks a write
 // until its reply is read) until the returned func closes the reply pipe
 // and waits. Closing the emulator instead would race its reads.
-func answered(emu *vt.Emulator) (stop func()) {
+func answered(emu *cvt.Emulator) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

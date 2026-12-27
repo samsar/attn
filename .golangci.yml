@@ -89,7 +89,7 @@ linters:
               desc: production code must not link the testing package
             - pkg: github.com/getkin/kin-openapi
               desc: kin-openapi checks the API against its spec in tests; it must never link into a binary
-            - pkg: github.com/charmbracelet/x/vt
+            - pkg: charm.land/cvt
               desc: the terminal emulator draws the board in tests; it must never link into a binary
             - pkg: github.com/creack/pty
               desc: tests run the board in a pseudo-terminal; it must never link into a binary
@@ -225,6 +225,10 @@ linters:
           files:
             - "$all"
             - "!**/internal/ui/**"
+          # The terminal the tests draw on; no-test-deps-in-prod keeps it out
+          # of production code.
+          allow:
+            - charm.land/cvt
           deny:
             - pkg: charm.land
               desc: the terminal UI belongs to internal/ui; cmd calls tui.Run and tui.Snapshot

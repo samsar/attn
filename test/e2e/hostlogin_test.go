@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/samsar/attn/internal/model"
 )
@@ -168,7 +168,7 @@ func asksIn(host string, texts ...string) func(screen string) bool {
 // hostsBoard is the board in Hosts, on a terminal of 200 columns.
 func (s *sshBox) hostsBoard(t *testing.T) *attached {
 	t.Helper()
-	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), vt.NewSafeEmulator(200, 40))
+	b := runOn(t, exec.Command(s.bin), append(slices.Clone(s.env), "TERM=xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
 	b.send(t, "3")
 	b.waitRow(t, model.HostLocal, "connected")
