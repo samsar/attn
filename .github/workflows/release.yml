@@ -4,6 +4,7 @@ name: release
 # Homebrew formula. Run by hand (Actions, release, Run workflow), it builds
 # a snapshot of the branch instead, publishes nothing, and keeps the
 # archives and the formula as the run's artifact.
+# It runs no tests: tag what a pull request's CI has passed.
 on:
   push:
     tags: ["v*"]
@@ -14,10 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  ci:
-    name: CI gate
-    uses: ./.github/workflows/ci.yml
-
   # attn's own tmux, built again where it changed since the last release.
   tmux:
     name: tmux gate
@@ -27,7 +24,7 @@ jobs:
 
   release:
     name: publish
-    needs: [ci, tmux]
+    needs: tmux
     runs-on: ubuntu-latest
     permissions:
       contents: write

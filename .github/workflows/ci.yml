@@ -1,11 +1,10 @@
 name: ci
 
+# A pull request runs it, and main only by hand (Actions, ci, Run workflow):
+# what merges was tested in its pull request.
 on:
-  push:
-    branches: [main]
   pull_request:
-  # release.yml runs it as the gate before a release.
-  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
