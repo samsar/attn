@@ -13,11 +13,11 @@ attn is terminal-first and terminal-only. It is not a harness, and instead track
 ## What it does
 
 - **One board.** Every session you have, in a column per state: needs you, running, waiting, parked. The ones that need you come first, with the reason: a turn done, a question, an approval for `git push`. You can move and park items to keep yourself organized.
-- **Agents that outlive the terminal.** `attn new` starts Claude in attn's own tmux, out of sight. Close the terminal or quit the board, and the agent keeps running. Restart your Mac, and attn resumes its conversation.
-- **Enter goes in.** Enter opens the agent in place of the board, and `ctrl+\` brings the board back as you left it. For a session you started in a tab of your own, Enter takes you to that tab in iTerm2, Ghostty or Rex.
+- **Agents that outlive the terminal.** `attn new` starts Claude in attn's own tmux, out of sight. Close the terminal or quit the board, and the agent keeps running. Restart your machine, and attn resumes its conversation.
+- **Enter goes in.** Enter opens the agent in place of the board, and `ctrl+\` brings the board back as you left it. For a session you started in a tab of your own, Enter takes you to that tab in iTerm2, Ghostty, Rex, kitty or WezTerm.
 - **Detail when you ask for it.** `d` opens what attn knows about an agent: its card, its transcript as it works, its subagents and background jobs, and its history.
 - **Search.** `/` narrows the board as you type. `:` or `ctrl+k` finds any action or agent, archived ones too. `6` then `/` finds a conversation by what was said in it, and opens it there. `/` in a transcript goes to your words, and `n` to the next.
-- **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage and, with Codex or Antigravity turned on, your limits there beside it (Antigravity's on a Mac).
+- **Meters.** Each card shows how full its context is. The top shows your 5-hour and 7-day Claude usage and, where you use Codex or Antigravity, your limits there beside it (Antigravity's on a Mac).
 - **A chief of staff.** `~` opens a Claude session that reads the board. Ask it what happened while you were away. It writes its own lines on cards and proposes the rest, a title, a status, a line you wrote, which you accept with `y` or decline with `x`. It keeps a memory you can read and forget; with errands on, it also keeps each agent's card current, and changes shift by itself once you've been away, handing what it knew to the next desk.
 - **Your keys.** Every key can be rebound in `~/.attn/config.yaml`, or from `?` on the board.
 
@@ -41,20 +41,41 @@ attn is terminal-first and terminal-only. It is not a harness, and instead track
 
 ## Requirements
 
-- **macOS.** A Linux machine your ssh reaches can run agents for a Mac's board, as a host: attn starts them there, and the board enters, replies to and resumes them. The board itself is macOS-only for now.
-- **Claude Code,** a current one (`claude update`).
-- **tmux 3.5 or later,** for the agents attn starts. Homebrew installs it with attn; a Linux host needs none, as attn brings its own where the host's is missing or older.
+- **macOS or Linux.** Either runs the board. A Linux machine your ssh reaches can also run agents for a board elsewhere, as a host: attn starts them there, and the board enters, replies to and resumes them.
+- **A coding agent:** Claude Code, a current one (`claude update`), OpenCode 2, Codex or Antigravity (early support). attn finds each one you have by itself.
+- **tmux 3.5 or later,** for the agents attn starts. Homebrew installs it with attn; on Linux attn brings its own where yours is missing or older.
 
 ## Install
 
+On a Mac with Homebrew:
+
 ```sh
 brew install samsar/tap/attn
-attn install hooks       # Claude Code tells attn what each session does
-attn daemon install      # optional: start attn at login
-attn doctor              # checks all of the above
 ```
 
-`brew upgrade attn` updates it, and the next attn command replaces the running daemon with the new build. Without hooks, attn still works: it polls Claude every few seconds instead of hearing from it as things happen.
+On Linux, or a Mac without Homebrew:
+
+```sh
+curl -fsSL https://samsar.dev/attn/install.sh | sh
+```
+
+Then open the board:
+
+```sh
+attn
+```
+
+The first time, the board opens on its setup: which coding agents it found, what connecting each one changes, and whether attn starts at login. Nothing is written until you press Enter. Skip it and attn still works, only slower to notice things: it looks every few seconds instead of hearing from your agents as they work. `S` opens setup again.
+
+The script needs no sudo. It puts attn in `~/.local/share/attn`, links `~/.local/bin/attn`, checks what it downloads, and edits no shell file (`sh -s -- --dry-run` says what it would do).
+
+**Let an agent install it.** Paste this into Claude Code, Codex or another coding agent:
+
+> Install attn for me by following https://raw.githubusercontent.com/samsar/attn/main/docs/agents.md
+
+### Upgrades
+
+`attn upgrade` brings the newest attn, however you installed it; `brew upgrade attn` does too. The daemon and an open board move to the new one by themselves, your agents run on, and the board says once what is new. attn never upgrades by itself.
 
 ### From source
 
@@ -65,11 +86,10 @@ git clone https://github.com/samsar/attn
 cd attn
 make build                                  # writes bin/attn
 ln -s "$PWD/bin/attn" ~/.local/bin/attn     # anywhere on your PATH
-attn install hooks
-attn doctor
+attn
 ```
 
-`attn install hooks` records the absolute path `attn` has on your PATH, and Claude runs that file directly, which is why the link comes first; if you move attn later, run `attn install hooks` again.
+The link comes before setup, since your agents' hooks run attn by the path it has on your PATH. If you move attn later, run `attn setup` again.
 
 ## Use
 
@@ -102,29 +122,32 @@ On the board:
 
 attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; what can leave your machine is listed below.
 
-- **It reads** Claude Code's own files: its list of sessions, their records and their transcripts. With OpenCode turned on, it reads OpenCode's database, with Codex turned on, Codex's transcripts and which of them its processes have open, and with Antigravity turned on, the transcripts, databases, locks and logs its CLI keeps in `~/.gemini`, never its sign-in.
-- **It writes** one file of Claude's: your `settings.json`, when you run `attn install hooks`. It backs the file up first, and `attn uninstall hooks` puts it back byte for byte and removes attn's settings backups. With OpenCode turned on, the same command adds attn's plugin to OpenCode, with Codex turned on, attn's hooks to Codex's `hooks.json`, and with Antigravity turned on, attn's plugin to its CLI, in a folder of its own.
+- **It reads** Claude Code's own files: its list of sessions, their records and their transcripts. Where you have OpenCode, it reads OpenCode's database; Codex, its transcripts and which of them its processes have open; and Antigravity, the transcripts, databases, locks and logs its CLI keeps in `~/.gemini`, never its sign-in. `harnesses: {codex: {enabled: false}}` in `~/.attn/config.yaml`, or `opencode` or `antigravity`, has attn leave that one alone.
+- **It writes** one file of Claude's: your `settings.json`, when you say so in setup (or run `attn install hooks`). It backs the file up first, and `attn uninstall hooks` puts it back byte for byte and removes attn's settings backups. Setup also adds attn's plugin to OpenCode, attn's hooks to Codex's `hooks.json`, and attn's plugin to Antigravity's CLI, in a folder of its own, for those you tick. After an upgrade attn adds any hook that is new in it, and never one you took out.
+- **It starts at login,** if you leave that ticked in setup: a launchd agent on a Mac, a systemd user service on Linux.
 - **It keeps transcripts Claude deletes.** Claude Code deletes a conversation's transcript once it goes unused for 30 days (its `cleanupPeriodDays`). As that nears, attn copies the transcripts of your agents' conversations, compressed, into `~/.attn/transcripts`: up to 1 GiB, readable by you alone, never sent anywhere. When you resume an agent whose transcript Claude deleted, attn puts it back in `~/.claude/projects`, and never over a file that is there. `transcripts: {keep: off}` in `~/.attn/config.yaml` turns this off and deletes the copies within the hour.
-- **It indexes what was said,** so you can search it: your prompts, the agent's replies and its subagents' reports, from every conversation Claude Code keeps on this Mac, and Antigravity where you enable it, in `~/.attn/search.db`, readable by you alone, never sent anywhere. Tool calls, their output and `claude -p` runs are left out; `agy -p` runs aren't, as attn can't tell them from yours. What a deleted conversation said stays in the index. `search: off` in `~/.attn/config.yaml` stops this and deletes the index within seconds.
+- **It indexes what was said,** so you can search it: your prompts, the agent's replies and its subagents' reports, from every conversation Claude Code keeps on this Mac, and Antigravity, in `~/.attn/search.db`, readable by you alone, never sent anywhere. Tool calls, their output and `claude -p` runs are left out; `agy -p` runs aren't, as attn can't tell them from yours. What a deleted conversation said stays in the index. `search: off` in `~/.attn/config.yaml` stops this and deletes the index within seconds.
 - **It asks once for a star,** after five agents, in the board's status bar, and opens your browser on its GitHub page only if you press `*` (or run the palette's `Star attn on GitHub ↗`). It never checks whether you starred. `ask_star: false` in `~/.attn/config.yaml` turns the ask off.
-- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff; and `attn doctor` runs `claude auth status`, reading only whether Claude is signed in and how, never the account. With OpenCode turned on, it runs `opencode` for the OpenCode agents you start with it, `opencode service start` and an interrupt of a turn you end, and, on an ssh host, to ask its version, which providers have an account connected and, where none has, which models it can run (see the operations guide). `attn host add` and `attn doctor --host` ask an OpenCode they find there the same, turned on or not. With Codex turned on, it runs `codex` for the Codex agents you start with it, and `codex app-server` to ask Codex whether it runs attn's hooks; while a board is open or the chief's errands are due, what is used of your limits, which Codex gets from OpenAI; and to put a reply you send with `attn reply` on Codex's queue for that session, or take it back. None of these starts a session. `attn doctor`, and attn on an ssh host, ask Codex whether it is signed in; attn signs it in only on a host, and only when you ask. With Antigravity turned on, it runs `agy` for the Antigravity agents you start with it, `agy --version`, on an ssh host `agy login --status`, and `agy login --no-browser` when you ask to sign it in there, and, on a Mac, while a board is open or the chief's errands are due, `agy usage --json`, which asks Google what is used of your limits. `attn usage --refresh` asks about your limits with no board open too. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs, or both on a small model of your ChatGPT plan with `chief: {harness: codex}`: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off.
+- **It runs `claude`** for the agents you start with `attn new`; to refresh your usage meters (`claude -p "/usage"`, which makes no model call); and for the chief of staff; and `attn doctor` runs `claude auth status`, reading only whether Claude is signed in and how, never the account. It runs `opencode` for the OpenCode agents you start with it, `opencode service start` and an interrupt of a turn you end, and, on an ssh host, to ask its version, which providers have an account connected and, where none has, which models it can run (see the operations guide). `attn host add` and `attn doctor --host` ask an OpenCode they find there the same, used here or not. It runs `codex` for the Codex agents you start with it, and `codex app-server` to ask Codex whether it runs attn's hooks; while a board is open or the chief's errands are due, what is used of your limits, which Codex gets from OpenAI; and to put a reply you send with `attn reply` on Codex's queue for that session, or take it back. None of these starts a session. `attn doctor`, and attn on an ssh host, ask Codex whether it is signed in; attn signs it in only on a host, and only when you ask. It runs `agy` for the Antigravity agents you start with it, `agy --version`, on an ssh host `agy login --status`, and `agy login --no-browser` when you ask to sign it in there, and, on a Mac, while a board is open or the chief's errands are due, `agy usage --json`, which asks Google what is used of your limits. `attn usage --refresh` asks about your limits with no board open too. With `chief: {errands: on}`, the chief keeps cards with short Sonnet runs on your Claude plan, and its memory with Haiku and Sonnet runs, or both on a small model of your ChatGPT plan with `chief: {harness: codex}`: 150 a day at most, paused near your limits. `chief: off` in `~/.attn/config.yaml` turns the chief and every errand off.
 
 ### What leaves your machine
 
 - **Your agents' own traffic.** Claude Code, OpenCode, Codex, Antigravity and every agent you run talk to their providers as they would without attn. attn doesn't proxy those calls.
-- **Checks of your usage limits.** attn has Claude Code, and Codex, and Antigravity on a Mac, where you turned them on, ask their own provider how much of your limits is used: about every 10 minutes while a board is open or the chief's errands are due, and when you run `attn usage --refresh`.
+- **Checks of your usage limits.** attn has Claude Code, and Codex, and Antigravity on a Mac, once attn's hooks are in them or `config.yaml` names them, ask their own provider how much of your limits is used: about every 10 minutes while a board is open or the chief's errands are due, and when you run `attn usage --refresh`.
 - **The chief of staff's errands, only when you turn them on.** With `chief: {errands: on}` in `~/.attn/config.yaml`, after an agent's turn an errand runs `claude -p` on Sonnet to keep its card current. The packet sent to your Claude plan holds the card, the agent's title and folder, recent events, your last prompt, the agent's last words, and a slice of the transcript cut to prompts, replies and one line per tool call (never a tool's output). Private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets (lower-case names included) are removed first, best effort. With `chief: {errands: [memory]}` (or `on`), memory's errands send your memory's notes and summaries (to merge them, on Haiku) and the chief's own conversation since its last handoff with your memory's newest lines (to write what should outlast it, on Sonnet), scrubbed the same way. **With `chief: {harness: codex}`, all of this goes to OpenAI instead,** on your ChatGPT plan, whichever agent it is about, a Claude agent too; so it does with `harnesses: {default: codex}` where `chief:` names no harness. Errands are off by default; `chief: off` stops the chief and every errand. The chief's memory itself stays in `attn.db`; without memory's errands it leaves your machine only in the desk's own prompt.
+- **A look for new versions, only if you turn it on.** `attn upgrade --check` asks GitHub which release is the newest; `attn upgrade --daily on` (off by default) has attn ask once a day while a board is open. With Homebrew, attn reads Homebrew's own copy of the formula instead, over no network.
 - **Remote hosts, if you add them.** `attn host add` reaches a Linux machine by your ssh and pushes attn's Linux build there. With your OK it puts attn's hooks in Claude's settings there, backed up first, and, if you use them, attn's plugin in OpenCode and Antigravity and its hooks in Codex, and `attn host remove` takes them out. Agents it starts there get that machine's own login environment; nothing of this Mac's environment goes along. Of Claude's, Codex's and Antigravity's sign-ins there, attn reads only whether each is signed in and how, never the account. Asking Antigravity can make its CLI there pass over a keyring that didn't answer for about an hour. An exec host in `hosts:` runs your command to reach another machine; attn's stream is not encrypted by attn, so use SSH or another encrypted transport. An exe.dev host is reached through exe.dev's own CLI over your ssh (`ssh exe.dev`): by itself attn only lists your VMs; it makes, pauses, resumes or removes one only when you run the command, or add a host with `A` in Hosts. For a VM attn made, ssh takes its host key the first time it sees it, into your `known_hosts`, and refuses one that changed; for any other host you accept the key yourself, after attn shows its fingerprint, and one that changed only by typing the host's name, after attn shows both; your `known_hosts` as it was is kept beside it. Where a host asks for a password, a passphrase or a code, ssh asks you in your own terminal: attn never reads, keeps or logs it.
 
 Nothing else leaves. The [operations guide](docs/operations.md#what-attn-reads-and-writes) lists every file attn reads and writes.
 
-Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and `attn daemon stop`, then delete that folder. To remove attn, run `attn uninstall hooks` first, while attn is there to put Claude's settings back, then those two, then `brew uninstall attn`.
+Its own state lives in `~/.attn`. To start over, run `attn daemon uninstall` and `attn daemon stop`, then delete that folder. **To remove attn,** run `attn uninstall`: it takes out the hooks, the start at login and the daemon, and ends by saying how to remove attn itself and that folder.
 
 ## Docs
 
 - [Interface](docs/ui.md): every screen and key.
 - [Architecture](docs/architecture.md): how the daemon, the board and the hosts fit together.
 - [Operations](docs/operations.md): every setting and file, what attn reads, and what to do when something looks wrong.
+- [For agents](docs/agents.md): how a coding agent installs attn and looks after it.
 
 An agent given `attn mcp` reads these docs, as your attn has them, your keys and what `attn doctor` finds, so you can ask it how to do something in attn, or why something didn't happen.
 

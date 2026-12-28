@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -66,7 +67,8 @@ type Builds struct {
 }
 
 // FindBuilds finds attn-linux-<arch> beside exe, its symlinks resolved,
-// hashing each now. A missing one is left out.
+// hashing each now. On Linux exe itself is its architecture's, where none is
+// beside it. A missing one is left out.
 func FindBuilds(exe string) (Builds, error) {
 	resolved, err := filepath.EvalSymlinks(exe)
 	if err != nil {
@@ -75,6 +77,9 @@ func FindBuilds(exe string) (Builds, error) {
 	bs := Builds{Dir: filepath.Dir(resolved), By: map[string]Build{}}
 	for _, arch := range Arches {
 		b, err := findBuild(filepath.Join(bs.Dir, "attn-linux-"+arch), arch)
+		if errors.Is(err, fs.ErrNotExist) && runtime.GOOS == "linux" && arch == runtime.GOARCH {
+			b, err = findBuild(resolved, arch)
+		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,6 +156,8 @@ func doctorShape(t *testing.T, body []byte) []byte {
 	if err := json.Unmarshal(body, &d); err != nil {
 		t.Fatalf("GET /v1/doctor: %v\n%s", err, body)
 	}
+	// Whether attn starts at login is said only where launchd or systemd answers.
+	d.Findings = slices.DeleteFunc(d.Findings, func(f model.Finding) bool { return f.Topic == "login" })
 	for i := range d.Findings {
 		if d.Findings[i].Text == "" || d.Findings[i].Topic == "doctor" {
 			t.Errorf("GET /v1/doctor: %+v", d.Findings[i])

@@ -10,6 +10,7 @@ import (
 // testPages are made-up pages, one for each name, which the search tests
 // read.
 var testPages = map[string]string{
+	"agents":   "# Agents\n",
 	"readme":   "# attn\n\nA board of your agents.\n\n## Install\n\nmake build, then attn.\n",
 	"security": "# Security\n\n## Reporting\n\nWrite to us.\n",
 	"operations": `# Operations

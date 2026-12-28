@@ -81,7 +81,9 @@ const (
 	TerminalGhostty Terminal = "ghostty"
 	// TerminalRex is Rex, whose server outlives its app and runs every
 	// pane.
-	TerminalRex Terminal = "rex"
+	TerminalRex     Terminal = "rex"
+	TerminalKitty   Terminal = "kitty"
+	TerminalWezTerm Terminal = "wezterm"
 	// TerminalApple is macOS's Terminal.app.
 	TerminalApple  Terminal = "apple_terminal"
 	TerminalVSCode Terminal = "vscode"
@@ -97,6 +99,10 @@ func (t Terminal) Name() string {
 		return "Ghostty"
 	case TerminalRex:
 		return "Rex"
+	case TerminalKitty:
+		return "kitty"
+	case TerminalWezTerm:
+		return "WezTerm"
 	case TerminalApple:
 		return "Terminal"
 	case TerminalVSCode:
@@ -450,6 +456,8 @@ type HarnessStatus struct {
 	Default bool   `json:"default"`
 	Path    string `json:"path,omitempty"`
 	Version string `json:"version,omitempty"`
+	// Missing: its CLI isn't installed, or isn't where the daemon looks.
+	Missing bool `json:"missing,omitempty"`
 	// ServerVersion is the version of the harness's running server, for one
 	// whose sessions live in a server (OpenCode's); absent while none
 	// reports. A start whose Version differs replaces that server.
@@ -462,6 +470,11 @@ type HarnessStatus struct {
 	// Usage is where this harness's usage numbers come from, for one that
 	// meters its use; absent for Claude, whose status.usage is.
 	Usage *UsageSource `json:"usage,omitempty"`
+}
+
+// NoneInstalled reports whether the daemon found none of the harnesses it runs.
+func (s Status) NoneInstalled() bool {
+	return len(s.Harnesses) > 0 && !slices.ContainsFunc(s.Harnesses, func(h HarnessStatus) bool { return !h.Missing })
 }
 
 // UnreadWords says that attn doesn't read the sessions of harness id, as the board
@@ -529,6 +542,9 @@ type DaemonInfo struct {
 	Socket    string    `json:"socket"`
 	// Executable is the file the daemon runs; older daemons report none.
 	Executable *Executable `json:"executable,omitempty"`
+	// UpgradeRefused is why the build now at the daemon's path doesn't take its
+	// place; absent while none is there, or it can.
+	UpgradeRefused string `json:"upgrade_refused,omitempty"`
 }
 
 // ClaudeInfo is the Claude Code the daemon polls. Path is absent until a

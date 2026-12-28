@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ const (
 // overrides it, at link time, with a fake, so no test drives the real
 // iTerm2 or Ghostty.
 var osascriptPath = "/usr/bin/osascript"
+
+// Scriptable reports whether apps are driven by AppleScript here.
+const Scriptable = runtime.GOOS == "darwin"
 
 // Script runs an AppleScript with args, which it reads as `on run argv`,
 // and returns its result: Osascript, or a test's fake.

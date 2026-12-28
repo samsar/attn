@@ -11,9 +11,10 @@ attn
 ```
 
 ```text
-attn shows every Claude agent on this Mac on one board: which need you, and
-for how long. With no arguments it opens the board; it starts the attn
-daemon if none is running.
+attn shows every coding agent you run on one board: which need you, and for
+how long. With no arguments it opens the board, starting the attn daemon if
+none is running. attn setup connects it to your coding agents, and attn docs
+says how the rest works.
 ```
 
 ## attn agent
@@ -290,26 +291,31 @@ attn daemon
 
 ```text
 Run the attn daemon in the foreground, logging JSON lines to stderr. Any other
-command starts it in the background when none is running, and replaces
-one that runs an older build of attn, so you rarely need this. Stop it
-with ctrl-c, or attn daemon stop.
+command starts it in the background when none is running, and replaces one
+that runs an older build of attn, so you rarely need this. A running daemon
+moves to a new build at its path by itself. Stop it with ctrl-c, or attn
+daemon stop.
 ```
 
 ## attn daemon install
 
-Run the daemon under launchd, which starts it at login
+Start the daemon at login, through launchd or systemd
 
 ```text
 attn daemon install
 ```
 
 ```text
-Install a per-user launchd agent for this home's daemon: launchd starts it
-at every login, and again if it crashes. A daemon already running is
-stopped and handed over to launchd. The agent polls the claude config.yaml
-names (harnesses: claude: path:), which it reads as it starts, or else the
-one this shell finds on its PATH (or ATTN_CLAUDE_BIN), and Claude's config
-directory (CLAUDE_CONFIG_DIR, when set). Run it again after moving either.
+Have the system start this home's daemon at every login, and again if it
+crashes: a launchd agent of yours on macOS, a systemd user service on Linux.
+A daemon already running is stopped and handed over to it. It polls the
+claude config.yaml names (harnesses: claude: path:), which it reads as it
+starts, or else the one this shell finds on its PATH (or ATTN_CLAUDE_BIN),
+and Claude's config directory (CLAUDE_CONFIG_DIR, when set). Run it again
+after moving either.
+
+On Linux, a service of yours runs while you are signed in, unless lingering is
+on for you: attn setup turns it on where you come in over ssh.
 ```
 
 ## attn daemon restart
@@ -322,8 +328,8 @@ attn daemon restart
 
 ```text
 Stop this home's daemon, if one runs, and start this attn's in its place.
-With the launchd agent installed, launchd starts it instead, running the
-attn it was installed with (attn daemon install changes that), even after
+Where attn daemon install had launchd or systemd start it, that does so
+instead, running the attn it was installed with (attn daemon install changes that), even after
 attn daemon stop. It refuses, stopping nothing, when attn.db is from a
 newer attn than this one.
 ```
@@ -338,21 +344,51 @@ attn daemon stop
 
 ```text
 Stop this home's daemon gracefully, and wait for it to exit. The next attn
-command starts one again. Under launchd, the daemon stays down until then,
-or until the next login; attn daemon restart has launchd start it again.
+command starts one again. One that starts at login (attn daemon install)
+stays down until then, or until the next login; attn daemon restart starts it
+again.
 ```
 
 ## attn daemon uninstall
 
-Stop running the daemon under launchd
+Stop starting the daemon at login
 
 ```text
 attn daemon uninstall
 ```
 
 ```text
-Remove this home's launchd agent, which stops the daemon it runs. The next
-attn command starts the daemon itself, as before the install.
+Remove this home's launchd agent, or its systemd service, which stops the
+daemon it runs. The next attn command starts the daemon itself, as before the
+install.
+```
+
+## attn docs
+
+Read attn's own docs, as this build has them
+
+```text
+attn docs [topic] [flags]
+```
+
+```text
+Print attn's docs, which this attn carries: the README, the operations and
+interface pages, the architecture, security, and every command's help.
+
+With no topic, the pages and their sections. A topic is a page (operations), a
+section by its id (operations#hooks), read whole, or words to find, the
+sections holding every one first:
+
+  attn docs start at login
+
+It needs no daemon and no network. Agents given attn mcp have the same as its
+docs tool. --json answers as that does.
+```
+
+Flags:
+
+```text
+      --json   answer in JSON
 ```
 
 ## attn doctor
@@ -367,12 +403,12 @@ attn doctor [flags]
 Check what attn depends on, and say how to fix what isn't right: that attn on
 your PATH is this one (Claude's hooks run it from there), that its hooks
 are installed in Claude's settings, the harnesses attn runs and which is
-the default, that claude is found and where from, and, where config.yaml
-enables OpenCode, its version, its database, and attn's plugin in it with
-the servers and TUIs it hears from, and where it enables Codex, its
+the default, that claude is found and where from, and, where
+OpenCode is installed, its version, its database, and attn's plugin in it with
+the servers and TUIs it hears from, and where Codex is, its
 version, whether attn can read its sessions, and whether Codex runs attn's
 hooks, which doctor asks it (codex app-server, which starts no session),
-and where it enables Antigravity, its version, whether attn can read its
+and where Antigravity is, its version, whether attn can read its
 conversations, and attn's plugin in it; how the daemon and the hook events
 reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
@@ -381,22 +417,24 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode, Codex and Antigravity where this Mac's are on:
+why), with its OpenCode, Codex and Antigravity where this machine's are on:
 the version, the accounts connected or the sign-in, and attn's plugin or
 hooks. It changes nothing, though on Linux it may unpack attn's own tmux
 into attn's home, and never starts the daemon, a tmux server or OpenCode.
 It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
-"text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
-still waiting by then saying so; it exits 0 once it has answered. The
-daemon runs it so for attn mcp's doctor.
+"text", "fix"}]}, each verdict pass, warn or fail, and fix, where there is
+one, the command that puts it right and by whom: anyone, an agent too, or a
+person alone. It answers within 9 seconds, a check still waiting by then
+saying so, and exits 0 once it has. The daemon runs it so for attn mcp's
+doctor.
 
 --host <name> checks a host instead: how attn reaches it, its node's
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
-OpenCode with its accounts and attn's plugin, and, where this Mac's is on,
+OpenCode with its accounts and attn's plugin, and, where this machine's is on,
 Codex with its sign-in and attn's hooks, and Antigravity with its sign-in).
 It changes nothing there either, but that Antigravity, asked so, notes where
 a keyring didn't answer, and then passes it over for about an hour.
@@ -405,20 +443,20 @@ a keyring didn't answer, and then passes it over for about an hour.
 Flags:
 
 ```text
-      --host string   check this host, by its name in config.yaml, instead of this Mac
+      --host string   check this host, by its name in config.yaml, instead of this machine
       --json          answer in JSON, exiting 0 once answered, as the daemon reads it
 ```
 
 ## attn host
 
-The hosts attn holds beside this Mac
+The hosts attn holds beside this machine
 
 ```text
 attn host
 ```
 
 ```text
-The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
+The hosts attn holds beside this machine, each named in config.yaml's hosts:,
 either with where ssh reaches it, for a Linux host attn puts itself on
 (attn host add writes it), with the command whose stdin and stdout reach
 attn node dial-stdio there, written by hand, or as a provider's machine
@@ -442,7 +480,7 @@ daemon restart reads it again.
 
 ## attn host add
 
-Put attn on a Linux host over ssh, and hold it beside this Mac
+Put attn on a Linux host over ssh, and hold it beside this machine
 
 ```text
 attn host add <name> [ssh <destination> | <provider> <machine>] [flags]
@@ -450,7 +488,7 @@ attn host add <name> [ssh <destination> | <provider> <machine>] [flags]
 
 ```text
 Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
-hold it beside this Mac. The destination is as ssh takes it: an alias of
+hold it beside this machine. The destination is as ssh takes it: an alias of
 your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
 mode: it never asks for a password, a passphrase or a code, so where it
 would, attn host login <name> --ssh <destination> logs in first. A host
@@ -462,7 +500,7 @@ another name already is said to be. A host key that changed is shown beside
 the one you trust, and replaced once you type the host's name, or by
 --replace-host-key SHA256:… alone (attn host key --help says how).
 
-attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
+attn looks at the host, pushes this machine's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
@@ -597,10 +635,10 @@ attn host list [flags]
 ```
 
 ```text
-List every host attn holds, this Mac (local) first: how attn reaches it,
+List every host attn holds, this machine (local) first: how attn reaches it,
 whether its node answers (connecting, connected, offline since when,
 refused), and its node as its handshake says: the machine, its system,
-its build, and how far its clock is from this Mac's; then how each ssh
+its build, and how far its clock is from this machine's; then how each ssh
 host runs, each harness there with its version and whether it is signed
 in, why each host that isn't connected isn't, and the last gap in what
 attn read of each host's log (what its node logged that attn couldn't
@@ -724,7 +762,7 @@ attn host remove <name> [flags]
 ```
 
 ```text
-Take attn off an ssh host and the host off this Mac: its node stops,
+Take attn off an ssh host and the host off this machine: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
 settings there come out, as do its plugin in OpenCode and Antigravity and
 its hooks in Codex, ~/.attn there is removed, and the host leaves
@@ -733,7 +771,7 @@ Each harness's own files there stay, and any agent in a terminal of yours
 there runs on. It refuses while attn's tmux there holds a session, but
 waits for one of an agent that attn is ending, 15 seconds at most. It asks
 first (--yes answers yes).
---forget takes the host off this Mac alone, for one attn can't reach,
+--forget takes the host off this machine alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.
 ```
@@ -741,7 +779,7 @@ put nothing there. Run again, it finishes a removal cut off.
 Flags:
 
 ```text
-      --forget       take it off this Mac alone, leaving what attn put there
+      --forget       take it off this machine alone, leaving what attn put there
       --ssh string   only remove the host if it still has this SSH destination
       --yes          remove it without asking
 ```
@@ -812,7 +850,7 @@ host pause keeps its memory.
 
 ## attn host take
 
-Follow a host's node another attn follows, from this Mac
+Follow a host's node another attn follows, from this machine
 
 ```text
 attn host take <name> [ssh <destination>] [flags]
@@ -840,7 +878,7 @@ Flags:
 
 ## attn install
 
-Install attn into Claude Code, and OpenCode, Codex and Antigravity where config.yaml enables them
+Install attn into Claude Code, OpenCode, Codex and Antigravity, those installed here
 
 ```text
 attn install
@@ -863,19 +901,19 @@ attn home first, and it is replaced whole, only if Claude hasn't rewritten
 it meanwhile. Running sessions pick the hooks up by themselves.
 attn uninstall hooks takes them out exactly.
 
-Where config.yaml enables OpenCode (harnesses: opencode: enabled: true),
-also write attn's plugin into OpenCode's config folder (plugins/attn, in
+It does so in each of the four that is installed, unless config.yaml turns
+it off (harnesses: codex: enabled: false).
+
+For OpenCode, it writes attn's plugin into OpenCode's config folder (plugins/attn, in
 OPENCODE_CONFIG_DIR or ~/.config/opencode): a folder of attn's alone,
 whose two files run attn hook opencode by this attn's path. OpenCode's
 server loads it at once; each TUI at its next start.
 
-Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
-attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
+For Codex, it adds attn's hooks to its hooks.json (in CODEX_HOME or ~/.codex), after every
 other hook there. Codex runs none of them until you say it may: run codex,
 then /hooks, and trust attn's.
 
-Where config.yaml enables Antigravity (harnesses: antigravity: enabled:
-true), also write attn's plugin into its CLI's home
+For Antigravity, it writes attn's plugin into its CLI's home
 (~/.gemini/config/plugins/attn), a folder of attn's alone. It needs agy
 1.6.3 or later, run once. A session takes it up from its next prompt.
 ```
@@ -1023,7 +1061,7 @@ Start Claude (or --harness opencode, codex or antigravity, or
 config.yaml's harnesses: default:) in dir (this directory by default),
 with the arguments after --, in attn's own tmux, as an agent attn hosts: it
 shows on the board within a second or two, and runs on when you quit attn or
-restart the daemon; should attn's tmux stop (your Mac restarts), attn resumes
+restart the daemon; should attn's tmux stop (your machine restarts), attn resumes
 its conversation there.
 attn attach <id> opens it in a terminal, and ctrl+\ gives the terminal
 back. The harness gets this shell's environment, less what names this
@@ -1035,19 +1073,18 @@ Antigravity, ATTN_AGY_BIN, harnesses: antigravity: path:, or agy on its PATH).
 It needs tmux 3.5 or later (brew install tmux).
 
 OpenCode starts on a session attn names, its tabs off, its shared server
-started first; it needs harnesses: opencode: enabled: true and attn's
+started first; it needs attn's
 plugin in OpenCode (attn install hooks). attn chooses the session and the
 folder: OpenCode takes --auto and, to give a prompt, --prompt, and
 nothing else.
 
 Codex starts with --no-daemon, so that its session runs in its own process,
-and doesn't ask about an update first; it needs harnesses: codex: enabled:
-true. It takes a prompt and its own options but for those that choose the
+and doesn't ask about an update first. It takes a prompt and its own options but for those that choose the
 session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
 
 Antigravity starts with --no-server, so that its session runs in its own
-process; it needs harnesses: antigravity: enabled: true. It takes a prompt
+process. It takes a prompt
 with -i and its own options but for those that choose the session, a server,
 its log or its home, and any attn doesn't know. Where it asks whether to
 trust the folder, its card says turn done: open it to answer.
@@ -1330,7 +1367,7 @@ attn search <words> [flags]
 ```text
 Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this Mac, and Antigravity where it is on,
+conversation Claude Code keeps on this machine, and Antigravity where it is on,
 whether or not attn ran it, and those deleted since attn read them; not
 claude -p's, nor the chief of staff's. Tool calls and their output aren't
 searched.
@@ -1359,6 +1396,54 @@ Flags:
       --json      print what was found as JSON
       --rebuild   delete the index and build it again from the transcripts there are
       --yes       with --rebuild: don't ask first
+```
+
+## attn setup
+
+Connect attn to your coding agents, and start it at login
+
+```text
+attn setup [flags]
+```
+
+```text
+Find the coding agents' CLIs installed here (Claude Code, OpenCode, Codex and
+Antigravity), put attn's hooks in each, so attn knows the moment one needs
+you, and start attn at login, so your agents come back after a restart.
+
+--plan says what it found and each file it would change, and changes nothing.
+--yes does it without asking. With no flag, in a terminal, the board opens on
+its setup, where you choose; elsewhere attn setup is --plan: it never waits
+for an answer. It is safe to run
+again: what is in place stays as it is, and a part that fails leaves the
+others done.
+
+--only names the CLIs attn's hooks go in; --no-login leaves out starting at
+login. --mcp gives a CLI attn's tools too (attn mcp), which let a session ask
+attn what your agents do: claude and codex take it, by their own mcp add.
+--daily has attn ask GitHub once a day whether there is a newer version, which
+it then says on the board; Homebrew and other package managers bring attn's
+upgrades themselves.
+
+--json answers in JSON: the CLIs found, each step and how it stands (todo,
+in_place, done, failed, waits, left_out), and under needs_human what only a
+person can do, such as trusting attn's hooks in Codex or signing in. It exits
+1 when a step failed.
+
+A sandbox that keeps commands from your home folder keeps attn setup from it
+too: run it outside. attn uninstall takes all of it out.
+```
+
+Flags:
+
+```text
+      --daily          look for new versions of attn once a day, asking GitHub
+      --json           answer in JSON
+      --mcp strings    give these attn's tools (attn mcp) too: claude, codex
+      --no-login       don't start attn at login
+      --only strings   put attn's hooks in these alone: claude, opencode, codex, antigravity
+      --plan           say what it would do, and change nothing
+      --yes            do it without asking
 ```
 
 ## attn shell
@@ -1408,10 +1493,26 @@ Flags:
 
 ## attn uninstall
 
-Take attn out of Claude Code
+Take attn out of this machine: its hooks, its start at login and its daemon
 
 ```text
-attn uninstall
+attn uninstall [flags]
+```
+
+```text
+Take out what attn setup put in place: attn's hooks in every coding agent's
+CLI, its start at login, and attn's tools (attn mcp) where setup gave them;
+then stop the daemon. It asks first; --yes answers for you.
+
+The agents attn hosts go on running in its tmux, and attn's own folder stays,
+with your history and config.yaml. It ends by saying how to remove both, and
+attn itself.
+```
+
+Flags:
+
+```text
+      --yes   don't ask
 ```
 
 ## attn uninstall hooks
@@ -1429,11 +1530,39 @@ whatever changed in it since. attn's settings backups in the attn home are
 removed when it finishes.
 
 Remove attn's plugin from OpenCode's config folder too, whether or not
-config.yaml enables OpenCode now: the files attn wrote, then the plugins
+OpenCode is installed now: the files attn wrote, then the plugins
 folder its install made, once empty. attn's hooks come out of Codex's
 hooks.json likewise, and every other hook there stays where it was. A
 plugin of attn's comes out of Antigravity (~/.gemini/config/plugins/attn),
 and a folder of that name that is anyone else's stays.
+```
+
+## attn upgrade
+
+Upgrade attn
+
+```text
+attn upgrade [flags]
+```
+
+```text
+Bring the newest attn, the way this one was installed: by attn's install
+script, which checks what it downloads, or by Homebrew. Where another package
+manager installed attn, it says the command that upgrades it. The daemon and
+an open board move to the new attn by themselves, and your agents run on.
+
+--check only says whether there is a newer one. Where Homebrew installed attn
+it reads Homebrew's own copy of the formula, over no network, as of the last
+brew update; elsewhere it asks GitHub. --daily on has attn ask GitHub once a
+day while a board is open, and say so there; attn never upgrades by itself.
+```
+
+Flags:
+
+```text
+      --check          say whether there is a newer attn, and change nothing
+      --daily string   on or off: ask GitHub once a day whether there is a newer attn
+      --json           with --check, print JSON
 ```
 
 ## attn usage

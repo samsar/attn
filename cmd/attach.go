@@ -478,7 +478,7 @@ func (d deps) thisPane(ctx context.Context, askRex bool) pane {
 		if askRex {
 			p.Tab = d.rexTab(ctx)
 		}
-	case model.TerminalGhostty, model.TerminalApple, model.TerminalVSCode, model.TerminalTmux, "":
+	case model.TerminalGhostty, model.TerminalKitty, model.TerminalWezTerm, model.TerminalApple, model.TerminalVSCode, model.TerminalTmux, "":
 	}
 	return p
 }
@@ -619,6 +619,10 @@ func (d deps) tabID(ctx context.Context, app model.Terminal) (string, error) {
 			return "", fmt.Errorf("ask Ghostty which terminal this is: %w", err)
 		}
 		return id, nil
+	case model.TerminalKitty, model.TerminalWezTerm:
+		if id := model.TerminalIDIn(d.getenv); app.NamesTab(id) {
+			return id, nil
+		}
 	case model.TerminalApple, model.TerminalVSCode, model.TerminalTmux, "":
 	}
 	return "", nil

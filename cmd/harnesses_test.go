@@ -22,7 +22,7 @@ import (
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
-	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -85,13 +85,13 @@ func TestDoctorOnHarnesses(t *testing.T) {
 		keys                         string   // what the keys line says, "" for none of it
 	}{
 		{name: "attn's own", lines: []string{
-			"✓ harnesses    claude (Claude Code), the default (attn's)", "✓ claude       /opt/test/claude (PATH)",
+			"✓ harnesses    claude (Claude Code), the default (attn's); not found: OpenCode, Codex, Antigravity", "✓ claude       /opt/test/claude (PATH)",
 		}},
 		{name: "config.yaml's", config: "harnesses:\n  default: claude\n  claude:\n    path: " + installed + "\n", lines: []string{
-			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude       " + installed + " (config.yaml)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml); not found: OpenCode, Codex, Antigravity", "✓ claude       " + installed + " (config.yaml)",
 		}},
 		{name: "config.yaml's, from ~, not there", config: "harnesses:\n  claude:\n    path: ~/bin/claude\n", lines: []string{
-			"✓ harnesses    claude (Claude Code), the default (attn's)",
+			"✓ harnesses    claude (Claude Code), the default (attn's); not found: OpenCode, Codex, Antigravity",
 			"! claude       ~/bin/claude isn't there, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
 		}},
 		{name: "the variable's, a folder", bin: folder, lines: []string{
@@ -101,17 +101,17 @@ func TestDoctorOnHarnesses(t *testing.T) {
 			"! claude       " + notExecutable + " isn't executable, so the daemon can't list your sessions; it is set in config.yaml (harnesses: claude: path:)",
 		}},
 		{name: "the variable over config.yaml's", config: "harnesses:\n  claude:\n    path: /opt/elsewhere/claude\n", bin: installed, lines: []string{
-			"✓ harnesses    claude (Claude Code 2.1.304), the default (attn's)", "✓ claude       " + installed + " (ATTN_CLAUDE_BIN)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (attn's); not found: OpenCode, Codex, Antigravity", "✓ claude       " + installed + " (ATTN_CLAUDE_BIN)",
 		}},
 		{name: "its home elsewhere", configDir: "/Users/test/.claude-work", lines: []string{
 			"✓ claude       /opt/test/claude (PATH); its home is /Users/test/.claude-work (CLAUDE_CONFIG_DIR)",
 		}},
 		{name: "its home ~/.claude, named", configDir: "~/.claude", lines: []string{"✓ claude       /opt/test/claude (PATH)"}},
-		{name: "config.yaml with a problem: attn's own", config: "harnesses:\n  default: opencode\n", lines: []string{
+		{name: "config.yaml with a problem: Claude alone", config: "harnesses:\n  default: opencode\n  opencode:\n    enabled: false\n", lines: []string{
 			"✓ harnesses    claude (Claude Code), the default (attn's)", "✓ claude       /opt/test/claude (PATH)",
-		}, keys: "harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"},
+		}, keys: "harnesses: default: opencode is turned off: take out harnesses: opencode: enabled: false"},
 		{name: "a problem in keys: config.yaml's harnesses", config: "keys:\n  archivd: A\nharnesses:\n  default: claude\n  claude:\n    path: " + installed + "\n", lines: []string{
-			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)", "✓ claude       " + installed + " (config.yaml)",
+			"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml); not found: OpenCode, Codex, Antigravity", "✓ claude       " + installed + " (config.yaml)",
 		}, keys: `there is no "archivd"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,13 +144,13 @@ func TestDoctorOnADaemonRunningOtherHarnesses(t *testing.T) {
 		want         string
 	}{
 		{"as config.yaml says", "harnesses:\n  default: claude\n  claude:\n    path: /opt/test/claude\n", false,
-			"✓ harnesses    claude (Claude Code), the default (config.yaml)\n"},
+			"✓ harnesses    claude (Claude Code), the default (config.yaml); not found: OpenCode, Codex, Antigravity\n"},
 		{"another path", "harnesses:\n  claude:\n    path: /opt/new/claude\n", false,
-			"! harnesses    claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon restart takes it\n"},
+			"! harnesses    claude (Claude Code), the default (attn's); not found: OpenCode, Codex, Antigravity; the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon restart takes it\n"},
 		{"another path, under launchd", "harnesses:\n  claude:\n    path: /opt/new/claude\n", true,
-			"! harnesses    claude (Claude Code), the default (attn's); the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon install takes it\n"},
+			"! harnesses    claude (Claude Code), the default (attn's); not found: OpenCode, Codex, Antigravity; the daemon runs claude from /opt/test/claude, not as config.yaml says: attn daemon install takes it\n"},
 		{"as config.yaml says, under launchd", "harnesses:\n  claude:\n    path: /opt/test/claude\n", true,
-			"✓ harnesses    claude (Claude Code), the default (attn's)\n"},
+			"✓ harnesses    claude (Claude Code), the default (attn's); not found: OpenCode, Codex, Antigravity\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, _ := harnessCLI(t, "")
@@ -267,7 +267,8 @@ func TestDaemonInstallLeavesConfigYAMLsClaude(t *testing.T) {
 	if code := c.run("daemon", "install"); code != 0 {
 		t.Fatalf("exit %d: %s", code, c.stderr.String())
 	}
-	if c.installed == nil || c.installed.Harness != filepath.Join(userHome, ".local", "bin", "claude") || len(c.installed.Env) != 0 {
+	if c.installed == nil || c.installed.Dirs[0] != filepath.Join(userHome, ".local", "bin") ||
+		slices.ContainsFunc(c.installed.Env, func(v loginitem.Var) bool { return v.Name == "ATTN_CLAUDE_BIN" }) {
 		t.Errorf("installed %+v; want config.yaml's claude, left to it", c.installed)
 	}
 }
@@ -278,13 +279,13 @@ func TestDaemonInstallCarriesWhereEachHarnessKeepsItsThings(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("launchd is macOS's")
 	}
-	always := []launchd.Var{{Name: "ATTN_CLAUDE_BIN", Value: "/opt/test/claude"}, {Name: "CLAUDE_CONFIG_DIR", Value: "/c"}}
-	for file, want := range map[string][]launchd.Var{
-		"": always,
-		"harnesses:\n  opencode:\n    enabled: true\n": append(slices.Clip(always), launchd.Var{Name: "OPENCODE_DB", Value: "/o/db"}, launchd.Var{Name: "XDG_CONFIG_HOME", Value: "/x"}),
+	always := []loginitem.Var{{Name: "ATTN_CLAUDE_BIN", Value: "/opt/test/claude"}, {Name: "CLAUDE_CONFIG_DIR", Value: "/c"}}
+	for file, want := range map[string][]loginitem.Var{
+		"harnesses:\n  opencode:\n    enabled: false\n": always,
+		"": append(slices.Clip(always), loginitem.Var{Name: "OPENCODE_DB", Value: "/o/db"}, loginitem.Var{Name: "XDG_CONFIG_HOME", Value: "/x"}),
 	} {
 		c, _ := harnessCLI(t, file)
-		for _, kv := range [][2]string{{"ATTN_CLAUDE_BIN", "/opt/test/claude"}, {"CLAUDE_CONFIG_DIR", "/c"}, {"OPENCODE_DB", "/o/db"}, {"OPENCODE_CONFIG_DIR", ""}, {"XDG_CONFIG_HOME", "/x"}, {"XDG_DATA_HOME", ""}, {"XDG_STATE_HOME", ""}} {
+		for _, kv := range [][2]string{{"ATTN_CLAUDE_BIN", "/opt/test/claude"}, {"CLAUDE_CONFIG_DIR", "/c"}, {"OPENCODE_DB", "/o/db"}, {"OPENCODE_CONFIG_DIR", ""}, {"XDG_CONFIG_HOME", "/x"}, {"XDG_DATA_HOME", ""}, {"XDG_STATE_HOME", ""}, {"CODEX_HOME", ""}} {
 			t.Setenv(kv[0], kv[1])
 		}
 		if code := c.run("daemon", "install"); code != 0 {
@@ -312,17 +313,11 @@ func TestDaemonHarnesses(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}); !slices.Equal(got, []string{"claude"}) {
-		t.Errorf("OpenCode off: the daemon runs %q", got)
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}, "opencode": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
+		t.Errorf("none off: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
 	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"codex": {Enabled: true}}}); !slices.Equal(got, []string{"claude", "codex"}) {
-		t.Errorf("Codex on: the daemon runs %q", got)
-	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"antigravity": {Enabled: true}}}); !slices.Equal(got, []string{"claude", "antigravity"}) {
-		t.Errorf("Antigravity on: the daemon runs %q", got)
-	}
-	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Enabled: true}, "codex": {Enabled: true}, "antigravity": {Enabled: true}}}); !slices.Equal(got, config.KnownHarnesses()) {
-		t.Errorf("all on: the daemon runs %q, config.yaml knows %q", got, config.KnownHarnesses())
+	if got := ids(config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Off: true}, "antigravity": {Off: true}}}); !slices.Equal(got, []string{"claude", "codex"}) {
+		t.Errorf("OpenCode and Antigravity off: the daemon runs %q", got)
 	}
 	reg := daemonHarnesses(config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "~/bin/claude"}}}, noEnv, home.Home{Path: t.TempDir()}, userHome, slog.New(slog.DiscardHandler))
 	a, ok := reg.Get(state.HarnessClaude)
@@ -382,7 +377,7 @@ func TestHarnessesOf(t *testing.T) {
 		{"none", "", config.Harnesses{}},
 		{"read well", "harnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "/opt/claude/claude"}}}},
 		{"a typo in keys:", "keys:\n  archivd: A\nharnesses:\n  claude:\n    path: /opt/claude/claude\n", config.Harnesses{Set: map[string]config.HarnessSetting{"claude": {Path: "/opt/claude/claude"}}}},
-		{"a problem in harnesses:", "keys:\n  archived: A\nharnesses:\n  claude:\n    path: bin/claude\n", config.Harnesses{}},
+		{"a problem in harnesses:", "keys:\n  archived: A\nharnesses:\n  claude:\n    path: bin/claude\n", config.Harnesses{Set: map[string]config.HarnessSetting{"opencode": {Off: true}, "codex": {Off: true}, "antigravity": {Off: true}}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			harnessCLI(t, tt.config)

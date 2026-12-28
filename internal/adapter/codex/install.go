@@ -108,6 +108,8 @@ func (hooksFile) Put(s harness.Site) (harness.Edit, error) {
 	home := filepath.Dir(s.In)
 	if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) {
 		switch {
+		case s.MakesHome && s.Dry:
+			return harness.Edit{Changed: true}, nil
 		case s.MakesHome:
 			if err := os.Mkdir(home, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 				return harness.Edit{}, fmt.Errorf("make Codex's home: %w", err)
@@ -118,7 +120,7 @@ func (hooksFile) Put(s harness.Site) (harness.Edit, error) {
 			return harness.Edit{}, fmt.Errorf("%w at %s: run codex once, then attn install hooks again", ErrNoHome, home)
 		}
 	}
-	hooks := Hooks(s.Attn)
+	hooks := hookfile.Without(Hooks(s.Attn), s.Without)
 	e, err := hookfile.PutInPlace(s, hooks, IsHookCommand)
 	switch {
 	case err != nil:

@@ -47,7 +47,7 @@ func checkCodex(ctx context.Context, d deps, m macLook) []finding {
 		text = fmt.Sprintf("%s (%s), %s", path, inst.PathFrom, version)
 	}
 	if _, err := os.Stat(inst.Home); errors.Is(err, fs.ErrNotExist) {
-		return []finding{{warn, codex.ID, fmt.Sprintf("%s; there is no %s: Codex makes it as it first runs, and then attn install hooks adds attn's hooks", text, inst.Home)}}
+		return []finding{{verdict: warn, topic: codex.ID, text: fmt.Sprintf("%s; there is no %s: Codex makes it as it first runs, and then attn install hooks adds attn's hooks", text, inst.Home)}}
 	}
 	// Asked beside the rest, which may ask Codex too: doctor's time is short.
 	var auth harness.Auth
@@ -76,7 +76,11 @@ func checkCodex(ctx context.Context, d deps, m macLook) []finding {
 	if hs, ok := codexInDaemon(m); ok && hs.Poll.SkippedEntries > 0 {
 		v, home = warn, home+"; "+unseenWords(hs.Poll.SkippedEntries)+": the daemon's log says why"
 	}
-	return []finding{{v, codex.ID, text + "; " + home}, hooks}
+	found := finding{verdict: v, topic: codex.ID, text: text + "; " + home}
+	if path != "" && authErr == nil && !auth.SignedIn {
+		found = found.fixedByYou(signInCommand(codex.ID))
+	}
+	return []finding{found, hooks}
 }
 
 // codexInDaemon is what the running daemon says of Codex; false where none
@@ -116,15 +120,15 @@ func codexHome(ctx context.Context, home string) (string, bool) {
 func checkCodexHooks(ctx context.Context, d deps, m macLook, path, home string) finding {
 	file, all := codex.HooksFile(home), len(codex.Hooks(""))
 	say := func(v verdict, format string, args ...any) finding {
-		return finding{v, codexHooksTopic, fmt.Sprintf(format, args...)}
+		return finding{verdict: v, topic: codexHooksTopic, text: fmt.Sprintf(format, args...)}
 	}
 	switch events, err := codex.InstalledHooks(home); {
 	case err != nil:
 		return say(warn, "can't read %s: %v", file, err)
 	case len(events) == 0:
-		return say(warn, "not installed in %s: attn install hooks adds them; %s", file, withoutHooks)
+		return say(warn, "not installed in %s: attn install hooks adds them; %s", file, withoutHooks).fixedBy(putHooks)
 	case len(events) < all:
-		return say(warn, "installed in %s for %d of %d events: attn install hooks adds the others", file, len(events), all)
+		return say(warn, "installed in %s for %d of %d events: attn install hooks adds the others", file, len(events), all).fixedBy(putHooks)
 	case path == "":
 		return say(warn, "installed in %s; doctor finds no codex to ask whether it runs them", file)
 	}
@@ -132,7 +136,7 @@ func checkCodexHooks(ctx context.Context, d deps, m macLook, path, home string) 
 	case err != nil:
 		return say(warn, "installed in %s; doctor couldn't learn whether Codex runs them: %v", file, err)
 	case stand == codex.HooksUntrusted:
-		return say(warn, "%s (%s); %s", model.HooksWaitingWords(codex.ID, codex.Trust), file, withoutHooks)
+		return say(warn, "%s (%s); %s", model.HooksWaitingWords(codex.ID, codex.Trust), file, withoutHooks).fixedByYou("codex, then /hooks")
 	case stand != codex.HooksTrusted:
 		return say(warn, "installed in %s, and Codex lists none of them: its config, or your organization's, turns such hooks off; %s", file, withoutHooks)
 	}

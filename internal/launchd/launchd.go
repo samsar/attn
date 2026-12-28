@@ -20,7 +20,7 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/samsar/attn/internal/executable"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/procutil"
 )
 
@@ -29,8 +29,13 @@ import (
 const BaseLabel = "com.github.samsar.attn.daemon"
 
 // ErrNoGUISession means the user has no desktop login session (only ssh,
-// say) for a launchd agent to run in.
-var ErrNoGUISession = errors.New("no GUI login session for a launchd agent to run in")
+// say) for a launchd agent to run in. It is loginitem.ErrNoSession too.
+var ErrNoGUISession error = noGUISession{}
+
+type noGUISession struct{}
+
+func (noGUISession) Error() string        { return "no GUI login session for a launchd agent to run in" }
+func (noGUISession) Is(target error) bool { return target == loginitem.ErrNoSession }
 
 const (
 	// exitTimeout is how long launchd waits after SIGTERM: shutdown allows up
@@ -44,7 +49,7 @@ const (
 	exitNoService = 113 // the agent isn't loaded
 )
 
-// systemPATH follows the harness's own directory in the daemon's PATH.
+// systemPATH follows the harnesses' own directories in the daemon's PATH.
 // launchd's default (/usr/bin:/bin:/usr/sbin:/sbin) lacks Homebrew's,
 // where an npm-installed claude finds node.
 const systemPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -108,25 +113,15 @@ func (a *Agent) Path() string { return filepath.Join(a.opts.AgentsDir, a.label+"
 func (a *Agent) domain() string { return "gui/" + strconv.Itoa(a.opts.UID) }
 func (a *Agent) target() string { return a.domain() + "/" + a.label }
 
-// Spec is what the agent runs: `attn daemon` for a home.
-type Spec struct {
-	// Program is the attn binary's absolute path as installed, not
-	// resolved through symlinks, so an upgrade behind one needs no new
-	// plist.
-	Program string
-	Home    string
-	// Log receives the daemon's output, its JSON log.
-	Log string
-	// Harness is the absolute path of the harness the daemon always polls
-	// (claude): launchd's PATH wouldn't find ~/.local/bin, where Claude's
-	// installer puts it. Its folder starts the daemon's PATH.
-	Harness string
-	// Env is what else the daemon's environment holds, in order.
-	Env []Var
-}
+// Spec, Var and Job are loginitem's, as launchd keeps them.
+type (
+	Spec = loginitem.Spec
+	Var  = loginitem.Var
+	Job  = loginitem.Job
+)
 
-// Var is an environment variable.
-type Var struct{ Name, Value string }
+// By names launchd in a sentence.
+func (*Agent) By() string { return "launchd" }
 
 // Render returns the plist for spec under label:
 //
@@ -150,7 +145,7 @@ func Render(label string, spec Spec) ([]byte, error) {
 		Label       string
 		PATH        string
 		ExitTimeout int
-	}{spec, label, filepath.Dir(spec.Harness) + ":" + systemPATH, int(exitTimeout.Seconds())})
+	}{spec, label, spec.Path(systemPATH), int(exitTimeout.Seconds())})
 	if err != nil {
 		return nil, fmt.Errorf("render the launchd plist: %w", err)
 	}
@@ -207,22 +202,22 @@ func xmlText(s string) (string, error) {
 	return b.String(), nil
 }
 
-// Job is launchd's view of the agent.
-type Job struct {
-	Loaded bool
-	// PID is the agent's running daemon, or 0 when none runs (as after
-	// it exited 0).
-	PID int
-}
-
 // Status asks launchd about the agent. A user without a GUI session gets
-// ErrNoGUISession, since there is nowhere to load it.
+// ErrNoGUISession, since there is nowhere to load it, and one of another home
+// folder's is refused (loginitem.Ours).
 func (a *Agent) Status(ctx context.Context) (Job, error) {
 	out, err := a.launchctl(ctx, "print", a.target())
 	exit, ok := errors.AsType[*procutil.ExitError](err)
 	switch {
 	case err == nil:
-		return parsePrint(out)
+		job, from, err := parsePrint(out)
+		if err == nil {
+			err = loginitem.Ours(from, a.Path())
+		}
+		if err != nil {
+			return Job{}, err
+		}
+		return job, nil
 	case ok && exit.Code == exitNoService:
 		return Job{}, nil
 	case ok && exit.Code == exitNoDomain:
@@ -231,27 +226,28 @@ func (a *Agent) Status(ctx context.Context) (Job, error) {
 	return Job{}, err
 }
 
-// parsePrint reads `launchctl print` for a loaded agent. The pid line is
+// parsePrint reads `launchctl print` for a loaded agent, and the plist it was
+// loaded from. The pid line is
 // present only while the daemon runs. Only the service's own properties
 // (one tab deep) count; nested blocks such as the environment have their
 // own.
-func parsePrint(out []byte) (Job, error) {
-	job := Job{Loaded: true}
+func parsePrint(out []byte) (job Job, from string, err error) {
+	job.Loaded = true
 	for line := range strings.Lines(string(out)) {
 		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
 			continue
 		}
 		key, value, _ := strings.Cut(strings.TrimSpace(line), " = ")
-		if key != "pid" {
-			continue
+		switch key {
+		case "path":
+			from = value
+		case "pid":
+			if job.PID, err = strconv.Atoi(value); err != nil {
+				return Job{}, "", fmt.Errorf("launchctl print: pid %q: %w", value, err)
+			}
 		}
-		pid, err := strconv.Atoi(value)
-		if err != nil {
-			return Job{}, fmt.Errorf("launchctl print: pid %q: %w", value, err)
-		}
-		job.PID = pid
 	}
-	return job, nil
+	return job, from, nil
 }
 
 // Preflight refuses what Install would, so a caller can check before
@@ -273,16 +269,7 @@ func (a *Agent) check(spec Spec) error {
 	if a.opts.Geteuid() == 0 {
 		return errors.New("install the launchd agent as your own user, not root: it is a per-user agent, and attn never needs sudo")
 	}
-	for name, path := range map[string]string{"daemon": spec.Program, filepath.Base(spec.Harness): spec.Harness} {
-		if !filepath.IsAbs(path) {
-			return fmt.Errorf("the launchd agent needs the %s's absolute path, not %q", name, path)
-		}
-	}
-	if dir := executable.TemporaryDir(spec.Program); dir != "" {
-		return fmt.Errorf("%s is a temporary build under %s, gone by the next login; "+
-			"install attn where it stays (make build puts it in ./bin) and run its daemon install", spec.Program, dir)
-	}
-	return nil
+	return spec.Check("the launchd agent")
 }
 
 // Install writes the plist and loads it, starting the daemon. A loaded

@@ -28,7 +28,7 @@ func newHostRemoveCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Take attn off a host, and the host out of config.yaml",
-		Long: `Take attn off an ssh host and the host off this Mac: its node stops,
+		Long: `Take attn off an ssh host and the host off this machine: its node stops,
 lingering goes off if attn turned it on, the hooks attn put in Claude's
 settings there come out, as do its plugin in OpenCode and Antigravity and
 its hooks in Codex, ~/.attn there is removed, and the host leaves
@@ -37,7 +37,7 @@ Each harness's own files there stay, and any agent in a terminal of yours
 there runs on. It refuses while attn's tmux there holds a session, but
 waits for one of an agent that attn is ending, 15 seconds at most. It asks
 first (--yes answers yes).
---forget takes the host off this Mac alone, for one attn can't reach,
+--forget takes the host off this machine alone, for one attn can't reach,
 saying what stays there. An exec host only leaves config.yaml, as attn
 put nothing there. Run again, it finishes a removal cut off.`,
 		Args: cobra.ExactArgs(1),
@@ -47,7 +47,7 @@ put nothing there. Run again, it finishes a removal cut off.`,
 	}
 	cmd.Flags().StringVar(&expected, "ssh", "", "only remove the host if it still has this SSH destination")
 	cmd.Flags().BoolVar(&yes, "yes", false, "remove it without asking")
-	cmd.Flags().BoolVar(&forget, "forget", false, "take it off this Mac alone, leaving what attn put there")
+	cmd.Flags().BoolVar(&forget, "forget", false, "take it off this machine alone, leaving what attn put there")
 	return cmd
 }
 
@@ -106,7 +106,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool, exp
 		}
 		return d.unhold(ctx, h, name, nil, nil, "; whatever attn put on its machine stays")
 	case forget:
-		if err := d.confirm(fmt.Sprintf("attn host remove %s --forget takes %s off this Mac alone: what attn put there stays (~/.attn, its node, lingering if attn turned it on). Forget %s?",
+		if err := d.confirm(fmt.Sprintf("attn host remove %s --forget takes %s off this machine alone: what attn put there stays (~/.attn, its node, lingering if attn turned it on). Forget %s?",
 			name, name, name), yes, "attn host remove"); err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool, exp
 		return err
 	}
 	if forget {
-		return d.unhold(ctx, h, name, side, lock, "; anything of attn's there stays (~/.attn, its node): attn host add "+name+" ssh "+dest+" puts this Mac back")
+		return d.unhold(ctx, h, name, side, lock, "; anything of attn's there stays (~/.attn, its node): attn host add "+name+" ssh "+dest+" puts this machine back")
 	}
 	probe, err := d.probeEnded(ctx, c, side, name)
 	if err != nil {
@@ -138,7 +138,7 @@ func (d deps) removeHost(ctx context.Context, name string, yes, forget bool, exp
 	case probe.Unlisted:
 		return fmt.Errorf("%w: %s", hostinstall.ErrRefused, hostinstall.UnlistedWords(name))
 	}
-	if err := d.confirm(removeQuestion(ctx, c, harnessesOf(h), name, probe), yes, "attn host remove"); err != nil {
+	if err := d.confirm(removeQuestion(ctx, c, d.harnessesThere(h), name, probe), yes, "attn host remove"); err != nil {
 		return err
 	}
 	log, closeLog := hostLog(h)
@@ -168,7 +168,7 @@ func (d deps) probeEnded(ctx context.Context, c *client.Client, side hostSide, n
 		now := d.now()
 		switch {
 		case err != nil:
-			return probe, fmt.Errorf("%s: looking at the host: %w (attn host remove %s --forget takes it off this Mac alone)", name, err, name)
+			return probe, fmt.Errorf("%s: looking at the host: %w (attn host remove %s --forget takes it off this machine alone)", name, err, name)
 		case probe.Sessions == 0, len(probe.Runs) < probe.Sessions, slices.ContainsFunc(probe.Runs, func(run string) bool { return !ending[run] }):
 			return probe, nil
 		case until.IsZero():
@@ -453,7 +453,7 @@ func (d deps) finishRemove(ctx context.Context, h home.Home, name string) error 
 // holds and config.yaml never names, is none to take off.
 func (d deps) heldHost(ctx context.Context, name string) (model.Host, error) {
 	if name == model.HostLocal {
-		return model.Host{}, fmt.Errorf("%s is this Mac, which attn always holds", name)
+		return model.Host{}, fmt.Errorf("%s is this machine, which attn always holds", name)
 	}
 	_, c, err := d.connect(ctx)
 	if err != nil {

@@ -27,7 +27,7 @@ func newSearchCmd(d deps) *cobra.Command {
 		Short: "Find conversations by what was said in them",
 		Long: `Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this Mac, and Antigravity where it is on,
+conversation Claude Code keeps on this machine, and Antigravity where it is on,
 whether or not attn ran it, and those deleted since attn read them; not
 claude -p's, nor the chief of staff's. Tool calls and their output aren't
 searched.
@@ -183,14 +183,14 @@ func markWords(s model.SaidLine, bold bool) string {
 func checkSearch(st model.Status, running bool, now time.Time) finding {
 	s := st.Search
 	if !running || s == nil {
-		return finding{pass, searchTopic, "what was said in conversations is indexed while the daemon runs"}
+		return finding{verdict: pass, topic: searchTopic, text: "what was said in conversations is indexed while the daemon runs"}
 	}
 	words := []string{s.Words(now)}
 	switch s.State {
 	case model.SearchTurnedOff:
-		return finding{pass, searchTopic, words[0]}
+		return finding{verdict: pass, topic: searchTopic, text: words[0]}
 	case model.SearchFailed:
-		return finding{warn, searchTopic, words[0]}
+		return finding{verdict: warn, topic: searchTopic, text: words[0]}
 	case model.SearchReady, model.SearchBuilding:
 	}
 	v := pass
@@ -206,5 +206,5 @@ func checkSearch(st model.Status, running bool, now time.Time) finding {
 	if !s.UpdatedAt.IsZero() && now.Sub(s.UpdatedAt) > searchOverdue {
 		v = warn
 	}
-	return finding{v, searchTopic, strings.Join(words, "; ")}
+	return finding{verdict: v, topic: searchTopic, text: strings.Join(words, "; ")}
 }

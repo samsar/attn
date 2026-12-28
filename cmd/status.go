@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -74,14 +75,30 @@ func printStatus(w io.Writer, h home.Home, st model.Status, now time.Time) error
 	fmt.Fprintf(tw, "trust\t%s %s\n", trustGlyph(st.Trust.Level), st.Trust.Summary)
 	fmt.Fprintf(tw, "poll\t%s\n", pollLine(st))
 	fmt.Fprintf(tw, "db\t%s\n", storeLine(st.Store, now))
-	fmt.Fprintf(tw, "hooks\t%s\n", hooksLine(st.Hooks, now))
-	fmt.Fprintf(tw, "usage\t%s\n", usageLine(st.Usage, now))
+	harnesses := runningHarnesses(st)
+	missing := slices.Collect(func(yield func(string) bool) {
+		for _, hs := range harnesses {
+			if absent(hs) && !yield(hs.Name) {
+				return
+			}
+		}
+	})
+	if !slices.ContainsFunc(harnesses, func(hs model.HarnessStatus) bool { return hs.ID == state.HarnessClaude && hs.Missing }) {
+		// Claude's own.
+		fmt.Fprintf(tw, "hooks\t%s\n", hooksLine(st.Hooks, now))
+		fmt.Fprintf(tw, "usage\t%s\n", usageLine(st.Usage, now))
+	}
 	if st.Tokens != nil {
 		fmt.Fprintf(tw, "tokens\t%s\n", tokensLine(*st.Tokens, now))
 	}
 	fmt.Fprintf(tw, "keys\t%s\n", keysLine(st.Config, now))
-	for _, hs := range runningHarnesses(st) {
-		fmt.Fprintf(tw, "%s\t%s\n", hs.ID, harnessLine(hs, st.Claude, now))
+	for _, hs := range harnesses {
+		if !absent(hs) {
+			fmt.Fprintf(tw, "%s\t%s\n", hs.ID, harnessLine(hs, st.Claude, now))
+		}
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(tw, "not found\t%s\n", strings.Join(missing, ", "))
 	}
 	for _, c := range st.Clients {
 		fmt.Fprintf(tw, "client\t%s\n", clientLine(c, now))
@@ -118,6 +135,13 @@ func clientLine(c model.ClientBuild, now time.Time) string {
 		todo = "a board open since the build, or another attn on your PATH, which Claude's hooks run"
 	}
 	return fmt.Sprintf("%s of %s is running (%s): %s", who, build, when, todo)
+}
+
+// absent reports whether hs has nothing to say but that it isn't found: one whose
+// hooks are in, or whose sessions report, is there though the daemon can't find its CLI.
+func absent(hs model.HarnessStatus) bool {
+	r := hs.Hooks.Reporting
+	return hs.Missing && !hs.Hooks.Installed && (r == nil || *r == model.Reporting{})
 }
 
 // runningHarnesses is the harnesses the daemon lists; Claude alone for an

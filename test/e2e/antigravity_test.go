@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -257,7 +258,7 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 		t.Errorf("the second, after what attn refused: %+v", r)
 	}
 
-	if out, _ := attn(t, a.bin, a.env, "doctor"); !strings.Contains(out, "; antigravity (Antigravity "+agyVersion+")\n") ||
+	if out, _ := attn(t, a.bin, a.env, "doctor"); !strings.Contains(out, "; antigravity (Antigravity "+agyVersion+"); not found: OpenCode, Codex\n") ||
 		!strings.Contains(out, a.agy+" (ATTN_AGY_BIN); attn reads its conversations in "+a.gemini()) ||
 		!strings.Contains(out, "not installed in "+filepath.Join(a.gemini(), "config", "plugins", "attn")+": attn install hooks puts it there") {
 		t.Errorf("attn doctor:\n%s", out)
@@ -405,7 +406,7 @@ func filesIn(t *testing.T, root string) []string {
 	return out
 }
 
-// Only enabled: true turns Antigravity on. Without it nothing attn says speaks of
+// enabled: false turns Antigravity off: nothing attn says speaks of
 // agy, though one waits for you and ATTN_AGY_BIN names it: not the board, status,
 // doctor, usage or the log. attn runs no agy, also not for your limits, and changes
 // nothing in its home; nor does attn install hooks.
@@ -430,14 +431,10 @@ func TestAntigravityOff(t *testing.T) {
 		}
 	}
 	for _, file := range []string{
-		"",
 		"harnesses:\n  antigravity:\n    enabled: false\n",
-		"harnesses:\n  antigravity:\n    path: " + filepath.Join(dir, "agy") + "\n",
+		"harnesses:\n  antigravity:\n    enabled: false\n    path: " + filepath.Join(dir, "agy") + "\n",
 	} {
-		if out, code := attn(t, a.bin, a.env, "agents", "--plain"); code != 0 {
-			t.Fatalf("attn agents --plain: exit %d\n%s", code, out)
-		}
-		if err := os.WriteFile(a.attnHome.Config(), []byte(file+fullView), 0o600); err != nil {
+		if err := errors.Join(a.attnHome.Ensure(slog.New(slog.DiscardHandler)), os.WriteFile(a.attnHome.Config(), []byte(file+fullView), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		restart(t, a.bin, a.env)
@@ -1181,7 +1178,7 @@ func TestAntigravitySearch(t *testing.T) {
 
 	brain := filepath.Join(a.gemini(), "antigravity-cli")
 	kept := filesIn(t, brain)
-	if err := os.WriteFile(a.attnHome.Config(), []byte(fullView), 0o600); err != nil {
+	if err := os.WriteFile(a.attnHome.Config(), []byte("harnesses:\n  antigravity:\n    enabled: false\n"+fullView), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restart(t, a.bin, a.env)

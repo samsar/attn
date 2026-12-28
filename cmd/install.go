@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,18 +12,22 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/adapter"
+	"github.com/samsar/attn/internal/adapter/antigravity"
+	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/hookfile"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/setup"
 )
 
 func newInstallCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install attn into Claude Code, and OpenCode, Codex and Antigravity where config.yaml enables them",
+		Short: "Install attn into Claude Code, OpenCode, Codex and Antigravity, those installed here",
 		Args:  cobra.NoArgs,
 	}
 	cmd.AddCommand(&cobra.Command{
@@ -36,19 +41,19 @@ attn home first, and it is replaced whole, only if Claude hasn't rewritten
 it meanwhile. Running sessions pick the hooks up by themselves.
 attn uninstall hooks takes them out exactly.
 
-Where config.yaml enables OpenCode (harnesses: opencode: enabled: true),
-also write attn's plugin into OpenCode's config folder (plugins/attn, in
+It does so in each of the four that is installed, unless config.yaml turns
+it off (harnesses: codex: enabled: false).
+
+For OpenCode, it writes attn's plugin into OpenCode's config folder (plugins/attn, in
 OPENCODE_CONFIG_DIR or ~/.config/opencode): a folder of attn's alone,
 whose two files run attn hook opencode by this attn's path. OpenCode's
 server loads it at once; each TUI at its next start.
 
-Where config.yaml enables Codex (harnesses: codex: enabled: true), also add
-attn's hooks to Codex's hooks.json (in CODEX_HOME or ~/.codex), after every
+For Codex, it adds attn's hooks to its hooks.json (in CODEX_HOME or ~/.codex), after every
 other hook there. Codex runs none of them until you say it may: run codex,
 then /hooks, and trust attn's.
 
-Where config.yaml enables Antigravity (harnesses: antigravity: enabled:
-true), also write attn's plugin into its CLI's home
+For Antigravity, it writes attn's plugin into its CLI's home
 (~/.gemini/config/plugins/attn), a folder of attn's alone. It needs agy
 1.6.3 or later, run once. A session takes it up from its next prompt.`,
 		Args: cobra.NoArgs,
@@ -58,11 +63,21 @@ true), also write attn's plugin into its CLI's home
 }
 
 func newUninstallCmd(d deps) *cobra.Command {
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "uninstall",
-		Short: "Take attn out of Claude Code",
-		Args:  cobra.NoArgs,
+		Short: "Take attn out of this machine: its hooks, its start at login and its daemon",
+		Long: `Take out what attn setup put in place: attn's hooks in every coding agent's
+CLI, its start at login, and attn's tools (attn mcp) where setup gave them;
+then stop the daemon. It asks first; --yes answers for you.
+
+The agents attn hosts go on running in its tmux, and attn's own folder stays,
+with your history and config.yaml. It ends by saying how to remove both, and
+attn itself.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return uninstallAll(cmd.Context(), d, yes) },
 	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "don't ask")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "hooks",
 		Short: "Remove attn's hooks from Claude Code and Codex, and attn's plugins from OpenCode and Antigravity",
@@ -72,7 +87,7 @@ whatever changed in it since. attn's settings backups in the attn home are
 removed when it finishes.
 
 Remove attn's plugin from OpenCode's config folder too, whether or not
-config.yaml enables OpenCode now: the files attn wrote, then the plugins
+OpenCode is installed now: the files attn wrote, then the plugins
 folder its install made, once empty. attn's hooks come out of Codex's
 hooks.json likewise, and every other hook there stays where it was. A
 plugin of attn's comes out of Antigravity (~/.gemini/config/plugins/attn),
@@ -87,8 +102,9 @@ and a folder of that name that is anyone else's stays.`,
 // this one. The error says how to fix it; attn never edits PATH.
 var errNotOnPath = errors.New("attn isn't on your PATH")
 
-// installHooks puts attn's hooks in each harness config.yaml has attn run, in
-// order; one that refuses them leaves the others done. They run attn by the
+// installHooks puts attn's hooks in each harness attn runs that is installed, or
+// that config.yaml names, in order; one that refuses them leaves the others done,
+// and one attn found by itself that has never run is no failure. They run attn by the
 // absolute path it has on PATH, which must be this one (attnOnPath).
 func installHooks(d deps) error {
 	onPath, err := attnOnPath(d)
@@ -110,22 +126,51 @@ func installHooks(d deps) error {
 	if err := h.Ensure(slog.Default()); err != nil {
 		return err
 	}
-	cfg := harnessesOf(h)
+	cfg, read := config.HarnessesIn(h.Config())
+	if !read {
+		return fmt.Errorf("%s: attn can't read its harnesses:, which may turn some off, so it puts no hooks anywhere: attn keys check says what is wrong", h.Config())
+	}
+	s := settingUp{d: d, h: h, userHome: userHome, cfg: cfg, attn: attn}
 	var failed []error
+	found := false
 	for _, k := range adapter.Kinds {
-		if !cfg.Runs(k.ID) {
+		if !hooksGoIn(d, cfg, k, userHome) {
 			continue
 		}
-		s := siteHere(d, cfg, k, userHome)
-		s.Attn, s.Backups = attn, h.BackupsDir()
-		edit, err := k.Hooks.Put(s)
-		if err != nil {
+		found = true
+		edit, err := s.put(k)
+		switch {
+		case !cfg.Names(k.ID) && (errors.Is(err, antigravity.ErrNoHome) || errors.Is(err, antigravity.ErrTooOld) || errors.Is(err, codex.ErrNoHome)):
+			fmt.Fprintf(d.stdout, "attn: nothing put in %s yet: %v\n", model.HarnessWord(k.ID), err)
+			continue
+		case err != nil:
 			failed = append(failed, err)
 			continue
 		}
 		sayEdit(d, h, edit)
 	}
+	if !found {
+		return errors.New(noneFound(cfg) + "; then run attn install hooks again")
+	}
 	return errors.Join(failed...)
+}
+
+// hooksGoIn reports whether attn install hooks puts attn's hooks in k: it is
+// installed, config.yaml names it, or it has a home here, as a claude that is
+// your shell's alias alone does.
+func hooksGoIn(d deps, cfg config.Harnesses, k harness.Kind, userHome string) bool {
+	known, _ := config.HarnessOf(k.ID)
+	if !cfg.Runs(k.ID) {
+		return false
+	}
+	if cfg.Names(k.ID) || cfg.Finds(k.ID, d.getenv, d.lookPath) {
+		return true
+	}
+	if !known.Always {
+		return false
+	}
+	_, err := os.Stat(cfg.Install(k.ID, d.getenv, userHome).Home)
+	return err == nil
 }
 
 // siteHere is where attn's hooks go in k on this Mac.
@@ -194,6 +239,68 @@ func uninstallHooks(d deps) error {
 		}
 		sayEdit(d, h, edit)
 	}
+	if isHome {
+		if err := setup.Change(h, func(a *setup.Answers) { a.Hooks = nil }); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// uninstallAll takes out what attn setup put in place; a part that fails
+// leaves the others done.
+func uninstallAll(ctx context.Context, d deps, yes bool) error {
+	h, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	if err := d.confirm("Take out attn's hooks, stop starting it at login, and stop its daemon?", yes, "attn uninstall"); err != nil {
+		return err
+	}
+	answers, _ := setup.Read(h) // unread, it says only what attn gave its tools to
+	hosted := 0
+	if l, err := d.tmux(h).List(ctx); err == nil {
+		hosted = len(l.Sessions)
+	}
+	var failed []error
+	if err := uninstallHooks(d); err != nil {
+		failed = append(failed, err)
+	}
+	if s, err := d.settingUp(); err == nil {
+		for _, id := range answers.MCP {
+			if err := s.runOf(ctx, id, "mcp", "remove", "attn"); err != nil {
+				failed = append(failed, fmt.Errorf("take attn's tools out of %s: %w", setupName(id), err))
+				continue
+			}
+			fmt.Fprintf(d.stdout, "attn: took attn's tools out of %s\n", setupName(id))
+		}
+	}
+	switch removed, err := d.uninstall(ctx, h); {
+	case errors.Is(err, loginitem.ErrNoSession):
+	case err != nil:
+		failed = append(failed, err)
+	case removed:
+		fmt.Fprintln(d.stdout, "attn: it no longer starts at login")
+	}
+	switch pid, err := d.stopDaemon(ctx, h); {
+	case err != nil:
+		failed = append(failed, err)
+	case pid != 0:
+		fmt.Fprintf(d.stdout, "attn: stopped the daemon (pid %d)\n", pid)
+	}
+	if h.Check() == nil {
+		if err := setup.Change(h, func(a *setup.Answers) { a.MCP, a.Linger = nil, false }); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if hosted > 0 {
+		fmt.Fprintf(d.stdout, "%s attn hosts still run in its tmux: tmux -S %s attach shows them, and any attn command brings attn back.\n",
+			count(hosted, "agent"), filepath.Join(h.Tmux(), "sock"))
+	}
+	if answers.Linger {
+		fmt.Fprintln(d.stdout, "Lingering, which setup turned on, stays on, as other services of yours may count on it: loginctl disable-linger turns it off.")
+	}
+	fmt.Fprintf(d.stdout, "Left: attn's own folder, %s, with your history and config.yaml; and attn itself: %s removes it.\n", h.Path, d.installedBy().remove)
 	return errors.Join(failed...)
 }
 
@@ -229,21 +336,25 @@ func putOnPath(d deps, exe string) string {
 	if dir := linkDir(d.getenv("PATH")); dir != "" {
 		return fmt.Sprintf("Link this one there: ln -s %s %s", exe, filepath.Join(dir, "attn"))
 	}
-	return fmt.Sprintf("Add %s to PATH in your shell's startup file, then start %s sessions from a new terminal", filepath.Dir(exe), harnessesHere())
+	return fmt.Sprintf("Add %s to PATH in your shell's startup file, then start %s sessions from a new terminal", filepath.Dir(exe), harnessesHere(d))
 }
 
-// harnessesHere names the harnesses config.yaml has attn run, which are those
-// attn's hooks go in: Claude, or Claude and OpenCode.
-func harnessesHere() string {
+// harnessesHere names the harnesses attn's hooks go in here (hooksGoIn), Claude
+// where there is none: Claude, or Claude and OpenCode.
+func harnessesHere(d deps) string {
 	var cfg config.Harnesses // attn's defaults, with no home to read
 	if h, err := home.Resolve(); err == nil {
 		cfg = harnessesOf(h)
 	}
 	var names []string
-	for _, k := range config.Known {
-		if cfg.Runs(k.ID) {
+	userHome, _ := os.UserHomeDir()
+	for _, k := range adapter.Kinds {
+		if hooksGoIn(d, cfg, k, userHome) {
 			names = append(names, model.HarnessWord(k.ID))
 		}
+	}
+	if len(names) == 0 {
+		return model.HarnessWord(model.HarnessClaude)
 	}
 	return inWords(names)
 }

@@ -215,7 +215,7 @@ func TestEventsAcrossADrop(t *testing.T) {
 	writeConfig(t, third, map[string][]string{"box": newGatedStream(t).argv(dial...)})
 	thirdEnv := append(slices.Clone(env), "ATTN_HOME="+third.Path)
 	refused := hostNamed(t, bin, thirdEnv, "box", model.HostRefused)
-	if want := fmt.Sprintf("refused: box's node follows another attn (%s); to follow it from this Mac, stop that node and remove node/log in its home",
+	if want := fmt.Sprintf("refused: box's node follows another attn (%s); to follow it from this machine, stop that node and remove node/log in its home",
 		strings.TrimSpace(string(follows))); refused.Why != want {
 		t.Errorf("a third home's daemon: %q, want %q", refused.Why, want)
 	}

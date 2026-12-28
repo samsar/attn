@@ -41,6 +41,14 @@ func (s *State) Status(now time.Time) model.Status {
 	}
 }
 
+// NoteUpgrade notes why the build now at the daemon's path doesn't take its
+// place, "" for nothing in the way.
+func (s *State) NoteUpgrade(why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opts.Daemon.UpgradeRefused = why
+}
+
 // pollOf reports how the node's observations of a harness are going, as h
 // says, at now. Callers hold mu.
 func (s *State) pollOf(h node.HarnessHealth, now time.Time) model.Poll {
@@ -66,10 +74,11 @@ func (s *State) pollOf(h node.HarnessHealth, now time.Time) model.Poll {
 // hooks and its usage numbers are going. Callers hold mu.
 func (s *State) harnesses(now time.Time) []model.HarnessStatus {
 	out := make([]model.HarnessStatus, 0, len(s.opts.Harnesses))
+	byDefault := s.defaultHarness()
 	for _, info := range s.opts.Harnesses {
 		h := s.healthOf(info.ID)
 		hs := model.HarnessStatus{
-			ID: info.ID, Name: info.Name, Default: info.ID == s.opts.DefaultHarness, Path: h.Path, Version: h.Version, ServerVersion: h.ServerVersion,
+			ID: info.ID, Name: info.Name, Default: info.ID == byDefault, Path: h.Path, Missing: h.Missing(), Version: h.Version, ServerVersion: h.ServerVersion,
 			Capabilities: append([]string{}, info.Capabilities...),
 			Poll:         s.pollOf(h, now),
 			Hooks:        h.Hooks,
@@ -83,7 +92,44 @@ func (s *State) harnesses(now time.Time) []model.HarnessStatus {
 	return out
 }
 
-func (s *State) DefaultHarness() string { return s.opts.DefaultHarness }
+// DefaultHarness is the harness a run starts on when none is asked for.
+func (s *State) DefaultHarness() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.defaultHarness()
+}
+
+// defaultHarness is DefaultHarness. Callers hold mu.
+func (s *State) defaultHarness() string {
+	if s.opts.DefaultHarness != "" {
+		return s.opts.DefaultHarness
+	}
+	return model.DefaultHarnessOf(harnessIDs(s.opts.Harnesses), func(id string) bool { return s.found[id] || !s.healthOf(id).Missing() })
+}
+
+// noteFound notes the harnesses installed now: one that goes missing, as while it
+// updates itself, stays the default, so that no prompt meant for it goes to
+// another provider's. Callers hold mu.
+func (s *State) noteFound() {
+	for h := range s.harnessHealths() {
+		if h.Path != "" {
+			s.found[h.Harness] = true
+		}
+	}
+}
+
+// noneInstalled reports whether none of the harnesses the node runs is
+// installed. Callers hold mu.
+func (s *State) noneInstalled() bool {
+	listed := false
+	for h := range s.harnessHealths() {
+		listed = true
+		if !h.Missing() {
+			return false
+		}
+	}
+	return listed
+}
 
 // judgeTrust judges the state's view, without Since: the node judges each
 // harness, and the state adds whether writes work and what the agents say. A
@@ -110,6 +156,8 @@ func (s *State) judgeTrust() model.Trust {
 		return ok("1 agent reporting; " + warming)
 	case warming != "":
 		return ok(fmt.Sprintf("%d agents reporting; %s", total, warming))
+	case total == 0 && s.noneInstalled():
+		return ok(model.NoneInstalledWords(harnessIDs(s.opts.Harnesses)))
 	case total == 0:
 		return ok("no agents running")
 	case total == 1:

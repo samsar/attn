@@ -1,7 +1,7 @@
 name: release
 
-# A v* tag publishes a release: the Mac archives, the GitHub release and the
-# Homebrew formula. Run by hand (Actions, release, Run workflow), it builds
+# A v* tag publishes a release: the archives, the install script, the GitHub
+# release, the Homebrew formula and, where AUR_KEY is set, the AUR's attn-bin. Run by hand (Actions, release, Run workflow), it builds
 # a snapshot of the branch instead, publishes nothing, and keeps the
 # archives and the formula as the run's artifact.
 # It runs no tests: tag what a pull request's CI has passed.
@@ -50,6 +50,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A token that can write to samsar/homebrew-tap's contents.
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          # The ssh key of attn-bin's maintainer on the AUR; empty, it isn't
+          # pushed there.
+          AUR_KEY: ${{ secrets.AUR_KEY }}
 
       - name: keep the snapshot
         if: github.event_name == 'workflow_dispatch'
@@ -60,4 +63,5 @@ jobs:
             dist/*.tar.gz
             dist/checksums.txt
             dist/homebrew/Formula/attn.rb
+            dist/aur/*.pkgbuild
           if-no-files-found: error

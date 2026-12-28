@@ -185,6 +185,12 @@ func TestTerminalIDIn(t *testing.T) {
 		{"iTerm2", map[string]string{"ITERM_SESSION_ID": "w0t1p0:" + iTerm}, iTerm},
 		{"Rex, from a server iTerm2 started", map[string]string{"REX_SESSION": fakeRexSession, "REX_BLOCK": fakeRexBlock, "ITERM_SESSION_ID": "w0t1p0:" + iTerm}, fakeRexPane},
 		{"Rex's session alone", map[string]string{"REX_SESSION": fakeRexSession, "ITERM_SESSION_ID": "w0t1p0:" + iTerm}, iTerm},
+		{"kitty", map[string]string{"TERM": "xterm-kitty", "KITTY_PID": "23", "KITTY_WINDOW_ID": "4"}, "kitty:23/4"},
+		{"kitty, from iTerm2's shell", map[string]string{"TERM": "xterm-kitty", "KITTY_PID": "23", "KITTY_WINDOW_ID": "4", "ITERM_SESSION_ID": "w0t1p0:" + iTerm}, "kitty:23/4"},
+		{"kitty, with a TERM of yours", map[string]string{"TERM": "xterm-256color", "KITTY_PID": "23", "KITTY_WINDOW_ID": "4"}, "kitty:23/4"},
+		{"WezTerm, from kitty's shell", map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WezTerm", "WEZTERM_PANE": "0", "WEZTERM_UNIX_SOCKET": "/run/user/1000/wezterm/gui-sock-24", "KITTY_PID": "23", "KITTY_WINDOW_ID": "4"}, "wezterm:24/0"},
+		{"WezTerm's mux server", map[string]string{"TERM_PROGRAM": "WezTerm", "WEZTERM_PANE": "0", "WEZTERM_UNIX_SOCKET": "/run/user/1000/wezterm/sock"}, ""},
+		{"a number that isn't one", map[string]string{"TERM": "xterm-kitty", "KITTY_PID": "23", "KITTY_WINDOW_ID": "4 or state:focused"}, ""},
 		{"neither", map[string]string{"TERM_PROGRAM": "ghostty"}, ""},
 	} {
 		if got := TerminalIDIn(func(name string) string { return tt.env[name] }); got != tt.want {
@@ -201,6 +207,10 @@ func TestTerminalIDIn(t *testing.T) {
 		{TerminalRex, fakeRexPane, true},
 		{TerminalRex, iTerm, false},
 		{TerminalGhostty, iTerm, false},
+		{TerminalKitty, "kitty:23/4", true},
+		{TerminalKitty, "wezterm:24/0", false},
+		{TerminalWezTerm, "wezterm:24/0", true},
+		{TerminalWezTerm, iTerm, false},
 		{TerminalTmux, fakeRexPane, false},
 		{"", iTerm, false},
 		{TerminalRex, "", false},

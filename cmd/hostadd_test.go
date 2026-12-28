@@ -1081,7 +1081,7 @@ func TestHostSignIn(t *testing.T) {
 	c, _ = hostsCLI(t, "hosts:\n  vm:\n    ssh: dev@vm.example\n", side)
 	c.term = true
 	for id, word := range map[string]string{"third": "third", model.HarnessAntigravity: "Antigravity"} {
-		another := "attn: attn there is another build, which knows nothing of " + word + ": attn host add vm again puts this Mac's there\n"
+		another := "attn: attn there is another build, which knows nothing of " + word + ": attn host add vm again puts this machine's there\n"
 		if code := c.run("host", "signin", "vm", "--harness", id); code == 0 || c.stderr.String() != another || len(c.execs) != 0 {
 			t.Errorf("from before %s: exit %d, %q, ran %+v", word, code, c.stderr.String(), c.execs)
 		}

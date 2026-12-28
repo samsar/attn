@@ -28,6 +28,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/procutil"
@@ -116,6 +117,15 @@ type testCLI struct {
 	ensured    int
 	upgrade    daemon.Upgrade
 	tuiRan     bool
+	// onSetup is the board opened on setup.
+	onSetup bool
+	// boardAt is where the board was opened, and tuiErr how it ended.
+	boardAt tui.Place
+	tuiErr  error
+	// shown are the commands run with their output shown to you, runsShown what
+	// each does.
+	shown     []string
+	runsShown func(stdin []byte) error
 	// outdated is the check the board was handed, and here the terminal it
 	// opens hosted agents in.
 	outdated func(model.DaemonInfo) bool
@@ -126,9 +136,18 @@ type testCLI struct {
 	stdinTerm bool
 	// installed is the spec attn daemon install handed launchd; removed is
 	// what uninstall finds to remove.
-	installed *launchd.Spec
+	installed *loginitem.Spec
 	removed   bool
 	loaded    bool
+	// noLinger is systemd keeping your services only while you are signed in,
+	// lingered attn having turned that on, failing with lingerErr.
+	noLinger, lingered bool
+	lingerErr          error
+	// installErr fails the system's starting the daemon at login.
+	installErr error
+	// ran are the commands of others attn ran, runs answering each.
+	ran  []string
+	runs func(line string) error
 	// stopped is the pid attn daemon stop finds; restarted is what attn daemon
 	// restart does, and restarts how often it ran. ensureHome, when set,
 	// makes the home as the daemon's start does.
@@ -314,9 +333,9 @@ func (c *testCLI) deps() deps {
 		isTerminal: func() bool { return c.term },
 		inTerminal: func() bool { return c.term || c.stdinTerm },
 		toTerminal: func() bool { return c.term },
-		runTUI: func(_ context.Context, _ *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, _ tui.Focuser, _ tui.RunAttn) error {
-			c.tuiRan, c.outdated, c.here = true, outdated, here
-			return nil
+		runTUI: func(_ context.Context, _ *client.Client, o tui.Options) error {
+			c.tuiRan, c.outdated, c.here, c.onSetup, c.boardAt = true, o.Outdated, o.Here, o.SetUp, o.At
+			return c.tuiErr
 		},
 		self: func() (model.Executable, error) {
 			if c.self.Known() {
@@ -324,15 +343,35 @@ func (c *testCLI) deps() deps {
 			}
 			return boardBuild, nil
 		},
-		install: func(_ context.Context, _ home.Home, spec launchd.Spec) (string, int, error) {
+		install: func(_ context.Context, _ home.Home, spec loginitem.Spec) (string, int, error) {
+			if c.installErr != nil {
+				return "", 0, c.installErr
+			}
 			c.installed = &spec
 			return launchd.BaseLabel, 4242, nil
 		},
-		uninstall:     func(context.Context, home.Home) (bool, error) { return c.removed, nil },
-		launchdLoaded: func(context.Context, home.Home) (bool, error) { return c.loaded, nil },
-		stdin:         strings.NewReader(c.stdin),
-		getenv:        os.Getenv,
-		ancestry:      func() []string { return c.ancestry },
+		uninstall: func(context.Context, home.Home) (bool, error) { return c.removed, nil },
+		atLogin:   func(context.Context, home.Home) (bool, error) { return c.loaded, nil },
+		runCLI: func(_ context.Context, cmd procutil.Cmd) ([]byte, error) {
+			line := strings.Join(append([]string{filepath.Base(cmd.Path)}, cmd.Args...), " ")
+			c.ran = append(c.ran, line)
+			if c.runs == nil {
+				return nil, nil
+			}
+			return nil, c.runs(line)
+		},
+		runShown: func(_ context.Context, argv []string, stdin []byte, env ...string) error {
+			c.shown = append(c.shown, strings.Join(append(env, argv...), " "))
+			if c.runsShown == nil {
+				return nil
+			}
+			return c.runsShown(stdin)
+		},
+		lingering: func(home.Home) (bool, string) { return !c.noLinger, "you" },
+		linger:    func(context.Context, home.Home) error { c.lingered = true; return c.lingerErr },
+		stdin:     strings.NewReader(c.stdin),
+		getenv:    os.Getenv,
+		ancestry:  func() []string { return c.ancestry },
 		lookPath: func(name string) (string, error) {
 			if p, ok := c.onPath[name]; ok {
 				return p, nil
@@ -549,7 +588,7 @@ func TestUpgradeLines(t *testing.T) {
 		{"its own build", daemon.Upgrade{Daemon: old, PID: 4242}, ""},
 		{"replaced", daemon.Upgrade{Outcome: daemon.Replaced, Daemon: old, PID: 5151},
 			"attn: replaced the daemon (pid 4242, attn 37628d7-dirty) with this attn (pid 5151)\n"},
-		{"replaced through launchd", daemon.Upgrade{Outcome: daemon.Replaced, Daemon: old, PID: 5151, Launchd: true},
+		{"replaced through launchd", daemon.Upgrade{Outcome: daemon.Replaced, Daemon: old, PID: 5151, By: "launchd"},
 			"attn: replaced the daemon (pid 4242, attn 37628d7-dirty) with this attn, through launchd (pid 5151)\n"},
 		{"another build", daemon.Upgrade{Outcome: daemon.OtherBuild, Daemon: elsewhere, PID: 4242},
 			"attn: the daemon (pid 4242) is another attn (37628d7-dirty, /Users/test/go/bin/attn), which this one leaves running; attn daemon restart starts this one\n"},
@@ -612,7 +651,8 @@ func TestBoardNeedsATerminal(t *testing.T) {
 		t.Errorf("exit %d, stderr %q, tui %v, ensured %d", code, c.stderr.String(), c.tuiRan, c.ensured)
 	}
 	startAPI(t, nil, healthy)
-	c = &testCLI{t: t, term: true, place: locate.Place{App: model.TerminalITerm2, TTY: "/dev/ttys001"}}
+	app := model.TerminalRex // attn drives it on every system
+	c = &testCLI{t: t, term: true, place: locate.Place{App: app, TTY: "/dev/ttys001"}}
 	if code := c.run(); code != 0 || !c.tuiRan || c.ensured != 1 {
 		t.Errorf("in a terminal: exit %d, tui %v, ensured %d", code, c.tuiRan, c.ensured)
 	}
@@ -622,7 +662,7 @@ func TestBoardNeedsATerminal(t *testing.T) {
 		t.Error("the board's check finds its own build newer")
 	}
 	// It opens hosted agents in its own terminal and shows them in its place.
-	if !c.here.CanOpen() || c.here.App() != model.TerminalITerm2 || !c.here.InPlace() {
+	if !c.here.CanOpen() || c.here.App() != app || !c.here.InPlace() {
 		t.Errorf("the board opens agents: %v, in %q, in its place %v", c.here.CanOpen(), c.here.App(), c.here.InPlace())
 	}
 	// In a pane of attn's own tmux, it shows none in its place.
@@ -658,7 +698,7 @@ func TestBoardStoppedBySignal(t *testing.T) {
 			d := c.deps()
 			ctx, signal := context.WithCancel(t.Context())
 			defer signal()
-			d.runTUI = func(context.Context, *client.Client, func(model.DaemonInfo) bool, tui.Opener, tui.Focuser, tui.RunAttn) error {
+			d.runTUI = func(context.Context, *client.Client, tui.Options) error {
 				signal() // as main's context ends at SIGTERM or SIGHUP
 				return tt.err
 			}

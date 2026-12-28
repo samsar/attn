@@ -98,7 +98,7 @@ func TestWhereAHostsQueueTakesAReply(t *testing.T) {
 		{"attn's hooks not told of", unhooked(model.Hooks{Unsure: "there is no codex on the login PATH to ask whether it runs them"}),
 			"on box, attn's hooks are in it, but there is no codex on the login PATH to ask whether it runs them" + how},
 		{"an attn there that knows no queue", func(_ *node.Run, box *node.Host) { box.Queues = nil },
-			"the attn on box is older than this Mac's, and doesn't know Codex's queue: attn host add box again upgrades it"},
+			"the attn on box is older than this machine's, and doesn't know Codex's queue: attn host add box again upgrades it"},
 		{"on Codex's daemon there", func(r *node.Run, _ *node.Host) { r.Key, r.PID, r.RunID = "box/codex:"+codexThread, 0, "" },
 			"Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux"},
 		{"in a terminal of yours there", func(r *node.Run, _ *node.Host) { r.RunID = "" },

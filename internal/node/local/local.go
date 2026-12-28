@@ -74,6 +74,10 @@ type Options struct {
 	// Served, set for the node attn node serve serves, makes it a host's
 	// (served.go); nil for this Mac's.
 	Served *Served
+	// Unnamed reports whether config.yaml doesn't name harness, which attn runs as
+	// it was found: its usage is fetched, which has it contact its provider, only
+	// once attn's hooks are in it, or as you ask. nil names every one.
+	Unnamed func(harness string) bool
 	// Complete returns env, the environment a command of harness would have,
 	// with what it needs beside it, for one whose adapter has no say in it
 	// (harness.Completes); nil for harnesses that need nothing.
@@ -318,7 +322,11 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 		args:       map[string]runArgs{},
 	}
 	for _, h := range harnesses.All() {
-		n.watches = append(n.watches, newWatch(h, opts.Log))
+		w := newWatch(h, opts.Log)
+		if w.meter != nil && opts.Unnamed != nil {
+			w.meter.unnamed = opts.Unnamed(h.ID())
+		}
+		n.watches = append(n.watches, w)
 	}
 	return n
 }
@@ -671,6 +679,9 @@ func (w *watch) take(l look) {
 	if l.err == nil {
 		if h.Missing() && l.obs.Path != "" {
 			signal(w.signIn) // installed since it was last asked
+		}
+		if now := l.obs.Path; now != h.Path && !h.LastSuccess.IsZero() {
+			w.log.Info("harness's CLI", "harness", w.h.ID(), "path", now, "was", h.Path)
 		}
 		h.LastSuccess, h.ConsecutiveFailures, h.FailingSince, h.LastError = l.end, 0, time.Time{}, ""
 		h.Skipped, h.Ignored, h.Path, h.Version, h.ServerVersion = l.obs.Skipped, l.obs.Ignored, l.obs.Path, l.version, l.obs.ServerVersion

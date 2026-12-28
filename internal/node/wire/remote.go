@@ -493,9 +493,9 @@ func (r *Remote) accept(hello Hello) error {
 	name := r.opts.Name
 	switch {
 	case hello.MinProto > Proto || hello.Proto < MinProto:
-		return fmt.Errorf("%w: %s speaks /node/v%d to v%d, and this Mac v%d", ErrRefused, name, hello.MinProto, hello.Proto, Proto)
+		return fmt.Errorf("%w: %s speaks /node/v%d to v%d, and this machine v%d", ErrRefused, name, hello.MinProto, hello.Proto, Proto)
 	case hello.Version != r.opts.Version || hello.Commit != r.opts.Commit:
-		return fmt.Errorf("%w: %s runs attn %s (%s), this Mac %s (%s): /node/v0 needs the same build", ErrRefused, name,
+		return fmt.Errorf("%w: %s runs attn %s (%s), this machine %s (%s): /node/v0 needs the same build", ErrRefused, name,
 			hello.Version, shortCommit(hello.Commit), r.opts.Version, shortCommit(r.opts.Commit))
 	case !servedID.MatchString(hello.Info.ID):
 		return fmt.Errorf("%w: %s's node has no id attn reads (%q)", ErrRefused, name, hello.Info.ID)
@@ -525,9 +525,9 @@ func (r *Remote) ours(hello Hello) error {
 	hash, path, ok := r.opts.Expect(hello.OS, hello.Arch)
 	switch {
 	case !ok:
-		return fmt.Errorf("%w: %s's node runs on %s/%s, for which this Mac has no build of attn", ErrRefused, name, hello.OS, hello.Arch)
+		return fmt.Errorf("%w: %s's node runs on %s/%s, for which this machine has no build of attn", ErrRefused, name, hello.OS, hello.Arch)
 	case hello.Hash == hash && hello.Proto == Proto && (hello.Version != r.opts.Version || hello.Commit != r.opts.Commit):
-		return fmt.Errorf("%w: %s's node runs another make build's %s: make build writes both, then attn daemon restart (attn %s (%s) there, this Mac's %s (%s))",
+		return fmt.Errorf("%w: %s's node runs another make build's %s: make build writes both, then attn daemon restart (attn %s (%s) there, this machine's %s (%s))",
 			ErrRefused, name, filepath.Base(path), hello.Version, shortCommit(hello.Commit), r.opts.Version, shortCommit(r.opts.Commit))
 	case hello.Hash == hash && hello.Proto == Proto:
 		return nil
@@ -700,9 +700,9 @@ func cleaned(h Hello) Hello {
 // attn, with how to release it: attn host take for a host attn puts
 // itself on, else by hand.
 func (r *Remote) followedBy(attn string) error {
-	how := "to follow it from this Mac, stop that node and remove node/log in its home"
+	how := "to follow it from this machine, stop that node and remove node/log in its home"
 	if r.putsItself() {
-		how = "attn host take " + r.opts.Name + " follows it from this Mac"
+		how = "attn host take " + r.opts.Name + " follows it from this machine"
 	}
 	return fmt.Errorf("%w: %s's node follows another attn (%s); %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
 }
@@ -711,9 +711,9 @@ func (r *Remote) followedBy(attn string) error {
 // and no attn follows yet, in attn host add's words, with how to take it:
 // attn host take for a host attn puts itself on, else by hand.
 func (r *Remote) installedBy(attn string) error {
-	how := "to follow it from this Mac, stop that node and remove node/log and node/install.json in its home"
+	how := "to follow it from this machine, stop that node and remove node/log and node/install.json in its home"
 	if r.putsItself() {
-		how = "attn host take " + r.opts.Name + " follows it from this Mac"
+		how = "attn host take " + r.opts.Name + " follows it from this machine"
 	}
 	return fmt.Errorf("%w: %s runs a node another attn put there (%s), which no attn follows yet: %s", ErrRefused, r.opts.Name, textutil.Clean(attn, maxWordRunes), how)
 }

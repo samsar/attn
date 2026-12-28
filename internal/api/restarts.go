@@ -180,6 +180,8 @@ func (s *Server) takeRestartSteps(ctx context.Context, g *errgroup.Group) {
 	}
 	for _, step := range steps {
 		g.Go(func() error {
+			s.working.Add(1)
+			defer s.working.Add(-1)
 			if step.Save != nil {
 				s.sendSave(ctx, step)
 			} else {

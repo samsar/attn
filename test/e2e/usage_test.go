@@ -40,6 +40,10 @@ func TestUsage(t *testing.T) {
 	if err := writeGlobalConfig(configDir, time.Now().Add(-time.Hour), 8, 80.4); err != nil {
 		t.Fatal(err)
 	}
+	// Named in config.yaml, Claude may ask Anthropic with no hooks of attn's in it.
+	if err := os.WriteFile(h.Config(), []byte(fullView+"harnesses:\n  claude:\n    path: "+self+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	out, code := attn(t, bin, env, "usage")
 	if code != 0 || !strings.Contains(out, "5h      8% used · resets ") || !strings.Contains(out, "7d      80% used · resets ") || !strings.Contains(out, "as of   1h ago\n") {
@@ -64,7 +68,7 @@ func TestUsage(t *testing.T) {
 	}
 	out, code = attn(t, bin, env, "status")
 	file := filepath.Join(configDir, ".claude.json")
-	if code != 0 || !regexp.MustCompile(`\nusage   cached in `+regexp.QuoteMeta(file)+`, fetched \d+s ago · refreshed \d+s ago\n`).MatchString(out) {
+	if code != 0 || !regexp.MustCompile(`\nusage +cached in `+regexp.QuoteMeta(file)+`, fetched \d+s ago · refreshed \d+s ago\n`).MatchString(out) {
 		t.Errorf("attn status: exit %d\n%s", code, out)
 	}
 

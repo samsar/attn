@@ -50,6 +50,8 @@ func TestProcess(t *testing.T) {
 		{"Ghostty", chain(tty, "2.1.288", "zsh", "login", "ghostty"), Place{TTY: tty, App: model.TerminalGhostty}},
 		{"Rex, its server a child of launchd", chain(tty, "2.1.288", "zsh", "login", "rex"), Place{TTY: tty, App: model.TerminalRex}},
 		{"tmux, started in Rex", chain(tty, "2.1.288", "zsh", "tmux", "rex"), Place{TTY: tty, App: model.TerminalTmux}},
+		{"kitty", chain("/dev/pts/3", "claude", "bash", "kitty"), Place{TTY: "/dev/pts/3", App: model.TerminalKitty}},
+		{"WezTerm", chain("/dev/pts/3", "claude", "bash", "wezterm-gui"), Place{TTY: "/dev/pts/3", App: model.TerminalWezTerm}},
 		{"Terminal", chain(tty, "2.1.288", "zsh", "login", "Terminal"), Place{TTY: tty, App: model.TerminalApple}},
 		{"VS Code", chain(tty, "2.1.288", "zsh", "Code Helper (Plu", "Electron"), Place{TTY: tty, App: model.TerminalVSCode}},
 		{"tmux, its client in iTerm2", chain(tty, "2.1.288", "zsh", "tmux"), Place{TTY: tty, App: model.TerminalTmux}},

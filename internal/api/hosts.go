@@ -245,7 +245,7 @@ func thisMac(w http.ResponseWriter, r *http.Request, name string) bool {
 	if name != model.HostLocal {
 		return false
 	}
-	writeProblem(w, r, http.StatusBadRequest, problemNotAMachine, "local is this Mac, not a provider's machine")
+	writeProblem(w, r, http.StatusBadRequest, problemNotAMachine, "local is this machine, not a provider's machine")
 	return true
 }
 

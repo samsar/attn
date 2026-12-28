@@ -40,7 +40,7 @@ func TestADoctorAskedOfAnotherHarness(t *testing.T) {
 	builds := fakeBuilds(t, installedJSON)
 	const git, third = `{"verdict":"pass","topic":"git","text":"git 2.43.0"}`, `{"verdict":"warn","topic":"third","text":"at /usr/bin/third-cli"}`
 	gitHere := Finding{Verdict: VerdictPass, Topic: "git", Text: "git 2.43.0"}
-	unknown := Finding{Verdict: VerdictWarn, Topic: "third", Text: "attn there is another build, which knows nothing of third: attn host add box again puts this Mac's there"}
+	unknown := Finding{Verdict: VerdictWarn, Topic: "third", Text: "attn there is another build, which knows nothing of third: attn host add box again puts this machine's there"}
 	for _, c := range []struct {
 		name, attn string
 		with       []string

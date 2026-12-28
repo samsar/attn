@@ -210,11 +210,11 @@ func TestWithHostsItCantRead(t *testing.T) {
 		{"YAML it can't read", "hosts:\n  box:\n    exec: [ssh, box]\n   dev: {}\n",
 			"config.yaml's hosts: can't be read: line 1: not YAML attn can read: did not find expected key"},
 		{"a problem in hosts:", "hosts:\n  local:\n    exec: [/bin/false]\n",
-			"config.yaml's hosts: can't be read: line 2, column 3: hosts: local is this Mac's name in attn; give the host another"},
+			"config.yaml's hosts: can't be read: line 2, column 3: hosts: local is this machine's name in attn; give the host another"},
 		// The reason names the problem in hosts:, never an earlier one elsewhere
 		// in the file.
 		{"a problem in hosts: after one elsewhere", "colors: dark\nhosts:\n  local:\n    exec: [/bin/false]\n",
-			"config.yaml's hosts: can't be read: line 3, column 3: hosts: local is this Mac's name in attn; give the host another"},
+			"config.yaml's hosts: can't be read: line 3, column 3: hosts: local is this machine's name in attn; give the host another"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -253,5 +253,17 @@ func TestWithHostsItCantRead(t *testing.T) {
 	served, hosts, _ := withHostsIn(t, h, "hosts: [box\n", followed{model.HostLocal}, &lockedBuffer{})
 	if served != hosts {
 		t.Errorf("without agents on another host, the daemon serves %T, want fleet", served)
+	}
+}
+
+// attn takes from hosts what this Mac has, and what it already follows there.
+func TestWithFollowed(t *testing.T) {
+	here := node.Info{Harnesses: []node.HarnessInfo{{ID: "claude"}, {ID: "opencode"}, {ID: "codex"}}}
+	at := func(host, harness string) store.Followed {
+		return store.Followed{Agent: store.Agent{Host: host, Harness: harness}}
+	}
+	got := withFollowed([]string{"claude"}, here, []store.Followed{at("box", "codex"), at(model.HostLocal, "opencode"), at("box", "gone")})
+	if want := []string{"claude", "codex"}; !slices.Equal(got, want) {
+		t.Errorf("takes %q, want %q", got, want)
 	}
 }

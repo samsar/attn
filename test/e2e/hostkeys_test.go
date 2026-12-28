@@ -57,7 +57,7 @@ func TestPauseResumeAndDestroyFromHosts(t *testing.T) {
 
 	b := r.openHosts(t)
 	b.send(t, "X")
-	b.waitFor(t, "this Mac spared", showsAll("attn can't destroy this Mac"))
+	b.waitFor(t, "this machine spared", showsAll("attn can't destroy this machine"))
 	b.send(t, "j")
 	b.waitFor(t, "sb1 selected, its keys", showsAll("▌ sb1 connected 1 ", "p pause", "X destroy"))
 	b.send(t, "p")

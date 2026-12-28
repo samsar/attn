@@ -86,7 +86,7 @@ type hit struct {
 // searchItem is the palette's row that opens Search, showing key's key.
 func (m Model) searchItem(key string) paletteItem {
 	it := newItem(kindView, viewSearch, "Search conversations…", key, viewSynonyms[viewSearch])
-	it.detail = "what was said, in " + m.status.Search.Searched()
+	it.detail = "what was said, in " + m.status.Searched()
 	return it
 }
 
@@ -464,7 +464,7 @@ func (m Model) saidCount() string {
 // nothingSaid is the line in place of what was found: what to type, that the
 // daemon searches, why it can't, or that nothing holds the words.
 func (m Model) nothingSaid() string {
-	finds := "finds what was said, in " + m.status.Search.Searched()
+	finds := "finds what was said, in " + m.status.Searched()
 	switch words := m.said.wanted(); {
 	case words == "" && m.said.search.typing:
 		return "typing words " + finds

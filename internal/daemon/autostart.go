@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/home"
-	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -51,14 +52,17 @@ const (
 type starter struct {
 	exe     string // the attn binary, run as `exe daemon`
 	build   Build  // this attn, compared against the daemon's
-	jobs    Jobs   // the home's launchd agent; nil where there's no launchd
+	jobs    Jobs   // what starts the home's daemon at login; nil where nothing does
 	timeout time.Duration
 	log     *slog.Logger
 }
 
-// Jobs is a home's launchd agent, which may run its daemon.
+// Jobs is what starts a home's daemon at login, and may run it: its launchd
+// agent, or its systemd user service.
 type Jobs interface {
-	Status(ctx context.Context) (launchd.Job, error)
+	// By names it in a sentence: launchd, or systemd.
+	By() string
+	Status(ctx context.Context) (loginitem.Job, error)
 	Kickstart(ctx context.Context) error
 }
 
@@ -70,8 +74,8 @@ const (
 	// or this client just started it.
 	Kept Outcome = iota
 	// Replaced: the daemon ran an older build of this attn, which this
-	// client stopped and replaced with itself, through launchd when
-	// launchd ran it.
+	// client stopped and replaced with itself, through launchd or systemd
+	// when that ran it.
 	Replaced
 	// OtherBuild: the daemon runs another attn build, which isn't this
 	// client's to replace (see Build.judge).
@@ -88,9 +92,9 @@ type Upgrade struct {
 	Daemon model.Health
 	// PID is the daemon serving now.
 	PID int
-	// Launchd reports that launchd runs the daemon that answered, as it
-	// runs its successor after a replacement.
-	Launchd bool
+	// By is what runs the daemon that answered, as it runs its successor
+	// after a replacement: launchd, systemd, or "" for neither.
+	By string
 	// Err is why an older build wasn't replaced.
 	Err error
 }
@@ -105,17 +109,17 @@ func (e *DowngradeError) Error() string {
 	return fmt.Sprintf("attn.db is at schema %d, newer than this attn knows (%d)", e.Schema, e.Knows)
 }
 
-// errLaunchdPredates means launchd runs a daemon too old to report which
+// errPredates means launchd or systemd runs a daemon too old to report which
 // file it runs, so a kickstart might start the same build again and every
 // later command would restart it.
-var errLaunchdPredates = errors.New("launchd runs it, and an attn that old doesn't say which file it runs; attn daemon restart restarts it")
+var errPredates = errors.New("an attn that old doesn't say which file it runs; attn daemon restart restarts it")
 
 // Ensure returns once a daemon answers on h's socket, starting one if none
 // does and replacing one running an older build of this attn (see
-// Build.judge), through launchd when launchd runs it. Concurrent callers
+// Build.judge), through what starts it at login when that runs it. Concurrent callers
 // start or replace a single daemon between them. Only starting clients
-// call it; an open board never starts or stops a daemon. jobs is h's
-// launchd agent, nil if there is none.
+// call it; an open board never starts or stops a daemon. jobs is what starts
+// h's daemon at login, nil for nothing.
 func Ensure(ctx context.Context, h home.Home, jobs Jobs) (Upgrade, error) {
 	s, err := newStarter(jobs)
 	if err != nil {
@@ -125,7 +129,7 @@ func Ensure(ctx context.Context, h home.Home, jobs Jobs) (Upgrade, error) {
 }
 
 func newStarter(jobs Jobs) (starter, error) {
-	exe, err := os.Executable()
+	exe, err := executable.Path()
 	if err != nil {
 		return starter{}, fmt.Errorf("find the attn binary to start the daemon: %w", err)
 	}
@@ -205,21 +209,22 @@ func (s starter) settle(ctx context.Context, h home.Home, d model.Health) (Upgra
 }
 
 // replace stops d, an older build of this attn, and starts this one in its
-// place, as launchd's job when launchd ran d, so launchd keeps running it.
+// place, by launchd or systemd when that ran d, which so keeps running it.
 // The caller holds the start lock, so no client starts a daemon in the
 // gap. Anything preventing d's stop leaves it running and is reported in
 // the Upgrade; once d is stopped, failing to start its successor is an
 // error, as for any start.
 func (s starter) replace(ctx context.Context, h home.Home, d model.Health) (Upgrade, error) {
 	left := Upgrade{Outcome: NotReplaced, Daemon: d, PID: d.PID}
-	job, err := s.launchdJob(ctx)
+	job, err := jobOf(ctx, s.jobs)
 	if err != nil {
 		left.Err = err
 		return left, nil //nolint:nilerr // d runs on, and the client with it: the Upgrade says why it wasn't replaced
 	}
-	viaLaunchd := job.PID != 0 && job.PID == d.PID
-	if viaLaunchd && d.Executable == nil {
-		left.Launchd, left.Err = true, errLaunchdPredates
+	kept := job.PID != 0 && job.PID == d.PID
+	if kept && d.Executable == nil {
+		left.By = s.jobs.By()
+		left.Err = fmt.Errorf("%s runs it, and %w", left.By, errPredates)
 		return left, nil
 	}
 	// Stop only the daemon judged. One that has released the lock since needs
@@ -237,75 +242,73 @@ func (s starter) replace(ctx context.Context, h home.Home, d model.Health) (Upgr
 			return Upgrade{}, err
 		}
 	}
-	now, err := s.start(ctx, h, viaLaunchd, d.PID)
+	now, err := s.start(ctx, h, kept, d.PID)
 	if err != nil {
 		return Upgrade{}, err
 	}
-	return Upgrade{Outcome: Replaced, Daemon: d, PID: now.PID, Launchd: viaLaunchd}, nil
+	up := Upgrade{Outcome: Replaced, Daemon: d, PID: now.PID}
+	if kept {
+		up.By = s.jobs.By()
+	}
+	return up, nil
 }
 
-// launchdJob returns launchd's view of the home's agent: nothing without
-// launchd or a GUI session for an agent.
-func (s starter) launchdJob(ctx context.Context) (launchd.Job, error) { return jobOf(ctx, s.jobs) }
-
-// Loaded reports whether jobs, a home's launchd agent (nil without
-// launchd), is loaded, which is how Restart decides whether launchd starts
-// the daemon. It is false without launchd or a GUI session. It only asks
-// launchd.
+// Loaded reports whether jobs, what starts a home's daemon at login (nil for
+// nothing), is loaded, which is how Restart decides whether that starts the
+// daemon. It is false where this user has none. It only asks.
 func Loaded(ctx context.Context, jobs Jobs) (bool, error) {
 	job, err := jobOf(ctx, jobs)
 	return job.Loaded, err
 }
 
-// jobOf returns launchd's view of jobs, a home's agent.
-func jobOf(ctx context.Context, jobs Jobs) (launchd.Job, error) {
+// jobOf returns how jobs, what starts a home's daemon at login, stands.
+func jobOf(ctx context.Context, jobs Jobs) (loginitem.Job, error) {
 	if jobs == nil {
-		return launchd.Job{}, nil
+		return loginitem.Job{}, nil
 	}
 	job, err := jobs.Status(ctx)
 	switch {
-	case errors.Is(err, launchd.ErrNoGUISession):
-		return launchd.Job{}, nil
+	case errors.Is(err, loginitem.ErrNoSession):
+		return loginitem.Job{}, nil
 	case err != nil:
-		return launchd.Job{}, fmt.Errorf("ask launchd about the daemon's agent: %w", err)
+		return loginitem.Job{}, fmt.Errorf("ask %s about the daemon: %w", jobs.By(), err)
 	}
 	return job, nil
 }
 
 // start starts a daemon for h in place of stopped, the daemon the caller
 // just stopped (0 for none), and returns its health once it answers. It
-// kickstarts launchd's job, or spawns this attn detached.
-func (s starter) start(ctx context.Context, h home.Home, viaLaunchd bool, stopped int) (model.Health, error) {
-	if !viaLaunchd {
+// has what starts it at login do so where kept, or spawns this attn detached.
+func (s starter) start(ctx context.Context, h home.Home, kept bool, stopped int) (model.Health, error) {
+	if !kept {
 		exited, err := s.spawn(h)
 		if err != nil {
 			return model.Health{}, err
 		}
 		return s.wait(ctx, h, exited)
 	}
-	if err := s.launchdLetGo(ctx, stopped); err != nil {
+	if err := s.letGo(ctx, stopped); err != nil {
 		return model.Health{}, err
 	}
 	if err := s.jobs.Kickstart(ctx); err != nil {
 		return model.Health{}, err
 	}
-	return launchdAnswers(ctx, h, s.timeout, "started")
+	return keptAnswers(ctx, h, s.timeout, s.jobs.By()+" started the daemon")
 }
 
-// launchdLetGo waits until launchd no longer reports pid as its job's
-// daemon, normally milliseconds. pid releases its lock as it exits, just
-// before launchd notices; a kickstart in between would find the job
-// running and start nothing.
-func (s starter) launchdLetGo(ctx context.Context, pid int) error {
+// letGo waits until launchd or systemd no longer reports pid as its daemon,
+// normally milliseconds. pid releases its lock as it exits, just before they
+// notice; a kickstart in between would find it running and start nothing.
+func (s starter) letGo(ctx context.Context, pid int) error {
 	if pid == 0 {
 		return nil
 	}
 	return poll(ctx, s.timeout, func() (bool, error) {
-		job, err := s.launchdJob(ctx)
+		job, err := jobOf(ctx, s.jobs)
 		return job.PID != pid, err
 	}, func() error {
-		return fmt.Errorf("%w: launchd still names the stopped daemon (pid %d) as running after %s; the next command starts one",
-			ErrStartFailed, pid, s.timeout)
+		return fmt.Errorf("%w: %s still names the stopped daemon (pid %d) as running after %s; the next command starts one",
+			ErrStartFailed, s.jobs.By(), pid, s.timeout)
 	})
 }
 

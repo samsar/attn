@@ -220,7 +220,7 @@ func TestACatchUpBeforeTheHostIsShown(t *testing.T) {
 		f.show(logRun("pid:1:1", model.ActivityRunning))
 		f.l.failDials(nil)
 		if h := p.until(t, f.l.remote, "first shown", shownAt(1)); len(p.seqs()) != 0 || p.bases != 0 || h.Since.IsZero() {
-			t.Errorf("a node new to this Mac: took %v, %d bases; want nothing replayed", p.seqs(), p.bases)
+			t.Errorf("a node new to this machine: took %v, %d bases; want nothing replayed", p.seqs(), p.bases)
 		}
 		f.l.failDials(errors.New("no route to box"))
 		f.l.drop()
@@ -574,7 +574,7 @@ func TestADropBetweenPages(t *testing.T) {
 // A node whose log follows another attn is refused with how to release
 // it, both at the handshake and when another attn wins an ack race.
 func TestANodeAnotherAttnFollows(t *testing.T) {
-	want := fmt.Sprintf("refused: box's node follows another attn (%s); to follow it from this Mac, stop that node and remove node/log in its home", theirs)
+	want := fmt.Sprintf("refused: box's node follows another attn (%s); to follow it from this machine, stop that node and remove node/log in its home", theirs)
 	synctest.Test(t, func(t *testing.T) {
 		f := newLogFixture(t, &plane{}, mine)
 		f.show(logRun("pid:1:1", model.ActivityRunning))

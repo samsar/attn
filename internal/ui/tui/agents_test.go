@@ -102,7 +102,7 @@ func TestAgentsRows(t *testing.T) {
 		}
 	}
 	if strings.Contains(screen, "HOST") {
-		t.Errorf("a HOST column with every agent on this Mac:\n%s", screen)
+		t.Errorf("a HOST column with every agent on this machine:\n%s", screen)
 	}
 	hosted, _ := agentsAt(t, 240, 40, false, true)
 	screen = ansi.Strip(hosted.View().Content)
@@ -379,7 +379,7 @@ func TestAgentsSortHidden(t *testing.T) {
 	}
 	mac, _ := agentsAt(t, 120, 32, false, false)
 	if at := switchBy(t, mac, "H"); at.agentsView.table.sorted != "" || !slices.Contains(toastTexts(at), "No HOST column to sort by: every agent here is on one host") {
-		t.Errorf("H with every agent on this Mac: sorted by %q, toasts %q", at.agentsView.table.sorted, toastTexts(at))
+		t.Errorf("H with every agent on this machine: sorted by %q, toasts %q", at.agentsView.table.sorted, toastTexts(at))
 	}
 }
 

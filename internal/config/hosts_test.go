@@ -31,7 +31,7 @@ func TestParseHosts(t *testing.T) {
 			hosts: []Host{{Name: "box", Exec: []string{"ssh", "box"}}}},
 		{name: "not a mapping", file: "hosts: [box]\n",
 			errs: []string{"1:8: hosts: names each host with how attn reaches it, such as box: {ssh: dev@box}"}},
-		{name: "local", file: "hosts:\n  local:\n    exec: [ssh, mac]\n", errs: []string{"2:3: hosts: local is this Mac's name in attn; give the host another"}},
+		{name: "local", file: "hosts:\n  local:\n    exec: [ssh, mac]\n", errs: []string{"2:3: hosts: local is this machine's name in attn; give the host another"}},
 		{name: "capitals", file: "hosts:\n  Box:\n    exec: [ssh, box]\n",
 			errs: []string{`2:3: hosts: "Box" isn't a host's name: lower-case letters, digits and -, at most 32`}},
 		{name: "too long", file: "hosts:\n  " + fmt.Sprintf("%033d", 0) + ":\n    exec: [ssh, box]\n",
@@ -157,7 +157,7 @@ func TestReadHosts(t *testing.T) {
 		// The problem that keeps hosts: unread is its own, never an earlier one
 		// elsewhere in the file.
 		{"a problem in hosts: after one elsewhere", "colors: dark\ntheme: purple\nhosts:\n  box: {exec: [ssh, box]}\n  local: {exec: [ssh, mac]}\n", 0,
-			"5:3: hosts: local is this Mac's name in attn; give the host another", 3},
+			"5:3: hosts: local is this machine's name in attn; give the host another", 3},
 		{"hosts: given twice after a problem elsewhere", "colors: dark\nhosts:\n  box: {exec: [ssh, box]}\nhosts:\n  dev: {exec: [ssh, dev]}\n", 0,
 			"4:1: hosts: is given twice", 2},
 	} {

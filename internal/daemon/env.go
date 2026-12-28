@@ -36,7 +36,7 @@ func spawnEnv(environ []string, home string) []string {
 // daemon's environment, which names its home (ATTN_HOME) and the claude
 // it polls, as attn new's shell does.
 func loginEnv(ctx context.Context) ([]string, error) {
-	base := os.Environ()
+	base := without(os.Environ(), unitVars)
 	shell, err := shellenv.Shell(ctx, procutil.Run, base, shellenv.UserName())
 	if err != nil {
 		return nil, err
@@ -44,11 +44,19 @@ func loginEnv(ctx context.Context) ([]string, error) {
 	return shellenv.Login(ctx, procutil.Run, shell, base)
 }
 
-// sessionVars tie a process to the ssh session or the systemd unit that
-// started it: a host's runs, which outlive both, start without them.
-var sessionVars = []string{
-	"SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "SSH_AUTH_SOCK",
-	"INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "MANAGERPID", "NOTIFY_SOCKET",
+// unitVars tie a process to the systemd unit that started it, and sessionVars
+// to that or the ssh session: a run, which outlives both, starts without them.
+var (
+	unitVars    = []string{"INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "MANAGERPID", "NOTIFY_SOCKET"}
+	sessionVars = append([]string{"SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "SSH_AUTH_SOCK"}, unitVars...)
+)
+
+// without is environ less the variables names.
+func without(environ, names []string) []string {
+	return slices.DeleteFunc(environ, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(names, name)
+	})
 }
 
 // HostLoginEnv is the login shell's environment on a host, which every run
@@ -57,10 +65,7 @@ var sessionVars = []string{
 // ssh session or the unit that started it. Where SHELL is unset, as in a
 // systemd unit, the shell is the account's.
 func HostLoginEnv(ctx context.Context) ([]string, error) {
-	base := slices.DeleteFunc(adapter.Kinds.Scrub(os.Environ()), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(sessionVars, name)
-	})
+	base := without(adapter.Kinds.Scrub(os.Environ()), sessionVars)
 	shell, err := shellenv.Shell(ctx, procutil.Run, base, shellenv.UserName())
 	if err != nil {
 		return nil, err

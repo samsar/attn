@@ -574,10 +574,10 @@ func TestARefusedNode(t *testing.T) {
 		why   string
 	}{
 		{"another version", func(h wire.Hello) wire.Hello { h.Version = "0.9.0"; return h },
-			fmt.Sprintf("refused: box runs attn 0.9.0 (%s), this Mac %s (%s): /node/v0 needs the same build", version.Commit, version.Version, version.Commit)},
+			fmt.Sprintf("refused: box runs attn 0.9.0 (%s), this machine %s (%s): /node/v0 needs the same build", version.Commit, version.Version, version.Commit)},
 		{"another commit", func(h wire.Hello) wire.Hello { h.Commit = "abc1234def"; return h },
-			fmt.Sprintf("refused: box runs attn %s (abc1234), this Mac %s (%s): /node/v0 needs the same build", version.Version, version.Version, version.Commit)},
-		{"a newer protocol", func(h wire.Hello) wire.Hello { h.Proto, h.MinProto = 2, 1; return h }, "refused: box speaks /node/v1 to v2, and this Mac v0"},
+			fmt.Sprintf("refused: box runs attn %s (abc1234), this machine %s (%s): /node/v0 needs the same build", version.Version, version.Version, version.Commit)},
+		{"a newer protocol", func(h wire.Hello) wire.Hello { h.Proto, h.MinProto = 2, 1; return h }, "refused: box speaks /node/v1 to v2, and this machine v0"},
 		{"no id", func(h wire.Hello) wire.Hello { h.Info.ID = "local"; return h }, `refused: box's node has no id attn reads ("local")`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

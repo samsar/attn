@@ -64,8 +64,11 @@ type Options struct {
 	// reported by /v1/status.
 	ClaudeConfigDir string
 	// DefaultHarness is the harness a run starts on when none is asked
-	// for: config.yaml's, else attn's.
+	// for: config.yaml's; empty for the first the node finds installed.
 	DefaultHarness string
+	// HostsTake is the ids of the harnesses attn takes from hosts; nil for all
+	// those NewNode's node runs.
+	HostsTake []string
 	// HarnessesRead means that config.yaml said which harnesses are on: else those
 	// NewNode's node has are attn's defaults.
 	HarnessesRead bool
@@ -76,8 +79,14 @@ type Options struct {
 	// Unreadable parts are left out.
 	Executable model.Executable
 
+	// Started, if set, is run once the daemon serves, for as long as it does.
+	Started func(ctx context.Context, log *slog.Logger)
+
 	// LockWait is how long to retry a held lock; zero means 2s.
 	LockWait time.Duration
+
+	// upgrades counts the hosts' nodes being upgraded now.
+	upgrades *working
 }
 
 // Refusal is the daemon refusing to start for a lasting cause: a directory
@@ -102,7 +111,8 @@ var errNotASocket = errors.New("not a socket")
 
 // Run runs the daemon until ctx ends, then shuts it down gracefully. It
 // fails with ErrAlreadyRunning when another daemon holds the home, and a
-// *Refusal when it won't start until the cause is fixed.
+// *Refusal when it won't start until the cause is fixed. It ends with ErrRenew
+// for another build at its path to go on in its place (Renew).
 //
 // It binds the socket before the first poll, so clients arriving during
 // the poll queue on the socket instead of starting another daemon, and
@@ -112,6 +122,8 @@ func Run(ctx context.Context, opts Options) error {
 	if err := run(ctx, opts, log); err != nil {
 		_, refused := errors.AsType[*Refusal](err)
 		switch {
+		case errors.Is(err, ErrRenew):
+			log.Info("daemon stopped, for the new build")
 		case errors.Is(err, ErrAlreadyRunning):
 			log.Info("another daemon serves this home", "err", err)
 		case refused:
@@ -171,11 +183,13 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	adoptChildren(log)
 	local := opts.NewNode(log)
 	ks := config.Load(h.Config(), keys.Defaults(state.Actions()), log, time.Now)
 	// The chief's desk runs on this Mac's node and starts agents through its
 	// harnesses, never a host's; the fleet's starts are the local node's.
 	desk := newChief(opts, local, ks)
+	opts.upgrades = &working{}
 	n, hosts, providers, err := withHosts(ctx, local, opts, db, started, log)
 	if err != nil {
 		return err
@@ -308,11 +322,32 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
+	if opts.Started != nil {
+		background.Go(func() { opts.Started(nodeCtx, log) })
+	}
+	renew := make(chan struct{})
+	background.Go(func() {
+		r := renewer{
+			started: opts.Executable, every: renewEvery, check: checkBuild(schema, h.Path), log: log,
+			busy: func() bool { return srv.Busy() || opts.upgrades.any() },
+			say: func(why string) {
+				st.NoteUpgrade(why)
+				srv.Notify()
+			},
+		}
+		if r.wait(nodeCtx) {
+			close(renew)
+		}
+	})
 	log.Info("daemon ready", append([]any{"pid", os.Getpid(), "version", opts.Version, "binary", opts.Executable.Path,
 		"socket", socket}, harnessPaths(n.Snapshot().Health)...)...)
 
 	var serveErr error
+	renewed := false
 	select {
+	case <-renew:
+		renewed = true
+		serveErr = shutdown(srv, served, log)
 	case <-ctx.Done():
 		// The cause is the signal (main's context ends with it), which tells a
 		// client's stop apart from anything else in the log.
@@ -331,6 +366,9 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	}
 	if serveErr != nil {
 		return fmt.Errorf("serve: %w", serveErr)
+	}
+	if renewed && ctx.Err() == nil {
+		return ErrRenew
 	}
 	return nil
 }

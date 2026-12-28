@@ -92,6 +92,10 @@ func appOf(comm string) model.Terminal {
 	// shares the server's name but starts no shell.
 	case comm == "rex":
 		return model.TerminalRex
+	case comm == "kitty":
+		return model.TerminalKitty
+	case comm == "wezterm-gui":
+		return model.TerminalWezTerm
 	case comm == "Terminal":
 		return model.TerminalApple
 	// VS Code's integrated terminals are children of its pty host, a

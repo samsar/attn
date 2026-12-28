@@ -384,7 +384,7 @@ func (s *sshBox) takenByAnother(t *testing.T) {
 	}
 	theirs := id(other)
 	if refused := hostNamed(t, s.bin, s.env, "box", model.HostRefused); !strings.Contains(refused.Why, "another attn") ||
-		!strings.Contains(refused.Why, "("+theirs+")") || !strings.HasSuffix(refused.Why, "attn host take box follows it from this Mac") {
+		!strings.Contains(refused.Why, "("+theirs+")") || !strings.HasSuffix(refused.Why, "attn host take box follows it from this machine") {
 		t.Errorf("this home's daemon after another took box: %q", refused.Why)
 	}
 	hostNamed(t, s.bin, otherEnv, "box", model.HostConnected)

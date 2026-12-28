@@ -268,18 +268,30 @@ func Check(path string, defaults []model.Binding) (exists bool, s Settings, prob
 // HarnessesIn returns config.yaml's harnesses: as the daemon takes them at
 // startup: the file's whenever that section has no problem of its own
 // (read true), even if another setting does (a typo in keys: still uses
-// harnesses:'s claude), and attn's defaults (read false) when it has one
-// or the file can't be read. No file gives the defaults, read true.
+// harnesses:'s claude), and Claude alone (read false) when it has one or the
+// file can't be read: it may turn others off, which a slip must not turn on.
+// No file gives attn's defaults, read true.
 func HarnessesIn(path string) (h Harnesses, read bool) {
 	f, problem := readConfig(path)
 	if problem != nil {
-		return Harnesses{}, false
+		return claudeAlone(), false
 	}
 	p := parse(f.Data)
 	if p.harnessesBad != nil {
-		return Harnesses{}, false
+		return claudeAlone(), false
 	}
 	return p.file.Harnesses, true
+}
+
+// claudeAlone is harnesses with every one off but those attn always runs.
+func claudeAlone() Harnesses {
+	set := map[string]HarnessSetting{}
+	for _, k := range Known {
+		if !k.Always {
+			set[k.ID] = HarnessSetting{Off: true}
+		}
+	}
+	return Harnesses{Set: set}
 }
 
 // readConfig reads config.yaml at path, or returns the problem stopping

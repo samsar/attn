@@ -5,7 +5,8 @@ security#reporting-a-vulnerability (Security › Reporting a vulnerability)
   Include the attn version (`attn status`), macOS or Linux, the steps that reproduce the issue, and what you expected instead. We'll acknowledge the report as soon as we can and tell you before disclosing it.
 
 operations#terminals (Operations › Terminals), without vulnerability
-  …on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…
+  | iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |
+  | Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |
   …u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501).
 
 operations#opencode (Operations › OpenCode), without vulnerability
@@ -30,7 +31,7 @@ commands#attn-search (Commands › attn search), without vulnerability
   replies, and the report of each subagent it ran. attn searches every
   copy left is lost with it, and so are subagents' reports in those attn has
 
-16 more sections hold a word.
+14 more sections hold a word.
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -38,7 +39,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
   "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
   "search": {
     "every": true,
-    "more": 16,
+    "more": 14,
     "sections": [
       {
         "id": "security#reporting-a-vulnerability",
@@ -51,7 +52,8 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
       {
         "id": "operations#terminals",
         "lines": [
-          "…on, by the `ITERM_SESSION_ID` its hooks report, else its tty | Focuses the terminal on its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | Focuses its pane, by `REX_SESSION`/`REX_BLOCK` from its hooks, else i…",
+          "| iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |",
+          "| Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |",
           "…u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501)."
         ],
         "missing": [

@@ -22,17 +22,33 @@ func Command(path, event string) string { return shellQuote(path) + " hook " + e
 // other command. Its executable is attn on PATH, or an absolute path whose
 // file is named attn (or the same in shell quotes).
 func EventOf(command string) (string, bool) {
-	exe, event, ok := strings.CutLast(strings.TrimSuffix(strings.TrimSpace(command), quietly), " hook ")
+	_, event, ok := parts(command)
+	return event, ok
+}
+
+// AttnOf is the absolute path of the attn that command, a hook of attn's, runs;
+// "" for any other command, and for attn on PATH.
+func AttnOf(command string) string {
+	exe, _, ok := parts(command)
+	if !ok || !filepath.IsAbs(exe) {
+		return ""
+	}
+	return exe
+}
+
+// parts are the attn that command, a hook of attn's, runs, and its event.
+func parts(command string) (exe, event string, ok bool) {
+	exe, event, ok = strings.CutLast(strings.TrimSuffix(strings.TrimSpace(command), quietly), " hook ")
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	switch exe = strings.TrimSpace(exe); {
 	case exe == "attn":
-		return event, true
+		return exe, event, true
 	case strings.HasPrefix(exe, "'") && strings.HasSuffix(exe, "'") && len(exe) >= 2:
 		exe = strings.ReplaceAll(exe[1:len(exe)-1], `'\''`, "'")
 	}
-	return event, filepath.IsAbs(exe) && filepath.Base(exe) == "attn"
+	return exe, event, filepath.IsAbs(exe) && filepath.Base(exe) == "attn"
 }
 
 // shellSafe is what the shell reads as one plain word, unchanged.

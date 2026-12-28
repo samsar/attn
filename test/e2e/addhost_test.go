@@ -147,7 +147,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 		t.Error("quitting with no add running spoke of one")
 	}
 
-	if out, code := attn(t, r.bin, r.env, "status"); code != 0 || !strings.Contains(out, "binary  "+r.bin+"\n") {
+	if out, code := attn(t, r.bin, r.env, "status"); code != 0 || !strings.Contains(out, "binary     "+r.bin+"\n") {
 		t.Errorf("after the adds, attn status: exit %d, want the daemon running %s\n%s", code, r.bin, out)
 	}
 	r.install(t, "2")

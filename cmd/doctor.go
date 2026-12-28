@@ -28,6 +28,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/runtime/tmux"
 	"github.com/samsar/attn/internal/state"
@@ -50,7 +51,25 @@ type finding struct {
 	verdict verdict
 	topic   string
 	text    string
+	fix     model.Fix
 }
+
+// fixedBy is f with the command that puts it right, which anyone, an agent
+// too, can run.
+func (f finding) fixedBy(command string) finding {
+	f.fix = model.Fix{Command: command, By: model.FixAnyone}
+	return f
+}
+
+// fixedByYou is f with what puts it right that only a person can do: a sign-in,
+// or saying that a CLI may run attn's hooks. command is "" for no one command.
+func (f finding) fixedByYou(command string) finding {
+	f.fix = model.Fix{Command: command, By: model.FixPerson}
+	return f
+}
+
+// putHooks is the command that puts attn's hooks everywhere they go.
+const putHooks = "attn install hooks"
 
 func newDoctorCmd(d deps) *cobra.Command {
 	var (
@@ -63,12 +82,12 @@ func newDoctorCmd(d deps) *cobra.Command {
 		Long: `Check what attn depends on, and say how to fix what isn't right: that attn on
 your PATH is this one (Claude's hooks run it from there), that its hooks
 are installed in Claude's settings, the harnesses attn runs and which is
-the default, that claude is found and where from, and, where config.yaml
-enables OpenCode, its version, its database, and attn's plugin in it with
-the servers and TUIs it hears from, and where it enables Codex, its
+the default, that claude is found and where from, and, where
+OpenCode is installed, its version, its database, and attn's plugin in it with
+the servers and TUIs it hears from, and where Codex is, its
 version, whether attn can read its sessions, and whether Codex runs attn's
 hooks, which doctor asks it (codex app-server, which starts no session),
-and where it enables Antigravity, its version, whether attn can read its
+and where Antigravity is, its version, whether attn can read its
 conversations, and attn's plugin in it; how the daemon and the hook events
 reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
@@ -77,29 +96,31 @@ status, reading only whether and how); and, where the daemon runs, the
 chief of staff (running, off, or why it can't start, and its shift
 change), its errands (off, on, paused and why, and today's count against
 the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode, Codex and Antigravity where this Mac's are on:
+why), with its OpenCode, Codex and Antigravity where this machine's are on:
 the version, the accounts connected or the sign-in, and attn's plugin or
 hooks. It changes nothing, though on Linux it may unpack attn's own tmux
 into attn's home, and never starts the daemon, a tmux server or OpenCode.
 It exits 1 when something is broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
-"text"}]}, each verdict pass, warn or fail, within 9 seconds, a check
-still waiting by then saying so; it exits 0 once it has answered. The
-daemon runs it so for attn mcp's doctor.
+"text", "fix"}]}, each verdict pass, warn or fail, and fix, where there is
+one, the command that puts it right and by whom: anyone, an agent too, or a
+person alone. It answers within 9 seconds, a check still waiting by then
+saying so, and exits 0 once it has. The daemon runs it so for attn mcp's
+doctor.
 
 --host <name> checks a host instead: how attn reaches it, its node's
 build and how it is kept, and the last gap in its log, then, for an ssh
 host, what the host has for agents, as attn node doctor says there (its
 login shell, each tmux, Claude and its sign-in, attn's hooks, git, disk,
-OpenCode with its accounts and attn's plugin, and, where this Mac's is on,
+OpenCode with its accounts and attn's plugin, and, where this machine's is on,
 Codex with its sign-in and attn's hooks, and Antigravity with its sign-in).
 It changes nothing there either, but that Antigravity, asked so, notes where
 a keyring didn't answer, and then passes it over for about an hour.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON && host != "" {
-				return usageError{fmt.Errorf("--json answers for this Mac alone: attn doctor --host %s answers in words", host)}
+				return usageError{fmt.Errorf("--json answers for this machine alone: attn doctor --host %s answers in words", host)}
 			}
 			var findings []finding
 			if host != "" {
@@ -124,7 +145,7 @@ a keyring didn't answer, and then passes it over for about an hour.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&host, "host", "", "check this host, by its name in config.yaml, instead of this Mac")
+	cmd.Flags().StringVar(&host, "host", "", "check this host, by its name in config.yaml, instead of this machine")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "answer in JSON, exiting 0 once answered, as the daemon reads it")
 	return cmd
 }
@@ -140,11 +161,30 @@ const (
 	signInTimeout = 5 * time.Second
 )
 
+// doctorAnswer is findings as attn doctor --json answers them, each that isn't
+// right with what fixes it.
+func doctorAnswer(findings []finding) any {
+	out := struct {
+		Findings []model.Finding `json:"findings"`
+	}{[]model.Finding{}}
+	for _, f := range findings {
+		if f.text == "" {
+			continue
+		}
+		said := model.Finding{Verdict: verdictWords[f.verdict], Topic: f.topic, Text: f.text}
+		if f.fix.By != "" {
+			said.Fix = &f.fix
+		}
+		out.Findings = append(out.Findings, said)
+	}
+	return out
+}
+
 // answerJSON writes what diagnose finds within jsonTimeout, as JSON.
 func answerJSON(ctx context.Context, d deps) error {
 	ctx, cancel := context.WithTimeout(ctx, jsonTimeout)
 	defer cancel()
-	return json.NewEncoder(d.stdout).Encode(diagnosisOf(diagnose(ctx, d)))
+	return json.NewEncoder(d.stdout).Encode(doctorAnswer(diagnose(ctx, d)))
 }
 
 // diagnoseHost prints, and returns, what attn finds of host: on this Mac,
@@ -184,14 +224,14 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 	}
 	switch {
 	case asleep != nil:
-		mac = append(mac, finding{warn, "doctor", "attn doesn't reach " + name + " to ask its doctor: " + asleep.why})
+		mac = append(mac, finding{verdict: warn, topic: "doctor", text: "attn doesn't reach " + name + " to ask its doctor: " + asleep.why})
 		return mac, printFindings(d.stdout, mac)
 	case lacks:
-		mac = append(mac, finding{fail, "provider", fmt.Sprintf("%s is %s's machine %s; this build has no provider %s",
+		mac = append(mac, finding{verdict: fail, topic: "provider", text: fmt.Sprintf("%s is %s's machine %s; this build has no provider %s",
 			name, lacking.host.Provider, lacking.host.Machine, lacking.host.Provider)})
 		return mac, printFindings(d.stdout, mac)
 	case exec:
-		mac = append(mac, finding{warn, "doctor", "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"})
+		mac = append(mac, finding{verdict: warn, topic: "doctor", text: "an exec host: attn node doctor, run in its home where its node runs, says what it has for agents"})
 		return mac, printFindings(d.stdout, mac)
 	}
 	dest, err := r.destination()
@@ -205,7 +245,7 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 		}
 		return nil, err
 	}
-	there := hostDoctor(ctx, side, askedOf(harnessesOf(h)))
+	there := hostDoctor(ctx, side, askedOf(d.harnessesThere(h)))
 	width := topicWidth(mac, there)
 	if err := printTable(d.stdout, width, mac); err != nil {
 		return nil, err
@@ -217,11 +257,11 @@ func diagnoseHost(ctx context.Context, d deps, name string) ([]finding, error) {
 func diagnose(ctx context.Context, d deps) []finding {
 	h, err := home.Resolve()
 	if err != nil {
-		return []finding{{fail, "home", err.Error()}}
+		return []finding{{verdict: fail, topic: "home", text: err.Error()}}
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return []finding{{fail, "home", fmt.Sprintf("find the home directory: %v", err)}}
+		return []finding{{verdict: fail, topic: "home", text: fmt.Sprintf("find the home directory: %v", err)}}
 	}
 	exists, s, problems := config.Check(h.Config(), keys.Defaults(state.Actions()))
 	cfg, read := config.HarnessesIn(h.Config())
@@ -229,11 +269,16 @@ func diagnose(ctx context.Context, d deps) []finding {
 	installed, server := checkTmux(ctx, d.tmux(h))
 	c := d.newClient(h.Socket())
 	desk, errands := checkChief(ctx, c, running)
-	harnesses, kept := checkEach(ctx, d, macLook{cfg: cfg, userHome: userHome, st: st, running: running},
+	look := macLook{cfg: cfg, userHome: userHome, st: st, running: running}
+	if h.Check() == nil {
+		look.attnHome = h.Path
+	}
+	harnesses, kept := checkEach(ctx, d, look,
 		checkHarnesses(ctx, d, h, userHome, cfg, read, st, running))
 	findings := append([]finding{checkPath(d)}, harnesses...)
 	findings = append(findings,
 		checkDaemon(h, st, running),
+		checkLogin(ctx, d, h),
 		checkClients(st, running, d.now()),
 		checkHookEvents(st, running, d.now()),
 	)
@@ -255,26 +300,27 @@ func diagnose(ctx context.Context, d deps) []finding {
 func checkTmux(ctx context.Context, srv tmuxServer) (installed, server finding) {
 	b, findErr := srv.Find(ctx)
 	if findErr != nil {
-		installed = finding{warn, "tmux", findErr.Error()}
+		installed = finding{verdict: warn, topic: "tmux", text: findErr.Error()}
 	} else {
-		installed = finding{pass, "tmux", fmt.Sprintf("tmux %s, %s, for the agents attn new starts", b.Version, b.Path)}
+		installed = finding{verdict: pass, topic: "tmux", text: fmt.Sprintf("tmux %s, %s, for the agents attn new starts", b.Version, b.Path)}
 	}
 	l, err := srv.List(ctx)
 	switch {
 	case errors.Is(err, tmux.ErrNoServer):
-		return installed, finding{pass, "hosted", "attn's tmux server isn't running; attn new starts it"}
+		return installed, finding{verdict: pass, topic: "hosted", text: "attn's tmux server isn't running; attn new starts it"}
 	case err != nil:
-		return installed, finding{warn, "hosted", "can't list attn's tmux server: " + err.Error()}
+		return installed, finding{verdict: warn, topic: "hosted", text: "can't list attn's tmux server: " + err.Error()}
 	}
 	text := fmt.Sprintf("attn's tmux server, pid %d, tmux %s: %s", l.PID, l.Version, count(len(l.Sessions), "agent"))
 	switch {
 	case l.Client.Gone != "":
-		return installed, finding{warn, "hosted", fmt.Sprintf("%s. The tmux that started it, %s, can't be used, so attn attaches with %s, which it may refuse; "+
+		return installed, finding{verdict: warn, topic: "hosted", text: fmt.Sprintf("%s. The tmux that started it, %s, can't be used, so attn attaches with %s, which it may refuse; "+
 			"once its agents have ended, the next attn new starts the server with the tmux installed now", text, l.Client.Gone, l.Client.Path)}
+
 	case findErr == nil && l.Version != b.Version.Name:
 		text += fmt.Sprintf("; it keeps tmux %s until its agents have ended, when the next attn new starts %s", l.Version, b.Version)
 	}
-	return installed, finding{pass, "hosted", text}
+	return installed, finding{verdict: pass, topic: "hosted", text: text}
 }
 
 func printFindings(w io.Writer, findings []finding) error {
@@ -312,18 +358,18 @@ func topicWidth(lists ...[]finding) int {
 // from the PATH of the shell a session started from, usually this one's.
 func checkPath(d deps) finding {
 	if err := checkOnPath(d); err != nil {
-		return finding{fail, "attn", err.Error()}
+		return finding{verdict: fail, topic: "attn", text: err.Error()}.fixedByYou("")
 	}
 	self, err := d.self()
 	if err != nil {
-		return finding{fail, "attn", err.Error()}
+		return finding{verdict: fail, topic: "attn", text: err.Error()}
 	}
 	onPath, _ := whichAttn(d)
 	text := onPath.Path + " on your PATH is this attn"
 	if onPath.Path != self.Path {
 		text += " (" + self.Path + ")"
 	}
-	return finding{pass, "attn", text}
+	return finding{verdict: pass, topic: "attn", text: text}
 }
 
 // checkHooks checks that Claude's settings at path run all of attn's hooks
@@ -338,23 +384,24 @@ func checkHooks(path string) finding {
 // fix is the command that puts them there.
 func hooksFinding(path string, b []byte, readErr error, fix string) finding {
 	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
-		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, readErr)}
+		return finding{verdict: fail, topic: "hooks", text: fmt.Sprintf("can't read %s: %v", path, readErr)}
 	}
 	r, err := claude.InspectSettings(b)
 	switch {
 	case err != nil:
-		return finding{fail, "hooks", fmt.Sprintf("can't read %s: %v", path, err)}
+		return finding{verdict: fail, topic: "hooks", text: fmt.Sprintf("can't read %s: %v", path, err)}
 	case r.Disabled:
-		return finding{fail, "hooks", path + " turns every hook off (disableAllHooks)"}
+		return finding{verdict: fail, topic: "hooks", text: path + " turns every hook off (disableAllHooks)"}.fixedByYou("")
 	case len(r.Events) == 0:
-		return finding{warn, "hooks", fmt.Sprintf("not installed in %s; %s has sessions report their turns as they happen, where the poll sees them every 2 to 15s", path, fix)}
+		return finding{verdict: warn, topic: "hooks", text: fmt.Sprintf("not installed in %s; %s has sessions report their turns as they happen, where the poll sees them every 2 to 15s", path, fix)}.fixedBy(fix)
 	}
 	missing := missingHooks(r.Events)
 	if len(missing) > 0 {
-		return finding{warn, "hooks", fmt.Sprintf("installed in %s for %d of %d events, without %v; %s adds them",
-			path, len(claude.Hooks)-len(missing), len(claude.Hooks), missing, fix)}
+		return finding{verdict: warn, topic: "hooks", text: fmt.Sprintf("installed in %s for %d of %d events, without %v; %s adds them",
+			path, len(claude.Hooks)-len(missing), len(claude.Hooks), missing, fix)}.fixedBy(fix)
+
 	}
-	return finding{pass, "hooks", fmt.Sprintf("installed in %s (%d events)", path, len(claude.Hooks))}
+	return finding{verdict: pass, topic: "hooks", text: fmt.Sprintf("installed in %s (%d events)", path, len(claude.Hooks))}
 }
 
 func missingHooks(installed []string) []string {
@@ -381,16 +428,17 @@ func checkClaude(d deps, inst config.Install, userHome string) finding {
 	}
 	if inst.Path != "" {
 		if why := cantRun(inst.Path); why != "" {
-			return finding{warn, "claude", fmt.Sprintf("%s, so the daemon can't list your sessions; it is set in %s", why, setIn(inst.PathFrom, "claude"))}
+			return finding{verdict: warn, topic: "claude", text: fmt.Sprintf("%s, so the daemon can't list your sessions; it is set in %s", why, setIn(inst.PathFrom, "claude"))}
 		}
-		return finding{pass, "claude", fmt.Sprintf("%s (%s)%s", inst.Path, inst.PathFrom, elsewhere)}
+		return finding{verdict: pass, topic: "claude", text: fmt.Sprintf("%s (%s)%s", inst.Path, inst.PathFrom, elsewhere)}
 	}
 	path, err := d.lookPath(inst.Command)
 	if err != nil {
-		return finding{fail, "claude", "claude isn't on your PATH, so the daemon can't list your sessions; set ATTN_CLAUDE_BIN to its path, " +
+		return finding{verdict: warn, topic: "claude", text: "claude isn't on your PATH, so the daemon can't list your sessions; set ATTN_CLAUDE_BIN to its path, " +
 			"or give it in config.yaml (harnesses: claude: path:)"}
+
 	}
-	return finding{pass, "claude", fmt.Sprintf("%s (%s)%s", path, inst.PathFrom, elsewhere)}
+	return finding{verdict: pass, topic: "claude", text: fmt.Sprintf("%s (%s)%s", path, inst.PathFrom, elsewhere)}
 }
 
 // checkOpenCode reports which opencode attn reads the version of and from
@@ -403,13 +451,14 @@ func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome s
 	if path == "" {
 		found, err := d.lookPath(inst.Command)
 		if err != nil {
-			return finding{warn, "opencode", "opencode isn't on your PATH, so attn can't tell which version is installed; " +
+			return finding{verdict: warn, topic: "opencode", text: "opencode isn't on your PATH, so attn can't tell which version is installed; " +
 				"set ATTN_OPENCODE_BIN to its path, or give it in config.yaml (harnesses: opencode: path:)"}
+
 		}
 		path = found
 	}
 	if why := cantRun(path); why != "" {
-		return finding{warn, "opencode", fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, "opencode"))}
+		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, "opencode"))}
 	}
 	version := opencode.InstalledVersion(path)
 	text := fmt.Sprintf("%s (%s)", path, inst.PathFrom)
@@ -417,20 +466,20 @@ func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome s
 	case version == "":
 		text += ", its version unknown (attn reads Homebrew's)"
 	case !opencode.V2(version):
-		return finding{warn, "opencode", fmt.Sprintf("%s, OpenCode %s, isn't OpenCode 2, which attn supports alone: upgrade it", text, version)}
+		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s, OpenCode %s, isn't OpenCode 2, which attn supports alone: upgrade it", text, version)}
 	default:
 		text += ", OpenCode " + version
 	}
 	db := opencode.DatabasePath(d.getenv, userHome)
 	switch err := opencode.CheckDatabase(ctx, db); {
 	case errors.Is(err, opencode.ErrNoDatabase):
-		return finding{warn, "opencode", fmt.Sprintf("%s; no database at %s: OpenCode makes it as it first runs", text, db)}
+		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s; no database at %s: OpenCode makes it as it first runs", text, db)}
 	case errors.Is(err, opencode.ErrNotV2):
-		return finding{warn, "opencode", fmt.Sprintf("%s; %v (%s): OpenCode 2 migrates it as it first runs", text, err, db)}
+		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s; %v (%s): OpenCode 2 migrates it as it first runs", text, err, db)}
 	case err != nil:
-		return finding{warn, "opencode", fmt.Sprintf("%s; can't read its database: %v", text, err)}
+		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s; can't read its database: %v", text, err)}
 	}
-	return finding{pass, "opencode", fmt.Sprintf("%s; its database %s, OpenCode 2's", text, db)}
+	return finding{verdict: pass, topic: "opencode", text: fmt.Sprintf("%s; its database %s, OpenCode 2's", text, db)}
 }
 
 // checkPlugin checks that attn's plugin in OpenCode's config is the one this
@@ -444,22 +493,22 @@ func checkPlugin(d deps, userHome string, st model.Status, running bool) finding
 	onPath, _ := whichAttn(d)
 	attn, err := filepath.Abs(onPath.Path)
 	if err != nil || onPath.Path == "" {
-		return finding{warn, "plugin", "attn isn't on your PATH, so doctor can't tell whether attn's plugin in OpenCode is this attn's"}
+		return finding{verdict: warn, topic: "plugin", text: "attn isn't on your PATH, so doctor can't tell whether attn's plugin in OpenCode is this attn's"}
 	}
 	files, err := opencode.PluginFiles(attn)
 	if err != nil {
-		return finding{fail, "plugin", err.Error()}
+		return finding{verdict: fail, topic: "plugin", text: err.Error()}
 	}
 	inspected, err := opencode.InspectPlugin(ocConfig, files)
 	switch {
 	case err != nil:
-		return finding{fail, "plugin", err.Error()}
+		return finding{verdict: fail, topic: "plugin", text: err.Error()}
 	case inspected == opencode.PluginAbsent:
-		return finding{warn, "plugin", "not installed in " + dir + ", so attn shows no OpenCode agents: attn install hooks writes it"}
+		return finding{verdict: warn, topic: "plugin", text: "not installed in " + dir + ", so attn shows no OpenCode agents: attn install hooks writes it"}.fixedBy(putHooks)
 	case inspected == opencode.PluginForeign:
-		return finding{fail, "plugin", dir + " holds files attn didn't write, which it leaves as they are: move them, then attn install hooks"}
+		return finding{verdict: fail, topic: "plugin", text: dir + " holds files attn didn't write, which it leaves as they are: move them, then attn install hooks"}
 	case inspected == opencode.PluginOther:
-		return finding{warn, "plugin", "installed in " + dir + " by another attn: attn install hooks writes this one's"}
+		return finding{verdict: warn, topic: "plugin", text: "installed in " + dir + " by another attn: attn install hooks writes this one's"}.fixedBy(putHooks)
 	}
 	text := "installed in " + dir
 	r, observed := reportingOf(st, running)
@@ -468,17 +517,19 @@ func checkPlugin(d deps, userHome string, st model.Status, running bool) finding
 	}
 	tuis, err := d.openCodeTUIs()
 	if err != nil {
-		return finding{pass, "plugin", text}
+		return finding{verdict: pass, topic: "plugin", text: text}
 	}
 	if late := tuisBeforePlugin(tuis, ocConfig); len(late) > 0 {
-		return finding{warn, "plugin", fmt.Sprintf("%s; the OpenCode TUI on %s started before it was written, so it doesn't report: restart it",
+		return finding{verdict: warn, topic: "plugin", text: fmt.Sprintf("%s; the OpenCode TUI on %s started before it was written, so it doesn't report: restart it",
 			text, strings.Join(late, ", "))}
+
 	}
 	if r != nil && observed && r.TUIs < len(tuis) {
-		return finding{warn, "plugin", fmt.Sprintf("%s; %s, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin",
+		return finding{verdict: warn, topic: "plugin", text: fmt.Sprintf("%s; %s, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin",
 			text, plural(len(tuis)-r.TUIs, "OpenCode TUI running doesn't report: restart it", "OpenCode TUIs running don't report: restart them"))}
+
 	}
-	return finding{pass, "plugin", text}
+	return finding{verdict: pass, topic: "plugin", text: text}
 }
 
 // reportingOf is how many of OpenCode's processes report, per the running
@@ -540,21 +591,29 @@ func cantRun(path string) string {
 // checkHarnesses lists the harnesses attn runs with their versions, and
 // which is the default and where that came from. A daemon running other
 // than what a well-read config.yaml says is a warning: harness changes
-// apply at attn daemon restart, or, with the launchd agent loaded, at attn
-// daemon install, since an older plist may set ATTN_CLAUDE_BIN, which
+// apply at attn daemon restart, or, where it starts at login, at attn
+// daemon install, since an older agent may set ATTN_CLAUDE_BIN, which
 // overrides config.yaml at every restart.
 func checkHarnesses(ctx context.Context, d deps, h home.Home, userHome string, cfg config.Harnesses, read bool, st model.Status, running bool) finding {
-	from := "attn's"
-	if cfg.Default != "" {
-		from = "config.yaml"
+	def, from := cfg.Default, "config.yaml"
+	if def == "" {
+		def, from = model.DefaultHarnessOf(harnessIDs(cfg), func(id string) bool { return cfg.Finds(id, d.getenv, d.lookPath) }), "attn's"
 	}
 	reg := daemonHarnesses(cfg, d.getenv, h, userHome, slog.New(slog.DiscardHandler))
 	installs := cfg.Resolve(d.getenv, userHome)
 	parts := make([]string, 0, len(installs))
+	var absent, unseen []string // unseen: found here, and not by the daemon
 	for _, inst := range installs {
 		hh, ok := reg.Get(inst.ID)
 		if !ok {
 			continue
+		}
+		if !cfg.Finds(inst.ID, d.getenv, d.lookPath) {
+			absent = append(absent, hh.Name())
+			continue
+		}
+		if i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == inst.ID && hs.Missing }); running && i >= 0 {
+			unseen = append(unseen, inst.Command)
 		}
 		version, found := installedVersion(d, hh, inst)
 		name := strings.TrimSpace(hh.Name() + " " + version)
@@ -562,24 +621,38 @@ func checkHarnesses(ctx context.Context, d deps, h home.Home, userHome string, c
 			name += ", its version unknown: agy --version took too long or failed"
 		}
 		part := inst.ID + " (" + name + ")"
-		if inst.ID == cfg.TheDefault() {
+		if inst.ID == def {
 			part += ", the default (" + from + ")"
 		}
 		parts = append(parts, part)
 	}
+	if len(parts) == 0 {
+		return finding{verdict: fail, topic: "harnesses", text: noneFound(cfg)}
+	}
+	if len(absent) > 0 {
+		parts = append(parts, "not found: "+strings.Join(absent, ", "))
+	}
 	text := strings.Join(parts, "; ")
 	if !running || !read || len(st.Harnesses) == 0 {
-		return finding{pass, "harnesses", text}
+		return finding{verdict: pass, topic: "harnesses", text: text}
+	}
+	takes := func() string {
+		if loaded, err := d.atLogin(ctx, h); err == nil && loaded {
+			return "attn daemon install"
+		}
+		return "attn daemon restart"
 	}
 	if differs := daemonDiffers(cfg, installs, st.Harnesses); len(differs) > 0 {
-		takes := "attn daemon restart"
-		if loaded, err := d.launchdLoaded(ctx, h); err == nil && loaded {
-			takes = "attn daemon install"
-		}
-		return finding{warn, "harnesses", fmt.Sprintf("%s; the daemon runs %s, not as config.yaml says: %s takes it",
-			text, strings.Join(differs, ", "), takes)}
+		return finding{verdict: warn, topic: "harnesses", text: fmt.Sprintf("%s; the daemon runs %s, not as config.yaml says: %s takes it",
+			text, strings.Join(differs, ", "), takes())}.fixedBy(takes())
+
 	}
-	return finding{pass, "harnesses", text}
+	if len(unseen) > 0 {
+		return finding{verdict: warn, topic: "harnesses", text: fmt.Sprintf("%s; the daemon's PATH doesn't have %s, which yours does: %s gives it yours",
+			text, strings.Join(unseen, ", "), takes())}.fixedBy(takes())
+
+	}
+	return finding{verdict: pass, topic: "harnesses", text: text}
 }
 
 // installedVersion is the version of harness h's install at inst, "" when
@@ -605,8 +678,18 @@ func installedVersion(d deps, h harness.Harness, inst config.Install) (version s
 // path it doesn't run.
 func daemonDiffers(cfg config.Harnesses, installs []config.Install, running []model.HarnessStatus) []string {
 	var differs []string
+	def := cfg.Default
+	if def == "" { // as the daemon finds them: its PATH may not be this one
+		ids := make([]string, len(running))
+		for i, hs := range running {
+			ids[i] = hs.ID
+		}
+		def = model.DefaultHarnessOf(ids, func(id string) bool {
+			return slices.ContainsFunc(running, func(hs model.HarnessStatus) bool { return hs.ID == id && !hs.Missing })
+		})
+	}
 	for _, hs := range running {
-		if hs.Default && hs.ID != cfg.TheDefault() {
+		if hs.Default && hs.ID != def {
 			differs = append(differs, hs.ID+" as the default")
 		}
 	}
@@ -635,13 +718,35 @@ func checkDaemon(h home.Home, st model.Status, running bool) finding {
 		if info, err := os.Stat(h.HookSpool()); err == nil && info.Size() > 0 {
 			text += fmt.Sprintf(", and reads the %s of hook events waiting in %s", formatBytes(info.Size()), h.HookSpool())
 		}
-		return finding{warn, "daemon", text}
+		return finding{verdict: warn, topic: "daemon", text: text}.fixedBy("attn daemon restart")
+	}
+	if why := st.Daemon.UpgradeRefused; why != "" {
+		return finding{verdict: warn, topic: "daemon", text: fmt.Sprintf("pid %d, attn %s, goes on as it is: the attn now at %s can't take its place: %s", st.Daemon.PID, st.Daemon.Version, st.Daemon.Executable.Path, why)}
 	}
 	v := pass
 	if st.Trust.Level != model.TrustOK {
 		v = warn
 	}
-	return finding{v, "daemon", fmt.Sprintf("pid %d, attn %s: %s", st.Daemon.PID, st.Daemon.Version, st.Trust.Summary)}
+	return finding{verdict: v, topic: "daemon", text: fmt.Sprintf("pid %d, attn %s: %s", st.Daemon.PID, st.Daemon.Version, st.Trust.Summary)}
+}
+
+// checkLogin says whether attn starts at login; nothing where nothing here
+// could start it.
+func checkLogin(ctx context.Context, d deps, h home.Home) finding {
+	on, err := d.atLogin(ctx, h)
+	switch {
+	case errors.Is(err, loginitem.ErrNoSession):
+		return finding{}
+	case err != nil:
+		return finding{verdict: warn, topic: "login", text: "can't tell whether attn starts at login: " + err.Error()}
+	case !on:
+		return finding{verdict: pass, topic: "login", text: "attn doesn't start at login; any attn command starts it, and attn daemon install has " + keeper() + " do so"}
+	}
+	text := "attn starts at login, through " + keeper()
+	if on, user := d.lingering(h); !on && user != "" {
+		text += ", and stops as you sign out: lingering is off for " + user
+	}
+	return finding{verdict: pass, topic: "login", text: text}
 }
 
 // checkClients lists clients of another build than the daemon's heard
@@ -655,7 +760,7 @@ func checkClients(st model.Status, running bool, now time.Time) finding {
 	for _, c := range st.Clients {
 		lines = append(lines, clientLine(c, now))
 	}
-	return finding{warn, "clients", strings.Join(lines, "; ")}
+	return finding{verdict: warn, topic: "clients", text: strings.Join(lines, "; ")}
 }
 
 // checkKeys reports how config.yaml reads, as attn keys check found it. A
@@ -664,12 +769,13 @@ func checkClients(st model.Status, running bool, now time.Time) finding {
 func checkKeys(h home.Home, exists bool, s config.Settings, problems []model.ConfigProblem) finding {
 	switch {
 	case !exists:
-		return finding{pass, "keys", "attn's defaults; " + h.Config() + " changes them (attn keys lists them)"}
+		return finding{verdict: pass, topic: "keys", text: "attn's defaults; " + h.Config() + " changes them (attn keys lists them)"}
 	case len(problems) > 0:
-		return finding{warn, "keys", fmt.Sprintf("%s: %s; until it's fixed, attn keeps the keys and settings it last read well (attn keys check lists every problem)",
+		return finding{verdict: warn, topic: "keys", text: fmt.Sprintf("%s: %s; until it's fixed, attn keeps the keys and settings it last read well (attn keys check lists every problem)",
 			h.Config(), problems[0])}
+
 	}
-	return finding{pass, "keys", h.Config() + ": " + yoursWords(s.Bindings)}
+	return finding{verdict: pass, topic: "keys", text: h.Config() + ": " + yoursWords(s.Bindings)}
 }
 
 // checkHookEvents says how hook events are reaching the running daemon,
@@ -680,18 +786,19 @@ func checkHookEvents(st model.Status, running bool, now time.Time) finding {
 	case !running || !hk.Installed:
 		return finding{}
 	case hk.Quiet > 0:
-		return finding{fail, "events", fmt.Sprintf("the hooks of %s went quiet: a turn began that no hook reported, so they show as unknown. "+
+		return finding{verdict: fail, topic: "events", text: fmt.Sprintf("the hooks of %s went quiet: a turn began that no hook reported, so they show as unknown. "+
 			"Check that attn is on the PATH their sessions were started with, and that their projects' settings don't turn hooks off "+
 			"(disableAllHooks), which doctor can't see", count(hk.Quiet, "agent"))}
+
 	case hk.Events == 0:
-		return finding{warn, "events", "none heard since the daemon started; they come as sessions start and end turns"}
+		return finding{verdict: warn, topic: "events", text: "none heard since the daemon started; they come as sessions start and end turns"}
 	}
 	text := fmt.Sprintf("last heard %s ago; %d since the daemon started, %d of them from the spool",
 		model.FormatSince(now.Sub(hk.LastEventAt)), hk.Events, hk.FromSpool)
 	if hk.Unreadable > 0 {
-		return finding{warn, "events", text + ", and " + count(hk.Unreadable, "spooled line") + " unreadable"}
+		return finding{verdict: warn, topic: "events", text: text + ", and " + count(hk.Unreadable, "spooled line") + " unreadable"}
 	}
-	return finding{pass, "events", text}
+	return finding{verdict: pass, topic: "events", text: text}
 }
 
 // findingOf is f, as a doctor of another kind says it, as attn doctor
@@ -704,7 +811,7 @@ func findingOf(f model.Finding) finding {
 	case model.VerdictFail:
 		v = fail
 	}
-	return finding{v, f.Topic, f.Text}
+	return finding{verdict: v, topic: f.Topic, text: f.Text}
 }
 
 // claudeFound is the claude checkClaude finds and can run, "" for none.
@@ -732,13 +839,13 @@ func checkSignIn(ctx context.Context, d deps, path, dir string) finding {
 	auth, err := askSignIn(ctx, d, claude.Kind, path, dir)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return finding{warn, "signin", "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
+		return finding{verdict: warn, topic: "signin", text: "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
 	case err != nil:
-		return finding{warn, "signin", "can't tell: " + harness.WhyUnknown(err)}
+		return finding{verdict: warn, topic: "signin", text: "can't tell: " + harness.WhyUnknown(err)}
 	case !auth.SignedIn:
-		return finding{fail, "signin", "not signed in: " + model.HarnessFactsOf(claude.ID).SignIn + " signs it in"}
+		return finding{verdict: fail, topic: "signin", text: "not signed in: " + model.HarnessFactsOf(claude.ID).SignIn + " signs it in"}.fixedByYou(signInCommand(claude.ID))
 	}
-	return finding{pass, "signin", signedInWords(auth)}
+	return finding{verdict: pass, topic: "signin", text: signedInWords(auth)}
 }
 
 // askSignIn asks the k at path whether it is signed in on this Mac, within
@@ -769,17 +876,17 @@ func checkChief(ctx context.Context, c *client.Client, running bool) (desk, erra
 	case hostsNoChief(err):
 		return finding{}, finding{}
 	case err != nil:
-		return finding{warn, "chief", "the daemon didn't say: " + err.Error()}, finding{}
+		return finding{verdict: warn, topic: "chief", text: "the daemon didn't say: " + err.Error()}, finding{}
 	case ch.Off:
 		// The daemon's errands say why they are off only once their loop has
 		// looked, so until then they would say on.
-		return chiefFinding(ch), finding{pass, "errands", "off, since the chief is"}
+		return chiefFinding(ch), finding{verdict: pass, topic: "errands", text: "off, since the chief is"}
 	}
 	e, err := c.ChiefErrands(ctx, "", 1)
 	switch {
 	case hostsNoChief(err):
 	case err != nil:
-		errands = finding{warn, "errands", "the daemon didn't say: " + err.Error()}
+		errands = finding{verdict: warn, topic: "errands", text: "the daemon didn't say: " + err.Error()}
 	default:
 		errands = errandsFinding(ch, e)
 	}
@@ -798,9 +905,9 @@ func hostsNoChief(err error) bool {
 func chiefFinding(ch model.Chief) finding {
 	switch {
 	case ch.Off:
-		return finding{pass, "chief", "off: config.yaml says chief: off"}
+		return finding{verdict: pass, topic: "chief", text: "off: config.yaml says chief: off"}
 	case ch.CantStart != "":
-		return finding{warn, "chief", "can't start: " + ch.CantStart}
+		return finding{verdict: warn, topic: "chief", text: "can't start: " + ch.CantStart}
 	}
 	words := []string{"not running; attn chief starts it, on " + ch.Harness}
 	if ch.Running {
@@ -812,7 +919,7 @@ func chiefFinding(ch model.Chief) finding {
 			words = append(words, "memory's errands: "+m.Waits)
 		}
 	}
-	return finding{pass, "chief", strings.Join(words, "; ")}
+	return finding{verdict: pass, topic: "chief", text: strings.Join(words, "; ")}
 }
 
 // shiftWords says when the running desk next changes shift: under way, due
@@ -847,15 +954,15 @@ func errandsFinding(ch model.Chief, e model.Errands) finding {
 	}
 	switch {
 	case e.Off != "" && ch.Running:
-		return finding{warn, "errands", "off: " + e.Off}
+		return finding{verdict: warn, topic: "errands", text: "off: " + e.Off}
 	case e.Off != "":
-		return finding{pass, "errands", "off: " + e.Off}
+		return finding{verdict: pass, topic: "errands", text: "off: " + e.Off}
 	case e.Paused != "":
-		return finding{warn, "errands", "paused: " + e.Paused + "; " + today}
+		return finding{verdict: warn, topic: "errands", text: "paused: " + e.Paused + "; " + today}
 	case e.Refused != "":
-		return finding{warn, "errands", "the last one was refused: " + e.Refused + "; the next one due tries again; " + today}
+		return finding{verdict: warn, topic: "errands", text: "the last one was refused: " + e.Refused + "; the next one due tries again; " + today}
 	}
-	return finding{pass, "errands", "on: " + today}
+	return finding{verdict: pass, topic: "errands", text: "on: " + today}
 }
 
 // Bounds on the hosts line, which fits the daemon's cut of a finding
@@ -878,7 +985,7 @@ func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	}
 	held, err := c.Hosts(ctx)
 	if err != nil {
-		return []finding{{warn, "hosts", "the daemon didn't say: " + err.Error()}}
+		return []finding{{verdict: warn, topic: "hosts", text: "the daemon didn't say: " + err.Error()}}
 	}
 	var up []string
 	var down []model.Host
@@ -891,7 +998,7 @@ func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 			for _, hh := range h.Harnesses {
 				if known, _ := config.HarnessOf(hh.ID); !known.Always {
 					f := h.HarnessFinding(hh)
-					optional = append(optional, finding{verdictOf[f.Verdict], f.Topic, h.Name + ": " + f.Text})
+					optional = append(optional, finding{verdict: verdictOf[f.Verdict], topic: f.Topic, text: h.Name + ": " + f.Text})
 				}
 			}
 		default:
@@ -900,11 +1007,11 @@ func checkHosts(ctx context.Context, c *client.Client, running bool) []finding {
 	}
 	switch {
 	case len(down) > 0:
-		return append([]finding{{warn, "hosts", hostsDown(down)}}, optional...)
+		return append([]finding{{verdict: warn, topic: "hosts", text: hostsDown(down)}}, optional...)
 	case len(up) == 0:
 		return nil
 	}
-	return append([]finding{{pass, "hosts", strings.Join(up, "; ")}}, optional...)
+	return append([]finding{{verdict: pass, topic: "hosts", text: strings.Join(up, "; ")}}, optional...)
 }
 
 // hostsDown names the hosts down, up to maxHostsNamed, each with its state

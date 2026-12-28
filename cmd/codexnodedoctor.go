@@ -60,14 +60,14 @@ func (l hostLook) codexFinding() finding {
 	where := c.path
 	switch {
 	case c.path == "":
-		return finding{pass, codex.ID, "not on the login PATH: " + model.HarnessSite(codex.ID) + " says how to install it, for its agents here"}
+		return finding{verdict: pass, topic: codex.ID, text: "not on the login PATH: " + model.HarnessSite(codex.ID) + " says how to install it, for its agents here"}
 	case !c.installed:
-		return finding{pass, codex.ID, "at " + c.path + "; attn runs its agents only on a host it installed itself on, as attn host add does"}
+		return finding{verdict: pass, topic: codex.ID, text: "at " + c.path + "; attn runs its agents only on a host it installed itself on, as attn host add does"}
 	case c.version != "":
 		where = "codex " + c.version + " at " + c.path
 	}
 	if c.noHome != "" {
-		return finding{warn, codex.ID, where + "; " + c.noHome}
+		return finding{verdict: warn, topic: codex.ID, text: where + "; " + c.noHome}
 	}
 	v, auth := pass, ""
 	switch {
@@ -93,7 +93,7 @@ func (l hostLook) codexFinding() finding {
 	default:
 		v, hooks = max(v, warn), "it lists none of attn's hooks, which are in it: its config, or your organization's, turns such hooks off"
 	}
-	return finding{v, codex.ID, where + "; " + auth + "; " + hooks}
+	return finding{verdict: v, topic: codex.ID, text: where + "; " + auth + "; " + hooks}
 }
 
 // runsBesideCodex reports whether an agent of Claude's or OpenCode's can start

@@ -2,6 +2,7 @@ package executable
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -60,6 +61,46 @@ func TestTemporaryDir(t *testing.T) {
 	for _, tt := range tests {
 		if got := TemporaryDir(tt.path); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// The path attn was started by is kept, a link among them; a first word that
+// leads to another file is no path of attn's.
+func TestAsStarted(t *testing.T) {
+	dir := t.TempDir()
+	file, link, other := filepath.Join(dir, "1.0", "attn"), filepath.Join(dir, "attn"), filepath.Join(dir, "other")
+	if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{file, other} {
+		if err := os.WriteFile(path, []byte("attn"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	onPath := func(attn string) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if name == "attn" {
+				name = attn
+			}
+			if name == "" {
+				return "", exec.ErrNotFound
+			}
+			return name, nil
+		}
+	}
+	for _, tt := range []struct{ name, arg0, attn, want string }{
+		{"by its link", link, "", link},
+		{"by its name on PATH", "attn", link, link},
+		{"under another name", "a login shell's -attn", link, link},
+		{"by a word that leads elsewhere", other, "", file},
+		{"with nothing that leads to it", "gone", "", file},
+	} {
+		if got := asStarted(file, tt.arg0, onPath(tt.attn)); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
 		}
 	}
 }

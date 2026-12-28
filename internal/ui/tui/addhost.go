@@ -172,7 +172,7 @@ func (m Model) nameWhy(name string) string {
 	case name == "":
 		return ""
 	case name == model.HostLocal:
-		return "local is this Mac"
+		return "local is this machine"
 	case strings.HasPrefix(name, "-"):
 		return "a name doesn't begin with -" // the command would read it as a flag
 	case !config.ValidHostName(name):

@@ -108,13 +108,15 @@ func newRootCmd(d deps) *cobra.Command {
 	var (
 		snapshot, snapshotAgent, snapshotTab string
 		snapshotArchived                     bool
+		at                                   tui.Place
 	)
 	root := &cobra.Command{
 		Use:   "attn",
 		Short: "A control plane for your coding agents",
-		Long: `attn shows every Claude agent on this Mac on one board: which need you, and
-for how long. With no arguments it opens the board; it starts the attn
-daemon if none is running.`,
+		Long: `attn shows every coding agent you run on one board: which need you, and for
+how long. With no arguments it opens the board, starting the attn daemon if
+none is running. attn setup connects it to your coding agents, and attn docs
+says how the rest works.`,
 		Version:       fmt.Sprintf("%s (commit %s, built %s)", version.Version, version.Commit, version.Date),
 		Args:          cobra.NoArgs,
 		SilenceErrors: true, // run prints the error, so it appears once
@@ -123,7 +125,7 @@ daemon if none is running.`,
 			if snapshot != "" {
 				return printSnapshot(cmd.Context(), d, snapshot, snapshotAgent, snapshotTab, snapshotArchived)
 			}
-			return openBoard(cmd.Context(), d)
+			return openBoard(cmd.Context(), d, false, at)
 		},
 	}
 	root.SetVersionTemplate("attn {{.Version}}\n")
@@ -132,20 +134,33 @@ daemon if none is running.`,
 	root.Flags().StringVar(&snapshotAgent, "snapshot-agent", "", "with --snapshot, render this agent's view instead")
 	root.Flags().BoolVar(&snapshotArchived, "snapshot-archived", false, "with --snapshot, render the Archived view instead")
 	root.Flags().StringVar(&snapshotTab, "snapshot-tab", "", "with --snapshot-agent, render this tab of its view: transcript, conversations, events or background")
+	root.Flags().StringVar(&at.View, atView, "", "open the board in this view")
+	root.Flags().StringVar(&at.Agent, atAgent, "", "open the board on this agent")
+	// What a board that opens itself again after an upgrade says to the next.
+	root.Flags().Lookup(atView).Hidden = true
+	root.Flags().Lookup(atAgent).Hidden = true
 	// Debugging aids for checking the board without a terminal.
 	root.Flags().Lookup("snapshot").Hidden = true
 	root.Flags().Lookup("snapshot-agent").Hidden = true
 	root.Flags().Lookup("snapshot-archived").Hidden = true
 	root.Flags().Lookup("snapshot-tab").Hidden = true
 	root.AddCommand(newDaemonCmd(d), newAgentsCmd(d), newAgentCmd(d), newSearchCmd(d), newNewCmd(d), newAttachCmd(d), newShellCmd(d), newReplyCmd(d), newStatusCmd(d), newUsageCmd(d),
-		newHookCmd(d), newExecRunCmd(d), newInstallCmd(d), newUninstallCmd(d), newDoctorCmd(d), newKeysCmd(d), newMCPCmd(d), newChiefCmd(d),
+		newHookCmd(d), newExecRunCmd(d), newSetupCmd(d), newInstallCmd(d), newUninstallCmd(d), newUpgradeCmd(d), newDoctorCmd(d), newDocsCmd(d), newKeysCmd(d), newMCPCmd(d), newChiefCmd(d),
 		newNodeCmd(d), newHostCmd(d))
 	return root
 }
 
-// openBoard runs the board in this terminal. Opening it may replace the
-// daemon (see connect); once open, it never starts or stops one.
-func openBoard(ctx context.Context, d deps) error {
+// atView and atAgent are the flags of a board that opens itself again: where the
+// one before it stood.
+const (
+	atView  = "at-view"
+	atAgent = "at-agent"
+)
+
+// openBoard runs the board in this terminal, standing at at. Opening it may replace the
+// daemon (see connect); once open, it never starts or stops one but as you
+// have setup start it at login. setUp opens it on setup's panel.
+func openBoard(ctx context.Context, d deps, setUp bool, at tui.Place) error {
 	if !d.isTerminal() {
 		return errors.New("the board needs a terminal; use attn agents")
 	}
@@ -162,7 +177,17 @@ func openBoard(ctx context.Context, d deps) error {
 		return err
 	}
 	here, focus := d.boardHere(h, self.Path)
-	return d.runTUI(ctx, c, outdated, here, focus, d.attnRunner(self, selfErr))
+	err = d.runTUI(ctx, c, tui.Options{Outdated: outdated, Here: here, Focus: focus, Attn: d.attnRunner(self, selfErr), Setup: boardSetup{d}, SetUp: setUp, Reopens: selfErr == nil, At: at})
+	again, ok := errors.AsType[*tui.ReopenError](err)
+	if !ok {
+		return err
+	}
+	// This process becomes the new attn, so the shell that waits for it does on.
+	argv := []string{self.Path, "--" + atView + "=" + again.View, "--" + atAgent + "=" + again.Agent}
+	if err := d.exec(self.Path, argv, d.environ()); err != nil {
+		return fmt.Errorf("attn was upgraded, and its board couldn't open again: %w", err)
+	}
+	return nil
 }
 
 // attnRunner starts the attn commands the board runs, each its child, by the

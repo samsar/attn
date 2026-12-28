@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/procutil"
 )
 
@@ -60,7 +61,7 @@ func newAgent(t *testing.T, f *fakeLaunchctl) *Agent {
 
 var spec = Spec{
 	Program: "/opt/homebrew/bin/attn", Home: "/Users/test/.attn", Log: "/Users/test/.attn/logs/daemon.log",
-	Harness: "/Users/test/.local/bin/claude", Env: []Var{{"ATTN_CLAUDE_BIN", "/Users/test/.local/bin/claude"}},
+	Dirs: []string{"/Users/test/.local/bin", "/opt/homebrew/bin"}, Env: []Var{{Name: "ATTN_CLAUDE_BIN", Value: "/Users/test/.local/bin/claude"}},
 }
 
 func TestRender(t *testing.T) {
@@ -84,7 +85,7 @@ func TestRender(t *testing.T) {
 
 	// Strings are escaped as XML, and each variable is carried, in order.
 	odd := spec
-	odd.Home, odd.Env = "/Users/test/a<b>&c", []Var{{"CLAUDE_CONFIG_DIR", "/Users/test/.claude-work"}, {"XDG_CONFIG_HOME", "/Users/test/x&y"}}
+	odd.Home, odd.Env = "/Users/test/a<b>&c", []Var{{Name: "CLAUDE_CONFIG_DIR", Value: "/Users/test/.claude-work"}, {Name: "XDG_CONFIG_HOME", Value: "/Users/test/x&y"}}
 	got, err = Render(BaseLabel, odd)
 	if err != nil {
 		t.Fatal(err)
@@ -93,14 +94,14 @@ func TestRender(t *testing.T) {
 		t.Errorf("plist:\n%s", s)
 	}
 
-	// With no variables, the harness's folder is still first on PATH.
+	// With no variables, the harnesses' folders are still first on PATH.
 	named := spec
 	named.Env = nil
 	got, err = Render(BaseLabel, named)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(got); strings.Contains(s, "ATTN_CLAUDE_BIN") || !strings.Contains(s, "<key>PATH</key>\n\t\t<string>"+filepath.Dir(spec.Harness)+":") {
+	if s := string(got); strings.Contains(s, "ATTN_CLAUDE_BIN") || !strings.Contains(s, "<key>PATH</key>\n\t\t<string>"+"/Users/test/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:") {
 		t.Errorf("plist without variables:\n%s", s)
 	}
 }
@@ -219,9 +220,9 @@ func TestInstallRefusals(t *testing.T) {
 		t.Errorf("without a GUI session: %v", err)
 	}
 	relative := spec
-	relative.Harness = "claude"
-	if err := newAgent(t, &fakeLaunchctl{}).Install(t.Context(), relative); err == nil || !strings.Contains(err.Error(), "claude's absolute path") {
-		t.Errorf("a relative claude: %v", err)
+	relative.Dirs = []string{"bin"}
+	if err := newAgent(t, &fakeLaunchctl{}).Install(t.Context(), relative); err == nil || !strings.Contains(err.Error(), `can't hold "bin"`) {
+		t.Errorf("a relative folder: %v", err)
 	}
 	f = &fakeLaunchctl{fail: "bootstrap"}
 	a = newAgent(t, f)
@@ -252,6 +253,24 @@ func TestStatus(t *testing.T) {
 		if err != nil || got != tt.want {
 			t.Errorf("%s: %+v, %v; want %+v", tt.name, got, err, tt.want)
 		}
+	}
+	// Another home folder's agent has the default home's label too: not this one's.
+	theirs := &fakeLaunchctl{loaded: true, printed: "x = {\n\tpath = /Users/other/Library/LaunchAgents/" + BaseLabel + ".plist\n\tpid = 4242\n}\n"}
+	other := newAgent(t, theirs)
+	if _, err := other.Status(t.Context()); !errors.Is(err, loginitem.ErrNoSession) {
+		t.Errorf("another home folder's agent: %v", err)
+	}
+	if removed, err := other.Uninstall(t.Context()); removed || !errors.Is(err, loginitem.ErrNoSession) {
+		t.Errorf("uninstall of another's: %v, %v", removed, err)
+	}
+	if slices.ContainsFunc(theirs.calls, func(c string) bool { return !strings.HasPrefix(c, "print ") }) {
+		t.Errorf("it touched another's: %q", theirs.calls)
+	}
+	mine := &fakeLaunchctl{loaded: true}
+	a := newAgent(t, mine)
+	mine.printed = "x = {\n\tpath = " + a.Path() + "\n\tpid = 4242\n}\n"
+	if got, err := a.Status(t.Context()); err != nil || got.PID != 4242 {
+		t.Errorf("its own: %+v, %v", got, err)
 	}
 	bad := &fakeLaunchctl{loaded: true, printed: "x = {\n\tpid = many\n}\n"}
 	if _, err := newAgent(t, bad).Status(t.Context()); err == nil || !strings.Contains(err.Error(), `pid "many"`) {

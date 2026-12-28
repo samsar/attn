@@ -1,6 +1,10 @@
 package opencode
 
-import "github.com/samsar/attn/internal/harness"
+import (
+	"fmt"
+
+	"github.com/samsar/attn/internal/harness"
+)
 
 // pluginHooks puts attn's plugin in OpenCode's config folder.
 type pluginHooks struct{}
@@ -19,6 +23,13 @@ func (pluginHooks) Put(s harness.Site) (harness.Edit, error) {
 	files, err := PluginFiles(s.Attn)
 	if err != nil {
 		return harness.Edit{}, err
+	}
+	if s.Dry {
+		state, err := InspectPlugin(s.In, files)
+		if err == nil && state == PluginForeign {
+			err = fmt.Errorf("%s %w: attn leaves it as it is", PluginDir(s.In), ErrNotAttns)
+		}
+		return harness.Edit{Changed: err == nil && state != PluginCurrent}, err
 	}
 	changed, err := InstallPlugin(s.In, files)
 	switch {

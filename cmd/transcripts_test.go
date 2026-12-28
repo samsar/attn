@@ -73,9 +73,9 @@ func TestTranscriptsFindings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			st := usual
 			tt.edit(&st)
-			want := []finding{{tt.v, "transcripts", tt.text}}
+			want := []finding{{verdict: tt.v, topic: "transcripts", text: tt.text}}
 			if tt.tip {
-				want = append(want, finding{pass, "transcripts", longer})
+				want = append(want, finding{verdict: pass, topic: "transcripts", text: longer})
 			}
 			if got := transcriptsFindings(st, "~/.claude/settings.json", at.Add(2*time.Hour), tt.up); !slices.Equal(got, want) {
 				t.Errorf("got\n %+v\nwant\n %+v", got, want)

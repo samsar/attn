@@ -54,7 +54,7 @@ func TestCodexOfTheLoginShell(t *testing.T) {
 	mac := newWorld(t)
 	mac.a.cfg.Env = []string{"PATH=/usr/bin"}
 	if mac.a.Login([]string{"PATH=" + first}); mac.a.Path() != "/opt/codex" || !slices.Equal(mac.a.env(), []string{"PATH=/usr/bin"}) {
-		t.Errorf("on this Mac: %q in %q", mac.a.Path(), mac.a.env())
+		t.Errorf("on this machine: %q in %q", mac.a.Path(), mac.a.env())
 	}
 }
 

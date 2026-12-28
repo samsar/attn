@@ -73,6 +73,7 @@ func (h Home) SpoolDir() string      { return filepath.Join(h.Path, "spool") }
 func (h Home) HookSpool() string     { return filepath.Join(h.SpoolDir(), "hooks.jsonl") }
 func (h Home) QueuedReplies() string { return filepath.Join(h.Path, "replies.json") }
 func (h Home) Hangups() string       { return filepath.Join(h.Path, "hangups.json") }
+func (h Home) Setup() string         { return filepath.Join(h.Path, "setup.json") }
 func (h Home) marker() string        { return filepath.Join(h.Path, markerName) }
 
 // Tmux is the directory of attn's own tmux server: its socket, its
@@ -147,6 +148,16 @@ func ValidateSocketPath(path string) error {
 
 type marker struct {
 	Format int `json:"format"`
+	// Asks marks a home made by an attn whose setup asks before attn changes or
+	// asks anything outside it.
+	Asks bool `json:"asks,omitempty"`
+}
+
+// Asks reports whether h was made by an attn that asks first (attn setup);
+// one made before works as it did.
+func (h Home) Asks() bool {
+	m, err := h.readMarker()
+	return err == nil && m.Asks
 }
 
 // Ensure makes h an attn home: it creates a missing directory (0700) with
@@ -255,7 +266,7 @@ func (h Home) claim(log *slog.Logger) error {
 // claimer's stays. Racers write the same bytes, so whose wins doesn't
 // matter.
 func (h Home) placeMarker(log *slog.Logger) error {
-	b, err := json.Marshal(marker{Format: markerFormat})
+	b, err := json.Marshal(marker{Format: markerFormat, Asks: true})
 	if err != nil {
 		return fmt.Errorf("encode attn home marker: %w", err)
 	}

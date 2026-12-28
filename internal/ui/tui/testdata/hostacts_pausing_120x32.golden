@@ -4,7 +4,7 @@
                                                                                                                         
  ╭─ hosts (10) ───────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │  NAME    STATE         AGENTS                    SYSTEM         LOCATION               STATUS                      │ 
- │  local   connected     10 (◆ 4  ● 2  ◌ 2  ‖ 2)   darwin/arm64   this Mac               ok                          │ 
+ │  local   connected     10 (◆ 4  ● 2  ◌ 2  ‖ 2)   darwin/arm64   this machine           ok                          │ 
  │  sb1     asleep 1h      0                        –              exe sb1-3fa9c2 (lon)   u resumes it                │ 
  │  sb2     stopped 1h     0                        –              exe sb2-3fa9c2 (lon)   u starts it                 │ 
  │  sb3     starting 1h    0                        –              exe sb3-3fa9c2 (lon)   attn dials it once it runs  │ 

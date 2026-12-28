@@ -795,7 +795,7 @@ func TestHostDestroy(t *testing.T) {
 		t.Errorf("one cut off, again: exit %d\n%s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	for _, verb := range []string{"destroy", "remove"} {
-		if code := c.run("host", verb, "local", "--yes"); code == 0 || c.restarts != 2 || c.stderr.String() != "attn: local is this Mac, which attn always holds\n" {
+		if code := c.run("host", verb, "local", "--yes"); code == 0 || c.restarts != 2 || c.stderr.String() != "attn: local is this machine, which attn always holds\n" {
 			t.Errorf("%s local: exit %d, %d restarts, %q", verb, code, c.restarts, c.stderr.String())
 		}
 	}

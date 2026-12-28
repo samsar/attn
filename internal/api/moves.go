@@ -157,6 +157,8 @@ func (s *Server) takeMoveSteps(ctx context.Context, g *errgroup.Group) {
 	env, envErr := s.recoveryEnv(ctx)
 	for _, step := range steps {
 		g.Go(func() error {
+			s.working.Add(1)
+			defer s.working.Add(-1)
 			s.moveStep(ctx, step, env, envErr)
 			s.hub.publish(s.opts.State.Seq())
 			return nil

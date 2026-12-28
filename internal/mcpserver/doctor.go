@@ -24,7 +24,7 @@ const maxDoctorAnswer = 12_000
 const doctorDescription = "What attn doctor finds, as the attn daemon ran it at most 10 s before: attn on PATH, Claude's hooks, the harnesses, claude and whether it is signed in, OpenCode and Codex where they are on, the daemon and the hook events reaching it, config.yaml, tmux and attn's tmux server, the chief of staff (running, off, or why it can't start, and its shift change), its errands (off, on or paused, and why) and each host, each finding with its verdict (pass, warn or fail), its topic and its words, which say how to fix what isn't right. With host, that host as attn holds it: its connection and why, its node's build and how it is kept, its tmux, each harness's version, sign-in and hooks, an upgrade, and the last gap in its log. Use it to say why something didn't happen or isn't working. It changes nothing."
 
 type doctorIn struct {
-	Host string `json:"host,omitempty" jsonschema:"a host's name in config.yaml, for that host as attn holds it; this Mac's findings unless given"`
+	Host string `json:"host,omitempty" jsonschema:"a host's name in config.yaml, for that host as attn holds it; this machine's findings unless given"`
 }
 
 func (doctorIn) constrain(s *jsonschema.Schema) {
@@ -58,7 +58,7 @@ var hostNotes = map[model.HostKind]string{
 	model.HostKindExec: "What the attn daemon holds of the host, asking it nothing. Its own checks (its login shell, tmux, Claude, OpenCode, Codex, Antigravity, git, disk) are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host %s runs none there.",
 }
 
-const hostNote = "What the attn daemon holds of the host, asking it nothing: attn doctor --host %s says how this Mac reaches it."
+const hostNote = "What the attn daemon holds of the host, asking it nothing: attn doctor --host %s says how this machine reaches it."
 
 func (t tools) doctor(ctx context.Context, in doctorIn) (string, doctorOut, error) {
 	held, err := t.r.Hosts(ctx)
@@ -136,7 +136,7 @@ func hostFindings(hosts []model.Host, name string) (doctorOut, error) {
 // noHost is the error for a host attn doesn't hold, naming those it does.
 func noHost(hosts []model.Host, name string) error {
 	if name == model.HostLocal {
-		return fmt.Errorf("%s is this Mac: doctor with no host gives its findings", model.HostLocal)
+		return fmt.Errorf("%s is this machine: doctor with no host gives its findings", model.HostLocal)
 	}
 	var names []string
 	for _, h := range hosts {

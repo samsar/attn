@@ -98,7 +98,7 @@ func (m Model) keySections() []keySection {
 		{name: keys.NextNeedsYou, does: "next that needs you"}, {name: keys.Details, does: "details →"},
 		{name: keys.Transcript, does: "its transcript →"},
 		{name: keys.Archived, does: "archived →"}, {name: keys.Search, does: "search as you type"},
-		{name: keys.New, does: "new agent"}, {name: keys.Chief, does: "chief of staff"}, {name: keys.Quit, does: "quit"},
+		{name: keys.New, does: "new agent"}, {name: keys.Chief, does: "chief of staff"}, {name: keys.Setup, does: "set up attn"}, {name: keys.Quit, does: "quit"},
 	}}
 	views := keySection{"OUTSIDE AN AGENT'S VIEW", []keyRow{
 		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewAgents, does: "every agent"}, {name: keys.ViewHosts, does: "the hosts"},

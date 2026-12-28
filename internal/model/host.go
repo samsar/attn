@@ -581,10 +581,10 @@ func (t HostTmux) Words() string {
 // says it: its connection, its node's build against this Mac's (version and
 // commit), how it is kept, and the last gap in its log.
 func (h Host) ReachFindings(version, commit string) []Finding {
-	reach := Finding{VerdictFail, "connection", fmt.Sprintf("%s %s%s: %s", h.Name, h.StateWords(), h.reachedBy(), h.Why)}
+	reach := Finding{Verdict: VerdictFail, Topic: "connection", Text: fmt.Sprintf("%s %s%s: %s", h.Name, h.StateWords(), h.reachedBy(), h.Why)}
 	switch h.State {
 	case HostConnected:
-		reach = Finding{VerdictPass, "connection", h.Name + " connected" + h.reachedBy()}
+		reach = Finding{Verdict: VerdictPass, Topic: "connection", Text: h.Name + " connected" + h.reachedBy()}
 	case HostConnecting, HostUpgrading:
 		reach.Verdict = VerdictWarn
 	case HostOffline, HostRefused:
@@ -593,16 +593,16 @@ func (h Host) ReachFindings(version, commit string) []Finding {
 	if n := h.Node; n != nil {
 		build := fmt.Sprintf("attn %s there, sha256 %.16s", n.Build(), n.Hash)
 		if n.Version == version && n.Commit == commit {
-			out = append(out, Finding{VerdictPass, "build", build + ", this Mac's build"})
+			out = append(out, Finding{Verdict: VerdictPass, Topic: "build", Text: build + ", this machine's build"})
 		} else {
-			out = append(out, Finding{VerdictWarn, "build", build + ", not this Mac's " + HostNode{Version: version, Commit: commit}.Build()})
+			out = append(out, Finding{Verdict: VerdictWarn, Topic: "build", Text: build + ", not this machine's " + HostNode{Version: version, Commit: commit}.Build()})
 		}
 	}
 	if h.Kept != nil {
-		out = append(out, Finding{VerdictPass, "kept", h.Kept.Words()})
+		out = append(out, Finding{Verdict: VerdictPass, Topic: "kept", Text: h.Kept.Words()})
 	}
 	if h.Gap != nil {
-		out = append(out, Finding{VerdictWarn, "gap", h.Gap.Words()})
+		out = append(out, Finding{Verdict: VerdictWarn, Topic: "gap", Text: h.Gap.Words()})
 	}
 	return out
 }
@@ -629,7 +629,7 @@ func (h Host) HarnessFinding(hh HostHarness) Finding {
 	default:
 		verdict = VerdictFail
 	}
-	return Finding{verdict, hh.ID, text}
+	return Finding{Verdict: verdict, Topic: hh.ID, Text: text}
 }
 
 // LeavesSignIn reports whether hh, a harness on h that isn't signed in, may be

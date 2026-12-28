@@ -139,7 +139,7 @@ func TestNewAgentHooksWaitForYou(t *testing.T) {
 		m = press(t, m, "tab")
 	}
 	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode || !strings.Contains(plain, says) {
-		t.Errorf("on this Mac, on %q:\n%s", m.picker.harness, plain)
+		t.Errorf("on this machine, on %q:\n%s", m.picker.harness, plain)
 	}
 }
 

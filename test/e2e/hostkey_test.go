@@ -40,7 +40,7 @@ func TestAHostKeyThatChanged(t *testing.T) {
 	now := s.rebuilt(t)
 	b := s.hostsBoard(t)
 	b.waitRow(t, "box", "offline", "host key changed")
-	b.send(t, "j") // from this Mac to box
+	b.send(t, "j") // from this machine to box
 	b.waitFor(t, "the status bar", showsAll("N replace its key"))
 	if h := hostNamed(t, s.bin, s.env, "box", model.HostOffline); !h.KeyChanged || h.NeedsLogin ||
 		h.Why != "needs you: box's host key has changed since ssh last saw it: attn host key box shows both, and asks" {

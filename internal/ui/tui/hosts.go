@@ -739,7 +739,7 @@ func systemOf(h model.Host) string {
 func locationOf(h model.Host) string {
 	switch {
 	case h.Kind == model.HostKindLocal:
-		return "this Mac"
+		return "this machine"
 	case h.Provider != "":
 		return h.Provider + " " + cmp.Or(h.Location, h.Machine)
 	case h.SSH != "":
@@ -984,7 +984,7 @@ func reachedWords(h model.Host) string {
 	var words []string
 	switch {
 	case h.Kind == model.HostKindLocal:
-		return "this Mac"
+		return "this machine"
 	case h.Provider != "":
 		words = append(words, h.MachineWords())
 	case h.SSH != "":
@@ -1039,9 +1039,9 @@ func (m Model) attnWords(h model.Host) string {
 	parts := []string{n.Build()}
 	if mac := m.hostsShown()[0].Node; mac != nil && mac.Version != "" {
 		if mac.Version == n.Version && mac.Commit == n.Commit {
-			parts = append(parts, "this Mac's build")
+			parts = append(parts, "this machine's build")
 		} else {
-			parts = append(parts, "not this Mac's "+mac.Build())
+			parts = append(parts, "not this machine's "+mac.Build())
 		}
 	}
 	return strings.Join(append(parts, "clock "+model.SkewWords(n.Skew())), " · ")

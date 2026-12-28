@@ -61,6 +61,11 @@ type Site struct {
 	// changes, the copy named by Now.
 	Backups string
 	Now     time.Time
+	// Without are the events a Put adds no hook for, as you took attn's out of
+	// them.
+	Without []string
+	// Dry has a Put write nothing: its Edit's Changed says whether it would.
+	Dry bool
 }
 
 // Edit is what a Put or a Take did.

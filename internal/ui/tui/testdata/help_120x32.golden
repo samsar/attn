@@ -16,14 +16,14 @@
  ▕▌   /       search as you type            t         timestamps                  2 l        Transcript               ▏ 
   ▌   N       new agent                     g home    first                       3          Conversations              
   ▌   ~ `     chief of staff                G end     last, following             4          Events                     
- ▕▌   q       quit                                                                5          Background                 
- ▕▌                                       IN THE ARCHIVED VIEW                                                          
- ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         /         search as you type        ANYWHERE                                
-  ▌   ⏎       open here, zoom, go to ↗      ctrl+f ⇟  page down                   ?          these keys                 
-  ▌   o       open in a tab ↗               ctrl+b ⇞  page up                     : ctrl+k   the command palette        
- ▕▌   b       open beside the board ↗       u         bring it back               ctrl+z     show less                  
- ▕▌   s       shell beside the board ↗      d         details →                   esc        back ←, always             
- ▕▌   p       park                          t         its transcript →            ctrl+c     quit, always               
+ ▕▌   S       set up attn                                                         5          Background                 
+ ▕▌   q       quit                        IN THE ARCHIVED VIEW                                                          
+ ▕▌                                         /         search as you type        ANYWHERE                                
+  ▌ ON THE AGENT, IN ALL FOUR VIEWS         ctrl+f ⇟  page down                   ?          these keys                 
+  ▌   ⏎       open here, zoom, go to ↗      ctrl+b ⇞  page up                     : ctrl+k   the command palette        
+ ▕▌   o       open in a tab ↗               u         bring it back               ctrl+z     show less                  
+ ▕▌   b       open beside the board ↗       d         details →                   esc        back ←, always             
+ ▕▌   s       shell beside the board ↗      t         its transcript →            ctrl+c     quit, always               
   ▌ ▼ 15 more lines                                                                                                     
   ▌                                                                                                                     
   ▌ Column left · on the board · default                                                                                

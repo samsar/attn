@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +33,7 @@ func TestParseHarnesses(t *testing.T) {
 			want: Harnesses{Set: map[string]HarnessSetting{"claude": {Path: "/usr/local/bin/claude"}}}},
 
 		{name: "opencode on", file: "harnesses:\n  opencode:\n    enabled: true\n", want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}},
-		{name: "opencode off", file: "harnesses:\n  opencode:\n    enabled: false\n"},
+		{name: "opencode off", file: "harnesses:\n  opencode:\n    enabled: false\n", want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Off: true}}}},
 		{name: "opencode with nothing", file: "harnesses:\n  opencode:\n"},
 		{name: "opencode's path", file: "harnesses:\n  opencode:\n    enabled: true\n    path: ~/bin/opencode\n",
 			want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "~/bin/opencode"}}}},
@@ -61,8 +62,10 @@ func TestParseHarnesses(t *testing.T) {
 			errs: []string{`2:3: harnesses: there is no "agy"; harnesses: takes default: and a harness's settings, such as claude:`}},
 		{name: "antigravity the default", file: "harnesses:\n  default: antigravity\n  antigravity:\n    enabled: true\n",
 			want: Harnesses{Default: "antigravity", Set: map[string]HarnessSetting{"antigravity": {Enabled: true}}}},
-		{name: "a default that is off", file: "harnesses:\n  default: opencode\n",
-			errs: []string{"2:12: harnesses: default: opencode is off: turn it on with harnesses: opencode: enabled: true"}},
+		{name: "a default that is off", file: "harnesses:\n  default: opencode\n  opencode:\n    enabled: false\n",
+			want: Harnesses{Set: map[string]HarnessSetting{"opencode": {Off: true}}},
+			errs: []string{"2:12: harnesses: default: opencode is turned off: take out harnesses: opencode: enabled: false"}},
+		{name: "a default attn is to find", file: "harnesses:\n  default: opencode\n", want: Harnesses{Default: "opencode"}},
 		{name: "OpenCode the default", file: "harnesses:\n  default: opencode\n  opencode:\n    enabled: true\n",
 			want: Harnesses{Default: "opencode", Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}},
 		{name: "Codex the default", file: "harnesses:\n  default: codex\n  codex:\n    enabled: true\n",
@@ -142,14 +145,14 @@ func TestAThirdHarness(t *testing.T) {
 	Known = append(slices.Clip(known), Harness{ID: "third", Command: "third-cli", BinEnv: "ATTN_THIRD_BIN", HomeEnv: "THIRD_HOME", Home: ".third", Example: "~/bin/third-cli"})
 
 	for file, want := range map[string]string{
-		"harnesses:\n  third:\n    home: ~/x\n":  "3:5: harnesses: third: home: isn't set here: third's home is THIRD_HOME's, else ~/.third",
-		"harnesses:\n  third:\n    model: x\n":   `3:5: harnesses: third: there is no "model"; third: takes enabled: and path:`,
-		"harnesses:\n  third:\n    path: x\n":    `3:11: harnesses: third: path: "x" isn't an absolute path; give one from / or ~/`,
-		"harnesses:\n  third:\n    path: \"\"\n": "3:11: harnesses: third: path: give it third's absolute path, such as ~/bin/third-cli",
-		"harnesses:\n  third:\n    enabled: 1\n": "3:14: harnesses: third: enabled: give it true or false",
-		"harnesses:\n  third: on\n":              "2:10: harnesses: third: takes enabled: and path:, such as enabled: true",
-		"harnesses:\n  default: third\n":         "2:12: harnesses: default: third is off: turn it on with harnesses: third: enabled: true",
-		"harnesses:\n  default: fourth\n":        `2:12: harnesses: default: there is no harness "fourth"; attn runs claude, opencode, codex, antigravity, third`,
+		"harnesses:\n  third:\n    home: ~/x\n":                        "3:5: harnesses: third: home: isn't set here: third's home is THIRD_HOME's, else ~/.third",
+		"harnesses:\n  third:\n    model: x\n":                         `3:5: harnesses: third: there is no "model"; third: takes enabled: and path:`,
+		"harnesses:\n  third:\n    path: x\n":                          `3:11: harnesses: third: path: "x" isn't an absolute path; give one from / or ~/`,
+		"harnesses:\n  third:\n    path: \"\"\n":                       "3:11: harnesses: third: path: give it third's absolute path, such as ~/bin/third-cli",
+		"harnesses:\n  third:\n    enabled: 1\n":                       "3:14: harnesses: third: enabled: give it true or false",
+		"harnesses:\n  third: on\n":                                    "2:10: harnesses: third: takes enabled: and path:, such as enabled: true",
+		"harnesses:\n  default: third\n  third:\n    enabled: false\n": "2:12: harnesses: default: third is turned off: take out harnesses: third: enabled: false",
+		"harnesses:\n  default: fourth\n":                              `2:12: harnesses: default: there is no harness "fourth"; attn runs claude, opencode, codex, antigravity, third`,
 	} {
 		_, problems := Parse([]byte(file))
 		if len(problems) != 1 || fmt.Sprintf("%d:%d: %s", problems[0].Line, problems[0].Column, problems[0].Message) != want {
@@ -158,13 +161,13 @@ func TestAThirdHarness(t *testing.T) {
 	}
 
 	file, problems := Parse([]byte("harnesses:\n  default: third\n  third:\n    enabled: true\n    path: ~/bin/third-cli\n"))
-	if h := file.Harnesses; len(problems) != 0 || !h.Runs("third") || h.Runs("opencode") || h.TheDefault() != "third" {
+	if h := file.Harnesses; len(problems) != 0 || !h.Names("third") || h.Names("opencode") || h.Default != "third" {
 		t.Fatalf("read %+v, problems %+v", h, problems)
 	}
 	env := map[string]string{}
 	getenv := func(name string) string { return env[name] }
 	want := Install{ID: "third", Command: "third-cli", Path: "/Users/test/bin/third-cli", PathFrom: FromConfig, Home: "/Users/test/.third"}
-	if got := file.Harnesses.Resolve(getenv, "/Users/test"); len(got) != 2 || got[0].ID != "claude" || got[1] != want {
+	if got := file.Harnesses.Resolve(getenv, "/Users/test"); len(got) != 5 || got[0].ID != "claude" || got[4] != want {
 		t.Errorf("resolved %+v, want Claude's and %+v", got, want)
 	}
 	env["ATTN_THIRD_BIN"], env["THIRD_HOME"] = "/opt/third", "/srv/third"
@@ -209,18 +212,19 @@ func TestCheckHarnesses(t *testing.T) {
 	if _, s, problems := Check(path, defaults); len(problems) != 0 || !s.Harnesses.Equal(Harnesses{Default: "claude", Set: map[string]HarnessSetting{"claude": {Path: "~/bin/claude"}}}) {
 		t.Errorf("a good file: %+v, %v", s.Harnesses, problems)
 	}
-	write(t, path, "keys:\n  archived: O\nharnesses:\n  default: opencode\n")
+	write(t, path, "keys:\n  archived: O\nharnesses:\n  default: opencode\n  opencode:\n    enabled: false\n")
 	if _, s, problems := Check(path, defaults); len(problems) != 1 || !s.Harnesses.Equal(Harnesses{}) || s.Bindings != nil {
 		t.Errorf("a default that is off: %+v, %v; want nothing taken, one problem", s, problems)
 	}
 }
 
 // The daemon takes harnesses: whenever that section has no problem of its
-// own, whatever is wrong elsewhere, and attn's defaults when it has one or
-// the file can't be read.
+// own, whatever is wrong elsewhere, and Claude alone when it has one or the
+// file can't be read, which may turn the others off.
 func TestHarnessesIn(t *testing.T) {
 	const good = "harnesses:\n  default: claude\n  claude:\n    path: ~/bin/claude\n"
 	taken := Harnesses{Default: "claude", Set: map[string]HarnessSetting{"claude": {Path: "~/bin/claude"}}}
+	alone := Harnesses{Set: map[string]HarnessSetting{"opencode": {Off: true}, "codex": {Off: true}, "antigravity": {Off: true}}}
 	for _, tt := range []struct {
 		name, file string
 		want       Harnesses
@@ -230,9 +234,9 @@ func TestHarnessesIn(t *testing.T) {
 		{"a key that isn't one", "keys:\n  archivd: A\n" + good, taken, true},
 		{"a theme that isn't one", "theme: purple\n" + good, taken, true},
 		{"a setting attn doesn't have", "colour: red\n" + good, taken, true},
-		{"a problem in it", "keys:\n  archived: A\nharnesses:\n  claude:\n    path: bin/claude\n", Harnesses{}, false},
-		{"given twice", good + "harnesses:\n  default: claude\n", Harnesses{}, false},
-		{"YAML attn can't read", "keys: [\n" + good, Harnesses{}, false},
+		{"a problem in it", "keys:\n  archived: A\nharnesses:\n  claude:\n    path: bin/claude\n", alone, false},
+		{"given twice", good + "harnesses:\n  default: claude\n", alone, false},
+		{"YAML attn can't read", "keys: [\n" + good, alone, false},
 		{"none of it", "theme: dark\n", Harnesses{}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,7 +260,7 @@ func TestTheProblemThatKeepsASectionUnread(t *testing.T) {
 	if p.harnessesBad == nil || p.harnessesBad.Line != 4 || !strings.Contains(p.harnessesBad.Message, "bin/claude") {
 		t.Errorf("harnesses: kept unread by %+v; want its own first problem, on line 4", p.harnessesBad)
 	}
-	if p.hostsBad == nil || p.hostsBad.Line != 7 || !strings.Contains(p.hostsBad.Message, "local is this Mac's name") {
+	if p.hostsBad == nil || p.hostsBad.Line != 7 || !strings.Contains(p.hostsBad.Message, "local is this machine's name") {
 		t.Errorf("hosts: kept unread by %+v; want its own problem, on line 7", p.hostsBad)
 	}
 	if len(p.problems) < 3 || p.problems[0].Line != 1 {
@@ -268,13 +272,39 @@ func TestTheProblemThatKeepsASectionUnread(t *testing.T) {
 	}
 }
 
-// The default is config.yaml's, else attn's.
-func TestTheDefault(t *testing.T) {
-	if got := (Harnesses{}).TheDefault(); got != model.HarnessClaude || !slices.Contains(KnownHarnesses(), got) {
-		t.Errorf("with none named: %q, want attn's own, among %v", got, KnownHarnesses())
+// attn runs every harness but one turned off, whether or not it is installed;
+// from hosts it takes Claude, what config.yaml names and what this Mac has.
+func TestWhichHarnessesRun(t *testing.T) {
+	h := Harnesses{Set: map[string]HarnessSetting{"codex": {Off: true}, "antigravity": {Enabled: true}}}
+	none := func(string) string { return "" }
+	only := func(command string) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if name == command {
+				return "/bin/" + name, nil
+			}
+			return "", exec.ErrNotFound
+		}
 	}
-	if got := (Harnesses{Default: "claude"}).TheDefault(); got != "claude" {
-		t.Errorf("named: %q", got)
+	which := func(is func(id string) bool) string {
+		return strings.Join(slices.DeleteFunc(KnownHarnesses(), func(id string) bool { return !is(id) }), " ")
+	}
+	for _, tt := range []struct {
+		name, got, want string
+	}{
+		{"runs", which(h.Runs), "claude opencode antigravity"},
+		{"named", which(h.Names), "antigravity"},
+		{"found", which(func(id string) bool { return h.Finds(id, none, only("opencode")) }), "opencode"},
+		{"found, turned off", which(func(id string) bool { return h.Finds(id, none, only("codex")) }), ""},
+		{"found by its variable", which(func(id string) bool {
+			return h.Finds(id, func(name string) string { return map[string]string{"ATTN_CLAUDE_BIN": "/c"}[name] }, only(""))
+		}), "claude"},
+		{"from hosts", which(h.Here(none, only("opencode")).Runs), "claude opencode antigravity"},
+		{"from hosts, this machine having none", which(h.Here(none, only("")).Runs), "claude antigravity"},
+		{"from hosts, with no config.yaml", which(Harnesses{}.Here(none, only("codex")).Runs), "claude codex"},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)
+		}
 	}
 }
 
@@ -289,7 +319,8 @@ func TestResolveOpenCode(t *testing.T) {
 		config Harnesses
 		want   []string // id and the source of its path, each
 	}{
-		{"off", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Path: "/opt/oc"}}}, []string{"claude PATH "}},
+		{"off", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Off: true, Path: "/opt/oc"}}}, []string{"claude PATH "}},
+		{"unset", nil, Harnesses{}, []string{"claude PATH ", "opencode PATH "}},
 		{"on, from PATH", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true}}}, []string{"claude PATH ", "opencode PATH "}},
 		{"config.yaml's, from ~", nil, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "~/bin/opencode"}}}, []string{"claude PATH ", "opencode config.yaml /Users/test/bin/opencode"}},
 		{"the variable over it", map[string]string{"ATTN_OPENCODE_BIN": "/env/opencode"}, Harnesses{Set: map[string]HarnessSetting{"opencode": {Enabled: true, Path: "/opt/oc"}}},
@@ -298,7 +329,9 @@ func TestResolveOpenCode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
 			for _, inst := range tt.config.Resolve(func(name string) string { return tt.env[name] }, userHome) {
-				got = append(got, inst.ID+" "+inst.PathFrom+" "+inst.Path)
+				if inst.ID == "claude" || inst.ID == "opencode" {
+					got = append(got, inst.ID+" "+inst.PathFrom+" "+inst.Path)
+				}
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("Resolve = %q, want %q", got, tt.want)
@@ -313,18 +346,17 @@ func TestResolveAntigravity(t *testing.T) {
 	env := map[string]string{"GEMINI_HOME": "/elsewhere"}
 	on := Harnesses{Set: map[string]HarnessSetting{"antigravity": {Enabled: true}}}
 	getenv := func(name string) string { return env[name] }
-	for _, off := range []Harnesses{{}, {Set: map[string]HarnessSetting{"antigravity": {}}}, {Set: map[string]HarnessSetting{"antigravity": {Path: "/opt/agy"}}}} {
-		if got := off.Resolve(getenv, "/Users/test"); len(got) != 1 || off.Runs("antigravity") {
-			t.Errorf("off, by %+v: %+v", off, got)
-		}
+	off := Harnesses{Set: map[string]HarnessSetting{"antigravity": {Off: true, Path: "/opt/agy"}}}
+	if got := off.Resolve(getenv, "/Users/test"); len(got) != 3 || off.Runs("antigravity") {
+		t.Errorf("off: %+v", got)
 	}
 	want := Install{ID: "antigravity", Command: "agy", PathFrom: FromPATH, Home: "/Users/test/.gemini"}
-	if got := on.Resolve(getenv, "/Users/test"); len(got) != 2 || got[1] != want {
+	if got := on.Resolve(getenv, "/Users/test"); len(got) != 4 || got[3] != want {
 		t.Errorf("on: %+v, want %+v", got, want)
 	}
 	env["ATTN_AGY_BIN"] = "/opt/agy"
 	want.Path, want.PathFrom = "/opt/agy", "ATTN_AGY_BIN"
-	if got := on.Resolve(getenv, "/Users/test"); len(got) != 2 || got[1] != want {
+	if got := on.Resolve(getenv, "/Users/test"); len(got) != 4 || got[3] != want {
 		t.Errorf("by its variable: %+v, want %+v", got, want)
 	}
 }
@@ -356,8 +388,8 @@ func TestResolve(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := tt.config.Resolve(func(name string) string { return tt.env[name] }, userHome)
-			if len(got) != 1 || got[0] != tt.want {
-				t.Errorf("Resolve = %+v, want [%+v]", got, tt.want)
+			if len(got) != 4 || got[0] != tt.want {
+				t.Errorf("Resolve = %+v, want %+v first", got, tt.want)
 			}
 		})
 	}

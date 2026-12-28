@@ -543,6 +543,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	diskFull := errors.New("database or disk is full")
 	db.failing.Store(&diskFull)
 	troubled.post(t, "pid:1:1", "park", "k-5", "")
+	troubled.srv.opts.State.NoteUpgrade("attn.db is newer than it")
 	rec := troubled.do(t, http.MethodGet, "/v1/status", nil)
 	exchanges = append(exchanges, exchange{http.MethodGet, "/v1/status", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String()})
 
@@ -680,6 +681,8 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	record(http.MethodGet, "/v1/hosts")
 	// attn doctor as the daemon runs it, here none: its finding says so.
 	record(http.MethodGet, "/v1/doctor")
+	fixes, _, _ := doctorFixture(t, &fakeDoctor{out: `{"findings":[{"verdict":"warn","topic":"hooks","text":"not installed","fix":{"command":"attn install hooks","by":"anyone"}}]}`})
+	recordRec(http.MethodGet, "/v1/doctor", fixes.do(t, http.MethodGet, "/v1/doctor", nil))
 	fleet := newFixture(t, func(o *Options) { o.Hosts, o.Machines, o.Providers = specHosts{}, specMachines{}, specProviders() })
 	recordRec(http.MethodGet, "/v1/hosts", fleet.do(t, http.MethodGet, "/v1/hosts", nil))
 	recordRec(http.MethodGet, "/v1/providers", fleet.do(t, http.MethodGet, "/v1/providers", nil))

@@ -60,6 +60,7 @@ back (Back): q
 help (Keys): ?
 palette (Command palette): : ctrl+k
 zen (Show more or less): ctrl+z
+setup (Set up attn): S
 quit (Quit): q
 rebind (Rebind): r
 reset (Reset to default): backspace
@@ -527,6 +528,13 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "Show more or less",
       "name": "zen"
+    },
+    {
+      "keys": [
+        "S"
+      ],
+      "label": "Set up attn",
+      "name": "setup"
     },
     {
       "keys": [

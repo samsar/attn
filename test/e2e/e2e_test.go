@@ -39,6 +39,7 @@ import (
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/setup"
 )
 
 // The test binary doubles as the fake claude and as the helper processes
@@ -585,7 +586,7 @@ func TestUpgrade(t *testing.T) {
 	if want := fmt.Sprintf("attn: replaced the daemon (pid %d, attn e2e-old) with this attn (pid %d)\n", old, pid); code != 0 || out != want {
 		t.Fatalf("after the build: exit %d, %q; want %q", code, out, want)
 	}
-	if out, code := attn(t, bin, env, "status"); code != 0 || !strings.Contains(out, "version e2e-new") || !strings.Contains(out, "binary  "+bin+"\n") {
+	if out, code := attn(t, bin, env, "status"); code != 0 || !strings.Contains(out, "version e2e-new") || !strings.Contains(out, "binary     "+bin+"\n") {
 		t.Errorf("attn status: exit %d\n%s", code, out)
 	}
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 || out != "" || daemonPID(t, h) != pid {
@@ -786,6 +787,10 @@ func ownRefusals(t *testing.T) {
 	t.Cleanup(func() { refusals = all })
 }
 
+// yourAgents are the commands of the harnesses attn finds by itself: a test's daemon
+// would find yours.
+var yourAgents = []string{"claude", "opencode", "codex", "agy"}
+
 // hideYourAttn has PATH find no attn but one that a test puts there first. A folder that
 // holds one, as Homebrew's may, gives way to one in dir of links to all else in it, with
 // a stand-in for that attn, which runs nothing and notes what it was asked: by that the
@@ -795,20 +800,28 @@ func hideYourAttn(dir string) error {
 	folders, hidden := filepath.SplitList(os.Getenv("PATH")), false
 	for i, from := range folders {
 		yours, to := filepath.Join(from, "attn"), filepath.Join(dir, strconv.Itoa(i))
-		if _, err := os.Stat(yours); err != nil {
+		_, err := os.Stat(yours)
+		attns := err == nil
+		if !attns && !slices.ContainsFunc(yourAgents, func(name string) bool {
+			_, err := os.Stat(filepath.Join(from, name))
+			return err == nil
+		}) {
 			continue
 		}
 		entries, err := os.ReadDir(from)
-		err = errors.Join(err, standIn(to, yours))
+		err = errors.Join(err, os.MkdirAll(to, 0o700))
+		if attns {
+			err = errors.Join(err, standIn(to, yours))
+		}
 		for _, e := range entries {
-			if !strings.EqualFold(e.Name(), "attn") {
+			if !strings.EqualFold(e.Name(), "attn") && !slices.ContainsFunc(yourAgents, func(name string) bool { return strings.EqualFold(name, e.Name()) }) {
 				err = errors.Join(err, os.Symlink(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())))
 			}
 		}
 		if err != nil {
 			return err
 		}
-		folders[i], hidden = to, true
+		folders[i], hidden = to, hidden || attns
 	}
 	if !hidden {
 		last := filepath.Join(dir, "last")
@@ -938,6 +951,10 @@ func shortHome(t *testing.T) home.Home {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(h.Config(), []byte(fullView), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Setup, which a new home's first board opens over whatever a test types.
+	if err := setup.Change(h, func(a *setup.Answers) { a.At, a.Later = time.Now(), true }); err != nil {
 		t.Fatal(err)
 	}
 	return h

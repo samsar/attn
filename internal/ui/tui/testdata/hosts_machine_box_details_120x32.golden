@@ -9,7 +9,7 @@
  │  machine   box · linux/amd64                                                                                       │ 
  │  idle      keep: attn pauses and stops no machine by itself                                                        │ 
  │  tmux      3.5a                                                                                                    │ 
- │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock in step                                                     │ 
+ │  attn      v0.9.0 (d2d4c1f) · this machine's build · clock in step                                                 │ 
  │  claude    –                                                                                                       │ 
  │  home      /home/dev                                                                                               │ 
  │  agents    0                                                                                                       │ 

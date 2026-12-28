@@ -51,7 +51,7 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	if dir := os.Getenv(fakeLaunchctlEnv); dir != "" {
+	if dir := os.Getenv(fakeLaunchctlEnv); dir != "" && !slices.Equal(os.Args[1:], []string{"daemon"}) {
 		os.Exit(runFakeLaunchctl(dir))
 	}
 	if mode := os.Getenv(fakeDaemonEnv); mode != "" {
@@ -512,7 +512,7 @@ func TestTheChiefIsThisMacsBesideAHost(t *testing.T) {
 	}
 	desk, err := c.Chief(t.Context())
 	if err != nil || desk.Harness != "claude" || !strings.HasPrefix(desk.CantStart, "Deskless can't host the chief") {
-		t.Errorf("GET /v1/chief: %+v, %v; want this Mac's harness's refusal", desk, err)
+		t.Errorf("GET /v1/chief: %+v, %v; want this machine's harness's refusal", desk, err)
 	}
 }
 

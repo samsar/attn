@@ -23,12 +23,12 @@
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Chief of staff                                                     ~                                                            
  ▕ ◆ design attn                             5m ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
  ▕   attn                                       ▏         ▌   action    Show less  show the least                                     ctrl+z                                                            
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    Open it beside the board                 only for agents attn started                                                           
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Resume                                         not while it needs you                                                           
- ▕ ◆ git-repos-q6                            2h ▏         ▌   VIEWS                                                                                                                                     
- ▕   git-repos                                  ▏         ▌   view      Agents  every agent on every host, in one table                    2                                                            
- ▕   turn done                            ctx – ▏         ▌ ▼ 32 more                                                                                                                                   
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Set up attn                                                        S                                                            
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    What's new in attn                                                                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   action    Open it beside the board                 only for agents attn started                                                           
+ ▕   git-repos                                  ▏         ▌   action    Resume                                         not while it needs you                                                           
+ ▕   turn done                            ctx – ▏         ▌ ▼ 33 more                                                                                                                                   
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
                                                           ▌ actions act on “M5 weekly digest”                                                                                                           
                                                           ▌                                                                                                                                             

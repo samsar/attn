@@ -190,7 +190,7 @@ func TestAddHostNames(t *testing.T) {
 	for _, c := range []struct{ name, why string }{
 		{"", ""},
 		{"Box", "lower-case letters, digits and -, at most 32"},
-		{"local", "local is this Mac"},
+		{"local", "local is this machine"},
 		{"box", "box is a host already"},
 		{strings.Repeat("a", 33), "lower-case letters, digits and -, at most 32"},
 		{"-h", "a name doesn't begin with -"},
@@ -1174,8 +1174,8 @@ func TestAddHostBySSHFailed(t *testing.T) {
 	}
 
 	for _, c := range []struct{ said, why string }{
-		{"attn: refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this Mac",
-			"refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this Mac"},
+		{"attn: refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this machine",
+			"refused: vm runs a node that follows another attn (a-1234abcd): attn host take vm follows it from this machine"},
 		{"attn: refused: vm runs Darwin; attn puts itself on Linux alone", "refused: vm runs Darwin; attn puts itself on Linux alone"},
 		{"attn: refused: vm has a ~/.attn that isn't attn's (no .attn-home in it): move it aside, and attn makes its own",
 			"refused: vm has a ~/.attn that isn't attn's (no .attn-home in it): move it aside, and attn makes its own"},

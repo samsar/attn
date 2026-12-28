@@ -379,7 +379,7 @@ func TestDoctorClaudeHangs(t *testing.T) {
 func explain(t *testing.T, call func(name string, args map[string]any, out any) string) {
 	t.Helper()
 	var contents struct{ Pages []struct{ Page string } }
-	if call("docs", nil, &contents); len(contents.Pages) != 6 {
+	if call("docs", nil, &contents); len(contents.Pages) != 7 {
 		t.Errorf("docs: %+v", contents)
 	}
 	var search struct {

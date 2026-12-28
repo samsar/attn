@@ -1,7 +1,6 @@
 package config
 
 import (
-	"cmp"
 	"fmt"
 	"iter"
 	"maps"
@@ -33,8 +32,9 @@ type Harness struct {
 	// config.yaml, wouldn't follow.
 	HomeEnv string
 	Home    string
-	// Always means attn runs it whatever config.yaml says; any other runs, here
-	// and on every host, only where config.yaml turns it on (enabled: true).
+	// Always means attn runs it whatever config.yaml says; any other runs unless
+	// config.yaml turns it off (enabled: false). One whose CLI isn't installed is
+	// no failure: attn looks for it at every poll.
 	Always bool
 	// Example is a path: its problems cite.
 	Example string
@@ -93,11 +93,12 @@ type Harnesses struct {
 	Set     map[string]HarnessSetting
 }
 
-// HarnessSetting is what config.yaml says of one harness: whether it turns it
-// on, and its executable's path as written, absolute or from ~, which Resolve
-// expands.
+// HarnessSetting is what config.yaml says of one harness: that it is on
+// (enabled: true) or off (enabled: false), neither where it doesn't say, and its
+// executable's path as written, absolute or from ~, which Resolve expands.
 type HarnessSetting struct {
 	Enabled bool
+	Off     bool
 	Path    string
 }
 
@@ -106,14 +107,49 @@ func (h Harnesses) Equal(o Harnesses) bool {
 	return h.Default == o.Default && maps.Equal(h.Set, o.Set)
 }
 
-// TheDefault returns the harness new agents start on: config.yaml's, else
-// attn's.
-func (h Harnesses) TheDefault() string { return cmp.Or(h.Default, DefaultHarness) }
+// Here is h with each harness off that attn would run and this Mac hasn't, unless
+// config.yaml names it: those attn takes from hosts, whose images may come with
+// harnesses you never use.
+func (h Harnesses) Here(getenv func(string) string, lookPath func(string) (string, error)) Harnesses {
+	set := maps.Clone(h.Set)
+	for _, k := range Known {
+		if !k.Always && !h.Names(k.ID) && !h.Finds(k.ID, getenv, lookPath) {
+			if set == nil {
+				set = map[string]HarnessSetting{}
+			}
+			set[k.ID] = HarnessSetting{Off: true}
+		}
+	}
+	return Harnesses{Default: h.Default, Set: set}
+}
 
-// Runs reports whether attn runs harness id, as config.yaml says.
+// Runs reports whether attn runs harness id: unless config.yaml turns it off.
 func (h Harnesses) Runs(id string) bool {
 	k, ok := HarnessOf(id)
-	return ok && (k.Always || h.Set[id].Enabled)
+	return ok && (k.Always || !h.Set[id].Off)
+}
+
+// Names reports whether config.yaml turns harness id on, or says where it is:
+// one it names is missed where it isn't found, and has your word to be asked
+// about your usage limits.
+func (h Harnesses) Names(id string) bool {
+	set := h.Set[id]
+	return h.Runs(id) && (set.Enabled || set.Path != "")
+}
+
+// Finds reports whether attn runs harness id and has an executable to run it
+// with: one its variable or config.yaml names, else its command where lookPath
+// finds it.
+func (h Harnesses) Finds(id string, getenv func(string) string, lookPath func(string) (string, error)) bool {
+	k, ok := HarnessOf(id)
+	if !ok || !h.Runs(id) {
+		return false
+	}
+	if getenv(k.BinEnv) != "" || h.Set[id].Path != "" {
+		return true
+	}
+	_, err := lookPath(k.Command)
+	return err == nil
 }
 
 // Install is a harness as found on this machine: its id; Path, its
@@ -221,7 +257,7 @@ func (p *parser) harnesses(n *yaml.Node) {
 	switch {
 	case def == nil:
 	case !p.file.Harnesses.Runs(def.Value):
-		p.problem(def, fmt.Sprintf("harnesses: default: %s is off: turn it on with harnesses: %s: enabled: true", def.Value, def.Value))
+		p.problem(def, fmt.Sprintf("harnesses: default: %s is turned off: take out harnesses: %s: enabled: false", def.Value, def.Value))
 	default:
 		p.file.Harnesses.Default = def.Value
 	}
@@ -246,8 +282,8 @@ func (p *parser) harnessID(n *yaml.Node) bool {
 }
 
 // harness parses harnesses: <k's id>:: path:, absolute or from ~, and, for
-// one attn doesn't always run, enabled:, true or false (off when unset). An
-// empty one sets nothing.
+// one attn doesn't always run, enabled:, true or false (wherever it is found
+// when unset). An empty one sets nothing.
 func (p *parser) harness(k Harness, n *yaml.Node) {
 	at, first, such := "harnesses: "+k.ID+": ", "enabled", "enabled: true"
 	if k.Always {
@@ -269,7 +305,7 @@ func (p *parser) harness(k Harness, n *yaml.Node) {
 			}
 		case name.Value == "enabled" && !k.Always:
 			if on, ok := p.boolean(value, at+"enabled:"); ok {
-				set.Enabled = on
+				set.Enabled, set.Off = on, !on
 			}
 		case name.Value == "home" && k.HomeEnv != "":
 			p.problem(name, fmt.Sprintf("%shome: isn't set here: %s's home is %s's, else ~/%s", at, model.HarnessWord(k.ID), k.HomeEnv, k.Home))

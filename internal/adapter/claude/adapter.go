@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -103,6 +104,9 @@ type Adapter struct {
 	// jobs holds what blocked jobs need, from their state files, by job id
 	// (jobs.go).
 	jobs map[string]jobNeeds
+	// lone says the last look listed a job with no process of its own, which no
+	// record of a running session says is there.
+	lone bool
 
 	// recheck holds runs whose registry records the next observation rereads,
 	// because a hook reported a change the poll may not show.
@@ -227,7 +231,12 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	defer a.mu.Unlock()
 
 	path, err := a.ClaudePath()
-	if err != nil {
+	switch {
+	case errors.Is(err, exec.ErrNotFound) && !a.lone && !a.sessionsOpen():
+		// Not installed, which is no failure.
+		a.forget(nil)
+		return harness.Observation{}, nil
+	case err != nil:
 		return harness.Observation{}, err
 	}
 	out, err := a.cfg.Run(ctx, procutil.Cmd{
@@ -316,8 +325,41 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 		obs.Runs = append(obs.Runs, run)
 	}
 	a.jobs = jobs
+	a.lone = slices.ContainsFunc(obs.Runs, func(r node.Run) bool { return r.PID == 0 })
 	a.forget(live)
 	return obs, nil
+}
+
+// sessionsOpen reports whether the registry has a session whose process runs, or
+// can't say. Only claude lists them, so with one open a claude gone from PATH, as
+// while it updates itself, must not read as one with no sessions, which would end
+// them on the board.
+func (a *Adapter) sessionsOpen() bool {
+	entries, err := os.ReadDir(a.registry.dir)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	for _, d := range entries {
+		pid, ok := recordPID(d.Name())
+		if !ok {
+			continue
+		}
+		proc, err := a.cfg.ProcInfo(pid)
+		if errors.Is(err, platform.ErrNoProcess) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		rec, err := a.registry.Read(pid)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if _, unsaid := time.Parse(procStartLayout, rec.ProcStart); err != nil || unsaid != nil || rec.of(pid, proc.Start) {
+			return true // caught as Claude writes it, or in a form attn doesn't know, among them
+		}
+	}
+	return false
 }
 
 // panes returns the panes of listed background jobs that a session parked,

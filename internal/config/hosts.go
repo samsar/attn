@@ -148,7 +148,7 @@ func (p *parser) hostName(n *yaml.Node, seen map[string]bool) bool {
 	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n):
 		p.problem(n, "hosts: a host's name is a word of lower-case letters, digits and -, such as box")
 	case n.Value == model.HostLocal:
-		p.problem(n, "hosts: local is this Mac's name in attn; give the host another")
+		p.problem(n, "hosts: local is this machine's name in attn; give the host another")
 	case !hostName.MatchString(n.Value):
 		p.problem(n, fmt.Sprintf("hosts: %q isn't a host's name: lower-case letters, digits and -, at most 32", n.Value))
 	case seen[n.Value]:

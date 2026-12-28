@@ -163,7 +163,7 @@ func TestSignInFromHosts(t *testing.T) {
 	b.send(t, "\x1b")
 	b.waitFor(t, "the board", func(s string) bool { return !strings.Contains(s, "hosts (2)") })
 	b.send(t, "N")
-	b.waitFor(t, "the picker on this Mac", showsAll("New agent on this Mac"))
+	b.waitFor(t, "the picker on this machine", showsAll("New agent on this machine"))
 	b.send(t, "\t")
 	b.waitFor(t, "the picker on sb1", showsAll("New agent on sb1"))
 	dir, err := filepath.EvalSymlinks(t.TempDir())

@@ -411,7 +411,7 @@ paths:
   /v1/conversations/{session}/transcript:
     get:
       operationId: conversationTranscript
-      summary: A window of a conversation on this Mac, as records
+      summary: A window of a conversation on this machine, as records
       description: |
         A conversation the search index holds (GET /v1/search), whether or
         not attn knows an agent it is of, read as
@@ -501,7 +501,7 @@ paths:
   /v1/conversations/{session}/transcript/matches:
     get:
       operationId: conversationMatches
-      summary: Where a conversation on this Mac holds the words searched for
+      summary: Where a conversation on this machine holds the words searched for
       description: |
         A conversation the search index holds, searched as
         GET /v1/agents/{id}/transcript/matches searches an agent's.
@@ -1672,7 +1672,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this Mac, those it runs, or that attn starts on no host yet; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
+          description: "A harness the host doesn't run (`no-harness`), the detail naming it and, on this machine, those it runs, or that attn starts on no host yet; a harness on a host that says it isn't signed in (`urn:attn:problem:signed-out`), naming `attn host signin <host>`; a harness on a host that lacks the hooks its agents report by (`urn:attn:problem:no-hooks`: attn's plugin in OpenCode), which `hooks: true` puts in first; or `dir` is the chief of staff's home (`urn:attn:problem:chief-home`), where `POST /v1/chief` alone starts runs. Nothing is started."
           content:
             application/problem+json:
               schema:
@@ -1684,7 +1684,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing (on this Mac) or another attn's, OpenCode's server failing to start, or, on a host, its tmux or OpenCode's server unable to start in a scope of its own, or a harness not ready in time; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when, or didn't say in time whether the run started, which the board shows if it did.
+          description: attn can't start agents there, tmux or the harness missing, tmux older than 3.5, attn's plugin in OpenCode missing (on this machine) or another attn's, OpenCode's server failing to start, or, on a host, its tmux or OpenCode's server unable to start in a scope of its own, or a harness not ready in time; the detail says how to fix it. Or the host isn't answering (`urn:attn:problem:host-not-answering`, with a Retry-After), naming since when, or didn't say in time whether the run started, which the board shows if it did.
           content:
             application/problem+json:
               schema:
@@ -2382,7 +2382,7 @@ paths:
       operationId: search
       summary: The conversations where something was said
       description: |
-        Every conversation Claude Code keeps on this Mac, and Antigravity
+        Every conversation Claude Code keeps on this machine, and Antigravity
         where it is on (`harnesses` of the status's `search` names them), and
         those deleted that attn has a copy of or had read, is searched by what
         was said in it: your prompts, the agent's replies, and the report of
@@ -2678,7 +2678,7 @@ paths:
       operationId: refreshUsage
       summary: Have your harnesses fetch your usage limits now
       description: |
-        Has each harness on this Mac that can fetch its limits do so,
+        Has each harness on this machine that can fetch its limits do so,
         whether or not a board is open, and answers once all have, up to
         two minutes later; then `/v1/usage` has what they brought. One that
         is fetching already isn't asked twice: this waits for it. One attn
@@ -2698,7 +2698,7 @@ paths:
       operationId: hosts
       summary: The hosts attn holds, and how each is answering
       description: |
-        Every host attn holds, `local` (this Mac) first, then each host
+        Every host attn holds, `local` (this machine) first, then each host
         config.yaml's `hosts:` names, as the daemon read it as it started
         (`attn daemon restart` reads it again). A host is reached by ssh,
         where `attn host add` put attn, or by running its `exec:` command;
@@ -2706,7 +2706,7 @@ paths:
         provider's machine (`provider`, `machine`), reached as its provider
         says; one of a provider this build lacks is held offline, alone,
         saying so. Its node answers
-        `/node/v0`, of this Mac's own build alone: an ssh host's node of
+        `/node/v0`, of this machine's own build alone: an ssh host's node of
         another build is upgraded by the daemon, judged by its hash. A host offline ends none of its agents:
         they stay on the board as unknown, saying since when. Its node
         keeps a log of what its sessions do, which attn reads once it is
@@ -2743,7 +2743,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProviderReach"
         "400":
-          description: This Mac (`local`), or an `ssh:` or `exec:` host, whose reach config.yaml gives (`urn:attn:problem:not-a-machine`).
+          description: This machine (`local`), or an `ssh:` or `exec:` host, whose reach config.yaml gives (`urn:attn:problem:not-a-machine`).
           content:
             application/problem+json:
               schema:
@@ -2809,7 +2809,7 @@ paths:
       description: |
         Has the daemon dial the host at once, where it waits to: a host that
         needs you is asked again only after 15 minutes, and `attn host login`
-        asks this once you logged ssh in to it. A connected host, this Mac
+        asks this once you logged ssh in to it. A connected host, this machine
         (`local`) among them, is left as it is, as is one attn holds for its
         machine. Asks made while one waits are one. How the dial went shows
         in `GET /v1/hosts`.
@@ -2841,7 +2841,7 @@ paths:
         "202":
           description: Asked; the hosts show the answer once it comes.
         "400":
-          description: This Mac (`local`), or an `ssh:` or `exec:` host, which has no provider to ask (`urn:attn:problem:not-a-machine`).
+          description: This machine (`local`), or an `ssh:` or `exec:` host, which has no provider to ask (`urn:attn:problem:not-a-machine`).
           content:
             application/problem+json:
               schema:
@@ -3746,11 +3746,11 @@ components:
         machine:
           type: string
           enum: [starting, asleep, stopped, missing, error]
-          description: "Its host's machine, as that host's provider last said, while the host doesn't answer and the machine isn't running. `asleep`: the machine keeps its memory, so nothing there can change, and the agent shows as it was when its host last answered, but one that was running shows `unknown`, `frozen mid-turn on <host> since …` (`frozen with work running on <host> since …` for work in the background). Where that view may be past (the machine went to sleep more than 5 minutes after its host last answered, so it ran unseen meanwhile) or there is none (a daemon restart keeps no run's activity), it shows `unknown`, `with <host>, asleep since …`. `stopped`, `starting`, `missing` and `error`: `unknown`, its detail saying which (`with <host>, stopped since …`, `with <host>, starting`, `<provider> lists no <host> since …`, and the host's why for `error`, else `with <host>, in error`). Absent for every other agent: on this Mac, on a host of no provider or whose machine runs, and once its host answers. Showing it records nothing. Clients read a state they don't know as `unknown`: the agent is out of reach all the same."
+          description: "Its host's machine, as that host's provider last said, while the host doesn't answer and the machine isn't running. `asleep`: the machine keeps its memory, so nothing there can change, and the agent shows as it was when its host last answered, but one that was running shows `unknown`, `frozen mid-turn on <host> since …` (`frozen with work running on <host> since …` for work in the background). Where that view may be past (the machine went to sleep more than 5 minutes after its host last answered, so it ran unseen meanwhile) or there is none (a daemon restart keeps no run's activity), it shows `unknown`, `with <host>, asleep since …`. `stopped`, `starting`, `missing` and `error`: `unknown`, its detail saying which (`with <host>, stopped since …`, `with <host>, starting`, `<provider> lists no <host> since …`, and the host's why for `error`, else `with <host>, in error`). Absent for every other agent: on this machine, on a host of no provider or whose machine runs, and once its host answers. Showing it records nothing. Clients read a state they don't know as `unknown`: the agent is out of reach all the same."
         machine_since:
           type: string
           format: date-time
-          description: Since when its host's machine is in its `machine` state, by this Mac's clock; present with `machine`.
+          description: Since when its host's machine is in its `machine` state, by this machine's clock; present with `machine`.
         harness:
           type: string
           description: The harness it is of, by its id (`claude`), as attn.db keeps it, also once it is archived; an agent keeps its harness for good.
@@ -3765,7 +3765,7 @@ components:
           description: Its run's controlling terminal, such as `/dev/ttys003`; absent when it has none, or once the run has ended. For a background session Claude runs, its pane's (the session that handed it over), or else the pty Claude runs it on, which no terminal app shows.
         terminal:
           type: string
-          enum: [iterm2, ghostty, rex, apple_terminal, vscode, tmux]
+          enum: [iterm2, ghostty, rex, kitty, wezterm, apple_terminal, vscode, tmux]
           description: The terminal its run is in, as the run's process ancestry shows (the nearest attn knows, so a run in tmux is in tmux); absent when attn can't tell, or once the run has ended. For a background session Claude runs, its pane's (the session that handed it over); absent where no pane shows it, a terminal showing it only through `claude attach`, which attn can't find. Clients ignore values they don't know.
         terminal_id:
           type: string
@@ -4097,7 +4097,7 @@ components:
       properties:
         host:
           type: string
-          description: The host to start it on, by its name in config.yaml; this Mac when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
+          description: The host to start it on, by its name in config.yaml; this machine when absent. A run on a host starts in that host's login shell's environment, its run id named after the host (`box/r-…`).
         harness:
           type: string
           description: The harness to start, by its id (`claude`, `opencode`, `codex`, `antigravity`); the daemon's default when absent.
@@ -4106,7 +4106,7 @@ components:
           description: The absolute directory Claude starts in.
         hooks:
           type: boolean
-          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens; an Antigravity agent starts all the same where attn's plugin can't go in. Refused for a run on this Mac.
+          description: On a host, first put attn's hooks in the harness there, where they aren't in it; an OpenCode agent's needs attn's plugin, and Codex asks you to trust its as the agent opens; an Antigravity agent starts all the same where attn's plugin can't go in. Refused for a run on this machine.
         args:
           type: array
           description: Claude's arguments, after its executable.
@@ -5873,7 +5873,7 @@ components:
           description: Its config directory, which is the account.
         host:
           type: string
-          description: The host the account is on; absent for this Mac.
+          description: The host the account is on; absent for this machine.
         limits:
           type: array
           description: Its limits, the main one first.
@@ -5928,7 +5928,7 @@ components:
             What it is about, in lower-case words joined by hyphens: `attn`,
             `hooks`, `harnesses`, `claude`, `signin`, `opencode`, `plugin`,
             `codex`, `codex-hooks`, `antigravity`, `antigravity-hooks`,
-            `daemon`, `clients`, `events`, `transcripts`, `keys`, `tmux`,
+            `daemon`, `login`, `clients`, `events`, `transcripts`, `keys`, `tmux`,
             `hosted`, `chief`, `errands`, `hosts` or `home`, and `doctor` for
             a run that didn't answer, or findings left out of its answer. A
             newer attn may add others.
@@ -5936,6 +5936,18 @@ components:
           type: string
           minLength: 1
           description: What it found, and how to fix what isn't right, as `attn doctor` prints it.
+        fix:
+          type: object
+          required: [by]
+          description: What puts it right; absent for one that is right, or that no one thing fixes.
+          properties:
+            command:
+              type: string
+              description: The command to run; absent when there is no one command.
+            by:
+              type: string
+              enum: [anyone, person]
+              description: "`anyone`: an agent can run it too; `person`: only a person can, such as signing in."
     Hosts:
       type: object
       required: [hosts]
@@ -6052,7 +6064,7 @@ components:
       properties:
         name:
           type: string
-          description: The host's name in config.yaml, or `local` for this Mac.
+          description: The host's name in config.yaml, or `local` for this machine.
         kind:
           type: string
           enum: [local, exec, ssh, none]
@@ -6069,7 +6081,7 @@ components:
             (another build of attn on an exec host, one another host reaches
             already, one whose log follows another attn, or an ssh host
             whose upgrade failed), asked again every minute, and
-            `upgrading` while attn puts this Mac's build on an ssh host.
+            `upgrading` while attn puts this machine's build on an ssh host.
             Clients read a state they don't know as not connected.
         since:
           type: string
@@ -6107,7 +6119,7 @@ components:
         machine_since:
           type: string
           format: date-time
-          description: Since when a provider host's machine is in its `machine_state`, by this Mac's clock, from the first answer of its provider that gave that state; absent until its provider says.
+          description: Since when a provider host's machine is in its `machine_state`, by this machine's clock, from the first answer of its provider that gave that state; absent until its provider says.
         left_s:
           type: integer
           format: int64
@@ -6238,7 +6250,7 @@ components:
     HostUpgrade:
       type: object
       description: |
-        attn putting this Mac's build on an ssh host: the one under way
+        attn putting this machine's build on an ssh host: the one under way
         while the host is `upgrading`, else the last that failed, until
         one succeeds. A failed upgrade isn't tried again for 10 minutes.
       required: [to, step, since]
@@ -6263,7 +6275,7 @@ components:
       properties:
         id:
           type: string
-          description: The node's id, `local` for this Mac's, else `n-` and 12 hex characters, minted as it first served its home.
+          description: The node's id, `local` for this machine's, else `n-` and 12 hex characters, minted as it first served its home.
         machine:
           type: string
           description: The name of the machine it runs on.
@@ -6283,7 +6295,7 @@ components:
         skew_ms:
           type: integer
           format: int64
-          description: How far its clock is ahead of this Mac's, as measured at its last snapshot, in milliseconds; negative when it is behind. Shown, never corrected for.
+          description: How far its clock is ahead of this machine's, as measured at its last snapshot, in milliseconds; negative when it is behind. Shown, never corrected for.
     HostGap:
       type: object
       description: |
@@ -7126,6 +7138,9 @@ components:
               type: string
             executable:
               $ref: "#/components/schemas/Executable"
+            upgrade_refused:
+              type: string
+              description: Why the attn now at the daemon's path, another build than it runs, doesn't take its place; absent while none is there, or it can.
         config:
           $ref: "#/components/schemas/ConfigFile"
         claude:
@@ -7287,13 +7302,16 @@ components:
           description: The name attn gives it (`Claude Code`, `OpenCode`, `Codex`).
         default:
           type: boolean
-          description: "A run starts on it where none is asked for (`POST /v1/runs`), as config.yaml's `harnesses: default:` says, else attn's own (`claude`)."
+          description: "A run starts on it where none is asked for (`POST /v1/runs`), as config.yaml's `harnesses: default:` says, else `claude` where it is installed, else the first that is."
         path:
           type: string
           description: The executable the daemon runs it with; absent until the node resolved it.
         version:
           type: string
           description: Its version at `path`, as its install names it; absent where attn can't tell.
+        missing:
+          type: boolean
+          description: Its CLI isn't installed, or isn't where the daemon looks; attn takes it once it is. Absent otherwise.
         server_version:
           type: string
           description: The version of its running server, for a harness whose sessions live in one (OpenCode's); absent while none reports. A start whose `version` differs replaces that server.
@@ -7794,7 +7812,7 @@ components:
           description: Conversations attn read.
         no_transcript:
           type: integer
-          description: Conversations on this Mac with no transcript attn found.
+          description: Conversations on this machine with no transcript attn found.
         other_host:
           type: integer
           description: "Conversations on another host, whose transcripts attn doesn't read."
@@ -7864,7 +7882,7 @@ components:
           description: Its config directory, which with the harness is the account.
         host:
           type: string
-          description: The host the account is on; absent for this Mac.
+          description: The host the account is on; absent for this machine.
         limit:
           type: string
           description: The harness's id for the limit (`claude` for Claude's one).
@@ -7895,7 +7913,7 @@ components:
           description: Its config directory, which with the harness is the account.
         host:
           type: string
-          description: The host the account is on; absent for this Mac.
+          description: The host the account is on; absent for this machine.
         limit:
           type: string
           description: The harness's id for the limit (`claude` for Claude's one).
@@ -7930,7 +7948,7 @@ components:
           description: Its config directory, which with the harness is the account.
         host:
           type: string
-          description: The host the account is on; absent for this Mac.
+          description: The host the account is on; absent for this machine.
         limit:
           type: string
           description: The harness's id for the limit (`claude` for Claude's one).

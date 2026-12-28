@@ -4,7 +4,7 @@
 
  ╭─ hosts (8) ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │  NAME    STATE        AGENTS                   SYSTEM         LOCATION           STATUS                            │
- │  local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this Mac           ok                                │
+ │  local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this machine       ok                                │
  │  box     connected    2 (◆ 1  ● 1)             linux/amd64    dev@box.example    a gap in its log                  │
  │  lab     offline 1h   1 (◌ 1)                  linux/arm64    ops@lab.example    ssh: connect to host lab.example… │
  │  gpu     refused      0                        linux/amd64    ml@gpu.example     upgrade failed: the node exited … │

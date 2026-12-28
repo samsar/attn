@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,17 +71,24 @@ type SearchStatus struct {
 	Harnesses     []string    `json:"harnesses,omitempty"`
 }
 
-// Searched says which conversations a search goes through, by those harnesses.
-func (s *SearchStatus) Searched() string {
+// Searched says which conversations a search goes through, by its harnesses that
+// are installed, or all of them where none is.
+func (s *Status) Searched() string {
 	ids := []string{HarnessClaude}
-	if s != nil && len(s.Harnesses) > 0 {
-		ids = s.Harnesses
+	if s.Search != nil && len(s.Search.Harnesses) > 0 {
+		ids = s.Search.Harnesses
+	}
+	missing := func(id string) bool {
+		return slices.ContainsFunc(s.Harnesses, func(h HarnessStatus) bool { return h.ID == id && h.Missing })
+	}
+	if here := slices.DeleteFunc(slices.Clone(ids), missing); len(here) > 0 {
+		ids = here
 	}
 	words := make([]string, len(ids))
 	for i, id := range ids {
 		words[i] = HarnessWord(id)
 	}
-	return "every " + strings.Join(words, " and ") + " conversation on this Mac"
+	return "every " + strings.Join(words, " and ") + " conversation on this machine"
 }
 
 // SearchNote is what a search of conversations may have missed, and why; ""

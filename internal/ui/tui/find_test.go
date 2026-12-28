@@ -672,7 +672,7 @@ func TestFindLeavesYouWhereYouMoved(t *testing.T) {
 // doesn't answer is, unsaid.
 func TestFindRefused(t *testing.T) {
 	older := &client.APIError{Status: http.StatusNotFound, Problem: model.Problem{Detail: "no route for /v1/agents/a/transcript/matches"}}
-	host := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemHostOlder, Detail: "its host's attn is older than this Mac's, and can't search a transcript yet"}}
+	host := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemHostOlder, Detail: "its host's attn is older than this machine's, and can't search a transcript yet"}}
 	unsearched := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemNotSearched, Detail: "attn can't search Codex's transcripts yet"}}
 	busy := &client.APIError{Status: http.StatusServiceUnavailable, Problem: model.Problem{Detail: "busy"}}
 	for _, tc := range []struct {

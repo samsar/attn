@@ -33,31 +33,31 @@ func TestTheNodeDoctorOnCodex(t *testing.T) {
 		set  func(l *hostLook)
 		want finding
 	}{
-		{"none", codexLook{}, nil, finding{pass, "codex", "not on the login PATH: " + model.HarnessSite("codex") + " says how to install it, for its agents here"}},
+		{"none", codexLook{}, nil, finding{verdict: pass, topic: "codex", text: "not on the login PATH: " + model.HarnessSite("codex") + " says how to install it, for its agents here"}},
 		{"where attn didn't install itself", there(func(c *codexLook) { c.installed = false }), nil,
-			finding{pass, "codex", "at /usr/local/bin/codex; attn runs its agents only on a host it installed itself on, as attn host add does"}},
-		{"all well", there(nil), nil, finding{pass, "codex", at + "signed in (chatgpt); it runs attn's hooks"}},
-		{"its version unknown", there(func(c *codexLook) { c.version = "" }), nil, finding{pass, "codex", "/usr/local/bin/codex; signed in (chatgpt); it runs attn's hooks"}},
-		{"no hooks yet", there(func(c *codexLook) { c.hooked, c.stand = false, "" }), nil, finding{pass, "codex", at + "signed in (chatgpt); attn's hooks go in as an agent starts"}},
+			finding{verdict: pass, topic: "codex", text: "at /usr/local/bin/codex; attn runs its agents only on a host it installed itself on, as attn host add does"}},
+		{"all well", there(nil), nil, finding{verdict: pass, topic: "codex", text: at + "signed in (chatgpt); it runs attn's hooks"}},
+		{"its version unknown", there(func(c *codexLook) { c.version = "" }), nil, finding{verdict: pass, topic: "codex", text: "/usr/local/bin/codex; signed in (chatgpt); it runs attn's hooks"}},
+		{"no hooks yet", there(func(c *codexLook) { c.hooked, c.stand = false, "" }), nil, finding{verdict: pass, topic: "codex", text: at + "signed in (chatgpt); attn's hooks go in as an agent starts"}},
 		{"hooks not trusted", there(func(c *codexLook) { c.stand = codex.HooksUntrusted }), nil,
-			finding{warn, "codex", at + "signed in (chatgpt); attn's hooks in it wait for you: trust them as a Codex agent opens there, or in its /hooks"}},
+			finding{verdict: warn, topic: "codex", text: at + "signed in (chatgpt); attn's hooks in it wait for you: trust them as a Codex agent opens there, or in its /hooks"}},
 		{"hooks off", there(func(c *codexLook) { c.stand = codex.HooksOff }), nil,
-			finding{warn, "codex", at + "signed in (chatgpt); it lists none of attn's hooks, which are in it: its config, or your organization's, turns such hooks off"}},
+			finding{verdict: warn, topic: "codex", text: at + "signed in (chatgpt); it lists none of attn's hooks, which are in it: its config, or your organization's, turns such hooks off"}},
 		{"hooks unsure", there(func(c *codexLook) { c.stand, c.hooksErr = "", errors.New("it gave no answer") }), nil,
-			finding{warn, "codex", at + "signed in (chatgpt); attn couldn't learn whether it runs attn's hooks: it gave no answer"}},
-		{"signed out beside Claude", there(signedOut), nil, finding{warn, "codex", at + out}},
-		{"signed out beside a Claude that doesn't say", there(signedOut), func(l *hostLook) { l.authErr = errors.New("no answer") }, finding{warn, "codex", at + out}},
-		{"signed out, as Claude is", there(signedOut), func(l *hostLook) { l.auth = harness.Auth{} }, finding{fail, "codex", at + out}},
-		{"signed out, no Claude", there(signedOut), func(l *hostLook) { l.claude = "" }, finding{fail, "codex", at + out}},
+			finding{verdict: warn, topic: "codex", text: at + "signed in (chatgpt); attn couldn't learn whether it runs attn's hooks: it gave no answer"}},
+		{"signed out beside Claude", there(signedOut), nil, finding{verdict: warn, topic: "codex", text: at + out}},
+		{"signed out beside a Claude that doesn't say", there(signedOut), func(l *hostLook) { l.authErr = errors.New("no answer") }, finding{verdict: warn, topic: "codex", text: at + out}},
+		{"signed out, as Claude is", there(signedOut), func(l *hostLook) { l.auth = harness.Auth{} }, finding{verdict: fail, topic: "codex", text: at + out}},
+		{"signed out, no Claude", there(signedOut), func(l *hostLook) { l.claude = "" }, finding{verdict: fail, topic: "codex", text: at + out}},
 		{"signed out beside OpenCode", there(signedOut), func(l *hostLook) {
 			l.claude = ""
 			l.opencode = openCodeLook{installed: true, path: "/usr/bin/opencode", version: "2.6.7", accounts: harness.Accounts{Models: true}}
-		}, finding{warn, "codex", at + out}},
+		}, finding{verdict: warn, topic: "codex", text: at + out}},
 		{"can't tell", there(func(c *codexLook) {
 			c.auth, c.authErr = harness.Auth{}, &harness.NoAnswer{Err: errors.New("codex login status exited with status 1")}
 		}), nil,
-			finding{warn, "codex", at + "attn can't tell whether it is signed in: codex login status exited with status 1; it runs attn's hooks"}},
-		{"no home", there(func(c *codexLook) { c.noHome = "CODEX_HOME there is /gone" }), nil, finding{warn, "codex", at + "CODEX_HOME there is /gone"}},
+			finding{verdict: warn, topic: "codex", text: at + "attn can't tell whether it is signed in: codex login status exited with status 1; it runs attn's hooks"}},
+		{"no home", there(func(c *codexLook) { c.noHome = "CODEX_HOME there is /gone" }), nil, finding{verdict: warn, topic: "codex", text: at + "CODEX_HOME there is /gone"}},
 	} {
 		l := theVM()
 		l.with, l.codex = []string{codex.ID}, c.look
@@ -69,7 +69,7 @@ func TestTheNodeDoctorOnCodex(t *testing.T) {
 			t.Errorf("%s: %+v\nwant %+v", c.name, got, c.want)
 		}
 		if strings.Contains(c.want.text, "config.yaml") || strings.Contains(c.want.text, "attn install hooks") {
-			t.Errorf("%s: words for this Mac", c.name)
+			t.Errorf("%s: words for this machine", c.name)
 		}
 	}
 	l := theVM()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -115,6 +116,20 @@ func (t tools) docs(_ context.Context, in docsIn) (string, docsOut, error) {
 		return "", docsOut{}, err
 	}
 	return docsText(out), out, nil
+}
+
+// ReadDocs is what the docs tool answers of topic, for attn docs: a page by its
+// name, a section by its id, else the sections holding its words, and with no
+// topic every page's.
+func ReadDocs(topic, version string) (string, any, error) {
+	in := docsIn{Words: topic}
+	switch {
+	case topic == "" || slices.Contains(docs.Names, topic):
+		in = docsIn{Page: topic}
+	case strings.Contains(topic, "#") && !strings.Contains(topic, " "):
+		in = docsIn{Section: topic}
+	}
+	return tools{version: version}.docs(context.Background(), in)
 }
 
 // docsNote is what every docs answer ends in.

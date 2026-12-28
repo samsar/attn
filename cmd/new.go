@@ -31,7 +31,7 @@ func newNewCmd(d deps) *cobra.Command {
 config.yaml's harnesses: default:) in dir (this directory by default),
 with the arguments after --, in attn's own tmux, as an agent attn hosts: it
 shows on the board within a second or two, and runs on when you quit attn or
-restart the daemon; should attn's tmux stop (your Mac restarts), attn resumes
+restart the daemon; should attn's tmux stop (your machine restarts), attn resumes
 its conversation there.
 attn attach <id> opens it in a terminal, and ` + tmux.DetachKey + ` gives the terminal
 back. The harness gets this shell's environment, less what names this
@@ -43,19 +43,18 @@ Antigravity, ATTN_AGY_BIN, harnesses: antigravity: path:, or agy on its PATH).
 It needs tmux 3.5 or later (brew install tmux).
 
 OpenCode starts on a session attn names, its tabs off, its shared server
-started first; it needs harnesses: opencode: enabled: true and attn's
+started first; it needs attn's
 plugin in OpenCode (attn install hooks). attn chooses the session and the
 folder: OpenCode takes --auto and, to give a prompt, --prompt, and
 nothing else.
 
 Codex starts with --no-daemon, so that its session runs in its own process,
-and doesn't ask about an update first; it needs harnesses: codex: enabled:
-true. It takes a prompt and its own options but for those that choose the
+and doesn't ask about an update first. It takes a prompt and its own options but for those that choose the
 session, the folder or a server, and any attn doesn't know. Where Codex asks
 something before it opens (whether to trust the folder), its card says so.
 
 Antigravity starts with --no-server, so that its session runs in its own
-process; it needs harnesses: antigravity: enabled: true. It takes a prompt
+process. It takes a prompt
 with -i and its own options but for those that choose the session, a server,
 its log or its home, and any attn doesn't know. Where it asks whether to
 trust the folder, its card says turn done: open it to answer.
@@ -77,7 +76,7 @@ and Codex asks you to trust them as the agent opens.`,
 			case len(dirs) == 1 && dir != "":
 				return errors.New("attn new takes its directory once: as an argument, or --dir")
 			case hooks && host == "":
-				return errors.New("--hooks puts attn's hooks in on a host (--host): on this Mac, attn install hooks does")
+				return errors.New("--hooks puts attn's hooks in on a host (--host): on this machine, attn install hooks does")
 			case host != "" && len(dirs) == 0 && dir == "":
 				return fmt.Errorf("attn new --host %s takes --dir, the folder on %s", host, host)
 			}

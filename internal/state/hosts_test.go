@@ -426,7 +426,7 @@ func TestAConversationOnAnotherHost(t *testing.T) {
 	resumed := withSession(boxRun("pid:7:7", model.ActivityRunning, ""), "session-pid:1:1")
 	f.Apply(onBox(answering, resumed), t0.Add(2*time.Minute))
 	if a, ok := f.agentByID(boxed("pid:7:7")); !ok || a.Host != "box" {
-		t.Errorf("the box's run of a conversation of this Mac's: %+v (found %v)", a, ok)
+		t.Errorf("the box's run of a conversation of this machine's: %+v (found %v)", a, ok)
 	}
 }
 
@@ -639,7 +639,7 @@ func TestAHostsRunsByItsHarnesses(t *testing.T) {
 		t.Errorf("the box's run gone while Claude is stale here: %d run ended events, want 1", len(ended))
 	}
 	if a := f.agent("pid:1:1"); a.State != model.StateUnknown || len(f.rec.eventsOf(AgentID("local", "pid:1:1"), store.EventRunEnded)) != 0 {
-		t.Errorf("this Mac's agent while Claude is stale here: %+v", a)
+		t.Errorf("this machine's agent while Claude is stale here: %+v", a)
 	}
 
 	// A run of a harness the box doesn't list is skipped.
@@ -669,7 +669,7 @@ func TestJudgedPerHost(t *testing.T) {
 	f.Apply(onBox(answering, mac, box), t0)
 	const macServer, boxServer = "10@1", "20@2"
 	if j := f.JudgeHosting(node.Hosting{Server: macServer, Runs: []string{"r-000000000001"}}, t0.Add(time.Second)); len(j.Resumes) != 0 || j.Idle {
-		t.Errorf("this Mac's: %+v", j)
+		t.Errorf("this machine's: %+v", j)
 	}
 	if j := f.JudgeOn("box", node.Hosting{Server: boxServer, Runs: []string{"box/r-000000000007"}}, t0.Add(time.Second)); len(j.Resumes) != 0 || j.Idle {
 		t.Errorf("the box's: %+v", j)
@@ -678,10 +678,10 @@ func TestJudgedPerHost(t *testing.T) {
 	f.Apply(onBox(answering), t0.Add(time.Minute))
 	f.running = map[string]bool{macServer: true}
 	if j := f.JudgeHosting(node.Hosting{Server: macServer}, t0.Add(2*time.Minute)); len(j.Resumes) != 0 || !j.Idle {
-		t.Errorf("this Mac's, its run ended there: %+v", j)
+		t.Errorf("this machine's, its run ended there: %+v", j)
 	}
 	if live := f.liveOn("box"); len(live) != 1 {
-		t.Errorf("the box's run after this Mac's judging: %+v", live)
+		t.Errorf("the box's run after this machine's judging: %+v", live)
 	}
 	j := f.JudgeOn("box", node.Hosting{}, t0.Add(3*time.Minute))
 	if len(j.Resumes) != 0 || len(f.liveOn("box")) != 0 {
@@ -855,10 +855,10 @@ func TestAKeptViewStandsOnlySoonAfter(t *testing.T) {
 		{"asleep soon after", []seen{running(t0.Add(time.Minute)), asleep(edge)}, true},
 		{"asleep just too late", []seen{running(t0.Add(time.Minute)), asleep(edge.Add(time.Second))}, false},
 		{"running unseen for hours", []seen{running(t0.Add(time.Minute)), running(t0.Add(3 * time.Hour)), asleep(t0.Add(3 * time.Hour))}, false},
-		{"offline as this Mac wakes", []seen{running(woke), asleep(woke.Add(40 * time.Second))}, false},
-		{"held as this Mac wakes, then listed asleep", []seen{held(woke, running(t0)), asleep(woke.Add(40 * time.Second))}, false},
+		{"offline as this machine wakes", []seen{running(woke), asleep(woke.Add(40 * time.Second))}, false},
+		{"held as this machine wakes, then listed asleep", []seen{held(woke, running(t0)), asleep(woke.Add(40 * time.Second))}, false},
 		{
-			"listed asleep while held as this Mac wakes",
+			"listed asleep while held as this machine wakes",
 			[]seen{held(woke.Add(5*time.Second), asleep(woke.Add(5*time.Second))), {boxMachine(model.MachineAsleep, woke.Add(5*time.Second)), woke.Add(30 * time.Second)}},
 			false,
 		},

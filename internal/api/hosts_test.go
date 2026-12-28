@@ -682,7 +682,7 @@ func TestHintsLeaveHostsOut(t *testing.T) {
 		t.Fatalf("the box's agent: %+v, %v", a, ok)
 	}
 	if got := f.srv.hints(); len(got) != 1 || got[runs["pid:1:1"].RunID] == "" {
-		t.Errorf("hints %v, want this Mac's run alone", got)
+		t.Errorf("hints %v, want this machine's run alone", got)
 	}
 }
 
@@ -755,7 +755,7 @@ func TestResumeOnAHost(t *testing.T) {
 		t.Errorf("transcripts read on the box %+v, here %+v", box.queries, f.node.queries)
 	}
 	if n := logins.Load(); n != 0 {
-		t.Errorf("this Mac's login shell read %d times for a host's resumes", n)
+		t.Errorf("this machine's login shell read %d times for a host's resumes", n)
 	}
 }
 
@@ -824,8 +824,8 @@ func TestStartOpenCodeOnAHost(t *testing.T) {
 	}
 
 	rec = f.startRun(t, "k-7", runBody(t, model.RunRequest{Harness: "opencode", Dir: t.TempDir(), Hooks: true}))
-	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusBadRequest || !strings.Contains(p.Detail, "on this Mac, attn install hooks does") {
-		t.Errorf("hooks on this Mac: %d %q", rec.Code, p.Detail)
+	if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != http.StatusBadRequest || !strings.Contains(p.Detail, "on this machine, attn install hooks does") {
+		t.Errorf("hooks on this machine: %d %q", rec.Code, p.Detail)
 	}
 }
 

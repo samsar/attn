@@ -226,7 +226,7 @@ func (m Model) cantAct(v hostVerb, r hostRow) string {
 	case r.add != nil:
 		return "Can't " + do + " " + r.Name + ": " + r.notHeld()
 	case h.Kind == model.HostKindLocal:
-		return "attn can't " + do + " this Mac"
+		return "attn can't " + do + " this machine"
 	case v == removeVerb:
 		if removable(h) {
 			return ""

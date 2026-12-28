@@ -172,7 +172,7 @@ func TestEnterHint(t *testing.T) {
 		t.Fatalf("the fixture's second agent isn't in Ghostty on a tty: %+v", a)
 	}
 	m := boardModel(t, f, 200, 32)
-	m.focus = terminal.NewTabs(terminals(rex.Terminal{}))
+	m.focus = terminal.NewTabs(macApps())
 	tests := []struct {
 		name string
 		keys []string
@@ -192,7 +192,7 @@ func TestEnterHint(t *testing.T) {
 	}
 	needsYou[1].TTY = ""
 	m = boardModel(t, f, 200, 32)
-	m.focus = terminal.NewTabs(terminals(rex.Terminal{}))
+	m.focus = terminal.NewTabs(macApps())
 	if bar := ansi.Strip(press(t, m, "j").statusBar()); !strings.HasPrefix(strings.TrimSpace(bar), "⏎  where is it") {
 		t.Errorf("in Ghostty, with no tty, titled after its folder: %q, want it to start %q", bar, "⏎  where is it")
 	}
@@ -203,7 +203,7 @@ func TestEnterHint(t *testing.T) {
 	} {
 		needsYou[1].Terminal, needsYou[1].TTY, needsYou[1].TerminalID = model.TerminalRex, rexAgent.TTY, rexAgent.TerminalID
 		m = boardModel(t, f, 200, 32)
-		m.focus = terminal.NewTabs(terminals(rex.Terminal{}))
+		m.focus = terminal.NewTabs(macApps())
 		if bar := ansi.Strip(press(t, m, "j").statusBar()); !strings.HasPrefix(strings.TrimSpace(bar), "⏎  go to its Rex tab ↗") {
 			t.Errorf("in Rex, its pane %q, its tty %q: %q, want it to start %q", rexAgent.TerminalID, rexAgent.TTY, bar, "⏎  go to its Rex tab ↗")
 		}
@@ -235,6 +235,27 @@ func TestNotPermittedToastFits(t *testing.T) {
 	}
 }
 
+// Enter on an agent whose tab kitty or WezTerm couldn't bring forward says what
+// to do about it.
+func TestLinuxTerminalToasts(t *testing.T) {
+	for _, tt := range []struct {
+		app  model.Terminal
+		err  error
+		want string
+	}{
+		{model.TerminalWezTerm, terminal.ErrNotRaised, "“M5 weekly digest”'s tab is in front in another window, on ttys001, in curio. " + notRaised},
+		{model.TerminalKitty, terminal.ErrNotListening, "“M5 weekly digest” is on ttys001, in curio. " + notListening},
+		{model.TerminalKitty, terminal.CLIFailed("kitty", "kitten", &procutil.ExitError{Code: 1, Stderr: "Error: boom"}), "Couldn't switch to kitty (kitten exited 1): “M5 weekly digest” is on ttys001, in curio"},
+		{model.TerminalKitty, context.DeadlineExceeded, "kitty didn't answer in time: “M5 weekly digest” is on ttys001, in curio"},
+	} {
+		a := loadFixture(t, "mixed").Board.Columns[0].Rows[0]
+		a.Terminal = tt.app
+		if _, said := fallback(cleanAgent(a), fmt.Errorf("x: %w", tt.err)); said != tt.want {
+			t.Errorf("%s, %v:\n%q, want\n%q", tt.app, tt.err, said, tt.want)
+		}
+	}
+}
+
 // Enter on a Rex agent that Rex couldn't show says why in the board's own
 // words, and where the agent is, whole at 80 columns: with Remote Control
 // off, that the app may show another session and how to turn it on (a board
@@ -253,7 +274,7 @@ func TestRexToasts(t *testing.T) {
 		{"Remote Control off", fmt.Errorf("Rex: %w", terminal.ErrRemoteControlOff),
 			"“M5 weekly digest” is in front in its Rex session, on ttys001, in curio. " +
 				"If Rex shows another tab, turn on Remote Control in Rex's Settings, under Rex Server: Rex switches tabs for attn only with it on"},
-		{"its app closed", fmt.Errorf("Rex has no app of its open on this Mac: %w", terminal.ErrAppClosed),
+		{"its app closed", fmt.Errorf("Rex has no app of its open on this machine: %w", terminal.ErrAppClosed),
 			"Rex isn't open: “M5 weekly digest” is in front in its Rex session, on ttys001, in curio"},
 		{"no answer", timedOut, "Rex didn't answer in time: “M5 weekly digest” is on ttys001, in curio"},
 		{"its CLI failing", exited, "Couldn't switch to Rex (rex exited 1): “M5 weekly digest” is on ttys001, in curio"},

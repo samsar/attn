@@ -81,7 +81,7 @@ func (h *Host) Doctor(ctx context.Context, with []string) (Diagnosis, error) {
 // KnowsNothingOf says that the attn on host is a build that doesn't know
 // harness, and what updates it.
 func KnowsNothingOf(host, harness string) string {
-	return "attn there is another build, which knows nothing of " + model.HarnessWord(harness) + ": attn host add " + host + " again puts this Mac's there"
+	return "attn there is another build, which knows nothing of " + model.HarnessWord(harness) + ": attn host add " + host + " again puts this machine's there"
 }
 
 // doctor asks attn node doctor there once.

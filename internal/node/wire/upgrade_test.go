@@ -203,7 +203,7 @@ func TestAHostAttnDoesntPutItselfOn(t *testing.T) {
 			t.Errorf("reached by a command: %+v, %d upgrades", got, h.count())
 		}
 		ssh := newSSHHost(t, mac, nil, oldHash)
-		if got := awaitState(t, ssh.remote, model.HostRefused); !strings.Contains(got.Why, "box's node runs on darwin/arm64, for which this Mac has no build of attn") {
+		if got := awaitState(t, ssh.remote, model.HostRefused); !strings.Contains(got.Why, "box's node runs on darwin/arm64, for which this machine has no build of attn") {
 			t.Errorf("reached by ssh: %+v", got)
 		}
 	})
@@ -240,7 +240,7 @@ func TestNotAnotherAttnsNode(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newSSHHost(t, sshHello(newFakeNode(), oldHash, "0.9.0", otherAttn), nil, oldHash)
 		refused := awaitState(t, h.remote, model.HostRefused)
-		if want := "refused: box's node follows another attn (c-ba9876543210); attn host take box follows it from this Mac"; refused.Why != want || h.count() != 0 {
+		if want := "refused: box's node follows another attn (c-ba9876543210); attn host take box follows it from this machine"; refused.Why != want || h.count() != 0 {
 			t.Errorf("%q, %d upgrades; want %q", refused.Why, h.count(), want)
 		}
 	})
@@ -253,7 +253,7 @@ func TestNotAnotherAttnsNode(t *testing.T) {
 // attn installed is taken; so is one an exec host reaches, but for the
 // words.
 func TestNotAnotherAttnsInstall(t *testing.T) {
-	const want = "refused: box runs a node another attn put there (c-ba9876543210), which no attn follows yet: attn host take box follows it from this Mac"
+	const want = "refused: box runs a node another attn put there (c-ba9876543210), which no attn follows yet: attn host take box follows it from this machine"
 	installed := func(hash, by, follows string) wire.Hello {
 		h := sshHello(newFakeNode(), hash, version.Version, follows)
 		h.InstalledBy = by
@@ -267,7 +267,7 @@ func TestNotAnotherAttnsInstall(t *testing.T) {
 		state  model.HostState
 		before int
 	}{
-		{"this Mac's build", installed(newHash, otherAttn, ""), newHash, want, model.HostRefused, 0},
+		{"this machine's build", installed(newHash, otherAttn, ""), newHash, want, model.HostRefused, 0},
 		{"another build", installed(oldHash, otherAttn, ""), oldHash, want, model.HostRefused, 0},
 		{"installed by this attn", installed(newHash, thisAttn, ""), newHash, "", model.HostConnected, 0},
 		{"another build installed by this attn", installed(oldHash, thisAttn, ""), oldHash, "", model.HostConnected, 1},
@@ -291,7 +291,7 @@ func TestNotAnotherAttnsInstall(t *testing.T) {
 		exec := serve(t, n, hello)
 		got := awaitState(t, exec.remote, model.HostRefused)
 		if want := "refused: box runs a node another attn put there (c-ba9876543210), which no attn follows yet: " +
-			"to follow it from this Mac, stop that node and remove node/log and node/install.json in its home"; got.Why != want {
+			"to follow it from this machine, stop that node and remove node/log and node/install.json in its home"; got.Why != want {
 			t.Errorf("an exec host: %q, want %q", got.Why, want)
 		}
 	})
@@ -331,7 +331,7 @@ func TestAStaleLinuxBuild(t *testing.T) {
 		h := newSSHHost(t, sshHello(newFakeNode(), oldHash, version.Version, ""), &stale, newHash)
 		refused := awaitState(t, h.remote, model.HostRefused)
 		if want := fmt.Sprintf("refused: box's node runs another make build's attn-linux-amd64: make build writes both, then attn daemon restart "+
-			"(attn 0.9.0 (%s) there, this Mac's %s (%s))", version.Commit, version.Version, version.Commit); refused.Why != want || h.count() != 0 {
+			"(attn 0.9.0 (%s) there, this machine's %s (%s))", version.Commit, version.Version, version.Commit); refused.Why != want || h.count() != 0 {
 			t.Errorf("%q, %d upgrades; want %q", refused.Why, h.count(), want)
 		}
 	})

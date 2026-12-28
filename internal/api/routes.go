@@ -160,6 +160,12 @@ func (s *Server) logged(rt route) http.HandlerFunc {
 				s.builds.heard(buildHeader, client, actor, s.opts.Now())
 			}
 		}
+		// A call of attn mcp's tools can wait on an agent for minutes, and is asked
+		// again.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && rt.pattern != mcpCallRoute {
+			s.working.Add(1)
+			defer s.working.Add(-1)
+		}
 		rt.handle(w, r)
 	}
 }

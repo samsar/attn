@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -152,6 +153,9 @@ type Server struct {
 	// keeps between looks (desk.go).
 	deskSoon chan struct{}
 	keeper   deskKeeper
+	// working is how many of your changes, and of the steps of a restart or a
+	// move, are under way now (Busy).
+	working atomic.Int64
 	// builds is the clients heard on a build other than the daemon's (builds.go).
 	builds *clientBuilds
 	// doctorRuns runs attn doctor for /v1/doctor (doctor.go).
@@ -215,6 +219,11 @@ func New(opts Options) *Server {
 	s.resumables.m = map[string]resumableRead{}
 	return s
 }
+
+// Busy reports whether something you asked for is under way that a stop would cut
+// short: a change on its way to an agent, a start, or a restart's or a move's
+// step. What only waits for its moment isn't: the next daemon goes on with it.
+func (s *Server) Busy() bool { return s.working.Load() > 0 }
 
 // Handler is the API's HTTP handler, for tests that serve it themselves.
 func (s *Server) Handler() http.Handler { return s.handler }

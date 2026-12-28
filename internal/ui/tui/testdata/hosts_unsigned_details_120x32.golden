@@ -11,7 +11,7 @@
  │  location  ssh me@fresh.example · kept by systemd (attn-node.service)                                              │ 
  │  machine   fresh · linux/amd64                                                                                     │ 
  │  tmux      3.4                                                                                                     │ 
- │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock in step                                                     │ 
+ │  attn      v0.9.0 (d2d4c1f) · this machine's build · clock in step                                                 │ 
  │  claude    2.1.328 · not signed in · hooks in                                                                      │ 
  │  home      /home/me                                                                                                │ 
  │  agents    0                                                                                                       │ 

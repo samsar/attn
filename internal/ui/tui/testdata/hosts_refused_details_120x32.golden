@@ -10,7 +10,7 @@
  │  location  ssh ml@gpu.example · kept by systemd (attn-node.service)                                                │ 
  │  machine   gpu · linux/amd64                                                                                       │ 
  │  tmux      3.5a                                                                                                    │ 
- │  attn      v0.8.0 (a1b2c3d) · not this Mac's v0.9.0 (d2d4c1f) · clock in step                                      │ 
+ │  attn      v0.8.0 (a1b2c3d) · not this machine's v0.9.0 (d2d4c1f) · clock in step                                  │ 
  │  claude    –                                                                                                       │ 
  │  home      /home/ml                                                                                                │ 
  │  agents    0                                                                                                       │ 

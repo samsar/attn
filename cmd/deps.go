@@ -21,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/procutil"
@@ -52,16 +53,21 @@ type deps struct {
 	isTerminal func() bool
 	inTerminal func() bool
 	toTerminal func() bool
-	// runTUI runs the board. outdated reports whether the daemon runs a newer
-	// build than the board; here opens hosted agents in the board's terminal;
-	// focus brings agents' tabs to the front; attn runs attn's commands for it.
-	runTUI func(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here tui.Opener, focus tui.Focuser, attn tui.RunAttn) error
+	// runTUI runs the board.
+	runTUI func(ctx context.Context, c *client.Client, o tui.Options) error
 	self   func() (model.Executable, error)
-	// install hands h's daemon to its launchd agent, returning the agent's
-	// label and the pid launchd runs.
-	install       func(ctx context.Context, h home.Home, spec launchd.Spec) (label string, pid int, err error)
-	uninstall     func(ctx context.Context, h home.Home) (bool, error)
-	launchdLoaded func(ctx context.Context, h home.Home) (bool, error)
+	// install has launchd or systemd (keeper) start h's daemon at login and
+	// now, returning the agent's or service's name and the pid it runs.
+	install   func(ctx context.Context, h home.Home, spec loginitem.Spec) (label string, pid int, err error)
+	uninstall func(ctx context.Context, h home.Home) (bool, error)
+	// atLogin reports whether h's daemon starts at login; an error that is
+	// loginitem.ErrNoSession says that nothing here could.
+	atLogin func(ctx context.Context, h home.Home) (bool, error)
+	// lingering is whether systemd keeps this user's services with nobody signed
+	// in, and who the user is, "" where that isn't a question here; linger turns
+	// it on.
+	lingering func(h home.Home) (on bool, user string)
+	linger    func(ctx context.Context, h home.Home) error
 	// stdin is what a hook reads Claude's input from; ancestry names the
 	// hook's parent and grandparent.
 	stdin    io.Reader
@@ -109,6 +115,11 @@ type deps struct {
 	// auth asks the harness at q whether it is signed in, by k's own check,
 	// which doctor does; q.Run is its own to set.
 	auth func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error)
+	// runCLI runs a coding agent's own command, or a package manager's.
+	runCLI func(ctx context.Context, c procutil.Cmd) ([]byte, error)
+	// runShown runs argv with env added and its output shown to you, fed stdin,
+	// or your terminal for nil.
+	runShown func(ctx context.Context, argv []string, stdin []byte, env ...string) error
 }
 
 // defaultHookDeps builds only the minimal dependencies needed by `attn hook`,
@@ -127,7 +138,7 @@ func defaultHookDeps() deps {
 func defaultDeps() deps {
 	return deps{
 		ensureDaemon: func(ctx context.Context, h home.Home) (daemon.Upgrade, error) {
-			jobs, err := launchdJobs(h)
+			jobs, err := loginAgent(h)
 			if err != nil {
 				return daemon.Upgrade{}, err
 			}
@@ -135,7 +146,7 @@ func defaultDeps() deps {
 		},
 		stopDaemon: daemon.Stop,
 		restartDaemon: func(ctx context.Context, h home.Home) (daemon.Restarted, error) {
-			jobs, err := launchdJobs(h)
+			jobs, err := loginAgent(h)
 			if err != nil {
 				return daemon.Restarted{}, err
 			}
@@ -153,8 +164,8 @@ func defaultDeps() deps {
 		toTerminal: func() bool { return platform.IsTerminal(os.Stdout.Fd()) && platform.IsTerminal(os.Stderr.Fd()) },
 		runTUI:     tui.Run,
 		self:       executable.Self,
-		install: func(ctx context.Context, h home.Home, spec launchd.Spec) (string, int, error) {
-			agent, err := launchdAgent(h)
+		install: func(ctx context.Context, h home.Home, spec loginitem.Spec) (string, int, error) {
+			agent, err := loginAgent(h)
 			if err != nil {
 				return "", 0, err
 			}
@@ -162,18 +173,32 @@ func defaultDeps() deps {
 			return agent.Label(), pid, err
 		},
 		uninstall: func(ctx context.Context, h home.Home) (bool, error) {
-			agent, err := launchdAgent(h)
+			agent, err := loginAgent(h)
 			if err != nil {
 				return false, err
 			}
 			return daemon.Uninstall(ctx, h, agent)
 		},
-		launchdLoaded: func(ctx context.Context, h home.Home) (bool, error) {
-			jobs, err := launchdJobs(h)
+		atLogin: func(ctx context.Context, h home.Home) (bool, error) {
+			agent, err := loginAgent(h)
 			if err != nil {
 				return false, err
 			}
-			return daemon.Loaded(ctx, jobs)
+			job, err := agent.Status(ctx)
+			return job.Loaded, err
+		},
+		lingering: func(h home.Home) (bool, string) {
+			if u, err := daemon.UnitOf(h); err == nil && runtime.GOOS == "linux" {
+				return u.Lingering()
+			}
+			return true, ""
+		},
+		linger: func(ctx context.Context, h home.Home) error {
+			u, err := daemon.UnitOf(h)
+			if err != nil {
+				return err
+			}
+			return u.Linger(ctx)
 		},
 		host:      newSSHSide,
 		providers: builtins.All,
@@ -203,6 +228,8 @@ func defaultDeps() deps {
 		codexHooks: func(ctx context.Context, path, home string) (codex.Standing, error) {
 			return codex.NewReader(home, nil).AskHooks(ctx, path, completing(false)(codex.ID, adapter.Kinds.Scrub(os.Environ())))
 		},
+		runCLI:   procutil.Run,
+		runShown: runShown(os.Stdout, os.Stderr, os.Environ),
 		auth: func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error) {
 			q.Run = procutil.Run
 			return k.SignIn.Check(ctx, q)
@@ -225,7 +252,12 @@ func pause(ctx context.Context, d time.Duration) error {
 // tests set it, to a fake, so no test touches the real launchd.
 var launchctl string
 
-func launchdAgent(h home.Home) (*launchd.Agent, error) {
+// loginAgent is what starts h's daemon at login: launchd's agent on macOS,
+// systemd's user service elsewhere.
+func loginAgent(h home.Home) (daemon.Agent, error) {
+	if runtime.GOOS != "darwin" {
+		return daemon.UnitOf(h)
+	}
 	def, err := home.Default()
 	if err != nil {
 		return nil, err
@@ -233,12 +265,12 @@ func launchdAgent(h home.Home) (*launchd.Agent, error) {
 	return launchd.New(h.Path, def.Path, launchd.Options{Launchctl: launchctl})
 }
 
-// launchdJobs is h's launchd agent; none off macOS.
-func launchdJobs(h home.Home) (daemon.Jobs, error) {
-	if runtime.GOOS != "darwin" {
-		return nil, nil //nolint:nilnil // no launchd is no agent, and no error
+// keeper is what starts programs at login here, in words.
+func keeper() string {
+	if runtime.GOOS == "darwin" {
+		return "launchd"
 	}
-	return launchdAgent(h)
+	return "systemd"
 }
 
 // connect returns a client for the home's daemon, starting it if needed or
@@ -267,8 +299,8 @@ func upgradeLine(up daemon.Upgrade) string {
 		return ""
 	case daemon.Replaced:
 		via := ""
-		if up.Launchd {
-			via = ", through launchd"
+		if up.By != "" {
+			via = ", through " + up.By
 		}
 		return fmt.Sprintf("replaced the daemon (pid %d, attn %s) with this attn%s (pid %d)", old.PID, old.Version, via, up.PID)
 	case daemon.OtherBuild:

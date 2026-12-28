@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -163,6 +164,28 @@ func ErrandsGoTo(id string) string {
 		return ""
 	}
 	return "on " + w.Word + ": what they read, " + HarnessWord(HarnessClaude) + " agents' text included, goes to " + w.Facts.ErrandsTo
+}
+
+// NoneInstalledWords says that no harness attn runs is installed, naming the
+// commands of those it runs, ids.
+func NoneInstalledWords(ids []string) string {
+	commands := make([]string, len(ids))
+	for i, id := range ids {
+		commands[i] = cmp.Or(HarnessWordsOf(id).Command, id)
+	}
+	return "no coding agent found here: attn shows " + strings.Join(commands, ", ") + " once one is installed"
+}
+
+// DefaultHarnessOf is the harness a run starts on where neither it nor
+// config.yaml says: the first of ids, those attn runs in its order (Claude's
+// first), that attn starts and that there says is installed; Claude for none.
+func DefaultHarnessOf(ids []string, there func(id string) bool) string {
+	for _, id := range ids {
+		if !HarnessFactsOf(id).Watched && there(id) {
+			return id
+		}
+	}
+	return HarnessClaude
 }
 
 // WatchedWords says why attn starts no agent of harness id, one it only

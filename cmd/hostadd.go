@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -127,7 +128,7 @@ func (to target) hostKey(name string) string {
 
 // newSSHSide reaches host name as to says with this attn's Linux builds.
 func newSSHSide(h home.Home, name string, to target) (hostSide, error) {
-	exe, err := os.Executable()
+	exe, err := executable.Path()
 	if err != nil {
 		return nil, fmt.Errorf("find the attn binary: %w", err)
 	}
@@ -196,9 +197,9 @@ func newHostAddCmd(d deps) *cobra.Command {
 	var keys keysTrusted
 	cmd := &cobra.Command{
 		Use:   "add <name> [ssh <destination> | <provider> <machine>]",
-		Short: "Put attn on a Linux host over ssh, and hold it beside this Mac",
+		Short: "Put attn on a Linux host over ssh, and hold it beside this machine",
 		Long: `Put attn on a Linux host (x86_64 or aarch64) that your ssh reaches, and
-hold it beside this Mac. The destination is as ssh takes it: an alias of
+hold it beside this machine. The destination is as ssh takes it: an alias of
 your ~/.ssh/config, user@host, or ssh://user@host:port. ssh runs in batch
 mode: it never asks for a password, a passphrase or a code, so where it
 would, attn host login <name> --ssh <destination> logs in first. A host
@@ -210,7 +211,7 @@ another name already is said to be. A host key that changed is shown beside
 the one you trust, and replaced once you type the host's name, or by
 --replace-host-key SHA256:… alone (attn host key --help says how).
 
-attn looks at the host, pushes this Mac's Linux build for it (attn-linux-
+attn looks at the host, pushes this machine's Linux build for it (attn-linux-
 <arch>, beside this attn) into ~/.attn there, checks it, and starts its
 node: kept by a systemd user unit where lingering is on, else detached.
 Lingering off, it asks to turn it on (--linger answers yes). Once the
@@ -269,7 +270,7 @@ func newHostTakeCmd(d deps) *cobra.Command {
 	var keys keysTrusted
 	cmd := &cobra.Command{
 		Use:   "take <name> [ssh <destination>]",
-		Short: "Follow a host's node another attn follows, from this Mac",
+		Short: "Follow a host's node another attn follows, from this machine",
 		Long: `Follow a host's node that another attn (another Mac's, or another home's)
 follows: attn stops that node and removes its log, so the other attn
 loses what it hadn't read, then goes on as attn host add does. The host
@@ -593,14 +594,14 @@ func (d deps) putSteps(ctx context.Context, p *putting) error {
 	case hello.Hash != b.Hash:
 		return fmt.Errorf("%s: its node runs sha256 %.16s…, not the build attn pushed (%s)", p.name, hello.Hash, b.Short())
 	case hello.Version != version.Version || hello.Commit != version.Commit:
-		return fmt.Errorf("%s: its node runs %s, but that is attn %s (%s), not this Mac's %s (%s): make build writes both, then run this again", p.name, b.Path,
+		return fmt.Errorf("%s: its node runs %s, but that is attn %s (%s), not this machine's %s (%s): make build writes both, then run this again", p.name, b.Path,
 			hello.Version, shortCommit(hello.Commit), version.Version, shortCommit(version.Commit))
 	}
 	p.made = false // the node answers: what's there stays
 	if err := d.hold(ctx, p); err != nil {
 		return err
 	}
-	d.sayDoctor(ctx, p.name, p.side, askedOf(harnessesOf(p.h)))
+	d.sayDoctor(ctx, p.name, p.side, askedOf(d.harnessesThere(p.h)))
 	return nil
 }
 
@@ -690,11 +691,11 @@ func (d deps) sayDoctor(ctx context.Context, host string, side hostSide, with []
 func hostDoctor(ctx context.Context, side hostSide, with []string) []finding {
 	found, err := side.Doctor(ctx, with)
 	if err != nil {
-		return []finding{{warn, "doctor", fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
+		return []finding{{verdict: warn, topic: "doctor", text: fmt.Sprintf("attn node doctor there didn't answer: %s", textutil.Clean(err.Error(), 200))}}
 	}
 	findings := make([]finding, 0, len(found.Findings))
 	for _, f := range found.Findings {
-		findings = append(findings, finding{verdictOf[f.Verdict], f.Topic, f.Text})
+		findings = append(findings, finding{verdict: verdictOf[f.Verdict], topic: f.Topic, text: f.Text})
 	}
 	return findings
 }
@@ -703,7 +704,7 @@ func hostDoctor(ctx context.Context, side hostSide, with []string) []finding {
 var verdictOf = map[string]verdict{hostinstall.VerdictPass: pass, hostinstall.VerdictWarn: warn, hostinstall.VerdictFail: fail}
 
 // putHooks has attn's hooks put in the harness attn always runs there
-// (Claude), and in each other that is there and that config.yaml turns on here,
+// (Claude), and in each other that is there and that attn takes from hosts,
 // where you say so: a terminal asks once for all (--hooks answers yes; without
 // one the answer is no), unless Claude's are there already, attn's or someone
 // else's, which an add again puts right without asking. A yes to Claude's alone,
@@ -715,9 +716,9 @@ func (d deps) putHooks(ctx context.Context, p *putting, probe hostinstall.Probe)
 	if probe.Record != nil {
 		rec = *probe.Record
 	}
-	var always, on, others harness.Kinds // on: those config.yaml turns on; others: of on, those to put hooks in
+	var always, on, others harness.Kinds // on: those attn takes from hosts; others: of on, those to put hooks in
 	install := p.hooks
-	cfg := harnessesOf(p.h)
+	cfg := d.harnessesThere(p.h)
 	for _, k := range adapter.Kinds {
 		stand := rec.HooksOf(k.ID).Hooks
 		switch known, _ := config.HarnessOf(k.ID); {

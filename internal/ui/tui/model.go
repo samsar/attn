@@ -209,6 +209,14 @@ type Model struct {
 	// said is Search, kept for the board's run and shown while open (said.go).
 	said saidView
 
+	// setup is what the board knows of attn's setup, and its panel (setup.go).
+	setup setupState
+	// renews is the board opening itself again after an upgrade (renew.go).
+	renews renewal
+	// leadsNew has an empty board say first that N starts an agent: where Enter
+	// may not reach a tab of yours.
+	leadsNew bool
+
 	// star is where the board's run is with the ask for a star; browse opens
 	// a URL in your browser, which Run sets (star.go).
 	star   starState

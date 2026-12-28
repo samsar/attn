@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/samsar/attn/internal/adapter"
@@ -61,6 +62,16 @@ func withHosts(ctx context.Context, n node.Node, opts Options, db heldHosts, sta
 func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts, started time.Time, log *slog.Logger,
 	builtIn func(attn string) provider.Registry) (node.Node, *fleet.Fleet, *gate, error) {
 	f := fleet.New(n, localHost(n.Info(), opts.Executable.Path, started, log), log)
+	takes := opts.HostsTake
+	if takes == nil {
+		takes = n.Info().HarnessIDs()
+	}
+	followed, err := db.Followed(ctx)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("read the agents attn follows: %w", err)
+	}
+	takes = withFollowed(takes, n.Info(), followed)
+	f.Take(takes)
 	read := config.ReadStartup(opts.Home.Config())
 	hosts, unread := read.Hosts, read.Unread
 	id, err := AttnID(opts.Home)
@@ -86,7 +97,7 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 	if err := knownNodes(ctx, db, f); err != nil {
 		return nil, nil, nil, err
 	}
-	r := remotes{opts: opts, attn: id, takes: n.Info().HarnessIDs(), env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
+	r := remotes{opts: opts, attn: id, takes: takes, env: HostEnv(os.Environ()), claims: f, positions: positions{db}, log: log}
 	for _, h := range hosts {
 		_, lacks := set.Lacking(h.Name)
 		switch {
@@ -142,7 +153,7 @@ func withProviders(ctx context.Context, n node.Node, opts Options, db heldHosts,
 		})
 		return nil
 	}
-	log.Info("holding hosts beside this Mac's node", "hosts", len(hosts), "attn", id)
+	log.Info("holding hosts beside this machine's node", "hosts", len(hosts), "attn", id)
 	return f, f, g, nil
 }
 
@@ -249,6 +260,16 @@ func (r *remotes) ssh(h config.Host, dest string) *wire.Remote {
 // itself.
 func logIn(h config.Host) string { return "attn host login " + h.Name }
 
+// working counts what is under way that a restart of the daemon would cut short.
+type working struct{ n atomic.Int64 }
+
+func (w *working) begin() (done func()) {
+	w.n.Add(1)
+	return func() { w.n.Add(-1) }
+}
+
+func (w *working) any() bool { return w.n.Load() > 0 }
+
 // upgrade puts this Mac's build on host by inst, under the host's lock.
 func (r *remotes) upgrade(host string, inst *hostinstall.Host) func(ctx context.Context, step func(string)) error {
 	return func(ctx context.Context, step func(string)) error {
@@ -259,6 +280,10 @@ func (r *remotes) upgrade(host string, inst *hostinstall.Host) func(ctx context.
 			return err
 		}
 		defer lock.Release()
+		if r.opts.upgrades != nil {
+			done := r.opts.upgrades.begin()
+			defer done()
+		}
 		return restartTakesIt(inst.Upgrade(ctx, step))
 	}
 }
@@ -306,6 +331,17 @@ func knownNodes(ctx context.Context, db heldHosts, f *fleet.Fleet) error {
 		f.Know(l.Host, l.Node)
 	}
 	return nil
+}
+
+// withFollowed is takes with each harness this Mac's node runs that db follows an
+// agent of on a host: this Mac lacking it, as while it updates itself, must not
+// lose sight of them.
+func withFollowed(takes []string, here node.Info, followed []store.Followed) []string {
+	return slices.DeleteFunc(here.HarnessIDs(), func(id string) bool {
+		return !slices.Contains(takes, id) && !slices.ContainsFunc(followed, func(a store.Followed) bool {
+			return a.Agent.Host != model.HostLocal && a.Agent.Harness == id
+		})
+	})
 }
 
 // heldBy returns, by name, every host but this Mac that db follows agents

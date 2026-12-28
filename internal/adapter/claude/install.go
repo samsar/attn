@@ -26,7 +26,12 @@ func (settingsHooks) In(p harness.Place) string {
 func (settingsHooks) Path(in string) string { return in }
 
 func (settingsHooks) Put(s harness.Site) (harness.Edit, error) {
-	e, err := hookfile.Put(s, SettingsHooks(s.Attn), IsHookCommand)
+	if s.MakesHome && !s.Dry { // Claude makes it as it first runs, and may not have
+		if err := os.MkdirAll(filepath.Dir(s.In), 0o700); err != nil {
+			return harness.Edit{}, fmt.Errorf("make Claude's home: %w", err)
+		}
+	}
+	e, err := hookfile.Put(s, hookfile.Without(SettingsHooks(s.Attn), s.Without), IsHookCommand)
 	switch {
 	case err != nil:
 		return harness.Edit{}, err

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -406,7 +407,12 @@ func TestTheBuildBesideThisAttn(t *testing.T) {
 	if err != nil || herr != nil || b.Size != 7 || b.Hash != want || b.Path != filepath.Join(bs.Dir, "attn-linux-amd64") {
 		t.Errorf("amd64: %+v, %v", b, err)
 	}
-	if _, err := bs.For("arm64"); !errors.Is(err, ErrNoBuild) || !strings.Contains(err.Error(), "attn-linux-arm64") {
+	b, err = bs.For("arm64")
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" { // this attn is one itself
+		if err != nil || b.Path != filepath.Join(bs.Dir, "attn") {
+			t.Errorf("arm64: %+v, %v", b, err)
+		}
+	} else if !errors.Is(err, ErrNoBuild) || !strings.Contains(err.Error(), "attn-linux-arm64") {
 		t.Errorf("arm64: %v", err)
 	}
 }

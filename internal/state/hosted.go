@@ -267,7 +267,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 		s.mu.Lock()
 	}
 	defer s.mu.Unlock()
-	looked := now // with its monotonic reading, which stands still while this Mac sleeps
+	looked := now // with its monotonic reading, which stands still while this machine sleeps
 	now = stamp(now)
 	delete(s.unconfirmed, host)
 	delete(s.unshown, host)

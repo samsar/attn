@@ -1,6 +1,6 @@
 vm, as attn holds it:
 ✗ connection  vm offline since 11:40:00 (ssh): ssh couldn't reach <vm's ssh destination>: ssh: connect to host <vm's ssh destination> port 22: Connection refused
-! build       attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this Mac's dev (none)
+! build       attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this machine's dev (none)
 ✓ kept        kept by systemd (attn-node.service)
 ! gap         a gap from 11:00:00 to 11:10:00, 12 records: its log passed its cap
 ! tmux        tmux 3.4 there is too old for attn to start agents (3.5 or later)
@@ -17,7 +17,7 @@ What the attn daemon holds of the host, asking it nothing: attn doctor --host vm
       "verdict": "fail"
     },
     {
-      "text": "attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this Mac's dev (none)",
+      "text": "attn v0.3.0 (0123456) there, sha256 6abdffedcd664c1b, not this machine's dev (none)",
       "topic": "build",
       "verdict": "warn"
     },

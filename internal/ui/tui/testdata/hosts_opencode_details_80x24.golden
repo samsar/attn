@@ -8,7 +8,7 @@
  │  location  ssh me@fresh.example · kept by systemd (attn-node.service)      │ 
  │  machine   fresh · linux/amd64                                             │ 
  │  tmux      3.5a                                                            │ 
- │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock in step             │ 
+ │  attn      v0.9.0 (d2d4c1f) · this machine's build · clock in step         │ 
  │  claude    2.1.328 · signed in (claude.ai) · hooks in                      │ 
  │  opencode  2.6.7 · no account connected · attn's plugin goes in as an      │ 
  │            agent starts                                                    │ 

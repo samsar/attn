@@ -842,7 +842,7 @@ func TestNeverTheFileOnAMac(t *testing.T) {
 		name string
 		mac  func(*Config)
 	}{
-		{"this Mac", func(c *Config) { c.OS, c.OnHost = "darwin", false }},
+		{"this machine", func(c *Config) { c.OS, c.OnHost = "darwin", false }},
 		{"a Mac that is a host", func(c *Config) { c.OS = "darwin" }},
 	} {
 		inHost(t, fileSize, func(t *testing.T, h *host) {

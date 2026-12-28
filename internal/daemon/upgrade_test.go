@@ -217,7 +217,7 @@ func TestEnsureReplacesAnOlderBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if up.Outcome != Replaced || up.Daemon.PID != before || up.PID == before || up.Launchd {
+	if up.Outcome != Replaced || up.Daemon.PID != before || up.PID == before || up.By != "" {
 		t.Fatalf("upgrade = %+v, want pid %d replaced", up, before)
 	}
 	if !gone(before) {
@@ -430,7 +430,7 @@ func TestEnsureReplacesThroughLaunchd(t *testing.T) {
 		t.Fatal(err)
 	}
 	launchds, running := fakeJob(state)
-	if up.Outcome != Replaced || !up.Launchd || up.Daemon.PID != before || !running || up.PID != launchds || !gone(before) {
+	if up.Outcome != Replaced || up.By == "" || up.Daemon.PID != before || !running || up.PID != launchds || !gone(before) {
 		t.Fatalf("upgrade = %+v; launchd runs pid %d (%v); want pid %d replaced through launchd", up, launchds, running, before)
 	}
 	target := "gui/501/" + agent.Label()
@@ -486,7 +486,7 @@ func TestEnsureLeavesTheDaemonWhenLaunchctlFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if up.Outcome != NotReplaced || up.PID != before || up.Err == nil || !strings.Contains(up.Err.Error(), "ask launchd about the daemon's agent") {
+	if up.Outcome != NotReplaced || up.PID != before || up.Err == nil || !strings.Contains(up.Err.Error(), "ask launchd about the daemon") {
 		t.Errorf("upgrade = %+v, want pid %d left running, saying launchd failed", up, before)
 	}
 	if !alive(before) || spawns(t, h) != 1 {
@@ -515,7 +515,7 @@ func TestEnsureLeavesLaunchdsDaemonThatNamesNoFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if up.Outcome != NotReplaced || !up.Launchd || !errors.Is(up.Err, errLaunchdPredates) || up.PID != before || !alive(before) {
+	if up.Outcome != NotReplaced || up.By == "" || !errors.Is(up.Err, errPredates) || up.PID != before || !alive(before) {
 		t.Errorf("upgrade = %+v, want launchd's pid %d left running", up, before)
 	}
 	if got := calls(t, state); slices.ContainsFunc(got, func(c string) bool { return c == "kickstart gui/501/"+agent.Label() }) {
@@ -542,7 +542,7 @@ func TestStopAndRestart(t *testing.T) {
 	}
 	first := r.Daemon.PID
 	r, err = s.restart(t.Context(), h)
-	if err != nil || r.Stopped != first || r.Daemon.PID == first || r.Launchd || !r.This || !gone(first) {
+	if err != nil || r.Stopped != first || r.Daemon.PID == first || r.By != "" || !r.This || !gone(first) {
 		t.Fatalf("restart: %+v, %v; want pid %d replaced", r, err, first)
 	}
 	pid, err := Stop(t.Context(), h)
@@ -592,7 +592,7 @@ func TestRestartThroughLaunchd(t *testing.T) {
 	}
 	r, err := s.restart(t.Context(), h)
 	launchds, running := fakeJob(state)
-	if err != nil || r.Stopped != before || !r.Launchd || !running || r.Daemon.PID != launchds || !r.This || !gone(before) {
+	if err != nil || r.Stopped != before || r.By != "launchd" || !running || r.Daemon.PID != launchds || !r.This || !gone(before) {
 		t.Fatalf("restart: %+v, %v; launchd runs pid %d (%v)", r, err, launchds, running)
 	}
 	if n := spawns(t, h); n != 2 {
@@ -619,7 +619,7 @@ func TestRestartWithTheAgentLoaded(t *testing.T) {
 
 	r, err := s.restart(t.Context(), h)
 	launchds, running := fakeJob(state)
-	if err != nil || r.Stopped != 0 || !r.Launchd || !running || r.Daemon.PID != launchds || !r.This {
+	if err != nil || r.Stopped != 0 || r.By != "launchd" || !running || r.Daemon.PID != launchds || !r.This {
 		t.Fatalf("restart after stop: %+v, %v; launchd runs pid %d (%v)", r, err, launchds, running)
 	}
 
@@ -638,7 +638,7 @@ func TestRestartWithTheAgentLoaded(t *testing.T) {
 	}
 	r, err = s.restart(t.Context(), h)
 	launchds, running = fakeJob(state)
-	if err != nil || r.Stopped != outside || !r.Launchd || !running || r.Daemon.PID != launchds || !gone(outside) {
+	if err != nil || r.Stopped != outside || r.By != "launchd" || !running || r.Daemon.PID != launchds || !gone(outside) {
 		t.Fatalf("restart beside the agent: %+v, %v; launchd runs pid %d (%v); the daemon outside was %d", r, err, launchds, running, outside)
 	}
 	if n := spawns(t, h); n != 4 {

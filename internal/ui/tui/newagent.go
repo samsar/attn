@@ -329,13 +329,13 @@ func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 
 // startHarnesses are the ids of the harnesses the picker offers on host, those
 // attn only watches (model.HarnessFacts.Watched) not among them: this Mac's from
-// the daemon's status, a host's from its node's handshake, one it lacks among
+// the daemon's status, those installed, a host's from its node's handshake, one it lacks among
 // them (harnessThere); Claude alone where neither says.
 func (m Model) startHarnesses(host string) []string {
 	var ids []string
 	if host == model.HostLocal {
 		for _, h := range m.status.Harnesses {
-			if !model.HarnessFactsOf(h.ID).Watched {
+			if !h.Missing && !model.HarnessFactsOf(h.ID).Watched {
 				ids = append(ids, h.ID)
 			}
 		}
@@ -734,7 +734,7 @@ func (m Model) replacing(host, harness string) (model.ServerReplaced, bool) {
 // hostWords names host as the picker does: this Mac, or the host's name.
 func (Model) hostWords(host string) string {
 	if host == model.HostLocal {
-		return "this Mac"
+		return "this machine"
 	}
 	return host
 }

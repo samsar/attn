@@ -321,7 +321,7 @@ func (t Terminal) appClient(ctx context.Context) (string, error) {
 			return c.ID, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no app of its open on this Mac: %w", app, terminal.ErrAppClosed)
+	return "", fmt.Errorf("%s has no app of its open on this machine: %w", app, terminal.ErrAppClosed)
 }
 
 // Window returns the window (a tab of its session) that pane is in now,

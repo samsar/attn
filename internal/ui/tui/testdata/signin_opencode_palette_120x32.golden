@@ -5,7 +5,7 @@
  ╭─ hosts (8) ────▌ : connect                                         ↑ ↓  move   ⏎  run   esc  close ────────────────╮ 
  │  NAME    STATE ▌                                                                                                   │ 
  │  local   connec▌ › action    Connect an account in OpenCode on fresh  here, as attn host signin …                  │ 
- │  box     connec▌                                                                                   g               │ 
+ │  box     connec▌   action    Set up attn                                                           g               │ 
  │  lab     offlin▌                                                                                    host lab.exam… │ 
  │  gpu     refuse▌                                                                                    the node exit… │ 
  │  edge    upgrad▌                                                                                   ld              │ 

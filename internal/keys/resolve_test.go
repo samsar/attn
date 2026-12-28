@@ -103,6 +103,9 @@ func TestViewKeys(t *testing.T) {
 			if v == model.KeyViewHosts && got == AddHost {
 				continue // A adds a host there, where no agents are sorted
 			}
+			if v == model.KeyViewBoard && got == Setup {
+				continue // S sets attn up there, where none are sorted either
+			}
 			if v == model.KeyViewAgents && got != want || v != model.KeyViewAgents && got != "" {
 				t.Errorf("%s %s: %q", key, ViewWords(v), got)
 			}

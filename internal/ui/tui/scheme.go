@@ -108,7 +108,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	canvas := m.onCanvas()
-	next, cmd := m.updateStar(msg)
+	next, cmd := m.updateRenewal(msg)
 	n, ok := next.(Model)
 	if !ok {
 		return next, cmd

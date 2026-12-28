@@ -224,7 +224,7 @@ func lookAtHost(ctx context.Context, h home.Home, host string, with []string) ho
 // findings is what the host has for agents, in Topics' order.
 func (l hostLook) findings() []finding {
 	out := []finding{
-		{pass, "system", runtime.GOOS + "/" + runtime.GOARCH},
+		{verdict: pass, topic: "system", text: runtime.GOOS + "/" + runtime.GOARCH},
 		l.machineFinding(),
 		l.shellFinding(),
 	}
@@ -242,13 +242,13 @@ func (l hostLook) openCodeFinding() finding {
 	where := "opencode " + o.version + " at " + o.path
 	switch {
 	case o.path == "":
-		return finding{pass, "opencode", "not on the login PATH: " + model.HarnessSite(opencode.ID) + " says how to install it, for its agents here"}
+		return finding{verdict: pass, topic: "opencode", text: "not on the login PATH: " + model.HarnessSite(opencode.ID) + " says how to install it, for its agents here"}
 	case !o.installed:
-		return finding{pass, "opencode", "at " + o.path + "; attn runs its agents only on a host it installed itself on, as attn host add does"}
+		return finding{verdict: pass, topic: "opencode", text: "at " + o.path + "; attn runs its agents only on a host it installed itself on, as attn host add does"}
 	case o.versionErr != nil:
 		where = fmt.Sprintf("%s, which didn't say its version (%v)", o.path, o.versionErr)
 	case !opencode.V2(o.version):
-		return finding{warn, "opencode", where + " isn't OpenCode 2, which attn supports alone: upgrade it"}
+		return finding{verdict: warn, topic: "opencode", text: where + " isn't OpenCode 2, which attn supports alone: upgrade it"}
 	}
 	v, accounts := pass, model.HostAccounts{Count: o.accounts.Count, To: o.accounts.To}.Words()
 	switch {
@@ -269,7 +269,7 @@ func (l hostLook) openCodeFinding() finding {
 		v, plugin = warn, fmt.Sprintf("another attn's plugin in %s: %s writes this one's where that was attn's own", o.plugins, l.fix("attn host add", "--hooks"))
 	case o.plugin == opencode.PluginCurrent:
 	}
-	return finding{v, "opencode", where + "; " + accounts + "; " + plugin}
+	return finding{verdict: v, topic: "opencode", text: where + "; " + accounts + "; " + plugin}
 }
 
 // fix is command for this host, as the Mac names it: attn host signin box.
@@ -285,18 +285,18 @@ func (l hostLook) machineFinding() finding {
 	cpus := count(l.cpus, "CPU")
 	switch {
 	case l.memory == 0:
-		return finding{warn, "machine", cpus + "; its memory can't be read"}
+		return finding{verdict: warn, topic: "machine", text: cpus + "; its memory can't be read"}
 	case l.memory < enoughMemory:
-		return finding{warn, "machine", fmt.Sprintf("%s and %s of memory, where Claude asks for 4 GB", cpus, gigabytes(float64(l.memory)))}
+		return finding{verdict: warn, topic: "machine", text: fmt.Sprintf("%s and %s of memory, where Claude asks for 4 GB", cpus, gigabytes(float64(l.memory)))}
 	}
-	return finding{pass, "machine", fmt.Sprintf("%s and %s of memory", cpus, gigabytes(float64(l.memory)))}
+	return finding{verdict: pass, topic: "machine", text: fmt.Sprintf("%s and %s of memory", cpus, gigabytes(float64(l.memory)))}
 }
 
 func (l hostLook) shellFinding() finding {
 	if l.envErr != nil {
-		return finding{fail, "shell", fmt.Sprintf("can't read the login shell's environment, which agents here start in: %v", l.envErr)}
+		return finding{verdict: fail, topic: "shell", text: fmt.Sprintf("can't read the login shell's environment, which agents here start in: %v", l.envErr)}
 	}
-	return finding{pass, "shell", fmt.Sprintf("%s (%s), its environment read in %.1f s, which agents here start in", filepath.Base(l.shell), l.shell, l.took.Seconds())}
+	return finding{verdict: pass, topic: "shell", text: fmt.Sprintf("%s (%s), its environment read in %.1f s, which agents here start in", filepath.Base(l.shell), l.shell, l.took.Seconds())}
 }
 
 // tmuxFindings names each tmux on the login PATH, and attn's own where none
@@ -306,22 +306,22 @@ func (l hostLook) tmuxFindings() []finding {
 	used := slices.IndexFunc(l.tmux, func(c tmux.Candidate) bool { return c.Why == "" })
 	var out []finding
 	if used < 0 && !slices.ContainsFunc(l.tmux, func(c tmux.Candidate) bool { return c.Own == "" }) {
-		out = append(out, finding{fail, "tmux", "none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)"})
+		out = append(out, finding{verdict: fail, topic: "tmux", text: "none on the login PATH: install tmux 3.5 or later there (3.7 or later for replies)"})
 	}
 	for i, c := range l.tmux {
 		switch {
 		case i == used && c.Own != "":
-			out = append(out, finding{pass, "tmux", fmt.Sprintf("tmux %s, attn's own: %s; attn starts agents with it, replies included", c.Version, c.Own)})
+			out = append(out, finding{verdict: pass, topic: "tmux", text: fmt.Sprintf("tmux %s, attn's own: %s; attn starts agents with it, replies included", c.Version, c.Own)})
 		case c.Own != "":
-			out = append(out, finding{fail, "tmux", fmt.Sprintf("attn's own, %s, %s", c.Version, c.Why)})
+			out = append(out, finding{verdict: fail, topic: "tmux", text: fmt.Sprintf("attn's own, %s, %s", c.Version, c.Why)})
 		case i == used && !(tmux.Binary{Version: c.Version}).SaysPaste():
-			out = append(out, finding{warn, "tmux", fmt.Sprintf("%s, tmux %s: attn starts agents with it, but replies need 3.7 or later: put a newer tmux first on the login PATH", c.Path, c.Version)})
+			out = append(out, finding{verdict: warn, topic: "tmux", text: fmt.Sprintf("%s, tmux %s: attn starts agents with it, but replies need 3.7 or later: put a newer tmux first on the login PATH", c.Path, c.Version)})
 		case i == used:
-			out = append(out, finding{pass, "tmux", fmt.Sprintf("%s, tmux %s: attn starts agents with it, replies included", c.Path, c.Version)})
+			out = append(out, finding{verdict: pass, topic: "tmux", text: fmt.Sprintf("%s, tmux %s: attn starts agents with it, replies included", c.Path, c.Version)})
 		case used < 0:
-			out = append(out, finding{fail, "tmux", fmt.Sprintf("%s: attn starts agents in tmux 3.5 or later: put one on the login PATH, which attn tries in order", c.Why)})
+			out = append(out, finding{verdict: fail, topic: "tmux", text: fmt.Sprintf("%s: attn starts agents in tmux 3.5 or later: put one on the login PATH, which attn tries in order", c.Why)})
 		default:
-			out = append(out, finding{pass, "tmux", fmt.Sprintf("%s, not used: %s", c.Path, c.Why)})
+			out = append(out, finding{verdict: pass, topic: "tmux", text: fmt.Sprintf("%s, not used: %s", c.Path, c.Why)})
 		}
 	}
 	return out
@@ -329,7 +329,7 @@ func (l hostLook) tmuxFindings() []finding {
 
 func (l hostLook) claudeFinding() finding {
 	if l.claude == "" {
-		return finding{fail, "claude", "not on the login PATH: install Claude Code there (https://code.claude.com/docs/en/setup)"}
+		return finding{verdict: fail, topic: "claude", text: "not on the login PATH: install Claude Code there (https://code.claude.com/docs/en/setup)"}
 	}
 	where := l.claude
 	if l.version != "" {
@@ -340,46 +340,46 @@ func (l hostLook) claudeFinding() finding {
 	}
 	switch {
 	case l.authErr != nil:
-		return finding{warn, "claude", where + "; " + cantTellSignIn(l.authErr)}
+		return finding{verdict: warn, topic: "claude", text: where + "; " + cantTellSignIn(l.authErr)}
 	case !l.auth.SignedIn:
-		return finding{fail, "claude", fmt.Sprintf("%s, not signed in: %s signs it in", where, l.fix("attn host signin", ""))}
+		return finding{verdict: fail, topic: "claude", text: fmt.Sprintf("%s, not signed in: %s signs it in", where, l.fix("attn host signin", ""))}
 	}
-	return finding{pass, "claude", where + ", " + signedInWords(l.auth)}
+	return finding{verdict: pass, topic: "claude", text: where + ", " + signedInWords(l.auth)}
 }
 
 func (l hostLook) gitFinding() finding {
 	switch {
 	case l.git == "" && l.gitErr == nil:
-		return finding{warn, "git", "not on the login PATH: agents here can't commit"}
+		return finding{verdict: warn, topic: "git", text: "not on the login PATH: agents here can't commit"}
 	case l.gitErr != nil:
-		return finding{warn, "git", fmt.Sprintf("can't ask git its version: %v", l.gitErr)}
+		return finding{verdict: warn, topic: "git", text: fmt.Sprintf("can't ask git its version: %v", l.gitErr)}
 	}
-	return finding{pass, "git", "git " + l.git}
+	return finding{verdict: pass, topic: "git", text: "git " + l.git}
 }
 
 func (l hostLook) diskFinding() finding {
 	switch {
 	case l.freeErr != nil:
-		return finding{warn, "disk", fmt.Sprintf("can't read the free space in %s: %v", cmp.Or(l.userHome, "your home"), l.freeErr)}
+		return finding{verdict: warn, topic: "disk", text: fmt.Sprintf("can't read the free space in %s: %v", cmp.Or(l.userHome, "your home"), l.freeErr)}
 	case l.free < enoughDisk:
-		return finding{warn, "disk", fmt.Sprintf("%s free in %s, under 1 GB", gigabytes(float64(l.free)), l.userHome)}
+		return finding{verdict: warn, topic: "disk", text: fmt.Sprintf("%s free in %s, under 1 GB", gigabytes(float64(l.free)), l.userHome)}
 	}
-	return finding{pass, "disk", fmt.Sprintf("%s free in %s", gigabytes(float64(l.free)), l.userHome)}
+	return finding{verdict: pass, topic: "disk", text: fmt.Sprintf("%s free in %s", gigabytes(float64(l.free)), l.userHome)}
 }
 
 func (l hostLook) nodeFinding() finding {
 	k := l.keeping
 	switch {
 	case !k.Systemd:
-		return finding{pass, "node", "no systemd: the node runs detached until it or the machine stops, and the Mac's next dial starts it"}
+		return finding{verdict: pass, topic: "node", text: "no systemd: the node runs detached until it or the machine stops, and the Mac's next dial starts it"}
 	case !k.Lingers:
-		return finding{warn, "node", fmt.Sprintf("lingering is off, so systemd keeps no node: it runs detached; sudo loginctl enable-linger %s there turns it on", k.User)}
+		return finding{verdict: warn, topic: "node", text: fmt.Sprintf("lingering is off, so systemd keeps no node: it runs detached; sudo loginctl enable-linger %s there turns it on", k.User)}
 	case !k.Keeps:
-		return finding{warn, "node", "lingering is on, but systemd's user manager doesn't answer: the node runs detached"}
+		return finding{verdict: warn, topic: "node", text: "lingering is on, but systemd's user manager doesn't answer: the node runs detached"}
 	case k.Running:
-		return finding{pass, "node", "kept by systemd (" + daemon.NodeUnit + "), lingering on; attn's tmux runs in a scope of its own (" + daemon.TmuxScopes + ")"}
+		return finding{verdict: pass, topic: "node", text: "kept by systemd (" + daemon.NodeUnit + "), lingering on; attn's tmux runs in a scope of its own (" + daemon.TmuxScopes + ")"}
 	}
-	return finding{pass, "node", "systemd keeps the node (lingering on); the Mac's next dial starts it as " + daemon.NodeUnit}
+	return finding{verdict: pass, topic: "node", text: "systemd keeps the node (lingering on); the Mac's next dial starts it as " + daemon.NodeUnit}
 }
 
 // diagnosisOf is findings as attn node doctor --json and attn doctor

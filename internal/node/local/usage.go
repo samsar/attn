@@ -56,6 +56,8 @@ const (
 type meter struct {
 	harness   string
 	configDir string
+	// unnamed is Options.Unnamed's answer for the harness.
+	unnamed   bool
 	metered   harness.Metered
 	refreshes harness.Refreshes // nil for a harness that only reads
 	// reads serializes the loop's reads with a refresh's.
@@ -102,6 +104,12 @@ func (n *Node) meters() []*meter {
 		}
 	}
 	return out
+}
+
+// mayFetch reports whether the node may have w's harness fetch its usage by
+// itself: config.yaml names it, or you put attn's hooks in it. Callers hold mu.
+func (w *watch) mayFetch() bool {
+	return !w.meter.unnamed || w.installed || w.waiting != "" || w.unsure != ""
 }
 
 // watchUsage reads each harness's usage. Callers don't hold mu.
@@ -178,7 +186,11 @@ func tidyTime(t time.Time) time.Time {
 // not a board is open, and waits for them. One already fetching isn't asked
 // again. ctx's end ends the wait, not the fetches.
 func (n *Node) RefreshUsage(ctx context.Context) []model.UsageFetch {
-	fetching := slices.DeleteFunc(n.meters(), func(m *meter) bool { return m.refreshes == nil })
+	n.mu.Lock()
+	fetching := slices.DeleteFunc(n.meters(), func(m *meter) bool {
+		return m.refreshes == nil || m.unnamed && n.watchOf(m.harness).health.Missing()
+	})
+	n.mu.Unlock()
 	out := make([]model.UsageFetch, len(fetching))
 	var wg sync.WaitGroup
 	for i, m := range fetching {
@@ -231,7 +243,7 @@ func (n *Node) refreshUsageIfDue(ctx context.Context) {
 	defer n.mu.Unlock()
 	for _, m := range n.meters() {
 		r := m.wanted
-		if r == nil && n.watched && n.served == nil && m.refreshDue(now) {
+		if r == nil && n.watched && n.served == nil && n.watchOf(m.harness).mayFetch() && m.refreshDue(now) {
 			r = &refresh{done: make(chan struct{})}
 		}
 		if r == nil {
@@ -368,12 +380,16 @@ func fetchUsage(ctx context.Context, fetch func(context.Context) error) error {
 	}
 }
 
-// usageAt is each metered account's usage at now, in registry order.
+// usageAt is each metered account's usage at now, in registry order, but for a
+// harness config.yaml doesn't name that isn't here and never said any.
 // Callers hold mu.
 func (n *Node) usageAt(now time.Time) []model.AccountUsage {
 	meters := n.meters()
 	out := make([]model.AccountUsage, 0, len(meters))
 	for _, m := range meters {
+		if m.unnamed && len(m.usage.Limits) == 0 && n.watchOf(m.harness).health.Missing() {
+			continue
+		}
 		out = append(out, model.AccountUsage{Harness: m.harness, ConfigDir: m.configDir, Limits: m.usage.Limits}.At(now))
 	}
 	return out

@@ -167,7 +167,7 @@ func TestAHostsOpenCodeMoves(t *testing.T) {
 	here := New(Config{ConfigDir: cfg.ConfigDir, LookPath: cfg.LookPath})
 	here.Login(env)
 	if here.Path() != "" || !here.HooksInstalled() {
-		t.Error("this Mac's took a host's login shell")
+		t.Error("this machine's took a host's login shell")
 	}
 }
 

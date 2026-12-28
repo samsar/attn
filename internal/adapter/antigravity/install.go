@@ -52,6 +52,9 @@ const Enable = "run agy plugin enable attn"
 // ErrNoHome: agy, which makes its home as it first runs, has none yet.
 var ErrNoHome = errors.New("no Antigravity home")
 
+// ErrTooOld: attn's plugin needs a later agy.
+var ErrTooOld = errors.New("agy is too old for attn's plugin")
+
 // ErrNotAttns: the plugin's folder holds something attn didn't write, which
 // attn leaves alone.
 var ErrNotAttns = errors.New("holds files attn didn't write")
@@ -94,6 +97,9 @@ func (h pluginFolder) Put(s harness.Site) (harness.Edit, error) {
 	if err := newEnough(s.Bin, s.OnHost); err != nil {
 		return harness.Edit{}, err
 	}
+	if s.Dry {
+		return harness.Edit{Changed: true}, nil
+	}
 	if err := writePlugin(s.In, files); err != nil {
 		return harness.Edit{}, err
 	}
@@ -123,10 +129,16 @@ func newEnough(bin string, onHost bool) error {
 		return fmt.Errorf("%s, and %s didn't say its own: %w", only, bin, err)
 	}
 	if order, ok := model.CompareVersions(version, OldestVersion); !ok || order < 0 {
-		return fmt.Errorf("attn's plugin needs agy %s or later, and %s is %s: run agy update, then attn install hooks again", OldestVersion, bin, version)
+		return tooOld{fmt.Sprintf("attn's plugin needs agy %s or later, and %s is %s: run agy update, then attn install hooks again", OldestVersion, bin, version)}
 	}
 	return nil
 }
+
+// tooOld is ErrTooOld, saying which agy it is and what to do.
+type tooOld struct{ why string }
+
+func (e tooOld) Error() string      { return e.why }
+func (tooOld) Is(target error) bool { return target == ErrTooOld }
 
 // Take takes attn's files out, then the folders attn made for them that are left
 // empty. Anything else there stays.

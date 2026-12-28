@@ -250,7 +250,7 @@ func TestBoardSaysWhenItIsTheOldBuild(t *testing.T) {
 		asked = append(asked, d)
 		return d.Executable != nil && *d.Executable == *newer
 	}
-	const notice = "attn was upgraded · quit and reopen"
+	const notice = "attn was upgraded · the board opens again by itself"
 
 	m = send(t, m, disconnectedMsg{err: "the daemon stopped", at: testNow})
 	api.f.Status.Daemon.Executable = newer // the client that replaced it

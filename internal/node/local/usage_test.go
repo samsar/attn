@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/samsar/attn/internal/adapter/claude"
+	"github.com/samsar/attn/internal/hookfile"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 )
@@ -261,6 +263,36 @@ func TestUsageRefreshWhileWatched(t *testing.T) {
 		poll(t, n)
 		if got := obs.refreshCount(); got != 2 {
 			t.Errorf("%d refreshes once the cache was %s old", got, refreshEvery)
+		}
+	})
+}
+
+// A harness config.yaml doesn't name is had fetch its usage once attn's hooks are
+// in it, or as you ask, and not before.
+func TestUsageOfAnUnnamedHarness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now, dir := time.Now(), t.TempDir()
+		obs := &fakeObserver{refresh: func(context.Context) error { return nil }, usageFile: filepath.Join(dir, ".claude.json"), settings: filepath.Join(dir, "settings.json")}
+		writeConfig(t, obs.usageFile, cachedUsage(now.Add(-11*time.Minute), now.Add(time.Hour), now.Add(time.Hour), 10, 30))
+		n := startWith(t, obs, Options{Unnamed: func(string) bool { return true }})
+		watchBoard(t, n)
+		if got := obs.refreshCount(); got != 0 {
+			t.Fatalf("%d refreshes without attn's hooks", got)
+		}
+		n.RefreshUsage(t.Context())
+		if got := obs.refreshCount(); got != 1 {
+			t.Fatalf("%d refreshes once asked for", got)
+		}
+		hooks, err := hookfile.AddHooks([]byte("{}"), claude.SettingsHooks("/opt/test/attn"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeConfig(t, obs.settings, string(hooks))
+		time.Sleep(refreshEvery)
+		poll(t, n)
+		poll(t, n)
+		if got := obs.refreshCount(); got != 2 {
+			t.Errorf("%d refreshes once attn's hooks are in it, want 2", got)
 		}
 	})
 }

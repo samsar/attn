@@ -63,9 +63,9 @@ func transcriptsFindings(st model.TranscriptsStatus, settings string, now time.T
 	} else if st.Keep == model.KeepOff {
 		v = warn
 	}
-	out := []finding{{v, transcriptsTopic, strings.Join(words, "; ")}}
+	out := []finding{{verdict: v, topic: transcriptsTopic, text: strings.Join(words, "; ")}}
 	if !st.PeriodSet || st.PeriodDays < claudePeriodDays {
-		out = append(out, finding{pass, transcriptsTopic, `to have Claude keep every session's transcript longer, add "cleanupPeriodDays": 365 to ` + settings})
+		out = append(out, finding{verdict: pass, topic: transcriptsTopic, text: `to have Claude keep every session's transcript longer, add "cleanupPeriodDays": 365 to ` + settings})
 	}
 	return out
 }

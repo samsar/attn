@@ -242,7 +242,7 @@ func (s *State) cantQueueThere(a agent) string {
 	case !h.Answering:
 		return fmt.Sprintf("%s isn't answering, so attn can't reach its %s: reply once it does (%s)", a.rec.Host, word, offline(h))
 	case !slices.Contains(h.Queues, id):
-		return fmt.Sprintf("the attn on %[1]s is older than this Mac's, and doesn't know %[2]s's queue: attn host add %[1]s again upgrades it", a.rec.Host, word)
+		return fmt.Sprintf("the attn on %[1]s is older than this machine's, and doesn't know %[2]s's queue: attn host add %[1]s again upgrades it", a.rec.Host, word)
 	case stand.Waiting != "":
 		return fmt.Sprintf("on %s, %s"+how, a.rec.Host, model.HooksWaitingWords(id, stand.Waiting), word)
 	case stand.Unsure != "":

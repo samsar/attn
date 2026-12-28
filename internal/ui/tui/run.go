@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -19,8 +20,10 @@ import (
 	"github.com/samsar/attn/internal/terminal"
 	"github.com/samsar/attn/internal/terminal/ghostty"
 	"github.com/samsar/attn/internal/terminal/iterm2"
+	"github.com/samsar/attn/internal/terminal/kitty"
 	"github.com/samsar/attn/internal/terminal/locate"
 	"github.com/samsar/attn/internal/terminal/rex"
+	"github.com/samsar/attn/internal/terminal/wezterm"
 )
 
 // ErrRestore means the board ended but couldn't restore the terminal's
@@ -28,17 +31,40 @@ import (
 // the board ended, a signal included.
 var ErrRestore = errors.New("restore the terminal's settings (run stty sane)")
 
-// Run shows the board in the terminal until the user quits or ctx ends.
-// outdated reports whether the daemon runs a newer attn, in which case the
-// board asks to be reopened; nil means never. here is the board's terminal,
-// which opens attn-hosted agents, and focus brings agents' tabs to the front.
-// attn runs this attn's commands, which add and change hosts; one still running as the
-// board ends is cut off, saying on stderr where it left its host.
-func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) bool, here Opener, focus Focuser, attn RunAttn) error {
+// Options are what the board is given beside the daemon.
+type Options struct {
+	// Outdated reports whether the daemon runs a newer attn, in which case the
+	// board asks to be reopened; nil means never.
+	Outdated func(model.DaemonInfo) bool
+	// Here is the board's terminal, which opens attn-hosted agents, and Focus
+	// brings agents' tabs to the front.
+	Here  Opener
+	Focus Focuser
+	// Attn runs this attn's commands, which add and change hosts; one still
+	// running as the board ends is cut off, saying on stderr where it left its
+	// host.
+	Attn RunAttn
+	// Setup is attn's setup, which the board opens on where SetUp is set.
+	Setup Setup
+	SetUp bool
+	// Reopens has a board whose file was upgraded end with a ReopenError once
+	// you leave it alone, and At is where the one before it stood.
+	Reopens bool
+	At      Place
+}
+
+// Run shows the board in the terminal until the user quits or ctx ends, or it
+// is to open again (ReopenError).
+func Run(ctx context.Context, c *client.Client, o Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := newModel(ctx, c, focus, here, time.Now)
-	m.outdated, m.browse, m.runs.attn = outdated, openURL, attn
+	m := newModel(ctx, c, o.Focus, o.Here, time.Now)
+	m.outdated, m.browse, m.runs.attn = o.Outdated, openURL, o.Attn
+	m.setup.of, m.setup.open, m.leadsNew = o.Setup, o.SetUp, runtime.GOOS != "darwin"
+	var again Place
+	if m.renews.at = o.At; o.Reopens {
+		m.renews.again = &again
+	}
 	// Without a home dir, the new agent folder picker shows full paths and
 	// doesn't accept ~.
 	m.homeDir, _ = os.UserHomeDir()
@@ -48,6 +74,9 @@ func Run(ctx context.Context, c *client.Client, outdated func(model.DaemonInfo) 
 	err := withTabsExpanded(ttyModes{get: term.GetState, set: term.SetState}, os.Stdin.Fd(), os.Stderr, func() error {
 		return runBoard(ctx, p, m.out)
 	})
+	if err == nil && ctx.Err() == nil && again != (Place{}) {
+		return &ReopenError{again}
+	}
 	return errors.Join(err, m.runs.cutOff(func(words string) { fmt.Fprintln(os.Stderr, "attn: "+words) }))
 }
 
@@ -96,14 +125,45 @@ func putTerminalBack(out io.Writer, final tea.Model) error {
 	return nil
 }
 
-// terminals are the terminal apps the board focuses agents' tabs in, Rex
-// through r.
-func terminals(r rex.Terminal) terminal.Apps {
-	return terminal.Apps{
-		model.TerminalITerm2:  iterm2.New(terminal.Osascript),
-		model.TerminalGhostty: ghostty.New(terminal.Osascript),
-		model.TerminalRex:     r,
+// driver is a terminal app attn drives: it focuses agents' tabs there, and
+// opens tabs and splits.
+type driver interface {
+	terminal.Terminal
+	terminal.Opener
+}
+
+// drivers are the terminal apps attn drives from a board at place, Rex through
+// r, and the board's own window or pane of kitty's or WezTerm's, "" elsewhere.
+// iTerm2 and Ghostty are scripted, which only macOS does.
+func drivers(r rex.Terminal, place locate.Place, getenv func(string) string) (map[model.Terminal]driver, string) {
+	var pane string
+	if place.App == model.TerminalKitty || place.App == model.TerminalWezTerm {
+		if id := model.TerminalIDIn(getenv); place.App.NamesTab(id) {
+			pane = id
+		}
 	}
+	own := func(app model.Terminal) string {
+		if place.App != app {
+			return ""
+		}
+		return pane
+	}
+	kittyCLI := terminal.FindCLI("kitten", exec.LookPath, "/Applications/kitty.app/Contents/MacOS/kitten")
+	weztermCLI := terminal.FindCLI("wezterm", exec.LookPath, "/Applications/WezTerm.app/Contents/MacOS/wezterm")
+	all := map[model.Terminal]driver{
+		model.TerminalRex: r,
+		model.TerminalKitty: kitty.New(kitty.Config{
+			Run: terminal.RunCLI(kittyCLI), TTYOf: locate.TTY, Board: own(model.TerminalKitty), Listen: getenv("KITTY_LISTEN_ON"),
+		}),
+		model.TerminalWezTerm: wezterm.New(wezterm.Config{
+			Run: terminal.RunCLI(weztermCLI), Board: own(model.TerminalWezTerm), Dir: wezterm.Dir(getenv),
+		}),
+	}
+	if terminal.Scriptable {
+		all[model.TerminalITerm2] = iterm2.New(terminal.Osascript)
+		all[model.TerminalGhostty] = ghostty.New(terminal.Osascript)
+	}
+	return all, pane
 }
 
 // rexAt is the Rex adapter for a board at place, and the board's own Rex
@@ -156,7 +216,15 @@ func GhosttyTab(ctx context.Context) (string, error) {
 func Here(attn, home string, tm terminal.Tmux, where func(pid int) (locate.Place, error), shells locate.Shells, inAttnTmux bool, getenv func(string) string) *terminal.Here {
 	place, placeErr := where(os.Getpid())
 	rexApp, pane := rexAt(place, getenv)
-	h := &terminal.Here{Focus: terminals(rexApp), Tmux: tm, Locate: where, Shells: shells}
+	apps, own := drivers(rexApp, place, getenv)
+	if pane == "" {
+		pane = own
+	}
+	focus, open := terminal.Apps{}, terminal.Openers{}
+	for name, app := range apps {
+		focus[name], open[name] = app, app
+	}
+	h := &terminal.Here{Focus: focus, Tmux: tm, Locate: where, Shells: shells}
 	if attn == "" {
 		return h
 	}
@@ -165,11 +233,7 @@ func Here(attn, home string, tm terminal.Tmux, where func(pid int) (locate.Place
 		return h
 	}
 	h.Place, h.Pane = place, pane
-	h.Open = terminal.Openers{
-		model.TerminalITerm2:  iterm2.New(terminal.Osascript),
-		model.TerminalGhostty: ghostty.New(terminal.Osascript),
-		model.TerminalRex:     rexApp,
-	}
+	h.Open = open
 	return h
 }
 
@@ -236,10 +300,16 @@ type Frame struct {
 	Proposals []model.Proposal
 }
 
+// macApps are the terminal apps a board on the Mac focuses tabs in, able to
+// say which tabs they find, and to ask no app.
+func macApps() terminal.Apps {
+	return terminal.Apps{model.TerminalITerm2: iterm2.Terminal{}, model.TerminalGhostty: ghostty.Terminal{}, model.TerminalRex: rex.Terminal{}}
+}
+
 // Snapshot renders one frame at w×h as of now, without ANSI styling, for
 // checking the board without a terminal. Nothing is fetched.
 func Snapshot(f Frame, w, h int, now time.Time) string {
-	m := Model{focus: terminal.NewTabs(terminals(rex.Terminal{})), here: &terminal.Here{}, clock: func() time.Time { return now }, pal: darkPalette(), now: now, actions: cleanActions(f.Actions)}
+	m := Model{focus: terminal.NewTabs(macApps()), here: &terminal.Here{}, clock: func() time.Time { return now }, pal: darkPalette(), now: now, actions: cleanActions(f.Actions)}
 	m.takeKeys(f.Keys)
 	if f.Keys != nil {
 		m.takeView(f.Keys.View)

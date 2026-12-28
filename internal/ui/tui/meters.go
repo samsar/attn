@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"math"
@@ -174,12 +175,18 @@ func (m Model) tightest(accounts []model.AccountUsage) model.AccountUsage {
 	return top
 }
 
+// accountName is what the app bar calls a: its harness's command, the short
+// name you type, or its id where attn knows no command.
+func accountName(a model.AccountUsage) string {
+	return cmp.Or(model.HarnessWordsOf(a.Harness).Command, a.Harness)
+}
+
 // accountUsage is a's usage in form: its name, then its first limit's
 // windows labeled (or just the fullest), then the age of its numbers once
 // stale. A dash alone stands for a limit of no windows.
 func (m Model) accountUsage(a model.AccountUsage, form usageForm) string {
 	st := m.pal.styles()
-	out := st.subtle.Render(a.Harness) + " "
+	out := st.subtle.Render(accountName(a)) + " "
 	limit := m.shownLimit(a)
 	ws := limit.Windows
 	if len(ws) == 0 {

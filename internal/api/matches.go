@@ -97,7 +97,7 @@ func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n node.Node
 		writeProblem(w, r, http.StatusServiceUnavailable, problemShuttingDown, "the daemon is shutting down")
 		return m, false
 	case errors.Is(err, node.ErrOlder):
-		writeProblem(w, r, http.StatusConflict, problemHostOlder, "its host's attn is older than this Mac's, and can't search a transcript yet")
+		writeProblem(w, r, http.StatusConflict, problemHostOlder, "its host's attn is older than this machine's, and can't search a transcript yet")
 		return m, false
 	case errors.Is(err, node.ErrNotSearched):
 		writeProblem(w, r, http.StatusConflict, problemNotSearched, "attn can't search "+s.harnessName(q.Harness)+"'s transcripts yet")

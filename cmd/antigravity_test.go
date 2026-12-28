@@ -363,7 +363,7 @@ func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
 	}{
 		{"it fails", "exit 1", 1, unknown},
 		{"it says something else", "echo hello", 1, unknown},
-		{"none", "", 0, "antigravity (Antigravity)"},
+		{"none", "", 0, "Antigravity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, agyHome := agyCLI(t, "1.6.4")
@@ -383,8 +383,8 @@ func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
 				t.Errorf("doctor ran agy %d times, want %d", n, tt.asked)
 			}
 			for line := range strings.Lines(c.stdout.String()) {
-				if strings.Contains(line, " harnesses ") && (!strings.HasPrefix(line, "✓") || !strings.HasSuffix(line, "; "+tt.want+"\n")) {
-					t.Errorf("it says %q, want it to end in %q", line, tt.want)
+				if strings.Contains(line, " harnesses ") && (!strings.HasPrefix(line, "✓") || !strings.Contains(line, tt.want)) {
+					t.Errorf("it says %q, want %q in it", line, tt.want)
 				}
 			}
 			if !strings.Contains(c.stdout.String(), tt.want) {
@@ -394,13 +394,13 @@ func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
 	}
 }
 
-// Doctor speaks of Antigravity where config.yaml enables it alone, and asks agy its
+// Doctor says of an Antigravity that isn't installed only that, and asks agy its
 // version once.
 func TestDoctorWithAgyOff(t *testing.T) {
 	c := doctorCLI(t)
 	c.run("doctor")
-	if out := c.stdout.String(); strings.Contains(out, "antigravity") || strings.Contains(out, "Antigravity") {
-		t.Errorf("Antigravity off, doctor says:\n%s", out)
+	if out := c.stdout.String(); strings.Contains(out, "antigravity") || strings.Count(out, "Antigravity") != 1 {
+		t.Errorf("Antigravity not installed, doctor says:\n%s", out)
 	}
 	c, agyHome := agyCLI(t, "1.6.4")
 	ran := filepath.Join(agyHome, "ran")

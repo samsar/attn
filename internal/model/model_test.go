@@ -417,41 +417,41 @@ func TestAHostsHarnessWords(t *testing.T) {
 		want Finding
 	}{
 		{"not installed", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Missing: true},
-			Finding{VerdictPass, "opencode", "OpenCode · not installed"}},
+			Finding{Verdict: VerdictPass, Topic: "opencode", Text: "OpenCode · not installed"}},
 		{"not asked yet", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7"},
-			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · attn's plugin goes in as an agent starts"}},
+			Finding{Verdict: VerdictPass, Topic: "opencode", Text: "OpenCode 2.6.7 · attn's plugin goes in as an agent starts"}},
 		{"no account", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{}, Hooks: true},
-			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · no account connected · attn's plugin in it"}},
+			Finding{Verdict: VerdictPass, Topic: "opencode", Text: "OpenCode 2.6.7 · no account connected · attn's plugin in it"}},
 		{"one account", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{Count: 1, To: []string{"anthropic"}}, Hooks: true},
-			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it"}},
+			Finding{Verdict: VerdictPass, Topic: "opencode", Text: "OpenCode 2.6.7 · 1 account connected (anthropic) · attn's plugin in it"}},
 		{"two", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(true), Accounts: &HostAccounts{Count: 2, To: []string{"anthropic", "openai"}}, Hooks: true},
-			Finding{VerdictPass, "opencode", "OpenCode 2.6.7 · 2 accounts connected (anthropic, openai) · attn's plugin in it"}},
+			Finding{Verdict: VerdictPass, Topic: "opencode", Text: "OpenCode 2.6.7 · 2 accounts connected (anthropic, openai) · attn's plugin in it"}},
 		{"no model", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", SignedIn: new(false), Accounts: &HostAccounts{}, Hooks: true},
-			Finding{VerdictWarn, "opencode", "OpenCode 2.6.7 · no account connected, and no model to run: attn host signin box --harness opencode · attn's plugin in it"}},
+			Finding{Verdict: VerdictWarn, Topic: "opencode", Text: "OpenCode 2.6.7 · no account connected, and no model to run: attn host signin box --harness opencode · attn's plugin in it"}},
 		{"hooks waiting for you", HostHarness{ID: "third", Name: "Third", Version: "1.1", HooksWaiting: "run third-cli and approve attn's hooks"},
-			Finding{VerdictWarn, "third", "Third 1.1 · attn's hooks in it wait for you: run third-cli and approve attn's hooks"}},
-		{"hooks that go in as it starts", HostHarness{ID: "third", Name: "Third"}, Finding{VerdictPass, "third", "Third · attn's hooks go in as an agent starts"}},
-		{"another's hooks in it", HostHarness{ID: "third", Name: "Third", Hooks: true}, Finding{VerdictPass, "third", "Third · attn's hooks in it"}},
+			Finding{Verdict: VerdictWarn, Topic: "third", Text: "Third 1.1 · attn's hooks in it wait for you: run third-cli and approve attn's hooks"}},
+		{"hooks that go in as it starts", HostHarness{ID: "third", Name: "Third"}, Finding{Verdict: VerdictPass, Topic: "third", Text: "Third · attn's hooks go in as an agent starts"}},
+		{"another's hooks in it", HostHarness{ID: "third", Name: "Third", Hooks: true}, Finding{Verdict: VerdictPass, Topic: "third", Text: "Third · attn's hooks in it"}},
 		{"a plugin waiting for you", HostHarness{ID: HarnessOpenCode, Name: "OpenCode", HooksWaiting: "turn it on"},
-			Finding{VerdictWarn, "opencode", "OpenCode · attn's plugin in it waits for you: turn it on"}},
+			Finding{Verdict: VerdictWarn, Topic: "opencode", Text: "OpenCode · attn's plugin in it waits for you: turn it on"}},
 		{"Claude signed out", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(false), Hooks: true},
-			Finding{VerdictFail, "claude", "Claude Code 2.1.322 · not signed in: attn host signin box · attn's hooks there"}},
+			Finding{Verdict: VerdictFail, Topic: "claude", Text: "Claude Code 2.1.322 · not signed in: attn host signin box · attn's hooks there"}},
 		{"another signed out", HostHarness{ID: "third", Name: "Third", Version: "1.1", SignedIn: new(false), Hooks: true},
-			Finding{VerdictFail, "third", "Third 1.1 · not signed in: attn host signin box --harness third · attn's hooks in it"}},
+			Finding{Verdict: VerdictFail, Topic: "third", Text: "Third 1.1 · not signed in: attn host signin box --harness third · attn's hooks in it"}},
 		{"another signed in", HostHarness{ID: "third", Name: "Third", Version: "1.1", SignedIn: new(true), Method: "device", Hooks: true},
-			Finding{VerdictPass, "third", "Third 1.1 · signed in (device) · attn's hooks in it"}},
+			Finding{Verdict: VerdictPass, Topic: "third", Text: "Third 1.1 · signed in (device) · attn's hooks in it"}},
 		{"Claude without hooks", HostHarness{ID: HarnessClaude, Name: "Claude Code", Version: "2.1.322", SignedIn: new(true), Method: "claude.ai"},
-			Finding{VerdictWarn, "claude", "Claude Code 2.1.322 · signed in (claude.ai) · attn's hooks not there: attn host add box --hooks puts them there"}},
+			Finding{Verdict: VerdictWarn, Topic: "claude", Text: "Claude Code 2.1.322 · signed in (claude.ai) · attn's hooks not there: attn host add box --hooks puts them there"}},
 		{"Codex, its hooks not in yet", HostHarness{ID: HarnessCodex, Name: "Codex", Version: "0.180.0", SignedIn: new(true), Method: "chatgpt"},
-			Finding{VerdictPass, "codex", "Codex 0.180.0 · signed in (chatgpt) · attn's hooks go in as an agent starts"}},
+			Finding{Verdict: VerdictPass, Topic: "codex", Text: "Codex 0.180.0 · signed in (chatgpt) · attn's hooks go in as an agent starts"}},
 		{"Codex, its hooks trusted", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), Hooks: true},
-			Finding{VerdictPass, "codex", "Codex · signed in · attn's hooks there"}},
+			Finding{Verdict: VerdictPass, Topic: "codex", Text: "Codex · signed in · attn's hooks there"}},
 		{"Codex, its hooks not trusted", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), HooksWaiting: "trust them there"},
-			Finding{VerdictWarn, "codex", "Codex · signed in · attn's hooks in it wait for you: trust them there"}},
+			Finding{Verdict: VerdictWarn, Topic: "codex", Text: "Codex · signed in · attn's hooks in it wait for you: trust them there"}},
 		{"Codex, its hooks unsure", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(true), HooksUnsure: "Codex didn't say whether it runs them"},
-			Finding{VerdictWarn, "codex", "Codex · signed in · attn's hooks there, but Codex didn't say whether it runs them"}},
+			Finding{Verdict: VerdictWarn, Topic: "codex", Text: "Codex · signed in · attn's hooks there, but Codex didn't say whether it runs them"}},
 		{"Codex signed out, alone", HostHarness{ID: HarnessCodex, Name: "Codex", SignedIn: new(false), Hooks: true},
-			Finding{VerdictFail, "codex", "Codex · not signed in: attn host signin box --harness codex · attn's hooks there"}},
+			Finding{Verdict: VerdictFail, Topic: "codex", Text: "Codex · not signed in: attn host signin box --harness codex · attn's hooks there"}},
 	} {
 		if got := box.HarnessFinding(c.hh); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
@@ -530,7 +530,7 @@ func TestHooksWordsOfAPolledHarness(t *testing.T) {
 		if got := local.HooksWords(c.hh); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
 		}
-		if got, want := local.HarnessFinding(c.hh), (Finding{c.verdict, "third", "Third · " + c.want}); got != want {
+		if got, want := local.HarnessFinding(c.hh), (Finding{Verdict: c.verdict, Topic: "third", Text: "Third · " + c.want}); got != want {
 			t.Errorf("the doctors say %+v, want %+v", got, want)
 		}
 	}

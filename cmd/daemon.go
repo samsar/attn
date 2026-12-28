@@ -1,13 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -19,7 +19,7 @@ import (
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
-	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/local"
@@ -33,21 +33,22 @@ func newDaemonCmd(d deps) *cobra.Command {
 		Use:   "daemon",
 		Short: "Run the attn daemon in the foreground",
 		Long: `Run the attn daemon in the foreground, logging JSON lines to stderr. Any other
-command starts it in the background when none is running, and replaces
-one that runs an older build of attn, so you rarely need this. Stop it
-with ctrl-c, or attn daemon stop.`,
+command starts it in the background when none is running, and replaces one
+that runs an older build of attn, so you rarely need this. A running daemon
+moves to a new build at its path by itself. Stop it with ctrl-c, or attn
+daemon stop.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The daemon's stderr is often a log file (a client's or launchd's), so
+			// The daemon's stderr is often a log file (a client's, or launchd's), so
 			// even its refusals are JSON lines.
 			log, err := daemon.NewLogger(d.stderr, os.Getenv("ATTN_LOG_LEVEL"))
 			if err != nil {
 				slog.New(slog.NewJSONHandler(d.stderr, nil)).Error("daemon failed", "err", err)
 				return exitCode(exitFailure)
 			}
-			// launchd restarts a daemon that exits non-zero, so a daemon that a restart
+			// launchd and systemd restart a daemon that exits non-zero, so a daemon that a restart
 			// wouldn't help (another serves the home, or it refused) exits 0.
-			err = runDaemon(cmd, log)
+			err = d.runDaemon(cmd, log)
 			_, refused := errors.AsType[*daemon.Refusal](err)
 			switch {
 			case errors.Is(err, daemon.ErrAlreadyRunning), refused:
@@ -58,7 +59,7 @@ with ctrl-c, or attn daemon stop.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(newStopCmd(d), newRestartCmd(d), newDaemonInstallCmd(d), newDaemonUninstallCmd(d))
+	cmd.AddCommand(newStopCmd(d), newRestartCmd(d), newDaemonInstallCmd(d), newDaemonUninstallCmd(d), newDaemonCheckCmd())
 	return cmd
 }
 
@@ -67,8 +68,9 @@ func newStopCmd(d deps) *cobra.Command {
 		Use:   "stop",
 		Short: "Stop the daemon",
 		Long: `Stop this home's daemon gracefully, and wait for it to exit. The next attn
-command starts one again. Under launchd, the daemon stays down until then,
-or until the next login; attn daemon restart has launchd start it again.`,
+command starts one again. One that starts at login (attn daemon install)
+stays down until then, or until the next login; attn daemon restart starts it
+again.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			h, err := home.Resolve()
@@ -94,8 +96,8 @@ func newRestartCmd(d deps) *cobra.Command {
 		Use:   "restart",
 		Short: "Restart the daemon as this attn",
 		Long: `Stop this home's daemon, if one runs, and start this attn's in its place.
-With the launchd agent installed, launchd starts it instead, running the
-attn it was installed with (attn daemon install changes that), even after
+Where attn daemon install had launchd or systemd start it, that does so
+instead, running the attn it was installed with (attn daemon install changes that), even after
 attn daemon stop. It refuses, stopping nothing, when attn.db is from a
 newer attn than this one.`,
 		Args: cobra.NoArgs,
@@ -114,19 +116,19 @@ newer attn than this one.`,
 	}
 }
 
-// restartLine says what attn daemon restart did and, when launchd runs a
-// different attn, how to make it run this one.
+// restartLine says what attn daemon restart did and, when launchd or systemd
+// runs a different attn, how to make it run this one.
 func restartLine(r daemon.Restarted) string {
 	did, was := "started", ""
 	if r.Stopped != 0 {
 		did, was = "restarted", fmt.Sprintf("; it was pid %d", r.Stopped)
 	}
-	if !r.Launchd {
+	if r.By == "" {
 		return fmt.Sprintf("%s (pid %d%s)", did, r.Daemon.PID, was)
 	}
-	line := fmt.Sprintf("launchd %s it (pid %d%s)", did, r.Daemon.PID, was)
+	line := fmt.Sprintf("%s %s it (pid %d%s)", r.By, did, r.Daemon.PID, was)
 	if !r.This {
-		line += fmt.Sprintf(", as another attn (%s); attn daemon install has launchd run this one", r.Daemon.Version)
+		line += fmt.Sprintf(", as another attn (%s); attn daemon install has %s run this one", r.Daemon.Version, r.By)
 	}
 	return line
 }
@@ -134,42 +136,60 @@ func restartLine(r daemon.Restarted) string {
 func newDaemonInstallCmd(d deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Run the daemon under launchd, which starts it at login",
-		Long: `Install a per-user launchd agent for this home's daemon: launchd starts it
-at every login, and again if it crashes. A daemon already running is
-stopped and handed over to launchd. The agent polls the claude config.yaml
-names (harnesses: claude: path:), which it reads as it starts, or else the
-one this shell finds on its PATH (or ATTN_CLAUDE_BIN), and Claude's config
-directory (CLAUDE_CONFIG_DIR, when set). Run it again after moving either.`,
+		Short: "Start the daemon at login, through launchd or systemd",
+		Long: `Have the system start this home's daemon at every login, and again if it
+crashes: a launchd agent of yours on macOS, a systemd user service on Linux.
+A daemon already running is stopped and handed over to it. It polls the
+claude config.yaml names (harnesses: claude: path:), which it reads as it
+starts, or else the one this shell finds on its PATH (or ATTN_CLAUDE_BIN),
+and Claude's config directory (CLAUDE_CONFIG_DIR, when set). Run it again
+after moving either.
+
+On Linux, a service of yours runs while you are signed in, unless lingering is
+on for you: attn setup turns it on where you come in over ssh.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS != "darwin" {
-				return errors.New("attn daemon install sets up a macOS launchd agent; elsewhere, any attn command starts the daemon")
-			}
 			h, err := home.Resolve()
 			if err != nil {
 				return err
 			}
-			spec, err := agentSpec(h)
+			label, pid, err := startAtLogin(cmd.Context(), d, h)
+			if errors.Is(err, loginitem.ErrNoSession) && keeper() == "systemd" {
+				return errors.New("no systemd answers for you here, so nothing can start attn at login; any attn command starts the daemon")
+			}
 			if err != nil {
 				return err
 			}
-			label, pid, err := d.install(cmd.Context(), h, spec)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(d.stdout, "attn daemon: installed the launchd agent %s\nlaunchd runs the daemon (pid %d), and starts it at every login.\n", label, pid)
+			fmt.Fprintf(d.stdout, "attn daemon: installed %s\n%s runs the daemon (pid %d), and starts it at every login.\n", agentWords(label), keeper(), pid)
 			return nil
 		},
 	}
 }
 
+// startAtLogin has launchd or systemd start h's daemon, now and at every login.
+func startAtLogin(ctx context.Context, d deps, h home.Home) (label string, pid int, err error) {
+	spec, err := agentSpec(d, h)
+	if err != nil {
+		return "", 0, err
+	}
+	return d.install(ctx, h, spec)
+}
+
+// agentWords names what starts the daemon at login, called label.
+func agentWords(label string) string {
+	if keeper() == "systemd" {
+		return "the systemd service " + label
+	}
+	return "the launchd agent " + label
+}
+
 func newDaemonUninstallCmd(d deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "uninstall",
-		Short: "Stop running the daemon under launchd",
-		Long: `Remove this home's launchd agent, which stops the daemon it runs. The next
-attn command starts the daemon itself, as before the install.`,
+		Short: "Stop starting the daemon at login",
+		Long: `Remove this home's launchd agent, or its systemd service, which stops the
+daemon it runs. The next attn command starts the daemon itself, as before the
+install.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			h, err := home.Resolve()
@@ -181,64 +201,77 @@ attn command starts the daemon itself, as before the install.`,
 				return err
 			}
 			if !removed {
-				fmt.Fprintln(d.stdout, "attn daemon: no launchd agent was installed")
+				fmt.Fprintln(d.stdout, "attn daemon: it wasn't set to start at login")
 				return nil
 			}
-			fmt.Fprintln(d.stdout, "attn daemon: removed the launchd agent and stopped its daemon; the next attn command starts one")
+			fmt.Fprintln(d.stdout, "attn daemon: it no longer starts at login, and is stopped; the next attn command starts one")
 			return nil
 		},
 	}
 }
 
-// agentSpec is what the launchd agent runs, with what the daemon needs of
-// this shell: the harness attn always runs, and what says where each it runs
-// keeps its things.
-func agentSpec(h home.Home) (launchd.Spec, error) {
-	program, err := os.Executable()
+// laterDirs are the folders under the home directory where harnesses' own
+// installers put them: one installed after attn daemon install is found there.
+var laterDirs = []string{".local/bin", ".opencode/bin"}
+
+// agentSpec is what starts at login, with what the daemon needs of
+// this shell: the folder of each harness attn runs that it finds, and what says
+// where each keeps its things.
+func agentSpec(d deps, h home.Home) (loginitem.Spec, error) {
+	program, err := executable.Path()
 	if err != nil {
-		return launchd.Spec{}, fmt.Errorf("find the attn binary: %w", err)
+		return loginitem.Spec{}, fmt.Errorf("find the attn binary: %w", err)
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return launchd.Spec{}, fmt.Errorf("find the home directory: %w", err)
+		return loginitem.Spec{}, fmt.Errorf("find the home directory: %w", err)
 	}
-	spec := launchd.Spec{Program: program, Home: h.Path, Log: h.DaemonLog()}
+	spec := loginitem.Spec{Program: program, Home: h.Path, Log: h.DaemonLog()}
 	cfg := harnessesOf(h)
 	for _, known := range config.Known {
 		if !cfg.Runs(known.ID) {
 			continue
 		}
-		if known.Always {
-			if err := pin(&spec, cfg, known, userHome); err != nil {
-				return launchd.Spec{}, err
-			}
+		if err := pin(d, &spec, cfg, known, userHome); err != nil {
+			return loginitem.Spec{}, err
 		}
 		kind, _ := adapter.Kinds.Get(known.ID)
 		for _, name := range kind.Env.Places {
-			if v := os.Getenv(name); v != "" && !slices.ContainsFunc(spec.Env, func(have launchd.Var) bool { return have.Name == name }) {
-				spec.Env = append(spec.Env, launchd.Var{Name: name, Value: v})
+			if v := d.getenv(name); v != "" && !slices.ContainsFunc(spec.Env, func(have loginitem.Var) bool { return have.Name == name }) {
+				spec.Env = append(spec.Env, loginitem.Var{Name: name, Value: v})
 			}
 		}
+	}
+	for _, dir := range laterDirs {
+		addDir(&spec, filepath.Join(userHome, dir))
 	}
 	return spec, nil
 }
 
-// pin has spec's daemon run the known harness this shell finds, since
-// launchd's PATH wouldn't find it. One config.yaml names is left to it: the
-// harness's variable in the plist would override it at every restart.
-func pin(spec *launchd.Spec, cfg config.Harnesses, known config.Harness, userHome string) error {
+// addDir adds dir to the folders spec's daemon looks in, unless it is there.
+func addDir(spec *loginitem.Spec, dir string) {
+	if !slices.Contains(spec.Dirs, dir) {
+		spec.Dirs = append(spec.Dirs, dir)
+	}
+}
+
+// pin has spec's daemon find the known harness where this shell does, since
+// launchd's or systemd's PATH may not; one that isn't installed is left out. The one attn
+// always runs is named by its variable too, unless config.yaml names it: the
+// variable there would override that at every restart.
+func pin(d deps, spec *loginitem.Spec, cfg config.Harnesses, known config.Harness, userHome string) error {
 	named := cfg.Set[known.ID].Path != ""
 	inst := cfg.Install(known.ID, func(name string) string {
 		if named && name == known.BinEnv {
 			return ""
 		}
-		return os.Getenv(name)
+		return d.getenv(name)
 	}, userHome)
 	bin := inst.Path
 	if bin == "" {
-		found, err := exec.LookPath(inst.Command)
+		found, err := d.lookPath(inst.Command)
 		if err != nil {
-			return fmt.Errorf("find %s for the daemon to poll (set %s to its path): %w", known.Command, known.BinEnv, err)
+			return nil //nolint:nilerr // not installed is no failure
 		}
 		bin = found
 	}
@@ -246,16 +279,16 @@ func pin(spec *launchd.Spec, cfg config.Harnesses, known config.Harness, userHom
 	if err != nil {
 		return fmt.Errorf("find %s for the daemon to poll: %w", known.Command, err)
 	}
-	spec.Harness = bin
-	if !named {
-		spec.Env = append(spec.Env, launchd.Var{Name: known.BinEnv, Value: bin})
+	addDir(spec, filepath.Dir(bin))
+	if known.Always && !named {
+		spec.Env = append(spec.Env, loginitem.Var{Name: known.BinEnv, Value: bin})
 	}
 	return nil
 }
 
 // runDaemon runs the daemon until the context ends. Every failure is
 // logged once, here or by daemon.Run.
-func runDaemon(cmd *cobra.Command, log *slog.Logger) error {
+func (d deps) runDaemon(cmd *cobra.Command, log *slog.Logger) error {
 	h, err := home.Resolve()
 	if err != nil {
 		log.Error("daemon failed", "err", err)
@@ -266,7 +299,14 @@ func runDaemon(cmd *cobra.Command, log *slog.Logger) error {
 		log.Error("daemon failed", "err", err)
 		return err
 	}
-	return daemon.Run(cmd.Context(), opts)
+	opts.Started = d.renewHooks
+	err = daemon.Run(cmd.Context(), opts)
+	if !errors.Is(err, daemon.ErrRenew) {
+		return err
+	}
+	err = daemon.Renew(opts.Executable.Path, d.exec)
+	log.Error("daemon failed", "err", err)
+	return err
 }
 
 func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
@@ -281,7 +321,8 @@ func daemonOptions(h home.Home, log *slog.Logger) (daemon.Options, error) {
 		Log:             log,
 		NewNode:         func(log *slog.Logger) node.Node { return m.node(log, nil) },
 		ClaudeConfigDir: m.cfg.Install(claude.ID, os.Getenv, m.userHome).Home,
-		DefaultHarness:  m.cfg.TheDefault(),
+		DefaultHarness:  m.cfg.Default,
+		HostsTake:       harnessIDs(m.cfg.Here(os.Getenv, exec.LookPath)),
 		HarnessesRead:   m.cfgRead,
 		UserHome:        m.userHome,
 	}, nil
@@ -335,6 +376,9 @@ func (m machine) node(log *slog.Logger, on *hostNode) node.Node {
 	var harnesses *harness.Registry
 	if on == nil {
 		harnesses = daemonHarnesses(m.cfg, os.Getenv, m.h, m.userHome, log)
+		t.Scope = daemon.DaemonTmuxScope(m.h)
+		asks := m.h.Asks()
+		o.Unnamed = func(id string) bool { return (id != claude.ID || asks) && !m.cfg.Names(id) }
 	} else {
 		harnesses = hostHarnesses(m.cfg, os.Getenv, m.h, m.userHome, on, log)
 		o.Served, t.Scope = on.served, on.tmux

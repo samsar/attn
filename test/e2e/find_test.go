@@ -103,7 +103,7 @@ func TestFindInTranscript(t *testing.T) {
 	// From Search, at the second message found.
 	b.send(t, "\x1b")
 	b.waitForAgents(t, 1)
-	b.send(t, "6quince last\r")
+	b.send(t, "6/quince last\r")
 	b.waitFor(t, "its transcript →")
 	b.send(t, "\r")
 	b.waitFor(t, "/quince last · 1 of 1")

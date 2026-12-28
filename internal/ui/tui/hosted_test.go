@@ -979,7 +979,12 @@ func (noViewers) Move(context.Context, tmux.Viewer, string, model.StatusLine, mo
 // in a pane of attn's own tmux the reverse; one with no attn path neither;
 // each still finds and focuses a terminal showing a run.
 func TestHere(t *testing.T) {
-	board := locate.Place{App: model.TerminalGhostty, TTY: "/dev/ttys001"}
+	apps := []model.Terminal{model.TerminalRex, model.TerminalKitty, model.TerminalWezTerm}
+	board := locate.Place{App: model.TerminalKitty, TTY: "/dev/ttys001"}
+	if terminal.Scriptable {
+		apps = append(apps, model.TerminalITerm2, model.TerminalGhostty)
+		board.App = model.TerminalGhostty
+	}
 	var asked []int
 	where := func(pid int) (locate.Place, error) {
 		asked = append(asked, pid)
@@ -998,7 +1003,7 @@ func TestHere(t *testing.T) {
 	if r := Here("/a/attn", "", noViewers{}, inRex, shells, false, getenv); !r.CanOpen() || r.Pane != session+"/"+block {
 		t.Errorf("a board in Rex: opens tabs %v, its pane %q", r.CanOpen(), r.Pane)
 	}
-	for _, app := range []model.Terminal{model.TerminalITerm2, model.TerminalGhostty, model.TerminalRex} {
+	for _, app := range apps {
 		if _, ok := h.Open[app]; !ok {
 			t.Errorf("opens nothing in %s", app)
 		}

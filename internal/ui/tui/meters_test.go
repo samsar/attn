@@ -230,6 +230,7 @@ func TestUsageForClaudeAndCodex(t *testing.T) {
 	}
 	weekly := []model.AccountUsage{calm[0], account("codex", nil, window(41, left(4*day)))}
 	weekly[1].Limits[0].Windows = weekly[1].Limits[0].Windows[1:]
+	three := []model.AccountUsage{calm[0], calm[1], account("antigravity", window(7, left(time.Hour)), window(22, left(4*day)))}
 	for _, tt := range []struct {
 		name     string
 		accounts []model.AccountUsage
@@ -243,6 +244,7 @@ func TestUsageForClaudeAndCodex(t *testing.T) {
 		{"stale", stale, 120, "claude 5h 61%  7d 85%  as of 1h ago     codex 5h 100%  7d 88%  as of 2h ago"},
 		{"stale", stale, 80, "claude 7d 85%  as of 1h ago     codex 5h 100%  as of 2h ago"},
 		{"Codex's week alone", weekly, 80, "claude 5h ▰▱▱▱▱ 12%  7d ▰▰▱▱▱ 34%     codex 7d ▰▰▱▱▱ 41%"},
+		{"Antigravity by its command", three, 124, "claude 5h ▰▱▱▱▱ 12%  7d ▰▰▱▱▱ 34%     codex 5h ▰▱▱▱▱ 18%  7d ▰▰▱▱▱ 41%     agy 5h ▰▱▱▱▱ 7%  7d ▰▱▱▱▱ 22%"},
 	} {
 		if got := strings.TrimSpace(usageLine(boardModel(t, withAccounts(t, tt.accounts...), tt.width, 24))); got != tt.want {
 			t.Errorf("%s, on %d columns: %q, want %q", tt.name, tt.width, got, tt.want)

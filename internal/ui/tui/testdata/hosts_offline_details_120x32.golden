@@ -10,7 +10,7 @@
  │  location  ssh ops@lab.example · kept detached                                                                     │ 
  │  machine   lab · linux/arm64                                                                                       │ 
  │  tmux      3.5a                                                                                                    │ 
- │  attn      v0.9.0 (d2d4c1f) · this Mac's build · clock 1.2s behind                                                 │ 
+ │  attn      v0.9.0 (d2d4c1f) · this machine's build · clock 1.2s behind                                             │ 
  │  claude    –                                                                                                       │ 
  │  home      /home/ops                                                                                               │ 
  │  agents    1 (◌ 1)                                                                                                 │ 

@@ -104,9 +104,9 @@ func (h *Host) Refusal(p Probe, take bool) error {
 	case p.Daemon:
 		return refuse("has an attn daemon's home in ~/.attn (attn.db): attn puts no node beside a daemon")
 	case !take && p.Follows != "" && p.Follows != h.Attn:
-		return refuse("runs a node that follows another attn (%s): attn host take %s follows it from this Mac", p.Follows, h.Name)
+		return refuse("runs a node that follows another attn (%s): attn host take %s follows it from this machine", p.Follows, h.Name)
 	case !take && p.Owner() != "" && p.Owner() != h.Attn:
-		return refuse("runs a node another attn put there (%s), which no attn follows yet: attn host take %s follows it from this Mac", p.Owner(), h.Name)
+		return refuse("runs a node another attn put there (%s), which no attn follows yet: attn host take %s follows it from this machine", p.Owner(), h.Name)
 	case p.Sum == "":
 		return refuse("has neither sha256sum nor shasum to check the build attn pushes")
 	}
@@ -186,7 +186,7 @@ func (h *Host) Push(ctx context.Context, p Probe, b Build, progress func(sent in
 	case err == nil && aerr != nil:
 		return pushed, aerr
 	case a.get("refused") == "corrupt":
-		return pushed, errors.New("the build arrived other than it left: its hash there isn't this Mac's")
+		return pushed, errors.New("the build arrived other than it left: its hash there isn't this machine's")
 	case a.get("refused") != "":
 		return pushed, fmt.Errorf("%w: %s's ~/.attn changed under the push (%s)", ErrRefused, h.Name, a.get("refused"))
 	case err != nil:

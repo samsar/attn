@@ -73,8 +73,17 @@ func TestEnsureCreates(t *testing.T) {
 		t.Errorf("logs mode %v, want 0700", m)
 	}
 	b, err := os.ReadFile(filepath.Join(h.Path, ".attn-home"))
-	if err != nil || strings.TrimSpace(string(b)) != `{"format":1}` {
+	if err != nil || strings.TrimSpace(string(b)) != `{"format":1,"asks":true}` {
 		t.Errorf("marker = %q, %v", b, err)
+	}
+	if !h.Asks() {
+		t.Error("a home attn makes now doesn't ask first")
+	}
+	if err := os.WriteFile(filepath.Join(h.Path, ".attn-home"), []byte(`{"format":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h.Asks() {
+		t.Error("a home an older attn made asks first")
 	}
 	if err := h.Ensure(discard()); err != nil {
 		t.Errorf("second Ensure: %v", err)

@@ -25,6 +25,7 @@ ON THE BOARD
   ?         help            Keys
   : ctrl+k  palette         Command palette
   ctrl+z    zen             Show more or less
+  S         setup           Set up attn
   q         quit            Quit
   p         park            Park
   w         wait            Waiting on…

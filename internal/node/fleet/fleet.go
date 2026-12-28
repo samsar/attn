@@ -78,8 +78,9 @@ type logReader interface {
 type Fleet struct {
 	local node.Node
 	self  model.Host
-	// takes is the ids of the harnesses this Mac's node runs: attn takes
-	// nothing of any other from a host, one switched off here included.
+	// takes is the ids of the harnesses attn takes from a host, those this Mac's
+	// node runs unless Take says fewer: nothing of any other, one switched off
+	// here included.
 	takes   []string
 	members []Member
 	byName  map[string]Member
@@ -110,6 +111,9 @@ func New(local node.Node, self model.Host, log *slog.Logger) *Fleet {
 		namedCache: map[string]cachedNamed{},
 	}
 }
+
+// Take has attn take from hosts the harnesses ids alone. Call it before Run.
+func (f *Fleet) Take(ids []string) { f.takes = ids }
 
 // Know records that attn.db reads node id's log through host: of two
 // hosts that reach that node, host keeps it. Call it before Run.

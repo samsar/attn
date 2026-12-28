@@ -1,5 +1,6 @@
-# GoReleaser builds a release from a v* tag: the Mac archives, their
-# checksums, the GitHub release and the Homebrew formula in samsar/tap.
+# GoReleaser builds a release from a v* tag: the Mac and Linux archives, their
+# checksums, the install script, the GitHub release, the Homebrew formula in
+# samsar/tap, and the AUR's attn-bin.
 # .github/workflows/release.yml runs it; run by hand from the Actions tab,
 # it builds a snapshot instead and publishes nothing.
 version: 2
@@ -10,11 +11,11 @@ before:
     - go mod tidy -diff
 
 builds:
-  # The Mac's attn: the board, the daemon, the CLI and the hooks. No cgo,
-  # so both architectures build anywhere.
+  # attn: the board, the daemon, the CLI and the hooks. No cgo, so every
+  # system and architecture builds anywhere.
   - id: attn
     binary: attn
-    goos: [darwin]
+    goos: [darwin, linux]
     goarch: [arm64, amd64]
     env:
       - CGO_ENABLED=0
@@ -40,9 +41,10 @@ builds:
     ldflags: *ldflags
 
 archives:
-  # One archive per Mac architecture. attn looks for attn-linux-<arch>
-  # beside its own file, symlinks resolved, so both Linux nodes ride in
-  # every archive and the formula installs all three together.
+  # One archive per system and architecture. attn looks for attn-linux-<arch>
+  # beside its own file, symlinks resolved, so both Linux nodes ride in a
+  # Mac's archive and the formula installs all three together. In a Linux one
+  # attn is its own architecture's node, so only the other rides along.
   - id: attn
     ids: [attn]
     formats: [tar.gz]
@@ -54,7 +56,7 @@ archives:
       - src: internal/runtime/tmux/own/LICENSES-tmux.txt
         dst: .
         strip_parent: true
-      - src: "dist/attn-linux_linux_*/attn-linux-*"
+      - src: 'dist/attn-linux_linux_{{ if eq .Os "linux" }}{{ if eq .Arch "amd64" }}arm64{{ else }}amd64{{ end }}{{ end }}*/attn-linux-*'
         dst: .
         strip_parent: true
 
@@ -85,6 +87,35 @@ release:
     owner: samsar
     name: attn
   prerelease: auto
+  # Its address is .../releases/latest/download/install.sh, which
+  # samsar.dev/attn/install.sh serves too.
+  extra_files:
+    - glob: scripts/install.sh
+
+aurs:
+  # attn-bin, for Arch and Omarchy: pushed where AUR_KEY, the ssh key of its
+  # maintainer, is set, and else only written to dist.
+  - name: attn-bin
+    ids: [attn]
+    homepage: "https://samsar.dev/attn/"
+    description: "One board for all your coding agents: which ones need you, and why"
+    license: "Apache-2.0"
+    maintainers:
+      - "samsar <https://github.com/samsar/attn>"
+    private_key: '{{ envOrDefault "AUR_KEY" "" }}'
+    skip_upload: '{{ if isEnvSet "AUR_KEY" }}auto{{ else }}true{{ end }}'
+    git_url: "ssh://aur@aur.archlinux.org/attn-bin.git"
+    provides: [attn]
+    conflicts: [attn]
+    optdepends:
+      - "tmux: used in place of attn's own, from 3.5 on"
+    # attn on the PATH is a link, as with Homebrew, its Linux node beside the
+    # real file.
+    package: |-
+      install -Dm755 -t "${pkgdir}/usr/lib/attn" attn attn-linux-*
+      install -dm755 "${pkgdir}/usr/bin"
+      ln -s ../lib/attn/attn "${pkgdir}/usr/bin/attn"
+      install -Dm644 -t "${pkgdir}/usr/share/licenses/attn-bin" LICENSE LICENSES-tmux.txt
 
 brews:
   - name: attn
@@ -106,13 +137,12 @@ brews:
       bin.install_symlink libexec/"attn"
       prefix.install "LICENSES-tmux.txt"
     caveats: |
-      Tell Claude Code about attn, then check the install:
+      Connect attn to your coding agents, and open the board:
 
-        attn install hooks
-        attn doctor
+        attn setup
+        attn
 
-      To start attn at login: attn daemon install
-      Before you uninstall attn, run attn uninstall hooks, which puts
-      Claude's settings back.
+      Before you uninstall attn, run attn uninstall, which takes its hooks
+      out of your coding agents.
     test: |
       assert_match version.to_s, shell_output("#{bin}/attn --version")

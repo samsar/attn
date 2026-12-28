@@ -306,6 +306,38 @@ func TestTheDefaultHarness(t *testing.T) {
 	}
 }
 
+// With none named, runs start on the first harness that is installed, as it is
+// installed, and stay on one that goes missing, as while it updates itself; with
+// none installed at all, the summary says which attn runs.
+func TestTheDefaultHarnessIsOneThatIsHere(t *testing.T) {
+	st, err := New(Options{
+		Start: t0, NodeID: "local", Harnesses: []node.HarnessInfo{{ID: "claude", Name: "Claude Code"}, {ID: "codex", Name: "Codex"}},
+		Store: sqlitetest.Open(t), Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ claude, codex, want, summary string }{
+		{"", "", "claude", "no coding agent found here: attn shows claude, codex once one is installed"},
+		{"", "/opt/test/codex", "codex", "no agents running"},
+		{"/opt/test/claude", "/opt/test/codex", "claude", "no agents running"},
+		{"", "/opt/test/codex", "claude", "no agents running"},
+	} {
+		st.Apply(node.Snapshot{Health: node.Health{Harnesses: []node.HarnessHealth{
+			{Harness: "claude", LastSuccess: t0, Path: tt.claude}, {Harness: "codex", LastSuccess: t0, Path: tt.codex},
+		}}}, t0)
+		status := st.Status(t0)
+		if status.Trust.Level != model.TrustOK || status.Trust.Summary != tt.summary || status.NoneInstalled() != (tt.claude+tt.codex == "") {
+			t.Errorf("claude %q, codex %q: %+v", tt.claude, tt.codex, status.Trust)
+		}
+		for _, hs := range status.Harnesses {
+			if hs.Default != (hs.ID == tt.want) || hs.Missing != (hs.Path == "") {
+				t.Errorf("claude %q, codex %q: %+v, want %s the default", tt.claude, tt.codex, hs, tt.want)
+			}
+		}
+	}
+}
+
 // No spec or query the state hands a node names Claude: each names the agent's
 // or hosted run's harness. HarnessClaude is only the default and the harness of
 // the legacy single-harness fields.

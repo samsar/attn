@@ -211,3 +211,22 @@ func TestStatusLockHeldButSilent(t *testing.T) {
 		t.Errorf("exit %d, stdout %q", code, c.stdout.String())
 	}
 }
+
+// Status counts a harness as not found only where nothing of it is there: hooks
+// that are in, or sessions that report, keep its own row.
+func TestStatusOfAMissingHarness(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		hs   model.HarnessStatus
+		want bool
+	}{
+		{"nothing of it", model.HarnessStatus{Missing: true, Hooks: model.Hooks{Reporting: &model.Reporting{}}}, true},
+		{"its plugin is in", model.HarnessStatus{Missing: true, Hooks: model.Hooks{Installed: true}}, false},
+		{"its server reports", model.HarnessStatus{Missing: true, Hooks: model.Hooks{Reporting: &model.Reporting{Servers: 1}}}, false},
+		{"found", model.HarnessStatus{Path: "/opt/test/codex"}, false},
+	} {
+		if got := absent(tt.hs); got != tt.want {
+			t.Errorf("%s: absent = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

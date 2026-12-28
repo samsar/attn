@@ -171,7 +171,7 @@ func TestWhoseFilesARemovalLeaves(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, tt := range []struct{ on, want string }{
 		{"  codex: {enabled: true}\n  antigravity: {enabled: true}\n", "Claude's, OpenCode's, Codex's and Antigravity's"},
-		{"  codex: {enabled: true}\n", "Claude's, OpenCode's and Codex's"},
+		{"  codex: {enabled: true}\n  antigravity: {enabled: false}\n", "Claude's, OpenCode's and Codex's"},
 	} {
 		if err := os.WriteFile(path, []byte("harnesses:\n"+tt.on), 0o600); err != nil {
 			t.Fatal(err)

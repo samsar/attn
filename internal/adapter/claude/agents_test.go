@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -447,10 +448,26 @@ func TestObserveClaudePath(t *testing.T) {
 	}
 
 	h = newHarness(t, func(c *Config) {
-		c.LookPath = func(string) (string, error) { return "", errors.New("executable file not found in $PATH") }
+		c.LookPath = func(string) (string, error) { return "", &exec.Error{Name: "claude", Err: exec.ErrNotFound} }
 	})
-	if _, err := h.adapter.Observe(t.Context()); !errors.Is(err, ErrClaudeNotFound) {
-		t.Errorf("err = %v, want ErrClaudeNotFound", err)
+	if obs, err := h.adapter.Observe(t.Context()); err != nil || obs.Path != "" || len(obs.Runs) != 0 {
+		t.Errorf("not installed: %+v, %v; want nothing there, and no failure", obs, err)
+	}
+	// A session that runs says that claude is gone, not that there is none.
+	start, _ := fakeStart(1001)
+	record := fmt.Sprintf(`{"pid":1001,"procStart":%q,"status":"idle"}`, start.UTC().Format(procStartLayout))
+	if err := os.MkdirAll(filepath.Join(h.configDir, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for what, text := range map[string]string{
+		"open": record, "whose record is half written": record[:20], "whose start is in a form attn doesn't know": `{"pid":1001,"procStart":"4242","status":"idle"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(h.configDir, "sessions", "1001.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.adapter.Observe(t.Context()); !errors.Is(err, ErrClaudeNotFound) {
+			t.Errorf("with a session %s: %v, want ErrClaudeNotFound", what, err)
+		}
 	}
 }
 

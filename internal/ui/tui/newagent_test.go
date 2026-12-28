@@ -437,8 +437,8 @@ func TestNewAgentOnAHost(t *testing.T) {
 	m.environ = func() []string { return []string{"HOME=" + pickerHome} }
 	m, cmd := pressCmd(t, m, "N")
 	m = settle(t, m, cmd)
-	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent on this Mac  Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
-		t.Errorf("on this Mac:\n%s", first)
+	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent on this machine  Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
+		t.Errorf("on this machine:\n%s", first)
 	}
 	golden(t, "new_agent_hosts_120x32", m)
 	m = press(t, m, "tab")
@@ -447,7 +447,7 @@ func TestNewAgentOnAHost(t *testing.T) {
 	}
 	golden(t, "new_agent_on_a_host_120x32", m)
 	if again := press(t, m, "tab"); again.picker.host != model.HostLocal {
-		t.Errorf("tab again: host %q, want this Mac", again.picker.host)
+		t.Errorf("tab again: host %q, want this machine", again.picker.host)
 	}
 	typed := typePicker(t, m, "~/x")
 	if len(typed.picker.rows) == 0 || typed.picker.rows[0].path != "/home/dev/x" {
@@ -499,7 +499,7 @@ func TestNewAgentPicksItsHarness(t *testing.T) {
 	}
 	m = press(t, m, "shift+tab")
 	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode ||
-		!strings.Contains(plain, "New agent on this Mac  OpenCode in attn's tmux, opened here") ||
+		!strings.Contains(plain, "New agent on this machine  OpenCode in attn's tmux, opened here") ||
 		!strings.Contains(plain, "OpenCode 2.5.1 replaces its running server, 2.5.0, for every session") {
 		t.Errorf("shift+tab: on %q\n%s", m.picker.harness, plain)
 	}

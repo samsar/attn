@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -75,8 +76,8 @@ func hooksCLI(t *testing.T, settingsJSON string) (*testCLI, string) {
 	return &testCLI{t: t, self: onPath, onPath: map[string]string{"attn": link, "claude": "/opt/test/claude"}}, path
 }
 
-// Another harness's hooks go in the file it shares with everyone's, once
-// config.yaml turns it on, and come out exactly, whatever config.yaml says by
+// Another harness's hooks go in the file it shares with everyone's, unless
+// config.yaml turns it off, and come out exactly, whatever config.yaml says by
 // then; one that refuses them, being too old, says why, and Claude's are done.
 func TestInstallHooksOfAThirdHarness(t *testing.T) {
 	adaptertest.Add(t)
@@ -91,11 +92,17 @@ func TestInstallHooksOfAThirdHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := h.Ensure(slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  third:\n    enabled: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code := c.run("install", "hooks"); code != 0 || strings.Contains(c.stdout.String(), path) {
 		t.Fatalf("with it off: exit %d, %s%s", code, c.stdout.String(), c.stderr.String())
 	}
-	h := home.Home{Path: os.Getenv("ATTN_HOME")}
-	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  third:\n    enabled: true\n"), 0o600); err != nil {
+	if err := os.Remove(h.Config()); err != nil {
 		t.Fatal(err)
 	}
 	if code := c.run("install", "hooks"); code == 0 || !strings.Contains(c.stderr.String(), adaptertest.ErrTooOld.Error()) || c.stdout.String() != "attn: hooks already installed in "+claudes+"\n" {
@@ -118,7 +125,7 @@ func TestInstallHooksOfAThirdHarness(t *testing.T) {
 	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), c.onPath["attn"]+" hook third TurnEnded") || !strings.Contains(string(b), "say done") {
 		t.Errorf("its hooks: %s, %v", b, err)
 	}
-	if err := os.Remove(h.Config()); err != nil {
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  third:\n    enabled: false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code := c.run("uninstall", "hooks"); code != 0 || c.stdout.String() != "attn: removed attn's hooks from "+claudes+"\nattn: removed attn's hooks from "+path+"\n" {
@@ -402,7 +409,7 @@ func TestDoctorFindsWhatsBroken(t *testing.T) {
 	for _, want := range []string{
 		"✗ attn         attn isn't on your PATH",
 		"✗ hooks        " + path + " turns every hook off (disableAllHooks)",
-		"✗ claude       claude isn't on your PATH",
+		"✗ harnesses    no coding agent found here", "! claude       claude isn't on your PATH",
 		"! daemon       not running; any attn command starts it",
 	} {
 		if !strings.Contains(out, want) {
@@ -488,7 +495,7 @@ func TestPutOnPathNamesTheHarnessesHere(t *testing.T) {
 	h := home.Home{Path: t.TempDir()}
 	t.Setenv("ATTN_HOME", h.Path)
 	t.Setenv("PATH", "/usr/bin")
-	c := &testCLI{t: t}
+	c := &testCLI{t: t, onPath: map[string]string{"claude": "/opt/test/claude"}}
 	for file, want := range map[string]string{
 		"": "Claude",
 		"harnesses:\n  opencode:\n    enabled: true\n":                              "Claude and OpenCode",
@@ -573,6 +580,60 @@ func TestInstallHooksWithOpenCodeOff(t *testing.T) {
 	}
 	if _, err := os.Stat(config); !os.IsNotExist(err) {
 		t.Errorf("OpenCode's config made: %v", err)
+	}
+}
+
+// attn install hooks goes by what is installed: a harness that never ran gets the
+// home it would make, or is no failure where it makes its own alone; and with
+// none installed it says which attn runs.
+func TestInstallHooksInWhatIsHere(t *testing.T) {
+	c, _ := hooksCLI(t, "")
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	delete(c.onPath, "claude")
+	if code := c.run("install", "hooks"); code != exitFailure || !strings.Contains(c.stderr.String(), "no coding agent found here: attn shows claude, opencode, codex, agy once one is installed") {
+		t.Errorf("with none: exit %d, %q", code, c.stderr.String())
+	}
+	for _, name := range []string{"claude", "codex", "agy"} {
+		c.onPath[name] = filepath.Join(userHome, "bin", name)
+	}
+	if code := c.run("install", "hooks"); code != 0 || !strings.Contains(c.stdout.String(), "nothing put in Antigravity yet") {
+		t.Errorf("exit %d, %q, %q", code, c.stdout.String(), c.stderr.String())
+	}
+	for _, file := range []string{".claude/settings.json", ".codex/hooks.json"} {
+		if _, err := os.Stat(filepath.Join(userHome, file)); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(userHome, ".gemini")); !os.IsNotExist(err) {
+		t.Errorf("Antigravity's home: %v", err)
+	}
+
+	// One too old for attn's plugin, that config.yaml doesn't name, is no failure either.
+	if err := errors.Join(os.MkdirAll(filepath.Join(userHome, ".gemini"), 0o700), os.MkdirAll(filepath.Join(userHome, "bin"), 0o700),
+		os.WriteFile(c.onPath["agy"], []byte("#!/bin/sh\necho 1.6.2\n"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("install", "hooks"); code != 0 || !strings.Contains(c.stdout.String(), "nothing put in Antigravity yet: attn's plugin needs agy") {
+		t.Errorf("an old agy: exit %d, %q, %q", code, c.stdout.String(), c.stderr.String())
+	}
+}
+
+// With a harnesses: attn can't read, which may turn some off, no hooks go anywhere.
+func TestInstallHooksWithHarnessesUnread(t *testing.T) {
+	c, settings := hooksCLI(t, userSettings)
+	c.onPath["codex"] = "/opt/test/codex"
+	h := home.Home{Path: os.Getenv("ATTN_HOME")}
+	if err := errors.Join(h.Ensure(slog.New(slog.DiscardHandler)), os.WriteFile(h.Config(), []byte("harnesses:\n  codex:\n    enabled: fals\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.run("install", "hooks"); code != exitFailure || !strings.Contains(c.stderr.String(), "it puts no hooks anywhere") {
+		t.Errorf("exit %d, %q", code, c.stderr.String())
+	}
+	if b, err := os.ReadFile(settings); err != nil || string(b) != userSettings {
+		t.Errorf("Claude's settings: %v, %s", err, b)
 	}
 }
 

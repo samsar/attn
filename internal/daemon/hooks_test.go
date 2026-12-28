@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -403,6 +404,11 @@ func TestHooksOfAntigravity(t *testing.T) {
 		t.Helper()
 		writeFile(t, agy, "#!/bin/sh\necho "+version+"\n")
 		if err := os.Chmod(agy, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// macOS and a scanner look at a new program as it first runs, which on a
+		// busy machine takes longer than an install waits for its version.
+		if err := exec.CommandContext(t.Context(), agy).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}

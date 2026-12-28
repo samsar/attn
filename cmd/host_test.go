@@ -33,7 +33,7 @@ func (hostsServed) Hosts() []model.Host {
 			Gap: &model.HostGap{From: cliNow.Add(-2 * time.Hour), To: cliNow.Add(-time.Hour), Records: 37,
 				Why: "the node's log passed its 16 MiB cap with no attn acknowledging it"}},
 		{Name: "old", Kind: model.HostKindExec, State: model.HostRefused, Since: cliNow, Node: old,
-			Why: "refused: old runs attn 0.9.0 (abc1234), this Mac dev (abc1234): /node/v0 needs the same build"},
+			Why: "refused: old runs attn 0.9.0 (abc1234), this machine dev (abc1234): /node/v0 needs the same build"},
 		{Name: "vm", Kind: model.HostKindSSH, State: model.HostConnected, Node: build("n-0123456789cd", "vm", "linux", "amd64", 0), SSH: "dev@vm.exe.xyz",
 			Kept:      &model.HostKept{By: model.KeptBySystemd, Unit: "attn-node.service"},
 			Tmux:      &model.HostTmux{Version: "3.4", Why: "too old for attn to start agents (3.5 or later)"},
@@ -73,7 +73,7 @@ func TestHostList(t *testing.T) {
 		"pi: Claude Code 2.1.322 · signed in (claude.ai)\n" +
 		"pi: OpenCode · not installed\n" +
 		"dev: ssh exited (exit status 255): ssh: connect to host dev port 22: Connection refused\n" +
-		"old: refused: old runs attn 0.9.0 (abc1234), this Mac dev (abc1234): /node/v0 needs the same build\n" +
+		"old: refused: old runs attn 0.9.0 (abc1234), this machine dev (abc1234): /node/v0 needs the same build\n" +
 		"pi: upgrading attn there to dev (abc1234): pushing the build\n" +
 		"box: a gap from " + from + " to " + since + ", 37 records: the node's log passed its 16 MiB cap with no attn acknowledging it\n"
 	if code := c.run("host", "list"); code != 0 || c.stdout.String() != want {

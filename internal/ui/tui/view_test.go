@@ -201,6 +201,28 @@ func TestStatusBarKeepsEsc(t *testing.T) {
 	}
 }
 
+// An empty board where no coding agent is installed says so, and which attn runs;
+// once one is, N offers it alone, and the board is as any.
+func TestNoneInstalled(t *testing.T) {
+	f := empty(t)
+	f.Status.Harnesses = []model.HarnessStatus{{ID: "claude", Name: "Claude Code", Missing: true}, {ID: "codex", Name: "Codex", Missing: true}}
+	const words = "no coding agent found here: attn shows claude, codex once one is installed"
+	for _, w := range []int{60, 100, 160} {
+		plain := ansi.Strip(boardModel(t, f, w, 24).View().Content)
+		if got := strings.Join(strings.Fields(plain), " "); !strings.Contains(got, words) || strings.Count(plain, "\n") != 23 {
+			t.Errorf("at %d cells:\n%s", w, plain)
+		}
+	}
+	f.Status.Harnesses[1].Missing = false
+	m := boardModel(t, f, 100, 24)
+	if plain := ansi.Strip(m.View().Content); strings.Contains(plain, "no coding agent") {
+		t.Errorf("with one installed:\n%s", plain)
+	}
+	if got := m.startHarnesses(model.HostLocal); !slices.Equal(got, []string{"codex"}) {
+		t.Errorf("N offers %q, want codex alone", got)
+	}
+}
+
 func TestLoadingBeforeData(t *testing.T) {
 	m := newModel(t.Context(), &fakeAPI{}, apps(&fakeTerminal{}), &fakeOpener{app: model.TerminalITerm2}, func() time.Time { return testNow })
 	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})

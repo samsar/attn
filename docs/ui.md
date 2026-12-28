@@ -52,11 +52,20 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 - **The location bar**, the row under it. On the left, a search you kept (`/atlas · 4 of 12 match`). On the right, in full, the keys that go somewhere (`~ chief`, `a archived →`, `? keys`), or, in an agent's view, where it sits (`agent 2 of 12 on the board`).
 - **The body**: the board, or one screen full width, with a 1-cell margin. Agents, Hosts and Archived are tables in a box, its title and count in its top edge, down to the status bar; there the location bar holds only a search you kept, and `?  keys` is at the status bar's right.
 - **The status bar.** On the left, in full, the keys that matter here, the last to go first when they don't fit; one level in, `esc` (the way back) always stays. On the right, `ctrl+z show more` or `show less`, then a status message when there is one (`⚠ disconnected from the daemon since 14:02:10 · retrying`). All well says nothing.
+- **Setup's word,** at the status bar's right on the board, when there is something to do: `hooks off   S setup`, `found Codex   S connect`, `⚠ attn's hooks left Claude Code   S put them back`, or that a new attn is out.
 - **Once, a star.** When attn keeps five agents, the first board at rest asks, once ever, in its status bar in place of the keys: `★ 5 agents in — if attn helps, a star helps it: github.com/samsar/attn   * star ↗`. `*` opens attn's repository in your browser; any other key does what it always does, and the ask is gone for good. `ask_star: false` in `config.yaml` turns it off. attn never checks whether you starred.
 
 Under 24 rows the rules go, and where you are moves to the location bar's left. Under 40×8 the board says `attn: window too small`.
 
 **Hints say where they go.** `→` goes deeper into attn (`d details →`), `←` goes back, `↗` leaves attn for your terminal (`⏎ go to its iTerm2 tab ↗`), and no arrow acts in place.
+
+## Setup and the empty board
+
+The first time, the board opens on its **setup** (`S`, or `Set up attn…` in the palette): a line for each coding agent it found, one for starting at login, and one for looking for new versions, each with what it changes. `space` ticks or unticks, Enter does what is ticked, `esc` leaves it for later. Nothing is written before Enter. Once done, each line says how it went, and what only you can do is listed under it.
+
+A board with no agents says how to begin: `N` starts one here, and any session you start in a terminal of your own shows up by itself. With no coding agent installed, it says which ones attn works with.
+
+After an upgrade the board opens again by itself, where you were, and says once what is new. **What's new in attn**, in the palette, has the rest.
 
 ## The board
 
@@ -93,16 +102,16 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 
 `e` edits the card: its title, goal, done-when, where it stands, the next step, what it needs from you, decisions and links. Clear the title to get the harness's back.
 
-`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it. With OpenCode or Codex enabled, `shift+tab` picks the harness (`OpenCode in attn's tmux` in the first line), on this Mac or on the host; the picker opens on `harnesses: default:`, and says beforehand when starting OpenCode would replace its running server, or puts attn's plugin in OpenCode, or its hooks in Codex, on a host. Where the host lacks the harness, Enter says where to get it, and where Codex there is signed out, it signs it in first.
+`N` starts a new agent: pick a folder (those your agents ran in, newest first, or type a path, which is made if nothing is there), and Claude starts there in attn's tmux, as `attn new` does. With hosts in `config.yaml`, `tab` picks the host (`New agent on vm` in the picker's title): the folders are that host's, `~` is its home there, and Claude starts on it. With more than one coding agent installed, `shift+tab` picks the harness (`OpenCode in attn's tmux` in the first line), on this machine or on the host; the picker opens on `harnesses: default:`, and says beforehand when starting OpenCode would replace its running server, or puts attn's plugin in OpenCode, or its hooks in Codex, on a host. Where the host lacks the harness, Enter says where to get it, and where Codex there is signed out, it signs it in first.
 
 ## Going into an agent
 
 **Enter** goes into the selected agent.
 
 - **An agent attn hosts** (one you started with `attn new` or `N`) opens in the board's own terminal, in place of the board, full screen. You're in the agent's own screen, every key going to it. **`ctrl+\`** brings the board back as you left it, the same agent selected. A faint line at the bottom names `ctrl+\`, and, in full, how many others need you and how many attn can't tell of. If the agent is already open in another tab, Enter goes to that tab.
-- **A session you started in a tab of your own** brings that tab to the front, in iTerm2, Ghostty or Rex. Elsewhere, a toast says where it is.
+- **A session you started in a tab of your own** brings that tab to the front, in iTerm2, Ghostty, Rex, kitty or WezTerm (see [Terminals](operations.md#terminals)). Elsewhere, a toast says where it is.
 
-Three more keys open an agent outside the board, where the board runs in iTerm2, Ghostty or Rex:
+Three more keys open an agent outside the board, where the board runs in one of those:
 
 - `o` opens an agent attn hosts in a tab of its own, or goes to the tab it is in.
 - `b` opens an agent attn hosts in a split beside the board. The board has one such split, and `b` on another agent switches it there.
@@ -160,11 +169,11 @@ Each row says its title, how it left (its glyph in its state's color), its folde
 
 Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of 12 match`). `/` edits it again; Esc clears it.
 
-`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's and Antigravity's on this Mac, not OpenCode's, Codex's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
+`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's and Antigravity's on this machine, not OpenCode's, Codex's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
 
 ### Every conversation
 
-**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this Mac, and Antigravity where it is enabled, and in those Claude has deleted since attn read them; OpenCode's and Codex's sessions, and those on hosts, aren't searched. Press `/` to type. Until then the number keys switch views. A conversation is found where one message holds every word, each by its start.
+**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this machine, and Antigravity, and in those Claude has deleted since attn read them; OpenCode's and Codex's sessions, and those on hosts, aren't searched. Press `/` to type. Until then the number keys switch views. A conversation is found where one message holds every word, each by its start.
 
 ```
  ╭─ search (5 of 133 conversations) ──────────────────────────────────────────────────────────────────────────────────╮
@@ -208,7 +217,7 @@ It reads the transcript, not the index, so it works with `search: off`, for Open
 
 Before you type, it lists all of them in sections, starting with what you ran lately. Type to narrow it: words match as whole words, the starts of words, or letters in order, and some rows answer to other words too (`archive` finds Done, Drop and Archived; `snooze` finds Waiting on…). `↑`/`↓` move, Enter runs, Esc closes.
 
-Some actions live only in the palette: **Move into attn** moves a session you started in your own terminal into attn's tmux, **New chief desk** begins a new conversation for the chief, and **Star attn on GitHub ↗** opens attn's repository in your browser.
+Some actions live only in the palette: **Move into attn** moves a session you started in your own terminal into attn's tmux, **New chief desk** begins a new conversation for the chief, **What's new in attn** says what each release brought, and **Star attn on GitHub ↗** opens attn's repository in your browser.
 
 ## The chief of staff
 
@@ -239,18 +248,18 @@ The chief's **Memory** (`5`, or `Memory` in the palette) lists every note, newes
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-Each row says its title, its state, its host (while some agent runs off this Mac), its folder, what is going on (the card's line), its harness, model and context, how long it has been in its state, and how old it is. On a narrow screen the columns go in a fixed order, age first, then harness, model, host, folder and context; zen keeps the title, state, what is going on and how long. A row takes the board's keys: Enter, `d` (its view, where `[` and `]` step through the table), `t`, `o`, `b`, `s`, the actions and `N`. `/` searches as you type, in the title, folder and host; Enter keeps the search, Esc clears it. Esc goes to the board; switching away and back keeps the agent selected, the search and the sort.
+Each row says its title, its state, its host (while some agent runs off this machine), its folder, what is going on (the card's line), its harness, model and context, how long it has been in its state, and how old it is. On a narrow screen the columns go in a fixed order, age first, then harness, model, host, folder and context; zen keeps the title, state, what is going on and how long. A row takes the board's keys: Enter, `d` (its view, where `[` and `]` step through the table), `t`, `o`, `b`, `s`, the actions and `N`. `/` searches as you type, in the title, folder and host; Enter keeps the search, Esc clears it. Esc goes to the board; switching away and back keeps the agent selected, the search and the sort.
 
 `T`, `W`, `H`, `S`, `A` and `C` sort the table by title, folder (where), host, time in its state, age and context: titles, folders and hosts A to Z, the times and context the longest, oldest and fullest first. The same key again sorts the other way; `0` goes back to the board's order. The sorted column's header says which way (`SINCE↓`); where that column doesn't show (in zen, or on a narrow screen), the box's top edge says it (`agents (12) · by folder ↑`). A host's agents sort the same way, and keep their sort from host to host.
 
 ## Hosts
 
-**Hosts** (`3`, or `Hosts` in the palette) lists every host attn holds, this Mac (`local`) first, then `config.yaml`'s order, in the words `attn host list` uses:
+**Hosts** (`3`, or `Hosts` in the palette) lists every host attn holds, this machine (`local`) first, then `config.yaml`'s order, in the words `attn host list` uses:
 
 ```
  ╭─ hosts (8) ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │  NAME    STATE                    AGENTS                   SYSTEM         LOCATION              STATUS             │
- │▌ local   connected                9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this Mac              ok                 │
+ │▌ local   connected                9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this machine              ok                 │
  │  box     connected                2 (◆ 1  ● 1)             linux/amd64    dev@box.example       a gap in its log   │
  │  lab     offline since 10:42:07   1 (◌ 1)                  linux/arm64    ops@lab.example       ssh: connect to h… │
  │  gpu     refused                  0                        linux/amd64    ml@gpu.example        upgrade failed: t… │
@@ -261,7 +270,7 @@ Each row says its title, its state, its host (while some agent runs off this Mac
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-AGENTS is the board's agents on the host, the total and each state's count. STATUS is `ok`, or what is wrong in a few words: in the error color what keeps the host from answering, in the needs-you color what you should fix (a login ssh needs you for, a host key that changed, Claude not signed in, no hooks, no tmux that starts agents). A host that doesn't answer is dimmed but for its state and status. In zen the table keeps the name, state, agents and status. Enter on a host shows its agents, as Agents' table has them; `d` shows its details: why something is wrong and the command that fixes it (`attn doctor --host lab`, `N` or `attn host signin fresh`, `attn host add ci --hooks`), then how attn reaches it, its machine, tmux, attn there and its clock, each harness there, its sign-in and attn's hooks in it, its home and the last gap in what attn read of its log. Esc goes back to the hosts, and from them to the board. `N` opens the new agent's picker on the host selected; on a host no agent can start on now (offline, refused, upgrading), a toast says why instead. With no host but this Mac, it says how to add one. Switching away and back keeps the host selected.
+AGENTS is the board's agents on the host, the total and each state's count. STATUS is `ok`, or what is wrong in a few words: in the error color what keeps the host from answering, in the needs-you color what you should fix (a login ssh needs you for, a host key that changed, Claude not signed in, no hooks, no tmux that starts agents). A host that doesn't answer is dimmed but for its state and status. In zen the table keeps the name, state, agents and status. Enter on a host shows its agents, as Agents' table has them; `d` shows its details: why something is wrong and the command that fixes it (`attn doctor --host lab`, `N` or `attn host signin fresh`, `attn host add ci --hooks`), then how attn reaches it, its machine, tmux, attn there and its clock, each harness there, its sign-in and attn's hooks in it, its home and the last gap in what attn read of its log. Esc goes back to the hosts, and from them to the board. `N` opens the new agent's picker on the host selected; on a host no agent can start on now (offline, refused, upgrading), a toast says why instead. With no host but this machine, it says how to add one. Switching away and back keeps the host selected.
 
 `A` adds a host: a new machine at a provider (exe.dev), or a Linux machine you reach by ssh, with attn put on it. A form asks for its name, saying as you type what a name can't be, the machine, and whether attn's hooks go in Claude's settings there, with its plugin in OpenCode and its hooks in Codex where you use them; for a new machine, whether it is a standalone VM; for one you reach by ssh, its destination, as `ssh` takes it (an alias in `~/.ssh/config`, `user@host`, or `ssh://user@host:port`), also checked as you type. tab and the arrows go between the rows, ←/→ choose the machine, space toggles, Enter adds the host and Esc closes the form. The board then runs `attn host new` or `attn host add`, and the host's row says each step (`adding 2m`, `waiting for sb3-3fa9c2 to run`, `pushing attn …`) until it connects; `d` shows all the command said. An add that fails stays as a row saying why, and what to do first, and `A` on it tries again, while `X` clears the row. Where ssh doesn't know the host's key yet, the row shows it (`needs you: dev@vm.example's host key is new to ssh: ED25519 SHA256:…`, whole in `d`), and `A` on it trusts that key, as ssh's own `yes` would, and tries again at once: check the fingerprint first. Where you trust that key for another host already, the row says for which. Where the host's key changed, `A` asks as `N` does below. Where ssh needs a password, a passphrase or a code, `A` on the row lets you log in, as `N` does below, and the add goes on. Quitting cuts the add off and says in your terminal where it left the machine.
 
@@ -302,6 +311,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `1`–`6` | board, Agents, Archived, Hosts, chief's view, Memory, Search | The board, Agents, Hosts, the chief's view, its memory, Search |
 | `/` | board, Agents, Archived, Memory, Search, keys, a transcript | Search |
 | `n` `N` | a transcript searched | The next match, the one before |
+| `S` | board | Setup |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected, logging in to it, asking to replace its key where that changed, or signing in there first where nothing there can start without it |
 | `shift+tab` | new agent's picker | The harness, while more than one can start |
 | `A` | Hosts | Add a host: a new machine at a provider, or one you reach by ssh |

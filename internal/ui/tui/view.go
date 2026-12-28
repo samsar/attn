@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -454,7 +455,7 @@ func (m Model) notice() string {
 	case !m.disconnectedAt.IsZero() && m.haveData:
 		return warn.Render("showing the board as of " + clock(m.dataAt))
 	case m.oldBuild:
-		return warn.Render("attn was upgraded · quit and reopen")
+		return warn.Render("attn was upgraded · the board opens again by itself")
 	}
 	return ""
 }
@@ -481,7 +482,7 @@ func (m Model) statusBar() string {
 	if m.boxed() && !m.zen() {
 		help = m.pal.keyHints(m.keys.pair(keys.Help, "keys")...)
 	}
-	right := strings.Join(nonEmpty(help, m.zenHint(), m.trust()), "   ") + " "
+	right := strings.Join(nonEmpty(help, m.setupNote(), m.zenHint(), m.trust()), "   ") + " "
 	if m.zen() {
 		return fit(spread("", right, m.w), m.w)
 	}
@@ -629,7 +630,76 @@ func (m Model) body(w, h int) string {
 		}
 		blocks = append(blocks, block(m.columnWith(i, c, width, d, columnH, manyH), width, h))
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
+	drawn := lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
+	if slices.ContainsFunc(m.board.Columns, func(c model.Column) bool { return c.Count > 0 }) {
+		return drawn
+	}
+	var here, all []string
+	for _, hs := range m.status.Harnesses {
+		all = append(all, hs.ID)
+		if !hs.Missing {
+			here = append(here, hs.ID)
+		}
+	}
+	if m.status.NoneInstalled() {
+		return under(drawn, noneFoundRow, noneFound(all, w))
+	}
+	if words := m.howToBegin(here); len(words) > 0 {
+		faint := lipgloss.NewStyle().Foreground(m.pal.subtle)
+		for i, l := range words {
+			words[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render(ansi.Truncate(l, w, "…")))
+		}
+		return under(drawn, noneFoundRow, words)
+	}
+	return drawn
+}
+
+// howToBegin says on an empty board how an agent comes to be on it: harnesses
+// ids are installed.
+func (m Model) howToBegin(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	commands := make([]string, len(ids))
+	for i, id := range ids {
+		commands[i] = cmp.Or(model.HarnessWordsOf(id).Command, id)
+	}
+	last := len(commands) - 1
+	typed := commands[last]
+	if last > 0 {
+		typed = strings.Join(commands[:last], ", ") + " or " + typed
+	}
+	lines := []string{"Start " + clean(typed) + " in any terminal, and it shows up here."}
+	if key := m.keys.cap(keys.New); key != "" {
+		lines = append(lines, key+" starts one here, which goes on when you close the terminal.")
+	}
+	if m.leadsNew {
+		slices.Reverse(lines)
+	}
+	return lines
+}
+
+// noneFoundRow is the board's row where noneFound's lines go: under what its empty
+// columns say.
+const noneFoundRow = 5
+
+// noneFound says in w cells that none of the harnesses ids is installed.
+func noneFound(ids []string, w int) []string {
+	words := ansi.Wordwrap(model.NoneInstalledWords(ids), max(w-4, 1), "")
+	lines := strings.Split(words, "\n")
+	for i, l := range lines {
+		lines[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, l)
+	}
+	return lines
+}
+
+// under is drawn with lines in place of its own from row on, as many as it has.
+func under(drawn string, row int, lines []string) string {
+	rows := strings.Split(drawn, "\n")
+	if row < len(rows) {
+		copy(rows[row:], lines)
+	}
+	return strings.Join(rows, "\n")
 }
 
 // noMatch is what a column says when a search matches none of its agents.

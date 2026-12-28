@@ -21,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/adapter/claude"
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/daemon"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
@@ -133,7 +134,7 @@ answers in JSON, and refuses on a Mac and in a daemon's home.`,
 			if err != nil {
 				return err
 			}
-			if o.Executable, err = os.Executable(); err != nil {
+			if o.Executable, err = executable.Path(); err != nil {
 				return fmt.Errorf("find the attn binary: %w", err)
 			}
 			o.Home = h
@@ -171,7 +172,7 @@ outlives it.`,
 			if err != nil {
 				return err
 			}
-			exe, err := os.Executable()
+			exe, err := executable.Path()
 			if err != nil {
 				return fmt.Errorf("find the attn binary to start the node: %w", err)
 			}

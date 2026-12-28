@@ -394,7 +394,7 @@ func checkRun(req model.RunRequest, host string) error {
 	case host != model.HostLocal && len(req.Env) > 0:
 		return fmt.Errorf("a run on %s starts in its login shell's environment there: send no env", host)
 	case host == model.HostLocal && req.Hooks:
-		return errors.New("hooks puts attn's hooks in a harness on a host: on this Mac, attn install hooks does")
+		return errors.New("hooks puts attn's hooks in a harness on a host: on this machine, attn install hooks does")
 	case host == model.HostLocal:
 		switch info, err := os.Stat(req.Dir); {
 		case req.Create && errors.Is(err, fs.ErrNotExist):

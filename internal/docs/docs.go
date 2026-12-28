@@ -30,7 +30,7 @@ const Dir = "internal/docs/pages"
 
 // Names are the pages' names, in the order the contents lists them and a
 // search breaks ties by. A page's file is its name with .md.
-var Names = []string{"readme", "security", "operations", "ui", "architecture", "commands"}
+var Names = []string{"readme", "security", "operations", "agents", "ui", "architecture", "commands"}
 
 // Commands is the page make docs writes from the command tree.
 const Commands = "commands"
@@ -53,6 +53,7 @@ var Sources = []Source{
 	{"readme", "public/README.md"},
 	{"security", "public/SECURITY.md"},
 	{"operations", "public/docs/operations.md"},
+	{"agents", "public/docs/agents.md"},
 	{"ui", "public/docs/ui.md"},
 	{"architecture", "public/docs/architecture.md"},
 }

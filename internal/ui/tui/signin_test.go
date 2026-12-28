@@ -259,7 +259,7 @@ func TestSignInPicksOnlyWhereAsked(t *testing.T) {
 		{"nothing, in its details", []string{"d"}, does(), true},
 		{"away and back", nil, does("k", "j"), true},
 		{"another host selected", nil, does("k"), false},
-		{"this Mac selected, where an agent can start", nil, does("g"), false},
+		{"this machine selected, where an agent can start", nil, does("g"), false},
 		{"its agents, shown since", nil, does("enter"), false},
 		{"its details, shown since", nil, does("d"), false},
 		{"back from its agents", []string{"enter"}, does("esc"), false},

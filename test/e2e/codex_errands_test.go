@@ -104,7 +104,7 @@ func TestCodexErrands(t *testing.T) {
 			return out, !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(said, w) })
 		})
 	}
-	config(chief)
+	config("harnesses:\n  codex:\n    enabled: false\n" + chief)
 	doctor("Codex off", "! chief can't start: attn doesn't run Codex (chief: harness: in config.yaml), so it starts no chief there: take chief: harness: out, or set it to claude",
 		"✓ errands off: attn doesn't run Codex, the harness the chief runs on, so it runs no errands: harnesses: codex: enabled: true in config.yaml turns it on")
 

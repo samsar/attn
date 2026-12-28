@@ -46,8 +46,8 @@ type Here struct {
 	Place locate.Place
 	// Pane is the board's own pane as its app names it in the board's
 	// environment, when Place says the board runs in that app: Rex's
-	// (model.RexPane), by which Rex opens a tab in the board's session or
-	// a split beside the board.
+	// (model.RexPane), kitty's or WezTerm's, by which each opens a tab or a
+	// split beside the board.
 	Pane string
 	// Attn is attn's absolute path, and Home the board's home when
 	// ATTN_HOME names it: what every tab and split runs, and what the
@@ -99,8 +99,7 @@ const viewersTimeout = 2 * time.Second
 // word of where the agent is.
 const focusAhead = 500 * time.Millisecond
 
-// CanOpen reports whether the board's terminal opens tabs and splits:
-// iTerm2 and Ghostty via scripting, and Rex via its CLI, do.
+// CanOpen reports whether attn opens tabs and splits in the board's terminal.
 func (h *Here) CanOpen() bool {
 	_, ok := h.Open[h.Place.App]
 	return ok
@@ -219,11 +218,11 @@ func (h *Here) GoTo(ctx context.Context, a model.Agent) error {
 // OpenTab opens a tab in the board's window running attn attach id: an
 // agent's id, or a run's for one attn just started that Claude hasn't
 // listed yet. The tab's attn attach takes the run over from any terminal
-// showing it. A tab its app wouldn't show (ErrRemoteControlOff,
-// ErrAppClosed) is still kept.
+// showing it. A tab its app wouldn't show (inFront) is
+// still kept.
 func (h *Here) OpenTab(ctx context.Context, id string) error {
 	ref, err := h.open(ctx, Command{Verb: Attach, ID: id}, Opener.OpenTab)
-	if ref.ID != "" && (err == nil || errors.Is(err, ErrRemoteControlOff) || errors.Is(err, ErrAppClosed)) {
+	if ref.ID != "" && inFront(err) {
 		h.keepTab(id, ref)
 	}
 	return err

@@ -298,6 +298,10 @@ func notGoneTo(said string, err error) (toastKind, string) {
 		return toastErr, said + ". " + remoteControlOff
 	case errors.Is(err, terminal.ErrAppClosed):
 		return toastErr, said + ". Rex isn't open"
+	case errors.Is(err, terminal.ErrNotRaised):
+		return toastInfo, said + ". " + notRaised
+	case errors.Is(err, terminal.ErrNotListening):
+		return toastInfo, said + ". " + notListening
 	case errors.Is(err, context.DeadlineExceeded):
 		return toastErr, said + ". That terminal didn't answer in time: if macOS asks whether attn may control it, allow it"
 	}
@@ -466,6 +470,10 @@ func fallback(a model.Agent, err error) (toastKind, string) {
 		return toastErr, title + " is in front in its Rex session, " + where + ". " + remoteControlOff
 	case errors.Is(err, terminal.ErrAppClosed):
 		return toastErr, "Rex isn't open: " + title + " is in front in its Rex session, " + where
+	case errors.Is(err, terminal.ErrNotRaised):
+		return toastInfo, title + "'s tab is in front in another window, " + where + ". " + notRaised
+	case errors.Is(err, terminal.ErrNotListening):
+		return toastInfo, title + " is " + where + ". " + notListening
 	case errors.Is(err, context.DeadlineExceeded): // openBudget, or a call within it, ran out
 		return toastErr, app + " didn't answer " + answerTime(app) + ": " + title + " is " + where + asked(app)
 	}
@@ -693,6 +701,8 @@ func (m Model) openFallback(a model.Agent, verb terminal.Verb, beside bool, err 
 		return toastErr, title + " is in front in its Rex session. " + remoteControlOff
 	case errors.Is(err, terminal.ErrAppClosed):
 		return toastErr, "Rex isn't open: " + title + " is in front in its Rex session"
+	case errors.Is(err, terminal.ErrNotListening):
+		return toastInfo, command + ". " + notListening
 	case errors.Is(err, terminal.ErrPath):
 		return toastErr, command + ": attn's own path has a space or a character a terminal's command line would change, so it can't open " + what
 	case errors.Is(err, terminal.ErrNotFound):
@@ -795,10 +805,16 @@ func (m Model) goesToTerminal() string {
 // it, which outlasts openBudget. Rex, reached through its CLI, runs no
 // script, so macOS asks nothing.
 func asked(app string) string {
-	if app == model.TerminalRex.Name() {
+	if !scripted(app) {
 		return ""
 	}
 	return ". If macOS asks whether attn may control " + app + ", allow it, then try again"
+}
+
+// scripted reports whether attn drives app by AppleScript, rather than by the
+// app's own command.
+func scripted(app string) bool {
+	return app != model.TerminalRex.Name() && app != model.TerminalKitty.Name() && app != model.TerminalWezTerm.Name()
 }
 
 // remoteControlOff is the toast when Rex brought an agent's tab to the front
@@ -807,11 +823,18 @@ func asked(app string) string {
 // and a board outside Rex can't tell.
 const remoteControlOff = "If Rex shows another tab, turn on Remote Control in Rex's Settings, under Rex Server: Rex switches tabs for attn only with it on"
 
+// notRaised and notListening are the toasts' words where WezTerm won't raise a
+// window, and where kitty takes no commands yet.
+const (
+	notRaised    = "WezTerm brings a tab forward in its own window only: switch to that window yourself"
+	notListening = "To let attn switch and open kitty tabs, add allow_remote_control socket-only and listen_on unix:/tmp/kitty to kitty.conf, and restart kitty"
+)
+
 // answerTime is how long a toast says app had to answer: Enter's whole
 // bound (openBudget), which an iTerm2 or Ghostty script outlasts; Rex's CLI
 // calls end sooner (rex.CLI.Run), so for Rex just "in time".
 func answerTime(app string) string {
-	if app == model.TerminalRex.Name() {
+	if !scripted(app) {
 		return "in time"
 	}
 	return "in " + openBudget.String()
@@ -823,6 +846,9 @@ func answerTime(app string) string {
 func failureCode(err error) (string, bool) {
 	if cli, ok := errors.AsType[*rex.CLIError](err); ok {
 		return fmt.Sprintf("rex exited %d", cli.Exit.Code), true
+	}
+	if cli, ok := errors.AsType[*terminal.CLIError](err); ok {
+		return fmt.Sprintf("%s exited %d", cli.Command, cli.Exit.Code), true
 	}
 	if n, ok := terminal.ErrorNumber(err); ok {
 		return fmt.Sprintf("AppleScript error %d", n), true

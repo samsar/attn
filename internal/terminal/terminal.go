@@ -68,12 +68,18 @@ var (
 	// running after its app quits. The tab is still focused for when the
 	// app opens.
 	ErrAppClosed = errors.New("the app isn't open")
+	// ErrNotListening means the app takes commands only once its own settings
+	// say so: kitty, with no listen_on in kitty.conf.
+	ErrNotListening = errors.New("the app takes no commands: its settings don't let it")
+	// ErrNotRaised means the app brought the agent's tab to the front of its
+	// window, but has no way to bring that window forward: WezTerm, for a
+	// window other than the board's.
+	ErrNotRaised = errors.New("the app can't bring that window forward")
 	// ErrFailed means asking the terminal app failed otherwise: it didn't
 	// answer in time, or gave an unexpected answer.
 	ErrFailed = errors.New("couldn't ask the app")
 	// ErrCantOpen means the board's terminal can't open tabs or splits for
-	// attn: it isn't iTerm2, Ghostty or Rex (tmux, Terminal.app, VS
-	// Code…), attn can't tell which it is, or Rex's server isn't running.
+	// attn: attn doesn't drive it (tmux, Terminal.app, VS Code…), attn can't tell which it is, or Rex's server isn't running.
 	ErrCantOpen = errors.New("attn can't open tabs or splits in the terminal it runs in")
 	// ErrPath means attn's own path holds something a command line would
 	// read as more than a path (a space, a quote), so no tab can run it as
@@ -215,10 +221,15 @@ func (t *Tabs) refOf(a model.Agent) Ref {
 	return ref
 }
 
+// inFront reports whether err, of focusing a tab, leaves the tab found: it is in
+// front where its app has it, though the app may not have come forward.
+func inFront(err error) bool {
+	return err == nil || errors.Is(err, ErrRemoteControlOff) || errors.Is(err, ErrAppClosed) || errors.Is(err, ErrNotRaised)
+}
+
 // keep records how focusing a's tab went: the id it was found by, kept
-// whether or not the app then showed it (ErrRemoteControlOff,
-// ErrAppClosed), or forgotten after a search that found no tab, or
-// several.
+// whether or not the app then came forward (inFront), or forgotten after a
+// search that found no tab, or several.
 func (t *Tabs) keep(a model.Agent, id string, err error) {
 	if a.PID <= 0 {
 		return // no process to tell this run from the agent's next
@@ -227,7 +238,7 @@ func (t *Tabs) keep(a model.Agent, id string, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
-	case id != "" && (err == nil || errors.Is(err, ErrRemoteControlOff) || errors.Is(err, ErrAppClosed)):
+	case id != "" && inFront(err):
 		if len(t.found) >= maxFound {
 			clear(t.found)
 		}

@@ -22,8 +22,8 @@ import (
 func newHostCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "host",
-		Short: "The hosts attn holds beside this Mac",
-		Long: `The hosts attn holds beside this Mac, each named in config.yaml's hosts:,
+		Short: "The hosts attn holds beside this machine",
+		Long: `The hosts attn holds beside this machine, each named in config.yaml's hosts:,
 either with where ssh reaches it, for a Linux host attn puts itself on
 (attn host add writes it), with the command whose stdin and stdout reach
 attn node dial-stdio there, written by hand, or as a provider's machine
@@ -145,10 +145,10 @@ func newHostListCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the hosts attn holds, and how each is answering",
-		Long: `List every host attn holds, this Mac (local) first: how attn reaches it,
+		Long: `List every host attn holds, this machine (local) first: how attn reaches it,
 whether its node answers (connecting, connected, offline since when,
 refused), and its node as its handshake says: the machine, its system,
-its build, and how far its clock is from this Mac's; then how each ssh
+its build, and how far its clock is from this machine's; then how each ssh
 host runs, each harness there with its version and whether it is signed
 in, why each host that isn't connected isn't, and the last gap in what
 attn read of each host's log (what its node logged that attn couldn't
@@ -271,9 +271,9 @@ func machineFindings(h model.Host) []finding {
 		v = warn
 	case model.MachineMissing, model.MachineError, model.MachineUnknown:
 	}
-	out := []finding{{v, "provider", fmt.Sprintf("%s's machine %s, %s", h.Provider, h.Machine, h.MachineSinceWords())}}
+	out := []finding{{verdict: v, topic: "provider", text: fmt.Sprintf("%s's machine %s, %s", h.Provider, h.Machine, h.MachineSinceWords())}}
 	if h.ProviderFailing != "" {
-		out = append(out, finding{fail, "provider", h.Provider + " failing: " + h.ProviderFailing})
+		out = append(out, finding{verdict: fail, topic: "provider", text: h.Provider + " failing: " + h.ProviderFailing})
 	}
 	return out
 }

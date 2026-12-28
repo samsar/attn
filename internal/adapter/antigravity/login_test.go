@@ -67,7 +67,7 @@ func TestAgyOfTheLoginShell(t *testing.T) {
 
 	mac := New(Config{LookPath: func(string) (string, error) { return second, nil }})
 	if mac.Login([]string{"PATH=" + filepath.Dir(first)}); mac.Path() != second {
-		t.Errorf("on this Mac: %q", mac.Path())
+		t.Errorf("on this machine: %q", mac.Path())
 	}
 }
 

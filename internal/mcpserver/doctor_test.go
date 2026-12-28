@@ -107,7 +107,7 @@ func TestDoctorToolRefuses(t *testing.T) {
 	cs := connectWith(t, fixture(), "", Options{Home: testHome})
 	for host, want := range map[string]string{
 		"nowhere": "attn holds no host nowhere; it holds vm, lab, box",
-		"local":   "local is this Mac: doctor with no host gives its findings",
+		"local":   "local is this machine: doctor with no host gives its findings",
 	} {
 		res := call(t, cs, "doctor", map[string]any{"host": host})
 		if text := textOfResult(t, res); !res.IsError || !strings.Contains(text, want) {
@@ -289,7 +289,7 @@ func TestHostNote(t *testing.T) {
 	for kind, want := range map[model.HostKind]string{
 		model.HostKindSSH:     "attn doctor --host h also runs the host's own checks there (its login shell, tmux, Claude, OpenCode, Codex, Antigravity, git, disk), over ssh.",
 		model.HostKindExec:    "are attn node doctor, run in its home where its node runs: for an exec host, attn doctor --host h runs none there.",
-		model.HostKind("new"): "attn doctor --host h says how this Mac reaches it.",
+		model.HostKind("new"): "attn doctor --host h says how this machine reaches it.",
 	} {
 		out, err := hostFindings([]model.Host{{Name: "h", Kind: kind, State: model.HostConnected}}, "h")
 		if err != nil {

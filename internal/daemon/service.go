@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"syscall"
 	"time"
 
 	"github.com/samsar/attn/internal/home"
-	"github.com/samsar/attn/internal/launchd"
+	"github.com/samsar/attn/internal/loginitem"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/store/sqlite"
 )
@@ -18,13 +19,28 @@ import (
 // shutdown takes up to 5s, and launchd allows it 15s.
 const stopWait = 20 * time.Second
 
-// Install hands h's daemon to its launchd agent, which starts it at every
-// login and after a crash. A daemon running outside launchd is stopped
-// first so launchd's is the one that runs; Install returns its pid once it
-// answers. The start lock is held throughout, so no client starts a rival,
-// and what launchd can't run (see launchd.Agent.Preflight) or a newer
-// attn.db (DowngradeError) is refused before anything is stopped.
-func Install(ctx context.Context, h home.Home, agent *launchd.Agent, spec launchd.Spec) (int, error) {
+// Agent is what starts a home's daemon at login, as it is put in place and
+// taken out: a launchd agent, or a systemd user service (Unit).
+type Agent interface {
+	Jobs
+	// Label is its name there, and Path its file.
+	Label() string
+	Path() string
+	// Preflight refuses what Install would, changing nothing.
+	Preflight(ctx context.Context, spec loginitem.Spec) error
+	Install(ctx context.Context, spec loginitem.Spec) error
+	// Uninstall stops its daemon and removes its file; removed is false when
+	// there was nothing to undo.
+	Uninstall(ctx context.Context) (removed bool, err error)
+}
+
+// Install hands h's daemon to agent, which starts it at every login and after
+// a crash. A daemon running outside it is stopped first so the agent's is the
+// one that runs; Install returns its pid once it answers. The start lock is
+// held throughout, so no client starts a rival, and what the agent can't run
+// (Preflight) or a newer attn.db (DowngradeError) is refused before anything
+// is stopped.
+func Install(ctx context.Context, h home.Home, agent Agent, spec loginitem.Spec) (int, error) {
 	if err := h.Ensure(slog.Default()); err != nil {
 		return 0, err
 	}
@@ -43,19 +59,34 @@ func Install(ctx context.Context, h home.Home, agent *launchd.Agent, spec launch
 	if err := refuseDowngrade(ctx, h, knows); err != nil {
 		return 0, err
 	}
-	if _, err := stop(ctx, h); err != nil {
+	stopped, err := stop(ctx, h)
+	if err != nil {
 		return 0, err
 	}
 	if err := agent.Install(ctx, spec); err != nil {
+		if stopped != 0 {
+			err = errors.Join(err, startAgain(ctx, h))
+		}
 		return 0, err
 	}
-	d, err := launchdAnswers(ctx, h, startTimeout, "loaded")
+	d, err := keptAnswers(ctx, h, startTimeout, agent.By()+" loaded the daemon")
 	return d.PID, err
+}
+
+// startAgain starts a daemon as any command does, in the place of one stopped
+// for nothing: an open board starts none. The start lock is held.
+func startAgain(ctx context.Context, h home.Home) error {
+	s, err := newStarter(nil)
+	if err != nil {
+		return err
+	}
+	_, err = s.start(ctx, h, false, 0)
+	return err
 }
 
 // Stop stops the daemon serving h, if any, and returns its pid (0 if none
 // ran). The start lock is held meanwhile, so a client replacing the daemon
-// finishes first. A launchd daemon exits 0, which launchd leaves stopped
+// finishes first. The daemon exits 0, which launchd and systemd leave stopped
 // until the next login.
 func Stop(ctx context.Context, h home.Home) (int, error) {
 	// A home without a daemon is left alone, even a missing one.
@@ -81,19 +112,19 @@ type Restarted struct {
 	Stopped int
 	// Daemon is the daemon serving now.
 	Daemon model.Health
-	// Launchd reports that the home's launchd agent is loaded and launchd
-	// started the daemon serving now.
-	Launchd bool
-	// This reports that the daemon runs this attn. One launchd started
-	// runs the attn its agent was installed with.
+	// By is what starts the home's daemon at login, and started the one
+	// serving now: launchd, systemd, or "" for neither.
+	By string
+	// This reports that the daemon runs this attn. One launchd or systemd
+	// started runs the attn it was installed with.
 	This bool
 }
 
 // Restart stops the daemon serving h, if any, and starts one in its place:
-// launchd's job when h's agent is loaded, else this attn. It holds the
+// by what starts it at login where that is loaded, else this attn. It holds the
 // start lock throughout, so it races no client, and stops nothing when
-// attn.db is newer than this attn knows (DowngradeError). jobs is h's
-// launchd agent, nil if there is none.
+// attn.db is newer than this attn knows (DowngradeError). jobs is what starts
+// h's daemon at login, nil for nothing.
 func Restart(ctx context.Context, h home.Home, jobs Jobs) (Restarted, error) {
 	s, err := newStarter(jobs)
 	if err != nil {
@@ -117,18 +148,21 @@ func (s starter) restart(ctx context.Context, h home.Home) (Restarted, error) {
 	if err := refuseDowngrade(ctx, h, s.build.Schema); err != nil {
 		return Restarted{}, err
 	}
-	// With a loaded agent, its job is the daemon to start, whatever runs now:
-	// launchd's own, none (attn daemon stop left it down), or one started
-	// outside launchd, which launchd then takes back.
-	job, err := s.launchdJob(ctx)
+	// With a loaded agent, its daemon is the one to start, whatever runs now:
+	// its own, none (attn daemon stop left it down), or one started outside
+	// it, which it then takes back.
+	job, err := jobOf(ctx, s.jobs)
 	if err != nil {
 		return Restarted{}, err
 	}
-	r := Restarted{Launchd: job.Loaded}
+	var r Restarted
+	if job.Loaded {
+		r.By = s.jobs.By()
+	}
 	if r.Stopped, err = stop(ctx, h); err != nil {
 		return Restarted{}, err
 	}
-	if r.Daemon, err = s.start(ctx, h, r.Launchd, r.Stopped); err != nil {
+	if r.Daemon, err = s.start(ctx, h, job.Loaded, r.Stopped); err != nil {
 		return Restarted{}, err
 	}
 	r.This = r.Daemon.Executable != nil && r.Daemon.Executable.SameFile(s.build.Exe)
@@ -146,17 +180,20 @@ func refuseDowngrade(ctx context.Context, h home.Home, knows int64) error {
 	return nil
 }
 
-// Uninstall takes h's daemon back from launchd: booting out a loaded agent
-// stops launchd's daemon, which Uninstall waits for, and the next command
-// starts one as before. A daemon running outside launchd is left alone,
-// even beside a loaded agent (one started after launchd's exited 0, say).
+// Uninstall takes h's daemon back from agent: taking out a loaded agent stops
+// its daemon, which Uninstall waits for, and the next command starts one as
+// before. A daemon running outside it is left alone, even beside a loaded
+// agent (one started after the agent's exited 0, say).
 // removed is false when no agent was installed.
-func Uninstall(ctx context.Context, h home.Home, agent *launchd.Agent) (removed bool, err error) {
+func Uninstall(ctx context.Context, h home.Home, agent Agent) (removed bool, err error) {
 	startLock, err := lockStart(ctx, h.StartLockFile())
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // the home is gone; its agent may not be
+	case err != nil:
 		return false, err
+	default:
+		defer startLock.Close()
 	}
-	defer startLock.Close()
 	job, err := agent.Status(ctx)
 	if err != nil {
 		return false, err
@@ -203,11 +240,11 @@ func waitReleased(ctx context.Context, h home.Home, pid int) error {
 	})
 }
 
-// launchdAnswers waits up to wait for the daemon launchd just loaded or
-// started (did) to answer.
-func launchdAnswers(ctx context.Context, h home.Home, wait time.Duration, did string) (model.Health, error) {
+// keptAnswers waits up to wait for the daemon launchd or systemd just loaded
+// or started, as did says, to answer.
+func keptAnswers(ctx context.Context, h home.Home, wait time.Duration, did string) (model.Health, error) {
 	return answers(ctx, h, wait, func() error {
-		return fmt.Errorf("%w: launchd %s the agent, but no daemon answered within %s; see %s", ErrStartFailed, did, wait, h.DaemonLog())
+		return fmt.Errorf("%w: %s, but nothing answered within %s; see %s", ErrStartFailed, did, wait, h.DaemonLog())
 	})
 }
 

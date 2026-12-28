@@ -104,7 +104,7 @@ func TestASecondNode(t *testing.T) {
 		t.Errorf("the box in attn host list: %+v", boxHost)
 	}
 	refused := hostNamed(t, bin, env, "old", model.HostRefused)
-	if want := "refused: old runs attn e2e-other (none), this Mac dev (none): /node/v0 needs the same build"; refused.Why != want {
+	if want := "refused: old runs attn e2e-other (none), this machine dev (none): /node/v0 needs the same build"; refused.Why != want {
 		t.Errorf("a node of another build: %q, want %q", refused.Why, want)
 	}
 

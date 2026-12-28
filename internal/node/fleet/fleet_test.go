@@ -516,13 +516,13 @@ func TestStartAndRestartRouteByPrefix(t *testing.T) {
 		t.Errorf("Start on a host the fleet doesn't hold: %v", err)
 	}
 	if _, err := f.Restart(ctx, node.RestartSpec{ID: "box/r-000000000001", Replace: "pid:7:7"}); !errors.Is(err, node.ErrNoRun) {
-		t.Errorf("Restart replacing this Mac's process on box: %v", err)
+		t.Errorf("Restart replacing this machine's process on box: %v", err)
 	}
 	if got, want := box.callsMade(), []string{"start r-000000000001", "restart r-000000000001 replacing pid:7:7"}; !slices.Equal(got, want) {
 		t.Errorf("the box was asked %q, want %q", got, want)
 	}
 	if got, want := local.callsMade(), []string{"start r-000000000002"}; !slices.Equal(got, want) {
-		t.Errorf("this Mac's node was asked %q, want %q", got, want)
+		t.Errorf("this machine's node was asked %q, want %q", got, want)
 	}
 }
 

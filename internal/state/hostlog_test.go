@@ -74,7 +74,7 @@ func TestRecordsTakenAcrossADrop(t *testing.T) {
 	f.Apply(onBoxAt(1, boxRun("pid:7:7", model.ActivityRunning, "")), t0)
 	id := boxed("pid:7:7")
 	if pos := f.Positions()["box"]; pos != (node.Position{Node: boxNode, Epoch: boxEpoch, Seq: 1, At: t0}) {
-		t.Fatalf("a node new to this Mac: its position %+v, want its present's with its first snapshot", pos)
+		t.Fatalf("a node new to this machine: its position %+v, want its present's with its first snapshot", pos)
 	}
 	if _, err := f.Act(id, model.ActionSeen, model.ActionRequest{}, nextKey(), t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestARecordLeavesOtherHostsAlone(t *testing.T) {
 	labID := AgentID("lab", other.Key)
 	f.take(boxRecord(2, t0.Add(time.Minute)), t0.Add(2*time.Minute))
 	if a := f.agent("pid:1:1"); a.State != model.StateRunning {
-		t.Errorf("this Mac's agent: %+v", a)
+		t.Errorf("this machine's agent: %+v", a)
 	}
 	if a, ok := f.agentByID(labID); !ok || a.State != model.StateRunning || len(f.rec.eventsOf(labID, store.EventRunEnded)) != 0 {
 		t.Errorf("the lab's agent: %+v (found %v)", a, ok)

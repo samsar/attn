@@ -54,7 +54,7 @@ type Options struct {
 	Hosts bool
 	// Harnesses lists the harnesses the node runs, in its handshake's order;
 	// DefaultHarness is the one a run starts on when none is asked for
-	// (config.yaml's, else HarnessClaude).
+	// (config.yaml's; empty for the first installed, Claude's before others).
 	Harnesses      []node.HarnessInfo
 	DefaultHarness string
 	// Carried returns the arguments of harness's arguments that a resume
@@ -89,6 +89,8 @@ type State struct {
 	// saved or not. since is judged against it, so a change is dated when it
 	// was seen, even while attn.db can't be written.
 	observed map[string]agent
+	// found is the harnesses seen installed since the daemon started, by id.
+	found map[string]bool
 	// health is how often the node observes and how each harness's observations
 	// are going, per its last snapshot; read it through healthOf.
 	health node.Health
@@ -339,10 +341,7 @@ func New(opts Options) (*State, error) {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	if opts.DefaultHarness == "" {
-		opts.DefaultHarness = HarnessClaude
-	}
-	if !slices.ContainsFunc(opts.Harnesses, func(h node.HarnessInfo) bool { return h.ID == opts.DefaultHarness }) {
+	if opts.DefaultHarness != "" && !slices.ContainsFunc(opts.Harnesses, func(h node.HarnessInfo) bool { return h.ID == opts.DefaultHarness }) {
 		opts.Log.Error("the default harness isn't one the node runs", "harness", opts.DefaultHarness, "runs", harnessIDs(opts.Harnesses))
 	}
 	s := &State{
@@ -351,6 +350,7 @@ func New(opts Options) (*State, error) {
 		log:         opts.Log,
 		seq:         uint64(opts.Start.UnixMilli()),
 		agents:      map[string]agent{},
+		found:       map[string]bool{},
 		fresh:       map[string]agent{},
 		sights:      map[string]sight{},
 		observed:    map[string]agent{},

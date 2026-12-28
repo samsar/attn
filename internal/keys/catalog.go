@@ -27,6 +27,9 @@ const (
 	Back         = "back"
 	Help         = "help"
 	Quit         = "quit"
+	// Setup opens attn's setup, as attn setup does, or puts attn's hooks back
+	// where they were taken out.
+	Setup = "setup"
 	// Rebind and Reset belong to the keys view (?): they rebind the selected
 	// key and restore its defaults.
 	Rebind = "rebind"
@@ -269,6 +272,7 @@ var board = []model.Binding{
 	{Name: Help, Label: "Keys", Defaults: []string{"?"}, Views: slices.Concat(scrolling, aside)},
 	{Name: Palette, Label: "Command palette", Defaults: []string{":", "ctrl+k"}, Views: slices.Concat(scrolling, aside)},
 	{Name: Zen, Label: "Show more or less", Defaults: []string{"ctrl+z"}, Views: slices.Concat(scrolling, aside)},
+	{Name: Setup, Label: "Set up attn", Defaults: []string{"S"}, Views: onBoard},
 	{Name: Quit, Label: "Quit", Defaults: []string{"q"}, Views: onBoard},
 	{Name: Rebind, Label: "Rebind", Defaults: []string{"r"}, Views: inKeys},
 	{Name: Reset, Label: "Reset to default", Defaults: []string{"backspace"}, Views: inKeys},

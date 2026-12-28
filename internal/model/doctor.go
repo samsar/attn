@@ -18,6 +18,23 @@ type Finding struct {
 	Verdict string `json:"verdict"`
 	Topic   string `json:"topic"`
 	Text    string `json:"text"`
+	// Fix puts it right; nil for one that is right, or that no one command
+	// fixes.
+	Fix *Fix `json:"fix,omitempty"`
+}
+
+// Who can run a Fix.
+const (
+	FixAnyone = "anyone"
+	// FixPerson: a sign-in, or saying that a CLI may run attn's hooks.
+	FixPerson = "person"
+)
+
+// Fix is what puts a finding right: the command, "" for none, and who can run
+// it.
+type Fix struct {
+	Command string `json:"command,omitempty"`
+	By      string `json:"by"`
 }
 
 // MaxFindingRunes bounds a finding's words as the daemon reads attn

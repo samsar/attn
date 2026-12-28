@@ -291,7 +291,7 @@ func TestCodexRepliesOnASecondNode(t *testing.T) {
 			t.Error(err)
 		}
 		if path == b.attnHome.QueuedReplies() && strings.Contains(string(kept), "id") {
-			t.Errorf("this Mac's own replies hold the box's: %s", kept)
+			t.Errorf("this machine's own replies hold the box's: %s", kept)
 		}
 		for _, secret := range append(slices.Clone(added), accountEmail) {
 			if strings.Contains(string(kept), secret) {

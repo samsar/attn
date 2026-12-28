@@ -268,8 +268,8 @@ func TestHostActRefused(t *testing.T) {
 		m               Model
 		host, key, says string
 	}{
-		{"pausing this Mac", m, "local", "p", "attn can't pause this Mac"},
-		{"destroying this Mac", m, "local", "X", "attn can't destroy this Mac"},
+		{"pausing this machine", m, "local", "p", "attn can't pause this machine"},
+		{"destroying this machine", m, "local", "X", "attn can't destroy this machine"},
 		{"an ssh host", m, "lab", "p", "attn can't pause lab, which isn't a provider's machine"},
 		{"asleep", m, "sb1", "p", "sb1 is asleep already"},
 		{"stopped", m, "sb2", "p", "sb2 is stopped already"},

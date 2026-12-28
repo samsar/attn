@@ -36,6 +36,8 @@ const (
 	maxDoctorStderr   = 4 << 10
 	maxDoctorFindings = 32
 	maxDoctorTopic    = 32
+	// maxDoctorFix bounds the command that fixes a finding.
+	maxDoctorFix = 300
 )
 
 // doctorTopic is a finding's topic as the daemon reads one, maxDoctorTopic
@@ -227,6 +229,12 @@ func readFindings(out []byte) (findings []model.Finding, unread []string, err er
 		}
 		if f.Text = textutil.Clean(f.Text, model.MaxFindingRunes); f.Text == "" {
 			return nil, nil, fmt.Errorf("nothing said of %s", f.Topic)
+		}
+		if f.Fix != nil {
+			if f.Fix.By != model.FixAnyone && f.Fix.By != model.FixPerson {
+				return nil, nil, fmt.Errorf("a fix by %q", textutil.Clean(f.Fix.By, 16))
+			}
+			f.Fix.Command = textutil.Clean(f.Fix.Command, maxDoctorFix)
 		}
 		findings = append(findings, f)
 	}

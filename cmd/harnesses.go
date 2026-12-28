@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/samsar/attn/internal/adapter"
 	"github.com/samsar/attn/internal/adapter/antigravity"
@@ -11,8 +12,10 @@ import (
 	"github.com/samsar/attn/internal/adapter/codex"
 	"github.com/samsar/attn/internal/adapter/opencode"
 	"github.com/samsar/attn/internal/config"
+	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
+	"github.com/samsar/attn/internal/model"
 )
 
 // harnessesOf reads config.yaml's harnesses: section as a daemon starting
@@ -23,13 +26,28 @@ func harnessesOf(h home.Home) config.Harnesses {
 	return cfg
 }
 
+// harnessIDs is the ids of the harnesses cfg has attn run, in its order.
+func harnessIDs(cfg config.Harnesses) []string {
+	return slices.DeleteFunc(adapter.Kinds.IDs(), func(id string) bool { return !cfg.Runs(id) })
+}
+
+// harnessesThere is config.yaml's harnesses as attn takes them from hosts
+// (config.Harnesses.Here).
+func (d deps) harnessesThere(h home.Home) config.Harnesses {
+	return harnessesOf(h).Here(d.getenv, d.lookPath)
+}
+
+// noneFound says that no harness cfg has attn run is installed.
+func noneFound(cfg config.Harnesses) string { return model.NoneInstalledWords(harnessIDs(cfg)) }
+
 // daemonHarnesses is the harnesses the daemon runs: Claude's, and each other
-// where config.yaml enables it.
+// unless config.yaml turns it off. One that isn't installed is in there too, for
+// the day it is.
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, false, log)}
 	if cfg.Runs(opencode.ID) {
 		cc := openCodeHere(cfg, getenv, userHome, false, log)
-		attn, err := os.Executable()
+		attn, err := executable.Path()
 		if err != nil {
 			// With no executable to compare, Launch takes the plugin for
 			// another attn's and says so as it refuses.

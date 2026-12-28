@@ -33,6 +33,7 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	defer s.mu.Unlock()
 	now = stamp(now)
 	s.health, s.hosts = snap.Health, snap.Hosts
+	s.noteFound()
 	s.noteSleeps(snap)
 	usageChanged := s.takeUsage(snap.Usage)
 	observed := s.observingAny()

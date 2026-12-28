@@ -29,7 +29,9 @@ const (
 	fakeLaunchctlEnv = "ATTN_FAKE_LAUNCHCTL"
 	noGUIEnv         = "ATTN_FAKE_LAUNCHCTL_NO_GUI"
 	// failPrintEnv makes print fail with an answer attn doesn't recognize.
-	failPrintEnv   = "ATTN_FAKE_LAUNCHCTL_FAIL_PRINT"
+	failPrintEnv = "ATTN_FAKE_LAUNCHCTL_FAIL_PRINT"
+	// failBootEnv makes bootstrap load nothing.
+	failBootEnv    = "ATTN_FAKE_LAUNCHCTL_FAIL_BOOTSTRAP"
 	fakeProgramEnv = "ATTN_FAKE_LAUNCHD_PROGRAM"
 	lagEnv         = "ATTN_FAKE_LAUNCHD_LAG"
 )
@@ -61,6 +63,10 @@ func runFakeLaunchctl(dir string) int {
 		}
 		fmt.Print("\tenvironment = {\n\t\tpid = 1\n\t}\n}\n")
 	case "bootstrap":
+		if os.Getenv(failBootEnv) != "" {
+			fmt.Fprintln(os.Stderr, "Bootstrap failed: 5: Input/output error")
+			return 5
+		}
 		if err := os.WriteFile(loaded, nil, 0o600); err != nil {
 			return 1
 		}
@@ -165,7 +171,7 @@ func calls(t *testing.T, state string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-var spec = launchd.Spec{Program: "/opt/test/attn", Home: "/tmp/h", Log: "/tmp/h/logs/daemon.log", Harness: "/opt/test/claude"}
+var spec = launchd.Spec{Program: "/opt/test/attn", Home: "/tmp/h", Log: "/tmp/h/logs/daemon.log", Dirs: []string{"/opt/test"}}
 
 // Install hands the daemon to launchd: the one running outside it stops,
 // and launchd's starts and answers. Uninstall stops it again.
@@ -209,6 +215,30 @@ func TestInstallHandsTheDaemonToLaunchd(t *testing.T) {
 	}
 	if _, err := os.Stat(agent.Path()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the plist is still there: %v", err)
+	}
+}
+
+// An agent that can't be loaded leaves the home with a daemon as before, which
+// an open board needs.
+func TestInstallFailsWithADaemonLeft(t *testing.T) {
+	h := shortHome(t)
+	s := testStarter(t, "serve")
+	stopFakes(t, h)
+	if _, err := s.ensure(t.Context(), h); err != nil {
+		t.Fatal(err)
+	}
+	_, before, err := ProbeLock(h.PIDFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := fakeLaunchd(t, h)
+	t.Setenv(failBootEnv, "1")
+	_, failed := Install(t.Context(), h, agent, spec)
+	if failed == nil {
+		t.Fatal("no error")
+	}
+	if held, pid, err := ProbeLock(h.PIDFile()); err != nil || !held || pid == before {
+		t.Errorf("a daemon runs: %v, pid %d (was %d), %v; install: %v", held, pid, before, err, failed)
 	}
 }
 
@@ -272,6 +302,21 @@ func TestUninstallLeavesADaemonBesideALoadedAgentAlone(t *testing.T) {
 	}
 	if held, pid, _ := ProbeLock(h.PIDFile()); !held || pid != outside {
 		t.Errorf("the daemon outside launchd was touched: held %v, pid %d (was %d)", held, pid, outside)
+	}
+}
+
+// You deleted the home before uninstalling: its agent still goes.
+func TestUninstallWithoutAHome(t *testing.T) {
+	h := home.Home{Path: filepath.Join(t.TempDir(), "gone")}
+	agent, _ := fakeLaunchd(t, h)
+	if err := os.WriteFile(agent.Path(), []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := Uninstall(t.Context(), h, agent); err != nil || !removed {
+		t.Errorf("uninstall: %v, %v", removed, err)
+	}
+	if _, err := os.Stat(h.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it made the home again: %v", err)
 	}
 }
 

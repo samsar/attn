@@ -27,7 +27,7 @@ const (
 // overlaid reports whether an overlay is open over the screen, taking its
 // keys.
 func (m Model) overlaid() bool {
-	return m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.destroying != nil || m.keyForm != nil || m.pickUp != nil ||
+	return m.setup.panel != nil || m.renews.news != nil || m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.destroying != nil || m.keyForm != nil || m.pickUp != nil ||
 		m.help.open
 }
 
@@ -38,6 +38,10 @@ func (m Model) compose(screen string) string {
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(screen)}
 	var box string
 	switch {
+	case m.setup.panel != nil:
+		box = m.setupBox(*m.setup.panel)
+	case m.renews.news != nil:
+		box = m.newsBox()
 	case m.command.open:
 		box = m.paletteBox()
 	case m.editor != nil:

@@ -342,8 +342,8 @@ func TestNewOpenCodeOnAHost(t *testing.T) {
 
 	c := &testCLI{t: t}
 	startAPI(t, nil, healthy)
-	if code := c.run("new", "--harness", "opencode", "--hooks", t.TempDir()); code != exitUsage || !strings.Contains(c.stderr.String(), "on this Mac, attn install hooks does") {
-		t.Errorf("--hooks on this Mac: exit %d, %q", code, c.stderr.String())
+	if code := c.run("new", "--harness", "opencode", "--hooks", t.TempDir()); code != exitUsage || !strings.Contains(c.stderr.String(), "on this machine, attn install hooks does") {
+		t.Errorf("--hooks on this machine: exit %d, %q", code, c.stderr.String())
 	}
 }
 

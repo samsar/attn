@@ -60,7 +60,7 @@ func TestHarnessesInConfig(t *testing.T) {
 	}
 	out, _ := attn(t, bin, withBin, "doctor")
 	for _, want := range []string{
-		"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml)\n",
+		"✓ harnesses    claude (Claude Code 2.1.304), the default (config.yaml); not found: OpenCode, Codex, Antigravity\n",
 		"✓ claude       " + filepath.Join(other, "claude") + " (ATTN_CLAUDE_BIN); its home is ",
 	} {
 		if !strings.Contains(out, want) {
@@ -75,12 +75,12 @@ func TestHarnessesInConfig(t *testing.T) {
 		t.Errorf("from config.yaml: the daemon runs %+v", runs)
 	}
 	out, _ = attn(t, bin, base, "status")
-	if !strings.Contains(out, "\nclaude  "+filepath.Join(named, "claude")+" (2.1.303) · config ") {
+	if !strings.Contains(out, "\nclaude     "+filepath.Join(named, "claude")+" (2.1.303) · config ") {
 		t.Errorf("attn status:\n%s", out)
 	}
 	out, _ = attn(t, bin, base, "doctor")
 	for _, want := range []string{
-		"✓ harnesses    claude (Claude Code 2.1.303), the default (config.yaml)\n",
+		"✓ harnesses    claude (Claude Code 2.1.303), the default (config.yaml); not found: OpenCode, Codex, Antigravity\n",
 		"✓ claude       " + filepath.Join(named, "claude") + " (config.yaml); its home is ",
 	} {
 		if !strings.Contains(out, want) {
@@ -91,7 +91,7 @@ func TestHarnessesInConfig(t *testing.T) {
 	// config.yaml changed without a restart: doctor says so.
 	config(filepath.Join(other, "claude"))
 	out, _ = attn(t, bin, base, "doctor")
-	if want := "! harnesses    claude (Claude Code 2.1.304), the default (config.yaml); the daemon runs claude from " + filepath.Join(named, "claude") +
+	if want := "! harnesses    claude (Claude Code 2.1.304), the default (config.yaml); not found: OpenCode, Codex, Antigravity; the daemon runs claude from " + filepath.Join(named, "claude") +
 		", not as config.yaml says: attn daemon restart takes it\n"; !strings.Contains(out, want) {
 		t.Errorf("attn doctor after config.yaml changed: no %q in:\n%s", want, out)
 	}
@@ -113,7 +113,7 @@ func runningClaude(t *testing.T, bin string, env []string) model.HarnessStatus {
 	waitUntil(t, "the daemon to find its claude", func() bool {
 		out, code := attn(t, bin, env, "status", "--json")
 		var st model.Status
-		if code != 0 || json.Unmarshal([]byte(out), &st) != nil || len(st.Harnesses) != 1 {
+		if code != 0 || json.Unmarshal([]byte(out), &st) != nil || len(st.Harnesses) == 0 {
 			return false
 		}
 		hs = st.Harnesses[0]

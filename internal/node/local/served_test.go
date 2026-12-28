@@ -112,7 +112,7 @@ func TestARunGetsWhatItsHarnessNeeds(t *testing.T) {
 	}{
 		{"on a host", []string{"HOME=/home/dev"}, []string{"KEYRING=system"}, []string{"HOME=/home/dev", "KEYRING=file-for-claude"}},
 		{"on a host that has it", []string{"KEYRING=system"}, nil, []string{"KEYRING=system"}},
-		{"on this Mac", nil, []string{"HOME=/Users/test"}, []string{"HOME=/Users/test", "KEYRING=file-for-claude"}},
+		{"on this machine", nil, []string{"HOME=/Users/test"}, []string{"HOME=/Users/test", "KEYRING=file-for-claude"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

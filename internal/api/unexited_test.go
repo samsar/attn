@@ -166,7 +166,7 @@ func TestAProcessOnAHostIsLookedAtThere(t *testing.T) {
 	process := node.ServerName(77, time.UnixMicro(5000000))
 	f.node.gone = func(p string) (bool, error) {
 		if p == process {
-			t.Error("this Mac's node was asked of a process of the box's")
+			t.Error("this machine's node was asked of a process of the box's")
 		}
 		return true, nil
 	}

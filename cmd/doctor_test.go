@@ -50,15 +50,18 @@ func TestDoctorJSON(t *testing.T) {
 			t.Errorf("a finding: %+v", f)
 		}
 	}
-	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "transcripts", "transcripts", "search", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
+	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "login", "transcripts", "transcripts", "search", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
 		t.Errorf("topics %q, want %q: no chief, errands or hosts with no daemon", topics, want)
 	}
-	if i := slices.Index(topics, "signin"); d.Findings[i].Verdict != model.VerdictFail {
-		t.Errorf("signed out: %+v", d.Findings[i])
+	if f := d.Findings[slices.Index(topics, "signin")]; f.Verdict != model.VerdictFail || f.Fix == nil || *f.Fix != (model.Fix{Command: "claude auth login", By: model.FixPerson}) {
+		t.Errorf("signed out: %+v, fix %+v", f, f.Fix)
+	}
+	if f := d.Findings[slices.Index(topics, "hooks")]; f.Fix == nil || *f.Fix != (model.Fix{Command: "attn install hooks", By: model.FixAnyone}) {
+		t.Errorf("no hooks: %+v, fix %+v", f, f.Fix)
 	}
 
 	c, _ = harnessCLI(t, "")
-	if code := c.run("doctor", "--json", "--host", "vm"); code != exitUsage || !strings.Contains(c.stderr.String(), "--json answers for this Mac alone") || c.stdout.Len() != 0 {
+	if code := c.run("doctor", "--json", "--host", "vm"); code != exitUsage || !strings.Contains(c.stderr.String(), "--json answers for this machine alone") || c.stdout.Len() != 0 {
 		t.Errorf("--json with --host: exit %d, stderr %q, stdout %q", code, c.stderr.String(), c.stdout.String())
 	}
 }
@@ -82,8 +85,8 @@ func TestDoctorJSONInTime(t *testing.T) {
 		topics = append(topics, f.Topic)
 	}
 	want := model.Finding{Verdict: model.VerdictWarn, Topic: "signin", Text: "can't tell: claude auth status didn't answer in time; run it in a terminal to see why"}
-	if !slices.Contains(d.Findings, want) || len(topics) != 12 {
-		t.Errorf("findings %+v, want the 12 with %+v", d.Findings, want)
+	if !slices.Contains(d.Findings, want) || len(topics) != 13 {
+		t.Errorf("findings %+v, want the 13 with %+v", d.Findings, want)
 	}
 	if left := c.tmux.findLeft; left <= 0 || left > jsonTimeout {
 		t.Errorf("tmux found with %s left, want at most %s", left, jsonTimeout)
@@ -221,14 +224,14 @@ func TestErrandsFinding(t *testing.T) {
 		deskRuns bool
 		want     finding
 	}{
-		{"off, the desk running", model.Errands{Off: "chief: errands: turns them on", Today: today}, true, finding{warn, "errands", "off: chief: errands: turns them on"}},
-		{"off, no desk", model.Errands{Off: "chief: errands: turns them on", Today: today}, false, finding{pass, "errands", "off: chief: errands: turns them on"}},
-		{"paused", model.Errands{Paused: "5h at 83%", Today: today}, true, finding{warn, "errands", "paused: 5h at 83%; 12 of 150 today"}},
+		{"off, the desk running", model.Errands{Off: "chief: errands: turns them on", Today: today}, true, finding{verdict: warn, topic: "errands", text: "off: chief: errands: turns them on"}},
+		{"off, no desk", model.Errands{Off: "chief: errands: turns them on", Today: today}, false, finding{verdict: pass, topic: "errands", text: "off: chief: errands: turns them on"}},
+		{"paused", model.Errands{Paused: "5h at 83%", Today: today}, true, finding{verdict: warn, topic: "errands", text: "paused: 5h at 83%; 12 of 150 today"}},
 		{"refused, and paused for it", model.Errands{Paused: "codex is signed out: codex login signs in; attn tries again at 15:04", Refused: "codex is signed out: codex login signs in", Today: today}, true,
-			finding{warn, "errands", "paused: codex is signed out: codex login signs in; attn tries again at 15:04; 12 of 150 today"}},
+			finding{verdict: warn, topic: "errands", text: "paused: codex is signed out: codex login signs in; attn tries again at 15:04; 12 of 150 today"}},
 		{"refused, its pause over", model.Errands{Refused: "codex is signed out: codex login signs in", Today: today}, true,
-			finding{warn, "errands", "the last one was refused: codex is signed out: codex login signs in; the next one due tries again; 12 of 150 today"}},
-		{"on", model.Errands{Today: today}, true, finding{pass, "errands", "on: 12 of 150 today"}},
+			finding{verdict: warn, topic: "errands", text: "the last one was refused: codex is signed out: codex login signs in; the next one due tries again; 12 of 150 today"}},
+		{"on", model.Errands{Today: today}, true, finding{verdict: pass, topic: "errands", text: "on: 12 of 150 today"}},
 	} {
 		if got := errandsFinding(model.Chief{Harness: "claude", Running: tt.deskRuns}, tt.e); got != tt.want {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)

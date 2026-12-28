@@ -62,6 +62,21 @@ func Edit(path string, newMode fs.FileMode, change func(File) ([]byte, error), b
 	return false, fmt.Errorf("%s: %w; nothing was written", path, ErrChanged)
 }
 
+// WouldChange reports whether Edit with change would write the file at path,
+// writing nothing.
+func WouldChange(path string, newMode fs.FileMode, change func(File) ([]byte, error)) (bool, error) {
+	target, err := resolve(path)
+	if err != nil {
+		return false, err
+	}
+	was, err := Read(target, newMode)
+	if err != nil {
+		return false, err
+	}
+	after, err := change(was)
+	return err == nil && !bytes.Equal(was.Data, after), err
+}
+
 // resolve returns the file path leads to through symlinks. With no file
 // there yet, it is path itself, or for a dangling symlink (a dotfiles link
 // ahead of its file) the file the link names, as a shell's > would make it.

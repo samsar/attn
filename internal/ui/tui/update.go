@@ -229,6 +229,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // keys' (?) among them. Elsewhere it is dropped: a paste never runs keys.
 func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 	switch {
+	case m.setup.panel != nil, m.renews.news != nil:
 	case m.command.open:
 		return m.onPalettePaste(text)
 	case m.picker != nil:
@@ -391,6 +392,10 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.quit()
 	}
 	switch {
+	case m.setup.panel != nil:
+		return m.onSetupKey(msg)
+	case m.renews.news != nil:
+		return m.onNewsKey(msg)
 	case m.command.open:
 		return m.onPaletteKey(msg)
 	case m.editor != nil:
@@ -433,6 +438,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch name := m.keys.in(model.KeyViewBoard, k); name {
 	case keys.Quit:
 		return m.quit()
+	case keys.Setup:
+		return m.setupKey()
 	case keys.Archived:
 		return m.openArchived()
 	case keys.Search:

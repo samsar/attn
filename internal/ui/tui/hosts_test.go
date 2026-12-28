@@ -175,7 +175,7 @@ func TestHostsWords(t *testing.T) {
 	screen := ansi.Strip(m.View().Content)
 	for _, want := range []string{
 		"╭─ hosts (8) ─", "NAME    STATE        AGENTS                   SYSTEM         LOCATION              STATUS",
-		"local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this Mac              ok",
+		"local   connected    9 (◆ 4  ● 2  ◌ 1  ‖ 2)   darwin/arm64   this machine          ok",
 		"box     connected    2 (◆ 1  ● 1)             linux/amd64    dev@box.example       a gap in its log",
 		"lab     offline 1h   1 (◌ 1)                  linux/arm64    ops@lab.example       ssh: connect to host lab.example port 22: Operation timed out",
 		"gpu     refused      0", "upgrade failed: the node exited at once (exit status 1)",
@@ -197,20 +197,20 @@ func TestHostsWords(t *testing.T) {
 		host string
 		want []string
 	}{
-		{model.HostLocal, []string{"╭─ local ─", "state     connected", "location  this Mac", "machine   studio · darwin/arm64", "attn      v0.9.0 (d2d4c1f)",
+		{model.HostLocal, []string{"╭─ local ─", "state     connected", "location  this machine", "machine   studio · darwin/arm64", "attn      v0.9.0 (d2d4c1f)",
 			"claude    2.1.304 · hooks in", "home      /Users/test", "agents    9 (◆ 4  ● 2  ◌ 1  ‖ 2)"}},
 		{"box", []string{
 			"location  ssh dev@box.example · kept by systemd (attn-node.service)", "tmux      3.5a",
-			"attn      v0.9.0 (d2d4c1f) · this Mac's build · clock in step", "claude    2.1.328 · signed in (claude.ai) · hooks in",
+			"attn      v0.9.0 (d2d4c1f) · this machine's build · clock in step", "claude    2.1.328 · signed in (claude.ai) · hooks in",
 			"home      /home/dev", "gap       a gap from 10:30:00 to 10:32:00, 12 records: its log passed its cap",
 		}},
 		{"lab", []string{
 			"why       ssh: connect to host lab.example port 22: Operation timed out", "fix       attn doctor --host lab",
 			"state     offline since 10:42:07", "location  ssh ops@lab.example · kept detached",
-			"attn      v0.9.0 (d2d4c1f) · this Mac's build · clock 1.2s behind", "claude    –", "agents    1 (◌ 1)",
+			"attn      v0.9.0 (d2d4c1f) · this machine's build · clock 1.2s behind", "claude    –", "agents    1 (◌ 1)",
 		}},
 		{"gpu", []string{"why       upgrading to v0.9.0 (d2d4c1f) failed starting the new node: the node exited at once (exit status 1)",
-			"fix       attn doctor --host gpu", "state     refused since 11:02:00", "attn      v0.8.0 (a1b2c3d) · not this Mac's v0.9.0 (d2d4c1f)"}},
+			"fix       attn doctor --host gpu", "state     refused since 11:02:00", "attn      v0.8.0 (a1b2c3d) · not this machine's v0.9.0 (d2d4c1f)"}},
 		{"edge", []string{"attn      upgrading to v0.9.0 (d2d4c1f): pushing the build", "state     upgrading since 11:58:00"}},
 		{"fresh", []string{"why       Claude isn't signed in there", "          tmux 3.4 is too old for attn to start agents (3.5 or later)",
 			"fix       attn host signin fresh", "tmux      3.4", "claude    2.1.328 · not signed in · hooks in", "agents    0"}},
@@ -367,7 +367,7 @@ func TestHostsNewAgent(t *testing.T) {
 	m, api := hostsModel(t, 120, 32, false)
 	m = switchBy(t, m, "3")
 	if at := switchBy(t, m, "N"); at.picker == nil || at.picker.host != model.HostLocal || at.picker.home != pickerHome {
-		t.Fatalf("N on this Mac: %+v", at.picker)
+		t.Fatalf("N on this machine: %+v", at.picker)
 	}
 	box := onHost(t, m, "box")
 	for _, level := range [][]string{nil, {"enter"}, {"d"}} {

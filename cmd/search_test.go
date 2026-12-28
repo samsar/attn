@@ -178,7 +178,7 @@ func TestSearchFinding(t *testing.T) {
 	} {
 		s := usual
 		tt.edit(&s)
-		if got := checkSearch(model.Status{Search: &s}, true, cliNow); got != (finding{tt.v, searchTopic, tt.want}) {
+		if got := checkSearch(model.Status{Search: &s}, true, cliNow); got != (finding{verdict: tt.v, topic: searchTopic, text: tt.want}) {
 			t.Errorf("%s: %+v", tt.name, got)
 		}
 	}

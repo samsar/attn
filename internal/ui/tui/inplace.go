@@ -114,6 +114,7 @@ func (m Model) lend(h *terminal.Handover, what string, held bool, back func(erro
 func (m *Model) takeBack(held bool) tea.Cmd {
 	m.endOpening()
 	m.now = m.clock()
+	m.renews.keyed = m.now // a key just brought you back
 	m.expireToasts()
 	m.termBg.owed = true
 	fetch := tea.Batch(m.requestFetch(), m.askSoon())

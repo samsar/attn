@@ -5,7 +5,7 @@
  ╭─ hosts (8) ────▌ : log in                                          ↑ ↓  move   ⏎  run   esc  close ────────────────╮ 
  │  NAME    STATE ▌                                                                                                   │ 
  │  local   connec▌ › action    Log in to lab  here, as attn host login lab                                           │ 
- │  box     connec▌                                                                                   g               │ 
+ │  box     connec▌   action    Set up attn                                                           g               │ 
  │▌ lab     offlin▌                                                                                                   │ 
  │  gpu     refuse▌                                                                                    the node exit… │ 
  │  edge    upgrad▌                                                                                   ld              │ 

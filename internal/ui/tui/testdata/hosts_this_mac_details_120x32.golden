@@ -5,7 +5,7 @@
  ╭─ local ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │                                                                                                                    │ 
  │  state     connected                                                                                               │ 
- │  location  this Mac                                                                                                │ 
+ │  location  this machine                                                                                            │ 
  │  machine   studio · darwin/arm64                                                                                   │ 
  │  attn      v0.9.0 (d2d4c1f)                                                                                        │ 
  │  claude    2.1.304 · hooks in                                                                                      │ 
@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  its agents →   N  new agent on this Mac   esc  hosts ←                                ?  keys    ctrl+z  show less 
+  ⏎  its agents →   N  new agent on this machine   esc  hosts ←                            ?  keys    ctrl+z  show less 

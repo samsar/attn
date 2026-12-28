@@ -2,29 +2,29 @@
  └▌ Keys                                                j k  select   /  search   r  rebind   ⌫  default   esc  close % 
  ─▌ / search keys, what they do, where they act                                                                       ─ 
   ▌                                                                                                                   s 
-  ▌ ON THE BOARD                          OUTSIDE AN AGENT'S VIEW               IN THE AGENT VIEW                     
-  ▌   h ←     column left                   1         the board                   q          back ←                     
- ━▌   l →     column right                  2         every agent                 [          previous agent           ━ 
-  ▌   j ↓     move down                     3         the hosts                   ]          next agent                 
- ▕▌   k ↑     move up                       4         the chief's view            j ↓        scroll down              ▏ 
+  ▌ ▲ 2 more lines                                                                                                    
+  ▌   l →     column right                  2         every agent                 [          previous agent             
+ ━▌   j ↓     move down                     3         the hosts                   ]          next agent               ━ 
+  ▌   k ↑     move up                       4         the chief's view            j ↓        scroll down                
  ▕▌   g home  first                         5         the chief's memory          k ↑        scroll up                ▏ 
  ▕▌   G end   last                          6         search conversations        ctrl+f ⇟   page down                ▏ 
-  ▌   !       next that needs you                                                 ctrl+b ⇞   page up                    
+ ▕▌   !       next that needs you                                                 ctrl+b ⇞   page up                  ▏ 
   ▌   d       details →                   IN A TRANSCRIPT                         tab        next tab                   
- ▕▌   t       its transcript →              ⏎         whole output                shift+tab  previous tab             ▏ 
+  ▌   t       its transcript →              ⏎         whole output                shift+tab  previous tab               
  ▕▌   a       archived →                    F         follow it again             1          Overview                 ▏ 
  ▕▌   /       search as you type            t         timestamps                  2 l        Transcript               ▏ 
-  ▌   N       new agent                     g home    first                       3          Conversations              
+ ▕▌   N       new agent                     g home    first                       3          Conversations            ▏ 
   ▌   ~ `     chief of staff                G end     last, following             4          Events                     
- ▕▌   q       quit                                                                5          Background                 
- ▕▌                                       IN THE ARCHIVED VIEW                                                          
- ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         /         search as you type        ANYWHERE                                
-  ▌   ⏎       open here, zoom, go to ↗      ctrl+f ⇟  page down                   ?          these keys                 
-  ▌   o       open in a tab ↗               ctrl+b ⇞  page up                     : ctrl+k   the command palette        
- ▕▌   b       open beside the board ↗       u         bring it back               ctrl+z     show less                  
- ▕▌   p       shell beside the board ↗…     d         details →                   esc        back ←, always             
- ▕▌ › s       park  yours                   t         its transcript →            ctrl+c     quit, always               
-  ▌ ▼ 15 more lines                                                                                                     
+  ▌   S       set up attn                                                         5          Background                 
+ ▕▌   q       quit                        IN THE ARCHIVED VIEW                                                          
+ ▕▌                                         /         search as you type        ANYWHERE                                
+ ▕▌ ON THE AGENT, IN ALL FOUR VIEWS         ctrl+f ⇟  page down                   ?          these keys                 
+  ▌   ⏎       open here, zoom, go to ↗      ctrl+b ⇞  page up                     : ctrl+k   the command palette        
+  ▌   o       open in a tab ↗               u         bring it back               ctrl+z     show less                  
+ ▕▌   b       open beside the board ↗       d         details →                   esc        back ←, always             
+ ▕▌   p       shell beside the board ↗…     t         its transcript →            ctrl+c     quit, always               
+ ▕▌ › s       park  yours                   q         back ←                                                            
+  ▌ ▼ 14 more lines                                                                                                     
   ▌                                                                                                                     
   ▌ p is Shell beside the board now: put both back to default?                                                          
   ▌  y  put both back   n  keep them                                                                                    

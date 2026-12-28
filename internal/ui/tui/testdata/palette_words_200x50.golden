@@ -21,14 +21,14 @@
  ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    Waiting on…                                                        w                                                            
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Drop  asks first                                                   X                                                            
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Edit card                                                          e                                                            
- ▕ ◆ design attn                             5m ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
- ▕   attn                                       ▏         ▌   view      Hosts  every host attn holds: its state, its agents and what is …  3                                                            
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   view      Memory  the chief's notes, newest first: / searches, x forgets o…  5                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   view      Conversations  M5 weekly digest                                                                                                 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Keys                                                               ?                                                            
- ▕ ◆ git-repos-q6                            2h ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
- ▕   git-repos                                  ▏         ▌   view      Archived                                                           a                                                            
- ▕   turn done                            ctx – ▏         ▌ ▼ 3 more                                                                                                                                    
+ ▕ ◆ design attn                             5m ▏         ▌   action    What's new in attn                                                                                                              
+ ▕   attn                                       ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
+ ▕   turn done                     ctx ━━━━ 61% ▏         ▌   view      Hosts  every host attn holds: its state, its agents and what is …  3                                                            
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   view      Memory  the chief's notes, newest first: / searches, x forgets o…  5                                                            
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Conversations  M5 weekly digest                                                                                                 
+ ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Keys                                                               ?                                                            
+ ▕   git-repos                                  ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
+ ▕   turn done                            ctx – ▏         ▌ ▼ 4 more                                                                                                                                    
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
                                                           ▌ actions act on “M5 weekly digest”                                                                                                           
                                                           ▌                                                                                                                                             

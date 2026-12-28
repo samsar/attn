@@ -79,6 +79,7 @@ var harnessChecks = map[string]harnessCheck{
 type macLook struct {
 	cfg      config.Harnesses
 	userHome string
+	attnHome string // "" where there is none yet
 	st       model.Status
 	running  bool
 }
@@ -87,11 +88,18 @@ type macLook struct {
 // of them, in the order attn doctor says them.
 var macTopics = []string{"hooks", "harnesses", "claude", "signin", "opencode", "plugin", codex.ID, codexHooksTopic, antigravity.ID, antigravityHooksTopic}
 
-// checkEach checks each harness config.yaml has attn run, list being what
+// there reports whether k has anything to check here: attn's hooks go in it
+// (hooksGoIn), or the running daemon finds it.
+func (m macLook) there(d deps, k harness.Kind) bool {
+	return hooksGoIn(d, m.cfg, k, m.userHome) ||
+		m.running && slices.ContainsFunc(m.st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == k.ID && hs.Path != "" })
+}
+
+// checkEach checks each harness attn runs that is there, list being what
 // attn doctor says of them together, and what becomes of their transcripts.
 // Each is checked on its own, so that a slow one holds up no other.
 func checkEach(ctx context.Context, d deps, m macLook, list finding) (found, kept []finding) {
-	runs := slices.DeleteFunc(slices.Clone(adapter.Kinds), func(k harness.Kind) bool { return !m.cfg.Runs(k.ID) })
+	runs := slices.DeleteFunc(slices.Clone(adapter.Kinds), func(k harness.Kind) bool { return !m.cfg.Runs(k.ID) || !m.there(d, k) })
 	each := make([]struct{ found, kept []finding }, len(runs))
 	var checking sync.WaitGroup
 	for i, k := range runs {
@@ -135,7 +143,7 @@ func checkOther(ctx context.Context, d deps, m macLook, k harness.Kind) finding 
 		return f
 	}
 	v, words := pass, ""
-	switch auth, err := askSignIn(ctx, d, k, bin, m.userHome); {
+	switch auth, err := askSignIn(ctx, d, k, bin, cmp.Or(m.attnHome, m.userHome)); {
 	case err != nil:
 		v, words = warn, cantTellSignIn(err)
 	case !auth.SignedIn:
@@ -143,7 +151,11 @@ func checkOther(ctx context.Context, d deps, m macLook, k harness.Kind) finding 
 	default:
 		words = signedInWords(auth)
 	}
-	return finding{max(f.verdict, v), f.topic, f.text + "; " + words}
+	said := finding{verdict: max(f.verdict, v), topic: f.topic, text: f.text + "; " + words, fix: f.fix}
+	if v == fail && f.fix.By == "" {
+		said = said.fixedByYou(signInCommand(k.ID))
+	}
+	return said
 }
 
 // cantTellSignIn says that a harness asked whether it is signed in, which
@@ -159,26 +171,26 @@ func hooksOfOther(d deps, m macLook, k harness.Kind) (f finding, bin string) {
 	inst := m.cfg.Install(k.ID, d.getenv, m.userHome)
 	site := siteHere(d, m.cfg, k, m.userHome)
 	if site.Bin == "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s isn't on your PATH; set %s to its path, or give it in config.yaml (harnesses: %s: path:)", inst.Command, known.BinEnv, k.ID)}, ""
+		return finding{verdict: warn, topic: k.ID, text: fmt.Sprintf("%s isn't on your PATH; set %s to its path, or give it in config.yaml (harnesses: %s: path:)", inst.Command, known.BinEnv, k.ID)}, ""
 	}
 	if why := cantRun(site.Bin); why != "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, k.ID))}, ""
+		return finding{verdict: warn, topic: k.ID, text: fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, k.ID))}, ""
 	}
 	text, hooks := fmt.Sprintf("%s (%s)", site.Bin, inst.PathFrom), model.HarnessFactsOf(k.ID).HooksWord()
 	onPath, _ := whichAttn(d)
 	attn, err := filepath.Abs(onPath.Path)
 	if err != nil || onPath.Path == "" {
-		return finding{warn, k.ID, fmt.Sprintf("%s; attn isn't on your PATH, so doctor can't tell whether attn's %s in it runs this attn", text, hooks)}, site.Bin
+		return finding{verdict: warn, topic: k.ID, text: fmt.Sprintf("%s; attn isn't on your PATH, so doctor can't tell whether attn's %s in it runs this attn", text, hooks)}, site.Bin
 	}
 	site.Attn = attn
 	where := k.Hooks.Path(site.In)
 	switch stand := k.Hooks.Stand(site); {
 	case !stand.In:
-		return finding{warn, k.ID, fmt.Sprintf("%s; attn's %s not installed in %s: attn install hooks does it", text, hooks, where)}, site.Bin
+		return finding{verdict: warn, topic: k.ID, text: fmt.Sprintf("%s; attn's %s not installed in %s: attn install hooks does it", text, hooks, where)}.fixedBy(putHooks), site.Bin
 	case stand.Waiting != "":
-		return finding{warn, k.ID, fmt.Sprintf("%s; %s (%s)", text, model.HooksWaitingWords(k.ID, stand.Waiting), where)}, site.Bin
+		return finding{verdict: warn, topic: k.ID, text: fmt.Sprintf("%s; %s (%s)", text, model.HooksWaitingWords(k.ID, stand.Waiting), where)}.fixedByYou(""), site.Bin
 	}
-	return finding{pass, k.ID, fmt.Sprintf("%s; attn's %s installed in %s", text, hooks, where)}, site.Bin
+	return finding{verdict: pass, topic: k.ID, text: fmt.Sprintf("%s; attn's %s installed in %s", text, hooks, where)}, site.Bin
 }
 
 // loginShell is what a host's harnesses are asked in: the login shell's PATH

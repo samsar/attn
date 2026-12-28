@@ -164,7 +164,7 @@ func TestAHostsHooksBesideAnothers(t *testing.T) {
 	same("taken out")
 	site.OnHost = false
 	if e, err := Kind.Hooks.Put(site); err != nil || e.Theirs || !e.Changed {
-		t.Errorf("on this Mac: %+v, %v", e, err)
+		t.Errorf("on this machine: %+v, %v", e, err)
 	}
 }
 

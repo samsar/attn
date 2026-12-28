@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/samsar/attn/internal/adapter/antigravity"
 	"github.com/samsar/attn/internal/model"
@@ -46,7 +47,7 @@ func checkAntigravity(ctx context.Context, d deps, m macLook) []finding {
 	case !ok && m.running && len(m.st.Harnesses) > 0:
 		v, reads = warn, reads+"; config.yaml enables it, but the running daemon doesn't know it yet: attn daemon restart takes it"
 	}
-	return []finding{{v, antigravity.ID, text + problem + "; " + reads}, checkAntigravityHooks(d, m)}
+	return []finding{{verdict: v, topic: antigravity.ID, text: text + problem + "; " + reads}, checkAntigravityHooks(d, m)}
 }
 
 // antigravityInDaemon is what the running daemon says of Antigravity; false
@@ -80,12 +81,12 @@ func antigravityHome(ctx context.Context, home string) (string, bool) {
 // turned off, or not attn's; and whether what it sends reaches the daemon.
 func checkAntigravityHooks(d deps, m macLook) finding {
 	say := func(v verdict, format string, args ...any) finding {
-		return finding{v, antigravityHooksTopic, fmt.Sprintf(format, args...)}
+		return finding{verdict: v, topic: antigravityHooksTopic, text: fmt.Sprintf(format, args...)}
 	}
 	site := siteHere(d, m.cfg, antigravity.Kind, m.userHome)
 	dir := antigravity.Kind.Hooks.Path(site.In)
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return say(warn, "not installed in %s: attn install hooks puts it there; until then attn sees a turn's end at its next look, up to 15s later", dir)
+		return say(warn, "not installed in %s: attn install hooks puts it there; until then attn sees a turn's end at its next look, up to 15s later", dir).fixedBy(putHooks)
 	}
 	onPath, _ := whichAttn(d)
 	attn, err := filepath.Abs(onPath.Path)
@@ -98,7 +99,7 @@ func checkAntigravityHooks(d deps, m macLook) finding {
 	case !stand.In:
 		return say(warn, "%s holds a plugin that isn't this attn's: attn install hooks puts attn's there, unless the folder is someone else's", dir)
 	case stand.Waiting != "":
-		return say(warn, "%s (%s)", model.HooksWaitingWords(antigravity.ID, stand.Waiting), dir)
+		return say(warn, "%s (%s)", model.HooksWaitingWords(antigravity.ID, stand.Waiting), dir).fixedByYou(strings.TrimPrefix(stand.Waiting, "run "))
 	case hs.Hooks.Events == 0 && hs.Hooks.Quiet > 0:
 		return say(warn, "installed in %s, but nothing has come from it, though %s began a turn: close each session and open it again", dir, count(hs.Hooks.Quiet, "session"))
 	case hs.Hooks.Events > 0 && hs.Hooks.Events == hs.Hooks.Unmatched.Total():

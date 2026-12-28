@@ -209,6 +209,8 @@ linters:
             - "!**/internal/terminal/iterm2/**"
             - "!**/internal/terminal/ghostty/**"
             - "!**/internal/terminal/rex/**"
+            - "!**/internal/terminal/kitty/**"
+            - "!**/internal/terminal/wezterm/**"
           deny:
             - pkg: github.com/samsar/attn/internal/terminal$
               desc: only the board focuses tabs; the node places runs with internal/terminal/locate
@@ -217,6 +219,10 @@ linters:
             - pkg: github.com/samsar/attn/internal/terminal/ghostty
               desc: only the board focuses tabs
             - pkg: github.com/samsar/attn/internal/terminal/rex
+              desc: only the board focuses tabs
+            - pkg: github.com/samsar/attn/internal/terminal/kitty
+              desc: only the board focuses tabs
+            - pkg: github.com/samsar/attn/internal/terminal/wezterm
               desc: only the board focuses tabs
         # The terminal UI libraries are the TUI's alone: the daemon and the
         # CLI's plain output must not link them.

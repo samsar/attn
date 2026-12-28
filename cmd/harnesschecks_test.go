@@ -84,7 +84,7 @@ func TestDoctorOnAThirdHarness(t *testing.T) {
 	}
 	bin := adaptertest.CLI(t, t.TempDir())
 	here := func(c *testCLI) { c.onPath[adaptertest.Command] = bin }
-	if got := line(t, "", here); got != "" {
+	if got := line(t, "harnesses:\n  third:\n    enabled: false\n", here); got != "" {
 		t.Errorf("off: %q", got)
 	}
 	want := "! third        third-cli isn't on your PATH; set ATTN_THIRD_BIN to its path, or give it in config.yaml (harnesses: third: path:)"
@@ -180,37 +180,37 @@ func TestTheNodeDoctorOnAThirdHarness(t *testing.T) {
 		got  finding
 		want finding
 	}{
-		{"not there", said(t.TempDir(), ""), finding{pass, "third", "third · not installed"}},
-		{"no hooks yet", said(filepath.Dir(bin), t.TempDir()), finding{fail, "third", at + out + "attn's hooks go in as an agent starts"}},
-		{"waiting", said(filepath.Dir(bin), filepath.Dir(path)), finding{warn, "third", at + "signed in · attn's hooks in it wait for you: " + adaptertest.Approve}},
+		{"not there", said(t.TempDir(), ""), finding{verdict: pass, topic: "third", text: "third · not installed"}},
+		{"no hooks yet", said(filepath.Dir(bin), t.TempDir()), finding{verdict: fail, topic: "third", text: at + out + "attn's hooks go in as an agent starts"}},
+		{"waiting", said(filepath.Dir(bin), filepath.Dir(path)), finding{verdict: warn, topic: "third", text: at + "signed in · attn's hooks in it wait for you: " + adaptertest.Approve}},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, c.got, c.want)
 		}
 	}
 	approve()
-	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{pass, "third", at + "signed in · attn's hooks in it"}) {
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{verdict: pass, topic: "third", text: at + "signed in · attn's hooks in it"}) {
 		t.Errorf("approved: %+v", got)
 	}
 	put(t, filepath.Dir(path), adaptertest.Broken)
-	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{warn, "third", at + "attn's hooks in it · attn can't tell whether it is signed in: exit status 3"}) {
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{verdict: warn, topic: "third", text: at + "attn's hooks in it · attn can't tell whether it is signed in: exit status 3"}) {
 		t.Errorf("no answer: %+v", got)
 	}
 	garble(t, filepath.Dir(path))
-	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{warn, "third", at + "attn's hooks in it · attn can't tell whether it is signed in: it gave no answer attn can read"}) {
+	if got := said(filepath.Dir(bin), filepath.Dir(path)); got != (finding{verdict: warn, topic: "third", text: at + "attn's hooks in it · attn can't tell whether it is signed in: it gave no answer attn can read"}) {
 		t.Errorf("an answer its adapter quotes: %+v", got)
 	}
 
 	// One attn has checks for is said only when asked for as well: an older Mac
 	// refuses a topic it doesn't know.
-	harnessChecks[k.ID] = harnessCheck{there: func(hostLook) []finding { return []finding{{pass, k.ID, "checked"}} }}
+	harnessChecks[k.ID] = harnessCheck{there: func(hostLook) []finding { return []finding{{verdict: pass, topic: k.ID, text: "checked"}} }}
 	t.Cleanup(func() { delete(harnessChecks, k.ID) })
 	l := theVM()
 	if all := l.findings(); len(all) != len(theVM().findings()) || slices.ContainsFunc(all, func(f finding) bool { return f.topic == k.ID }) {
 		t.Errorf("unasked: %+v", all)
 	}
 	l.with = []string{k.ID}
-	if all := l.findings(); all[len(all)-1] != (finding{pass, k.ID, "checked"}) {
+	if all := l.findings(); all[len(all)-1] != (finding{verdict: pass, topic: k.ID, text: "checked"}) {
 		t.Errorf("asked: %+v", all)
 	}
 }

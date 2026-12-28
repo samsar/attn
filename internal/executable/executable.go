@@ -7,16 +7,55 @@ package executable
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/platform"
 )
 
+// Path is the path this process was started by, a link to attn kept as one: an
+// upgrade changes what the link leads to, so what is told this path runs the
+// new build. Linux names only the file a process runs, links resolved.
+func Path() (string, error) { return started() }
+
+// started is worked out as attn starts, before an upgrade can change what its
+// path leads to.
+var started = func() func() (string, error) {
+	path, err := os.Executable()
+	if err == nil && runtime.GOOS == "linux" {
+		path = asStarted(path, os.Args[0], exec.LookPath)
+	}
+	return func() (string, error) { return path, err }
+}()
+
+// asStarted is the path of file as arg0, its command's first word, or attn on
+// PATH leads to it, else file.
+func asStarted(file, arg0 string, lookPath func(string) (string, error)) string {
+	is, err := os.Stat(file)
+	if err != nil {
+		return file
+	}
+	for _, name := range []string{arg0, "attn"} {
+		found, err := lookPath(name)
+		if err != nil {
+			continue
+		}
+		if found, err = filepath.Abs(found); err != nil {
+			continue
+		}
+		if at, err := os.Stat(found); err == nil && os.SameFile(is, at) {
+			return found
+		}
+	}
+	return file
+}
+
 // Self is the file this process runs, as its path leads now.
 func Self() (model.Executable, error) {
-	path, err := os.Executable()
+	path, err := Path()
 	if err != nil {
 		return model.Executable{}, fmt.Errorf("find the attn binary: %w", err)
 	}

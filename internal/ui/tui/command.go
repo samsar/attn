@@ -466,7 +466,7 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(items, m.hostVerbItems()...)
 	items = append(items, m.addHostItem())
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
-	items = append(items, m.zenItem(), starItem())
+	items = append(items, m.zenItem(), setupItem(), newsItem(), starItem())
 	items = append(items, m.sortItems()...)
 	items = append(items, m.viewItems(a, ok)...)
 	if gone {
@@ -1027,6 +1027,13 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 		}
 		if it.name == starRow {
 			return m.starAttn()
+		}
+		if it.name == newsRow {
+			m.renews.news = &newsPanel{}
+			return m, nil
+		}
+		if it.name == keys.Setup {
+			return m.openSetup()
 		}
 		if ofSignIn {
 			return m.signInAlone(signInOn, signsIn)

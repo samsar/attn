@@ -61,7 +61,7 @@ func TestEnvComplete(t *testing.T) {
 	}{
 		{"needs nothing", "one", shared, true, []string{"PATH=/bin"}},
 		{"missing, on a host", "two", shared, true, []string{"PATH=/bin", "TWO_KEYRING=file"}},
-		{"on this Mac", "two", shared, false, []string{"PATH=/bin"}},
+		{"on this machine", "two", shared, false, []string{"PATH=/bin"}},
 		{"set already", "two", []string{"TWO_KEYRING=system"}, true, []string{"TWO_KEYRING=system"}},
 	} {
 		k, _ := fakeKinds.Get(tt.id)
