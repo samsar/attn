@@ -56,7 +56,7 @@ brew install samsar/tap/attn
 On Linux, or a Mac without Homebrew:
 
 ```sh
-curl -fsSL https://samsar.dev/attn/install.sh | sh
+curl -fsSL https://github.com/samsar/attn/releases/latest/download/install.sh | sh
 ```
 
 Then open the board:

@@ -9,9 +9,12 @@ attn is a daemon and its clients: the board (`attn`), the CLI, and the hooks it 
 You need macOS or Linux, one coding agent (Claude Code, OpenCode 2, Codex or Antigravity), and tmux 3.5 or later for the agents attn starts. Homebrew installs tmux with attn; on Linux attn brings its own where yours is missing or older.
 
 ```sh
-brew install samsar/tap/attn                          # a Mac with Homebrew
-curl -fsSL https://samsar.dev/attn/install.sh | sh    # Linux, or a Mac without it
-attn                                                  # open the board
+# On a Mac with Homebrew:
+brew install samsar/tap/attn
+# On Linux, or a Mac without it:
+curl -fsSL https://github.com/samsar/attn/releases/latest/download/install.sh | sh
+# Then open the board:
+attn
 ```
 
 - **The install script** needs no sudo and edits no shell file. It checks what it downloads against the release's checksums, keeps versions in `~/.local/share/attn/versions` (the newest and the one before), and links `~/.local/bin/attn`. Where that folder isn't on your PATH, it prints the line to add. `sh -s -- --dry-run` says what it would do, `ATTN_VERSION=v0.5.0` picks a version. On a machine that is a host of another attn's, it does nothing and says so.

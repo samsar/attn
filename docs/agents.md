@@ -13,7 +13,7 @@ This page is for a coding agent asked to install attn, or to look after it, for 
    On Linux, or a Mac without Homebrew, the install script, which needs no sudo and changes no shell file (`sh -s -- --dry-run` says what it would do):
 
    ```sh
-   curl -fsSL https://samsar.dev/attn/install.sh | sh
+   curl -fsSL https://github.com/samsar/attn/releases/latest/download/install.sh | sh
    ```
 
    If it says `~/.local/bin` isn't on the PATH, use `~/.local/bin/attn` for the steps below, and pass on the line it prints.

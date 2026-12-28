@@ -87,8 +87,7 @@ release:
     owner: samsar
     name: attn
   prerelease: auto
-  # Its address is .../releases/latest/download/install.sh, which
-  # samsar.dev/attn/install.sh serves too.
+  # Its address is .../releases/latest/download/install.sh, as the README has it.
   extra_files:
     - glob: scripts/install.sh
 

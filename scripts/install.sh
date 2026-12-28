@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install attn: https://samsar.dev/attn
 #
-#   curl -fsSL https://samsar.dev/attn/install.sh | sh
+#   curl -fsSL https://github.com/samsar/attn/releases/latest/download/install.sh | sh
 #
 # It downloads the newest release from GitHub, checks it against the release's
 # checksums, keeps it in ~/.local/share/attn/versions/<version>, and links
@@ -9,7 +9,7 @@
 # nothing: attn setup does the rest, and asks first.
 #
 # --dry-run says what it would do and changes nothing. Pass it, with a pipe, as
-#   curl -fsSL https://samsar.dev/attn/install.sh | sh -s -- --dry-run
+#   curl -fsSL https://github.com/samsar/attn/releases/latest/download/install.sh | sh -s -- --dry-run
 # ATTN_VERSION=v0.5.0 installs that version instead of the newest.
 set -eu
 
